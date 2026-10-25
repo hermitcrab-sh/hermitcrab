@@ -61,4 +61,11 @@ public sealed class LocalTransport : ITransport
             }
         }
     }
+
+    /// <inheritdoc/>
+    public Task DeleteFileAsync(string path, CancellationToken ct = default)
+    {
+        File.Delete(path); // already a no-op for a missing file; throws only for a missing directory
+        return Task.CompletedTask;
+    }
 }

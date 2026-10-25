@@ -22,7 +22,10 @@ internal sealed class FakeTransport : ITransport
     /// <summary>A macOS desktop session; replace it to test other targets.</summary>
     public TargetInfo Target { get; set; } = new(
         TargetOs.MacOS, "macOS 26.0 (build 25A354)", "arm64", "test-mac", "tester", "/Users/tester",
-        SessionKind.Desktop, "Fake desktop session.");
+        SessionKind.Desktop, "Fake desktop session.")
+    {
+        TempDirectory = "/tmp",
+    };
 
     /// <summary>Every command run so far, in order.</summary>
     public IReadOnlyList<CommandRequest> Calls
@@ -80,6 +83,12 @@ internal sealed class FakeTransport : ITransport
     public Task WriteFileAsync(string path, string contents, CancellationToken ct = default)
     {
         lock (_gate) { _files[path] = contents; }
+        return Task.CompletedTask;
+    }
+
+    public Task DeleteFileAsync(string path, CancellationToken ct = default)
+    {
+        lock (_gate) { _files.Remove(path); }
         return Task.CompletedTask;
     }
 }

@@ -1,0 +1,109 @@
+using HermitCrab.Engine.Backends;
+using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Processes;
+using HermitCrab.Engine.Status;
+using HermitCrab.Engine.Tests.Fixtures;
+using HermitCrab.Engine.Transport;
+using static HermitCrab.Engine.Tests.Backends.BackendTestKit;
+
+namespace HermitCrab.Engine.Tests.Backends;
+
+[TestClass]
+public sealed class BrewBackendTests
+{
+    private static readonly IReadOnlyList<CatalogItem> Items = BuildCatalog("items: []", BrewfileParser.Parse(Fixture.Read("brew/Brewfile")));
+
+    private static bool IsBundleCheck(CommandRequest c) => c.Arguments is ["bundle", "check", ..];
+
+    [TestMethod]
+    public async Task Recorded_check_marks_exactly_the_arrowed_packages_missing()
+    {
+        var transport = new FakeTransport().Expect(IsBundleCheck, Results.Fail(Fixture.Read("brew/check-missing.stderr.txt")));
+
+        var results = ById(await new BrewBackend().CheckAsync(Items, Context(transport)));
+
+        results.Should().BeEquivalentTo(new Dictionary<string, (ItemState, string)>
+        {
+            ["asciiquarium"] = (ItemState.Ok, "Installed."),
+            ["cowsay"] = (ItemState.Missing, "Not installed (brew \"cowsay\" in the Brewfile)."),
+            ["claude-code"] = (ItemState.Ok, "Installed."),
+            ["hermitcrab-no-such-cask"] = (ItemState.Missing, "Not installed (cask \"hermitcrab-no-such-cask\" in the Brewfile)."),
+        });
+    }
+
+    [TestMethod]
+    public async Task Asks_only_whether_installed_never_updates_and_reads_the_repos_brewfile()
+    {
+        var transport = new FakeTransport().Expect(IsBundleCheck, Results.Ok(Fixture.Read("brew/check-ok.stdout.txt")));
+
+        var results = await new BrewBackend().CheckAsync(Items, Context(transport));
+
+        results.Should().OnlyContain(r => r.State == ItemState.Ok);
+        var call = transport.Calls.Should().ContainSingle().Which;
+        call.Executable.Should().Be("brew");
+        call.Arguments.Should().Equal("bundle", "check", "--verbose", "--no-upgrade", "--file=/repo/Brewfile");
+        call.Environment!["HOMEBREW_NO_AUTO_UPDATE"].Should().Be("1");
+    }
+
+    [TestMethod]
+    public async Task An_invalid_brewfile_is_check_failed_with_brews_error_not_ok()
+    {
+        var transport = new FakeTransport().Expect(IsBundleCheck, Results.Fail(Fixture.Read("brew/check-invalid.stderr.txt")));
+
+        var results = await new BrewBackend().CheckAsync(Items, Context(transport));
+
+        results.Should().HaveCount(4).And.OnlyContain(r => r.State == ItemState.CheckFailed);
+        results[0].Summary.Should().Be("Error: Invalid Brewfile: /repo/Bad.Brewfile:2: syntax error found");
+        results[0].Detail.Should().Contain("expected a matching `)`");
+    }
+
+    [TestMethod]
+    public async Task Finds_brew_outside_path_and_says_so_when_it_is_nowhere()
+    {
+        var found = new FakeTransport()
+            .Expect(c => c.Executable == "brew", Results.NotStarted())
+            .Expect(c => c.Executable == "/opt/homebrew/bin/brew", Results.Ok(Fixture.Read("brew/check-ok.stdout.txt")));
+
+        (await new BrewBackend().CheckAsync(Items, Context(found))).Should().OnlyContain(r => r.State == ItemState.Ok);
+
+        var nowhere = new FakeTransport().Expect(_ => true, Results.NotStarted());
+        var results = await new BrewBackend().CheckAsync(Items, Context(nowhere));
+
+        results.Should().OnlyContain(r => r.State == ItemState.CheckFailed && r.Summary == "brew isn't installed here (couldn't start it).");
+        nowhere.Calls.Select(c => c.Executable).Should().Equal(
+            "brew", "/opt/homebrew/bin/brew", "/usr/local/bin/brew", "/home/linuxbrew/.linuxbrew/bin/brew");
+    }
+
+    [TestMethod]
+    public async Task A_timeout_is_check_failed_not_missing()
+    {
+        var transport = new FakeTransport().Expect(IsBundleCheck, Results.TimedOut());
+
+        (await new BrewBackend().CheckAsync(Items, Context(transport)))
+            .Should().OnlyContain(r => r.State == ItemState.CheckFailed && r.Summary == "brew didn't answer in time and was stopped.");
+    }
+
+    [TestMethod]
+    public async Task A_spec_package_not_in_the_brewfile_is_check_failed_without_running_brew()
+    {
+        var items = BuildCatalog("items:\n  - id: wezterm\n    kind: package\n    backend: brew\n", BrewfileParser.Parse(""));
+        var transport = new FakeTransport();
+
+        var result = (await new BrewBackend().CheckAsync(items, Context(transport))).Should().ContainSingle().Which;
+
+        result.State.Should().Be(ItemState.CheckFailed);
+        result.Summary.Should().Be("Not in the Brewfile, so brew bundle doesn't check it. Add it to the Brewfile.");
+        transport.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public void Matching_uses_the_whole_trailing_name_so_go_is_not_mongo()
+    {
+        var check = BrewBundleCheck.Parse(Results.Fail("→ Formula mongo needs to be installed.\n→ App Bob's Tool needs to be installed.\n"));
+
+        check.IsMissing(new NativeEntry("go")).Should().BeFalse();
+        check.IsMissing(new NativeEntry("mongo")).Should().BeTrue();
+        check.IsMissing(new NativeEntry("Bob's Tool")).Should().BeTrue("mas app names contain spaces");
+        check.IsMissing(new NativeEntry("some/tap/mongo")).Should().BeTrue("brew may print a tap's package by its short name");
+    }
+}

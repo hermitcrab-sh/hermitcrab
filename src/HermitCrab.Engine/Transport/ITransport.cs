@@ -28,6 +28,9 @@ public interface ITransport
     /// <summary>Replace the file's contents, creating parent directories as needed. A reader never sees a
     /// half-written file.</summary>
     Task WriteFileAsync(string path, string contents, CancellationToken ct = default);
+
+    /// <summary>Remove the file if it exists. A missing file is not an error.</summary>
+    Task DeleteFileAsync(string path, CancellationToken ct = default);
 }
 
 /// <summary>One command to run on a target. The arguments are a LIST, never a command string, so there is no

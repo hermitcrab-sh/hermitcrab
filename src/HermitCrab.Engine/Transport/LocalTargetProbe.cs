@@ -119,7 +119,10 @@ internal static class LocalTargetProbe
             User: DetectUser(),
             HomeDirectory: Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             Session: kind,
-            SessionDetail: detail);
+            SessionDetail: detail)
+        {
+            TempDirectory = Path.GetTempPath(),
+        };
     }
 
     // ── Session ──────────────────────────────────────────────────────────────────────────────────────
