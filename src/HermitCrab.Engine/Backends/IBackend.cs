@@ -50,9 +50,12 @@ internal static class BackendResults
     public static string FirstLine(string text) =>
         text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? "";
 
+    /// <summary>Join a target directory and a relative name in the target's own flavor. Names from chezmoi and
+    /// the catalog use forward slashes (<c>.config/ghostty/config</c>); on Windows they're turned round.</summary>
     public static string Combine(string directory, string name, TargetInfo target)
     {
         var separator = target.Os == TargetOs.Windows ? '\\' : '/';
-        return $"{directory.TrimEnd('/', '\\')}{separator}{name}";
+        var relative = target.Os == TargetOs.Windows ? name.Replace('/', '\\') : name;
+        return $"{directory.TrimEnd('/', '\\')}{separator}{relative}";
     }
 }

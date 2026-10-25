@@ -26,7 +26,7 @@ chezmoi knows two things:
 1. **The files it manages:** whether `~/.zshrc` on disk matches its source. That's what `chezmoi status`,
    `diff` and `verify` report, and it's why dotfiles *are* checked through chezmoi.
 2. **The scripts it has run:** for each `run_onchange_` script, a hash of the script's contents from the last
-   time it ran (its "scriptState").
+   time it ran (in its `entryState` bucket; `run_once_` scripts are tracked in `scriptState`).
 
 It has no idea whether a package is actually installed, or whether a setting is still set. For example:
 
@@ -44,9 +44,28 @@ Catching exactly this kind of drift, the kind no single tool reports, is what He
 ## How a fix gets past `run_onchange_`
 
 Because a `run_onchange_` script only re-runs when its *contents* change, `chezmoi apply` alone won't
-reinstall the hand-uninstalled Ghostty. So a fix for a drifted package or setting first clears that script's
-entry in chezmoi's scriptState, then runs `chezmoi apply`. The check side knows a fix is needed; chezmoi
-still carries it out.
+reinstall the hand-uninstalled Ghostty. So a fix for a drifted package or setting first deletes that script's
+entry from chezmoi's state, then runs `chezmoi apply` on just that script. The check side knows a fix is
+needed; chezmoi still carries it out.
+
+Which entry to delete, as tested with chezmoi v2.73.3:
+
+| Script | Tracked in | Deleting it |
+| --- | --- | --- |
+| `run_onchange_…` | `entryState`, keyed by the script's target path | makes `chezmoi status` show it pending (` R`) again |
+| `run_once_…` | `scriptState`, keyed by a hash of its contents, with its name | makes it run once more |
+| `run_…` | nothing | not needed: it runs on every apply |
+
+Deleting the `scriptState` entry of a `run_onchange_` script does nothing. A script that fails isn't recorded
+as having run, so a failed fix is simply pending again next time.
+
+Which script fixes what:
+
+- **A setting:** the one its `apply:` names, by its path in the source repo
+  (`.chezmoiscripts/run_onchange_caps-to-escape.sh`).
+- **A package:** the scripts in the source repo that mention `brew bundle` (Homebrew) or `winget configure`
+  (WinGet). If there's none, HermitCrab says so instead of guessing.
+- **A dotfile:** `chezmoi apply ~/<path>` for that file alone.
 
 ## The item kinds
 
@@ -99,11 +118,46 @@ These came from recording real output (see `tests/HermitCrab.Engine.Tests/Fixtur
 | `chezmoi status` | Exits 0 even when files have drifted; `chezmoi verify` exits 1 but names no file. | Reads each line's second letter (what `chezmoi apply` would do): `A` is missing, `M` or `D` is drifted, and a file not listed is ok. Scripts are excluded. |
 | A setting's `check` on Windows | Runs in PowerShell, where unquoted `echo not set` prints two lines. | Starts PowerShell with `-NonInteractive -OutputFormat Text`; quote your strings. |
 
+## Running it
+
+```text
+hermitcrab status [--source DIR] [--json]
+hermitcrab fix (ID... | --all) [--source DIR] [--dry-run] [--yes]
+```
+
+- **`status`** checks every item and lists them grouped by state, with notes on anything that needs
+  attention. It exits 0 when nothing needs fixing, 1 when something is drifted, missing or couldn't be
+  checked, and 2 when the spec repo can't be loaded. `--json` puts the warnings and items on stdout.
+- **`fix`** checks, then shows what `chezmoi apply` will do and the diff for each dotfile, then asks before
+  applying, then checks the fixed items again. `--dry-run` stops after showing the plan; `--yes` skips the
+  question. Without a terminal and without `--yes`, it changes nothing.
+- The spec repo is chezmoi's source directory (`chezmoi source-path`), unless `--source` names another.
+
+chezmoi asks before overwriting a file that was edited by hand, and with no terminal that question fails the
+whole apply. So `fix` passes `--force` to chezmoi: you've already confirmed HermitCrab's plan, which says
+"Overwrite ~/.zshrc with the source version, replacing the edits made on disk" for exactly those files.
+
+`tests/e2e/mac-smoke.sh` runs `status` and `fix` end to end against real chezmoi and Homebrew in a
+throwaway home directory.
+
 ## Where things live
 
 - `hermitcrab.yaml`: what every machine should have, at the root of the chezmoi source repo.
+- `Brewfile` and `configuration.dsc.yaml`: the package lists, beside it.
 - `fleet/<hostname>.yaml`: where one machine stands, meaning its manual-step ticks and the last check's
-  states. It's committed beside the spec.
+  states. It's committed beside the spec, and rewritten only when a state or tick changes.
+
+All of these are in chezmoi's source directory, so **list them in `.chezmoiignore`**, or chezmoi copies them
+into your home directory as if they were dotfiles:
+
+```text
+hermitcrab.yaml
+Brewfile
+configuration.dsc.yaml
+fleet/**
+```
+
+HermitCrab warns when they aren't ignored, and leaves them out of the item list.
 
 ## In the code
 
@@ -111,5 +165,7 @@ These came from recording real output (see `tests/HermitCrab.Engine.Tests/Fixtur
   the seam where SSH goes in phase 2.
 - **`ItemCatalog`** merges the spec with the Brewfile, the WinGet configuration and chezmoi's file list.
 - **`Applicability`** decides "can't check here".
-- Each **`IBackend`** checks the items of one kind and returns one result per item.
-- The fixer (not built yet) turns drifted and missing items into `chezmoi apply` runs.
+- Each **`IBackend`** checks the items of one kind and returns one result per item. **`Checker`** runs them
+  in parallel and streams the results.
+- **`Fixer`** turns drifted and missing items into `chezmoi apply` runs.
+- **`Workspace`** loads all of it for one machine; the CLI, and later the TUI, start there.

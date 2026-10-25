@@ -1,0 +1,248 @@
+using HermitCrab.Engine.Backends;
+using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Processes;
+using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Status;
+using HermitCrab.Engine.Transport;
+
+namespace HermitCrab.Engine.Fix;
+
+/// <summary>One thing <c>chezmoi apply</c> will do, and the items it fixes.</summary>
+/// <param name="Description">What happens, for a person: "Re-run .chezmoiscripts/run_onchange_install-packages.sh".</param>
+/// <param name="Target">The absolute target path to pass to <c>chezmoi apply</c>.</param>
+/// <param name="ClearState">chezmoi state entries to delete first, so an unchanged script runs again.</param>
+/// <param name="Items">The drifted or missing items this fixes.</param>
+public sealed record FixAction(
+    string Description,
+    string Target,
+    IReadOnlyList<(string Bucket, string Key)> ClearState,
+    IReadOnlyList<CatalogItem> Items);
+
+/// <summary>What a fix will do, and what it can't fix and why.</summary>
+public sealed record FixPlan(IReadOnlyList<FixAction> Actions, IReadOnlyList<ItemResult> Refused)
+{
+    public bool IsEmpty => Actions.Count == 0;
+}
+
+/// <summary>How an applied fix went. <see cref="Output"/> is chezmoi's own output, including what any script printed.</summary>
+public sealed record FixOutcome(bool Ok, string Summary, string Output);
+
+/// <summary>
+/// Turns drifted and missing items into <c>chezmoi apply</c> runs. HermitCrab never writes a dotfile or installs
+/// a package itself; every fix goes through chezmoi:
+/// <list type="bullet">
+/// <item>A dotfile: <c>chezmoi apply ~/path</c> for that file.</item>
+/// <item>A setting: the chezmoi script its <c>apply</c> names, by source path.</item>
+/// <item>A package: the scripts in the source repo that mention <c>brew bundle</c> or <c>winget configure</c>.</item>
+/// </list>
+/// A script whose contents haven't changed won't run again on its own, so its state entry is deleted first.
+/// Which bucket holds it depends on the script (see docs/how-it-works.md); the mechanism was tested against
+/// chezmoi v2.73.3, and the recordings are in tests/…/Fixtures/chezmoi.
+/// </summary>
+public sealed class Fixer
+{
+    /// <summary>Package scripts install software, which can take a long time.</summary>
+    public static readonly TimeSpan ApplyTimeout = TimeSpan.FromMinutes(30);
+
+    private static readonly TimeSpan QueryTimeout = TimeSpan.FromSeconds(60);
+
+    private static readonly Dictionary<PackageBackend, (string Marker, string Tool)> PackageScripts = new()
+    {
+        [PackageBackend.Brew] = ("brew bundle", "Homebrew"),
+        [PackageBackend.Winget] = ("winget configure", "WinGet"),
+    };
+
+    /// <summary>Work out what fixes the drifted and missing results. Everything else is left alone.</summary>
+    public async Task<FixPlan> PlanAsync(IEnumerable<ItemResult> results, CheckContext context, CancellationToken ct = default)
+    {
+        var fixable = results.Where(r => r.State.IsFixable()).ToList();
+        var refused = new List<ItemResult>();
+        var actions = new List<FixAction>();
+
+        foreach (var dotfile in fixable.Where(r => r.Item.Kind == ItemKind.Dotfile))
+        {
+            if (dotfile.Item.Native is { } entry)
+            {
+                actions.Add(new FixAction(
+                    dotfile.State == ItemState.Missing
+                        ? $"Create ~/{entry.Id} from the source"
+                        : $"Overwrite ~/{entry.Id} with the source version, replacing the edits made on disk",
+                    BackendResults.Combine(context.Target.HomeDirectory, entry.Id, context.Target),
+                    [],
+                    [dotfile.Item]));
+            }
+            else
+            {
+                refused.Add(Refuse(dotfile, "chezmoi doesn't manage it, so there's nothing to apply."));
+            }
+        }
+
+        var scripted = fixable.Where(r => r.Item.Kind is ItemKind.Setting or ItemKind.Package).ToList();
+        if (scripted.Count > 0)
+        {
+            await PlanScriptsAsync(scripted, context, actions, refused, ct).ConfigureAwait(false);
+        }
+
+        foreach (var other in fixable.Where(r => r.Item.Kind is not (ItemKind.Dotfile or ItemKind.Setting or ItemKind.Package)))
+        {
+            refused.Add(Refuse(other, "Only a person can fix this."));
+        }
+
+        return new FixPlan(Merge(actions), refused);
+    }
+
+    /// <summary>What applying the plan would change in the dotfiles, without changing anything:
+    /// <c>chezmoi apply --dry-run --verbose</c> over the plan's dotfile targets. Script re-runs don't appear in a
+    /// dry run (their state is only cleared when the plan is applied), so the plan's own descriptions cover those.</summary>
+    public async Task<string> PreviewAsync(FixPlan plan, CheckContext context, CancellationToken ct = default)
+    {
+        var files = plan.Actions.Where(a => a.ClearState.Count == 0 && a.Items.All(i => i.Kind == ItemKind.Dotfile)).Select(a => a.Target).ToList();
+        if (files.Count == 0)
+        {
+            return "";
+        }
+
+        var run = await RunAsync(context, ["apply", "--dry-run", "--verbose", "--force", .. files], QueryTimeout, ct).ConfigureAwait(false);
+        return run.Ok ? run.Stdout : $"(chezmoi couldn't preview the change: {BackendResults.FirstLine(run.Message("no output"))})";
+    }
+
+    /// <summary>Apply the plan: delete each script's state entry, then one <c>chezmoi apply</c> over every target.
+    /// Re-check the items afterwards; this only reports whether chezmoi itself succeeded.</summary>
+    public async Task<FixOutcome> ApplyAsync(FixPlan plan, CheckContext context, CancellationToken ct = default)
+    {
+        if (plan.IsEmpty)
+        {
+            return new FixOutcome(true, "Nothing to apply.", "");
+        }
+
+        foreach (var (bucket, key) in plan.Actions.SelectMany(a => a.ClearState).Distinct())
+        {
+            var cleared = await RunAsync(context, ["state", "delete", $"--bucket={bucket}", $"--key={key}"], QueryTimeout, ct).ConfigureAwait(false);
+            if (!cleared.Ok)
+            {
+                return new FixOutcome(false,
+                    $"Couldn't clear chezmoi's record of a script ({bucket}): {BackendResults.FirstLine(cleared.Message("no output"))}",
+                    cleared.Stdout + cleared.Stderr);
+            }
+        }
+
+        // --force: chezmoi otherwise stops to ask before overwriting a file edited by hand, and with no terminal
+        // the question hits end-of-input and the whole apply fails. The user has already confirmed this plan,
+        // whose descriptions say which files get overwritten, so HermitCrab's confirmation stands in for chezmoi's.
+        var apply = await RunAsync(context, ["apply", "--force", .. plan.Actions.Select(a => a.Target).Distinct()], ApplyTimeout, ct).ConfigureAwait(false);
+        var output = string.Join('\n', new[] { apply.Stdout.Trim(), apply.Stderr.Trim() }.Where(s => s.Length > 0));
+        return apply.Ok
+            ? new FixOutcome(true, "chezmoi apply finished.", output)
+            : new FixOutcome(false,
+                apply.Failure == CliFailure.ExitCode
+                    ? $"chezmoi apply failed: {BackendResults.FirstLine(apply.Message("no output"))}"
+                    : BackendResults.Why(apply, "chezmoi"),
+                output);
+    }
+
+    private async Task PlanScriptsAsync(
+        List<ItemResult> scripted, CheckContext context, List<FixAction> actions, List<ItemResult> refused, CancellationToken ct)
+    {
+        var listing = await RunAsync(context, ["managed", "--include=scripts", "--path-style=source-relative"], QueryTimeout, ct).ConfigureAwait(false);
+        var dump = listing.Ok
+            ? await RunAsync(context, ["state", "dump", "--format=json"], QueryTimeout, ct).ConfigureAwait(false)
+            : default;
+        var state = dump.Ok ? ChezmoiState.Parse(dump.Stdout) : null;
+
+        if (!listing.Ok || state is null)
+        {
+            var why = !listing.Ok ? listing : dump;
+            refused.AddRange(scripted.Select(r => Refuse(r,
+                $"Couldn't read chezmoi's scripts or state: {BackendResults.FirstLine(why.Message("chezmoi gave no answer"))}")));
+            return;
+        }
+
+        var scripts = listing.Stdout
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(ChezmoiScript.FromSourcePath)
+            .OfType<ChezmoiScript>()
+            .ToList();
+
+        FixAction Rerun(ChezmoiScript script, CatalogItem item) => new(
+            $"Re-run {script.SourcePath}",
+            BackendResults.Combine(context.Target.HomeDirectory, script.TargetName, context.Target),
+            state.ToClear(script),
+            [item]);
+
+        foreach (var setting in scripted.Where(r => r.Item.Kind == ItemKind.Setting))
+        {
+            if (setting.Item.Item.Apply is not { Length: > 0 } apply)
+            {
+                refused.Add(Refuse(setting, "It has no `apply` script in hermitcrab.yaml."));
+                continue;
+            }
+
+            var wanted = apply.Trim().Replace('\\', '/');
+            while (wanted.StartsWith("./", StringComparison.Ordinal))
+            {
+                wanted = wanted[2..];
+            }
+
+            var script = scripts.FirstOrDefault(s => string.Equals(s.SourcePath, wanted, StringComparison.Ordinal));
+
+            if (script is null)
+            {
+                refused.Add(Refuse(setting,
+                    $"Its `apply` names {apply}, which isn't a chezmoi script in the source repo. Name the script's source path, such as .chezmoiscripts/run_onchange_{setting.Id}.sh."));
+                continue;
+            }
+
+            actions.Add(Rerun(script, setting.Item));
+        }
+
+        var packages = scripted.Where(r => r.Item.Kind == ItemKind.Package).ToList();
+        if (packages.Count == 0)
+        {
+            return;
+        }
+
+        // A package is installed by whichever script runs its package manager. Read each script's source once.
+        var contents = new Dictionary<ChezmoiScript, string>();
+        foreach (var script in scripts)
+        {
+            var text = await context.Transport.ReadFileAsync(
+                BackendResults.Combine(context.SourceDirectory, script.SourcePath, context.Target), ct).ConfigureAwait(false);
+            contents[script] = text ?? "";
+        }
+
+        foreach (var package in packages)
+        {
+            if (package.Item.Item.Backend is not { } backend || !PackageScripts.TryGetValue(backend, out var marker))
+            {
+                refused.Add(Refuse(package, "Its package manager isn't known."));
+                continue;
+            }
+
+            var installers = scripts.Where(s => contents[s].Contains(marker.Marker, StringComparison.Ordinal)).ToList();
+            if (installers.Count == 0)
+            {
+                refused.Add(Refuse(package,
+                    $"No chezmoi script in the source repo runs `{marker.Marker}`, so nothing can install it. Add a run_onchange_ script that does."));
+                continue;
+            }
+
+            actions.AddRange(installers.Select(s => Rerun(s, package.Item)));
+        }
+    }
+
+    // One action per target: three packages fixed by the same script are one re-run of it.
+    private static List<FixAction> Merge(List<FixAction> actions) =>
+        [.. actions
+            .GroupBy(a => a.Target, StringComparer.Ordinal)
+            .Select(g => g.First() with
+            {
+                ClearState = [.. g.SelectMany(a => a.ClearState).Distinct()],
+                Items = [.. g.SelectMany(a => a.Items).Distinct()],
+            })];
+
+    private static ItemResult Refuse(ItemResult result, string why) => result with { Summary = $"Can't fix: {why}" };
+
+    private static Task<CliResult> RunAsync(CheckContext context, string[] args, TimeSpan timeout, CancellationToken ct) =>
+        ToolLocator.RunAsync(context.Transport, ToolLocator.Chezmoi(context.Target), exe =>
+            new CommandRequest(exe, ["--source", context.SourceDirectory, "--no-tty", .. args]) { Timeout = timeout }, ct);
+}

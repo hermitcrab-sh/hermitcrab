@@ -1,3 +1,4 @@
+using HermitCrab.Cli;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
 
@@ -5,6 +6,12 @@ var transport = new LocalTransport();
 
 switch (args)
 {
+    case ["status", .. var rest]:
+        return await StatusCommand.RunAsync(transport, Options.Parse(rest));
+
+    case ["fix", .. var rest]:
+        return await FixCommand.RunAsync(transport, Options.Parse(rest));
+
     case ["info"]:
     {
         var target = await transport.DescribeAsync();
@@ -35,7 +42,14 @@ switch (args)
     }
 
     default:
-        Console.Error.WriteLine("usage: hermitcrab info");
-        Console.Error.WriteLine("       hermitcrab validate [path/to/hermitcrab.yaml]");
+        Console.Error.WriteLine("""
+            usage: hermitcrab status [--source DIR] [--json]
+                   hermitcrab fix (ID... | --all) [--source DIR] [--dry-run] [--yes]
+                   hermitcrab info
+                   hermitcrab validate [path/to/hermitcrab.yaml]
+
+            status exits 0 when nothing needs fixing, 1 when something is drifted, missing or couldn't be
+            checked, and 2 when the spec repo can't be loaded.
+            """);
         return 2;
 }

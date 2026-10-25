@@ -20,6 +20,16 @@ Files:
 - `status-no-source.stderr.txt`: `chezmoi status` with a source directory that doesn't exist. Exit code 1.
   The scratch path is replaced with `/home/tester`.
 
+From a second throwaway repo with three scripts under `.chezmoiscripts/` (two `run_onchange_`, one
+`run_once_`), after `chezmoi apply`:
+
+- `managed-scripts-source.txt`: `chezmoi managed --include=scripts --path-style=source-relative`.
+- `managed-scripts-target.txt`: the same without `--path-style`: target names, with the `run_…_` prefixes gone.
+- `state-dump-scripts.json`: `entryState` and `scriptState` from `chezmoi state dump --format=json`, with the
+  home directory replaced by `/home/tester`. Tested on that repo: deleting a `run_onchange_` script's
+  `entryState` key makes it pending again, while deleting its `scriptState` entry does nothing. A `run_once_`
+  script re-runs when its `scriptState` entry is deleted.
+
 How to read `chezmoi status`: two letters, then the path.
 
 - First letter: how the file changed since chezmoi last wrote it.
