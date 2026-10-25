@@ -1,0 +1,58 @@
+using HermitCrab.Engine.Processes;
+
+namespace HermitCrab.Engine.Transport;
+
+/// <summary>
+/// The only way the engine touches a machine. Every check, every fix, every file read goes through one of
+/// these, so the same engine drives the box it runs on (<see cref="LocalTransport"/>) and, in phase 2, a box
+/// reached over SSH with nothing installed on it. Backends must never call <c>Process</c>, <c>File</c> or
+/// <c>RuntimeInformation</c> themselves: the answer would describe the machine running HermitCrab, not the
+/// target.
+///
+/// Paths are the TARGET's paths, in its own flavor (<c>C:\Users\me</c> on Windows).
+/// </summary>
+public interface ITransport
+{
+    /// <summary>What the target is: OS, architecture, hostname, home directory and session kind. Stable for
+    /// the transport's lifetime, so implementations probe once and cache.</summary>
+    Task<TargetInfo> DescribeAsync(CancellationToken ct = default);
+
+    /// <summary>Run one command on the target. Never throws for a failing, missing or hung command — that is
+    /// reported in-band through <see cref="CliResult.Failure"/>, because "brew isn't installed" is a status to
+    /// show, not an exception.</summary>
+    Task<CliResult> RunAsync(CommandRequest request, CancellationToken ct = default);
+
+    /// <summary>The file's text, or null when it doesn't exist. Other failures (permissions, I/O) throw.</summary>
+    Task<string?> ReadFileAsync(string path, CancellationToken ct = default);
+
+    /// <summary>Replace the file's contents, creating parent directories as needed. A reader never sees a
+    /// half-written file.</summary>
+    Task WriteFileAsync(string path, string contents, CancellationToken ct = default);
+}
+
+/// <summary>One command to run on a target. The arguments are a LIST, never a command string, so there is no
+/// shell and no quoting to get wrong; a spec's own <c>check</c> command is run through an explicit shell by the
+/// backend that owns it.</summary>
+/// <param name="Executable">Name (resolved against the target's PATH) or full path.</param>
+/// <param name="Arguments">Passed individually.</param>
+public sealed record CommandRequest(string Executable, IReadOnlyList<string> Arguments)
+{
+    /// <summary>Working directory on the target; null inherits the transport's.</summary>
+    public string? WorkingDirectory { get; init; }
+
+    /// <summary>Extra environment layered over the target's own.</summary>
+    public IReadOnlyDictionary<string, string>? Environment { get; init; }
+
+    /// <summary>Written to standard input, which is then closed.</summary>
+    public string? Stdin { get; init; }
+
+    /// <summary>Per-command ceiling; <see cref="CliRunner.DefaultTimeout"/> when null.</summary>
+    public TimeSpan? Timeout { get; init; }
+
+    /// <summary>Shorthand for the common case.</summary>
+    public static CommandRequest Of(string executable, params string[] arguments) => new(executable, arguments);
+
+    /// <inheritdoc/>
+    public override string ToString() =>
+        Arguments.Count == 0 ? Executable : $"{Executable} {string.Join(' ', Arguments)}";
+}

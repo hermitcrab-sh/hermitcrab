@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>hermitcrab</AssemblyName>
+    <RootNamespace>HermitCrab.Cli</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\HermitCrab.Engine\HermitCrab.Engine.csproj" />
+  </ItemGroup>
+
+</Project>

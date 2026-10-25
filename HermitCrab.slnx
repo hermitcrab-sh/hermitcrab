@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/HermitCrab.Cli/HermitCrab.Cli.csproj" />
+    <Project Path="src/HermitCrab.Engine/HermitCrab.Engine.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/HermitCrab.Engine.Tests/HermitCrab.Engine.Tests.csproj" />
+  </Folder>
+</Solution>

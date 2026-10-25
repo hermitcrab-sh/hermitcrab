@@ -1,0 +1,66 @@
+using HermitCrab.Engine.Transport;
+using static HermitCrab.Engine.Transport.LocalTargetProbe;
+
+namespace HermitCrab.Engine.Tests.Transport;
+
+[TestClass]
+public sealed class SessionClassificationTests
+{
+    [TestMethod]
+    public void Ssh_wins_over_a_desktop_on_every_os()
+    {
+        ClassifySession(new SessionProbe(IsMacOS: true, SshConnection: true, SessionManager: "Aqua")).Kind
+            .Should().Be(SessionKind.Ssh);
+        ClassifySession(new SessionProbe(IsWindows: true, SshConnection: true, WindowsSessionId: 1)).Kind
+            .Should().Be(SessionKind.Ssh);
+        ClassifySession(new SessionProbe(SshConnection: true, HasDisplay: true)).Kind
+            .Should().Be(SessionKind.Ssh);
+    }
+
+    [TestMethod]
+    public void Mac_is_a_desktop_only_in_an_aqua_session()
+    {
+        ClassifySession(new SessionProbe(IsMacOS: true, SessionManager: "Aqua")).Kind.Should().Be(SessionKind.Desktop);
+
+        var background = ClassifySession(new SessionProbe(IsMacOS: true, SessionManager: "Background", HasTty: true));
+        background.Kind.Should().Be(SessionKind.Headless);
+        background.Detail.Should().Contain("Background");
+
+        // No answer from launchctl is not evidence of a desktop.
+        ClassifySession(new SessionProbe(IsMacOS: true, HasTty: true)).Kind.Should().Be(SessionKind.Headless);
+    }
+
+    [TestMethod]
+    public void Windows_session_zero_and_non_interactive_stations_are_headless()
+    {
+        ClassifySession(new SessionProbe(IsWindows: true, WindowsSessionId: 0)).Kind.Should().Be(SessionKind.Headless);
+        ClassifySession(new SessionProbe(IsWindows: true, WindowsSessionId: 2, UserInteractive: false)).Kind
+            .Should().Be(SessionKind.Headless);
+
+        var desktop = ClassifySession(new SessionProbe(IsWindows: true, WindowsSessionId: 2));
+        desktop.Kind.Should().Be(SessionKind.Desktop);
+        desktop.Detail.Should().Contain("session 2");
+    }
+
+    [TestMethod]
+    public void Linux_needs_a_display_and_a_bare_terminal_is_not_one()
+    {
+        ClassifySession(new SessionProbe(HasDisplay: true)).Kind.Should().Be(SessionKind.Desktop);
+        ClassifySession(new SessionProbe(HasTty: true)).Kind.Should().Be(SessionKind.Headless);
+        ClassifySession(new SessionProbe(SessionManager: "systemd")).Detail.Should().Contain("systemd");
+    }
+
+    [TestMethod]
+    public async Task Local_transport_describes_this_machine()
+    {
+        var target = await new LocalTransport().DescribeAsync();
+
+        var expectedOs = OperatingSystem.IsWindows() ? TargetOs.Windows
+            : OperatingSystem.IsMacOS() ? TargetOs.MacOS
+            : TargetOs.Linux;
+        target.Os.Should().Be(expectedOs);
+        target.Hostname.Should().NotBeNullOrWhiteSpace();
+        target.HomeDirectory.Should().Be(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        target.SessionDetail.Should().NotBeNullOrWhiteSpace();
+    }
+}
