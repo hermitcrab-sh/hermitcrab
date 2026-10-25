@@ -19,10 +19,6 @@ public sealed class BrewBackend(string brewfileName = "Brewfile") : IBackend
     /// <summary><c>brew bundle check</c> walks every installed keg; a large machine takes several seconds.</summary>
     public static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(120);
 
-    // An SSH login's PATH often lacks Homebrew's prefix, so `brew` alone isn't enough.
-    private static readonly string[] BrewLocations =
-        ["brew", "/opt/homebrew/bin/brew", "/usr/local/bin/brew", "/home/linuxbrew/.linuxbrew/bin/brew"];
-
     private static readonly Dictionary<string, string> QuietEnvironment = new()
     {
         ["HOMEBREW_NO_AUTO_UPDATE"] = "1", // a check must not update Homebrew itself
@@ -50,21 +46,13 @@ public sealed class BrewBackend(string brewfileName = "Brewfile") : IBackend
         }
 
         var brewfile = BackendResults.Combine(context.SourceDirectory, brewfileName, context.Target);
-        CliResult run = default;
-        foreach (var brew in BrewLocations)
-        {
-            run = await context.Transport.RunAsync(new CommandRequest(brew, ["bundle", "check", "--verbose", "--no-upgrade", $"--file={brewfile}"])
+        var run = await ToolLocator.RunAsync(context.Transport, ToolLocator.Brew, brew =>
+            new CommandRequest(brew, ["bundle", "check", "--verbose", "--no-upgrade", $"--file={brewfile}"])
             {
                 WorkingDirectory = context.SourceDirectory,
                 Environment = QuietEnvironment,
                 Timeout = CheckTimeout,
             }, ct).ConfigureAwait(false);
-
-            if (run.Failure != CliFailure.NotStarted)
-            {
-                break;
-            }
-        }
 
         var verdict = BrewBundleCheck.Parse(run);
         if (verdict.Failure is { } failure)

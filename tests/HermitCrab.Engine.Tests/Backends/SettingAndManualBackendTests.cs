@@ -99,9 +99,11 @@ public sealed class SettingAndManualBackendTests
         var manual = Item(new SpecItem("m", ItemKind.Manual));
         var brew = Item(new SpecItem("git", ItemKind.Package) { Backend = PackageBackend.Brew });
         var winget = Item(new SpecItem("Git.Git", ItemKind.Package) { Backend = PackageBackend.Winget });
-        IBackend[] backends = [new SettingBackend(), new ManualBackend(), new BrewBackend(), new WingetBackend()];
+        var dotfile = Item(new SpecItem(".zshrc", ItemKind.Dotfile) { Path = "~/.zshrc" });
+        var wish = Item(new SpecItem("w", ItemKind.Wish));
+        IBackend[] backends = [new ChezmoiBackend(), new SettingBackend(), new ManualBackend(), new BrewBackend(), new WingetBackend()];
 
-        foreach (var item in new[] { setting, manual, brew, winget })
+        foreach (var item in new[] { setting, manual, brew, winget, dotfile, wish })
         {
             backends.Count(b => b.Handles(item)).Should().Be(1, $"{item.Id} must have exactly one backend");
         }
