@@ -51,6 +51,22 @@ public sealed class SessionClassificationTests
     }
 
     [TestMethod]
+    public void Home_is_whatever_chezmoi_will_use()
+    {
+        // Windows: chezmoi follows %USERPROFILE%, so HermitCrab must too, even when it differs from the OS's answer.
+        ResolveHome(isWindows: true, userProfile: @"C:\scratch\home", home: "/ignored", osProfile: @"C:\Users\me")
+            .Should().Be(@"C:\scratch\home");
+        ResolveHome(isWindows: true, userProfile: null, home: "/ignored", osProfile: @"C:\Users\me")
+            .Should().Be(@"C:\Users\me");
+
+        // Elsewhere: $HOME.
+        ResolveHome(isWindows: false, userProfile: @"C:\ignored", home: "/tmp/scratch/home", osProfile: "/Users/me")
+            .Should().Be("/tmp/scratch/home");
+        ResolveHome(isWindows: false, userProfile: null, home: "", osProfile: "/Users/me")
+            .Should().Be("/Users/me");
+    }
+
+    [TestMethod]
     public async Task Local_transport_describes_this_machine()
     {
         var target = await new LocalTransport().DescribeAsync();
@@ -60,7 +76,11 @@ public sealed class SessionClassificationTests
             : TargetOs.Linux;
         target.Os.Should().Be(expectedOs);
         target.Hostname.Should().NotBeNullOrWhiteSpace();
-        target.HomeDirectory.Should().Be(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        target.HomeDirectory.Should().Be(ResolveHome(
+            OperatingSystem.IsWindows(),
+            Environment.GetEnvironmentVariable("USERPROFILE"),
+            Environment.GetEnvironmentVariable("HOME"),
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)));
         target.SessionDetail.Should().NotBeNullOrWhiteSpace();
     }
 }

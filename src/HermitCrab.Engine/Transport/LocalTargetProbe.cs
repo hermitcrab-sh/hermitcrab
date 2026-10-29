@@ -117,12 +117,30 @@ internal static class LocalTargetProbe
             Arch: RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant(),
             Hostname: await DetectHostnameAsync(ct).ConfigureAwait(false),
             User: DetectUser(),
-            HomeDirectory: Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            HomeDirectory: ResolveHome(
+                OperatingSystem.IsWindows(),
+                Environment.GetEnvironmentVariable("USERPROFILE"),
+                Environment.GetEnvironmentVariable("HOME"),
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)),
             Session: kind,
             SessionDetail: detail)
         {
             TempDirectory = Path.GetTempPath(),
         };
+    }
+
+    /// <summary>
+    /// The home directory chezmoi will use, because every dotfile path and fix target is relative to it.
+    /// chezmoi (Go's <c>os.UserHomeDir</c>) reads <c>%USERPROFILE%</c> on Windows and <c>$HOME</c> elsewhere.
+    /// .NET's <c>SpecialFolder.UserProfile</c> agrees on unix but on Windows asks the shell for the profile
+    /// folder and ignores the variable, so with <c>USERPROFILE</c> pointed elsewhere the two would disagree and
+    /// a fix would aim at a different home than the one checked. The OS's answer is the fallback when the
+    /// variable is unset.
+    /// </summary>
+    internal static string ResolveHome(bool isWindows, string? userProfile, string? home, string osProfile)
+    {
+        var fromEnvironment = isWindows ? userProfile : home;
+        return fromEnvironment is { Length: > 0 } ? fromEnvironment : osProfile;
     }
 
     // ── Session ──────────────────────────────────────────────────────────────────────────────────────

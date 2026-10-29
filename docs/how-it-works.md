@@ -138,7 +138,18 @@ whole apply. So `fix` passes `--force` to chezmoi: you've already confirmed Herm
 "Overwrite ~/.zshrc with the source version, replacing the edits made on disk" for exactly those files.
 
 `tests/e2e/mac-smoke.sh` runs `status` and `fix` end to end against real chezmoi and Homebrew in a
-throwaway home directory.
+throwaway home directory, and `tests/e2e/windows-smoke.ps1` does the same on Windows against real chezmoi,
+WinGet and PowerShell.
+
+HermitCrab uses the same home directory chezmoi does: `%USERPROFILE%` on Windows, `$HOME` elsewhere. (.NET's
+own answer on Windows ignores `USERPROFILE`, so with it pointed elsewhere a fix would have aimed at a
+different home than the one checked.)
+
+On Windows, WinGet's configuration feature has to be on, or every WinGet package reports "check failed" with
+winget's own message, "Extended features are not enabled". Turn it on once per machine with
+`winget configure --enable`. It updates App Installer from the Microsoft Store, which can take several
+minutes and may end with an "operation aborted" error (`0x80004004`) when the update closes winget itself;
+the feature is on all the same.
 
 ## Where things live
 
