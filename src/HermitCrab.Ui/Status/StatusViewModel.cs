@@ -1,0 +1,433 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using HermitCrab.Engine;
+using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Fix;
+using HermitCrab.Engine.Status;
+using HermitCrab.Engine.Transport;
+
+namespace HermitCrab.Ui.Status;
+
+/// <summary>Settings the status screen honours (Settings screen, S1).</summary>
+/// <param name="ConfirmFixAll">"Confirm before Fix all": <see cref="StatusViewModel.FixAllAsync"/> asks first.</param>
+/// <param name="ShowOkExpanded">"Show ok items expanded": the Ok group starts open.</param>
+public sealed record StatusOptions(bool ConfirmFixAll = true, bool ShowOkExpanded = false);
+
+/// <summary>A fix waiting for the user's yes: what will happen, and the dry-run diff.</summary>
+public sealed record FixConfirmation(FixPlan Plan, string Preview, IReadOnlyList<ItemViewModel> Items);
+
+/// <summary>
+/// The main status screen (design direction 2a) for one machine: every item grouped by state, selection and
+/// keys, the detail panes, fixes and manual ticks. Views bind to it and turn keys into its methods; it never
+/// touches a terminal, so all of it is tested without one.
+///
+/// <para>Updates reach bound collections through <see cref="IUiDispatcher"/>, because results stream in from
+/// background checks. Time comes from <see cref="TimeProvider"/>, so "checked 12s ago" and tick dates are
+/// testable.</para>
+/// </summary>
+public sealed partial class StatusViewModel : ObservableObject
+{
+    private readonly Workspace _workspace;
+    private readonly IUiDispatcher _ui;
+    private readonly TimeProvider _clock;
+    private readonly StatusOptions _options;
+    private readonly Dictionary<CatalogItem, ItemViewModel> _byItem = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<CatalogItem, ItemResult> _latest = new(ReferenceEqualityComparer.Instance);
+    private readonly Lock _latestGate = new();
+
+    public StatusViewModel(Workspace workspace, IUiDispatcher ui, TimeProvider clock, StatusOptions? options = null)
+    {
+        _workspace = workspace;
+        _ui = ui;
+        _clock = clock;
+        _options = options ?? new StatusOptions();
+
+        Groups = [.. DisplayGroups.Order.Select(g => new GroupViewModel(g, g != DisplayGroup.Ok || _options.ShowOkExpanded))];
+        Items = [.. workspace.Items.Select(i => new ItemViewModel(i))];
+        foreach (var item in Items)
+        {
+            _byItem[item.Item] = item;
+        }
+
+        Detail = new DetailViewModel(workspace, ui, clock);
+
+        // Until the first check finishes, show what the fleet file last recorded, so the screen isn't empty.
+        foreach (var item in Items)
+        {
+            if (workspace.LastResult(item.Id) is { } last)
+            {
+                Apply(new ItemResult(item.Item, last.State, $"Last checked {Ago(last.At)}."));
+            }
+        }
+
+        Selected = Rows.FirstOrDefault();
+    }
+
+    public IReadOnlyList<GroupViewModel> Groups { get; }
+
+    public IReadOnlyList<ItemViewModel> Items { get; }
+
+    public DetailViewModel Detail { get; }
+
+    public LogViewModel Log { get; } = new();
+
+    /// <summary>The selected row: an item or a group header.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SelectedItem))]
+    private IStatusRow? _selected;
+
+    public ItemViewModel? SelectedItem => Selected as ItemViewModel;
+
+    [ObservableProperty]
+    private bool _isChecking;
+
+    /// <summary>A one-line message for the user: what a fix did, what it refused and why.</summary>
+    [ObservableProperty]
+    private string? _message;
+
+    /// <summary>A fix waiting for a yes (<see cref="ConfirmFixAsync"/>) or a no (<see cref="CancelFix"/>).</summary>
+    [ObservableProperty]
+    private FixConfirmation? _pendingFix;
+
+    // ── Status bar ───────────────────────────────────────────────────────────────────────────────────────
+
+    public string Host => _workspace.Context.Target.Hostname;
+
+    public string OsName => _workspace.Context.Target.OsName;
+
+    /// <summary>The status bar's badge: <c>SSH</c> in an SSH session, else <c>LOCAL</c>.</summary>
+    public string Mode => _workspace.Context.Target.Session == SessionKind.Ssh ? "SSH" : "LOCAL";
+
+    /// <summary><c>main@4f2a1c</c>, or null outside git.</summary>
+    public string? Revision => _workspace.Revision?.ToString();
+
+    /// <summary><c>checked 12s ago</c>. The view calls <see cref="RefreshClock"/> every second or so.</summary>
+    public string CheckedAgo => $"checked {Ago(_workspace.Context.Fleet.CheckedAt)}";
+
+    public void RefreshClock() => OnPropertyChanged(nameof(CheckedAgo));
+
+    public int CountOf(DisplayGroup group) => Groups.First(g => g.Group == group).Count;
+
+    // ── Rows and keys ────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>What the Items pane shows, top to bottom: each non-empty group's header, then its items if it's
+    /// expanded.</summary>
+    public IReadOnlyList<IStatusRow> Rows =>
+        [.. Groups.Where(g => g.Count > 0).SelectMany(g => g.IsExpanded ? [g, .. g.Items] : new IStatusRow[] { g })];
+
+    /// <summary><c>j</c>/<c>k</c> and the arrows: move the selection, staying within the list.</summary>
+    public void MoveSelection(int delta)
+    {
+        var rows = Rows;
+        if (rows.Count == 0)
+        {
+            return;
+        }
+
+        var at = Selected is null ? -1 : IndexOf(rows, Selected);
+        Selected = rows[Math.Clamp(at + delta, 0, rows.Count - 1)];
+    }
+
+    /// <summary><c>h</c>: collapse the selected group (or the selected item's), selecting its header.</summary>
+    public void Collapse()
+    {
+        if (GroupOf(Selected) is { } group)
+        {
+            group.IsExpanded = false;
+            Selected = group;
+            OnPropertyChanged(nameof(Rows));
+        }
+    }
+
+    /// <summary><c>l</c>: expand the selected group.</summary>
+    public void Expand()
+    {
+        if (Selected is GroupViewModel group)
+        {
+            group.IsExpanded = true;
+            OnPropertyChanged(nameof(Rows));
+        }
+    }
+
+    partial void OnSelectedChanged(IStatusRow? value) => _ = Detail.ShowAsync(value as ItemViewModel);
+
+    // ── Checks ───────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary><c>R</c> (all) or <c>r</c> (the selected item): check, streaming each result into its group as it
+    /// arrives, then record every item's latest result in the fleet file.</summary>
+    public async Task CheckAsync(IReadOnlyList<ItemViewModel>? which = null, CancellationToken ct = default)
+    {
+        var targets = which ?? Items;
+        _ui.Post(() =>
+        {
+            IsChecking = true;
+            foreach (var item in targets)
+            {
+                item.IsBusy = true;
+            }
+        });
+
+        try
+        {
+            await foreach (var result in _workspace.CheckAsync(targets.Select(i => i.Item), ct).ConfigureAwait(false))
+            {
+                lock (_latestGate)
+                {
+                    _latest[result.Item] = result;
+                }
+
+                _ui.Post(() =>
+                {
+                    Apply(result);
+                    _byItem[result.Item].IsBusy = false;
+                });
+            }
+
+            // A partial recheck still records every item's latest result: the fleet file is a whole snapshot,
+            // and recording only the rechecked items would drop the rest.
+            List<ItemResult> snapshot;
+            lock (_latestGate)
+            {
+                snapshot = [.. _latest.Values];
+            }
+
+            await _workspace.RecordAsync(snapshot, _clock.GetUtcNow(), ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _ui.Post(() =>
+            {
+                IsChecking = false;
+                foreach (var item in targets)
+                {
+                    item.IsBusy = false;
+                }
+
+                OnPropertyChanged(nameof(CheckedAgo));
+            });
+        }
+    }
+
+    public Task RecheckSelectedAsync() =>
+        SelectedItem is { } item ? CheckAsync([item]) : Task.CompletedTask;
+
+    // ── Manual ticks ─────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary><c>␣</c>: tick or untick the selected manual step or wish, save it, and recheck it, so it moves
+    /// to Ok (or back) at once.</summary>
+    public async Task ToggleTickAsync()
+    {
+        if (SelectedItem is not { IsTickable: true } item)
+        {
+            return;
+        }
+
+        if (_workspace.Context.Fleet.IsTicked(item.Id))
+        {
+            await _workspace.UntickAsync(item.Id).ConfigureAwait(false);
+        }
+        else
+        {
+            await _workspace.TickAsync(item.Id, DateOnly.FromDateTime(_clock.GetLocalNow().DateTime)).ConfigureAwait(false);
+        }
+
+        await CheckAsync([item]).ConfigureAwait(false);
+    }
+
+    // ── Fixes ────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary><c>f</c>: fix the selected item now.</summary>
+    public Task FixSelectedAsync() =>
+        SelectedItem is { } item ? FixAsync([item]) : Task.CompletedTask;
+
+    /// <summary><c>F</c>: fix every item in the selected group (or the selected item's group).</summary>
+    public Task FixGroupAsync() =>
+        GroupOf(Selected) is { } group ? FixAsync([.. group.Items]) : Task.CompletedTask;
+
+    /// <summary><c>⇧A</c>: fix everything fixable, after a yes when "Confirm before Fix all" is on.</summary>
+    public async Task FixAllAsync()
+    {
+        var fixable = Items.Where(i => i.IsFixable).ToList();
+        if (!_options.ConfirmFixAll)
+        {
+            await FixAsync(fixable).ConfigureAwait(false);
+            return;
+        }
+
+        var plan = await PlanAsync(fixable).ConfigureAwait(false);
+        if (plan.IsEmpty)
+        {
+            return;
+        }
+
+        var preview = await new Fixer().PreviewAsync(plan, _workspace.Context).ConfigureAwait(false);
+        _ui.Post(() => PendingFix = new FixConfirmation(plan, preview, fixable));
+    }
+
+    public async Task ConfirmFixAsync()
+    {
+        if (PendingFix is not { } pending)
+        {
+            return;
+        }
+
+        _ui.Post(() => PendingFix = null);
+        await ApplyAsync(pending.Plan).ConfigureAwait(false);
+    }
+
+    public void CancelFix() => PendingFix = null;
+
+    /// <summary><c>d</c>: what fixing the selected item (or group) would do, written to the Log; changes nothing.</summary>
+    public async Task DryRunAsync()
+    {
+        var items = SelectedItem is { } item ? [item] : GroupOf(Selected)?.Items.ToList() ?? [];
+        var plan = await PlanAsync(items).ConfigureAwait(false);
+        if (plan.IsEmpty)
+        {
+            return;
+        }
+
+        var preview = await new Fixer().PreviewAsync(plan, _workspace.Context).ConfigureAwait(false);
+        _ui.Post(() =>
+        {
+            Log.Append("── dry run: chezmoi apply would ──");
+            foreach (var action in plan.Actions)
+            {
+                Log.Append($"  {action.Description}");
+            }
+
+            foreach (var line in preview.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                Log.Append(line);
+            }
+
+            Message = $"Dry run: {plan.Actions.Count} change(s), nothing applied. See the Log.";
+        });
+    }
+
+    private async Task FixAsync(IReadOnlyList<ItemViewModel> items)
+    {
+        var plan = await PlanAsync(items).ConfigureAwait(false);
+        if (!plan.IsEmpty)
+        {
+            await ApplyAsync(plan).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<FixPlan> PlanAsync(IReadOnlyList<ItemViewModel> items)
+    {
+        var results = items.Where(i => i.IsFixable).Select(i => i.Result!).ToList();
+        if (results.Count == 0)
+        {
+            _ui.Post(() => Message = "Nothing to fix there.");
+            return new FixPlan([], []);
+        }
+
+        var plan = await new Fixer().PlanAsync(results, _workspace.Context).ConfigureAwait(false);
+        if (plan.Refused.Count > 0)
+        {
+            _ui.Post(() =>
+            {
+                foreach (var refused in plan.Refused)
+                {
+                    Log.Append($"{refused.Id}: {refused.Summary}");
+                }
+
+                Message = plan.IsEmpty
+                    ? plan.Refused[0].Summary
+                    : $"{plan.Refused.Count} item(s) can't be fixed; see the Log.";
+            });
+        }
+
+        return plan;
+    }
+
+    private async Task ApplyAsync(FixPlan plan)
+    {
+        var fixing = plan.Actions.SelectMany(a => a.Items).Distinct().Select(i => _byItem[i]).ToList();
+        _ui.Post(() =>
+        {
+            foreach (var item in fixing)
+            {
+                item.IsBusy = true;
+            }
+
+            Log.Append($"── chezmoi apply: {string.Join(", ", fixing.Select(i => i.Id))} ──");
+        });
+
+        var outcome = await _workspace.ApplyFixAsync(plan, line => _ui.Post(() => Log.Append(line))).ConfigureAwait(false);
+        _ui.Post(() => Message = outcome.Summary);
+
+        // chezmoi succeeding isn't the machine matching: check the fixed items again.
+        await CheckAsync(fixing).ConfigureAwait(false);
+    }
+
+    // ── Moving items between groups ──────────────────────────────────────────────────────────────────────
+
+    private void Apply(ItemResult result)
+    {
+        var item = _byItem[result.Item];
+        var from = item.Group;
+        item.Result = result;
+        var to = item.Group;
+        if (from == to)
+        {
+            return;
+        }
+
+        if (from is { } old)
+        {
+            Groups.First(g => g.Group == old).Items.Remove(item);
+        }
+
+        if (to is { } now)
+        {
+            Groups.First(g => g.Group == now).Insert(item);
+        }
+
+        OnPropertyChanged(nameof(Rows));
+        if (ReferenceEquals(Selected, item))
+        {
+            OnPropertyChanged(nameof(Selected));   // same item, new place: the view re-finds it
+        }
+        else if (Selected is null)
+        {
+            // A first run has no fleet file, so the list starts empty and nothing is selected; the first result
+            // to arrive gives the screen a selected row (and the detail pane something to show).
+            Selected = Rows.FirstOrDefault();
+        }
+    }
+
+    private GroupViewModel? GroupOf(IStatusRow? row) => row switch
+    {
+        GroupViewModel group => group,
+        ItemViewModel { Group: { } g } => Groups.First(x => x.Group == g),
+        _ => null,
+    };
+
+    private static int IndexOf(IReadOnlyList<IStatusRow> rows, IStatusRow row)
+    {
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (ReferenceEquals(rows[i], row))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private string Ago(DateTimeOffset? at)
+    {
+        if (at is not { } then)
+        {
+            return "never";
+        }
+
+        var span = _clock.GetUtcNow() - then;
+        return span.TotalSeconds < 60 ? $"{Math.Max(0, (int)span.TotalSeconds)}s ago"
+            : span.TotalMinutes < 60 ? $"{(int)span.TotalMinutes}m ago"
+            : span.TotalHours < 24 ? $"{(int)span.TotalHours}h ago"
+            : $"{(int)span.TotalDays}d ago";
+    }
+}

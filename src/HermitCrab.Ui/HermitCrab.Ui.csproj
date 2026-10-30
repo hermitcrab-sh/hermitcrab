@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- View models (and later views) shared by the TUI and the later GUI. For now it depends only on the engine
+       and CommunityToolkit.Mvvm, both buildable anywhere; Avalonia and Avalloy arrive with the views. -->
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="HermitCrab.Ui.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\HermitCrab.Engine\HermitCrab.Engine.csproj" />
+  </ItemGroup>
+
+</Project>

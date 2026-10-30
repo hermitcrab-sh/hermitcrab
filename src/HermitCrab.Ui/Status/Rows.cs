@@ -1,0 +1,128 @@
+using System.Collections.ObjectModel;
+using CommunityToolkit.Mvvm.ComponentModel;
+using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Status;
+
+namespace HermitCrab.Ui.Status;
+
+/// <summary>A row of the Items pane: a group header or an item. Selection moves over both, so a collapsed
+/// group (Ok, by default) can still be reached and opened.</summary>
+public interface IStatusRow;
+
+/// <summary>One item on the status screen.</summary>
+public sealed partial class ItemViewModel(CatalogItem item) : ObservableObject, IStatusRow
+{
+    public CatalogItem Item { get; } = item;
+
+    public string Id => Item.Id;
+
+    public ItemKind Kind => Item.Kind;
+
+    /// <summary>The design's "kind" column: <c>dotfile</c>, <c>package</c>, <c>setting</c>, <c>manual</c>, <c>wish</c>.</summary>
+    public string KindLabel => Item.Kind.ToString().ToLowerInvariant();
+
+    /// <summary>The design's "backend" column: the package manager, <c>chezmoi</c> for dotfiles, the check's own
+    /// tool for settings (<c>hidutil</c>, <c>defaults</c>), and <c>you</c> for manual steps and wishes.</summary>
+    public string BackendLabel => Item.Kind switch
+    {
+        ItemKind.Package => Item.Item.Backend?.ToString().ToLowerInvariant() ?? "",
+        ItemKind.Dotfile => "chezmoi",
+        ItemKind.Setting => Item.Item.Check?.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "",
+        _ => "you",
+    };
+
+    public string? Note => Item.Item.Note;
+
+    public bool IsTickable => Item.Kind is ItemKind.Manual or ItemKind.Wish;
+
+    /// <summary>The latest result, or null before the first check.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Group), nameof(Glyph), nameof(Summary), nameof(IsFixable))]
+    private ItemResult? _result;
+
+    /// <summary>A check or fix of this item is running: the view shows a spinner in place of the glyph.</summary>
+    [ObservableProperty]
+    private bool _isBusy;
+
+    /// <summary>Null until the item has a result.</summary>
+    public DisplayGroup? Group => Result is null ? null : DisplayGroups.For(Result.State);
+
+    /// <summary>A ticked manual step or wish reads ☑ (it moves to Ok); everything else uses its group's glyph.</summary>
+    public string Glyph => IsTickable && Result?.State == ItemState.Ok ? "☑" : Group?.Glyph() ?? "·";
+
+    public string Summary => Result?.Summary ?? "Not checked yet.";
+
+    public bool IsFixable => Result?.State.IsFixable() == true;
+}
+
+/// <summary>A group of the Items pane, its items sorted by id.</summary>
+public sealed partial class GroupViewModel : ObservableObject, IStatusRow
+{
+    public GroupViewModel(DisplayGroup group, bool isExpanded)
+    {
+        Group = group;
+        _isExpanded = isExpanded;
+        Items.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(Count));
+            OnPropertyChanged(nameof(Header));
+        };
+    }
+
+    public DisplayGroup Group { get; }
+
+    public ObservableCollection<ItemViewModel> Items { get; } = [];
+
+    [ObservableProperty]
+    private bool _isExpanded;
+
+    public int Count => Items.Count;
+
+    /// <summary><c>Drifted (3)</c>; the view adds <c>▾</c>/<c>▸</c> by <see cref="IsExpanded"/>.</summary>
+    public string Header => $"{Group.Title()} ({Count})";
+
+    internal void Insert(ItemViewModel item)
+    {
+        var at = 0;
+        while (at < Items.Count && string.Compare(Items[at].Id, item.Id, StringComparison.OrdinalIgnoreCase) < 0)
+        {
+            at++;
+        }
+
+        Items.Insert(at, item);
+    }
+}
+
+/// <summary>The <c>3 Log</c> view: everything fixes print, newest last, capped so a long session can't grow
+/// without bound.</summary>
+public sealed class LogViewModel
+{
+    public const int MaxLines = 5000;
+
+    public ObservableCollection<string> Lines { get; } = [];
+
+    public void Append(string line)
+    {
+        Lines.Add(line);
+        while (Lines.Count > MaxLines)
+        {
+            Lines.RemoveAt(0);
+        }
+    }
+}
+
+/// <summary>Updates that bound views see must happen on the UI thread. The TUI's host posts to Avalonia's
+/// dispatcher; tests and the CLI run updates in place.</summary>
+public interface IUiDispatcher
+{
+    void Post(Action action);
+}
+
+/// <summary>Runs every update immediately, on whatever thread asked.</summary>
+public sealed class ImmediateDispatcher : IUiDispatcher
+{
+    public static ImmediateDispatcher Instance { get; } = new();
+
+    public void Post(Action action) => action();
+}

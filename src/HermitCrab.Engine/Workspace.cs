@@ -27,14 +27,23 @@ public sealed class Workspace
     /// <param name="diagnostics">Warnings from loading: spec warnings, items no native file lists, a native file
     /// that couldn't be read. Errors stop the load, so a loaded workspace has none.</param>
     /// <param name="revision">The spec repo's branch and commit, when it's a git repo.</param>
+    /// <param name="checker">The checker <see cref="CheckAsync"/> uses; <see cref="Checker.Default"/> when null.
+    /// Tests pass one with scripted backends.</param>
     public Workspace(
-        CheckContext context, IReadOnlyList<CatalogItem> items, IReadOnlyList<SpecDiagnostic> diagnostics, SourceRevision? revision = null)
+        CheckContext context,
+        IReadOnlyList<CatalogItem> items,
+        IReadOnlyList<SpecDiagnostic> diagnostics,
+        SourceRevision? revision = null,
+        Checker? checker = null)
     {
         Context = context;
         Items = items;
         Diagnostics = diagnostics;
         Revision = revision;
+        _checker = checker ?? Checker.Default();
     }
+
+    private readonly Checker _checker;
 
     /// <summary>The spec repo's <c>branch@sha</c>, as of loading; null when it isn't a git repo.</summary>
     public SourceRevision? Revision { get; }
@@ -165,7 +174,7 @@ public sealed class Workspace
     /// streaming results as they arrive. "As it is now" matters: a manual step ticked a moment ago rechecks as
     /// ok, because the check reads the current fleet state, not the one loaded at startup.</summary>
     public IAsyncEnumerable<ItemResult> CheckAsync(IEnumerable<CatalogItem>? items = null, CancellationToken ct = default) =>
-        Checker.Default().CheckAsync(items?.ToList() ?? Items, Context, ct);
+        _checker.CheckAsync(items?.ToList() ?? Items, Context, ct);
 
     /// <summary>
     /// Apply a fix plan, one fix at a time: a second fix asked for while one runs waits for it, because two
