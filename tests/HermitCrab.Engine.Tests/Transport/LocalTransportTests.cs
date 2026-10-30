@@ -84,6 +84,25 @@ public sealed class LocalTransportTests
     }
 
     [TestMethod]
+    public async Task Output_lines_arrive_while_the_command_is_still_running()
+    {
+        // One line, a pause, another line: the first must reach the listener before the command ends, or it's
+        // not streaming at all (a log view would sit empty for a whole `chezmoi apply`).
+        var request = OperatingSystem.IsWindows()
+            ? CommandRequest.Of("powershell.exe", "-NoProfile", "-Command", "'one'; [Console]::Out.Flush(); Start-Sleep -Milliseconds 800; 'two'")
+            : CommandRequest.Of("/bin/sh", "-c", "echo one; sleep 0.8; echo two");
+        var arrivals = new List<(string Line, DateTime At)>();
+
+        var result = await _transport.RunAsync(request with { OnOutputLine = line => arrivals.Add((line, DateTime.UtcNow)) });
+        var finished = DateTime.UtcNow;
+
+        result.Ok.Should().BeTrue(result.Stderr);
+        arrivals.Select(a => a.Line.Trim()).Should().Equal("one", "two");
+        (finished - arrivals[0].At).Should().BeGreaterThan(TimeSpan.FromMilliseconds(500), "the first line came before the pause, not at the end");
+        result.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Should().Equal("one", "two");
+    }
+
+    [TestMethod]
     public async Task Reads_a_missing_file_as_null()
     {
         (await _transport.ReadFileAsync(Path.Combine(_dir, "nope", "hermitcrab.yaml"))).Should().BeNull();

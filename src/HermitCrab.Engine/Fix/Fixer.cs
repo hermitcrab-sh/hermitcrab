@@ -107,8 +107,9 @@ public sealed class Fixer
     }
 
     /// <summary>Apply the plan: delete each script's state entry, then one <c>chezmoi apply</c> over every target.
-    /// Re-check the items afterwards; this only reports whether chezmoi itself succeeded.</summary>
-    public async Task<FixOutcome> ApplyAsync(FixPlan plan, CheckContext context, CancellationToken ct = default)
+    /// Re-check the items afterwards; this only reports whether chezmoi itself succeeded. <c>onOutputLine</c> gets
+    /// each line chezmoi (and the scripts it runs) prints, as it arrives.</summary>
+    public async Task<FixOutcome> ApplyAsync(FixPlan plan, CheckContext context, Action<string>? onOutputLine = null, CancellationToken ct = default)
     {
         if (plan.IsEmpty)
         {
@@ -129,7 +130,7 @@ public sealed class Fixer
         // --force: chezmoi otherwise stops to ask before overwriting a file edited by hand, and with no terminal
         // the question hits end-of-input and the whole apply fails. The user has already confirmed this plan,
         // whose descriptions say which files get overwritten, so HermitCrab's confirmation stands in for chezmoi's.
-        var apply = await RunAsync(context, ["apply", "--force", .. plan.Actions.Select(a => a.Target).Distinct()], ApplyTimeout, ct).ConfigureAwait(false);
+        var apply = await RunAsync(context, ["apply", "--force", .. plan.Actions.Select(a => a.Target).Distinct()], ApplyTimeout, ct, onOutputLine).ConfigureAwait(false);
         var output = string.Join('\n', new[] { apply.Stdout.Trim(), apply.Stderr.Trim() }.Where(s => s.Length > 0));
         return apply.Ok
             ? new FixOutcome(true, "chezmoi apply finished.", output)
@@ -242,7 +243,12 @@ public sealed class Fixer
 
     private static ItemResult Refuse(ItemResult result, string why) => result with { Summary = $"Can't fix: {why}" };
 
-    private static Task<CliResult> RunAsync(CheckContext context, string[] args, TimeSpan timeout, CancellationToken ct) =>
+    private static Task<CliResult> RunAsync(
+        CheckContext context, string[] args, TimeSpan timeout, CancellationToken ct, Action<string>? onOutputLine = null) =>
         ToolLocator.RunAsync(context.Transport, ToolLocator.Chezmoi(context.Target), exe =>
-            new CommandRequest(exe, ["--source", context.SourceDirectory, "--no-tty", .. args]) { Timeout = timeout }, ct);
+            new CommandRequest(exe, ["--source", context.SourceDirectory, "--no-tty", .. args])
+            {
+                Timeout = timeout,
+                OnOutputLine = onOutputLine,
+            }, ct);
 }

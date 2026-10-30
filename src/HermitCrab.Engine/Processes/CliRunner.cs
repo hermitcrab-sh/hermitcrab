@@ -33,6 +33,8 @@ public static class CliRunner
     /// <param name="env">Extra environment entries layered over the inherited environment.</param>
     /// <param name="stdin">Written to the child's standard input, which is then CLOSED — commands that read
     /// to EOF (<c>check-ignore --stdin</c>, <c>update-ref --stdin</c>) never answer until it is.</param>
+    /// <param name="onLine">Called with each output line as it arrives (stdout and stderr, never two at once); the
+    /// result still carries the full output. Null reads each pipe to the end in one go.</param>
     public static async Task<CliResult> RunAsync(
         string exe,
         string? cwd,
@@ -40,7 +42,8 @@ public static class CliRunner
         CancellationToken ct = default,
         TimeSpan? timeout = null,
         IReadOnlyDictionary<string, string>? env = null,
-        string? stdin = null)
+        string? stdin = null,
+        Action<string>? onLine = null)
     {
         var psi = new ProcessStartInfo(exe)
         {
@@ -97,8 +100,12 @@ public static class CliRunner
             // stream to the end before touching the other deadlocks, and without a timeout it deadlocks
             // permanently. Same reason stdin can't be written inline: a payload past the buffer blocks against
             // output nobody is reading yet.
-            var stdoutTask = process.StandardOutput.ReadToEndAsync(token);
-            var stderrTask = process.StandardError.ReadToEndAsync(token);
+            // With a line listener (a log view streaming a long `chezmoi apply`), read line by line and hand each
+            // line over as it arrives; the full text is still collected and returned. Lines from the two pipes
+            // are serialized through one lock, so a listener never sees two at once.
+            var lineGate = new object();
+            var stdoutTask = onLine is null ? process.StandardOutput.ReadToEndAsync(token) : ReadLinesAsync(process.StandardOutput, onLine, lineGate, token);
+            var stderrTask = onLine is null ? process.StandardError.ReadToEndAsync(token) : ReadLinesAsync(process.StandardError, onLine, lineGate, token);
             var stdinTask = stdin is null ? Task.CompletedTask : WriteStdinAsync(process, stdin);
 
             try
@@ -139,6 +146,21 @@ public static class CliRunner
     /// Never throws; a missing tool is a <c>false</c>, not an exception.</summary>
     public static async Task<bool> ExistsAsync(string exe, CancellationToken ct = default) =>
         (await RunAsync(exe, null, ["--version"], ct, TimeSpan.FromSeconds(10)).ConfigureAwait(false)).Ok;
+
+    private static async Task<string> ReadLinesAsync(StreamReader reader, Action<string> onLine, object gate, CancellationToken ct)
+    {
+        var all = new System.Text.StringBuilder();
+        while (await reader.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
+        {
+            all.Append(line).Append('\n');
+            lock (gate)
+            {
+                onLine(line);
+            }
+        }
+
+        return all.ToString();
+    }
 
     private static async Task WriteStdinAsync(Process process, string payload)
     {

@@ -52,6 +52,10 @@ public sealed record CommandRequest(string Executable, IReadOnlyList<string> Arg
     /// <summary>Per-command ceiling; <see cref="CliRunner.DefaultTimeout"/> when null.</summary>
     public TimeSpan? Timeout { get; init; }
 
+    /// <summary>Called with each line of output (stdout and stderr, one at a time) as it arrives, for a view that
+    /// streams a long run. The result still carries the full output. Null: just collect it.</summary>
+    public Action<string>? OnOutputLine { get; init; }
+
     /// <summary>Shorthand for the common case.</summary>
     public static CommandRequest Of(string executable, params string[] arguments) => new(executable, arguments);
 

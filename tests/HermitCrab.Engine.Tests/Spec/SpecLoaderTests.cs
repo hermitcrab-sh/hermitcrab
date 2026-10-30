@@ -114,6 +114,24 @@ public sealed class SpecLoaderTests
     }
 
     [TestMethod]
+    public void A_setting_can_say_what_its_check_should_find()
+    {
+        var setting = Parse("""
+            items:
+              - id: caps-to-escape
+                kind: setting
+                check: hidutil property --get UserKeyMapping
+                apply: .chezmoiscripts/run_onchange_caps-to-escape.sh
+                expected: "{ Src: 0x700000039 → Dst: 0x700000029 }"
+            """).Spec!.Items.Single();
+
+        setting.Expected.Should().Be("{ Src: 0x700000039 → Dst: 0x700000029 }");
+
+        Errors(Parse("items:\n  - id: m\n    kind: manual\n    expected: yes\n")).Should().Equal(
+            "4:5: error: Item `m`: `expected` only applies to setting items, not manual.");
+    }
+
+    [TestMethod]
     public void Every_problem_is_reported_in_one_pass()
     {
         var result = Parse("""

@@ -6,6 +6,13 @@ namespace HermitCrab.Engine.Fleet;
 /// <param name="On">When, if the file says; a hand-edited <c>done</c> has no date.</param>
 public sealed record ManualTick(DateOnly? On);
 
+/// <summary>One item's last recorded result.</summary>
+/// <param name="State">What the check found.</param>
+/// <param name="At">When, if that differs from the file's <see cref="FleetState.CheckedAt"/>. Null means "as of
+/// <c>checked</c>", which is true of everything the latest check recorded; only a result carried forward from an
+/// earlier check has its own time. Keeping it null otherwise means re-checking doesn't rewrite every line.</param>
+public sealed record RecordedResult(ItemState State, DateTimeOffset? At = null);
+
 /// <summary>
 /// Where one machine stands: <c>fleet/&lt;hostname&gt;.yaml</c> beside the spec. The spec says what every
 /// machine should have; this says which manual steps are done here and what the last check found. Immutable —
@@ -19,9 +26,13 @@ public sealed record FleetState(string Host)
     /// <summary>When <see cref="Results"/> were recorded.</summary>
     public DateTimeOffset? CheckedAt { get; init; }
 
-    /// <summary>The last check's state per item id. States only: summaries carry volatile tool output that
+    /// <summary>The last recorded result per item id. States only: summaries carry volatile tool output that
     /// would make every check a noisy Git diff.</summary>
-    public IReadOnlyDictionary<string, ItemState> Results { get; init; } = new Dictionary<string, ItemState>();
+    public IReadOnlyDictionary<string, RecordedResult> Results { get; init; } = new Dictionary<string, RecordedResult>();
+
+    /// <summary>The item's last recorded result and when it was found, or null if it has none.</summary>
+    public (ItemState State, DateTimeOffset? At)? LastResult(string id) =>
+        Results.TryGetValue(id, out var result) ? (result.State, result.At ?? CheckedAt) : null;
 
     public bool IsTicked(string id) => Manual.ContainsKey(id);
 
@@ -35,12 +46,27 @@ public sealed record FleetState(string Host)
         return this with { Manual = manual };
     }
 
-    /// <summary>Replace the recorded results with this check's. Items no longer checked drop out.</summary>
-    public FleetState WithResults(IEnumerable<ItemResult> results, DateTimeOffset at) => this with
+    /// <summary>
+    /// Record this check's results. Items not in it drop out. One exception keeps the design's "last local
+    /// result": a <see cref="ItemState.CantCheckHere"/> never overwrites an earlier real result. Checked over SSH,
+    /// a Dock setting says "can't check here", but the file keeps the <c>ok</c> found in the last desktop session,
+    /// with that session's time.
+    /// </summary>
+    public FleetState WithResults(IEnumerable<ItemResult> results, DateTimeOffset at)
     {
-        CheckedAt = at,
-        Results = results.GroupBy(r => r.Id).ToDictionary(g => g.Key, g => g.Last().State),
-    };
+        var recorded = new Dictionary<string, RecordedResult>(StringComparer.Ordinal);
+        foreach (var result in results)
+        {
+            recorded[result.Id] =
+                result.State == ItemState.CantCheckHere
+                && Results.TryGetValue(result.Id, out var earlier)
+                && earlier.State != ItemState.CantCheckHere
+                    ? earlier with { At = earlier.At ?? CheckedAt }
+                    : new RecordedResult(result.State);
+        }
+
+        return this with { CheckedAt = at, Results = recorded };
+    }
 
     /// <summary>Whether recording <paramref name="other"/> would change anything but the timestamp — so a caller
     /// can skip rewriting (and re-committing) a file whose only change would be <see cref="CheckedAt"/>.</summary>

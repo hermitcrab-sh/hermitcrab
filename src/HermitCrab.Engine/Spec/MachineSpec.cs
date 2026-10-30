@@ -67,6 +67,10 @@ public sealed record SpecItem(string Id, ItemKind Kind)
     /// <summary><see cref="ItemKind.Setting"/>: the script, run through chezmoi, that puts it in place.</summary>
     public string? Apply { get; init; }
 
+    /// <summary><see cref="ItemKind.Setting"/>: what the check should find, for display beside what it actually
+    /// printed ("expected vs got"). Display only: the check's exit code still decides the state.</summary>
+    public string? Expected { get; init; }
+
     /// <summary><see cref="ItemKind.Package"/>: which package manager's file lists it.</summary>
     public PackageBackend? Backend { get; init; }
 

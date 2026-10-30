@@ -1,5 +1,6 @@
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Fix;
 using HermitCrab.Engine.Fleet;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
@@ -10,14 +11,41 @@ namespace HermitCrab.Engine;
 
 /// <summary>
 /// One machine and its spec repo, loaded and ready to check: the spec, the catalog merged from the native
-/// files, and this machine's fleet state. This is what the CLI, and later the TUI, start from.
+/// files, and this machine's fleet state. This is what the CLI and the TUI start from.
+///
+/// <para>It lives as long as a TUI session, so its fleet state stays current: every write (a check's results,
+/// a manual tick) updates <see cref="Context"/>, and writes happen one at a time, so a tick and a check finishing
+/// together can't overwrite each other's change to the fleet file.</para>
 /// </summary>
-/// <param name="Context">What checks and fixes run against.</param>
-/// <param name="Items">Every item, from the spec and the native files.</param>
-/// <param name="Diagnostics">Warnings from loading: spec warnings, items no native file lists, a native file
-/// that couldn't be read. Errors stop the load, so a loaded workspace has none.</param>
-public sealed record Workspace(CheckContext Context, IReadOnlyList<CatalogItem> Items, IReadOnlyList<SpecDiagnostic> Diagnostics)
+public sealed class Workspace
 {
+    private readonly SemaphoreSlim _fleetGate = new(1, 1);
+    private readonly SemaphoreSlim _fixGate = new(1, 1);
+
+    /// <param name="context">What checks and fixes run against.</param>
+    /// <param name="items">Every item, from the spec and the native files.</param>
+    /// <param name="diagnostics">Warnings from loading: spec warnings, items no native file lists, a native file
+    /// that couldn't be read. Errors stop the load, so a loaded workspace has none.</param>
+    /// <param name="revision">The spec repo's branch and commit, when it's a git repo.</param>
+    public Workspace(
+        CheckContext context, IReadOnlyList<CatalogItem> items, IReadOnlyList<SpecDiagnostic> diagnostics, SourceRevision? revision = null)
+    {
+        Context = context;
+        Items = items;
+        Diagnostics = diagnostics;
+        Revision = revision;
+    }
+
+    /// <summary>The spec repo's <c>branch@sha</c>, as of loading; null when it isn't a git repo.</summary>
+    public SourceRevision? Revision { get; }
+
+    /// <summary>What checks and fixes run against, including this machine's fleet state as last written.</summary>
+    public CheckContext Context { get; private set; }
+
+    public IReadOnlyList<CatalogItem> Items { get; }
+
+    public IReadOnlyList<SpecDiagnostic> Diagnostics { get; }
+
     public const string BrewfileName = "Brewfile";
     public const string WingetConfigurationName = "configuration.dsc.yaml";
 
@@ -107,7 +135,8 @@ public sealed record Workspace(CheckContext Context, IReadOnlyList<CatalogItem> 
 
         var catalog = ItemCatalog.Build(spec, sources);
         diagnostics.AddRange(catalog.Diagnostics);
-        return new WorkspaceLoad(new Workspace(context, catalog.Items, diagnostics), diagnostics, specPath);
+        var revision = await SourceRevision.ReadAsync(transport, sourceDirectory, ct).ConfigureAwait(false);
+        return new WorkspaceLoad(new Workspace(context, catalog.Items, diagnostics, revision), diagnostics, specPath);
 
         WorkspaceLoad Failed(string message) =>
             new(null, [new SpecDiagnostic(DiagnosticSeverity.Error, message, null)], sourceDirectory ?? "");
@@ -115,16 +144,80 @@ public sealed record Workspace(CheckContext Context, IReadOnlyList<CatalogItem> 
 
     /// <summary>Record a check's results in this machine's fleet file, unless only the timestamp would change —
     /// so checking repeatedly doesn't leave a commit's worth of noise each time. Returns whether it wrote.</summary>
-    public async Task<bool> RecordAsync(IEnumerable<ItemResult> results, DateTimeOffset at, CancellationToken ct = default)
-    {
-        var updated = Context.Fleet.WithResults(results, at);
-        if (updated.SameAs(Context.Fleet))
-        {
-            return false;
-        }
+    public Task<bool> RecordAsync(IEnumerable<ItemResult> results, DateTimeOffset at, CancellationToken ct = default) =>
+        UpdateFleetAsync(fleet => fleet.WithResults(results, at), ct);
 
-        await FleetFile.SaveAsync(Context.Transport, Context.SourceDirectory, updated, ct).ConfigureAwait(false);
-        return true;
+    /// <summary>Tick a manual step or wish as done on this machine, today, and save the fleet file.</summary>
+    public Task<bool> TickAsync(string id, DateOnly on, CancellationToken ct = default)
+    {
+        RequireManual(id);
+        return UpdateFleetAsync(fleet => fleet.Tick(id, on), ct);
+    }
+
+    /// <summary>Clear a manual step's or wish's tick on this machine, and save the fleet file.</summary>
+    public Task<bool> UntickAsync(string id, CancellationToken ct = default)
+    {
+        RequireManual(id);
+        return UpdateFleetAsync(fleet => fleet.Untick(id), ct);
+    }
+
+    /// <summary>Check <paramref name="items"/> (all of them when null) against this workspace as it is now,
+    /// streaming results as they arrive. "As it is now" matters: a manual step ticked a moment ago rechecks as
+    /// ok, because the check reads the current fleet state, not the one loaded at startup.</summary>
+    public IAsyncEnumerable<ItemResult> CheckAsync(IEnumerable<CatalogItem>? items = null, CancellationToken ct = default) =>
+        Checker.Default().CheckAsync(items?.ToList() ?? Items, Context, ct);
+
+    /// <summary>
+    /// Apply a fix plan, one fix at a time: a second fix asked for while one runs waits for it, because two
+    /// <c>chezmoi apply</c> runs must never overlap (they share chezmoi's state file and the user's dotfiles).
+    /// <paramref name="onOutputLine"/> gets every line chezmoi and its scripts print, as they print it.
+    /// </summary>
+    public async Task<FixOutcome> ApplyFixAsync(FixPlan plan, Action<string>? onOutputLine = null, CancellationToken ct = default)
+    {
+        await _fixGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            return await new Fixer().ApplyAsync(plan, Context, onOutputLine, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _fixGate.Release();
+        }
+    }
+
+    /// <summary>The item's last recorded result and when, from the fleet file: what a "can't check here" item
+    /// shows as its last local result.</summary>
+    public (ItemState State, DateTimeOffset? At)? LastResult(string id) => Context.Fleet.LastResult(id);
+
+    // Read, change and write the fleet file as one step, and keep Context in step with what's on disk.
+    private async Task<bool> UpdateFleetAsync(Func<FleetState, FleetState> change, CancellationToken ct)
+    {
+        await _fleetGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var current = Context.Fleet;
+            var updated = change(current);
+            if (updated.SameAs(current))
+            {
+                return false;
+            }
+
+            await FleetFile.SaveAsync(Context.Transport, Context.SourceDirectory, updated, ct).ConfigureAwait(false);
+            Context = Context with { Fleet = updated };
+            return true;
+        }
+        finally
+        {
+            _fleetGate.Release();
+        }
+    }
+
+    private void RequireManual(string id)
+    {
+        if (!Items.Any(i => i.Id == id && i.Kind is ItemKind.Manual or ItemKind.Wish))
+        {
+            throw new InvalidOperationException($"`{id}` isn't a manual step or wish, so it can't be ticked.");
+        }
     }
 
     private static readonly string[] HermitCrabFiles = [SpecLoader.FileName, BrewfileName, WingetConfigurationName];
@@ -138,3 +231,27 @@ public sealed record Workspace(CheckContext Context, IReadOnlyList<CatalogItem> 
 
 /// <summary>A workspace, or why there isn't one. <see cref="Source"/> names the file the diagnostics are about.</summary>
 public sealed record WorkspaceLoad(Workspace? Workspace, IReadOnlyList<SpecDiagnostic> Diagnostics, string Source);
+
+/// <summary>Where the spec repo is in git: what the status bar shows as <c>main@4f2a1c</c>.</summary>
+/// <param name="Branch">The checked-out branch; null when HEAD is detached.</param>
+/// <param name="Sha">The short commit id.</param>
+public sealed record SourceRevision(string? Branch, string Sha)
+{
+    /// <inheritdoc/>
+    public override string ToString() => Branch is null ? Sha : $"{Branch}@{Sha}";
+
+    /// <summary>Ask git, through the transport; null when the directory isn't a git repo or git isn't there.</summary>
+    public static async Task<SourceRevision?> ReadAsync(ITransport transport, string directory, CancellationToken ct = default)
+    {
+        var sha = await transport.RunAsync(
+            new CommandRequest("git", ["-C", directory, "rev-parse", "--short", "HEAD"]) { Timeout = TimeSpan.FromSeconds(10) }, ct).ConfigureAwait(false);
+        if (!sha.Ok || sha.Stdout.Trim() is not { Length: > 0 } id)
+        {
+            return null;
+        }
+
+        var branch = await transport.RunAsync(
+            new CommandRequest("git", ["-C", directory, "branch", "--show-current"]) { Timeout = TimeSpan.FromSeconds(10) }, ct).ConfigureAwait(false);
+        return new SourceRevision(branch.Ok && branch.Stdout.Trim() is { Length: > 0 } name ? name : null, id);
+    }
+}

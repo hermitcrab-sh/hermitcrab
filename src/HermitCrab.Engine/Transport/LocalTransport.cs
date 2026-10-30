@@ -24,7 +24,8 @@ public sealed class LocalTransport : ITransport
             ct,
             request.Timeout,
             request.Environment,
-            request.Stdin);
+            request.Stdin,
+            request.OnOutputLine);
 
     /// <inheritdoc/>
     public async Task<string?> ReadFileAsync(string path, CancellationToken ct = default)

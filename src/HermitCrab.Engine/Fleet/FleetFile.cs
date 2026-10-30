@@ -88,7 +88,7 @@ public static class FleetFile
         }
 
         var manual = new Dictionary<string, ManualTick>(StringComparer.Ordinal);
-        var results = new Dictionary<string, ItemState>(StringComparer.Ordinal);
+        var results = new Dictionary<string, RecordedResult>(StringComparer.Ordinal);
 
         foreach (var (keyNode, value) in root.Children)
         {
@@ -140,9 +140,24 @@ public static class FleetFile
                         if (idNode is YamlScalarNode { Value: { Length: > 0 } id }
                             && stateNode is YamlScalarNode { Value: { } key })
                         {
-                            if (ItemStates.FromKey(key) is { } s)
+                            // "ok", or "ok 2026-09-30T09:14:00Z" for a result carried forward from an earlier check.
+                            var parts = key.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                            DateTimeOffset? when = null;
+                            if (parts.Length == 2)
                             {
-                                results[id] = s;
+                                if (DateTimeOffset.TryParse(parts[1], CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed))
+                                {
+                                    when = parsed;
+                                }
+                                else
+                                {
+                                    Warn($"Result for `{id}` has `{parts[1]}` where a timestamp should be; ignoring the time.", stateNode);
+                                }
+                            }
+
+                            if (parts.Length > 0 && ItemStates.FromKey(parts[0]) is { } s)
+                            {
+                                results[id] = new RecordedResult(s, when);
                             }
                             else
                             {
@@ -205,9 +220,11 @@ public static class FleetFile
         {
             emitter.Emit(new Scalar("results"));
             emitter.Emit(new MappingStart());
-            foreach (var (id, itemState) in state.Results.OrderBy(p => p.Key, StringComparer.Ordinal))
+            foreach (var (id, result) in state.Results.OrderBy(p => p.Key, StringComparer.Ordinal))
             {
-                Scalar(emitter, id, itemState.Key());
+                Scalar(emitter, id, result.At is { } when
+                    ? $"{result.State.Key()} {when.UtcDateTime.ToString(TimestampFormat, CultureInfo.InvariantCulture)}"
+                    : result.State.Key());
             }
 
             emitter.Emit(new MappingEnd());

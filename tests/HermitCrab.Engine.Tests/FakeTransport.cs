@@ -71,8 +71,18 @@ internal sealed class FakeTransport : ITransport
             matched = _rules.FirstOrDefault(r => r.Match(request)).Result;
         }
 
-        return Task.FromResult(matched?.Invoke(request)
-            ?? Results.Fail($"FakeTransport had no rule for `{request}`"));
+        var result = matched?.Invoke(request) ?? Results.Fail($"FakeTransport had no rule for `{request}`");
+
+        // Stream the scripted output line by line, the way the real runner does when asked to.
+        if (request.OnOutputLine is { } onLine)
+        {
+            foreach (var line in (result.Stdout + result.Stderr).Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                onLine(line.TrimEnd('\r'));
+            }
+        }
+
+        return Task.FromResult(result);
     }
 
     public Task<string?> ReadFileAsync(string path, CancellationToken ct = default)
@@ -80,10 +90,18 @@ internal sealed class FakeTransport : ITransport
         lock (_gate) { return Task.FromResult(_files.GetValueOrDefault(path)); }
     }
 
-    public Task WriteFileAsync(string path, string contents, CancellationToken ct = default)
+    /// <summary>Make every write take this long, so two writers started together really overlap. Without it,
+    /// writes complete synchronously and a race between them can't happen in a test.</summary>
+    public TimeSpan WriteDelay { get; set; }
+
+    public async Task WriteFileAsync(string path, string contents, CancellationToken ct = default)
     {
+        if (WriteDelay > TimeSpan.Zero)
+        {
+            await Task.Delay(WriteDelay, ct);
+        }
+
         lock (_gate) { _files[path] = contents; }
-        return Task.CompletedTask;
     }
 
     public Task DeleteFileAsync(string path, CancellationToken ct = default)
