@@ -2,6 +2,7 @@ using System.Reflection;
 using Avalloy.Preferences;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Threading;
 using Consolonia;
 using Consolonia.Themes;
 using HermitCrab.Engine.Transport;
@@ -20,6 +21,13 @@ public static class TuiHost
     public static int Run(string? source)
     {
         Source = source;
+
+        // Claim the UI thread before Consolonia starts. A GUI terminal settles its size while we start, and
+        // Consolonia's resize handler posts to Dispatcher.UIThread from a background thread. If that gets there
+        // first, the background thread owns the dispatcher, and creating the window on this one throws.
+        // Seen in Ghostty, 2026-11-01; tests/e2e/tui-answering-terminal.py reproduces it.
+        _ = Dispatcher.UIThread;
+
         AppBuilder.Configure<TuiApp>()
             .UseConsolonia()
             .UseAutoDetectedConsole()
