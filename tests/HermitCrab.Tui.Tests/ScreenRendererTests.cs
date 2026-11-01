@@ -3,6 +3,7 @@ using System.Text.Json;
 using HermitCrab.Engine;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Tests;
+using HermitCrab.Engine.Transport;
 using HermitCrab.Tui.Render;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
@@ -17,9 +18,9 @@ namespace HermitCrab.Tui.Tests;
 [TestClass]
 public sealed class ScreenRendererTests
 {
-    private static async Task<(ShellViewModel Shell, StatusRig.Rig Rig)> Build(int columns = 156, int rows = 42)
+    private static async Task<(ShellViewModel Shell, StatusRig.Rig Rig)> Build(int columns = 156, int rows = 42, SessionKind session = SessionKind.Desktop)
     {
-        var rig = StatusRig.Build();
+        var rig = StatusRig.Build(session: session);
         rig.Transport.Expect(c => c.Arguments.Contains("diff"), Results.Ok(
             "--- a/.zshrc\n+++ b/.zshrc\n@@ -1,2 +1,2 @@\n eval \"$(starship init zsh)\"\n-alias ll=\"ls -la\"\n+alias ll=\"eza -la --git\"\n"));
         await rig.Status.CheckAsync();
@@ -133,6 +134,36 @@ public sealed class ScreenRendererTests
     }
 
     [TestMethod]
+    public async Task At_the_120_column_breakpoint_the_detail_narrows_so_the_list_keeps_its_columns()
+    {
+        var (shell, _) = await Build(120, 30);
+
+        var screen = new ScreenRenderer().Render(shell, 120, 30);
+
+        ScreenRenderer.RightWidthFor(120).Should().BeLessThan(ScreenRenderer.RightWidth);
+        At(screen, "╭─ [4] .zshrc").X.Should().Be(120 - ScreenRenderer.RightWidthFor(120));
+        Row(screen, "~ .zshrc").Should().MatchRegex(@"~ \.zshrc +dotfile +chezmoi", "the kind column still fits");
+    }
+
+    [TestMethod]
+    public async Task Over_ssh_a_cant_check_group_says_it_needs_a_local_session_only_when_that_is_why()
+    {
+        var (shell, rig) = await Build(session: SessionKind.Ssh);
+        rig.Backend.Answers["dock-autohide"] = (Engine.Status.ItemState.CantCheckHere, "Needs a logged-in desktop session.", null);
+        await rig.Status.CheckAsync();
+
+        var screen = new ScreenRenderer().Render(shell, 156, 42);
+        Row(screen, "▾ Can't check here (1)").Should().Contain("▾ Can't check here (1) — needs local session");
+        screen.RowText(41).Should().StartWith(" SSH ");
+
+        // A brew package on this list can't be checked for another reason; the suffix would then be untrue.
+        rig.Backend.Answers["git"] = (Engine.Status.ItemState.CantCheckHere, "Homebrew isn't on this machine.", null);
+        await rig.Status.CheckAsync();
+        screen = new ScreenRenderer().Render(shell, 156, 42);
+        Row(screen, "▾ Can't check here (2)").Should().NotContain("needs local session");
+    }
+
+    [TestMethod]
     public async Task The_list_scrolls_to_keep_the_selection_on_screen()
     {
         var (shell, _) = await Build(80, 14);
@@ -221,6 +252,37 @@ public sealed class ScreenRendererTests
     }
 
     [TestMethod]
+    public async Task The_board_draws_a_column_per_state_cards_and_the_drawer()
+    {
+        var (shell, _) = await Build();
+        await shell.HandleKeyAsync(KeyPress.Of('v'));
+        await shell.HandleKeyAsync(KeyPress.Of('j'));
+
+        var screen = new ScreenRenderer().Render(shell, 156, 42);
+
+        screen.RowText(0).Should().StartWith(" test-mac  6 items · 1 ok · 17%  ");
+        var columns = new[] { "~ Drifted 2", "✗ Missing 1", "⊘ Can't check here 1", "☐ Manual 1" }.Select(t => At(screen, t)).ToList();
+        columns.Select(c => c.Y).Distinct().Should().ContainSingle("the columns sit side by side");
+        columns.Select(c => c.X).Should().BeInAscendingOrder();
+        screen.Find("✓ git").Should().BeNull("ok items are only counted");
+
+        var caps = At(screen, "~ caps-to-escape");
+        screen[caps.X + 2, caps.Y].Should().Be(new Cell('c', Tokens.Accent100, Tokens.Accent900), "the selected card");
+        screen[caps.X - 2, caps.Y - 1].Should().Be(new Cell('╭', Tokens.Accent600, Tokens.Accent900));
+        var dock = At(screen, "⊘ dock-autohide");
+        screen[dock.X - 2, dock.Y - 1].Ch.Should().Be('╭');
+        screen[dock.X, dock.Y - 1].Ch.Should().Be('┄', "a can't-check card is dashed");
+        Row(screen, "F fix column").Should().Contain("␣ tick · commits to fleet/");
+
+        Row(screen, "╭─ caps-to-escape ─").Should().NotBeNull("the drawer is titled with the selected item");
+        var expected = At(screen, "{ Src: 0x700000039");
+        screen[expected.X, expected.Y].Fg.Should().Be(Tokens.OkFg, "expected in green");
+        var got = At(screen, "(null)");
+        screen[got.X, got.Y].Fg.Should().Be(Tokens.MissingFg, "got in rose");
+        screen.RowText(41).TrimEnd().Should().EndWith("h/l column · j/k card · f fix · ^p palette · ? help");
+    }
+
+    [TestMethod]
     public void Every_token_the_renderer_uses_is_in_the_theme_preset()
     {
         var theme = ThemeTokens();
@@ -236,7 +298,7 @@ public sealed class ScreenRendererTests
         var (shell, _) = await Build();
         var renderer = new ScreenRenderer();
         var screens = new List<CellBuffer> { renderer.Render(shell, 156, 42), renderer.Render(shell, 80, 24), renderer.Render(shell, 50, 20) };
-        foreach (var key in new[] { KeyPress.CtrlOf('p'), KeyPress.Named(KeyName.Escape), KeyPress.Of('?') })
+        foreach (var key in new[] { KeyPress.CtrlOf('p'), KeyPress.Named(KeyName.Escape), KeyPress.Of('?'), KeyPress.Of('x'), KeyPress.Of('v') })
         {
             await shell.HandleKeyAsync(key);
             screens.Add(renderer.Render(shell, 156, 42));

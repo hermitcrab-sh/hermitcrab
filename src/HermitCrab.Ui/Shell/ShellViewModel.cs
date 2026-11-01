@@ -136,6 +136,11 @@ public sealed partial class ShellViewModel : ObservableObject
         {
             Focus = Pane.Items;
         }
+
+        if (Layout == LayoutMode.Compact)
+        {
+            Board = false;   // four columns don't fit under 60
+        }
     }
 
     // ── Keys ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -166,6 +171,11 @@ public sealed partial class ShellViewModel : ObservableObject
         if (Global(key) is { } global)
         {
             return global;
+        }
+
+        if (Board && BoardKey(key))
+        {
+            return Task.CompletedTask;
         }
 
         if (key.Key == KeyName.Tab)
@@ -446,9 +456,8 @@ public sealed partial class ShellViewModel : ObservableObject
                 () => !s.IsChecking, () => s.CheckAsync()),
             new("view.log", () => View == ShellView.Log ? "Back to Status" : "Show the Log", "L",
                 () => true, () => Toggle(ShellView.Log)) { Hint = "log" },
-            // Not built yet: kept in the table so v answers and its hint holds the design's place, but closed, so
-            // the palette doesn't offer it.
-            new("view.board", () => "Board view", "v", () => false, () => Task.CompletedTask) { Hint = "board" },
+            new("view.board", () => Board ? "List view" : "Board view", "v",
+                () => Layout != LayoutMode.Compact, () => Do(ToggleBoard)) { Hint = "board" },
             new("filter", () => Status.Filter.IsEmpty ? "Filter the list" : "Change the filter", "/",
                 () => true, () => Do(() => Open(Overlay.Filter))) { Hint = "filter" },
             new("command-line", () => "Command line", ":", () => true, () => Do(() => Open(Overlay.CommandLine))) { Hint = "cmd" },
@@ -551,6 +560,17 @@ public sealed partial class ShellViewModel : ObservableObject
     /// <summary>The status bar's key hints, in the design's order, for the commands that have one.</summary>
     public IEnumerable<(string Key, string Label)> Hints(LayoutMode layout)
     {
+        if (Board)
+        {
+            // Design 1c's status bar: the board's own movement keys first.
+            yield return ("h/l", "column");
+            yield return ("j/k", "card");
+            yield return ("f", "fix");
+            yield return ("^p", "palette");
+            yield return ("?", "help");
+            yield break;
+        }
+
         string[] ids = layout == LayoutMode.Wide
             ? ["fix.selected", "fix.group", "tick", "view.board", "view.log", "command-line", "palette"]
             : ["fix.selected", "command-line", "help"];
@@ -559,6 +579,97 @@ public sealed partial class ShellViewModel : ObservableObject
             var command = Commands.First(c => c.Id == id);
             yield return (command.Key, command.Hint ?? command.Id);
         }
+    }
+
+    // ── Board (design 1c) ───────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The board's columns, left to right. Ok items are only counted, in the header.</summary>
+    public static IReadOnlyList<DisplayGroup> BoardColumns { get; } =
+        [DisplayGroup.Drifted, DisplayGroup.Missing, DisplayGroup.CantCheck, DisplayGroup.Manual];
+
+    /// <summary><c>v</c>: the status as a board of state columns instead of a list. The selection is kept.</summary>
+    [ObservableProperty]
+    private bool _board;
+
+    /// <summary>The column holding the selection: the selected item's or group's state, else the first.</summary>
+    public int BoardColumn => Status.SelectedGroup is { } g && BoardColumns.Contains(g.Group) ? IndexOf(g.Group) : 0;
+
+    /// <summary>A column's cards: its group's items that pass the filter.</summary>
+    public IReadOnlyList<ItemViewModel> Cards(DisplayGroup column) =>
+        Status.Visible(Status.Groups.First(g => g.Group == column));
+
+    private static int IndexOf(DisplayGroup column)
+    {
+        for (var i = 0; i < BoardColumns.Count; i++)
+        {
+            if (BoardColumns[i] == column)
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private void ToggleBoard()
+    {
+        Board = !Board;
+        if (Board && !(Status.SelectedGroup is { } g && BoardColumns.Contains(g.Group)))
+        {
+            // Ok isn't on the board: start on the first card there is.
+            SelectCard(BoardColumns.FirstOrDefault(c => Cards(c).Count > 0, BoardColumns[0]), 0);
+        }
+    }
+
+    /// <summary>The board's movement keys: h/l (and ←→) between columns, j/k (and ↑↓) between cards, esc back
+    /// to the list.</summary>
+    private bool BoardKey(KeyPress key)
+    {
+        var column = BoardColumn;
+        var cards = Cards(BoardColumns[column]);
+        var card = -1;
+        for (var i = 0; i < cards.Count; i++)
+        {
+            if (ReferenceEquals(cards[i], Status.SelectedItem))
+            {
+                card = i;
+            }
+        }
+
+        switch (key)
+        {
+            case { Char: 'h' } or { Key: KeyName.Left }:
+                SelectCard(BoardColumns[Math.Max(0, column - 1)], Math.Max(0, card));
+                return true;
+            case { Char: 'l' } or { Key: KeyName.Right }:
+                SelectCard(BoardColumns[Math.Min(BoardColumns.Count - 1, column + 1)], Math.Max(0, card));
+                return true;
+            case { Char: 'j' } or { Key: KeyName.Down }:
+                SelectCard(BoardColumns[column], card + 1);
+                return true;
+            case { Char: 'k' } or { Key: KeyName.Up }:
+                SelectCard(BoardColumns[column], Math.Max(0, card - 1));
+                return true;
+            case { Key: KeyName.Escape }:
+                Board = false;
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>Select the card at <paramref name="index"/> (clamped) in a column; an empty column selects its
+    /// group, so <c>F</c> still knows which column it's in.</summary>
+    private void SelectCard(DisplayGroup column, int index)
+    {
+        var cards = Cards(column);
+        if (cards.Count == 0)
+        {
+            Status.Selected = Status.Groups.First(g => g.Group == column);
+            return;
+        }
+
+        Status.Select(cards[Math.Clamp(index, 0, cards.Count - 1)]);
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────────
@@ -705,7 +816,7 @@ public sealed partial class ShellViewModel : ObservableObject
                 "fix.selected" or "fix.group" or "fix.dry-run" => "Nothing to fix there: only drifted and missing items can be fixed.",
                 "tick" => "Only manual steps and wishes can be ticked.",
                 "check.selected" or "check.all" when Status.IsChecking => "A check is already running.",
-                "view.board" => "The board view isn't built yet; the list is the whole status for now.",
+                "view.board" => "The board needs at least 60 columns; widen the terminal.",
                 _ => $"{command.Label()} isn't available right now.",
             };
             return Task.CompletedTask;

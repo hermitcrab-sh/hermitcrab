@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end smoke test of the TUI: the real `hermitcrab-tui` in a real terminal (tmux), against real chezmoi and
+# End-to-end smoke test of the TUI: the real `hermitcrab` (no command opens the TUI) in a real terminal (tmux), against real chezmoi and
 # Homebrew, in a throwaway HOME (tests/e2e/tui-fixture.sh). It reads the screen back with `tmux capture-pane`.
 #
 # Needs: macOS or Linux with tmux, chezmoi, brew and the .NET 10 SDK. Takes about 40 seconds.
@@ -16,8 +16,8 @@ session="hermitcrab-tui-smoke-$$"
 trap 'tmux kill-session -t "$session" 2> /dev/null; rm -rf "$(dirname "$home")"' EXIT
 
 log="$(mktemp)"
-dotnet build "$repo/src/HermitCrab.Tui" -v q -nologo > "$log" 2>&1 || { cat "$log"; echo "FAIL: build"; exit 1; }
-tui="$repo/src/HermitCrab.Tui/bin/Debug/net10.0/hermitcrab-tui.dll"
+dotnet build "$repo/src/HermitCrab.Cli" -v q -nologo > "$log" 2>&1 || { cat "$log"; echo "FAIL: build"; exit 1; }
+tui="$repo/src/HermitCrab.Cli/bin/Debug/net10.0/hermitcrab.dll"
 
 failures=0
 screen() { tmux capture-pane -p -t "$session"; }
@@ -65,7 +65,7 @@ check ":tick: the manual step is ticked into the fleet file" 'wait_for "☐ manu
 
 key q
 sleep 1
-check "q: quits" '! pgrep -f "^dotnet .*hermitcrab-tui.dll" > /dev/null'
+check "q: quits" '! pgrep -f "^dotnet .*hermitcrab.dll" > /dev/null'
 
 echo
 [ "$failures" -eq 0 ] && echo "PASS" || echo "$failures FAILED"

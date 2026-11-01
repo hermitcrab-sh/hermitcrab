@@ -13,7 +13,8 @@ public sealed partial class ScreenRenderer
     {
         var status = shell.Status;
         var left = new Box(body.X, body.Y, LeftWidth, body.Height);
-        var right = new Box(body.Right - RightWidth, body.Y, RightWidth, body.Height);
+        var rightWidth = RightWidthFor(body.Width);
+        var right = new Box(body.Right - rightWidth, body.Y, rightWidth, body.Height);
         var centre = new Box(left.Right + 1, body.Y, right.X - left.Right - 2, body.Height);
 
         var states = left with { Height = Math.Min(7, left.Height) };
@@ -22,14 +23,14 @@ public sealed partial class ScreenRenderer
 
         ItemsPane(screen, shell, centre, tick, wide: true);
 
-        var detail = DetailLines(status, RightWidth - 4);
+        var detail = DetailLines(status, rightWidth - 4);
         var detailHeight = Math.Clamp(detail.Count + 2, 8, Math.Max(8, right.Height / 2));
         var detailBox = right with { Height = Math.Min(detailHeight, right.Height) };
         var title = status.SelectedItem is { } item ? $"[4] {item.Id}" : status.SelectedGroup is { } g ? $"[4] {g.Group.Title()}" : "[4] Detail";
         shell.DetailScroll = Scrolled(screen, detailBox, shell.Focus == Pane.Detail, title, detail, shell.DetailScroll);
 
         var diffBox = right with { Y = detailBox.Bottom, Height = right.Height - detailBox.Height };
-        shell.DiffScroll = Scrolled(screen, diffBox, shell.Focus == Pane.Diff, "[5] chezmoi diff", DiffLines(status, RightWidth - 2), shell.DiffScroll);
+        shell.DiffScroll = Scrolled(screen, diffBox, shell.Focus == Pane.Diff, "[5] chezmoi diff", DiffLines(status, rightWidth - 2), shell.DiffScroll);
     }
 
     /// <summary>Narrow (screenshot 02): the list full width, the detail as a bottom split.</summary>
@@ -238,7 +239,10 @@ public sealed partial class ScreenRenderer
                     var count = status.Filter.IsEmpty ? group.Header : $"{group.Group.Title()} ({status.Visible(group).Count} of {group.Count})";
                     var header = $"{(group.IsExpanded ? "▾" : "▸")} {count}";
                     var end = screen.Text(inner.X + 1, y, Fit(header, inner.Width - 2), Tokens.Fg(group.Group));
-                    if (group.Group == DisplayGroup.CantCheck && status.Mode == "SSH")
+                    // Design 1b: over SSH, say why, but only when it's true of every item in the group (a winget
+                    // package on a Mac can't be checked for another reason).
+                    if (group.Group == DisplayGroup.CantCheck && status.Mode == "SSH"
+                        && group.Items.All(i => i.Item.Item.Session == SessionRequirement.Local || i.Item.Native?.Session == SessionRequirement.Local))
                     {
                         screen.Text(end, y, " — needs local session", Tokens.Neutral600, max: inner.Right - end - 1);
                     }

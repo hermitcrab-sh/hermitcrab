@@ -1,11 +1,16 @@
 using HermitCrab.Cli;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
+using HermitCrab.Tui;
 
 var transport = new LocalTransport();
 
 switch (args)
 {
+    // No command opens the TUI, but only in a terminal: piped or scripted, a full-screen app would sit waiting.
+    case [] or ["--source", _] when !Console.IsInputRedirected && !Console.IsOutputRedirected:
+        return TuiHost.Run(args is [_, var source] ? source : null);
+
     case ["status", .. var rest]:
         return await StatusCommand.RunAsync(transport, Options.Parse(rest));
 
@@ -43,7 +48,8 @@ switch (args)
 
     default:
         Console.Error.WriteLine("""
-            usage: hermitcrab status [--source DIR] [--json]
+            usage: hermitcrab [--source DIR]                 (opens the TUI)
+                   hermitcrab status [--source DIR] [--json]
                    hermitcrab fix (ID... | --all) [--source DIR] [--dry-run] [--yes]
                    hermitcrab info
                    hermitcrab validate [path/to/hermitcrab.yaml]

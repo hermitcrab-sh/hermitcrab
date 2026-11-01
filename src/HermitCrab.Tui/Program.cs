@@ -9,30 +9,21 @@ using HermitCrab.Tui.Host;
 
 namespace HermitCrab.Tui;
 
-internal static class Program
+/// <summary>Opens the TUI. <c>hermitcrab</c> with no command calls this.</summary>
+public static class TuiHost
 {
     /// <summary>The spec repo named by <c>--source DIR</c>, or null to ask chezmoi.</summary>
     internal static string? Source { get; private set; }
 
-    private static int Main(string[] args)
+    /// <summary>Run the TUI in this terminal until the user quits. Returns the exit code.</summary>
+    public static int Run(string? source)
     {
-        switch (args)
-        {
-            case []:
-                break;
-            case ["--source", var dir]:
-                Source = dir;
-                break;
-            default:
-                Console.Error.WriteLine("usage: hermitcrab-tui [--source DIR]");
-                return 2;
-        }
-
+        Source = source;
         AppBuilder.Configure<TuiApp>()
             .UseConsolonia()
             .UseAutoDetectedConsole()
             .LogToException()
-            .StartWithConsoleLifetime(args);
+            .StartWithConsoleLifetime([]);
         return 0;
     }
 }
@@ -47,7 +38,7 @@ internal sealed class TuiApp : Application
         var lifetime = (ConsoloniaLifetime)ApplicationLifetime!;
         Styles.Add(new ModernTheme());
         ApplyTheme(this);
-        lifetime.MainWindow = new TuiWindow(new LocalTransport(), Program.Source);
+        lifetime.MainWindow = new TuiWindow(new LocalTransport(), TuiHost.Source);
         base.OnFrameworkInitializationCompleted();
     }
 

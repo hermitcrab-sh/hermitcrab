@@ -16,7 +16,14 @@ public sealed partial class ScreenRenderer
     public const string Spinner = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
 
     public const int LeftWidth = 30;
+    /// <summary>The detail column's width: the design's 48 when there's room, down to 36 so the list keeps about
+    /// 50 columns at the 120-column breakpoint.</summary>
     public const int RightWidth = 48;
+    public const int MinRightWidth = 36;
+    public const int MinCentreWidth = 50;
+
+    internal static int RightWidthFor(int columns) =>
+        Math.Clamp(columns - LeftWidth - 2 - MinCentreWidth, MinRightWidth, RightWidth);
     public const int NarrowDetailHeight = 9;
 
     // The first list row on screen, kept between frames so the list scrolls only when the selection leaves it.
@@ -32,10 +39,23 @@ public sealed partial class ScreenRenderer
         var status = shell.Status;
         var body = new Box(0, 1, width, height - 3);
 
-        TabBar(screen, shell, width);
+        var board = shell.Board && shell.View == ShellView.Status && shell.Layout != LayoutMode.Compact;
+        if (board)
+        {
+            BoardHeader(screen, shell);
+        }
+        else
+        {
+            TabBar(screen, shell, width);
+        }
+
         if (shell.View == ShellView.Log)
         {
             LogView(screen, status, shell, body);
+        }
+        else if (board)
+        {
+            BoardBody(screen, shell, body with { Y = 2, Height = height - 4 });
         }
         else if (shell.Layout == LayoutMode.Wide)
         {
@@ -202,7 +222,7 @@ public sealed partial class ScreenRenderer
 
         // Key hints, right-aligned; the ones that don't fit are dropped from the left end of the list's tail.
         var hints = shell.Hints(shell.Layout).ToList();
-        var separator = wide ? "  " : " · ";
+        var separator = wide && !shell.Board ? "  " : " · ";
         while (hints.Count > 0)
         {
             var segs = new List<Seg>();

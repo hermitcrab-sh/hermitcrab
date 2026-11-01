@@ -55,6 +55,9 @@ check() { # check DESCRIPTION CONDITION
   if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; echo "$out" | sed 's/^/      | /'; failures=$((failures + 1)); fi
 }
 
+run
+check "no command, no terminal: usage rather than the TUI" '[ $code -eq 2 ] && [[ "$out" == *"(opens the TUI)"* ]]'
+
 run status
 check "status: exit 1 while a package is missing" '[ $code -eq 1 ]'
 check "status: $missing is missing" '[[ "$out" == *"Missing (1)"* && "$out" == *"$missing"* ]]'

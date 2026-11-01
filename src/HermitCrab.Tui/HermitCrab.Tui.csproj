@@ -1,13 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- The terminal UI: Consolonia views over HermitCrab.Ui's view models, colored only through Avalloy theme
-       tokens. Its own executable for now; the tui-host step makes plain `hermitcrab` open it. -->
-
-  <PropertyGroup>
-    <OutputType>Exe</OutputType>
-    <AssemblyName>hermitcrab-tui</AssemblyName>
-    <RootNamespace>HermitCrab.Tui</RootNamespace>
-  </PropertyGroup>
+       tokens. A library: `hermitcrab` with no command opens it (HermitCrab.Cli). -->
 
   <ItemGroup>
     <InternalsVisibleTo Include="HermitCrab.Tui.Tests" />

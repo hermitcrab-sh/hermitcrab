@@ -105,7 +105,7 @@ public sealed class ShellViewModelTests
         var labels = rig.Shell.Palette!.Results.Select(r => r.Label).ToList();
         labels.Should().Contain("Tick or untick · 1password-signin");
         labels.Should().NotContain(l => l.StartsWith("Fix selected", StringComparison.Ordinal), "a manual step can't be fixed");
-        labels.Should().NotContain("Board view", "it isn't built yet");
+        labels.Should().Contain("Board view");
 
         await rig.Type("tick");
         rig.Shell.Palette!.Results.Select(r => r.Label).Should().Equal("Tick or untick · 1password-signin");
@@ -190,8 +190,50 @@ public sealed class ShellViewModelTests
         await rig.Press(KeyPress.Of(' '));
         rig.Shell.Status.Message.Should().Be("Only manual steps and wishes can be ticked.");
 
+
+    }
+
+    [TestMethod]
+    public async Task V_shows_the_board_and_h_j_k_l_move_between_columns_and_cards()
+    {
+        var rig = await Build();
+        var status = rig.Shell.Status;
+
         await rig.Press(KeyPress.Of('v'));
-        rig.Shell.Status.Message.Should().StartWith("The board view isn't built yet");
+        rig.Shell.Board.Should().BeTrue();
+        status.SelectedItem!.Id.Should().Be(".zshrc", "the selection is kept");
+
+        await rig.Press(KeyPress.Of('j'));
+        status.SelectedItem!.Id.Should().Be("caps-to-escape");
+        await rig.Press(KeyPress.Of('l'));
+        status.SelectedItem!.Id.Should().Be("ghostty", "the Missing column has one card, so the second row clamps to it");
+        await rig.Press(KeyPress.Of('l'), KeyPress.Of('l'));
+        status.SelectedItem!.Id.Should().Be("1password-signin");
+        rig.Shell.BoardColumn.Should().Be(3);
+        await rig.Press(KeyPress.Of('l'));
+        rig.Shell.BoardColumn.Should().Be(3, "Manual is the last column; Ok is only counted");
+
+        rig.Shell.Hints(rig.Shell.Layout).Select(h => h.Key).Should().StartWith(["h/l", "j/k"]);
+
+        await rig.Press(KeyPress.Named(KeyName.Escape));
+        rig.Shell.Board.Should().BeFalse();
+        status.SelectedItem!.Id.Should().Be("1password-signin");
+    }
+
+    [TestMethod]
+    public async Task The_board_starts_on_a_card_when_the_selection_was_in_ok_and_is_off_under_60_columns()
+    {
+        var rig = await Build();
+        rig.Shell.Status.Select(rig.Shell.Status.Find("git")!);
+
+        await rig.Press(KeyPress.Of('v'));
+        rig.Shell.Status.SelectedItem!.Id.Should().Be(".zshrc", "Ok has no column, so the first card is selected");
+
+        rig.Shell.Resize(50, 20);
+        rig.Shell.Board.Should().BeFalse();
+        await rig.Press(KeyPress.Of('v'));
+        rig.Shell.Board.Should().BeFalse();
+        rig.Shell.Status.Message.Should().StartWith("The board needs at least 60 columns");
     }
 
     [TestMethod]

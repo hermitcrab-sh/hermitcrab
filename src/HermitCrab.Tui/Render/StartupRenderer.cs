@@ -47,7 +47,7 @@ public static class StartupRenderer
             lines.Add([new("To start:", Tokens.Neutral400)]);
             Step(lines, "chezmoi init <your-dotfiles-repo>", "if you already keep one", inner);
             Step(lines, "chezmoi init", "to start an empty one", inner);
-            Step(lines, "hermitcrab-tui --source <dir>", "to point at a repo somewhere else", inner);
+            Step(lines, "hermitcrab --source <dir>", "to point at a repo somewhere else", inner);
             lines.Add([]);
             Add(lines, "Then press r.", Tokens.Neutral400, inner);
         }
