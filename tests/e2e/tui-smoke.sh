@@ -61,6 +61,12 @@ check "palette: opens with the fix commands" 'screen | grep -qF "Fix selected ·
 key Escape
 sleep 1
 
+# Under tmux these reach the app as loose keys ending in F (fix the group) and A (fix all). Nothing may happen.
+key S-End
+key S-Up
+sleep 3
+check "Shift+End and Shift+Up don't act as F and A" '! grep -qF "eza -la --git" "$home/.zshrc" && ! screen | grep -qF "Fix all ·"'
+
 key f
 check "f: fixes the selected dotfile" 'wait_for "chezmoi apply finished." && grep -qF "eza -la --git" "$home/.zshrc"'
 check "f: the dotfile moved to ok" 'screen | grep -qF "~ drifted                1"'

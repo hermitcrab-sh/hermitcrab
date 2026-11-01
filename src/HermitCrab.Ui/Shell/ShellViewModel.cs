@@ -154,6 +154,12 @@ public sealed partial class ShellViewModel : ObservableObject
     /// started (a check, a fix) has finished; the host doesn't wait for it, tests do.</summary>
     public Task HandleKeyAsync(KeyPress key)
     {
+        // Only ^c and ^p mean anything; ^f isn't f, and ^y must not answer a confirmation.
+        if (key is { Ctrl: true, Char: not ('c' or 'p') })
+        {
+            return Task.CompletedTask;
+        }
+
         if (!(key.Char == 'q' && !key.Ctrl))
         {
             _quitArmed = false;

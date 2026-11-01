@@ -32,6 +32,7 @@ internal sealed class TuiWindow : Window
     private readonly CellSurface _surface = new();
     private readonly ScreenRenderer _renderer = new();
     private readonly DispatcherTimer _timer;
+    private readonly LeakedEscapeFilter _escapes = new();
     private WorkspaceLoad? _failed;
     private ShellViewModel? _shell;
     private int _tick;
@@ -112,18 +113,24 @@ internal sealed class TuiWindow : Window
     private void OnKey(object? sender, KeyEventArgs e)
     {
         e.Handled = true;
-        if (KeyTranslator.Translate(e.Key, e.KeyModifiers, e.KeySymbol) is not { } key)
+        if (KeyTranslator.Translate(e.Key, e.KeyModifiers, e.KeySymbol) is { } key)
         {
-            return;
+            foreach (var press in _escapes.Accept(key, Environment.TickCount64))
+            {
+                Dispatch(press);
+            }
         }
+    }
 
+    private void Dispatch(KeyPress key)
+    {
         if (_shell is { } shell)
         {
             var work = shell.HandleKeyAsync(key);
             Redraw();
             if (!work.IsCompleted)
             {
-                _ = RunGuardedAsync(() => work);
+_ = RunGuardedAsync(() => work);
             }
 
             return;
@@ -160,6 +167,11 @@ internal sealed class TuiWindow : Window
 
     private void OnTimer()
     {
+        foreach (var press in _escapes.Flush(Environment.TickCount64))
+        {
+            Dispatch(press);
+        }
+
         _tick++;
         if (++_seconds % 10 == 0)
         {

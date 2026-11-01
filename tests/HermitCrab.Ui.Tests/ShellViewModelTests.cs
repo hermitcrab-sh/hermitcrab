@@ -237,6 +237,22 @@ public sealed class ShellViewModelTests
     }
 
     [TestMethod]
+    public async Task Ctrl_with_a_letter_isnt_the_letter()
+    {
+        var rig = await Build();
+        rig.Status.Transport.Expect(c => c.Arguments.Contains("--dry-run"), Results.Ok("+export EDITOR=vim\n"));
+
+        await rig.Press(KeyPress.CtrlOf('f'), KeyPress.CtrlOf('q'));
+        rig.Status.Transport.Calls.Should().NotContain(c => c.Arguments.Contains("apply"), "^f isn't f");
+        rig.Quits.Should().Be(0, "^q isn't q");
+
+        await rig.Press(KeyPress.Of('A'));
+        rig.Shell.Overlay.Should().Be(Overlay.Confirm);
+        await rig.Press(KeyPress.CtrlOf('y'));
+        rig.Shell.Overlay.Should().Be(Overlay.Confirm, "^y doesn't answer the confirmation");
+    }
+
+    [TestMethod]
     public async Task Q_quits_but_asks_again_while_something_runs()
     {
         var rig = await Build();

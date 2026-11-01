@@ -56,16 +56,34 @@ Consolonia does honor U+FE0E, so an app can opt out.
 **In HermitCrab:** the painter writes `☑` + U+FE0E (`src/HermitCrab.Tui/Host/CellSurface.cs`), which is the right
 way to ask for the text form, whatever Tom answers.
 
-## 2. Shift + arrow keys arrive as typed text
+## 2. Keys its terminfo doesn't define arrive as typed text, and some modified keys are misdecoded
 
-**What happens:** Shift+↑ (`ESC [ 1 ; 2 A` from tmux) isn't parsed as a key. The window gets five separate key
-events with text input: `[`, `1`, `;`, `2`, `A` (the last one with Shift). In any focused text box, that would
-type `[1;2A`.
+Tested 2026-11-01 in a raw pty with no tmux, writing the exact bytes a terminal sends. (My first write-up saw this
+only through tmux and blamed Shift+arrows in general; that was too broad.)
 
-**Repro:** a `KeyDown` and `TextInput` tunnel handler on the window, then `tmux send-keys S-Up`.
+| Key (bytes) | `TERM=xterm-256color` | `TERM=xterm-ghostty` | `TERM=tmux-256color` |
+| --- | --- | --- | --- |
+| Up, app mode (`ESC O A`) | Up | Up | Up |
+| Shift+Up (`ESC [ 1 ; 2 A`) | Up + Shift | Up + Shift | **`[` `1` `;` `2` `A`** |
+| Shift+End (`ESC [ 1 ; 2 F`) | not run | not run | **ends in `F`** (seen through tmux) |
+| Ctrl+Up (`ESC [ 1 ; 5 A`) | **Right + Alt, Shift** | **no event** | `[` `1` `;` `5` `A` |
+| Alt+Up (`ESC [ 1 ; 3 A`) | **PageUp + Alt, Control** | **no event** | `[` `1` `;` `3` `A` |
 
-**Impact on HermitCrab:** none today, because the design doesn't use Shift+arrows (⇧↹ is Shift+Tab, which arrives
-correctly). It would matter for range selection later.
+**Two separate things:**
+
+1. **Unknown sequences become typed text (the serious one).** On this Mac, `tmux-256color`, `screen-256color` and
+   `screen` have no modified-key capabilities in terminfo, so curses doesn't recognize these sequences. That part
+   isn't Consolonia's doing. But Consolonia then drops the ESC and delivers the rest as real `KeyDown` and
+   `TextInput` events, so an unknown key types `[1;2A` into a text box and fires any key bound to those letters. I'd
+   expect it to swallow an unrecognized sequence. **In HermitCrab, Shift+End in tmux ran a fix and overwrote a file.**
+2. **Ctrl+Up and Alt+Up decode to the wrong key.** `xterm-256color` defines them correctly (`kUP5=\E[1;5A`,
+   `kUP3=\E[1;3A`) and the results are still wrong, and they differ from `xterm-ghostty`'s, which has the same
+   sequences. My guess, not verified: curses assigns extended key codes per terminfo entry, and Consolonia's mapping
+   assumes fixed numbers.
+
+**Workaround in HermitCrab:** `LeakedEscapeFilter` drops a leaked sequence whole, and `KeyTranslator` ignores Alt and
+Ctrl chords on named keys. These are guards on our side; a fix in Consolonia would protect every app, and it's the
+reason this one is worth sending.
 
 ## 3. Escape then another key within a moment become one Alt+key
 

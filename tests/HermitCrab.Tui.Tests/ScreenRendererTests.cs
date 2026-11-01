@@ -30,6 +30,16 @@ public sealed class ScreenRendererTests
         return (shell, rig);
     }
 
+    [TestMethod]
+    [DataRow(Avalonia.Input.Key.F, Avalonia.Input.KeyModifiers.Alt, "f")]
+    [DataRow(Avalonia.Input.Key.Right, Avalonia.Input.KeyModifiers.Alt | Avalonia.Input.KeyModifiers.Shift, null)]
+    [DataRow(Avalonia.Input.Key.PageUp, Avalonia.Input.KeyModifiers.Alt | Avalonia.Input.KeyModifiers.Control, null)]
+    [DataRow(Avalonia.Input.Key.Up, Avalonia.Input.KeyModifiers.Control, null)]
+    public void Chords_nothing_is_bound_to_dont_act_as_the_bare_key(Avalonia.Input.Key key, Avalonia.Input.KeyModifiers modifiers, string? symbol)
+    {
+        Host.KeyTranslator.Translate(key, modifiers, symbol).Should().BeNull();
+    }
+
     private static string Row(CellBuffer screen, string containing) =>
         Enumerable.Range(0, screen.Height).Select(screen.RowText).Single(r => r.Contains(containing, StringComparison.Ordinal));
 
