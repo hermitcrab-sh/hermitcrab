@@ -95,9 +95,9 @@ public sealed partial class ScreenRenderer
         screen.Text(inner.X + 1, inner.Bottom - 1, Fit("Fixes run via chezmoi apply · ↵ run · ⇥ dry-run", inner.Width - 2), Tokens.Neutral600, Tokens.Surface);
     }
 
-    // ── Fix all confirmation ─────────────────────────────────────────────────────────────────────────────
+    // ── Fix confirmation ─────────────────────────────────────────────────────────────────────────────────
 
-    /// <summary>What Fix all will do and the dry-run diff, waiting for a yes.</summary>
+    /// <summary>What a fix will do and the dry-run diff, waiting for a yes.</summary>
     private static void ConfirmOverlay(CellBuffer screen, StatusViewModel status)
     {
         if (status.PendingFix is not { } pending)
@@ -131,7 +131,7 @@ public sealed partial class ScreenRenderer
         var x = (screen.Width - width) / 2;
         var y = Math.Max(1, (screen.Height - height) / 2);
         var items = pending.Items.Count == 1 ? "1 item" : $"{pending.Items.Count} items";
-        screen.Frame(x, y, width, height, true, [new($"Fix all · {items}", Tokens.Accent300, Tokens.Surface)], bg: Tokens.Surface);
+        screen.Frame(x, y, width, height, true, [new($"{pending.Title} · {items}", Tokens.Accent300, Tokens.Surface)], bg: Tokens.Surface);
 
         var room = height - 4;
         for (var i = 0; i < room && i < lines.Count; i++)
@@ -190,7 +190,7 @@ public sealed partial class ScreenRenderer
     private static string HelpLabel(ShellCommand command) => command.Id switch
     {
         "fix.selected" => "fix the selected item (chezmoi apply)",
-        "fix.group" => "fix everything in the selected group",
+        "fix.group" => "fix the selected group; asks first if it would overwrite edits",
         "fix.all" => "fix everything that can be fixed, after a confirm",
         "fix.dry-run" => "dry run: what a fix would do, into the Log",
         "tick" => "tick or untick a manual step on this machine",

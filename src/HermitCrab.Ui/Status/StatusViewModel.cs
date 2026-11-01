@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using HermitCrab.Engine;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Fix;
+using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Transport;
 
@@ -13,7 +14,11 @@ namespace HermitCrab.Ui.Status;
 public sealed record StatusOptions(bool ConfirmFixAll = true, bool ShowOkExpanded = false);
 
 /// <summary>A fix waiting for the user's yes: what will happen, and the dry-run diff.</summary>
-public sealed record FixConfirmation(FixPlan Plan, string Preview, IReadOnlyList<ItemViewModel> Items);
+public sealed record FixConfirmation(FixPlan Plan, string Preview, IReadOnlyList<ItemViewModel> Items)
+{
+    /// <summary>What's being confirmed, as the dialog and its cancel message name it: <c>Fix all</c>, <c>Fix drifted</c>.</summary>
+    public string Title { get; init; } = "Fix all";
+}
 
 /// <summary>
 /// The main status screen (design direction 2a) for one machine: every item grouped by state, selection and
@@ -336,8 +341,21 @@ public sealed partial class StatusViewModel : ObservableObject
         SelectedItem is { } item ? FixAsync([item]) : Task.CompletedTask;
 
     /// <summary><c>F</c>: fix every item in the selected group (or the selected item's group).</summary>
-    public Task FixGroupAsync() =>
-        GroupOf(Selected) is { } group ? FixAsync([.. group.Items]) : Task.CompletedTask;
+    /// <remarks>A drifted dotfile has edits on disk that the fix overwrites, so a group holding one asks first,
+    /// whatever "Confirm before Fix all" says: that setting is about <c>⇧A</c>. Creating a missing file or re-running a
+    /// script loses nothing, and stays instant.</remarks>
+    public Task FixGroupAsync()
+    {
+        if (GroupOf(Selected) is not { } group)
+        {
+            return Task.CompletedTask;
+        }
+
+        List<ItemViewModel> items = [.. group.Items];
+        return items.Any(i => i is { Kind: ItemKind.Dotfile, Result.State: ItemState.Drifted })
+            ? ConfirmAsync([.. items.Where(i => i.IsFixable)], $"Fix {group.Group.Label()}")
+            : FixAsync(items);
+    }
 
     /// <summary>Fix these items now (the command line's <c>:fix id…</c>), without asking.</summary>
     public Task FixItemsAsync(IEnumerable<ItemViewModel> items) => FixAsync([.. items]);
@@ -352,14 +370,20 @@ public sealed partial class StatusViewModel : ObservableObject
             return;
         }
 
-        var plan = await PlanAsync(fixable).ConfigureAwait(false);
+        await ConfirmAsync(fixable, "Fix all").ConfigureAwait(false);
+    }
+
+    // Work out the plan and the dry run, and wait for a yes.
+    private async Task ConfirmAsync(IReadOnlyList<ItemViewModel> items, string title)
+    {
+        var plan = await PlanAsync(items).ConfigureAwait(false);
         if (plan.IsEmpty)
         {
             return;
         }
 
         var preview = await new Fixer().PreviewAsync(plan, _workspace.Context).ConfigureAwait(false);
-        _ui.Post(() => PendingFix = new FixConfirmation(plan, preview, fixable));
+        _ui.Post(() => PendingFix = new FixConfirmation(plan, preview, items) { Title = title });
     }
 
     public async Task ConfirmFixAsync()

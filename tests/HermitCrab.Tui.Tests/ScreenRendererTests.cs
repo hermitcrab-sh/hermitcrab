@@ -237,6 +237,24 @@ public sealed class ScreenRendererTests
     }
 
     [TestMethod]
+    public async Task F_on_a_group_with_a_drifted_dotfile_shows_the_confirmation_titled_for_the_group()
+    {
+        var (shell, rig) = await Build();
+        rig.Transport.Expect(c => c.Arguments.Contains("--dry-run"), Results.Ok("+export EDITOR=vim\n"));
+        rig.Backend.Answers["caps-to-escape"] = (Engine.Status.ItemState.Ok, "fine", null);
+        await rig.Status.CheckAsync();
+
+        await shell.HandleKeyAsync(KeyPress.Of('F'));
+        var screen = new ScreenRenderer().Render(shell, 156, 42);
+
+        Row(screen, "Fix drifted · 1 item").Should().Contain("╭─ Fix drifted · 1 item ─");
+        Row(screen, "y apply").Should().Contain("y apply   n cancel");
+
+        await shell.HandleKeyAsync(KeyPress.Of('n'));
+        rig.Status.Message.Should().Be("Fix drifted cancelled; nothing changed.");
+    }
+
+    [TestMethod]
     public async Task The_filter_line_narrows_the_list_and_the_pane_shows_the_filter()
     {
         var (shell, _) = await Build();

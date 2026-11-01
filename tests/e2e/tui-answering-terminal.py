@@ -82,12 +82,13 @@ def main(dll):
             if not quit_sent and time.time() >= quit_at:
                 os.write(fd, b"q")
                 quit_sent = True
-        if status is None:
-            try:
-                done, code = os.waitpid(pid, os.WNOHANG)
-                status = code if done else None
-            except ChildProcessError:
-                pass
+        # The pty closes as the app exits, a moment before the process can be reaped: give it until the deadline.
+        while status is None and time.time() < deadline:
+            done, code = os.waitpid(pid, os.WNOHANG)
+            if done:
+                status = code
+            else:
+                time.sleep(0.05)
     finally:
         if status is None:
             os.kill(pid, signal.SIGKILL)

@@ -67,6 +67,11 @@ key S-Up
 sleep 3
 check "Shift+End and Shift+Up don't act as F and A" '! grep -qF "eza -la --git" "$home/.zshrc" && ! screen | grep -qF "Fix all ·"'
 
+key F
+check "F: asks first, since the group would overwrite edits" 'wait_for "Fix drifted ·" && ! grep -qF "eza -la --git" "$home/.zshrc"'
+key n
+sleep 1
+
 key f
 check "f: fixes the selected dotfile" 'wait_for "chezmoi apply finished." && grep -qF "eza -la --git" "$home/.zshrc"'
 check "f: the dotfile moved to ok" 'screen | grep -qF "~ drifted                1"'

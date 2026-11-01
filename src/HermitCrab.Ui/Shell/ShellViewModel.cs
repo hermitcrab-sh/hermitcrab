@@ -337,8 +337,9 @@ public sealed partial class ShellViewModel : ObservableObject
             case { Char: 'y' or 'Y' } or { Key: KeyName.Enter }:
                 return Guard(Status.ConfirmFixAsync);
             case { Char: 'n' or 'N' } or { Key: KeyName.Escape }:
+                var title = Status.PendingFix?.Title;
                 Status.CancelFix();
-                Status.Message = "Fix all cancelled; nothing changed.";
+                Status.Message = $"{title} cancelled; nothing changed.";
                 return Task.CompletedTask;
             default:
                 return Task.CompletedTask;

@@ -1,9 +1,19 @@
 # Consolonia findings
 
-Things found while building HermitCrab's TUI on Consolonia `12.1.4.14-alpha.2913` (Avalonia 12.1.4). **John reviews
-these first; nothing goes upstream until he approves** (decided 2026-10-29).
+Things found while building HermitCrab's TUI on Consolonia `12.1.4.14-alpha.2913` (Avalonia 12.1.4). **All five were
+approved and posted upstream on 2026-11-01; PRs for them are for later.** HermitCrab's workarounds stay until those
+land.
 
-All were seen on macOS 27 in tmux 3.x (`TERM=tmux-256color`, truecolor). Windows Terminal and SSH are still to try.
+| Finding | Upstream |
+| --- | --- |
+| 0. Resize during startup crashes | https://github.com/Consolonia/Consolonia/issues/703 |
+| 2. Unknown keys become typed text; Ctrl/Alt+arrows misdecoded | https://github.com/Consolonia/Consolonia/issues/704 |
+| 3. Esc takes a second; Esc then an arrow is misread | https://github.com/Consolonia/Consolonia/issues/705 |
+| 1. ☑ as a two-cell emoji (a question) | https://github.com/Consolonia/Consolonia/issues/706 |
+| 4. Partial borders and corner radius | https://github.com/Consolonia/Consolonia/issues/707 |
+
+Measured on macOS 27. Windows Terminal and SSH are still to try. The issues carry the measurements and what the
+source shows (`main` at 6e5ed61); the sections below are the same evidence with what it meant for HermitCrab.
 
 ## 0. A resize during startup crashes the app (the most serious of these)
 
@@ -85,15 +95,21 @@ only through tmux and blamed Shift+arrows in general; that was too broad.)
 Ctrl chords on named keys. These are guards on our side; a fix in Consolonia would protect every app, and it's the
 reason this one is worth sending.
 
-## 3. Escape then another key within a moment become one Alt+key
+## 3. Esc takes a second, and Esc then an arrow is misread
 
-**What happens:** Escape followed quickly by ↑ (sent together by `tmux send-keys Escape Up`) arrived as one
-`KeyDown` of `Space` with `Alt, Control`, and no Escape at all. Escape on its own, with a pause after it, arrives
-as `Key.Escape`, but only once the next byte is late enough.
+Tested 2026-11-01 in a raw pty, `TERM=xterm-256color`:
 
-This is the usual ESC-prefix ambiguity of terminal input, so it may be by design. It's worth asking Tom what
-timeout Consolonia uses and whether it can be set. A person pressing Esc then ↑ quickly in HermitCrab's palette
-would lose the Esc.
+| Bytes | Arrives as | When |
+| --- | --- | --- |
+| `ESC` alone | Escape | about 1030 ms later |
+| `ESC`, then Up 50 to 1000 ms later | Space + Alt, Control; the Up is lost | when Up arrives |
+| `ESC`, then `j` up to 500 ms later | J + Alt | when `j` arrives |
+
+The second matches ncurses' default `ESCDELAY` of 1000 ms, and the repo never sets it (my guess at the cause; not
+tried).
+
+**Impact on HermitCrab:** closing the palette, the command line or the board with Esc takes a second. Pressing Esc
+and then another key within that second loses both, because HermitCrab now ignores Alt chords.
 
 ## 4. Borders: partial thickness and corner radius are ignored
 

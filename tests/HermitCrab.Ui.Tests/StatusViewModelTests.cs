@@ -266,6 +266,40 @@ public sealed class StatusViewModelTests
     }
 
     [TestMethod]
+    public async Task F_asks_first_when_the_group_has_a_drifted_dotfile_even_with_confirm_off()
+    {
+        var rig = Build(options: new StatusOptions(ConfirmFixAll: false));
+        rig.Transport.Expect(c => c.Arguments.Contains("--dry-run"), Results.Ok("+export EDITOR=vim\n"));
+        rig.Transport.Expect(c => c.Arguments.Contains("managed"), Results.Ok(""))
+            .Expect(c => c.Arguments.Contains("dump"), Results.Ok("{}"));
+        await rig.Status.CheckAsync();
+        rig.Status.Selected = rig.Status.Find(".zshrc");
+
+        await rig.Status.FixGroupAsync();
+
+        rig.Status.PendingFix.Should().NotBeNull("the fix would overwrite edits on disk");
+        rig.Status.PendingFix!.Title.Should().Be("Fix drifted");
+        rig.Transport.Calls.Should().NotContain(c => c.Arguments.Contains("apply") && !c.Arguments.Contains("--dry-run"));
+    }
+
+    [TestMethod]
+    public async Task F_is_instant_when_nothing_on_disk_would_be_overwritten()
+    {
+        var rig = Build();
+        rig.Backend.Answers[".zshrc"] = (ItemState.Missing, "Not on disk.", null);
+        rig.Backend.Answers["caps-to-escape"] = (ItemState.Ok, "fine", null);
+        rig.Backend.Answers["ghostty"] = (ItemState.Ok, "fine", null);
+        rig.Transport.Expect(c => c.Arguments.Contains("apply"), Results.Ok("created ~/.zshrc\n"));
+        await rig.Status.CheckAsync();
+        rig.Status.Selected = rig.Status.Find(".zshrc");
+
+        await rig.Status.FixGroupAsync();
+
+        rig.Status.PendingFix.Should().BeNull("creating a missing file loses nothing");
+        rig.Status.Log.Lines.Should().Contain("created ~/.zshrc");
+    }
+
+    [TestMethod]
     public async Task An_item_that_cant_be_fixed_says_why()
     {
         var rig = Build();
