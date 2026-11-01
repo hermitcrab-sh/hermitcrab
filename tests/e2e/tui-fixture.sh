@@ -3,7 +3,8 @@
 # tests/e2e/tui-smoke.sh. Everything lives under the directory it prints (a fake HOME): your real home and
 # dotfiles are never read or written, and the install scripts only echo.
 #
-# Needs chezmoi and brew. Usage: home="$(tests/e2e/tui-fixture.sh)"; then run `hermitcrab` with HOME="$home".
+# Needs chezmoi and brew. Usage: home="$(tests/e2e/tui-fixture.sh)"; then run `hermitcrab` with HOME="$home"
+# and HERMITCRAB_PREFS_DIR="$home/prefs" (settings live outside HOME on macOS, so set it too).
 set -euo pipefail
 
 home="$(mktemp -d)/home"

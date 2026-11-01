@@ -283,6 +283,30 @@ public sealed class ScreenRendererTests
     }
 
     [TestMethod]
+    public async Task Settings_shows_sections_the_backends_table_toggles_and_help()
+    {
+        var (shell, rig) = await Build();
+        shell.Settings = new Ui.Settings.SettingsViewModel(new Ui.Settings.HermitCrabPreferences(), "/prefs/preferences.json", rig.Status,
+            _ => Task.FromResult<IReadOnlyList<Engine.Backends.BackendStatus>>(
+                [new("chezmoi", true, "2.73.3", "/opt/homebrew/bin/chezmoi"), new("winget", false, null, "not used on macOS")]));
+        await shell.HandleKeyAsync(KeyPress.Of(','));
+
+        var screen = new ScreenRenderer().Render(shell, 156, 42);
+
+        Row(screen, "╭─ Sections").Should().Contain("╭─ General ─").And.Contain("writes /prefs/preferences.json");
+        Row(screen, "› General").Should().NotBeNull();
+        Row(screen, "chezmoi    2.73.3").Should().MatchRegex(@"✓  chezmoi +2\.73\.3 +/opt/homebrew/bin/chezmoi");
+        Row(screen, "winget").Should().MatchRegex(@"–  winget +— +not used on macOS");
+        var check = At(screen, "[x] Run all checks on launch");
+        screen[check.X, check.Y].Fg.Should().Be(Tokens.OkFg);
+        screen[check.X + 4, check.Y].Bg.Should().Be(Tokens.Accent900, "it's the selected row");
+        Row(screen, "[ ] Show ok items expanded").Should().NotBeNull();
+        Row(screen, "╭─ Run all checks on launch").Should().NotBeNull("the help pane is titled with the row");
+        screen.RowText(41).Should().StartWith(" SETTINGS ");
+        screen.RowText(41).TrimEnd().Should().EndWith("j/k move · ␣ toggle · ↵ edit · esc back");
+    }
+
+    [TestMethod]
     public void Every_token_the_renderer_uses_is_in_the_theme_preset()
     {
         var theme = ThemeTokens();

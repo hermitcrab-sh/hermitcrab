@@ -2,9 +2,12 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalloy.Preferences;
 using HermitCrab.Engine;
+using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Transport;
 using HermitCrab.Tui.Render;
+using HermitCrab.Ui.Settings;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
 
@@ -25,6 +28,7 @@ internal sealed class TuiWindow : Window
 {
     private readonly ITransport _transport;
     private readonly string? _source;
+    private readonly PreferencesService<HermitCrabPreferences> _prefs;
     private readonly CellSurface _surface = new();
     private readonly ScreenRenderer _renderer = new();
     private readonly DispatcherTimer _timer;
@@ -33,10 +37,11 @@ internal sealed class TuiWindow : Window
     private int _tick;
     private int _seconds;
 
-    public TuiWindow(ITransport transport, string? source)
+    public TuiWindow(ITransport transport, string? source, PreferencesService<HermitCrabPreferences> prefs)
     {
         _transport = transport;
         _source = source;
+        _prefs = prefs;
         Content = _surface;
         Background = Avalonia.Application.Current!.Resources.TryGetResource(Tokens.Bg, null, out var bg) ? bg as Avalonia.Media.IBrush : null;
 
@@ -50,7 +55,12 @@ internal sealed class TuiWindow : Window
             _timer.Start();
             _ = LoadAsync();
         };
-        Closed += (_, _) => _timer.Stop();
+        Closed += (_, _) =>
+        {
+            _timer.Stop();
+            _prefs.SaveNow();   // a change made in the last moment would otherwise wait on the debounce
+            _prefs.Dispose();
+        };
     }
 
     private async Task LoadAsync()
@@ -58,7 +68,8 @@ internal sealed class TuiWindow : Window
         _failed = null;
         _shell = null;
         Redraw();
-        var load = await Workspace.LoadAsync(_transport, _source);
+        var prefs = _prefs.Current.Status;
+        var load = await Workspace.LoadAsync(_transport, _source ?? prefs.SpecRepo);
         if (load.Workspace is not { } workspace || StartupRenderer.IsFirstRun(load))
         {
             _failed = load;
@@ -66,7 +77,8 @@ internal sealed class TuiWindow : Window
             return;
         }
 
-        var status = new StatusViewModel(workspace, new AvaloniaDispatcher(), TimeProvider.System);
+        var status = new StatusViewModel(workspace, new AvaloniaDispatcher(), TimeProvider.System,
+            new StatusOptions(prefs.ConfirmFixAll, prefs.ShowOkExpanded));
         foreach (var warning in status.LoadWarnings)
         {
             status.Log.Append(warning);
@@ -77,12 +89,24 @@ internal sealed class TuiWindow : Window
             status.Message = $"{status.LoadWarnings.Count} warning(s) loading the spec repo; L shows them in the Log.";
         }
 
-        _shell = new ShellViewModel(status, Close);
+        _shell = new ShellViewModel(status, Close)
+        {
+            Settings = new SettingsViewModel(_prefs.Current, _prefs.PreferencesPath, status,
+                ct => BackendProbe.ProbeAsync(_transport, workspace.Context.Target, ct)),
+        };
+        if (_prefs.LastLoadError is { } error)
+        {
+            status.Message = $"Settings didn't load ({error.Message}); using the defaults.";
+        }
+
         Redraw();
 
-        // "Run all checks on launch" (Settings, S1) is on by default; the screen shows the fleet file's last
-        // results until each check comes back.
-        await RunGuardedAsync(() => status.CheckAsync());
+        // "Run all checks on launch" (Settings, S1), on by default; the screen shows the fleet file's last
+        // results until each check comes back. Off, they stay until R.
+        if (prefs.CheckOnLaunch)
+        {
+            await RunGuardedAsync(() => status.CheckAsync());
+        }
     }
 
     private void OnKey(object? sender, KeyEventArgs e)

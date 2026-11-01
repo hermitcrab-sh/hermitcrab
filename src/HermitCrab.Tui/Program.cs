@@ -6,6 +6,7 @@ using Consolonia;
 using Consolonia.Themes;
 using HermitCrab.Engine.Transport;
 using HermitCrab.Tui.Host;
+using HermitCrab.Ui.Settings;
 
 namespace HermitCrab.Tui;
 
@@ -38,7 +39,12 @@ internal sealed class TuiApp : Application
         var lifetime = (ConsoloniaLifetime)ApplicationLifetime!;
         Styles.Add(new ModernTheme());
         ApplyTheme(this);
-        lifetime.MainWindow = new TuiWindow(new LocalTransport(), TuiHost.Source);
+        // Avalloy's place for an app's settings: the platform's config folder, unless HERMITCRAB_PREFS_DIR names
+        // another (the test scripts use it, since that folder doesn't follow a throwaway HOME).
+        var prefs = new PreferencesService<HermitCrabPreferences>(
+            PreferencesLocation.Resolve([], HermitCrabPreferences.AppFolder, HermitCrabPreferences.DirectoryVariable));
+        prefs.Initialize();
+        lifetime.MainWindow = new TuiWindow(new LocalTransport(), TuiHost.Source, prefs);
         base.OnFrameworkInitializationCompleted();
     }
 

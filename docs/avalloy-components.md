@@ -50,6 +50,7 @@ Not used, but carried along as dependencies: `ShellWindow`, `ShellDialog`, `Wind
 | --- | --- | --- |
 | `PresetCatalog`, `TokenSchema`, `ResourceCascade` | `HermitCrab.Tui/Program.cs` | Load the embedded `hermitcrab-nocturne` preset and put every token in the app's resources. The views name tokens only (`HermitCrab.Tui/Render/Tokens.cs`); a test holds every token to the preset. |
 | `CommandPaletteViewModel`, `PaletteItem` | `HermitCrab.Ui/Shell/ShellViewModel.cs` | The `^p` palette's filtering, selection and run-then-close order. Its rows come from HermitCrab's own command table. |
+| `PreferencesService<T>`, `IPreferencesModel`, `PreferencesLocation` | `HermitCrab.Ui/Settings`, `HermitCrab.Tui/Program.cs` | The Settings screen's `preferences.json`: loaded at start, saved as it changes (debounced), and saved on quit. The location is Avalloy's for the app; `HERMITCRAB_PREFS_DIR` overrides it. On macOS that folder ignores `$HOME`, so the test scripts set the variable. |
 
 **Not used, and why:** `CommandRegistry` and `KeyboardDispatcher`. In a terminal, keys don't arrive the way
 the dispatcher expects:

@@ -198,6 +198,8 @@ public sealed partial class ScreenRenderer
         "check.all" => "check everything again",
         "view.log" => "show the Log, or go back",
         "filter" => "filter the list: text, state:, kind:, backend:, -word",
+        "view.settings" => "settings",
+        "view.board" => "board view, or back to the list",
         _ => command.Label().ToLowerInvariant(),
     };
 

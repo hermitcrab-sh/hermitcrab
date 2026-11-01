@@ -29,7 +29,7 @@ key() { tmux send-keys -t "$session" "$@"; sleep 0.4; }
 wait_for() { for _ in $(seq 1 80); do screen | grep -qF -- "$1" && return 0; sleep 0.25; done; return 1; }
 echo_on() { stty -a < "$(tmux display -p -t "$session" '#{pane_tty}')" | tr ' ' '\n' | grep -qx echo; }
 
-tmux new-session -d -s "$session" -x 156 -y 42 "HOME='$home' dotnet '$tui'; sleep 30"
+tmux new-session -d -s "$session" -x 156 -y 42 "HOME='$home' HERMITCRAB_PREFS_DIR='$home/prefs' dotnet '$tui'; sleep 30"
 
 wait_for "[3] Items · 10"
 check "wide: the three panes and the item count" 'screen | grep -qF "[1] States" && screen | grep -qF "[3] Items · 10" && screen | grep -qF "[5] chezmoi diff"'
@@ -48,6 +48,12 @@ sleep 1
 check "narrow: no side panes, detail split at the bottom" '! screen | grep -qF "[1] States" && screen | grep -qF ".zshrc ~ drifted  dotfile · chezmoi"'
 check "narrow: short key hints" 'screen | tail -1 | grep -qF "f fix · : cmd · ? keys"'
 tmux resize-window -t "$session" -x 156 -y 42
+sleep 1
+
+key ,
+check "settings: lists the real chezmoi with its version" 'wait_for "✓  chezmoi" && screen | grep -qE "✓  chezmoi +[0-9]+\.[0-9]+"'
+check "settings: saved under HERMITCRAB_PREFS_DIR, not the real Library" '[ -f "$home/prefs/preferences.json" ]'
+key Escape
 sleep 1
 
 key C-p

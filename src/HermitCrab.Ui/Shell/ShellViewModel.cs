@@ -1,5 +1,6 @@
 using Avalloy.Commands;
 using CommunityToolkit.Mvvm.ComponentModel;
+using HermitCrab.Ui.Settings;
 using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Ui.Shell;
@@ -32,6 +33,7 @@ public enum ShellView
 {
     Status,
     Log,
+    Settings,
 }
 
 /// <summary>What's drawn over the screen, and so gets the keys first.</summary>
@@ -83,6 +85,9 @@ public sealed partial class ShellViewModel : ObservableObject
     }
 
     public StatusViewModel Status { get; }
+
+    /// <summary>The Settings screen; null when the host has no preferences to edit (as in most tests).</summary>
+    public SettingsViewModel? Settings { get; set; }
 
     public CommandLineViewModel CommandLine { get; }
 
@@ -162,7 +167,12 @@ public sealed partial class ShellViewModel : ObservableObject
             Overlay.Help => Close(),
             Overlay.Detail => DetailOverlayKey(key),
             Overlay.Filter => FilterKey(key),
-            _ => View == ShellView.Log ? LogKey(key) : StatusKey(key),
+            _ => View switch
+            {
+                ShellView.Log => LogKey(key),
+                ShellView.Settings => SettingsKey(key),
+                _ => StatusKey(key),
+            },
         };
     }
 
@@ -458,6 +468,8 @@ public sealed partial class ShellViewModel : ObservableObject
                 () => true, () => Toggle(ShellView.Log)) { Hint = "log" },
             new("view.board", () => Board ? "List view" : "Board view", "v",
                 () => Layout != LayoutMode.Compact, () => Do(ToggleBoard)) { Hint = "board" },
+            new("view.settings", () => View == ShellView.Settings ? "Back to Status" : "Settings", ",",
+                () => Settings is not null, OpenSettings) { Hint = "settings" },
             new("filter", () => Status.Filter.IsEmpty ? "Filter the list" : "Change the filter", "/",
                 () => true, () => Do(() => Open(Overlay.Filter))) { Hint = "filter" },
             new("command-line", () => "Command line", ":", () => true, () => Do(() => Open(Overlay.CommandLine))) { Hint = "cmd" },
@@ -560,6 +572,15 @@ public sealed partial class ShellViewModel : ObservableObject
     /// <summary>The status bar's key hints, in the design's order, for the commands that have one.</summary>
     public IEnumerable<(string Key, string Label)> Hints(LayoutMode layout)
     {
+        if (View == ShellView.Settings)
+        {
+            yield return ("j/k", "move");
+            yield return ("␣", "toggle");
+            yield return ("↵", "edit");
+            yield return ("esc", "back");
+            yield break;
+        }
+
         if (Board)
         {
             // Design 1c's status bar: the board's own movement keys first.
@@ -579,6 +600,69 @@ public sealed partial class ShellViewModel : ObservableObject
             var command = Commands.First(c => c.Id == id);
             yield return (command.Key, command.Hint ?? command.Id);
         }
+    }
+
+    // ── Settings (design S1) ────────────────────────────────────────────────────────────────────────────
+
+    private Task OpenSettings()
+    {
+        if (View == ShellView.Settings || Settings is null)
+        {
+            View = ShellView.Status;
+            return Task.CompletedTask;
+        }
+
+        View = ShellView.Settings;
+        return Settings.LoadAsync();
+    }
+
+    private Task SettingsKey(KeyPress key)
+    {
+        var settings = Settings!;
+        if (settings.Editing is not null)
+        {
+            switch (key)
+            {
+                case { Key: KeyName.Enter }:
+                    settings.Commit();
+                    break;
+                case { Key: KeyName.Escape }:
+                    settings.CancelEdit();
+                    break;
+                case { Key: KeyName.Backspace }:
+                    settings.Backspace();
+                    break;
+                case { Char: { } c, Ctrl: false }:
+                    settings.Type(c);
+                    break;
+            }
+
+            return Task.CompletedTask;
+        }
+
+        if (Global(key) is { } global)
+        {
+            return global;
+        }
+
+        var step = Step(key);
+        if (step != 0)
+        {
+            settings.Move(Math.Sign(step));
+            return Task.CompletedTask;
+        }
+
+        switch (key)
+        {
+            case { Char: ' ' } or { Key: KeyName.Enter }:
+                settings.Activate();
+                break;
+            case { Key: KeyName.Escape } or { Char: ',' }:
+                View = ShellView.Status;
+                break;
+        }
+
+        return Task.CompletedTask;
     }
 
     // ── Board (design 1c) ───────────────────────────────────────────────────────────────────────────────

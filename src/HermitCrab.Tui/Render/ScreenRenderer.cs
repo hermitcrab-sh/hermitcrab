@@ -53,6 +53,10 @@ public sealed partial class ScreenRenderer
         {
             LogView(screen, status, shell, body);
         }
+        else if (shell.View == ShellView.Settings)
+        {
+            SettingsView(screen, shell, body with { Y = 2, Height = height - 4 });
+        }
         else if (board)
         {
             BoardBody(screen, shell, body with { Y = 2, Height = height - 4 });
@@ -132,9 +136,9 @@ public sealed partial class ScreenRenderer
                 new("Status", shell.View == ShellView.Status ? Tokens.Accent200 : Tokens.Neutral500),
                 new("  Spec", Tokens.Neutral700),
                 new("  Log", shell.View == ShellView.Log ? Tokens.Accent200 : Tokens.Neutral500),
-                new("  Settings ", Tokens.Neutral700),
+                new("  Settings ", shell.View == ShellView.Settings ? Tokens.Accent200 : shell.Settings is null ? Tokens.Neutral700 : Tokens.Neutral500),
             ]
-            : [new(shell.View == ShellView.Log ? "Log " : "Status ", Tokens.Neutral500)];
+            : [new(shell.View switch { ShellView.Log => "Log ", ShellView.Settings => "Settings ", _ => "Status " }, Tokens.Neutral500)];
         var viewsWidth = views.Sum(s => s.Text.Length);
         if (viewsWidth < width - x - 4)
         {
@@ -203,10 +207,17 @@ public sealed partial class ScreenRenderer
         var status = shell.Status;
         screen.Fill(0, y, screen.Width, 1, Tokens.Surface);
         var ssh = status.Mode == "SSH";
-        var x = screen.Text(0, y, $" {status.Mode} ", ssh ? Tokens.SshFg : Tokens.LocalFg, ssh ? Tokens.SshBg : Tokens.LocalBg);
+        var x = shell.View == ShellView.Settings
+            ? screen.Text(0, y, " SETTINGS ", Tokens.Accent100, Tokens.Accent800)
+            : screen.Text(0, y, $" {status.Mode} ", ssh ? Tokens.SshFg : Tokens.LocalFg, ssh ? Tokens.SshBg : Tokens.LocalBg);
 
         var wide = shell.Layout == LayoutMode.Wide;
         var left = new List<Seg> { new($"  {status.Host}", Tokens.Neutral400, Tokens.Surface) };
+        if (shell.View == ShellView.Settings)
+        {
+            left = [new("  saved as you go", Tokens.Neutral400, Tokens.Surface)];
+            wide = false;
+        }
         if (wide)
         {
             left.Add(new Seg($" · {status.OsName}", Tokens.Neutral400, Tokens.Surface));
@@ -222,7 +233,7 @@ public sealed partial class ScreenRenderer
 
         // Key hints, right-aligned; the ones that don't fit are dropped from the left end of the list's tail.
         var hints = shell.Hints(shell.Layout).ToList();
-        var separator = wide && !shell.Board ? "  " : " · ";
+        var separator = shell.Layout == LayoutMode.Wide && !shell.Board && shell.View != ShellView.Settings ? "  " : " · ";
         while (hints.Count > 0)
         {
             var segs = new List<Seg>();

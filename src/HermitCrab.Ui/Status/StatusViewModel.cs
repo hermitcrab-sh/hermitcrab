@@ -29,7 +29,6 @@ public sealed partial class StatusViewModel : ObservableObject
     private readonly Workspace _workspace;
     private readonly IUiDispatcher _ui;
     private readonly TimeProvider _clock;
-    private readonly StatusOptions _options;
     private readonly Dictionary<CatalogItem, ItemViewModel> _byItem = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<CatalogItem, ItemResult> _latest = new(ReferenceEqualityComparer.Instance);
     private readonly Lock _latestGate = new();
@@ -39,9 +38,9 @@ public sealed partial class StatusViewModel : ObservableObject
         _workspace = workspace;
         _ui = ui;
         _clock = clock;
-        _options = options ?? new StatusOptions();
+        Options = options ?? new StatusOptions();
 
-        Groups = [.. DisplayGroups.Order.Select(g => new GroupViewModel(g, g != DisplayGroup.Ok || _options.ShowOkExpanded))];
+        Groups = [.. DisplayGroups.Order.Select(g => new GroupViewModel(g, g != DisplayGroup.Ok || Options.ShowOkExpanded))];
         Items = [.. workspace.Items.Select(i => new ItemViewModel(i))];
         foreach (var item in Items)
         {
@@ -61,6 +60,12 @@ public sealed partial class StatusViewModel : ObservableObject
 
         SelectFirst();
     }
+
+    /// <summary>The settings it honours; Settings replaces them as they change.</summary>
+    public StatusOptions Options { get; set; }
+
+    /// <summary>Tell bound views the rows changed (a group was opened or closed from outside).</summary>
+    public void RefreshRows() => OnPropertyChanged(nameof(Rows));
 
     public IReadOnlyList<GroupViewModel> Groups { get; }
 
@@ -341,7 +346,7 @@ public sealed partial class StatusViewModel : ObservableObject
     public async Task FixAllAsync()
     {
         var fixable = Items.Where(i => i.IsFixable).ToList();
-        if (!_options.ConfirmFixAll)
+        if (!Options.ConfirmFixAll)
         {
             await FixAsync(fixable).ConfigureAwait(false);
             return;
