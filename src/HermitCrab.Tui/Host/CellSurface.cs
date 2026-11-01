@@ -73,8 +73,8 @@ internal sealed class CellSurface : Decorator
     }
 
     /// <summary>
-    /// Consolonia draws ☑ (U+2611) as the emoji ☑️, two cells wide, which pushes the rest of its row one column
-    /// right. U+FE0E asks for the one-cell text form instead. Reported to John, 2026-10-31.
+    /// Consolonia treats ☑ (U+2611) as an emoji, two cells wide, but the renderer gives every character one cell,
+    /// so the rest of its row would move one column right. U+FE0E asks for the one-cell text form.
     /// </summary>
     private static string TextPresentation(string text) => text.Contains('☑') ? text.Replace("☑", "☑\uFE0E") : text;
 

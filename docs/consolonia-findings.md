@@ -32,23 +32,29 @@ Ghostty on macOS (2 of 2). tmux never showed it, because a tmux session is alrea
 **Repro, no desktop needed:** `tests/e2e/tui-answering-terminal.py` runs the app in a pty and resizes it during
 startup. Without the workaround it crashed 3 of 3 runs; with it, it passed 5 of 5.
 
-## 1. ☑ is drawn as an emoji, two cells wide
+## 1. ☑ is treated as a two-cell emoji (a question for Tom, probably not a bug)
 
-**What happens:** a `TextBlock` holding `☑` (U+2611, BALLOT BOX WITH CHECK) is written to the terminal as `☑️`,
-with U+FE0F (emoji presentation) appended. Terminals draw that two cells wide, so everything after it on the row
-moves one column right. In HermitCrab that bent the Items pane's right border on every ticked manual step.
+**What happens:** Consolonia measures `☑` (U+2611) as **2 cells** and writes it with U+FE0F (emoji presentation)
+appended. Measured 2026-11-01 from `TextBlock.Measure` and the raw bytes in a pty, with no tmux involved:
 
-U+2611 has the Unicode `Emoji` property, but its default presentation is text. Adding FE0F changes what was
-asked for. `☐` (U+2610) and the other state glyphs (`✓ ✗ ⊘ ~`) are left alone.
+| Text | Measured cells |
+| --- | --- |
+| `☐` U+2610, `✓` U+2713, `⊘` U+2298 | 1 |
+| `☑` U+2611 | 2 |
+| `☑` U+2611 + U+FE0E | 1 |
+| `🐚` U+1F41A | 2 |
 
-**Workaround in HermitCrab:** the painter writes `☑` followed by U+FE0E (text presentation). That draws one cell
-wide and aligned (`src/HermitCrab.Tui/Host/CellSurface.cs`).
+**This is self-consistent.** Consolonia's measured width matches what itasks the terminal to draw, so its own
+layout stays aligned. The bent border in HermitCrab came from **our** renderer, which assumes one character is one
+cell. I first wrote this up as a Consolonia bug; that was wrong, or at least overstated.
 
-**Repro:** `new TextBlock { Text = "☑ x" }` in a Consolonia window, then capture the terminal output:
-`tmux capture-pane -p` shows `☑️ x`.
+**The question worth asking:** U+2611 has the Unicode `Emoji` property, but its default presentation is text
+(`Emoji_Presentation=No`). Should a TUI framework promote it to emoji when the app didn't ask? It costs a cell and
+changes the glyph's look, and `☐` and `☑` then differ in width, which suits a checklist badly. It may be deliberate.
+Consolonia does honor U+FE0E, so an app can opt out.
 
-**The same happens to 🐚** (U+1F41A). That glyph is emoji-presentation already, so drawing it double-width is
-right. The design keeps it out of the list views anyway.
+**In HermitCrab:** the painter writes `☑` + U+FE0E (`src/HermitCrab.Tui/Host/CellSurface.cs`), which is the right
+way to ask for the text form, whatever Tom answers.
 
 ## 2. Shift + arrow keys arrive as typed text
 
