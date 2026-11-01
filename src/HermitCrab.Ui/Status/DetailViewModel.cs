@@ -2,6 +2,7 @@ using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using HermitCrab.Engine;
 using HermitCrab.Engine.Backends;
+using HermitCrab.Engine.Fix;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Transport;
@@ -27,6 +28,14 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
     [ObservableProperty]
     private bool _isLoadingDiff;
 
+    /// <summary>What fixing the item would do (<c>fix: chezmoi apply → …</c> in the narrow layout), or why it
+    /// can't be fixed; null for an item that isn't drifted or missing.</summary>
+    [ObservableProperty]
+    private string? _fixPath;
+
+    /// <summary>The check's own output for a setting ("got"), else null.</summary>
+    public string? CheckOutput => Item is { Kind: ItemKind.Setting } item ? Got(item.Result?.Detail, item.Item.Item.Check) : null;
+
     /// <summary>Key/value facts, in the design's order: state, kind, os, source, then check, apply, expected, got
     /// for a setting, and the last local result for an item that can't be checked here.</summary>
     public IReadOnlyList<(string Key, string Value)> Facts => Item is null ? [] : BuildFacts(Item);
@@ -45,11 +54,18 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
         {
             Item = item;
             Diff = null;
+            FixPath = null;
             IsLoadingDiff = false;
             OnPropertyChanged(nameof(Facts));
         });
 
-        if (item is not { Kind: ItemKind.Dotfile, IsFixable: true })
+        if (item is not { IsFixable: true, Result: { } result })
+        {
+            return;
+        }
+
+        await LoadFixPathAsync(result, loading.Token).ConfigureAwait(false);
+        if (item.Kind != ItemKind.Dotfile || loading.IsCancellationRequested)
         {
             return;
         }
@@ -75,6 +91,26 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
             Diff = diff;
             IsLoadingDiff = false;
         });
+    }
+
+    // What `f` would do, worked out the same way the fix itself is: "Re-run .chezmoiscripts/run_onchange_…".
+    private async Task LoadFixPathAsync(ItemResult result, CancellationToken ct)
+    {
+        string? path;
+        try
+        {
+            var plan = await new Fixer().PlanAsync([result], workspace.Context, ct).ConfigureAwait(false);
+            path = plan.Actions.FirstOrDefault()?.Description ?? plan.Refused.FirstOrDefault()?.Summary;
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (!ct.IsCancellationRequested)
+        {
+            ui.Post(() => FixPath = path);
+        }
     }
 
     private IReadOnlyList<(string, string)> BuildFacts(ItemViewModel item)

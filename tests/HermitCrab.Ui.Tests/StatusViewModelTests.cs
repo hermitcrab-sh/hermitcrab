@@ -13,64 +13,12 @@ namespace HermitCrab.Ui.Tests;
 [TestClass]
 public sealed class StatusViewModelTests
 {
-    /// <summary>Answers every check from a table the test can change between checks.</summary>
-    private sealed class ScriptedBackend : IBackend
-    {
-        public Dictionary<string, (ItemState State, string Summary, string? Detail)> Answers { get; } = [];
+    private static readonly DateTimeOffset Noon = StatusRig.Noon;
+    private static readonly CatalogItem Dock = StatusRig.Dock;
+    private static readonly CatalogItem Ghostty = StatusRig.Ghostty;
 
-        public string Name => "scripted";
-
-        public bool Handles(CatalogItem item) => item.Kind is not (ItemKind.Manual or ItemKind.Wish);
-
-        public Task<IReadOnlyList<ItemResult>> CheckAsync(IReadOnlyList<CatalogItem> items, CheckContext context, CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<ItemResult>>([.. items.Select(i => Answers.TryGetValue(i.Id, out var a)
-                ? new ItemResult(i, a.State, a.Summary) { Detail = a.Detail }
-                : new ItemResult(i, ItemState.Ok, "fine"))]);
-    }
-
-    private sealed class ManualClock(DateTimeOffset now) : TimeProvider
-    {
-        public DateTimeOffset Now { get; set; } = now;
-
-        public override DateTimeOffset GetUtcNow() => Now;
-
-        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
-    }
-
-    private static readonly DateTimeOffset Noon = new(2026, 10, 29, 12, 0, 0, TimeSpan.Zero);
-
-    private static readonly CatalogItem Zshrc = Catalog(new SpecItem(".zshrc", ItemKind.Dotfile) { Path = "~/.zshrc", Note = "Shell setup." }, ".zshrc");
-    private static readonly CatalogItem Caps = Catalog(new SpecItem("caps-to-escape", ItemKind.Setting)
-    {
-        Check = "hidutil property --get UserKeyMapping",
-        Apply = ".chezmoiscripts/run_onchange_caps-to-escape.sh",
-        Expected = "{ Src: 0x700000039 → Dst: 0x700000029 }",
-    });
-    private static readonly CatalogItem Ghostty = Catalog(new SpecItem("ghostty", ItemKind.Package) { Backend = PackageBackend.Brew }, "ghostty");
-    private static readonly CatalogItem Dock = Catalog(new SpecItem("dock-autohide", ItemKind.Setting) { Check = "defaults read com.apple.dock autohide", Session = SessionRequirement.Local });
-    private static readonly CatalogItem Signin = Catalog(new SpecItem("1password-signin", ItemKind.Manual));
-    private static readonly CatalogItem Git = Catalog(new SpecItem("git", ItemKind.Package) { Backend = PackageBackend.Brew }, "git");
-
-    private static CatalogItem Catalog(SpecItem item, string? native = null) =>
-        new(item, native is null ? null : new NativeEntry(native)) { InSpec = true };
-
-    private sealed record Rig(StatusViewModel Status, ScriptedBackend Backend, FakeTransport Transport, Workspace Workspace, ManualClock Clock);
-
-    private static Rig Build(FleetState? fleet = null, StatusOptions? options = null, SessionKind session = SessionKind.Desktop)
-    {
-        var transport = new FakeTransport();
-        transport.Target = transport.Target with { Session = session };
-        var backend = new ScriptedBackend();
-        backend.Answers[".zshrc"] = (ItemState.Drifted, "Differs from the source; chezmoi apply would change it.", null);
-        backend.Answers["caps-to-escape"] = (ItemState.Drifted, "The check exited 1.", "$ hidutil property --get UserKeyMapping\n(null)");
-        backend.Answers["ghostty"] = (ItemState.Missing, "Not installed.", null);
-        backend.Answers["dock-autohide"] = (ItemState.CheckFailed, "defaults didn't answer in time and was stopped.", null);
-        var context = new CheckContext(transport, transport.Target, "/repo", fleet ?? new FleetState("test-mac"));
-        var workspace = new Workspace(context, [Zshrc, Caps, Ghostty, Dock, Signin, Git], [], new SourceRevision("main", "4f2a1c"),
-            new Checker([backend, new ManualBackend()]));
-        var clock = new ManualClock(Noon);
-        return new Rig(new StatusViewModel(workspace, ImmediateDispatcher.Instance, clock, options), backend, transport, workspace, clock);
-    }
+    private static StatusRig.Rig Build(FleetState? fleet = null, StatusOptions? options = null, SessionKind session = SessionKind.Desktop) =>
+        StatusRig.Build(fleet, options, session);
 
     private static string[] Ids(GroupViewModel group) => [.. group.Items.Select(i => i.Id)];
 
@@ -131,11 +79,11 @@ public sealed class StatusViewModelTests
         await rig.Status.CheckAsync();
         var status = rig.Status;
 
-        status.Selected.Should().BeSameAs(Group(status, DisplayGroup.Drifted), "the first row is the first group's header");
+        status.SelectedItem!.Id.Should().Be(".zshrc", "the screen opens on the first item, not its group's header");
+        status.MoveSelection(-10);
+        status.Selected.Should().BeSameAs(Group(status, DisplayGroup.Drifted), "it stops at the top, on the header");
         status.MoveSelection(1);
         status.SelectedItem!.Id.Should().Be(".zshrc");
-        status.MoveSelection(-10);
-        status.Selected.Should().BeSameAs(Group(status, DisplayGroup.Drifted), "it stops at the top");
 
         status.MoveSelection(100);
         status.Selected.Should().BeSameAs(Group(status, DisplayGroup.Ok), "the last row is the collapsed Ok header");
@@ -146,6 +94,48 @@ public sealed class StatusViewModelTests
         status.Collapse();
         status.Selected.Should().BeSameAs(Group(status, DisplayGroup.Ok), "collapsing from an item selects its header");
         Group(status, DisplayGroup.Ok).IsExpanded.Should().BeFalse();
+    }
+
+    [TestMethod]
+    public async Task On_a_first_run_the_selection_stays_on_the_top_row_until_the_user_moves_it()
+    {
+        var rig = Build();
+        var status = rig.Status;
+        status.Selected.Should().BeNull("a first run has nothing to show yet");
+
+        // The first result in is a manual step, far down the finished list.
+        await status.CheckAsync([status.Find("1password-signin")!]);
+        status.SelectedItem!.Id.Should().Be("1password-signin", "it's the only row");
+
+        await status.CheckAsync();
+        status.SelectedItem!.Id.Should().Be(".zshrc", "the screen's own pick follows the top of the list as results arrive");
+
+        status.MoveSelection(1);
+        rig.Backend.Answers["ghostty"] = (ItemState.Ok, "fine", null);   // the list reorders under the selection
+        await status.CheckAsync();
+        status.SelectedItem!.Id.Should().Be("caps-to-escape", "once the user has moved, a check leaves the selection alone");
+    }
+
+    [TestMethod]
+    public async Task The_filter_hides_what_doesnt_match_and_negates_with_a_minus()
+    {
+        var rig = Build();
+        var status = rig.Status;
+        await status.CheckAsync();
+        Group(status, DisplayGroup.Ok).IsExpanded = true;
+
+        status.Filter = ItemFilter.Parse("-state:ok kind:package");
+        status.Rows.OfType<ItemViewModel>().Select(i => i.Id).Should().Equal("ghostty");
+
+        status.Filter = ItemFilter.Parse("state:cant");
+        status.Rows.OfType<ItemViewModel>().Select(i => i.Id).Should().Equal("dock-autohide");
+        status.SelectedItem!.Id.Should().Be("dock-autohide", "a selection the filter hid moves to what's left");
+
+        status.Filter = ItemFilter.Parse("backend:brew -git");
+        status.Rows.OfType<ItemViewModel>().Select(i => i.Id).Should().Equal("ghostty");
+
+        status.Select(status.Find("git")!);
+        status.Filter.IsEmpty.Should().BeTrue("selecting a hidden item clears the filter rather than hide the selection");
     }
 
     [TestMethod]
@@ -211,11 +201,15 @@ public sealed class StatusViewModelTests
         signin.Group.Should().Be(DisplayGroup.Ok);
         signin.Glyph.Should().Be("☑");
         rig.Workspace.Context.Fleet.Manual["1password-signin"].On.Should().Be(new DateOnly(2026, 10, 29));
-        rig.Status.Selected.Should().BeSameAs(signin, "the selection follows the item to its new group");
+        rig.Status.Selected.Should().BeSameAs(Group(rig.Status, DisplayGroup.Ok),
+            "Ok is closed, so the selection stays where the item was rather than vanishing with it");
 
+        rig.Status.Select(signin);
+        Group(rig.Status, DisplayGroup.Ok).IsExpanded.Should().BeTrue("selecting an item opens its group");
         await rig.Status.ToggleTickAsync();
         signin.Group.Should().Be(DisplayGroup.Manual);
         signin.Glyph.Should().Be("☐");
+        rig.Status.Selected.Should().BeSameAs(signin, "into an open group, the selection follows the item");
     }
 
     [TestMethod]

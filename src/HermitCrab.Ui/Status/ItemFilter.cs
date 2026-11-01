@@ -1,0 +1,54 @@
+namespace HermitCrab.Ui.Status;
+
+/// <summary>
+/// The <c>/</c> filter (design/README.md › Interactions › Filter): words that each item must match. A word is
+/// text found in the id, or a <c>state:</c>, <c>kind:</c> or <c>backend:</c> token; a leading <c>-</c> negates
+/// it. <c>-state:ok brew</c> is every brew item that isn't ok.
+/// </summary>
+public sealed class ItemFilter
+{
+    private readonly IReadOnlyList<(bool Negated, string Key, string Value)> _terms;
+
+    private ItemFilter(string text, IReadOnlyList<(bool, string, string)> terms)
+    {
+        Text = text;
+        _terms = terms;
+    }
+
+    public static ItemFilter None { get; } = new("", []);
+
+    public string Text { get; }
+
+    public bool IsEmpty => _terms.Count == 0;
+
+    public static ItemFilter Parse(string text)
+    {
+        var terms = new List<(bool, string, string)>();
+        foreach (var word in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var negated = word.StartsWith('-') && word.Length > 1;
+            var body = negated ? word[1..] : word;
+            var colon = body.IndexOf(':');
+            terms.Add(colon > 0 && Keys.Contains(body[..colon].ToLowerInvariant())
+                ? (negated, body[..colon].ToLowerInvariant(), body[(colon + 1)..])
+                : (negated, "", body));
+        }
+
+        return new ItemFilter(text, terms);
+    }
+
+    private static readonly string[] Keys = ["state", "kind", "backend"];
+
+    public bool Matches(ItemViewModel item) => _terms.All(t => Term(item, t.Key, t.Value) != t.Negated);
+
+    private static bool Term(ItemViewModel item, string key, string value) => key switch
+    {
+        // "can't check" matches state:cant, state:cantcheck and state:can't.
+        "state" => item.Group is { } g && Squash(g.Label()).StartsWith(Squash(value), StringComparison.OrdinalIgnoreCase),
+        "kind" => item.KindLabel.StartsWith(value, StringComparison.OrdinalIgnoreCase),
+        "backend" => item.BackendLabel.StartsWith(value, StringComparison.OrdinalIgnoreCase),
+        _ => item.Id.Contains(value, StringComparison.OrdinalIgnoreCase),
+    };
+
+    private static string Squash(string text) => text.Replace(" ", "").Replace("'", "");
+}

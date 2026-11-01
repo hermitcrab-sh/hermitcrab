@@ -1,0 +1,78 @@
+using HermitCrab.Engine;
+using HermitCrab.Engine.Backends;
+using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Fleet;
+using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Status;
+using HermitCrab.Engine.Tests;
+using HermitCrab.Engine.Transport;
+using HermitCrab.Ui.Status;
+
+namespace HermitCrab.Ui.Tests;
+
+/// <summary>
+/// A status screen over six items in every state (two drifted, one missing, one that can't be checked, a manual
+/// step and an ok package), answered by a scripted backend on a fake target. Shared by the view-model tests
+/// and the TUI's rendering tests, so both draw the same machine.
+/// </summary>
+internal static class StatusRig
+{
+    /// <summary>Answers every check from a table the test can change between checks.</summary>
+    public sealed class ScriptedBackend : IBackend
+    {
+        public Dictionary<string, (ItemState State, string Summary, string? Detail)> Answers { get; } = [];
+
+        public string Name => "scripted";
+
+        public bool Handles(CatalogItem item) => item.Kind is not (ItemKind.Manual or ItemKind.Wish);
+
+        public Task<IReadOnlyList<ItemResult>> CheckAsync(IReadOnlyList<CatalogItem> items, CheckContext context, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<ItemResult>>([.. items.Select(i => Answers.TryGetValue(i.Id, out var a)
+                ? new ItemResult(i, a.State, a.Summary) { Detail = a.Detail }
+                : new ItemResult(i, ItemState.Ok, "fine"))]);
+    }
+
+    public sealed class ManualClock(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+
+        public override DateTimeOffset GetUtcNow() => Now;
+
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+    }
+
+    public static readonly DateTimeOffset Noon = new(2026, 10, 29, 12, 0, 0, TimeSpan.Zero);
+
+    public static readonly CatalogItem Zshrc = Catalog(new SpecItem(".zshrc", ItemKind.Dotfile) { Path = "~/.zshrc", Note = "Shell setup." }, ".zshrc");
+    public static readonly CatalogItem Caps = Catalog(new SpecItem("caps-to-escape", ItemKind.Setting)
+    {
+        Check = "hidutil property --get UserKeyMapping",
+        Apply = ".chezmoiscripts/run_onchange_caps-to-escape.sh",
+        Expected = "{ Src: 0x700000039 → Dst: 0x700000029 }",
+    });
+    public static readonly CatalogItem Ghostty = Catalog(new SpecItem("ghostty", ItemKind.Package) { Backend = PackageBackend.Brew }, "ghostty");
+    public static readonly CatalogItem Dock = Catalog(new SpecItem("dock-autohide", ItemKind.Setting) { Check = "defaults read com.apple.dock autohide", Session = SessionRequirement.Local });
+    public static readonly CatalogItem Signin = Catalog(new SpecItem("1password-signin", ItemKind.Manual));
+    public static readonly CatalogItem Git = Catalog(new SpecItem("git", ItemKind.Package) { Backend = PackageBackend.Brew }, "git");
+
+    public static CatalogItem Catalog(SpecItem item, string? native = null) =>
+        new(item, native is null ? null : new NativeEntry(native)) { InSpec = true };
+
+    public sealed record Rig(StatusViewModel Status, ScriptedBackend Backend, FakeTransport Transport, Workspace Workspace, ManualClock Clock);
+
+    public static Rig Build(FleetState? fleet = null, StatusOptions? options = null, SessionKind session = SessionKind.Desktop)
+    {
+        var transport = new FakeTransport();
+        transport.Target = transport.Target with { Session = session };
+        var backend = new ScriptedBackend();
+        backend.Answers[".zshrc"] = (ItemState.Drifted, "Differs from the source; chezmoi apply would change it.", null);
+        backend.Answers["caps-to-escape"] = (ItemState.Drifted, "The check exited 1.", "$ hidutil property --get UserKeyMapping\n(null)");
+        backend.Answers["ghostty"] = (ItemState.Missing, "Not installed.", null);
+        backend.Answers["dock-autohide"] = (ItemState.CheckFailed, "defaults didn't answer in time and was stopped.", null);
+        var context = new CheckContext(transport, transport.Target, "/repo", fleet ?? new FleetState("test-mac"));
+        var workspace = new Workspace(context, [Zshrc, Caps, Ghostty, Dock, Signin, Git], [], new SourceRevision("main", "4f2a1c"),
+            new Checker([backend, new ManualBackend()]));
+        var clock = new ManualClock(Noon);
+        return new Rig(new StatusViewModel(workspace, ImmediateDispatcher.Instance, clock, options), backend, transport, workspace, clock);
+    }
+}

@@ -1,0 +1,272 @@
+using System.Reflection;
+using System.Text.Json;
+using HermitCrab.Engine;
+using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Tests;
+using HermitCrab.Tui.Render;
+using HermitCrab.Ui.Shell;
+using HermitCrab.Ui.Status;
+using HermitCrab.Ui.Tests;
+
+namespace HermitCrab.Tui.Tests;
+
+/// <summary>
+/// The TUI as the user sees it: the shared six-item status screen drawn at the design's two frame sizes, read
+/// back off the cell buffer (text and color tokens), with no terminal involved.
+/// </summary>
+[TestClass]
+public sealed class ScreenRendererTests
+{
+    private static async Task<(ShellViewModel Shell, StatusRig.Rig Rig)> Build(int columns = 156, int rows = 42)
+    {
+        var rig = StatusRig.Build();
+        rig.Transport.Expect(c => c.Arguments.Contains("diff"), Results.Ok(
+            "--- a/.zshrc\n+++ b/.zshrc\n@@ -1,2 +1,2 @@\n eval \"$(starship init zsh)\"\n-alias ll=\"ls -la\"\n+alias ll=\"eza -la --git\"\n"));
+        await rig.Status.CheckAsync();
+        await rig.Status.Detail.ShowAsync(rig.Status.SelectedItem);
+        var shell = new ShellViewModel(rig.Status, () => { });
+        shell.Resize(columns, rows);
+        return (shell, rig);
+    }
+
+    private static string Row(CellBuffer screen, string containing) =>
+        Enumerable.Range(0, screen.Height).Select(screen.RowText).Single(r => r.Contains(containing, StringComparison.Ordinal));
+
+    private static (int X, int Y) At(CellBuffer screen, string text) =>
+        screen.Find(text) ?? throw new AssertFailedException($"`{text}` isn't on screen:\n{screen.Dump()}");
+
+    [TestMethod]
+    public async Task The_wide_screen_has_the_designs_panes_groups_and_status_bar()
+    {
+        var (shell, _) = await Build();
+
+        var screen = new ScreenRenderer().Render(shell, 156, 42);
+
+        var tabs = screen.RowText(0);
+        tabs.Should().StartWith(" test-mac local ~2 ✗1 ");
+        tabs.TrimEnd().Should().EndWith("Status  Spec  Log  Settings");
+        At(screen, "╭─ [1] States ─").X.Should().Be(0);
+        At(screen, "╭─ [2] Repo ─").X.Should().Be(0);
+        At(screen, "╭─ [3] Items · 6 ─").X.Should().Be(ScreenRenderer.LeftWidth + 1);
+        At(screen, "╭─ [4] .zshrc ─").X.Should().Be(156 - ScreenRenderer.RightWidth);
+        At(screen, "╭─ [5] chezmoi diff ─").X.Should().Be(156 - ScreenRenderer.RightWidth);
+        Row(screen, "[3] Items").Should().Contain(" list board v ─╮");
+
+        // The groups in the design's order, Ok closed.
+        var headers = new[] { "▾ Drifted (2)", "▾ Missing (1)", "▾ Can't check here (1)", "▾ Manual (1)", "▸ Ok (1)" }.Select(h => At(screen, h).Y).ToList();
+        headers.Should().BeInAscendingOrder();
+        screen.Find("✓ git").Should().BeNull("Ok is collapsed, so its item isn't listed");
+
+        Row(screen, "~ .zshrc").Should().MatchRegex(@"~ \.zshrc +dotfile +chezmoi");
+        Row(screen, "✗ missing").Should().MatchRegex(@"✗ missing +1 │");
+
+        var bar = screen.RowText(41);
+        bar.Should().StartWith(" LOCAL   test-mac · ");
+        bar.Should().Contain("main@4f2a1c · checked 0s ago");
+        bar.TrimEnd().Should().EndWith("f fix  F fix all  ␣ tick  v board  L log  : cmd  ^p palette");
+    }
+
+    [TestMethod]
+    public async Task The_selected_row_is_accent_and_state_is_glyph_plus_color()
+    {
+        var (shell, _) = await Build();
+
+        var screen = new ScreenRenderer().Render(shell, 156, 42);
+
+        var (x, y) = At(screen, "~ .zshrc");
+        x += 2;
+        screen[x, y].Fg.Should().Be(Tokens.Accent100, "the selected id");
+        screen[x, y].Bg.Should().Be(Tokens.Accent900, "the selected row's background");
+        screen[x - 2, y].Should().Be(new Cell('~', Tokens.DriftedFg, Tokens.Accent900), "the glyph keeps its state color when selected");
+        screen[ScreenRenderer.LeftWidth + 2, y].Bg.Should().Be(Tokens.Accent900, "the shading is the pane's full width");
+
+        var ghostty = At(screen, "✗ ghostty");
+        screen[ghostty.X + 2, ghostty.Y].Fg.Should().Be(Tokens.Neutral200);
+        screen[ghostty.X, ghostty.Y].Should().Be(new Cell('✗', Tokens.MissingFg, null));
+
+        var dock = At(screen, "⊘ dock-autohide");
+        screen[dock.X + 2, dock.Y].Fg.Should().Be(Tokens.Neutral500, "a can't-check row is dimmed whole");
+
+        var items = At(screen, "[3] Items");
+        screen[items.X, items.Y].Fg.Should().Be(Tokens.Accent300, "the focused pane's title");
+        screen[items.X - 3, items.Y].Fg.Should().Be(Tokens.Accent, "the focused pane's border");
+        var states = At(screen, "[1] States");
+        screen[states.X - 3, states.Y].Fg.Should().Be(Tokens.Neutral800, "an unfocused pane's border");
+    }
+
+    [TestMethod]
+    public async Task The_detail_shows_facts_and_note_and_the_diff_is_colored_by_line()
+    {
+        var (shell, _) = await Build();
+
+        var screen = new ScreenRenderer().Render(shell, 156, 42);
+
+        Row(screen, "state     ").Should().Contain("state     ~ drifted");
+        Row(screen, "# Shell setup.").Should().NotBeNull();
+        var removed = At(screen, "-alias ll=\"ls -la\"");
+        screen[removed.X, removed.Y].Should().Be(new Cell('-', Tokens.DiffDelFg, Tokens.DiffDelBg));
+        screen[removed.X + 40, removed.Y].Bg.Should().Be(Tokens.DiffDelBg, "a removed line is shaded the pane's width");
+        var added = At(screen, "+alias ll=\"eza");
+        screen[added.X, added.Y].Should().Be(new Cell('+', Tokens.DiffAddFg, Tokens.DiffAddBg));
+        var hunk = At(screen, "@@ -1,2 +1,2 @@");
+        screen[hunk.X, hunk.Y].Fg.Should().Be(Tokens.DiffHunk);
+    }
+
+    [TestMethod]
+    public async Task Narrow_drops_the_side_panes_and_puts_the_detail_in_a_bottom_split()
+    {
+        var (shell, _) = await Build(80, 24);
+
+        var screen = new ScreenRenderer().Render(shell, 80, 24);
+
+        screen.Find("[1] States").Should().BeNull();
+        screen.Find("[2] Repo").Should().BeNull();
+        screen.RowText(0).Should().StartWith(" test ~2 ✗1 ", "narrow tabs shorten the host, as the design's `mini` does");
+        screen.RowText(0).TrimEnd().Should().EndWith("Status");
+        Row(screen, "~ .zshrc").Should().MatchRegex(@"~ \.zshrc +chezmoi\s*$", "narrow lists glyph, id and backend only");
+
+        var split = screen.Height - 2 - ScreenRenderer.NarrowDetailHeight;
+        screen.RowText(split).Should().Be(new string('─', 80));
+        screen.RowText(split + 1).Should().StartWith(" .zshrc ~ drifted  dotfile · chezmoi");
+        screen.RowText(split + 2).Should().StartWith(" # Shell setup.");
+        screen.RowText(23).TrimEnd().Should().EndWith("f fix · : cmd · ? keys");
+    }
+
+    [TestMethod]
+    public async Task The_list_scrolls_to_keep_the_selection_on_screen()
+    {
+        var (shell, _) = await Build(80, 14);
+        var renderer = new ScreenRenderer();
+        renderer.Render(shell, 80, 14);
+
+        shell.Status.MoveSelection(100);
+        var screen = renderer.Render(shell, 80, 14);
+
+        screen.Find("▸ Ok (1)").Should().NotBeNull("the selection went to the last row, and the list followed it");
+        screen.Find("▾ Drifted (2)").Should().BeNull("the top scrolled away");
+    }
+
+    [TestMethod]
+    public async Task The_palette_and_command_line_draw_over_the_screen()
+    {
+        var (shell, _) = await Build();
+        var renderer = new ScreenRenderer();
+
+        await shell.HandleKeyAsync(KeyPress.CtrlOf('p'));
+        foreach (var c in "fix")
+        {
+            await shell.HandleKeyAsync(KeyPress.Of(c));
+        }
+
+        var palette = renderer.Render(shell, 156, 42);
+        Row(palette, "› fix").Should().MatchRegex(@"› fix +\d+ of \d+ │");
+        Row(palette, "Fix selected · .zshrc").Should().MatchRegex(@"│ Fix selected · \.zshrc +f │");
+        Row(palette, "↵ run").Should().Contain("Fixes run via chezmoi apply · ↵ run · ⇥ dry-run");
+
+        await shell.HandleKeyAsync(KeyPress.Named(KeyName.Escape));
+        foreach (var c in ":fix g")
+        {
+            await shell.HandleKeyAsync(KeyPress.Of(c));
+        }
+
+        var line = renderer.Render(shell, 156, 42);
+        line.RowText(40).Should().StartWith(":fix g hostty");
+        line[6, 40].Bg.Should().Be(Tokens.Accent300, "the block cursor");
+        line[7, 40].Fg.Should().Be(Tokens.Neutral700, "the ghost completion");
+        Row(line, "⇥ complete").Should().Contain("⇥ complete · ↑↓ choose · ^p for all commands");
+        Row(line, "package · brew · ✗").Should().MatchRegex(@"│ ghostty +package · brew · ✗ │", "the popup's first row: what needs fixing first");
+    }
+
+    [TestMethod]
+    public async Task Fix_all_shows_the_plan_and_the_dry_run_before_anything_runs()
+    {
+        var (shell, rig) = await Build();
+        rig.Transport.Expect(c => c.Arguments.Contains("--dry-run"), Results.Ok("+export EDITOR=vim\n"));
+        rig.Backend.Answers["caps-to-escape"] = (Engine.Status.ItemState.Ok, "fine", null);
+        rig.Backend.Answers["ghostty"] = (Engine.Status.ItemState.Ok, "fine", null);
+        await rig.Status.CheckAsync();
+
+        await shell.HandleKeyAsync(KeyPress.Of('A'));
+        var screen = new ScreenRenderer().Render(shell, 156, 42);
+
+        Row(screen, "Fix all · 1 item").Should().Contain("╭─ Fix all · 1 item ─");
+        Row(screen, "• Overwrite ~/.zshrc").Should().Contain("with the source version");
+        Row(screen, "+export EDITOR=vim").Should().NotBeNull();
+        Row(screen, "y apply").Should().Contain("y apply   n cancel");
+    }
+
+    [TestMethod]
+    public async Task The_filter_line_narrows_the_list_and_the_pane_shows_the_filter()
+    {
+        var (shell, _) = await Build();
+        var renderer = new ScreenRenderer();
+
+        foreach (var c in "/-state:ok kind:package")
+        {
+            await shell.HandleKeyAsync(KeyPress.Of(c));
+        }
+
+        var screen = renderer.Render(shell, 156, 42);
+        screen.RowText(40).Should().StartWith("/ -state:ok kind:package ");
+        Row(screen, "[3] Items").Should().Contain("/ filter: -state:ok kind:package ─╮");
+        Row(screen, "▾ Missing").Should().Contain("▾ Missing (1 of 1)");
+        screen.Find("▾ Drifted").Should().BeNull("no drifted package");
+        screen.Find("~ .zshrc").Should().BeNull();
+
+        await shell.HandleKeyAsync(KeyPress.Named(KeyName.Enter));
+        await shell.HandleKeyAsync(KeyPress.Named(KeyName.Escape));
+        screen = renderer.Render(shell, 156, 42);
+        screen.Find("~ .zshrc").Should().NotBeNull("Esc on the list clears the filter");
+        Row(screen, "[3] Items").Should().Contain("list board v");
+    }
+
+    [TestMethod]
+    public void Every_token_the_renderer_uses_is_in_the_theme_preset()
+    {
+        var theme = ThemeTokens();
+
+        Tokens.All.Should().NotBeEmpty();
+        theme.Should().Contain(Tokens.All, "a token missing from the theme would throw when painted");
+    }
+
+    [TestMethod]
+    public async Task Every_cell_on_every_screen_uses_a_theme_token()
+    {
+        var theme = ThemeTokens();
+        var (shell, _) = await Build();
+        var renderer = new ScreenRenderer();
+        var screens = new List<CellBuffer> { renderer.Render(shell, 156, 42), renderer.Render(shell, 80, 24), renderer.Render(shell, 50, 20) };
+        foreach (var key in new[] { KeyPress.CtrlOf('p'), KeyPress.Named(KeyName.Escape), KeyPress.Of('?') })
+        {
+            await shell.HandleKeyAsync(key);
+            screens.Add(renderer.Render(shell, 156, 42));
+        }
+
+        var used = screens.SelectMany(s => Enumerable.Range(0, s.Height).SelectMany(y => s.Spans(y)))
+            .SelectMany(span => new[] { span.Fg, span.Bg }).OfType<string>().Distinct().ToList();
+
+        theme.Should().Contain(used);
+    }
+
+    [TestMethod]
+    public void The_first_run_and_load_error_screens_say_what_to_do()
+    {
+        var notFound = new WorkspaceLoad(null,
+            [new SpecDiagnostic(DiagnosticSeverity.Error, "Couldn't find the spec repo: chezmoi isn't installed. Pass --source to name it.", null)], "");
+        var welcome = StartupRenderer.Failed(notFound, 100, 30).Dump();
+        welcome.Should().Contain("Welcome to HermitCrab").And.Contain("chezmoi init").And.Contain("r try again   q quit");
+
+        var broken = new WorkspaceLoad(null,
+            [new SpecDiagnostic(DiagnosticSeverity.Error, "Item has no `id`.", new SourceLocation(4, 5))], "/repo/hermitcrab.yaml");
+        var error = StartupRenderer.Failed(broken, 100, 30).Dump();
+        error.Should().Contain("The spec repo didn't load").And.Contain("✗ line 4: Item has no `id`.").And.Contain("press r to load it again");
+    }
+
+    private static HashSet<string> ThemeTokens()
+    {
+        using var stream = typeof(ScreenRenderer).Assembly.GetManifestResourceStream("HermitCrab.Tui.Themes.hermitcrab-nocturne.json")
+            ?? throw new InvalidOperationException("theme not embedded");
+        using var json = JsonDocument.Parse(stream, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip });
+        return [.. json.RootElement.GetProperty("tokens").EnumerateObject().Select(p => p.Name)];
+    }
+}

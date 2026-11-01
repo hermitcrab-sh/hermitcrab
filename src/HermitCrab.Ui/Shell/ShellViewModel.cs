@@ -1,0 +1,748 @@
+using Avalloy.Commands;
+using CommunityToolkit.Mvvm.ComponentModel;
+using HermitCrab.Ui.Status;
+
+namespace HermitCrab.Ui.Shell;
+
+/// <summary>The design's layouts, chosen by terminal width (design/README.md › Responsive).</summary>
+public enum LayoutMode
+{
+    /// <summary>120 columns or more: States and Repo on the left, Items, then the detail and diff on the right.</summary>
+    Wide,
+
+    /// <summary>60 to 119 columns: the list full width, the detail as a bottom split.</summary>
+    Narrow,
+
+    /// <summary>Under 60 columns: the list alone; Enter opens the detail full screen.</summary>
+    Compact,
+}
+
+/// <summary>The panes, numbered as their titles are: <c>[3] Items</c>.</summary>
+public enum Pane
+{
+    States = 1,
+    Repo = 2,
+    Items = 3,
+    Detail = 4,
+    Diff = 5,
+}
+
+/// <summary>The views along the tab bar's right side. Spec and Settings come later.</summary>
+public enum ShellView
+{
+    Status,
+    Log,
+}
+
+/// <summary>What's drawn over the screen, and so gets the keys first.</summary>
+public enum Overlay
+{
+    None,
+    CommandLine,
+    Palette,
+    Confirm,
+    Help,
+
+    /// <summary>The compact layout's full-screen detail.</summary>
+    Detail,
+
+    /// <summary>The <c>/</c> filter line.</summary>
+    Filter,
+}
+
+/// <summary>
+/// The whole TUI's state above the status screen: which view and pane have focus, what overlay is open, the
+/// command line and palette, and what every key does. The terminal host passes it keys and the terminal's size
+/// and draws what it says; nothing here knows about a terminal, so every key is tested without one.
+///
+/// <para>Keys arrive on the UI thread, and the work they start resumes there (no <c>ConfigureAwait(false)</c>
+/// here), so the messages it sets afterwards are set on the UI thread too.</para>
+/// </summary>
+public sealed partial class ShellViewModel : ObservableObject
+{
+    public const int WideColumns = 120;
+    public const int NarrowColumns = 60;
+
+    private readonly Action _quit;
+    private Overlay _overlay;
+    private bool _quitArmed;
+
+    public ShellViewModel(StatusViewModel status, Action quit)
+    {
+        Status = status;
+        _quit = quit;
+        CommandLine = new CommandLineViewModel(status);
+        Commands = BuildCommands();
+        Status.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(StatusViewModel.PendingFix))
+            {
+                OnPropertyChanged(nameof(Overlay));
+            }
+        };
+    }
+
+    public StatusViewModel Status { get; }
+
+    public CommandLineViewModel CommandLine { get; }
+
+    /// <summary>The open <c>^p</c> palette, or null.</summary>
+    public CommandPaletteViewModel? Palette { get; private set; }
+
+    public IReadOnlyList<ShellCommand> Commands { get; }
+
+    [ObservableProperty]
+    private ShellView _view = ShellView.Status;
+
+    [ObservableProperty]
+    private Pane _focus = Pane.Items;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Layout))]
+    private int _columns = 156;
+
+    [ObservableProperty]
+    private int _rows = 42;
+
+    /// <summary>Lines scrolled down in the focused detail or diff pane.</summary>
+    [ObservableProperty]
+    private int _detailScroll;
+
+    [ObservableProperty]
+    private int _diffScroll;
+
+    /// <summary>Lines scrolled up from the end of the Log; 0 follows new output.</summary>
+    [ObservableProperty]
+    private int _logScroll;
+
+    public LayoutMode Layout => Columns >= WideColumns ? LayoutMode.Wide : Columns >= NarrowColumns ? LayoutMode.Narrow : LayoutMode.Compact;
+
+    /// <summary>A pending fix confirmation outranks everything else that's open.</summary>
+    public Overlay Overlay => Status.PendingFix is not null ? Overlay.Confirm : _overlay;
+
+    /// <summary>The panes the current layout shows, in Tab order.</summary>
+    public IReadOnlyList<Pane> VisiblePanes => Layout switch
+    {
+        LayoutMode.Wide => [Pane.States, Pane.Repo, Pane.Items, Pane.Detail, Pane.Diff],
+        LayoutMode.Narrow => [Pane.Items, Pane.Detail],
+        _ => [Pane.Items],
+    };
+
+    public void Resize(int columns, int rows)
+    {
+        Columns = columns;
+        Rows = rows;
+        if (!VisiblePanes.Contains(Focus))
+        {
+            Focus = Pane.Items;
+        }
+    }
+
+    // ── Keys ─────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>Do what <paramref name="key"/> means right now. The returned task finishes when any work the key
+    /// started (a check, a fix) has finished; the host doesn't wait for it, tests do.</summary>
+    public Task HandleKeyAsync(KeyPress key)
+    {
+        if (!(key.Char == 'q' && !key.Ctrl))
+        {
+            _quitArmed = false;
+        }
+
+        return Overlay switch
+        {
+            Overlay.Confirm => ConfirmKey(key),
+            Overlay.Palette => PaletteKey(key),
+            Overlay.CommandLine => CommandLineKey(key),
+            Overlay.Help => Close(),
+            Overlay.Detail => DetailOverlayKey(key),
+            Overlay.Filter => FilterKey(key),
+            _ => View == ShellView.Log ? LogKey(key) : StatusKey(key),
+        };
+    }
+
+    private Task StatusKey(KeyPress key)
+    {
+        if (Global(key) is { } global)
+        {
+            return global;
+        }
+
+        if (key.Key == KeyName.Tab)
+        {
+            CycleFocus(key.Shift ? -1 : 1);
+            return Task.CompletedTask;
+        }
+
+        if (key.Char is >= '1' and <= '5' && VisiblePanes.Contains((Pane)(key.Char - '0')))
+        {
+            Focus = (Pane)(key.Char - '0');
+            return Task.CompletedTask;
+        }
+
+        // Movement keys act on the focused pane: the list moves its selection, the detail panes scroll.
+        var step = Step(key);
+        if (step != 0)
+        {
+            switch (Focus)
+            {
+                case Pane.Detail:
+                    DetailScroll = Math.Max(0, DetailScroll + step);
+                    break;
+                case Pane.Diff:
+                    DiffScroll = Math.Max(0, DiffScroll + step);
+                    break;
+                case Pane.States:
+                    MoveToGroup(step);
+                    break;
+                default:
+                    Status.MoveSelection(step);
+                    break;
+            }
+
+            return Task.CompletedTask;
+        }
+
+        switch (key)
+        {
+            case { Char: 'h' } or { Key: KeyName.Left }:
+                Status.Collapse();
+                return Task.CompletedTask;
+            case { Char: 'l' } or { Key: KeyName.Right }:
+                Status.Expand();
+                return Task.CompletedTask;
+            case { Key: KeyName.Enter }:
+                Enter();
+                return Task.CompletedTask;
+            case { Key: KeyName.Escape }:
+                Focus = Pane.Items;
+                Status.Message = null;
+                if (!Status.Filter.IsEmpty)
+                {
+                    SetFilter("");
+                }
+
+                return Task.CompletedTask;
+        }
+
+        return Run(Commands.FirstOrDefault(c => c.Key.Length > 0 && Matches(c.Key, key)));
+    }
+
+    /// <summary>Keys that work the same in every view.</summary>
+    private Task? Global(KeyPress key)
+    {
+        switch (key)
+        {
+            case { Ctrl: true, Char: 'c' }:
+                _quit();
+                return Task.CompletedTask;
+            case { Ctrl: false, Char: 'q' }:
+                // A fix still running would be cut off: say so, and quit on a second q.
+                if (Status.Items.Any(i => i.IsBusy) && !_quitArmed)
+                {
+                    _quitArmed = true;
+                    Status.Message = "A check or fix is still running. Press q again to quit anyway.";
+                    return Task.CompletedTask;
+                }
+
+                _quit();
+                return Task.CompletedTask;
+            case { Ctrl: true, Char: 'p' }:
+                OpenPalette();
+                return Task.CompletedTask;
+            case { Ctrl: false, Char: ':' }:
+                CommandLine.Clear();
+                Open(Overlay.CommandLine);
+                return Task.CompletedTask;
+            case { Ctrl: false, Char: '?' }:
+                Open(Overlay.Help);
+                return Task.CompletedTask;
+            default:
+                return null;
+        }
+    }
+
+    private Task LogKey(KeyPress key)
+    {
+        if (Global(key) is { } global)
+        {
+            return global;
+        }
+
+        var step = Step(key);
+        if (step != 0)
+        {
+            LogScroll = Math.Clamp(LogScroll - step, 0, Math.Max(0, Status.Log.Lines.Count - 1));
+            return Task.CompletedTask;
+        }
+
+        switch (key)
+        {
+            case { Char: 'G' } or { Key: KeyName.End }:
+                LogScroll = 0;
+                return Task.CompletedTask;
+            case { Char: 'g' } or { Key: KeyName.Home }:
+                LogScroll = Math.Max(0, Status.Log.Lines.Count - 1);
+                return Task.CompletedTask;
+            case { Key: KeyName.Escape } or { Char: 'L' }:
+                View = ShellView.Status;
+                return Task.CompletedTask;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private Task DetailOverlayKey(KeyPress key)
+    {
+        var step = Step(key);
+        if (step != 0)
+        {
+            DetailScroll = Math.Max(0, DetailScroll + step);
+            return Task.CompletedTask;
+        }
+
+        return key is { Key: KeyName.Escape or KeyName.Enter } or { Char: 'q' } ? Close() : Task.CompletedTask;
+    }
+
+    private Task ConfirmKey(KeyPress key)
+    {
+        switch (key)
+        {
+            case { Char: 'y' or 'Y' } or { Key: KeyName.Enter }:
+                return Guard(Status.ConfirmFixAsync);
+            case { Char: 'n' or 'N' } or { Key: KeyName.Escape }:
+                Status.CancelFix();
+                Status.Message = "Fix all cancelled; nothing changed.";
+                return Task.CompletedTask;
+            default:
+                return Task.CompletedTask;
+        }
+    }
+
+    private Task PaletteKey(KeyPress key)
+    {
+        var palette = Palette!;
+        switch (key)
+        {
+            case { Key: KeyName.Escape }:
+                return Close();
+            case { Key: KeyName.Up }:
+                palette.Move(-1);
+                break;
+            case { Key: KeyName.Down }:
+                palette.Move(1);
+                break;
+            case { Key: KeyName.Backspace }:
+                if (palette.Query.Length > 0)
+                {
+                    palette.Query = palette.Query[..^1];
+                }
+
+                break;
+            case { Key: KeyName.Enter }:
+                return RunPaletteSelection(dryRun: false);
+            case { Key: KeyName.Tab }:
+                // The design's "⇥ dry-run": preview what the selected fix would do, instead of doing it.
+                return RunPaletteSelection(dryRun: true);
+            case { Char: { } c, Ctrl: false }:
+                palette.Query += c;
+                break;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <summary>What's typed on the <c>/</c> line; the list follows it as it's typed.</summary>
+    public string FilterText { get; private set; } = "";
+
+    private Task FilterKey(KeyPress key)
+    {
+        switch (key)
+        {
+            case { Key: KeyName.Escape }:
+                SetFilter("");
+                return Close();
+            case { Key: KeyName.Enter }:
+                return Close();
+            case { Key: KeyName.Backspace }:
+                if (FilterText.Length == 0)
+                {
+                    return Close();
+                }
+
+                SetFilter(FilterText[..^1]);
+                break;
+            case { Char: { } c, Ctrl: false }:
+                SetFilter(FilterText + c);
+                break;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private void SetFilter(string text)
+    {
+        FilterText = text;
+        OnPropertyChanged(nameof(FilterText));
+        Status.Filter = ItemFilter.Parse(text);
+    }
+
+    private Task CommandLineKey(KeyPress key)
+    {
+        switch (key)
+        {
+            case { Key: KeyName.Escape }:
+                return Close();
+            case { Key: KeyName.Tab }:
+                CommandLine.Accept();
+                break;
+            case { Key: KeyName.Up }:
+                CommandLine.Move(-1);
+                break;
+            case { Key: KeyName.Down }:
+                CommandLine.Move(1);
+                break;
+            case { Key: KeyName.Backspace }:
+                if (CommandLine.Text.Length == 0)
+                {
+                    return Close();
+                }
+
+                CommandLine.Backspace();
+                break;
+            case { Key: KeyName.Enter }:
+                var line = CommandLine.Text;
+                _ = Close();
+                return Guard(() => ExecuteAsync(line));
+            case { Char: { } c, Ctrl: false }:
+                CommandLine.Type(c);
+                break;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    // ── Commands ─────────────────────────────────────────────────────────────────────────────────────────
+
+    private IReadOnlyList<ShellCommand> BuildCommands()
+    {
+        var s = Status;
+        int Fixable(IEnumerable<ItemViewModel> items) => items.Count(i => i.IsFixable);
+        return
+        [
+            new("fix.selected", () => $"Fix selected · {s.SelectedItem?.Id}", "f",
+                () => s.SelectedItem is { IsFixable: true }, s.FixSelectedAsync) { Hint = "fix" },
+            new("fix.group", () => $"Fix all {s.SelectedGroup?.Group.Label()} · {Items(Fixable(s.SelectedGroup?.Items ?? []))}", "F",
+                () => Fixable(s.SelectedGroup?.Items ?? []) > 0, s.FixGroupAsync) { Hint = "fix all" },
+            new("fix.all", () => $"Fix all · {Items(Fixable(s.Items))}, confirms first", "⇧A",
+                () => Fixable(s.Items) > 0, s.FixAllAsync),
+            new("fix.dry-run", () => "Fix dry-run · chezmoi apply --dry-run", "d",
+                () => s.SelectedItem is { IsFixable: true } || Fixable(s.SelectedGroup?.Items ?? []) > 0, s.DryRunAsync),
+            new("tick", () => $"Tick or untick · {s.SelectedItem?.Id}", "␣",
+                () => s.SelectedItem is { IsTickable: true }, s.ToggleTickAsync) { Hint = "tick" },
+            new("check.selected", () => $"Check again · {s.SelectedItem?.Id}", "r",
+                () => s.SelectedItem is not null && !s.IsChecking, s.RecheckSelectedAsync),
+            new("check.all", () => "Check everything again", "R",
+                () => !s.IsChecking, () => s.CheckAsync()),
+            new("view.log", () => View == ShellView.Log ? "Back to Status" : "Show the Log", "L",
+                () => true, () => Toggle(ShellView.Log)) { Hint = "log" },
+            // Not built yet: kept in the table so v answers and its hint holds the design's place, but closed, so
+            // the palette doesn't offer it.
+            new("view.board", () => "Board view", "v", () => false, () => Task.CompletedTask) { Hint = "board" },
+            new("filter", () => Status.Filter.IsEmpty ? "Filter the list" : "Change the filter", "/",
+                () => true, () => Do(() => Open(Overlay.Filter))) { Hint = "filter" },
+            new("command-line", () => "Command line", ":", () => true, () => Do(() => Open(Overlay.CommandLine))) { Hint = "cmd" },
+            new("palette", () => "Command palette", "^p", () => true, () => Do(OpenPalette)) { Hint = "palette" },
+            new("help", () => "Keys and commands", "?", () => true, () => Do(() => Open(Overlay.Help))) { Hint = "keys" },
+            new("quit", () => "Quit", "q", () => true, () => Do(_quit)),
+        ];
+
+        static string Items(int n) => n == 1 ? "1 item" : $"{n} items";
+    }
+
+    /// <summary>Run a <c>:</c> command line.</summary>
+    public async Task ExecuteAsync(string line)
+    {
+        var words = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length == 0)
+        {
+            return;
+        }
+
+        var verb = words[0].ToLowerInvariant();
+        var args = words[1..];
+        var ids = args.Where(a => !a.StartsWith("--", StringComparison.Ordinal)).ToList();
+        var items = new List<ItemViewModel>();
+        foreach (var id in ids)
+        {
+            if (Status.Find(id) is { } item)
+            {
+                items.Add(item);
+            }
+            else
+            {
+                Status.Message = $"No item called `{id}`.";
+                return;
+            }
+        }
+
+        switch (verb)
+        {
+            case "fix":
+                if (args.Contains("--all"))
+                {
+                    await Status.FixAllAsync();
+                }
+                else if (args.FirstOrDefault(a => a.StartsWith("--group=", StringComparison.Ordinal)) is { } flag)
+                {
+                    var group = Status.Groups.FirstOrDefault(g => string.Equals(g.Group.Label(), flag["--group=".Length..], StringComparison.OrdinalIgnoreCase));
+                    if (group is null)
+                    {
+                        Status.Message = $"No group called `{flag["--group=".Length..]}`. Try drifted or missing.";
+                        return;
+                    }
+
+                    await Status.FixItemsAsync([.. group.Items]);
+                }
+                else if (items.Count > 0)
+                {
+                    Status.Select(items[0]);
+                    await Status.FixItemsAsync(items);
+                }
+                else
+                {
+                    Status.Message = "fix what? Name items, or use --all or --group=drifted.";
+                }
+
+                break;
+            case "check" or "recheck":
+                await Status.CheckAsync(items.Count > 0 ? items : null);
+                break;
+            case "dry-run":
+                await Status.DryRunItemsAsync(items.Count > 0 ? items : [.. Status.Items.Where(i => i.IsFixable)]);
+                break;
+            case "tick":
+                if (items is [{ IsTickable: true } tickable])
+                {
+                    Status.Select(tickable);
+                    await Status.ToggleTickAsync();
+                }
+                else
+                {
+                    Status.Message = "tick takes one manual step or wish.";
+                }
+
+                break;
+            case "log":
+                View = ShellView.Log;
+                break;
+            case "help":
+                Open(Overlay.Help);
+                break;
+            case "q" or "quit":
+                _quit();
+                break;
+            default:
+                Status.Message = $"Unknown command `{verb}`. Try fix, check, dry-run, tick, log, help or quit.";
+                break;
+        }
+    }
+
+    /// <summary>The status bar's key hints, in the design's order, for the commands that have one.</summary>
+    public IEnumerable<(string Key, string Label)> Hints(LayoutMode layout)
+    {
+        string[] ids = layout == LayoutMode.Wide
+            ? ["fix.selected", "fix.group", "tick", "view.board", "view.log", "command-line", "palette"]
+            : ["fix.selected", "command-line", "help"];
+        foreach (var id in ids)
+        {
+            var command = Commands.First(c => c.Id == id);
+            yield return (command.Key, command.Hint ?? command.Id);
+        }
+    }
+
+    // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────────
+
+    private void OpenPalette()
+    {
+        var rows = Commands
+            .Where(c => c.Id != "palette" && c.CanRun())
+            .Select(c => new PaletteItem
+            {
+                Label = c.Label(),
+                Hint = c.Key,
+                Run = () => _paletteRun = Run(c),
+            })
+            .ToList();
+        Palette = new CommandPaletteViewModel(rows, () => _ = Close(), "Search commands…");
+        OnPropertyChanged(nameof(Palette));
+        Open(Overlay.Palette);
+    }
+
+    private Task? _paletteRun;
+
+    private async Task RunPaletteSelection(bool dryRun)
+    {
+        var palette = Palette!;
+        if (palette.SelectedIndex < 0 || palette.SelectedIndex >= palette.Results.Count)
+        {
+            return;
+        }
+
+        if (dryRun)
+        {
+            _ = Close();
+            await Guard(Status.DryRunAsync);
+            return;
+        }
+
+        _paletteRun = null;
+        palette.Activate();
+        if (_paletteRun is { } run)
+        {
+            await run;
+        }
+    }
+
+    private void Enter()
+    {
+        switch (Status.Selected)
+        {
+            case GroupViewModel group:
+                if (group.IsExpanded)
+                {
+                    Status.Collapse();
+                }
+                else
+                {
+                    Status.Expand();
+                }
+
+                break;
+            case ItemViewModel when Layout == LayoutMode.Compact:
+                DetailScroll = 0;
+                Open(Overlay.Detail);
+                break;
+            case ItemViewModel:
+                Focus = Layout == LayoutMode.Wide ? Pane.Diff : Pane.Detail;
+                break;
+        }
+    }
+
+    /// <summary>The States pane's j/k: jump the list to the next or previous non-empty group's header.</summary>
+    private void MoveToGroup(int step)
+    {
+        var groups = Status.Groups.Where(g => Status.Visible(g).Count > 0).ToList();
+        if (groups.Count == 0)
+        {
+            return;
+        }
+
+        var at = Status.SelectedGroup is { } current ? groups.IndexOf(current) : -1;
+        Status.Selected = groups[Math.Clamp(at + Math.Sign(step), 0, groups.Count - 1)];
+    }
+
+    private void CycleFocus(int delta)
+    {
+        var panes = VisiblePanes;
+        var at = Math.Max(0, panes.ToList().IndexOf(Focus));
+        Focus = panes[(at + delta + panes.Count) % panes.Count];
+    }
+
+    private void Open(Overlay overlay)
+    {
+        _overlay = overlay;
+        OnPropertyChanged(nameof(Overlay));
+    }
+
+    private Task Close()
+    {
+        _overlay = Overlay.None;
+        if (Palette is not null)
+        {
+            Palette = null;
+            OnPropertyChanged(nameof(Palette));
+        }
+
+        OnPropertyChanged(nameof(Overlay));
+        return Task.CompletedTask;
+    }
+
+    private Task Toggle(ShellView view)
+    {
+        View = View == view ? ShellView.Status : view;
+        if (View == ShellView.Log)
+        {
+            LogScroll = 0;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private Task Say(string message)
+    {
+        Status.Message = message;
+        return Task.CompletedTask;
+    }
+
+    private static Task Do(Action action)
+    {
+        action();
+        return Task.CompletedTask;
+    }
+
+    private Task Run(ShellCommand? command)
+    {
+        if (command is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        if (!command.CanRun())
+        {
+            Status.Message = command.Id switch
+            {
+                "fix.selected" or "fix.group" or "fix.dry-run" => "Nothing to fix there: only drifted and missing items can be fixed.",
+                "tick" => "Only manual steps and wishes can be ticked.",
+                "check.selected" or "check.all" when Status.IsChecking => "A check is already running.",
+                "view.board" => "The board view isn't built yet; the list is the whole status for now.",
+                _ => $"{command.Label()} isn't available right now.",
+            };
+            return Task.CompletedTask;
+        }
+
+        return Guard(command.Run);
+    }
+
+    /// <summary>Run work a key started, turning a failure into a message rather than a crash: the TUI must
+    /// outlive a backend that throws.</summary>
+    private async Task Guard(Func<Task> work)
+    {
+        try
+        {
+            await work();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Status.Message = $"Failed: {ex.Message}";
+            Status.Log.Append($"error: {ex}");
+        }
+    }
+
+    private static int Step(KeyPress key) => key switch
+    {
+        { Char: 'j' } or { Key: KeyName.Down } => 1,
+        { Char: 'k' } or { Key: KeyName.Up } => -1,
+        { Key: KeyName.PageDown } => 10,
+        { Key: KeyName.PageUp } => -10,
+        _ => 0,
+    };
+
+    private static bool Matches(string keyText, KeyPress key) => keyText switch
+    {
+        "␣" => key.Char == ' ',
+        "⇧A" => key.Char == 'A',
+        "^p" => key is { Ctrl: true, Char: 'p' },
+        _ => keyText.Length == 1 && key.Char == keyText[0] && !key.Ctrl,
+    };
+}

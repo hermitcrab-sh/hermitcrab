@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The terminal UI: Consolonia views over HermitCrab.Ui's view models, colored only through Avalloy theme
+       tokens. Its own executable for now; the tui-host step makes plain `hermitcrab` open it. -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>hermitcrab-tui</AssemblyName>
+    <RootNamespace>HermitCrab.Tui</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="HermitCrab.Tui.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Consolonia's 12.1 line is on Avalonia 12.1.4, which Avalloy 0.19.2 accepts (it needs >= 12.1.3). -->
+    <PackageReference Include="Consolonia" Version="12.1.4.14-alpha.2913" />
+    <!-- From the private Avalloy feed (docs/avalloy-components.md). -->
+    <PackageReference Include="Avalloy.Core" Version="0.19.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Theme presets in Avalloy's format, found by PresetCatalog under this prefix. -->
+    <EmbeddedResource Include="Themes\*.json" LogicalName="HermitCrab.Tui.Themes.%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\HermitCrab.Ui\HermitCrab.Ui.csproj" />
+  </ItemGroup>
+
+</Project>

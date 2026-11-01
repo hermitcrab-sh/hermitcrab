@@ -44,13 +44,29 @@ What HermitCrab uses from it, by folder:
 Not used, but carried along as dependencies: `ShellWindow`, `ShellDialog`, `WindowPlacement`, `WindowGeometry`
 (desktop windows), the icon pipeline and Svg rendering, the Fluent theme.
 
+**What the TUI views use today (2026-10-31):**
+
+| Avalloy type | Where | For |
+| --- | --- | --- |
+| `PresetCatalog`, `TokenSchema`, `ResourceCascade` | `HermitCrab.Tui/Program.cs` | Load the embedded `hermitcrab-nocturne` preset and put every token in the app's resources. The views name tokens only (`HermitCrab.Tui/Render/Tokens.cs`); a test holds every token to the preset. |
+| `CommandPaletteViewModel`, `PaletteItem` | `HermitCrab.Ui/Shell/ShellViewModel.cs` | The `^p` palette's filtering, selection and run-then-close order. Its rows come from HermitCrab's own command table. |
+
+**Not used, and why:** `CommandRegistry` and `KeyboardDispatcher`. In a terminal, keys don't arrive the way
+the dispatcher expects:
+- `?` and `:` come with no `Key` at all, only a `KeySymbol`, so a `KeyGesture` can't name them.
+- `Mod+` resolves to Cmd on macOS, and a terminal never sees Cmd.
+- The registry wants one DI-resolved class per command.
+
+HermitCrab keeps one command table instead (`ShellCommand`: id, label, key, can-run, run). That table feeds the
+keys, the palette and the `?` help. Settings › Keys (remappable keys) would need a terminal-aware gesture form
+before the dispatcher fits.
+
 **Open questions for the TUI:**
 
-1. **Desktop dependencies inside a terminal app.** Core references `Avalonia.Desktop`, `Avalonia.Themes.Fluent`
-   and `Svg.Controls.Skia.Avalonia`. In a Consolonia app these may conflict with Consolonia's own platform and
-   control themes, or just add size (Skia's native libraries). The Consolonia spike must try them together.
-   If they clash, the useful parts (tokens, commands, preferences) may need to move into a UI-free or
-   Avalonia-only package without the desktop stack.
+1. **Desktop dependencies inside a terminal app — answered 2026-10-31: no clash.** Core references
+   `Avalonia.Desktop`, `Avalonia.Themes.Fluent` and `Svg.Controls.Skia.Avalonia`. The spike and then the TUI
+   (Consolonia 12.1.4.14-alpha.2913 + Avalloy.Core 0.19.2, both on Avalonia 12.1.4) build and run together on
+   macOS. The cost is only size: Skia's native libraries ship unused. Still to check: Windows Terminal and SSH.
 2. **Where settings live — decided 2026-10-29: Avalloy's.** Settings are Core's `preferences.json`, under
    `~/Library/Application Support/<app>` or `%APPDATA%\<app>`, not the design's
    `~/.config/hermitcrab/config.yaml`. The Settings screen's hint shows the real path.

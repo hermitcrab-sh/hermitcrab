@@ -1,13 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- View models (and later views) shared by the TUI and the later GUI. For now it depends only on the engine
-       and CommunityToolkit.Mvvm, both buildable anywhere; Avalonia and Avalloy arrive with the views. -->
+  <!-- View models shared by the TUI and the later GUI. No views and no terminal: the TUI's views live in
+       HermitCrab.Tui. Avalloy.Core is here for its command palette view model (docs/avalloy-components.md). -->
 
   <ItemGroup>
     <InternalsVisibleTo Include="HermitCrab.Ui.Tests" />
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Avalloy.Core" Version="0.19.2" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.1" />
   </ItemGroup>
 

@@ -59,7 +59,7 @@ public sealed partial class StatusViewModel : ObservableObject
             }
         }
 
-        Selected = Rows.FirstOrDefault();
+        SelectFirst();
     }
 
     public IReadOnlyList<GroupViewModel> Groups { get; }
@@ -97,11 +97,27 @@ public sealed partial class StatusViewModel : ObservableObject
     /// <summary>The status bar's badge: <c>SSH</c> in an SSH session, else <c>LOCAL</c>.</summary>
     public string Mode => _workspace.Context.Target.Session == SessionKind.Ssh ? "SSH" : "LOCAL";
 
+    /// <summary>The spec repo, with the home directory written <c>~</c>: <c>~/.local/share/chezmoi</c>.</summary>
+    public string SourceDisplay
+    {
+        get
+        {
+            var source = _workspace.Context.SourceDirectory;
+            var home = _workspace.Context.Target.HomeDirectory.TrimEnd('/', '\\');
+            return home.Length > 0 && source.StartsWith(home, StringComparison.OrdinalIgnoreCase)
+                ? "~" + source[home.Length..].Replace('\\', '/')
+                : source;
+        }
+    }
+
+    /// <summary>Warnings from loading the spec repo, shown once in the Log.</summary>
+    public IReadOnlyList<string> LoadWarnings => [.. _workspace.Diagnostics.Select(d => d.ToString())];
+
     /// <summary><c>main@4f2a1c</c>, or null outside git.</summary>
     public string? Revision => _workspace.Revision?.ToString();
 
     /// <summary><c>checked 12s ago</c>. The view calls <see cref="RefreshClock"/> every second or so.</summary>
-    public string CheckedAgo => $"checked {Ago(_workspace.Context.Fleet.CheckedAt)}";
+    public string CheckedAgo => _workspace.Context.Fleet.CheckedAt is null ? "never checked" : $"checked {Ago(_workspace.Context.Fleet.CheckedAt)}";
 
     public void RefreshClock() => OnPropertyChanged(nameof(CheckedAgo));
 
@@ -109,10 +125,36 @@ public sealed partial class StatusViewModel : ObservableObject
 
     // ── Rows and keys ────────────────────────────────────────────────────────────────────────────────────
 
-    /// <summary>What the Items pane shows, top to bottom: each non-empty group's header, then its items if it's
-    /// expanded.</summary>
+    /// <summary>What the Items pane shows, top to bottom: each group with items that pass the filter, its header,
+    /// then those items if it's expanded.</summary>
     public IReadOnlyList<IStatusRow> Rows =>
-        [.. Groups.Where(g => g.Count > 0).SelectMany(g => g.IsExpanded ? [g, .. g.Items] : new IStatusRow[] { g })];
+        [.. Groups.Select(g => (Group: g, Items: Visible(g)))
+            .Where(x => x.Items.Count > 0)
+            .SelectMany(x => x.Group.IsExpanded ? [x.Group, .. x.Items] : new IStatusRow[] { x.Group })];
+
+    /// <summary>The group's items that pass the filter.</summary>
+    public IReadOnlyList<ItemViewModel> Visible(GroupViewModel group) =>
+        Filter.IsEmpty ? group.Items : [.. group.Items.Where(Filter.Matches)];
+
+    /// <summary>The <c>/</c> filter; <see cref="ItemFilter.None"/> shows everything.</summary>
+    public ItemFilter Filter
+    {
+        get => _filter;
+        set
+        {
+            if (SetProperty(ref _filter, value))
+            {
+                OnPropertyChanged(nameof(Rows));
+                var rows = Rows;
+                if (Selected is null || !rows.Contains(Selected))
+                {
+                    SelectFirst();
+                }
+            }
+        }
+    }
+
+    private ItemFilter _filter = ItemFilter.None;
 
     /// <summary><c>j</c>/<c>k</c> and the arrows: move the selection, staying within the list.</summary>
     public void MoveSelection(int delta)
@@ -148,7 +190,56 @@ public sealed partial class StatusViewModel : ObservableObject
         }
     }
 
-    partial void OnSelectedChanged(IStatusRow? value) => _ = Detail.ShowAsync(value as ItemViewModel);
+    /// <summary>Select <paramref name="item"/>, opening its group if it's collapsed (the command line's
+    /// <c>:fix ghostty</c> can name an item that isn't on screen).</summary>
+    public void Select(ItemViewModel item)
+    {
+        if (!Filter.Matches(item))
+        {
+            Filter = ItemFilter.None;   // otherwise the selection would be hidden
+        }
+
+        if (GroupOf(item) is { IsExpanded: false } group)
+        {
+            group.IsExpanded = true;
+            OnPropertyChanged(nameof(Rows));
+        }
+
+        Selected = item;
+    }
+
+    /// <summary>The selected group, or the selected item's group.</summary>
+    public GroupViewModel? SelectedGroup => GroupOf(Selected);
+
+    /// <summary>The item with this id (case-insensitive), or null.</summary>
+    public ItemViewModel? Find(string id) =>
+        Items.FirstOrDefault(i => string.Equals(i.Id, id, StringComparison.OrdinalIgnoreCase));
+
+    // True while the selection is one the screen picked itself (the first row), not one the user moved to. Until
+    // the user moves, the selection stays on the first row as results stream in and reorder the list; otherwise
+    // whichever result came back first (an instant "can't check here") would keep the selection.
+    private bool _autoSelected;
+    private bool _choosing;
+
+    private void SelectFirst()
+    {
+        _choosing = true;
+        try
+        {
+            Selected = FirstRow();
+        }
+        finally
+        {
+            _choosing = false;
+        }
+    }
+
+    partial void OnSelectedChanged(IStatusRow? value)
+    {
+        _autoSelected = _choosing;
+        OnPropertyChanged(nameof(SelectedGroup));
+        _ = Detail.ShowAsync(value as ItemViewModel);
+    }
 
     // ── Checks ───────────────────────────────────────────────────────────────────────────────────────────
 
@@ -243,6 +334,9 @@ public sealed partial class StatusViewModel : ObservableObject
     public Task FixGroupAsync() =>
         GroupOf(Selected) is { } group ? FixAsync([.. group.Items]) : Task.CompletedTask;
 
+    /// <summary>Fix these items now (the command line's <c>:fix id…</c>), without asking.</summary>
+    public Task FixItemsAsync(IEnumerable<ItemViewModel> items) => FixAsync([.. items]);
+
     /// <summary><c>⇧A</c>: fix everything fixable, after a yes when "Confirm before Fix all" is on.</summary>
     public async Task FixAllAsync()
     {
@@ -277,9 +371,12 @@ public sealed partial class StatusViewModel : ObservableObject
     public void CancelFix() => PendingFix = null;
 
     /// <summary><c>d</c>: what fixing the selected item (or group) would do, written to the Log; changes nothing.</summary>
-    public async Task DryRunAsync()
+    public Task DryRunAsync() =>
+        DryRunItemsAsync(SelectedItem is { } item ? [item] : GroupOf(Selected)?.Items.ToList() ?? []);
+
+    /// <summary>What fixing <paramref name="items"/> would do, written to the Log; changes nothing.</summary>
+    public async Task DryRunItemsAsync(IReadOnlyList<ItemViewModel> items)
     {
-        var items = SelectedItem is { } item ? [item] : GroupOf(Selected)?.Items.ToList() ?? [];
         var plan = await PlanAsync(items).ConfigureAwait(false);
         if (plan.IsEmpty)
         {
@@ -369,10 +466,20 @@ public sealed partial class StatusViewModel : ObservableObject
         var from = item.Group;
         item.Result = result;
         var to = item.Group;
+        var selected = ReferenceEquals(Selected, item);
+        if (selected)
+        {
+            // A new result can change everything the detail shows: the facts, the fix, and the diff (gone, once
+            // a fix has worked).
+            _ = Detail.ShowAsync(item);
+        }
+
         if (from == to)
         {
             return;
         }
+
+        var was = selected ? IndexOf(Rows, item) : -1;
 
         if (from is { } old)
         {
@@ -385,17 +492,28 @@ public sealed partial class StatusViewModel : ObservableObject
         }
 
         OnPropertyChanged(nameof(Rows));
-        if (ReferenceEquals(Selected, item))
+        if (selected && to is { } into && Groups.First(g => g.Group == into).IsExpanded)
         {
             OnPropertyChanged(nameof(Selected));   // same item, new place: the view re-finds it
         }
-        else if (Selected is null)
+        else if (selected)
+        {
+            // Fixed, it went into Ok, which is closed: the selection would vanish from the list. Select whatever
+            // took its place instead, which is usually the next thing to fix.
+            var rows = Rows;
+            Selected = rows.Count == 0 ? null : rows[Math.Clamp(was, 0, rows.Count - 1)];
+        }
+        else if (Selected is null || (_autoSelected && !ReferenceEquals(Selected, FirstRow())))
         {
             // A first run has no fleet file, so the list starts empty and nothing is selected; the first result
-            // to arrive gives the screen a selected row (and the detail pane something to show).
-            Selected = Rows.FirstOrDefault();
+            // to arrive gives the screen a selected row (and the detail pane something to show), and it stays the
+            // first row until the user moves.
+            SelectFirst();
         }
     }
+
+    /// <summary>Where the selection starts: the first item, not its group's header.</summary>
+    private IStatusRow? FirstRow() => Rows.OfType<ItemViewModel>().FirstOrDefault() ?? Rows.FirstOrDefault();
 
     private GroupViewModel? GroupOf(IStatusRow? row) => row switch
     {

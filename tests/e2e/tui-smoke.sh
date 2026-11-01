@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# End-to-end smoke test of the TUI: the real `hermitcrab-tui` in a real terminal (tmux), against real chezmoi and
+# Homebrew, in a throwaway HOME (tests/e2e/tui-fixture.sh). It reads the screen back with `tmux capture-pane`.
+#
+# Needs: macOS or Linux with tmux, chezmoi, brew and the .NET 10 SDK. Takes about 40 seconds.
+# Usage: tests/e2e/tui-smoke.sh
+set -uo pipefail
+
+repo="$(cd "$(dirname "$0")/../.." && pwd)"
+for tool in tmux chezmoi brew dotnet; do
+  command -v "$tool" > /dev/null || { echo "SKIP: $tool isn't installed"; exit 0; }
+done
+
+home="$("$repo/tests/e2e/tui-fixture.sh")" || { echo "FAIL: fixture"; exit 1; }
+session="hermitcrab-tui-smoke-$$"
+trap 'tmux kill-session -t "$session" 2> /dev/null; rm -rf "$(dirname "$home")"' EXIT
+
+log="$(mktemp)"
+dotnet build "$repo/src/HermitCrab.Tui" -v q -nologo > "$log" 2>&1 || { cat "$log"; echo "FAIL: build"; exit 1; }
+tui="$repo/src/HermitCrab.Tui/bin/Debug/net10.0/hermitcrab-tui.dll"
+
+failures=0
+screen() { tmux capture-pane -p -t "$session"; }
+check() { # check DESCRIPTION CONDITION
+  if eval "$2"; then echo "ok    $1"; else echo "FAIL  $1"; screen | sed 's/^/      | /'; failures=$((failures + 1)); fi
+}
+key() { tmux send-keys -t "$session" "$@"; sleep 0.4; }
+# Wait (up to 20s) for text to appear on screen.
+wait_for() { for _ in $(seq 1 80); do screen | grep -qF -- "$1" && return 0; sleep 0.25; done; return 1; }
+echo_on() { stty -a < "$(tmux display -p -t "$session" '#{pane_tty}')" | tr ' ' '\n' | grep -qx echo; }
+
+tmux new-session -d -s "$session" -x 156 -y 42 "HOME='$home' dotnet '$tui'; sleep 30"
+
+wait_for "[3] Items · 10"
+check "wide: the three panes and the item count" 'screen | grep -qF "[1] States" && screen | grep -qF "[3] Items · 10" && screen | grep -qF "[5] chezmoi diff"'
+check "wide: the states pane counts drifted and missing" 'wait_for "✗ missing                3" && screen | grep -qF "~ drifted                2"'
+check "wide: groups in the design's order, Ok closed" 'screen | grep -nE "▾ Drifted|▾ Missing|▾ Can.t check|▾ Manual|▸ Ok" | cut -d: -f1 | sort -n -c'
+check "wide: the selected dotfile's diff is shown" 'wait_for "+alias ll=\"eza -la --git\""'
+check "wide: status bar badge and key hints" 'screen | tail -1 | grep -qE "^ LOCAL .*\^p palette"'
+
+key R
+echo_states=""
+for _ in $(seq 1 16); do echo_on && echo_states="${echo_states}on " || echo_states="${echo_states}off "; sleep 0.25; done
+check "a recheck never turns terminal echo back on" '[[ "$echo_states" != *on* ]]'
+
+tmux resize-window -t "$session" -x 80 -y 24
+sleep 1
+check "narrow: no side panes, detail split at the bottom" '! screen | grep -qF "[1] States" && screen | grep -qF ".zshrc ~ drifted  dotfile · chezmoi"'
+check "narrow: short key hints" 'screen | tail -1 | grep -qF "f fix · : cmd · ? keys"'
+tmux resize-window -t "$session" -x 156 -y 42
+sleep 1
+
+key C-p
+check "palette: opens with the fix commands" 'screen | grep -qF "Fix selected · .zshrc"'
+key Escape
+sleep 1
+
+key f
+check "f: fixes the selected dotfile" 'wait_for "chezmoi apply finished." && grep -qF "eza -la --git" "$home/.zshrc"'
+check "f: the dotfile moved to ok" 'screen | grep -qF "~ drifted                1"'
+
+key :
+key t i c k ' ' 1 Tab Enter
+check ":tick: the manual step is ticked into the fleet file" 'wait_for "☐ manual                 1" && grep -q "1password-signin" "$home/.local/share/chezmoi/fleet/"*.yaml'
+
+key q
+sleep 1
+check "q: quits" '! pgrep -f "^dotnet .*hermitcrab-tui.dll" > /dev/null'
+
+echo
+[ "$failures" -eq 0 ] && echo "PASS" || echo "$failures FAILED"
+exit $(( failures > 0 ))

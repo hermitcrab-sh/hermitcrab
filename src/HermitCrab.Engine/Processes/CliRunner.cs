@@ -32,7 +32,8 @@ public static class CliRunner
     /// <param name="timeout">Per-call ceiling; <see cref="DefaultTimeout"/> when null.</param>
     /// <param name="env">Extra environment entries layered over the inherited environment.</param>
     /// <param name="stdin">Written to the child's standard input, which is then CLOSED — commands that read
-    /// to EOF (<c>check-ignore --stdin</c>, <c>update-ref --stdin</c>) never answer until it is.</param>
+    /// to EOF (<c>check-ignore --stdin</c>, <c>update-ref --stdin</c>) never answer until it is. Null gives the
+    /// child an empty, closed stdin: it never shares the caller's terminal.</param>
     /// <param name="onLine">Called with each output line as it arrives (stdout and stderr, never two at once); the
     /// result still carries the full output. Null reads each pipe to the end in one go.</param>
     public static async Task<CliResult> RunAsync(
@@ -50,7 +51,11 @@ public static class CliRunner
             WorkingDirectory = cwd ?? "",
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            RedirectStandardInput = stdin is not null,
+            // Always redirected, and closed at once when there's nothing to send. A child that shares the
+            // terminal's stdin makes .NET put the terminal back in its original mode (echo on, line buffered)
+            // for as long as the child runs, which breaks a full-screen TUI: keys typed during a check are
+            // echoed over the screen. And no check or fix should be reading the user's keyboard anyway.
+            RedirectStandardInput = true,
             UseShellExecute = false,
             CreateNoWindow = true,
         };
@@ -106,7 +111,7 @@ public static class CliRunner
             var lineGate = new object();
             var stdoutTask = onLine is null ? process.StandardOutput.ReadToEndAsync(token) : ReadLinesAsync(process.StandardOutput, onLine, lineGate, token);
             var stderrTask = onLine is null ? process.StandardError.ReadToEndAsync(token) : ReadLinesAsync(process.StandardError, onLine, lineGate, token);
-            var stdinTask = stdin is null ? Task.CompletedTask : WriteStdinAsync(process, stdin);
+            var stdinTask = WriteStdinAsync(process, stdin ?? "");
 
             try
             {
