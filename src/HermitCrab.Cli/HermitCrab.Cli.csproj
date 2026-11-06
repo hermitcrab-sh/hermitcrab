@@ -6,6 +6,16 @@
     <RootNamespace>HermitCrab.Cli</RootNamespace>
   </PropertyGroup>
 
+  <!-- Released as one native executable with no .NET runtime to install: `dotnet publish -r osx-arm64` (or
+       win-x64, linux-x64; Native AOT builds only for the OS it runs on). Only a publish for a runtime turns it on,
+       so ordinary builds and tests don't pull in the AOT compiler. -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <PublishAot>true</PublishAot>
+    <!-- The runtime compiled into the binary, taken from nuget.org whatever SDK builds it. 10.0.14 fixes
+         CVE-2026-111497 (Brotli decoder); bump it with each .NET security patch. Pinning also keeps a source-built
+         SDK (Homebrew's) from supplying its own packs, which link the system OpenSSL a fresh Mac doesn't have. -->
+    <RuntimeFrameworkVersion>10.0.14</RuntimeFrameworkVersion>  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\HermitCrab.Engine\HermitCrab.Engine.csproj" />
     <ProjectReference Include="..\HermitCrab.Tui\HermitCrab.Tui.csproj" />

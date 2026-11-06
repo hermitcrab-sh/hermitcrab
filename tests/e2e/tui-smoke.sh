@@ -4,6 +4,7 @@
 #
 # Needs: macOS or Linux with tmux, chezmoi, brew and the .NET 10 SDK. Takes about 40 seconds.
 # Usage: tests/e2e/tui-smoke.sh
+# HERMITCRAB=path/to/hermitcrab tests that executable (a Native AOT publish, say) instead of building.
 set -uo pipefail
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -15,9 +16,15 @@ home="$("$repo/tests/e2e/tui-fixture.sh")" || { echo "FAIL: fixture"; exit 1; }
 session="hermitcrab-tui-smoke-$$"
 trap 'tmux kill-session -t "$session" 2> /dev/null; rm -rf "$(dirname "$home")"' EXIT
 
-log="$(mktemp)"
-dotnet build "$repo/src/HermitCrab.Cli" -v q -nologo > "$log" 2>&1 || { cat "$log"; echo "FAIL: build"; exit 1; }
-tui="$repo/src/HermitCrab.Cli/bin/Debug/net10.0/hermitcrab.dll"
+if [ -n "${HERMITCRAB:-}" ]; then
+  tui="'$HERMITCRAB'"
+  running="^$HERMITCRAB"
+else
+  log="$(mktemp)"
+  dotnet build "$repo/src/HermitCrab.Cli" -v q -nologo > "$log" 2>&1 || { cat "$log"; echo "FAIL: build"; exit 1; }
+  tui="dotnet '$repo/src/HermitCrab.Cli/bin/Debug/net10.0/hermitcrab.dll'"
+  running="^dotnet .*hermitcrab.dll"
+fi
 
 failures=0
 screen() { tmux capture-pane -p -t "$session"; }
@@ -29,7 +36,7 @@ key() { tmux send-keys -t "$session" "$@"; sleep 0.4; }
 wait_for() { for _ in $(seq 1 80); do screen | grep -qF -- "$1" && return 0; sleep 0.25; done; return 1; }
 echo_on() { stty -a < "$(tmux display -p -t "$session" '#{pane_tty}')" | tr ' ' '\n' | grep -qx echo; }
 
-tmux new-session -d -s "$session" -x 156 -y 42 "HOME='$home' HERMITCRAB_PREFS_DIR='$home/prefs' dotnet '$tui'; sleep 30"
+tmux new-session -d -s "$session" -x 156 -y 42 "HOME='$home' HERMITCRAB_PREFS_DIR='$home/prefs' $tui; sleep 30"
 
 wait_for "[3] Items · 10"
 check "wide: the three panes and the item count" 'screen | grep -qF "[1] States" && screen | grep -qF "[3] Items · 10" && screen | grep -qF "[5] chezmoi diff"'
@@ -53,6 +60,8 @@ sleep 1
 key ,
 check "settings: lists the real chezmoi with its version" 'wait_for "✓  chezmoi" && screen | grep -qE "✓  chezmoi +[0-9]+\.[0-9]+"'
 check "settings: saved under HERMITCRAB_PREFS_DIR, not the real Library" '[ -f "$home/prefs/preferences.json" ]'
+# An empty "status": {} is what a trimmed or source-generated model that lost its properties writes.
+check "settings: the file holds the settings, not an empty object" 'grep -qF "\"checkOnLaunch\": true" "$home/prefs/preferences.json"'
 key Escape
 sleep 1
 
@@ -82,7 +91,7 @@ check ":tick: the manual step is ticked into the fleet file" 'wait_for "☐ manu
 
 key q
 sleep 1
-check "q: quits" '! pgrep -f "^dotnet .*hermitcrab.dll" > /dev/null'
+check "q: quits" '! pgrep -f "$running" > /dev/null'
 
 echo
 [ "$failures" -eq 0 ] && echo "PASS" || echo "$failures FAILED"

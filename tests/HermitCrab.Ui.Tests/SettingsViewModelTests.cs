@@ -92,7 +92,7 @@ public sealed class SettingsViewModelTests
         var dir = Path.Combine(Path.GetTempPath(), $"hermitcrab-prefs-{Guid.NewGuid():N}");
         try
         {
-            using (var service = new PreferencesService<HermitCrabPreferences>(dir))
+            using (var service = new PreferencesService<HermitCrabPreferences>(dir, HermitCrabPreferences.JsonResolver))
             {
                 service.Initialize();
                 service.Current.Status.CheckOnLaunch.Should().BeTrue("a first run gets the defaults");
@@ -103,11 +103,43 @@ public sealed class SettingsViewModelTests
 
             File.ReadAllText(Path.Combine(dir, "preferences.json")).Should().Contain("\"confirmFixAll\": false");
 
-            using var again = new PreferencesService<HermitCrabPreferences>(dir);
+            using var again = new PreferencesService<HermitCrabPreferences>(dir, HermitCrabPreferences.JsonResolver);
             again.Initialize();
             again.Current.Status.ConfirmFixAll.Should().BeFalse();
             again.Current.Status.SpecRepo.Should().Be("~/dotfiles");
             again.LastLoadError.Should().BeNull();
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public void A_file_saved_before_the_source_generated_resolver_still_loads()
+    {
+        // What Avalloy 0.19.2's reflection-based service wrote: users upgrading must keep their settings.
+        var dir = Path.Combine(Path.GetTempPath(), $"hermitcrab-prefs-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "preferences.json"), """
+                {
+                  "status": {
+                    "checkOnLaunch": false,
+                    "confirmFixAll": true,
+                    "showOkExpanded": true,
+                    "specRepo": "~/dotfiles"
+                  }
+                }
+                """);
+
+            using var service = new PreferencesService<HermitCrabPreferences>(dir, HermitCrabPreferences.JsonResolver);
+            service.Initialize();
+            service.LastLoadError.Should().BeNull();
+            service.Current.Status.CheckOnLaunch.Should().BeFalse();
+            service.Current.Status.ShowOkExpanded.Should().BeTrue();
+            service.Current.Status.SpecRepo.Should().Be("~/dotfiles");
         }
         finally
         {

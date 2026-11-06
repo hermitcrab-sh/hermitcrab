@@ -3,12 +3,17 @@
   <!-- View models shared by the TUI and the later GUI. No views and no terminal: the TUI's views live in
        HermitCrab.Tui. Avalloy.Core is here for its command palette view model (docs/avalloy-components.md). -->
 
+  <PropertyGroup>
+    <!-- The CLI ships as a Native AOT binary, so nothing here may need runtime reflection or code generation. -->
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="HermitCrab.Ui.Tests" />
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Avalloy.Core" Version="0.19.2" />
+    <PackageReference Include="Avalloy.Base" Version="0.23.0" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.1" />
   </ItemGroup>
 
