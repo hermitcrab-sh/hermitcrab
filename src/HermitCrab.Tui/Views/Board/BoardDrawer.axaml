@@ -1,6 +1,5 @@
 <!-- The board's drawer (design 1c): the selected card's note and where it comes from on the left; what its check
-     expected (green) and got, or what it said, and what a fix would do on the right. Never focused. The halves'
-     widths follow the terminal's (BoardDrawer.axaml.cs). -->
+     expected (green) and got, or what it said, and what a fix would do on the right. Never focused. -->
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
@@ -10,28 +9,24 @@
              x:Class="HermitCrab.Tui.Views.Board.BoardDrawer"
              x:DataType="sh:ShellViewModel">
   <hc:Pane Title="{Binding Status.Selected, Converter={x:Static vb:LayoutConverters.DrawerTitle}}">
-    <Grid Name="Halves" ColumnDefinitions="1,*,2,*,0" ClipToBounds="True">
+    <Grid ColumnDefinitions="1,*,2,*,1" ClipToBounds="True">
       <TextBlock Grid.Column="1" Grid.ColumnSpan="3" Classes="dim" Text="Nothing in this column."
                  IsVisible="{Binding Status.SelectedItem, Converter={x:Static ObjectConverters.IsNull}}" />
 
       <StackPanel Grid.Column="1" ClipToBounds="True"
                   IsVisible="{Binding Status.SelectedItem, Converter={x:Static ObjectConverters.IsNotNull}}">
-        <!-- Wrapped a cell short of the half, as the renderer wraps it. -->
-        <TextBlock Margin="0,0,1,1" Classes="note wrap" Text="{Binding Status.SelectedItem.Note}"
+        <TextBlock Margin="0,0,0,1" Classes="note wrap" Text="{Binding Status.SelectedItem.Note}"
                    IsVisible="{Binding Status.SelectedItem.Note, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
         <ItemsControl>
           <ItemsControl.ItemsSource>
-            <MultiBinding Converter="{x:Static vb:LayoutMultiConverters.DrawerFacts}">
-              <Binding Path="Status.Detail.Facts" />
-              <Binding Path="Columns" />
-            </MultiBinding>
+            <Binding Path="Status.Detail.Facts" Converter="{x:Static vb:LayoutConverters.DrawerFacts}" />
           </ItemsControl.ItemsSource>
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vb:DrawerFact">
-              <StackPanel Orientation="Horizontal">
-                <TextBlock Classes="key" Text="{Binding Key}" />
-                <TextBlock Foreground="{DynamicResource Hc.Neutral300}" Text="{Binding Value}" />
-              </StackPanel>
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Left" Classes="key" Text="{Binding Key}" />
+                <TextBlock Foreground="{DynamicResource Hc.Neutral300}" TextTrimming="CharacterEllipsis" Text="{Binding Value}" />
+              </DockPanel>
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>

@@ -28,9 +28,10 @@ hunts (overlays as Popups; Settings, Log and startup; narrow, compact and board)
   `WideStatusView` sets it when a control in a pane gets focus (a click, a list moving between rows), and focuses the
   pane's control (the selected row's container, for a list or tree) when the view model changes it (Tab, 1–5, ↵,
   Esc). The pane's accent border binds to `Focus`, so it stays on the pane while the `:` line has the keys.
-- **Scrolling belongs to the controls.** The wide panes' `ScrollViewer`s own their offsets (`Controls/ScrollCaption`
-  reads one for the `3–10/24` caption). `ShellViewModel.DetailScroll`, `DiffScroll` and `LogScroll` remain only for
-  the renderer and the screens not converted yet (`PaneScroll`); drop each with its last user.
+- **Scrolling belongs to the controls.** The panes' `ScrollViewer`s own their offsets (`Controls/ScrollCaption`
+  reads one for the `3–10/24` caption), and so do the narrow split's and the compact detail's.
+  `ShellViewModel.DetailScroll` and `DiffScroll` remain only for the renderer; `LogScroll` for the renderer and
+  the Log until its hunt lands.
 - **`ShellViewModel` keeps every command.** `HandleKeyAsync` still does what each key means, and the renderer (still
   the default) and the unconverted screens use all of it. The converted screen uses it for the shell's keys only.
 
@@ -49,9 +50,11 @@ graph LR
 - **Every key is caught first**, in the window's tunnel handler, and marked handled, so Consolonia raises no text
   input of its own (it only does for an unhandled `KeyDown`). The workarounds stay in front: `KeyTranslator` and
   `LeakedEscapeFilter` (findings 2, 3), and the `Dispatcher.UIThread` claim at startup (finding 0).
-- **`ShellViewModel.OwnerOf` decides who has each key.** On the wide Status list: ↑↓ j/k Home/End are the focused
-  control's, plus ←→ h/l in the Repo tree and PgUp/PgDn in the detail and diff; everything else is the shell's,
-  PgUp/PgDn on a list included (Avalonia's lists don't page; docs/consolonia-findings.md). On the `:` and `/` lines: typed
+- **`ShellViewModel.OwnerOf` decides who has each key.** On the Status list in every layout: ↑↓ j/k Home/End are
+  the focused control's, plus ←→ h/l in the Repo tree and PgUp/PgDn in the detail and diff (and the narrow split);
+  everything else is the shell's, PgUp/PgDn on a list included (Avalonia's lists don't page;
+  docs/consolonia-findings.md). On the board, ↑↓ j/k Home/End are the focused column's list's, and h/l ←→ between
+  columns the shell's. The compact layout's full-screen detail scrolls itself; esc, ↵ and q close it. On the `:` and `/` lines: typed
   characters, ←→ Home/End and a Backspace with text are the text box's; Enter, Esc, Tab, ↑↓ and Backspace on an
   empty line are the shell's. Every other screen hands every key to the shell, as before. A hunt that converts a
   screen widens `OwnerOf` for it and tests the rule in `ControlBindingTests`.
@@ -88,9 +91,14 @@ graph LR
 - **Settings, Log and startup:** the Settings form is a `ListBox` of rows with `CheckBox`es and a `TextBox` for the
   Spec repo field (`SettingsViewModel` needs its rows as a stable collection and a settable selection); the Log is a
   `ListBox` or a focusable `HcPaneScroller` that follows the end, and `LogScroll` goes.
-- **Narrow, compact and board:** switch `ItemRows` to `ItemsList` (the narrow list is the same list without the
-  kind column), make the narrow detail split a focusable `HcPaneScroller`, and the board's columns `ListBox`es. Then
-  `DetailScroll` and `PaneScroll` go, and `OwnerOf` covers those layouts.
+- **Narrow, compact and board (done):** the narrow and compact list is `ItemsList` with `ShowKind="False"`; the
+  narrow split and the compact full-screen detail are one view (`Views/Board/NarrowDetail`): Consolonia's
+  `LineSeparator` over a focusable `HcPaneScroller`. `NarrowStatusView` and `BoardView` follow
+  `ShellViewModel.Focus` the way `WideStatusView` does. Each board column is a focusable `ListBox` over a
+  collection synced in place, its cards `ListBoxItem`s with a bordered theme (`HcCard`; square corners and no
+  dashes: findings 4 and 10). A column mirrors the view model's selection in code rather than binding it, since
+  the three columns without it would each clear it. The narrow tab bar keeps the views `TabStrip` and shows the
+  current view's tab alone; the board's header has the same strip.
 
 The test harness reads focus and selection straight off the window (`WideStatusViewTests.Focused`, `InPane`), clicks
 with `TestConsole.Click`, and streams checks into bound controls with `StatusRig.Build(ui: new AvaloniaDispatcher())`.
@@ -99,12 +107,12 @@ with `TestConsole.Click`, and streams checks into bound controls with `StatusRig
 
 | Folder | What | Who |
 | --- | --- | --- |
-| `Controls/` | Reusable controls: `Pane` (a `HeaderedContentControl`: the framed pane with an inset title and caption), `ScrollCaption`, `PaneScroll` (until its screens convert), `BusySpinner`, `FillLine` (a glyph repeated across a row: rules, card edges) | shared; add, don't fork |
+| `Controls/` | Reusable controls: `Pane` (a `HeaderedContentControl`: the framed pane with an inset title and caption), `ScrollCaption`, `BusySpinner` | shared; add, don't fork |
 | `Styles/` | `HermitCrab.axaml` (the `Pane` theme, Consolonia's controls restyled, text/row/hint classes) and `Converters.cs` | shared; add, don't fork |
 | `Views/Shell/` | `ShellWindow`, `TabBar`, `CommandRow`, `StatusBar`, `XamlCoverage` | foundation; the cut-over removes the fallback |
-| `Views/Status/` | The wide Status screen and its five panes on controls, `ItemsList` (the `ListBox` of `[3] Items`), `DetailSplit`, and `ItemRows` (the narrow and compact layouts' list, until their hunt) | foundation |
-| `Views/Board/` | The board view (`v`) and narrow/compact Status layouts | hunt: narrow, compact and board |
-| `Views/Overlays/` | Palette, `:` command line and completions, confirm, help, `/` filter, compact detail | hunt: overlays |
+| `Views/Status/` | The wide Status screen and its five panes on controls, `ItemsList` (the `ListBox` of `[3] Items`, and the narrow and compact list), `DetailSplit` | foundation |
+| `Views/Board/` | The board view (`v`), the narrow/compact Status layouts with the compact full-screen detail, and the layout switch (`StatusLayouts`) | hunt: narrow, compact and board |
+| `Views/Overlays/` | Palette, `:` command line and completions, confirm, help, `/` filter | hunt: overlays |
 | `Views/Settings/` | Settings (`,`): Sections, the form (backends table, toggles, the Spec repo field), help | hunt: Settings, Log and startup |
 | `Views/Log/` | The Log (`L`), following the end or scrolled by `LogScroll` | hunt: Settings, Log and startup |
 | `Views/Startup/` | Loading, the first-run welcome and the load error, before there's a shell; words from `StartupRenderer.Content` | hunt: Settings, Log and startup |

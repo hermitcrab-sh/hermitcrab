@@ -1,15 +1,31 @@
 using System.ComponentModel;
 using Avalonia.Controls;
-using Avalonia.Markup.Xaml;
+using Avalonia.Threading;
 using HermitCrab.Ui.Shell;
+using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Tui.Views.Board;
 
+/// <summary>
+/// The board. Keyboard focus is in the column holding the selection, on its selected card (or the column's list,
+/// for an empty column), so ↑↓ j/k move between that column's cards in its own <see cref="ListBox"/>. h/l and ←→
+/// are the shell's (<c>ShellViewModel.BoardKey</c>): they select a card in the next column, and focus follows it
+/// there.
+/// </summary>
 public sealed partial class BoardView : UserControl
 {
     private ShellViewModel? _shell;
 
-    public BoardView() => AvaloniaXamlLoader.Load(this);
+    public BoardView() => InitializeComponent();
+
+    /// <summary>The column showing <paramref name="group"/>.</summary>
+    public BoardColumnView ColumnFor(DisplayGroup group) => group switch
+    {
+        DisplayGroup.Missing => Missing,
+        DisplayGroup.CantCheck => CantCheck,
+        DisplayGroup.Manual => Manual,
+        _ => Drifted,
+    };
 
     protected override void OnDataContextChanged(EventArgs e)
     {
@@ -17,37 +33,64 @@ public sealed partial class BoardView : UserControl
         if (_shell is not null)
         {
             _shell.PropertyChanged -= OnShellChanged;
+            _shell.Status.PropertyChanged -= OnStatusChanged;
         }
 
         _shell = DataContext as ShellViewModel;
         if (_shell is not null)
         {
             _shell.PropertyChanged += OnShellChanged;
-            Size();
+            _shell.Status.PropertyChanged += OnStatusChanged;
+            SizeDrawer();
+            Follow();
         }
     }
 
     private void OnShellChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(ShellViewModel.Columns) or nameof(ShellViewModel.Rows))
+        if (e.PropertyName == nameof(ShellViewModel.Rows))
         {
-            Size();
+            SizeDrawer();
+        }
+
+        if (e.PropertyName is nameof(ShellViewModel.Board) or nameof(ShellViewModel.View) or nameof(ShellViewModel.Overlay)
+            or nameof(ShellViewModel.Layout))
+        {
+            Follow();
         }
     }
 
-    /// <summary>The renderer's split: columns of a quarter of the width less the gaps, the last taking what's left
-    /// over; the drawer a third of the body, 6 to 12 rows.</summary>
-    private void Size()
+    private void OnStatusChanged(object? sender, PropertyChangedEventArgs e)
     {
-        var shell = _shell!;
-        var count = ShellViewModel.BoardColumns.Count;
-        var width = (shell.Columns - (count - 1)) / count;
-        var columns = this.FindControl<Grid>("Columns")!.ColumnDefinitions;
-        for (var c = 0; c < count - 1; c++)
+        if (e.PropertyName == nameof(StatusViewModel.Selected))
         {
-            columns[c * 2].Width = new GridLength(Math.Max(0, width));
+            Follow();
+        }
+    }
+
+    /// <summary>The drawer: a third of the body, 6 to 12 rows.</summary>
+    private void SizeDrawer() => Body.RowDefinitions[1].Height = new GridLength(BoardMath.Split(_shell!.Rows).Drawer);
+
+    /// <summary>Put keyboard focus on the selection's card now, and again after layout, when its container exists.</summary>
+    public void Follow()
+    {
+        FollowNow();
+        Dispatcher.UIThread.Post(FollowNow, DispatcherPriority.Loaded);
+    }
+
+    private void FollowNow()
+    {
+        if (_shell is not { View: ShellView.Status, Board: true, Overlay: Overlay.None } shell || !IsEffectivelyVisible)
+        {
+            return;
         }
 
-        this.FindControl<Grid>("Body")!.RowDefinitions[1].Height = new GridLength(BoardMath.Split(shell.Rows).Drawer);
+        var list = ColumnFor(ShellViewModel.BoardColumns[shell.BoardColumn]).List;
+        Control target = list.SelectedItem is { } card ? list.ContainerFromItem(card) ?? list : list;
+        var focused = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement();
+        if (!ReferenceEquals(focused, target))
+        {
+            target.Focus();
+        }
     }
 }

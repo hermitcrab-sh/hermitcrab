@@ -1,5 +1,5 @@
 <!-- [3] Items: the framed list of the wide layout, with the view toggle (or the filter) in its caption. The list is
-     ItemsList, a ListBox; the narrow and compact layouts still show ItemRows, unframed, until their hunt. -->
+     ItemsList, a ListBox; the narrow and compact layouts show the same list unframed (Views/Board). -->
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"

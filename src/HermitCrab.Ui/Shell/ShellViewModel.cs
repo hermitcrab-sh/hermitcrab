@@ -195,12 +195,13 @@ public sealed partial class ShellViewModel : ObservableObject
 
     /// <summary>
     /// On a screen whose controls take navigation and typing, whether <paramref name="key"/> is the shell's or the
-    /// focused control's. The wide Status list (no board, no overlay) leaves moving and scrolling to its lists,
-    /// tree and scroll viewers, and the Repo tree takes ←→ and h/l to fold its folders. PgUp/PgDn stay the shell's
-    /// (ten rows) except in the detail and diff: Avalonia's lists don't page (VirtualizingStackPanel has no
-    /// PageUp/PageDown navigation); the <c>:</c> and <c>/</c>
-    /// lines leave typing and caret movement to their text box. Everything else, and every key on a screen not
-    /// built from controls yet, is the shell's, through <see cref="HandleKeyAsync"/>.
+    /// focused control's. The Status list in every layout (no overlay) leaves moving and scrolling to its lists,
+    /// tree and scroll viewers, and the wide Repo tree takes ←→ and h/l to fold its folders. PgUp/PgDn stay the
+    /// shell's (ten rows) except in the detail and diff: Avalonia's lists don't page (VirtualizingStackPanel has no
+    /// PageUp/PageDown navigation). On the board a column's list moves between its cards (↑↓ j/k Home/End), and h/l
+    /// between columns stay the shell's. The compact layout's full-screen detail scrolls itself. The <c>:</c> and
+    /// <c>/</c> lines leave typing and caret movement to their text box. Everything else, and every key on a screen
+    /// not built from controls yet, is the shell's, through <see cref="HandleKeyAsync"/>.
     /// </summary>
     public KeyOwner OwnerOf(KeyPress key)
     {
@@ -209,14 +210,18 @@ public sealed partial class ShellViewModel : ObservableObject
             || key.Key is KeyName.Left or KeyName.Right or KeyName.Home or KeyName.End
             || (key.Key == KeyName.Backspace && text.Length > 0);
 
+        bool Moves() => !key.Ctrl && (Step(key) is 1 or -1 || key.Key is KeyName.Home or KeyName.End);
+
         return Overlay switch
         {
             Overlay.CommandLine => Types(CommandLine.Text) ? KeyOwner.Control : KeyOwner.Shell,
             Overlay.Filter => Types(FilterText) ? KeyOwner.Control : KeyOwner.Shell,
-            Overlay.None when View == ShellView.Status && Layout == LayoutMode.Wide && !Board =>
+            Overlay.Detail => Moves() || key.Key is KeyName.PageUp or KeyName.PageDown ? KeyOwner.Control : KeyOwner.Shell,
+            Overlay.None when View == ShellView.Status && Board => Moves() ? KeyOwner.Control : KeyOwner.Shell,
+            Overlay.None when View == ShellView.Status =>
                 key.Ctrl ? KeyOwner.Shell
                 : key.Key is KeyName.PageUp or KeyName.PageDown ? (Focus is Pane.Detail or Pane.Diff ? KeyOwner.Control : KeyOwner.Shell)
-                : Step(key) != 0 || key.Key is KeyName.Home or KeyName.End ? KeyOwner.Control
+                : Moves() ? KeyOwner.Control
                 : Focus == Pane.Repo && key is { Char: 'h' or 'l' } or { Key: KeyName.Left or KeyName.Right } ? KeyOwner.Control
                 : KeyOwner.Shell,
             _ => KeyOwner.Shell,

@@ -28,14 +28,6 @@ public sealed class LayoutConverters : OneWayConverter
 
     public static LayoutConverters IsNotWide { get; } = new(v => v is LayoutMode and not LayoutMode.Wide);
 
-    /// <summary>The narrow tab bar's one view label: the current view's name.</summary>
-    public static LayoutConverters ViewLabel { get; } = new(v => v switch
-    {
-        ShellView.Log => "Log ",
-        ShellView.Settings => "Settings ",
-        _ => "Status ",
-    });
-
     /// <summary>The detail facts' <c>last local result</c>, or null when there's none.</summary>
     public static LayoutConverters LastLocalResult { get; } = new(v =>
         v is IReadOnlyList<(string Key, string Value)> facts && facts.FirstOrDefault(f => f.Key == "last local result") is { Value: { } value } ? value : null);
@@ -57,6 +49,13 @@ public sealed class LayoutConverters : OneWayConverter
         GroupViewModel group => group.Group.Title(),
         _ => "",
     });
+
+    /// <summary>The drawer's left-hand facts: check, apply, os, source and the last local result, each key padded
+    /// to 9 (<see cref="DrawerFact"/>). The value is trimmed by its text block.</summary>
+    public static LayoutConverters DrawerFacts { get; } = new(v => v is IReadOnlyList<(string Key, string Value)> facts
+        ? facts.Where(f => f.Key is "check" or "apply" or "os" or "source" or "last local result")
+            .Select(f => new DrawerFact(f.Key.PadRight(9), f.Value)).ToList()
+        : null);
 
     internal static string Short(string host) =>
         host.Split('.', '-')[0] is { Length: > 0 } first && first.Length < host.Length ? first : host;
@@ -127,21 +126,6 @@ public sealed class LayoutMultiConverters : OneWayMultiConverter
         return new string('█', cells);
     });
 
-    /// <summary>(facts, columns) → the drawer's left-hand facts: check, apply, os, source and the last local
-    /// result, each key padded to 9 and its value cut to fit the half (<see cref="DrawerFact"/>).</summary>
-    public static LayoutMultiConverters DrawerFacts { get; } = new((v, _) =>
-    {
-        if (v[0] is not IReadOnlyList<(string Key, string Value)> facts || v[1] is not int columns)
-        {
-            return null;
-        }
-
-        var half = (columns - 2) / 2;
-        return facts.Where(f => f.Key is "check" or "apply" or "os" or "source" or "last local result")
-            .Select(f => new DrawerFact(f.Key.PadRight(9), ScreenRenderer.Fit(f.Value, half - 13)))
-            .ToList();
-    });
-
     private static StatusScreen Screen(IList<object?> v) =>
         v[0] is not ShellView.Status ? StatusScreen.Other
         : v[1] is true && v[2] is not LayoutMode.Compact ? StatusScreen.Board
@@ -156,7 +140,7 @@ public sealed class LayoutMultiConverters : OneWayMultiConverter
         _convert(values, parameter);
 }
 
-/// <summary>One fact in the board drawer: its key, padded, and its value, cut to fit.</summary>
+/// <summary>One fact in the board drawer: its key, padded, and its value.</summary>
 public sealed record DrawerFact(string Key, string Value);
 
 /// <summary>The board's arithmetic, as the renderer does it (<c>ScreenRenderer.Board.cs</c>).</summary>

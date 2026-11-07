@@ -146,19 +146,16 @@ pins it.
 
 ### The narrow, compact and board screens (2026-11-06)
 
-No new Consolonia bugs. Finding 4 shaped the board: a card's dashed border (`┄`/`┆`) and rounded corners are text
-in a grid (`Controls/FillLine` for the edges), not a `Border`, so they match the renderer exactly; the panes around
-them stay square. Three things that are Avalonia's own behaviour, worth knowing when writing these views:
+First built from text (an `ItemsControl` of rows, card edges as box-drawing text); since rebuilt on Consolonia's
+controls, below (findings 10 and 11). Two notes from the text version still hold for any view:
 
-- **A type selector matches the exact type, not subclasses.** `TextBlock.edge` doesn't style a `FillLine`, which
-  is a `TextBlock`; `:is(TextBlock).edge` does.
-- **A value set on an element in XAML beats any style.** A card side written `Text="│"` couldn't be restyled to
-  `┆` for a can't-check card; the glyph has to come from a style for a later style to change it.
-- **Setting a styled property to its default raises no change.** A column whose `Group` is `Drifted` (the enum's
-  first value) never ran its change handler, so it has to apply its class once at construction too.
+- **A value set on an element in XAML beats any style**, so a glyph or colour a later style must change has to come
+  from a style too.
+- **Setting a styled property to its default raises no change.** A board column whose `Group` is `Drifted` (the
+  enum's first value) never ran its change handler, so it applies its class once at construction too.
 
 The wrapping difference above (Avalonia breaks after `-` and `/`, the renderer only at spaces) shows in the narrow
-split and the board drawer too, on long fix paths. The tests mask those regions where it applies.
+split and the board drawer too, on long fix paths.
 
 ## The overlays in XAML (2026-11-06): nothing new for Tom
 
@@ -242,6 +239,45 @@ with no background went through to the pane behind it, so the pane didn't take f
 
 **Workaround in HermitCrab:** our list and tab themes use `Transparent` for those backgrounds. It isn't a colour
 choice, so it doesn't break HermitCrab's rule about colours going through tokens.
+
+### 10. No dashed line style for a border
+
+Found rebuilding the board on controls (2026-11-06).
+
+**What's missing:** the design draws a can't-check card with a dashed border (`┄`/`┆`). Consolonia's `LineBrush`
+offers `LineStyle` `SingleLine`, `DoubleLine`, `Bold`, `Edge` and `EdgeWide` (read from the package's metadata,
+`Consolonia.Controls.Brushes.LineStyle`); there's no dashed style, so a `Border` can't draw one.
+
+**Minimal repro:** none needed: `<Border BorderThickness="1"><Border.BorderBrush><console:LineBrush
+LineStyle="…" /></Border.BorderBrush></Border>` has no value that draws `┄┄┄`.
+
+**What HermitCrab would use:** a `Dashed` (and perhaps `DashedBold`) `LineStyle`, drawn with `┄ ┆` (and the
+rounded or square corners the other styles use), for a card's border in a `ListBoxItem` theme.
+
+**Workaround in HermitCrab (temporary):** nothing drawn by hand. A can't-check card's border is solid, set apart
+by its colour (neutral-700) and the dimmed text the design also asks for (a style beside `HcCard` in
+`Views/Board/BoardColumnView.axaml`). When a dashed style exists it's one setter.
+
+### 11. `LineSeparator` doesn't redraw when its `Brush` changes
+
+Found building the narrow split on controls (2026-11-06).
+
+**What happens:** the narrow layout's detail split is Consolonia's `LineSeparator` (a full-width `─` rule), neutral-800,
+turning accent when the detail has focus, by a style on a class (`LineSeparator#Rule.active`). The style applies
+(`Brush` changes) but the rule keeps its old colour until something else makes it redraw. A brush set before its
+first render shows correctly. My guess, not read in the source: `BrushProperty` isn't registered with
+`AffectsRender<LineSeparator>`.
+
+**Minimal repro:** a `<console:LineSeparator Name="Rule" Orientation="Horizontal" Brush="Gray" />` in a window, and a
+key that runs `Rule.Brush = Brushes.Red`: the line stays gray. Seen in HermitCrab's test console, which captures each
+frame: `NarrowStatusViewTests.Tab_focuses_the_split_which_takes_the_accent_and_scrolls_itself` fails without the
+workaround (a mutation run removing it: the rule stayed `#3f424d`, neutral-800, with the detail focused).
+
+**What HermitCrab would use:** `AffectsRender<LineSeparator>(BrushProperty, OrientationProperty)` in the control's
+static constructor.
+
+**Workaround in HermitCrab (temporary):** `Rule.InvalidateVisual()` after setting the class
+(`Views/Board/NarrowDetail.axaml.cs`, labelled with this finding).
 
 ### What worked as hoped
 

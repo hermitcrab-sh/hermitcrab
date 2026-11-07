@@ -240,32 +240,6 @@ public sealed class OverlayViewTests
         (await window.Settled()).Find("more lines (d writes the whole dry run to the Log)").Should().NotBeNull();
     }
 
-    /// <summary>The compact layout's full-screen detail on its own, at the body's size, against the rows the
-    /// renderer draws between the tab bar and the command row. (Compact's tab bar, list and status bar are the
-    /// narrow and compact hunt's, so the window shows it once those land.)</summary>
-    [TestMethod]
-    public async Task The_compact_detail_matches_the_renderers_body_and_scrolls()
-    {
-        var (shell, _) = await Build();
-        const int columns = 50, rows = 16;
-        shell.Resize(columns, rows);
-        await shell.HandleKeyAsync(KeyPress.Named(KeyName.Enter));
-        shell.Overlay.Should().Be(Overlay.Detail);
-
-        await using var window = await XamlHost.OpenContent(() => new DetailOverlay(), shell, columns, rows - 3);
-        await window.WaitFor(".zshrc");
-        var renderer = new ScreenRenderer();
-        await BodyMatches(window, shell, renderer, "on opening");
-
-        await XamlHost.Ui(() => shell.HandleKeyAsync(KeyPress.Of('j')));
-        await XamlHost.Ui(() => shell.HandleKeyAsync(KeyPress.Of('j')));
-        await window.WaitFor(_ => shell.DetailScroll == 2, "two lines down");
-        await BodyMatches(window, shell, renderer, "after j j");
-
-        await XamlHost.Ui(() => { for (var i = 0; i < 40; i++) { _ = shell.HandleKeyAsync(KeyPress.Of('j')); } });
-        await BodyMatches(window, shell, renderer, "scrolled past the end, clamped");
-    }
-
     private static string Row(Screen screen, string containing) => screen.Row(At(screen, containing).Y);
 
     /// <summary>Only the dotfile is fixable, so Fix all plans one item.</summary>

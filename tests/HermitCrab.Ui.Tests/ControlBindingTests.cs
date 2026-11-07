@@ -186,11 +186,59 @@ public sealed class ControlBindingTests
         shell.OwnerOf(KeyPress.Of('h')).Should().Be(KeyOwner.Control, "the tree folds its folders");
         shell.OwnerOf(KeyPress.Named(KeyName.Right)).Should().Be(KeyOwner.Control);
 
+    }
+
+    [TestMethod]
+    public async Task Narrow_and_compact_leave_moving_to_the_list_and_scrolling_to_the_detail()
+    {
+        var rig = await Checked();
+        var shell = new ShellViewModel(rig.Status, () => { });
+
+        foreach (var columns in new[] { 100, 50 })
+        {
+            shell.Resize(columns, 30);
+            shell.OwnerOf(KeyPress.Of('j')).Should().Be(KeyOwner.Control, $"the list moves itself at {columns} columns");
+            shell.OwnerOf(KeyPress.Named(KeyName.End)).Should().Be(KeyOwner.Control);
+            shell.OwnerOf(KeyPress.Of('h')).Should().Be(KeyOwner.Shell, "h folds a group: the view model's");
+            shell.OwnerOf(KeyPress.Named(KeyName.PageDown)).Should().Be(KeyOwner.Shell, "the list doesn't page itself");
+        }
+
         shell.Resize(100, 30);
-        shell.OwnerOf(KeyPress.Of('j')).Should().Be(KeyOwner.Shell, "the narrow layout isn't built from controls yet");
-        shell.Resize(156, 42);
+        shell.Focus = Pane.Detail;
+        shell.OwnerOf(KeyPress.Named(KeyName.PageDown)).Should().Be(KeyOwner.Control, "the split's scroll viewer pages itself");
+
+        shell.Resize(50, 20);
+        await shell.HandleKeyAsync(KeyPress.Named(KeyName.Enter));
+        shell.Overlay.Should().Be(Overlay.Detail);
+        foreach (var key in (KeyPress[])[KeyPress.Of('j'), KeyPress.Named(KeyName.Up), KeyPress.Named(KeyName.PageDown), KeyPress.Named(KeyName.Home)])
+        {
+            shell.OwnerOf(key).Should().Be(KeyOwner.Control, $"{key} scrolls the full-screen detail");
+        }
+
+        foreach (var key in (KeyPress[])[KeyPress.Named(KeyName.Escape), KeyPress.Named(KeyName.Enter), KeyPress.Of('q')])
+        {
+            shell.OwnerOf(key).Should().Be(KeyOwner.Shell, $"{key} closes it");
+        }
+    }
+
+    [TestMethod]
+    public async Task On_the_board_a_column_moves_between_its_cards_and_the_shell_between_columns()
+    {
+        var rig = await Checked();
+        var shell = new ShellViewModel(rig.Status, () => { });
         await shell.HandleKeyAsync(KeyPress.Of('v'));
-        shell.OwnerOf(KeyPress.Of('j')).Should().Be(KeyOwner.Shell, "nor is the board");
+        shell.Board.Should().BeTrue();
+
+        foreach (var key in (KeyPress[])[KeyPress.Of('j'), KeyPress.Of('k'), KeyPress.Named(KeyName.Down), KeyPress.Named(KeyName.Home)])
+        {
+            shell.OwnerOf(key).Should().Be(KeyOwner.Control, $"{key} moves within the column's list");
+        }
+
+        foreach (var key in (KeyPress[])[KeyPress.Of('h'), KeyPress.Of('l'), KeyPress.Named(KeyName.Left), KeyPress.Named(KeyName.Right),
+                     KeyPress.Named(KeyName.Escape), KeyPress.Of('f'), KeyPress.Named(KeyName.PageDown)])
+        {
+            shell.OwnerOf(key).Should().Be(KeyOwner.Shell, $"{key} is the board's");
+        }
     }
 
     [TestMethod]

@@ -1,29 +1,30 @@
-<!-- The narrow layout's detail split: a rule across the full width (accent when the detail has focus), then the
-     selected item's title line (id, state, kind · backend), its note, its check (neutral-600), what the check said
-     in the state's colour, the fix path, the last local result and the diff. A selected group says what F would do.
-     Scrolled by DetailScroll (NarrowDetail.axaml.cs). -->
+<!-- The narrow layout's detail split, and the compact layout's full-screen detail: Consolonia's LineSeparator across
+     the full width (accent while the detail has focus), then the selected item's title line (id, state,
+     kind · backend), its note, its check (neutral-600), what the check said in the state's colour, the fix path, the
+     last local result and the diff. A selected group says what F would do. The body is a focusable scroll viewer
+     (HcPaneScroller) that scrolls itself on ↑↓ j/k PgUp/PgDn, and goes back to the top when the selection changes. -->
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:console="https://github.com/consolonia"
              xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
              xmlns:st="clr-namespace:HermitCrab.Ui.Status;assembly=HermitCrab.Ui"
-             xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
              xmlns:hs="clr-namespace:HermitCrab.Tui.Styles"
              xmlns:vb="clr-namespace:HermitCrab.Tui.Views.Board"
              x:Class="HermitCrab.Tui.Views.Board.NarrowDetail"
              x:DataType="sh:ShellViewModel">
   <UserControl.Styles>
-    <Style Selector="hc|FillLine#Rule">
-      <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral800}" />
+    <Style Selector="console|LineSeparator#Rule">
+      <Setter Property="Brush" Value="{DynamicResource Hc.Neutral800}" />
     </Style>
-    <Style Selector="hc|FillLine#Rule.active">
-      <Setter Property="Foreground" Value="{DynamicResource Hc.Accent}" />
+    <Style Selector="console|LineSeparator#Rule.active">
+      <Setter Property="Brush" Value="{DynamicResource Hc.Accent}" />
     </Style>
   </UserControl.Styles>
 
   <Grid RowDefinitions="1,*">
-    <hc:FillLine Name="Rule" Grid.Row="0"
-                 Classes.active="{Binding Focus, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Detail}" />
-    <ScrollViewer Name="Scroller" Grid.Row="1">
+    <!-- .active while the detail has focus (NarrowDetail.axaml.cs). -->
+    <console:LineSeparator Name="Rule" Grid.Row="0" Orientation="Horizontal" />
+    <ScrollViewer Name="Scroller" Grid.Row="1" Classes="pane" Theme="{DynamicResource HcPaneScroller}">
       <Panel Margin="1,0">
         <TextBlock Classes="dim" Text="Nothing selected."
                    IsVisible="{Binding Status.Selected, Converter={x:Static ObjectConverters.IsNull}}" />

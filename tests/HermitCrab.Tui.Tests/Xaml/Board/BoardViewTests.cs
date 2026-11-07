@@ -1,26 +1,35 @@
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.VisualTree;
 using HermitCrab.Tui.Render;
+using HermitCrab.Tui.Views.Board;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
+using static HermitCrab.Tui.Tests.Xaml.Board.NarrowStatusViewTests;
 using static HermitCrab.Tui.Tests.Xaml.WideStatusViewTests;
 
 namespace HermitCrab.Tui.Tests.Xaml.Board;
 
-/// <summary>The board view (<c>v</c>, design 1c, screenshot 05) as Consolonia renders the XAML views, against the
-/// renderer for the same view model.</summary>
+/// <summary>
+/// The board view (<c>v</c>, design 1c, screenshot 05) on Consolonia's controls: a <see cref="ListBox"/> of cards per
+/// state column, each card a bordered <see cref="ListBoxItem"/>. These check behaviour and the design, not the
+/// renderer cell for cell: ↑↓ j/k move within the focused column's list, h/l between columns, and keyboard focus is
+/// on the selected card.
+/// </summary>
 [TestClass]
 public sealed class BoardViewTests
 {
     private static async Task<Screen> OpenBoard(XamlHost.OpenWindow window, ShellViewModel shell)
     {
-        await window.WaitFor(s => s.Width == shell.Columns && s.Find("? keys") is not null || s.Find("checked 0s ago") is not null, "the Status screen");
+        await window.WaitFor(s => s.Width == shell.Columns && (s.Find("? keys") is not null || s.Find("checked 0s ago") is not null), "the Status screen");
         await XamlHost.Ui(() => window.Console.Type('v'));
         await window.WaitFor(_ => shell.Board, "v to open the board");
         return await window.WaitFor("h/l column");
     }
 
     [TestMethod]
-    public async Task The_board_has_a_column_per_state_cards_a_drawer_and_the_ok_count_in_the_header()
+    public async Task The_board_has_a_list_of_cards_per_state_a_drawer_and_the_ok_count_in_the_header()
     {
         var (shell, _) = await Build();
         await using var window = await XamlHost.Open(shell);
@@ -29,65 +38,118 @@ public sealed class BoardViewTests
 
         screen.Row(0).Should().StartWith(" test-mac  6 items · 1 ok · 17%  █");
         screen.Row(0).TrimEnd().Should().EndWith("Status  Spec  Log  Settings");
+        var tab = At(screen, "Status  Spec");
+        screen.Fg(tab.X, tab.Y).Should().Be(colors[Tokens.Accent200], "the board's view tabs are a TabStrip, Status selected");
         screen.Find("[3] Items").Should().BeNull("the board replaces the list");
+
         var drifted = At(screen, "─ ~ Drifted 2 ─");
         screen.Fg(drifted.X + 2, drifted.Y).Should().Be(colors[Tokens.DriftedFg], "a column's title is in its state's colour");
         screen.Fg(drifted.X - 1, drifted.Y).Should().Be(colors[Tokens.Accent], "the column holding the selection has focus");
-        At(screen, "─ ✗ Missing 1 ─");
+        var missing = At(screen, "─ ✗ Missing 1 ─");
+        screen.Fg(missing.X - 1, missing.Y).Should().Be(colors[Tokens.Neutral800]);
         At(screen, "─ ⊘ Can't check here 1 ─");
         At(screen, "─ ☐ Manual 1 ─");
         screen.Find("Ok 1").Should().BeNull("ok items are only counted");
 
+        // A card: a bordered box of two lines, the selected one accent-600 on the accent-900 band.
         var card = At(screen, "~ .zshrc");
         screen.Bg(card.X, card.Y).Should().Be(colors[Tokens.Accent900], "the selected card is shaded");
-        screen.Fg(card.X - 2, card.Y).Should().Be(colors[Tokens.Accent600], "and has an accent-600 border");
-        screen.Row(card.Y - 1)[card.X - 2].Should().Be('╭', "cards keep the renderer's rounded corners");
+        screen.Fg(card.X + 2, card.Y).Should().Be(colors[Tokens.Accent100], "its id is accent-100");
+        screen.Row(card.Y)[card.X - 2].Should().Be('│');
+        screen.Fg(card.X - 2, card.Y).Should().Be(colors[Tokens.Accent600], "and its border accent-600");
+        screen.Bg(card.X - 2, card.Y).Should().Be(colors[Tokens.Bg], "the band is inside the border, not under it");
+        screen.Row(card.Y - 1)[card.X - 2].Should().Be('┌', "a card is a Border: square corners (finding 4)");
         screen.Row(card.Y + 1).Should().Contain("dotfile · chezmoi");
-        Row(screen, "⊘ dock-autohide").Should().Contain("┆ ⊘ dock-autohide", "a can't-check card is dashed");
+        screen.Row(card.Y + 2)[card.X - 2].Should().Be('└');
+        var other = At(screen, "~ caps-to-escape");
+        screen.Fg(other.X - 2, other.Y).Should().Be(colors[Tokens.Neutral800], "an unselected card's border is neutral-800");
+        screen.Bg(other.X + 2, other.Y).Should().Be(colors[Tokens.Bg]);
+        var cant = At(screen, "⊘ dock-autohide");
+        screen.Fg(cant.X - 2, cant.Y).Should().Be(colors[Tokens.Neutral700], "a can't-check card's border is dimmer (solid: finding 10)");
+        screen.Fg(cant.X + 2, cant.Y).Should().Be(colors[Tokens.Neutral500], "and its text dimmed");
+
         Row(screen, "F fix column").Should().NotBeNull();
         Row(screen, "␣ tick · commits to fleet/").Should().NotBeNull();
-
+        At(screen, "─ .zshrc ─");
+        screen.Find("Shell setup.").Should().NotBeNull("the drawer shows the selected card's note");
         screen.Row(41).TrimEnd().Should().EndWith("h/l column · j/k card · f fix · ^p palette · ? help");
-        await MatchesRenderer(window, shell, new ScreenRenderer(), "with the board open");
+
+        await XamlHost.Ui(() =>
+        {
+            var board = Board(window);
+            foreach (var group in ShellViewModel.BoardColumns)
+            {
+                board.ColumnFor(group).List.Items.Cast<ItemViewModel>().Should().Equal(shell.Cards(group), $"{group}'s list holds its cards");
+            }
+
+            board.ColumnFor(DisplayGroup.Drifted).List.SelectedItem.Should().BeSameAs(shell.Status.Selected);
+            board.ColumnFor(DisplayGroup.Missing).List.SelectedItem.Should().BeNull("only the selection's column has one");
+            Focused(window).Should().BeOfType<ListBoxItem>().Which.DataContext.Should().BeSameAs(shell.Status.Selected,
+                "keyboard focus is on the selected card");
+            window.Window.GetVisualDescendants().OfType<BoardHeader>().Single().GetVisualDescendants().OfType<TabStrip>()
+                .Should().ContainSingle();
+        });
     }
 
-    /// <summary>h/l move between columns and j/k between cards, the drawer follows, and esc goes back to the
-    /// list; the screen matches the renderer after each.</summary>
+    /// <summary>j/k move within the focused column's list (the control's keys), h/l between columns (the shell's), and
+    /// keyboard focus follows the selection; esc goes back to the list with the selection kept.</summary>
     [TestMethod]
-    public async Task Board_keys_move_between_columns_and_cards_as_the_renderer_shows_them()
+    public async Task Keys_move_between_cards_in_a_columns_list_and_between_columns()
     {
         var (shell, _) = await Build();
         await using var window = await XamlHost.Open(shell);
         await OpenBoard(window, shell);
-        var renderer = new ScreenRenderer();
-        await MatchesRenderer(window, shell, renderer, "on opening the board");
 
-        (string Name, Action<TestConsole> Press, Func<ShellViewModel, bool> Took)[] steps =
+        (string Name, Action<TestConsole> Press, string Selected, DisplayGroup Column)[] steps =
         [
-            ("j", c => c.Type('j'), s => s.Status.SelectedItem?.Id == "caps-to-escape"),
-            ("j at the bottom", c => c.Type('j'), s => s.Status.SelectedItem?.Id == "caps-to-escape"),
-            ("l", c => c.Type('l'), s => s.Status.SelectedItem?.Id == "ghostty"),
-            ("Right", c => c.Press(Key.Right), s => s.Status.SelectedItem?.Id == "dock-autohide"),
-            ("l to Manual", c => c.Type('l'), s => s.Status.SelectedItem?.Id == "1password-signin"),
-            ("l at the end", c => c.Type('l'), s => s.Status.SelectedItem?.Id == "1password-signin"),
-            ("h h h", c => { c.Type('h'); c.Type('h'); c.Type('h'); }, s => s.BoardColumn == 0),
-            ("k", c => c.Type('k'), s => s.Status.SelectedItem?.Id == ".zshrc"),
+            ("j", c => c.Type('j'), "caps-to-escape", DisplayGroup.Drifted),
+            ("j at the bottom", c => c.Type('j'), "caps-to-escape", DisplayGroup.Drifted),
+            ("Up", c => c.Press(Key.Up), ".zshrc", DisplayGroup.Drifted),
+            ("End", c => c.Press(Key.End), "caps-to-escape", DisplayGroup.Drifted),
+            ("l", c => c.Type('l'), "ghostty", DisplayGroup.Missing),
+            ("Right", c => c.Press(Key.Right), "dock-autohide", DisplayGroup.CantCheck),
+            ("l to Manual", c => c.Type('l'), "1password-signin", DisplayGroup.Manual),
+            ("l at the end", c => c.Type('l'), "1password-signin", DisplayGroup.Manual),
+            ("h h h", c => { c.Type('h'); c.Type('h'); c.Type('h'); }, ".zshrc", DisplayGroup.Drifted),
+            ("k at the top", c => c.Type('k'), ".zshrc", DisplayGroup.Drifted),
         ];
 
-        // caps-to-escape's fix path wraps after a `-` in Avalonia and only at spaces in the renderer (see
-        // WideStatusViewTests' wrapping test), so the drawer's fix lines are left out here.
-        foreach (var (name, press, took) in steps)
+        foreach (var (name, press, selected, column) in steps)
         {
             await XamlHost.Ui(() => press(window.Console));
-            await window.WaitFor(_ => took(shell), $"`{name}` to take effect");
-            await MatchesRenderer(window, shell, renderer, $"after `{name}`", masks: DrawerFix);
+            await window.WaitFor(_ => shell.Status.SelectedItem?.Id == selected && shell.BoardColumn == ShellViewModel.BoardColumns.ToList().IndexOf(column),
+                $"`{name}` to select {selected}");
+            await window.WaitFor(_ => XamlHost.Ui(() => Focused(window) is ListBoxItem { DataContext: ItemViewModel { Id: var id } } item
+                && id == selected && Board(window).ColumnFor(column).List.IsVisualAncestorOf(item)).Result,
+                $"after `{name}` keyboard focus on {selected}'s card in {column}");
+            var screen = await window.Settled();
+            var card = At(screen, $" {selected}");
+            screen.Bg(card.X + 1, card.Y).Should().Be((await Colors())[Tokens.Accent900], $"after `{name}` {selected}'s card is shaded");
         }
 
         await XamlHost.Ui(() => window.Console.Press(Key.Escape, '\u001b'));
-        // Escape is held back by LeakedEscapeFilter until the next tick, as in a terminal.
         await window.WaitFor(_ => !shell.Board, "esc back to the list");
         await window.WaitFor("[3] Items · 6");
-        await MatchesRenderer(window, shell, renderer, "back on the list", maskDetail: true);
+        shell.Status.SelectedItem?.Id.Should().Be(".zshrc", "the selection is kept");
+        await window.WaitFor(_ => XamlHost.Ui(() => Focused(window)?.DataContext).Result == shell.Status.Selected, "the list has the keys on it");
+    }
+
+    [TestMethod]
+    public async Task Clicking_a_card_selects_it()
+    {
+        var (shell, _) = await Build();
+        await using var window = await XamlHost.Open(shell);
+        var screen = await OpenBoard(window, shell);
+
+        var manual = At(screen, "1password-signin");
+        await XamlHost.Ui(() => window.Console.Click(manual.X + 2, manual.Y));
+        await window.WaitFor(_ => shell.Status.SelectedItem?.Id == "1password-signin", "a click on the card to select it");
+        screen = await window.WaitFor(s => s.Find("─ 1password-signin ─") is not null, "the drawer to follow");
+        var colors = await Colors();
+        var title = At(screen, "─ ☐ Manual 1 ─");
+        screen.Fg(title.X - 1, title.Y).Should().Be(colors[Tokens.Accent], "its column has focus");
+        await XamlHost.Ui(() => window.Console.Type('h'));
+        await window.WaitFor(_ => shell.Status.SelectedItem?.Id == "dock-autohide", "h from there to Can't check");
     }
 
     [TestMethod]
@@ -102,27 +164,30 @@ public sealed class BoardViewTests
         await window.WaitFor(_ => shell.Status.SelectedItem?.Id == "caps-to-escape", "j to caps-to-escape");
         await XamlHost.Ui(() => rig.Status.Detail.ShowAsync(rig.Status.SelectedItem));
 
-        // Facts arrive a post after the selection; the right half's "expected" can show a frame earlier.
         var screen = await window.WaitFor("check    hidutil property --get UserKeyMapping");
         var colors = await Colors();
         var expected = At(screen, "{ Src: 0x700000039");
         screen.Fg(expected.X, expected.Y).Should().Be(colors[Tokens.OkFg], "what the check expected is green");
         At(screen, "got");
-        await MatchesRenderer(window, shell, new ScreenRenderer(), "with a setting in the drawer", masks: DrawerFix);
+        At(screen, "─ caps-to-escape ─");
     }
 
     [TestMethod]
-    public async Task The_narrow_board_matches_the_renderer()
+    public async Task The_narrow_board_fits_four_columns_in_80()
     {
         var (shell, _) = await Build();
         await using var window = await XamlHost.Open(shell, columns: 80, rows: 24);
-        await OpenBoard(window, shell);
+        var screen = await OpenBoard(window, shell);
 
-        await MatchesRenderer(window, shell, new ScreenRenderer(), "at 80×24");
+        var titles = new[] { "─ ~ Drift", "─ ✗ Missi", "─ ⊘ Can'", "─ ☐ Manu" }.Select(t => At(screen, t)).ToList();
+        titles.Select(t => t.Y).Distinct().Should().ContainSingle("four columns side by side");
+        titles.Select(t => t.X).Should().BeInAscendingOrder();
+        At(screen, "~ .zshrc");
+        screen.Row(23).TrimEnd().Should().EndWith("? help");
     }
 
     [TestMethod]
-    public async Task A_column_with_more_cards_than_fit_scrolls_and_says_how_many_more()
+    public async Task A_column_with_more_cards_than_fit_scrolls_to_keep_the_selection_on_screen()
     {
         var (shell, rig) = await Build();
         foreach (var id in new[] { "git", "ghostty", "dock-autohide" })
@@ -132,24 +197,18 @@ public sealed class BoardViewTests
 
         await rig.Status.CheckAsync();
         await using var window = await XamlHost.Open(shell, columns: 156, rows: 24);
-        await OpenBoard(window, shell);
-        var renderer = new ScreenRenderer();
+        var screen = await OpenBoard(window, shell);
+        At(screen, "─ ~ Drifted 5 ─");
+        var last = shell.Cards(DisplayGroup.Drifted)[^1].Id;
+        screen.Find(last).Should().BeNull($"the 20-row board doesn't fit all five cards, so {last} is below");
 
-        var screen = await window.WaitFor("more · j/k scrolls");
-        screen.Find("+3 more · j/k scrolls").Should().NotBeNull("the 20-row board fits two cards of the five");
-        await MatchesRenderer(window, shell, renderer, "with the Drifted column overflowing");
+        await XamlHost.Ui(() => window.Console.Press(Key.End));
+        await window.WaitFor(_ => shell.Status.SelectedItem?.Id == last, $"End to {last}");
+        screen = await window.WaitFor(last);
+        screen.Find("~ .zshrc").Should().BeNull("the column scrolled");
 
-        for (var i = 0; i < 4; i++)
-        {
-            await XamlHost.Ui(() => window.Console.Type('j'));
-            await MatchesRenderer(window, shell, renderer, $"after {i + 1} j");
-        }
-
-        for (var i = 0; i < 4; i++)
-        {
-            await XamlHost.Ui(() => window.Console.Type('k'));
-            await MatchesRenderer(window, shell, renderer, $"after {i + 1} k");
-        }
+        await XamlHost.Ui(() => window.Console.Press(Key.Home));
+        await window.WaitFor("~ .zshrc");
     }
 
     [TestMethod]
@@ -158,10 +217,14 @@ public sealed class BoardViewTests
         var (shell, _) = await Build();
         await using var window = await XamlHost.Open(shell, columns: 80, rows: 24);
         await OpenBoard(window, shell);
+        await XamlHost.Ui(() => window.Console.Type('l'));
+        await window.WaitFor(_ => shell.Status.SelectedItem?.Id == "ghostty", "l to ghostty");
 
         await window.Resize(50, 20);
         await window.WaitFor(_ => !shell.Board && shell.Layout == LayoutMode.Compact, "the board to close at 50 columns");
-        await MatchesRenderer(window, shell, new ScreenRenderer(), "at 50×20 after the board");
+        await window.WaitFor("✗ ghostty");
+        await window.WaitFor(_ => XamlHost.Ui(() => Focused(window)?.DataContext).Result == shell.Status.Selected,
+            "the compact list has the keys on ghostty");
     }
 
     [TestMethod]
@@ -176,7 +239,15 @@ public sealed class BoardViewTests
         await XamlHost.Ui(() => window.Console.Type('l'));
         await window.WaitFor(_ => shell.Status.Selected is GroupViewModel { Group: DisplayGroup.Missing }, "l to the empty Missing column");
         var screen = await window.WaitFor("Nothing in this column.");
-        At(screen, "─ ✗ Missing 0 ─");
-        await MatchesRenderer(window, shell, new ScreenRenderer(), "on an empty column");
+        var title = At(screen, "─ ✗ Missing 0 ─");
+        screen.Fg(title.X - 1, title.Y).Should().Be((await Colors())[Tokens.Accent], "the empty column has focus");
+        await window.WaitFor(_ => XamlHost.Ui(() => ReferenceEquals(Focused(window), Board(window).ColumnFor(DisplayGroup.Missing).List)).Result,
+            "keyboard focus on the empty column's list");
+
+        await XamlHost.Ui(() => window.Console.Type('l'));
+        await window.WaitFor(_ => shell.Status.SelectedItem?.Id == "dock-autohide", "l on past it");
     }
+
+    private static BoardView Board(XamlHost.OpenWindow window) =>
+        window.Window.GetVisualDescendants().OfType<BoardView>().Single();
 }

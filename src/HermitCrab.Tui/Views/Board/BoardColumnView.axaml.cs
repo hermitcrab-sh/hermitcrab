@@ -1,48 +1,41 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Markup.Xaml;
-using HermitCrab.Tui.Render;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Tui.Views.Board;
 
 /// <summary>
-/// A board column, kept as the renderer keeps it: its cards are <see cref="ShellViewModel.Cards"/> for its state,
-/// as many whole cards as fit above the last two rows, scrolled only when the selection leaves them (the first card
-/// shown is kept between changes); the title counts the cards; the column holding the selection has focus. The view
-/// model doesn't raise changes for any of these, so they're refreshed when the rows or the selection change.
+/// A board column: a <see cref="ListBox"/> of <see cref="ShellViewModel.Cards"/> for its state. The cards are one
+/// collection for the column's life, brought up to date in place (removes, moves, inserts) as the rows change, so
+/// the list keeps its containers, focus and scroll position, as <c>StatusViewModel.Rows</c> does for the list.
+///
+/// <para>The list's selection mirrors the view model's: the selected card when it's in this column, else none. A
+/// card the list selects itself (↑↓ j/k, a click) is the user's choice and selects it in the view model. One list
+/// per column rather than a binding of <c>SelectedItem</c> to <c>Status.Selected</c>: three of the four columns
+/// never hold the selection, and each would clear it.</para>
 /// </summary>
 public sealed partial class BoardColumnView : UserControl
 {
     public static readonly StyledProperty<DisplayGroup> GroupProperty =
         AvaloniaProperty.Register<BoardColumnView, DisplayGroup>(nameof(Group));
 
-    private readonly Controls.Pane _frame;
-    private readonly ScrollViewer _scroller;
-    private readonly ItemsControl _cards;
-    private readonly TextBlock _more;
-    private readonly TextBlock _footer;
+    private readonly ObservableCollection<ItemViewModel> _cards = [];
     private ShellViewModel? _shell;
-    private IReadOnlyList<ItemViewModel> _shown = [];
-    private int _top;
+    private bool _syncing;
 
     public BoardColumnView()
     {
-        AvaloniaXamlLoader.Load(this);
-        _frame = this.FindControl<Controls.Pane>("Frame")!;
-        _scroller = this.FindControl<ScrollViewer>("Scroller")!;
-        _cards = this.FindControl<ItemsControl>("Cards")!;
-        _more = this.FindControl<TextBlock>("More")!;
-        _footer = this.FindControl<TextBlock>("Footer")!;
-        _frame.Classes.Add(Group.ToString());   // the default (Drifted) raises no change
-        SizeChanged += (_, _) => Refresh();
-        _scroller.PropertyChanged += (_, e) =>
+        InitializeComponent();
+        Frame.Classes.Add(Group.ToString());   // the default (Drifted) raises no change
+        Cards.ItemsSource = _cards;
+        Cards.SelectionChanged += (_, _) =>
         {
-            if (e.Property == ScrollViewer.ExtentProperty)
+            if (!_syncing && _shell is { } shell && Cards.SelectedItem is ItemViewModel card && !ReferenceEquals(card, shell.Status.Selected))
             {
-                Scroll();
+                shell.Status.Select(card);
             }
         };
     }
@@ -54,13 +47,16 @@ public sealed partial class BoardColumnView : UserControl
         set => SetValue(GroupProperty, value);
     }
 
+    /// <summary>The list of cards, which holds the column's keyboard focus.</summary>
+    public ListBox List => Cards;
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
         if (change.Property == GroupProperty)
         {
-            _frame.Classes.Remove(change.OldValue?.ToString() ?? "");
-            _frame.Classes.Add(change.NewValue!.ToString()!);
+            Frame.Classes.Remove(change.OldValue?.ToString() ?? "");
+            Frame.Classes.Add(change.NewValue!.ToString()!);
             Refresh();
         }
     }
@@ -79,18 +75,19 @@ public sealed partial class BoardColumnView : UserControl
             _shell.Status.PropertyChanged += OnStatusChanged;
         }
 
-        _top = 0;
         Refresh();
     }
 
     private void OnStatusChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(StatusViewModel.Rows) or nameof(StatusViewModel.Selected))
+        if (e.PropertyName is nameof(StatusViewModel.Rows) or nameof(StatusViewModel.Selected) or nameof(StatusViewModel.Filter))
         {
             Refresh();
         }
     }
 
+    /// <summary>The view model doesn't raise changes for a column's cards, so they, the title and the selection
+    /// are brought up to date when the rows, the filter or the selection change.</summary>
     private void Refresh()
     {
         if (_shell is not { } shell)
@@ -99,54 +96,62 @@ public sealed partial class BoardColumnView : UserControl
         }
 
         var cards = shell.Cards(Group);
-        if (!cards.SequenceEqual(_shown))
+        _syncing = true;
+        try
         {
-            _shown = [.. cards];
-            _cards.ItemsSource = _shown;
+            Sync(_cards, cards);
+            var selected = shell.Status.SelectedItem is { } item && _cards.Contains(item) ? item : null;
+            if (!ReferenceEquals(Cards.SelectedItem, selected))
+            {
+                Cards.SelectedItem = selected;
+            }
+        }
+        finally
+        {
+            _syncing = false;
         }
 
-        // Cut, not ellipsed, to what the frame leaves, as the renderer's frame cuts a title.
-        var title = $"{Group.Glyph()} {Group.Title()} {cards.Count}";
-        var room = Math.Max(0, (int)Bounds.Width - 6);
-        _frame.Title = Bounds.Width > 0 && title.Length > room ? title[..room] : title;
-        _frame.IsActive = ShellViewModel.BoardColumns[shell.BoardColumn] == Group;
+        Frame.Title = $"{Group.Glyph()} {Group.Title()} {cards.Count}";
+        Frame.IsActive = ShellViewModel.BoardColumns[shell.BoardColumn] == Group;
 
         // The column's bulk action, on its last row.
-        _footer.Text = Group switch
+        Footer.Text = Group switch
         {
             DisplayGroup.Drifted or DisplayGroup.Missing when cards.Any(i => i.IsFixable) => "F fix column",
             DisplayGroup.Manual when cards.Count > 0 => "␣ tick · commits to fleet/",
             _ => "",
         };
-
-        var fit = Room();
-        _scroller.Height = fit * ScreenRenderer.CardHeight;
-        var hidden = cards.Count - Math.Min(cards.Count, fit);
-        _more.Text = hidden > 0 ? $"+{hidden} more · j/k scrolls" : "";
-        Scroll();
     }
 
-    /// <summary>Whole cards that fit above the "+n more" and footer rows: at least one.</summary>
-    private int Room() => Math.Max(1, ((int)Bounds.Height - 2 - 2) / ScreenRenderer.CardHeight);
-
-    private void Scroll()
+    /// <summary>Make <paramref name="shown"/> equal <paramref name="target"/> with removes, moves and inserts, never
+    /// a reset.</summary>
+    internal static void Sync<T>(ObservableCollection<T> shown, IReadOnlyList<T> target)
+        where T : class
     {
-        var room = Room();
-        var selected = -1;
-        for (var i = 0; i < _shown.Count; i++)
+        for (var i = shown.Count - 1; i >= 0; i--)
         {
-            if (ReferenceEquals(_shown[i], _shell?.Status.SelectedItem))
+            if (!target.Contains(shown[i]))
             {
-                selected = i;
+                shown.RemoveAt(i);
             }
         }
 
-        if (selected >= 0)
+        for (var i = 0; i < target.Count; i++)
         {
-            _top = selected < _top ? selected : selected >= _top + room ? selected - room + 1 : _top;
-        }
+            if (i < shown.Count && ReferenceEquals(shown[i], target[i]))
+            {
+                continue;
+            }
 
-        _top = Math.Clamp(_top, 0, Math.Max(0, _shown.Count - room));
-        _scroller.Offset = new Vector(0, _top * ScreenRenderer.CardHeight);
+            var at = shown.IndexOf(target[i]);
+            if (at >= 0)
+            {
+                shown.Move(at, i);
+            }
+            else
+            {
+                shown.Insert(i, target[i]);
+            }
+        }
     }
 }

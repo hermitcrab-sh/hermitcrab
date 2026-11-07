@@ -53,13 +53,18 @@ public sealed class ScreenCoverageTests
         await window.WaitFor(s => s.Width == 80 && s.Find("? keys") is not null, "the narrow screen");
         var renderer = new ScreenRenderer();
 
+        // Narrow and compact, the view tabs show the current one alone, as a TabStrip's selected tab (accent-200)
+        // where the renderer draws a neutral-500 label: the tab bar's view label is left out of the comparison.
+        static IEnumerable<Region> ViewTab(CellBuffer expected) => [new(expected.Width - 10, 0, expected.Width, 1)];
+
         await XamlHost.Ui(() => window.Console.Type('L'));
         await window.WaitFor(_ => shell.View == ShellView.Log, "L to open the Log");
-        await window.WaitFor("Log · ");
-        await MatchesRenderer(window, shell, renderer, "on the narrow Log");
+        var screen = await window.WaitFor("Log · ");
+        screen.Row(0).TrimEnd().Should().EndWith("Log", "the current view's tab alone");
+        await MatchesRenderer(window, shell, renderer, "on the narrow Log", masks: ViewTab);
 
         await window.Resize(50, 20);
-        await MatchesRenderer(window, shell, renderer, "on the compact Log");
+        await MatchesRenderer(window, shell, renderer, "on the compact Log", masks: ViewTab);
 
         // The board stays on behind the Log: the renderer then draws the tab bar, and the board's key hints.
         await window.Resize(156, 42);
@@ -69,7 +74,7 @@ public sealed class ScreenCoverageTests
     }
 
     /// <summary>Enter on an item in the compact layout opens its detail full screen (design: below 60 columns),
-    /// over the compact tab bar and status bar, all in XAML.</summary>
+    /// between the compact tab bar and status bar, all in XAML. NarrowStatusViewTests drives it.</summary>
     [TestMethod]
     public async Task Compact_enter_opens_the_full_screen_detail_in_the_window()
     {
@@ -80,6 +85,8 @@ public sealed class ScreenCoverageTests
         await XamlHost.Ui(() => window.Console.Press(Key.Enter, '\r'));
         await window.WaitFor(_ => shell.Overlay == Overlay.Detail, "Enter to open the detail");
         XamlCoverage.Covers(shell).Should().BeTrue();
-        await MatchesRenderer(window, shell, new ScreenRenderer(), "with the compact detail open");
+        var screen = await window.WaitFor("Shell setup.");
+        screen.Row(0).Should().StartWith(" test ~2 ✗1");
+        screen.Row(19).Should().StartWith(" LOCAL ");
     }
 }

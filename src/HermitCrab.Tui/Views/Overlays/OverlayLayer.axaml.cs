@@ -11,15 +11,15 @@ namespace HermitCrab.Tui.Views.Overlays;
 /// <summary>
 /// Shows the shell's open overlay over the screen. Follows the shell, its command line, the open palette and the
 /// pending fix; on any change it shows the one overlay <see cref="ShellViewModel.Overlay"/> names, at the place
-/// <see cref="OverlayContentBuilder"/> gives, with what it shows. One way: nothing here writes to a view model
-/// (the full-screen detail's <c>PaneScroll</c> clamps <c>DetailScroll</c>, as the panes do).
+/// <see cref="OverlayContentBuilder"/> gives, with what it shows. One way: nothing here writes to a view model.
+/// The compact layout's full-screen detail isn't here: it's the narrow detail's scroll viewer, which takes
+/// focus (Views/Board/NarrowStatusView).
 /// </summary>
 public sealed partial class OverlayLayer : UserControl
 {
     private readonly CompletionPopup _completions;
     private readonly PalettePopup _palette;
     private readonly HelpDialog _help;
-    private readonly DetailOverlay _detail;
     private readonly ConfirmDialog _confirm;
     private ShellViewModel? _shell;
     private CommandPaletteViewModel? _following;
@@ -30,7 +30,6 @@ public sealed partial class OverlayLayer : UserControl
         _completions = this.FindControl<CompletionPopup>("Completions")!;
         _palette = this.FindControl<PalettePopup>("Palette")!;
         _help = this.FindControl<HelpDialog>("Help")!;
-        _detail = this.FindControl<DetailOverlay>("Detail")!;
         _confirm = this.FindControl<ConfirmDialog>("Confirm")!;
     }
 
@@ -89,9 +88,6 @@ public sealed partial class OverlayLayer : UserControl
 
         var confirm = overlay == Overlay.Confirm ? OverlayContentBuilder.Confirm(shell!.Status, width, height) : null;
         Show(_confirm, confirm?.At, confirm?.Content);
-
-        // The body, between the tab bar and the command row, as the renderer's.
-        Show(_detail, overlay == Overlay.Detail ? new Cells(0, 1, width, height - 3) : null, shell);
     }
 
     private static void Show(Control control, Cells? at, object? content)

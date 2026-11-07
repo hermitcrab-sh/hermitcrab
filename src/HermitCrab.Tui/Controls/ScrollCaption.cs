@@ -10,8 +10,7 @@ namespace HermitCrab.Tui.Controls;
 /// <summary>
 /// Shows where a pane's <see cref="ScrollViewer"/> is, <c>3–10/24</c>, in the pane's caption while there's more than
 /// fits, and goes back to the top when the selection changes. The scroll viewer owns its offset (keys and the
-/// wheel scroll it); this only reads it. <see cref="PaneScroll"/> is the other way round, for the layouts whose
-/// view model still owns the offset.
+/// wheel scroll it); this only reads it.
 /// </summary>
 public sealed class ScrollCaption
 {

@@ -10,7 +10,6 @@
     <ov:CompletionPopup Name="Completions" IsVisible="False" />
     <ov:PalettePopup Name="Palette" IsVisible="False" />
     <ov:HelpDialog Name="Help" IsVisible="False" />
-    <ov:DetailOverlay Name="Detail" IsVisible="False" />
     <ov:ConfirmDialog Name="Confirm" IsVisible="False" />
   </Canvas>
 </UserControl>
