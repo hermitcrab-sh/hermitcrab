@@ -1,9 +1,10 @@
 using Avalonia.Controls;
-using Avalonia.Markup.Xaml;
 
 namespace HermitCrab.Tui.Views.Overlays;
 
-public sealed partial class HelpDialog : UserControl
+public sealed partial class HelpDialog : OverlayPopup
 {
-    public HelpDialog() => AvaloniaXamlLoader.Load(this);
+    public HelpDialog() => InitializeComponent();
+
+    public override Control FocusTarget => Body;
 }

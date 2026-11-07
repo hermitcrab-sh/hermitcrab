@@ -337,6 +337,51 @@ public sealed class ControlBindingTests
     }
 
     [TestMethod]
+    public async Task In_the_palette_typing_is_the_query_boxs_and_the_list_moves_from_the_shell()
+    {
+        var rig = await Checked();
+        var shell = new ShellViewModel(rig.Status, () => { });
+        await shell.HandleKeyAsync(KeyPress.CtrlOf('p'));
+
+        shell.OwnerOf(KeyPress.Of('f')).Should().Be(KeyOwner.Control, "f is a letter in the query, not a fix");
+        shell.OwnerOf(KeyPress.Of('j')).Should().Be(KeyOwner.Control, "j too");
+        shell.OwnerOf(KeyPress.Named(KeyName.Left)).Should().Be(KeyOwner.Control);
+        shell.OwnerOf(KeyPress.Named(KeyName.Backspace)).Should().Be(KeyOwner.Shell, "nothing to delete");
+        foreach (var key in (KeyPress[])[KeyPress.Named(KeyName.Enter), KeyPress.Named(KeyName.Tab), KeyPress.Named(KeyName.Escape),
+                     KeyPress.Named(KeyName.Up), KeyPress.Named(KeyName.Down), KeyPress.CtrlOf('c')])
+        {
+            shell.OwnerOf(key).Should().Be(KeyOwner.Shell, $"{key} is the palette's: ↑↓ move its list from the query box");
+        }
+
+        shell.Palette!.Query = "keys and";                   // the query box, two-way
+        shell.OwnerOf(KeyPress.Named(KeyName.Backspace)).Should().Be(KeyOwner.Control);
+        shell.Palette.Results.Should().ContainSingle();
+        await shell.RunPaletteRowCommand.ExecuteAsync(null);  // a click on the row
+        shell.Overlay.Should().Be(Overlay.Help);
+    }
+
+    /// <summary>A list bound to the completions clears its selection when they're replaced and writes that back;
+    /// the selection set after the new list wins.</summary>
+    [TestMethod]
+    public async Task A_bound_list_clearing_its_selection_as_the_completions_change_doesnt_lose_it()
+    {
+        var rig = await Checked();
+        var shell = new ShellViewModel(rig.Status, () => { });
+        await shell.HandleKeyAsync(KeyPress.Of(':'));
+        shell.CommandLine.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(CommandLineViewModel.Completions))
+            {
+                shell.CommandLine.SelectedIndex = -1;       // what the ListBox does on a new ItemsSource
+            }
+        };
+
+        shell.CommandLine.Text = "fix g";
+        shell.CommandLine.SelectedIndex.Should().Be(0);
+        shell.CommandLine.Ghost.Should().Be("hostty");
+    }
+
+    [TestMethod]
     public async Task A_view_tab_switches_the_view_as_its_key_would()
     {
         var rig = await Checked();

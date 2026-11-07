@@ -159,6 +159,8 @@ split and the board drawer too, on long fix paths.
 
 ## The overlays in XAML (2026-11-06): nothing new for Tom
 
+*Superseded by "The overlays on Consolonia's controls" below: the overlays are now Popups, not a canvas.*
+
 The palette, the `:` completions, the fix confirmation, the help and the compact detail
 (`src/HermitCrab.Tui/Views/Overlays/`) turned up no new Consolonia bugs. Notes for John:
 
@@ -291,6 +293,34 @@ static constructor.
   kept out of a text box.
 - **Mouse.** A click focuses the control under it (Avalonia's `FocusManager` on pointer press) and selects a list
   row, so clicking a pane moves the focused pane.
+
+## The overlays on Consolonia's controls (2026-11-06) — for John first, not filed
+
+The `^p` palette, the `:` completions, the fix confirmation and the `?` help (`src/HermitCrab.Tui/Views/Overlays/`)
+are now `Popup`s built from Consolonia's controls: a `TextBox` and a `ListBox` for the palette, a `ListBox` placed
+on the command line's `TextBox` for the completions, a focusable `ScrollViewer` and two `Button`s for the
+confirmation. Consolonia's window has no native popups (`ConsoleWindowImpl.CreatePopup` returns null), so Avalonia
+hosts each one in the window's `OverlayLayer` (an `OverlayPopupHost`). That suits a terminal well: the popups draw
+over the screen, take clicks and focus, and every key still tunnels through the window's handler, so the
+leaked-escape filter (finding 2) guards the popups' text boxes too.
+
+No new Consolonia bugs. One thing I first took for one, for the record: a click on the fix confirmation's button
+after the dialog had been closed and opened again seemed to fall through the popup. It was the test: it clicked as
+soon as a frame showed the button, which could be the previous dialog's last frame, before the new one had opened.
+Waiting for the dialog to be open and drawn, plain `Popup`s (opened and closed with `IsOpen`) take every click
+(`OverlayViewTests.The_answer_buttons_cancel_and_apply_when_clicked`).
+
+### Notes, not Consolonia's
+
+- **No dialog control in this package.** `Consolonia.Controls` has none, so the confirmation is a `Popup` with the
+  shared `Pane` for its frame and title. If Consolonia has a dialog host on `main`, HermitCrab would use it.
+- **`ScrollViewer` has no Home/End** (Avalonia's, as the Log found; see "Not Consolonia" below). The
+  confirmation's scroll viewer handles them itself (`ConfirmDialog`).
+- **Finding 12 reaches the palette too:** its query box shows "Search commands…" as a placeholder, so its style sets
+  `BorderBrush` to the placeholder's colour, as the Spec repo field does (`Views/Overlays/OverlayStyles.axaml`).
+- **A list bound both ways clears its selection when its items are replaced, and writes that back.** The `:`
+  completions are a new list on every keystroke, so `CommandLineViewModel.Refresh` now sets the selection after
+  raising the new list, not before; otherwise the ghost text vanished.
 
 ## Settings, the Log and startup on Consolonia's controls (2026-11-06) — for John first, not filed
 

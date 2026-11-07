@@ -96,8 +96,12 @@ public sealed partial class CommandLineViewModel(StatusViewModel status) : Obser
         Completions = words.Length == 1
             ? [.. Verbs.Where(v => v.Verb.StartsWith(word, StringComparison.OrdinalIgnoreCase)).Select(v => new Completion(v.Verb, v.Meta))]
             : ArgumentCompletions(words[0].ToLowerInvariant(), word);
-        SelectedIndex = Completions.Count > 0 ? 0 : -1;
+
+        // The selection after the new list: a list bound to both clears its selection when its items are replaced,
+        // and writes that back, so a selection set first would be lost.
+        SelectedIndex = -1;
         OnPropertyChanged(nameof(Completions));
+        SelectedIndex = Completions.Count > 0 ? 0 : -1;
         OnPropertyChanged(nameof(Ghost));
     }
 

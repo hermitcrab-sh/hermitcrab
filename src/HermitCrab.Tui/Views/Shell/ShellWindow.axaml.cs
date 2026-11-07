@@ -14,6 +14,7 @@ using HermitCrab.Tui.Host;
 using HermitCrab.Tui.Render;
 using HermitCrab.Tui.Views.Log;
 using HermitCrab.Tui.Views.Settings;
+using HermitCrab.Tui.Views.Overlays;
 using HermitCrab.Tui.Views.Startup;
 using HermitCrab.Tui.Views.Status;
 using HermitCrab.Ui.Settings;
@@ -226,7 +227,10 @@ public sealed partial class ShellWindow : Window
     {
         // While a line is open its text box has the typing, even before it has taken focus (`:` then `h` in one
         // burst). Otherwise the focused control, unless it was hidden since it took focus (the line just closed).
-        var line = _shell is { } shell ? this.FindControl<CommandRow>("CommandRow")!.BoxFor(shell.Overlay) : null;
+        // The same goes for an overlay's text box (the palette's query), and for the control an overlay focuses.
+        var line = _shell is { } shell
+            ? this.FindControl<CommandRow>("CommandRow")!.BoxFor(shell.Overlay) ?? Overlays?.BoxFor(shell.Overlay) ?? Overlays?.FocusTargetFor(shell.Overlay)
+            : null;
         if ((line ?? FocusManager?.GetFocusedElement()) is not Control { IsEffectivelyVisible: true } target)
         {
             return false;
@@ -263,6 +267,8 @@ public sealed partial class ShellWindow : Window
         return true;
     }
 
+    private OverlayLayer? Overlays => this.FindDescendantOfType<OverlayLayer>();
+
     private static KeyEventArgs KeyEvent(Key key, bool shift = false) =>
         new() { RoutedEvent = KeyDownEvent, Key = key, KeyModifiers = shift ? KeyModifiers.Shift : KeyModifiers.None };
 
@@ -288,7 +294,7 @@ public sealed partial class ShellWindow : Window
             return;
         }
 
-        if (this.FindControl<CommandRow>("CommandRow")!.BoxFor(shell.Overlay) is { } box)
+        if ((this.FindControl<CommandRow>("CommandRow")!.BoxFor(shell.Overlay) ?? Overlays?.FocusTargetFor(shell.Overlay)) is { } box)
         {
             // Now, and again once its binding has made it visible (this handler can run before the binding's).
             box.Focus();

@@ -1,5 +1,6 @@
 using Avalloy.Commands;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using HermitCrab.Ui.Settings;
 using HermitCrab.Ui.Status;
 
@@ -200,10 +201,12 @@ public sealed partial class ShellViewModel : ObservableObject
     /// shell's (ten rows) except in the detail and diff: Avalonia's lists don't page (VirtualizingStackPanel has no
     /// PageUp/PageDown navigation). On the board a column's list moves between its cards (↑↓ j/k Home/End), and h/l
     /// between columns stay the shell's. The compact layout's full-screen detail scrolls itself. The <c>:</c> and
-    /// <c>/</c> lines leave typing and caret movement to their text box. Settings leaves moving to its form's list
-    /// (PgUp/PgDn stay the shell's, as on the Status lists) and, while a field is being edited, typing to its text
-    /// box; the Log leaves scrolling to its scroll viewer. Everything else, and every key on a screen not built from
-    /// controls yet, is the shell's, through <see cref="HandleKeyAsync"/>.
+    /// <c>/</c> lines and the palette's query leave typing and caret movement to their text box (in the palette ↑↓
+    /// stay the shell's, which moves the list's selection from the text box, as Avalloy's palette does), and the fix
+    /// confirmation's scroll viewer scrolls itself. Settings leaves moving to its form's list (PgUp/PgDn stay the
+    /// shell's, as on the Status lists) and, while a field is being edited, typing to its text box; the Log leaves
+    /// scrolling to its scroll viewer. Everything else, and every key on a screen not built from controls yet, is the
+    /// shell's, through <see cref="HandleKeyAsync"/>.
     /// </summary>
     public KeyOwner OwnerOf(KeyPress key)
     {
@@ -218,6 +221,8 @@ public sealed partial class ShellViewModel : ObservableObject
         {
             Overlay.CommandLine => Types(CommandLine.Text) ? KeyOwner.Control : KeyOwner.Shell,
             Overlay.Filter => Types(FilterText) ? KeyOwner.Control : KeyOwner.Shell,
+            Overlay.Palette => Types(Palette?.Query ?? "") ? KeyOwner.Control : KeyOwner.Shell,
+            Overlay.Confirm => Moves() || key.Key is KeyName.PageUp or KeyName.PageDown ? KeyOwner.Control : KeyOwner.Shell,
             Overlay.Detail => Moves() || key.Key is KeyName.PageUp or KeyName.PageDown ? KeyOwner.Control : KeyOwner.Shell,
             Overlay.None when View == ShellView.Status && Board => Moves() ? KeyOwner.Control : KeyOwner.Shell,
             Overlay.None when View == ShellView.Status =>
@@ -389,21 +394,33 @@ public sealed partial class ShellViewModel : ObservableObject
         return key is { Key: KeyName.Escape or KeyName.Enter } or { Char: 'q' } ? Close() : Task.CompletedTask;
     }
 
-    private Task ConfirmKey(KeyPress key)
+    private Task ConfirmKey(KeyPress key) => key switch
     {
-        switch (key)
+        { Char: 'y' or 'Y' } or { Key: KeyName.Enter } => ConfirmFixAsync(),
+        { Char: 'n' or 'N' } or { Key: KeyName.Escape } => CancelFixAsync(),
+        _ => Task.CompletedTask,
+    };
+
+    /// <summary>The fix confirmation's yes (y, ↵, or its button): apply the pending fix.</summary>
+    [RelayCommand]
+    private Task ConfirmFixAsync() => Guard(Status.ConfirmFixAsync);
+
+    /// <summary>The fix confirmation's no (n, esc, or its button): nothing changes.</summary>
+    [RelayCommand]
+    private Task CancelFixAsync()
+    {
+        if (Status.PendingFix is { Title: var title })
         {
-            case { Char: 'y' or 'Y' } or { Key: KeyName.Enter }:
-                return Guard(Status.ConfirmFixAsync);
-            case { Char: 'n' or 'N' } or { Key: KeyName.Escape }:
-                var title = Status.PendingFix?.Title;
-                Status.CancelFix();
-                Status.Message = $"{title} cancelled; nothing changed.";
-                return Task.CompletedTask;
-            default:
-                return Task.CompletedTask;
+            Status.CancelFix();
+            Status.Message = $"{title} cancelled; nothing changed.";
         }
+
+        return Task.CompletedTask;
     }
+
+    /// <summary>A click on a palette row: run it, as ↵ does on the selected row.</summary>
+    [RelayCommand]
+    private Task RunPaletteRowAsync() => Palette is null ? Task.CompletedTask : RunPaletteSelection(dryRun: false);
 
     private Task PaletteKey(KeyPress key)
     {

@@ -91,10 +91,17 @@ graph LR
 
 ### For the hunts that follow
 
-- **Overlays as Popups:** the palette, completions, confirm and help become `Popup`s (or `OverlayPopupHost`
-  content) over the window, with a `ListBox` for each list. While one is open, `OwnerOf` should give its list the
-  movement keys and its query `TextBox` the typing; Esc, Enter and Tab stay the shell's. Focus returns to the pane
-  through `ShellWindow.FollowFocus` when it closes. The completion popup already reads the `:` line's `TextBox`.
+- **Overlays are Popups** (`Views/Overlays/`, done): each view is an `OverlayPopup`, a `UserControl` whose content
+  is a `Popup` that `OverlayLayer` opens where the design puts it (`OverlayContentBuilder` gives the cells).
+  Consolonia's window has no native popups, so Avalonia hosts them in the window's overlay layer and every key still
+  goes through the window's filter. The palette is a query `TextBox` and a `ListBox` over Avalloy's palette; the
+  completions are a `ListBox` placed on the `:` line's `TextBox`; the fix confirmation is a focusable
+  `ScrollViewer` and two `Button`s bound to `ShellViewModel.ConfirmFixCommand` and `CancelFixCommand`; the help is a
+  focusable `ScrollViewer`. The lists in popups never take focus: typing stays in the text box, and ↑↓ move the
+  selection through the view model (bound both ways), as Avalloy's palette does. `OwnerOf` gives the palette's
+  query box its typing and the confirmation's scroll viewer its scrolling; the overlay's focus target gets focus
+  through `ShellWindow.FollowFocus` and gives it back to the pane when it closes. A test that clicks in a popup
+  must wait for it to be open and drawn: a frame still showing the last one takes no click.
 - **Settings, Log and startup (built):** Settings is a `ListBox` of Sections and a `ListBox` form whose rows are
   the backends table (a `Grid` of columns per row: one selection runs through the backends, the toggles and the
   field, which a `DataGrid` couldn't share, and the Consolonia package we use has no `DataGrid` theme), `CheckBox`es,

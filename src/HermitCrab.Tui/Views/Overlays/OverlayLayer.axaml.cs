@@ -3,6 +3,7 @@ using System.ComponentModel;
 using Avalonia.Controls;
 using Avalonia.Markup.Xaml;
 using Avalloy.Commands;
+using HermitCrab.Tui.Views.Shell;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
 
@@ -11,7 +12,9 @@ namespace HermitCrab.Tui.Views.Overlays;
 /// <summary>
 /// Shows the shell's open overlay over the screen. Follows the shell, its command line, the open palette and the
 /// pending fix; on any change it shows the one overlay <see cref="ShellViewModel.Overlay"/> names, at the place
-/// <see cref="OverlayContentBuilder"/> gives, with what it shows. One way: nothing here writes to a view model.
+/// <see cref="OverlayContentBuilder"/> gives, with what it shows, and says which control has the keys while it's
+/// open (<see cref="BoxFor"/>, <see cref="FocusTargetFor"/>). One way: nothing here writes to a view model; the
+/// controls in the overlays do, through their bindings.
 /// The compact layout's full-screen detail isn't here: it's the narrow detail's scroll viewer, which takes
 /// focus (Views/Board/NarrowStatusView).
 /// </summary>
@@ -23,6 +26,7 @@ public sealed partial class OverlayLayer : UserControl
     private readonly ConfirmDialog _confirm;
     private ShellViewModel? _shell;
     private CommandPaletteViewModel? _following;
+    private FixConfirmation? _confirmFor;
 
     public OverlayLayer()
     {
@@ -70,6 +74,19 @@ public sealed partial class OverlayLayer : UserControl
     /// the popup together). Each change leaves the view model consistent, so a burst of them just repeats.</summary>
     private void Queue() => Update();
 
+    /// <summary>The open overlay's text box, which has the typing while it's open (the palette's query), or null.</summary>
+    public TextBox? BoxFor(Overlay overlay) => overlay == Overlay.Palette ? _palette.Query : null;
+
+    /// <summary>The control that has keyboard focus while <paramref name="overlay"/> is open, or null for the ones
+    /// drawn elsewhere (the <c>:</c> and <c>/</c> lines are the command row's).</summary>
+    public Control? FocusTargetFor(Overlay overlay) => overlay switch
+    {
+        Overlay.Palette => _palette.FocusTarget,
+        Overlay.Confirm => _confirm.FocusTarget,
+        Overlay.Help => _help.FocusTarget,
+        _ => null,
+    };
+
     private void Update()
     {
         Follow(_shell?.Palette);
@@ -77,34 +94,22 @@ public sealed partial class OverlayLayer : UserControl
         var overlay = shell?.Overlay ?? Overlay.None;
         var (width, height) = shell is null ? (0, 0) : (shell.Columns, shell.Rows);
 
-        var completions = overlay == Overlay.CommandLine ? OverlayContentBuilder.Completions(shell!, width, height) : null;
-        Show(_completions, completions?.At, completions?.Content);
+        // The completions sit on the command line's text box, a sibling of this layer in the window's grid.
+        _completions.Line ??= (Parent as Panel)?.Children.OfType<CommandRow>().FirstOrDefault()?.CommandLine;
+        Show(_completions, overlay == Overlay.CommandLine ? OverlayContentBuilder.Completions(shell!, width) : null, shell);
 
-        var palette = overlay == Overlay.Palette ? OverlayContentBuilder.Palette(shell!, width, height) : null;
-        Show(_palette, palette?.At, palette?.Content);
+        Show(_palette, overlay == Overlay.Palette ? OverlayContentBuilder.Palette(shell!, width, height) : null, shell);
 
+        // Built once per opening, so a resize or a message doesn't rebuild what's on them (and scroll them back up).
         var help = overlay == Overlay.Help ? OverlayContentBuilder.Help(shell!, width, height) : ((Cells, HelpContent)?)null;
-        Show(_help, help?.Item1, help?.Item2);
+        Show(_help, help?.Item1, help is null ? null : _help.DataContext as HelpContent ?? help.Value.Item2);
 
-        var confirm = overlay == Overlay.Confirm ? OverlayContentBuilder.Confirm(shell!.Status, width, height) : null;
-        Show(_confirm, confirm?.At, confirm?.Content);
+        var confirm = overlay == Overlay.Confirm ? OverlayContentBuilder.Confirm(shell!, width, height) : null;
+        Show(_confirm, confirm?.At, ReferenceEquals(_confirmFor, shell?.Status.PendingFix) ? _confirm.DataContext : confirm?.Content);
+        _confirmFor = shell?.Status.PendingFix;
     }
 
-    private static void Show(Control control, Cells? at, object? content)
-    {
-        if (at is not { } cells || content is null)
-        {
-            control.IsVisible = false;
-            return;
-        }
-
-        Canvas.SetLeft(control, cells.X);
-        Canvas.SetTop(control, cells.Y);
-        control.Width = Math.Max(0, cells.Width);
-        control.Height = Math.Max(0, cells.Height);
-        control.DataContext = content;
-        control.IsVisible = true;
-    }
+    private static void Show(OverlayPopup popup, Cells? at, object? content) => popup.Show(at, content);
 
     /// <summary>Follow the open palette's query, selection and results.</summary>
     private void Follow(CommandPaletteViewModel? palette)
