@@ -74,9 +74,30 @@ before the dispatcher fits.
 3. **Avalonia version.** Core is built on Avalonia **12.1.0**. Consolonia's stable release (12.0.3.14) declares
    Avalonia `>= 12.0.3`, so NuGet will accept 12.1.0, but whether Consolonia *works* on 12.1 is untested.
    Consolonia also has `12.1.4.14-alpha` builds on Avalonia 12.1.4. The spike tries both.
+4. **Native AOT — answered 2026-11-06: works, except `PreferencesService`.** HermitCrab ships as one native
+   binary (`dotnet publish src/HermitCrab.Cli -r osx-arm64`, 16.7 MB, no .NET runtime), and Core, Consolonia and
+   Avalonia compile and run under AOT. The only trim and AOT warnings in the whole build are Core's
+   `PreferencesService<T>`: it calls `JsonSerializer.Serialize<T>`/`Deserialize<T>` with reflection and builds a
+   `JsonStringEnumConverter`, and its constructor can't take a `JsonTypeInfo<T>` or `JsonSerializerContext`. As
+   published, the TUI crashed at start (reflection-based JSON is off under AOT); with it back on, the trimmer
+   stripped the settings' properties and every setting read as its default. **Fixed by Core 0.20.0**, whose
+   `PreferencesService<T>(baseDir, IJsonTypeInfoResolver, …)` takes a source-generated context
+   (`HermitCrabPreferences.JsonResolver`); HermitCrab is on it, with no reflection JSON and no AOT warnings at all.
+   One trap on that path: the JSON source generator can't see properties CommunityToolkit generates from
+   `[ObservableProperty]` *fields*, so such a model saves as `{}`. The settings use `[ObservableProperty]` on
+   partial properties instead, and `SettingsViewModelTests` and `tests/e2e/tui-smoke.sh` check the file's contents.
+   Skia's native libraries aren't needed by the native binary either: it runs alone in an empty folder.
+5. **Which package — answered 2026-11-06: `Avalloy.Base`.** Avalloy 0.23.0 split Core into `Avalloy.Base`
+   (Avalonia's base package only: preferences, presets and `ResourceCascade`, the palette, keymaps) and
+   `Avalloy.Desktop` (the shell, controls, themes), on top of a plain-.NET `Avalloy.Common`. HermitCrab's Ui and Tui
+   reference `Avalloy.Base` 0.23.0 alone, with no code changes, and the AOT publish no longer writes Skia, HarfBuzz
+   or AvaloniaNative next to the binary. The GUI, when it comes, takes `Avalloy.Desktop`.
 
-**Before HermitCrab goes public:** nothing to do; Core is already public. Pin a nuget.org version rather
-than the private feed's.
+**Before HermitCrab goes public:** `Avalloy.Base` has to be restorable without the private feed. HermitCrab now
+takes Base (not Core), which is published only to the private feed that `NuGet.config` points at with a read-only
+token. So publish Base (and `Avalloy.Common` under it) somewhere public, such as nuget.org, pin that version,
+and remove the private source and its token from `NuGet.config`. Otherwise vendor or replace what HermitCrab uses
+from Base.
 
 ## Avalloy.Engine
 

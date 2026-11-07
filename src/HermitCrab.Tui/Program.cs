@@ -50,9 +50,13 @@ internal sealed class TuiApp : Application
         // Avalloy's place for an app's settings: the platform's config folder, unless HERMITCRAB_PREFS_DIR names
         // another (the test scripts use it, since that folder doesn't follow a throwaway HOME).
         var prefs = new PreferencesService<HermitCrabPreferences>(
-            PreferencesLocation.Resolve([], HermitCrabPreferences.AppFolder, HermitCrabPreferences.DirectoryVariable));
+            PreferencesLocation.Resolve([], HermitCrabPreferences.AppFolder, HermitCrabPreferences.DirectoryVariable),
+            HermitCrabPreferences.JsonResolver);
         prefs.Initialize();
-        lifetime.MainWindow = new TuiWindow(new LocalTransport(), TuiHost.Source, prefs);
+        // SPIKE: HERMITCRAB_TUI=xaml opens the States and Items panes as Consolonia controls instead.
+        lifetime.MainWindow = Environment.GetEnvironmentVariable("HERMITCRAB_TUI") == "xaml"
+            ? new Xaml.XamlStatusWindow(new LocalTransport(), TuiHost.Source, prefs)
+            : new TuiWindow(new LocalTransport(), TuiHost.Source, prefs);
         base.OnFrameworkInitializationCompleted();
     }
 

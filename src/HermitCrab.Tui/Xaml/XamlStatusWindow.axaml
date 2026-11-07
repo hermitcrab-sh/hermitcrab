@@ -1,0 +1,124 @@
+<!-- SPIKE (HERMITCRAB_TUI=xaml): the States and Items panes as real Consolonia controls bound to StatusViewModel,
+     to compare with the cell renderer. Not the shipping TUI. -->
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:st="clr-namespace:HermitCrab.Ui.Status;assembly=HermitCrab.Ui"
+        xmlns:hx="clr-namespace:HermitCrab.Tui.Xaml"
+        x:Class="HermitCrab.Tui.Xaml.XamlStatusWindow"
+        x:DataType="st:StatusViewModel"
+        Background="{DynamicResource Hc.Bg}"
+        Foreground="{DynamicResource Hc.Neutral400}">
+
+  <Window.Styles>
+    <!-- The pane frame: a one-cell border with its title laid over the top edge. -->
+    <Style Selector="Border.pane">
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hc.Neutral700}" />
+      <Setter Property="CornerRadius" Value="1" />
+    </Style>
+    <Style Selector="Border.pane.focused">
+      <Setter Property="BorderBrush" Value="{DynamicResource Hc.Accent}" />
+    </Style>
+    <Style Selector="TextBlock.title">
+      <Setter Property="Margin" Value="2,0,0,0" />
+      <Setter Property="VerticalAlignment" Value="Top" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+      <Setter Property="Background" Value="{DynamicResource Hc.Bg}" />
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral500}" />
+    </Style>
+    <Style Selector="TextBlock.title.focused">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Accent300}" />
+    </Style>
+
+    <!-- The Items list: no padding, the design's selection colours. -->
+    <Style Selector="ListBox#ItemsList">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="0" />
+    </Style>
+    <Style Selector="ListBox#ItemsList ListBoxItem">
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="ListBox#ItemsList ListBoxItem:selected /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Hc.Accent900}" />
+    </Style>
+    <Style Selector="ListBox#ItemsList ListBoxItem:selected TextBlock.id">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Accent100}" />
+    </Style>
+    <Style Selector="ListBox#ItemsList ListBoxItem:selected TextBlock.meta">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Accent300}" />
+    </Style>
+    <Style Selector="TextBlock.id">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral200}" />
+    </Style>
+    <Style Selector="TextBlock.meta">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral500}" />
+    </Style>
+  </Window.Styles>
+
+  <Grid ColumnDefinitions="30,1,*,1,48" RowDefinitions="1,*,1" Margin="0">
+
+    <TextBlock Grid.Row="0" Grid.ColumnSpan="5" Foreground="{DynamicResource Hc.Neutral500}"
+               Text="XAML spike — States and Items only · R recheck · h/l collapse/expand · q quit" />
+
+    <!-- [1] States -->
+    <Panel Grid.Row="1" Grid.Column="0" VerticalAlignment="Top" Height="7">
+      <Border Classes="pane">
+        <ItemsControl ItemsSource="{Binding Groups}" Margin="0,0,0,0">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="st:GroupViewModel">
+              <Grid ColumnDefinitions="2,*,Auto">
+                <TextBlock Grid.Column="0" Text="{Binding Group, Converter={x:Static hx:GroupConverter.Glyph}}"
+                           Foreground="{Binding Group, Converter={x:Static hx:GroupConverter.Brush}}" />
+                <TextBlock Grid.Column="1" Text="{Binding Group, Converter={x:Static hx:GroupConverter.Label}}"
+                           Foreground="{Binding Group, Converter={x:Static hx:GroupConverter.Brush}}" />
+                <TextBlock Grid.Column="2" Text="{Binding Count}"
+                           Foreground="{Binding Group, Converter={x:Static hx:GroupConverter.Brush}}" />
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </Border>
+      <TextBlock Classes="title" Text="[1] States" />
+    </Panel>
+
+    <!-- [3] Items -->
+    <Panel Grid.Row="1" Grid.Column="2">
+      <Border Classes="pane focused">
+        <ListBox x:Name="ItemsList" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected}">
+          <ListBox.DataTemplates>
+            <DataTemplate DataType="st:GroupViewModel">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="{Binding IsExpanded, Converter={x:Static hx:ExpanderGlyphConverter.Instance}}"
+                           Foreground="{Binding Group, Converter={x:Static hx:GroupConverter.Brush}}" />
+                <TextBlock Text=" " />
+                <TextBlock Text="{Binding Header}"
+                           Foreground="{Binding Group, Converter={x:Static hx:GroupConverter.Brush}}" />
+              </StackPanel>
+            </DataTemplate>
+            <DataTemplate DataType="st:ItemViewModel">
+              <Grid ColumnDefinitions="3,*,9,9">
+                <TextBlock Grid.Column="0" Margin="1,0,0,0" Text="{Binding Glyph}"
+                           Foreground="{Binding Group, Converter={x:Static hx:GroupConverter.Brush}}" />
+                <TextBlock Grid.Column="1" Classes="id" Text="{Binding Id}" />
+                <TextBlock Grid.Column="2" Classes="meta" Text="{Binding KindLabel}" />
+                <TextBlock Grid.Column="3" Classes="meta" Text="{Binding BackendLabel}" />
+              </Grid>
+            </DataTemplate>
+          </ListBox.DataTemplates>
+        </ListBox>
+      </Border>
+      <TextBlock Classes="title focused" x:Name="ItemsTitle" />
+    </Panel>
+
+    <!-- The right column stays empty in the spike. -->
+    <Panel Grid.Row="1" Grid.Column="4">
+      <Border Classes="pane" />
+      <TextBlock Classes="title" Text="[4] not in the spike" />
+    </Panel>
+
+    <TextBlock Grid.Row="2" Grid.ColumnSpan="5" Foreground="{DynamicResource Hc.Neutral600}"
+               Text="{Binding Message}" />
+  </Grid>
+</Window>
