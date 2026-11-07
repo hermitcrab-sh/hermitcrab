@@ -23,7 +23,7 @@
                   IsVisible="{Binding View, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Log}" />
       <vset:SettingsView Grid.Row="1"
                          IsVisible="{Binding View, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Settings}" />
-      <v:CommandRow Grid.Row="2" />
+      <v:CommandRow Name="CommandRow" Grid.Row="2" />
       <v:StatusBar Grid.Row="3" />
       <vo:OverlayLayer Grid.Row="0" Grid.RowSpan="4" />
     </Grid>

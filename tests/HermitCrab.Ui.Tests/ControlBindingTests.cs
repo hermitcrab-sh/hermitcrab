@@ -1,0 +1,244 @@
+using System.Collections.Specialized;
+using HermitCrab.Engine.Status;
+using HermitCrab.Ui.Shell;
+using HermitCrab.Ui.Status;
+
+namespace HermitCrab.Ui.Tests;
+
+/// <summary>
+/// What the view models promise the controls bound to them (the wide Status screen's ListBoxes, TreeView and text
+/// boxes): collections that are updated in place, a selection a control can set both ways without being knocked
+/// off it while rows move, and a rule for which keys are the shell's and which the focused control's.
+/// </summary>
+[TestClass]
+public sealed class ControlBindingTests
+{
+    private static async Task<StatusRig.Rig> Checked()
+    {
+        var rig = StatusRig.Build();
+        await rig.Status.CheckAsync();
+        return rig;
+    }
+
+    private static GroupViewModel Group(StatusViewModel status, DisplayGroup group) => status.Groups.Single(g => g.Group == group);
+
+    private static string Describe(IStatusRow row) => row switch
+    {
+        GroupViewModel g => $"[{g.Group}]",
+        ItemViewModel i => i.Id,
+        _ => "?",
+    };
+
+    // ── Rows ──────────────────────────────────────────────────────────────────────────────────────────────
+
+    [TestMethod]
+    public async Task Rows_is_one_collection_updated_in_place_never_reset()
+    {
+        var rig = await Checked();
+        var status = rig.Status;
+        var rows = status.Rows;
+        var actions = new List<NotifyCollectionChangedAction>();
+        ((INotifyCollectionChanged)rows).CollectionChanged += (_, e) => actions.Add(e.Action);
+
+        status.Select(status.Find("ghostty")!);
+        status.Collapse();                                    // Missing folds
+        status.Expand();
+        status.Filter = ItemFilter.Parse("state:drifted");
+        status.Filter = ItemFilter.None;
+        rig.Backend.Answers["caps-to-escape"] = (ItemState.Ok, "fine", null);
+        rig.Backend.Answers["dock-autohide"] = (ItemState.Drifted, "autohide is off.", null);
+        await status.CheckAsync();                            // caps-to-escape leaves for the folded Ok; dock-autohide moves up past Missing
+
+        status.Rows.Should().BeSameAs(rows, "a list control keeps its containers and selection only on the same collection");
+        actions.Should().Contain(NotifyCollectionChangedAction.Move, "a row that stays in the list moves; it isn't removed and added")
+            .And.NotContain(NotifyCollectionChangedAction.Reset);
+        rows.Select(Describe).Should().Equal(
+            "[Drifted]", ".zshrc", "dock-autohide", "[Missing]", "ghostty", "[Manual]", "1password-signin", "[Ok]");
+    }
+
+    [TestMethod]
+    public async Task A_control_clearing_its_selection_while_rows_move_is_refused_and_put_back()
+    {
+        var rig = await Checked();
+        var status = rig.Status;
+        status.Select(status.Find("ghostty")!);
+
+        // What a list does while the rows under its selection move: clear it, or shift it to whatever row is now
+        // at its old place.
+        var events = new List<string>();
+        ((INotifyCollectionChanged)status.Rows).CollectionChanged += (_, _) =>
+        {
+            events.Add("rows");
+            status.Selected = null;
+            status.Selected = status.Rows[0];
+        };
+        status.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(StatusViewModel.Selected))
+            {
+                events.Add("selected");
+            }
+        };
+
+        rig.Backend.Answers["caps-to-escape"] = (ItemState.Ok, "fine", null);   // a row above ghostty goes
+        await status.CheckAsync();
+
+        status.SelectedItem!.Id.Should().Be("ghostty", "the rows moving isn't the user choosing another row, or nothing");
+        status.Find("ghostty")!.IsSelected.Should().BeTrue();
+        events.Should().Contain("rows");
+        events[^1].Should().Be("selected", "once the rows have settled, the control is told the selection again and re-selects it");
+    }
+
+    [TestMethod]
+    public async Task A_selection_a_control_sets_is_the_users_and_a_check_leaves_it_alone()
+    {
+        var rig = StatusRig.Build();
+        var status = rig.Status;
+        await status.CheckAsync([status.Find("1password-signin")!]);
+        await status.CheckAsync();
+        status.SelectedItem!.Id.Should().Be(".zshrc", "until the user moves, the screen keeps the top row");
+
+        status.Selected = null;                             // a list whose rows don't hold the selection
+        status.SelectedItem!.Id.Should().Be(".zshrc", "nothing is never the user's choice");
+        status.Selected = status.Find("caps-to-escape");   // the ListBox, after ↓
+        rig.Backend.Answers["ghostty"] = (ItemState.Ok, "fine", null);
+        await status.CheckAsync();
+
+        status.SelectedItem!.Id.Should().Be("caps-to-escape");
+    }
+
+    // ── The States list ───────────────────────────────────────────────────────────────────────────────────
+
+    [TestMethod]
+    public async Task The_states_list_selects_a_groups_header_keeps_a_selection_already_there_and_refuses_an_empty_one()
+    {
+        var rig = await Checked();
+        var status = rig.Status;
+        status.SelectedItem!.Id.Should().Be(".zshrc");
+
+        status.SelectedGroup = Group(status, DisplayGroup.Drifted);
+        status.SelectedItem!.Id.Should().Be(".zshrc", "it's already in Drifted");
+
+        status.SelectedGroup = Group(status, DisplayGroup.Missing);
+        status.Selected.Should().BeSameAs(Group(status, DisplayGroup.Missing));
+
+        status.Filter = ItemFilter.Parse("ghostty");
+        var refused = false;
+        status.PropertyChanged += (_, e) => refused |= e.PropertyName == nameof(StatusViewModel.SelectedGroup);
+        status.SelectedGroup = Group(status, DisplayGroup.Drifted);
+        status.Selected.Should().BeSameAs(Group(status, DisplayGroup.Missing), "the filter leaves Drifted empty");
+        refused.Should().BeTrue("the list is told to go back to the group that is selected");
+    }
+
+    // ── The Repo tree ─────────────────────────────────────────────────────────────────────────────────────
+
+    [TestMethod]
+    public async Task The_repo_tree_follows_the_selection_and_choosing_a_file_selects_its_item()
+    {
+        var rig = await Checked();
+        var status = rig.Status;
+        var repo = status.Repo;
+        repo.Nodes.Select(n => n.Name).Should().Equal("hermitcrab.yaml", "Brewfile", "dotfiles/", "fleet/test-mac.yaml");
+        var dotfiles = repo.Nodes.Single(n => n.Name == "dotfiles/");
+        dotfiles.Children.Select(n => n.Name).Should().Equal(".zshrc");
+        repo.Selected.Should().BeSameAs(dotfiles.Children[0], ".zshrc is selected, and it's the file behind it");
+        repo.Nodes.Single(n => n.Name == "Brewfile").Worst.Should().Be(DisplayGroup.Missing);
+
+        var brewfile = repo.Nodes.Single(n => n.Name == "Brewfile");
+        repo.Selected = brewfile;                             // the TreeView, after ↓↓
+        status.SelectedItem!.Id.Should().Be("ghostty", "the Brewfile's fixable package");
+        repo.Selected.Should().BeSameAs(brewfile);
+
+        var nodes = repo.Nodes.ToList();
+        await status.CheckAsync();
+        repo.Nodes.Should().Equal(nodes, "a node stays the same object, so the tree keeps its containers");
+
+        repo.Selected = null;                                 // a control clearing its selection
+        repo.Selected.Should().BeSameAs(brewfile);
+    }
+
+    // ── Who handles a key ─────────────────────────────────────────────────────────────────────────────────
+
+    [TestMethod]
+    public async Task On_the_wide_status_list_moving_is_the_controls_and_commands_are_the_shells()
+    {
+        var rig = await Checked();
+        var shell = new ShellViewModel(rig.Status, () => { });
+
+        foreach (var key in (KeyPress[])[KeyPress.Of('j'), KeyPress.Of('k'), KeyPress.Named(KeyName.Down),
+                     KeyPress.Named(KeyName.Home), KeyPress.Named(KeyName.End)])
+        {
+            shell.OwnerOf(key).Should().Be(KeyOwner.Control, $"{key} moves within the focused control");
+        }
+
+        foreach (var key in (KeyPress[])[KeyPress.Of('f'), KeyPress.Of('F'), KeyPress.Of(' '), KeyPress.Of(':'), KeyPress.Of('1'),
+                     KeyPress.Of('h'), KeyPress.Named(KeyName.Left), KeyPress.Named(KeyName.Tab), KeyPress.Named(KeyName.Enter),
+                     KeyPress.Named(KeyName.Escape), KeyPress.CtrlOf('p'), KeyPress.CtrlOf('j')])
+        {
+            shell.OwnerOf(key).Should().Be(KeyOwner.Shell, $"{key} is a command");
+        }
+
+        shell.OwnerOf(KeyPress.Named(KeyName.PageDown)).Should().Be(KeyOwner.Shell, "Avalonia's lists don't page; the shell moves ten rows");
+        shell.Focus = Pane.Diff;
+        shell.OwnerOf(KeyPress.Named(KeyName.PageDown)).Should().Be(KeyOwner.Control, "a scroll viewer pages itself");
+
+        shell.Focus = Pane.Repo;
+        shell.OwnerOf(KeyPress.Of('h')).Should().Be(KeyOwner.Control, "the tree folds its folders");
+        shell.OwnerOf(KeyPress.Named(KeyName.Right)).Should().Be(KeyOwner.Control);
+
+        shell.Resize(100, 30);
+        shell.OwnerOf(KeyPress.Of('j')).Should().Be(KeyOwner.Shell, "the narrow layout isn't built from controls yet");
+        shell.Resize(156, 42);
+        await shell.HandleKeyAsync(KeyPress.Of('v'));
+        shell.OwnerOf(KeyPress.Of('j')).Should().Be(KeyOwner.Shell, "nor is the board");
+    }
+
+    [TestMethod]
+    public async Task On_the_command_line_typing_is_the_text_boxs_and_enter_tab_esc_are_the_shells()
+    {
+        var rig = await Checked();
+        var shell = new ShellViewModel(rig.Status, () => { });
+        await shell.HandleKeyAsync(KeyPress.Of(':'));
+
+        shell.OwnerOf(KeyPress.Of('f')).Should().Be(KeyOwner.Control);
+        shell.OwnerOf(KeyPress.Of(':')).Should().Be(KeyOwner.Control, "inside the line, : is a character");
+        shell.OwnerOf(KeyPress.Named(KeyName.Left)).Should().Be(KeyOwner.Control);
+        shell.OwnerOf(KeyPress.Named(KeyName.Backspace)).Should().Be(KeyOwner.Shell, "on an empty line it closes it");
+        foreach (var key in (KeyPress[])[KeyPress.Named(KeyName.Enter), KeyPress.Named(KeyName.Tab), KeyPress.Named(KeyName.Escape),
+                     KeyPress.Named(KeyName.Up), KeyPress.CtrlOf('c')])
+        {
+            shell.OwnerOf(key).Should().Be(KeyOwner.Shell, $"{key} is the command line's");
+        }
+
+        shell.CommandLine.Text = "fix g";                     // the text box, typing
+        shell.OwnerOf(KeyPress.Named(KeyName.Backspace)).Should().Be(KeyOwner.Control);
+        await shell.HandleKeyAsync(KeyPress.Named(KeyName.Tab));
+        shell.CommandLine.Text.Should().Be("fix ghostty ");
+    }
+
+    [TestMethod]
+    public async Task The_filter_text_box_filters_as_it_types()
+    {
+        var rig = await Checked();
+        var shell = new ShellViewModel(rig.Status, () => { });
+        await shell.HandleKeyAsync(KeyPress.Of('/'));
+
+        shell.FilterText = "ghost";                           // the text box, two-way
+        rig.Status.Rows.OfType<ItemViewModel>().Select(i => i.Id).Should().Equal("ghostty");
+        shell.OwnerOf(KeyPress.Named(KeyName.Backspace)).Should().Be(KeyOwner.Control);
+    }
+
+    [TestMethod]
+    public async Task A_view_tab_switches_the_view_as_its_key_would()
+    {
+        var rig = await Checked();
+        var shell = new ShellViewModel(rig.Status, () => { });
+
+        await shell.ShowViewAsync(ShellView.Log);
+        shell.View.Should().Be(ShellView.Log);
+        await shell.ShowViewAsync(ShellView.Status);
+        shell.View.Should().Be(ShellView.Status);
+        await shell.ShowViewAsync(ShellView.Settings);
+        shell.View.Should().Be(ShellView.Status, "with no preferences to edit, Settings doesn't open");
+    }
+}

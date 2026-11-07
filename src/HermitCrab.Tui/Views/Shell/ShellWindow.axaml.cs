@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using HermitCrab.Engine;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Transport;
@@ -12,6 +13,7 @@ using HermitCrab.Tui.Controls;
 using HermitCrab.Tui.Host;
 using HermitCrab.Tui.Render;
 using HermitCrab.Tui.Views.Startup;
+using HermitCrab.Tui.Views.Status;
 using HermitCrab.Ui.Settings;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
@@ -20,10 +22,16 @@ namespace HermitCrab.Tui.Views.Shell;
 
 /// <summary>
 /// The XAML TUI's window (<c>HERMITCRAB_TUI=xaml</c>). It does what <see cref="TuiWindow"/> does — loads the
-/// workspace, builds the view models, checks on launch, and hands every key to <see cref="ShellViewModel"/>
-/// through <see cref="KeyTranslator"/> and <see cref="LeakedEscapeFilter"/> — but the screen is XAML bound one way
-/// to the view models. No control takes keyboard focus or writes selection back: the view models own keys, focus,
-/// selection and scrolling, so every key behaves as it does under the renderer and its tests stay valid.
+/// workspace, builds the view models and checks on launch — and routes the keys.
+///
+/// <para><b>Keys.</b> Every key is caught here first (a tunnel handler), turned into a <see cref="KeyPress"/>
+/// (<see cref="KeyTranslator"/>) and passed through <see cref="LeakedEscapeFilter"/>, which holds or drops what
+/// may be a leaked escape sequence (docs/consolonia-findings.md, findings 2 and 3). Each key the filter releases
+/// goes to whoever <see cref="ShellViewModel.OwnerOf"/> names: the shell's keys (commands, Tab and 1–5, Esc, ↵)
+/// to <see cref="ShellViewModel.HandleKeyAsync"/>, and the rest (moving, scrolling, typing) back to the focused
+/// control as a key or text event of our own (<see cref="Deliver"/>), j/k as ↓/↑. Nothing reaches a control
+/// except through the filter, so a leaked <c>[1;2F</c> can't type into a text box any more than it can fix a
+/// group. Screens not built from controls yet hand every key to the shell, as before.</para>
 ///
 /// <para>What isn't built in XAML yet (<see cref="XamlCoverage"/>) — Settings below 120 columns — is painted by
 /// the cell renderer in this same window until it is. Before the shell exists, <see cref="StartupView"/> shows
@@ -38,6 +46,7 @@ public sealed partial class ShellWindow : Window
     private readonly ScreenRenderer _renderer = new();
     private readonly DispatcherTimer _timer;
     private readonly LeakedEscapeFilter _escapes = new();
+    private bool _delivering;
     private WorkspaceLoad? _failed;
     private ShellViewModel? _shell;
     private int _tick;
@@ -50,7 +59,7 @@ public sealed partial class ShellWindow : Window
 
         // Tunnel, so the window sees every key before any control could.
         AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Tunnel);
-        AddHandler(TextInputEvent, (_, e) => e.Handled = true, RoutingStrategies.Tunnel);
+        AddHandler(TextInputEvent, (_, e) => e.Handled |= !_delivering, RoutingStrategies.Tunnel);
         SizeChanged += (_, _) => Redraw();
 
         _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(100), DispatcherPriority.Background, (_, _) => OnTimer());
@@ -98,6 +107,7 @@ public sealed partial class ShellWindow : Window
         shell.PropertyChanged += OnShellChanged;
         this.FindControl<Grid>("Screen")!.DataContext = shell;
         Redraw();
+        FollowFocus();
     }
 
     private async Task LoadAsync()
@@ -149,6 +159,12 @@ public sealed partial class ShellWindow : Window
 
     private void OnKey(object? sender, KeyEventArgs e)
     {
+        if (_delivering)
+        {
+            return;   // a key Deliver is handing to the focused control
+        }
+
+        // Handled, so Consolonia doesn't also raise it as text input; Deliver does that when it should.
         e.Handled = true;
         if (KeyTranslator.Translate(e.Key, e.KeyModifiers, e.KeySymbol) is { } key)
         {
@@ -163,6 +179,11 @@ public sealed partial class ShellWindow : Window
     {
         if (_shell is { } shell)
         {
+            if (shell.OwnerOf(key) == KeyOwner.Control && Deliver(key))
+            {
+                return;
+            }
+
             var work = shell.HandleKeyAsync(key);
             Redraw();
             if (!work.IsCompleted)
@@ -181,6 +202,85 @@ public sealed partial class ShellWindow : Window
         else if (key.Char == 'r' && _failed is not null)
         {
             _ = LoadAsync();
+        }
+    }
+
+    /// <summary>Hand <paramref name="key"/> to the focused control, as Consolonia would have: a typed character
+    /// as text input into a text box, a named key as a key event (j and k as ↓ and ↑, h and l as ← and →, for the
+    /// lists and the tree). False when nothing has focus or the key means nothing to it, and the shell has it.</summary>
+    private bool Deliver(KeyPress key)
+    {
+        // While a line is open its text box has the typing, even before it has taken focus (`:` then `h` in one
+        // burst). Otherwise the focused control, unless it was hidden since it took focus (the line just closed).
+        var line = _shell is { } shell ? this.FindControl<CommandRow>("CommandRow")!.BoxFor(shell.Overlay) : null;
+        if ((line ?? FocusManager?.GetFocusedElement()) is not Control { IsEffectivelyVisible: true } target)
+        {
+            return false;
+        }
+
+        var typing = target as TextBox ?? target.FindAncestorOfType<TextBox>();
+        RoutedEventArgs? args = (key, typing) switch
+        {
+            ({ Char: { } c }, not null) => new TextInputEventArgs { RoutedEvent = TextInputEvent, Text = c.ToString() },
+            ({ Char: 'j' }, null) => KeyEvent(Key.Down),
+            ({ Char: 'k' }, null) => KeyEvent(Key.Up),
+            ({ Char: 'h' }, null) => KeyEvent(Key.Left),
+            ({ Char: 'l' }, null) => KeyEvent(Key.Right),
+            ({ Char: null }, _) when ControlKey(key.Key) is { } named => KeyEvent(named, key.Shift),
+            _ => null,
+        };
+        if (args is null)
+        {
+            return false;
+        }
+
+        _delivering = true;
+        try
+        {
+            (typing ?? target).RaiseEvent(args);
+        }
+        finally
+        {
+            _delivering = false;
+        }
+
+        return true;
+    }
+
+    private static KeyEventArgs KeyEvent(Key key, bool shift = false) =>
+        new() { RoutedEvent = KeyDownEvent, Key = key, KeyModifiers = shift ? KeyModifiers.Shift : KeyModifiers.None };
+
+    private static Key? ControlKey(KeyName key) => key switch
+    {
+        KeyName.Up => Key.Up,
+        KeyName.Down => Key.Down,
+        KeyName.Left => Key.Left,
+        KeyName.Right => Key.Right,
+        KeyName.PageUp => Key.PageUp,
+        KeyName.PageDown => Key.PageDown,
+        KeyName.Home => Key.Home,
+        KeyName.End => Key.End,
+        KeyName.Backspace => Key.Back,
+        _ => null,
+    };
+
+    /// <summary>Keyboard focus follows the view model: the open line's text box, else the focused pane.</summary>
+    private void FollowFocus()
+    {
+        if (_shell is not { } shell)
+        {
+            return;
+        }
+
+        if (this.FindControl<CommandRow>("CommandRow")!.BoxFor(shell.Overlay) is { } box)
+        {
+            // Now, and again once its binding has made it visible (this handler can run before the binding's).
+            box.Focus();
+            Dispatcher.UIThread.Post(() => box.Focus(), DispatcherPriority.Loaded);
+        }
+        else
+        {
+            this.FindDescendantOfType<WideStatusView>()?.Follow();
         }
     }
 
@@ -227,6 +327,7 @@ public sealed partial class ShellWindow : Window
         if (e.PropertyName is nameof(ShellViewModel.View) or nameof(ShellViewModel.Layout) or nameof(ShellViewModel.Board) or nameof(ShellViewModel.Overlay))
         {
             Redraw();
+            FollowFocus();
         }
     }
 

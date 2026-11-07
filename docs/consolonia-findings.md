@@ -175,6 +175,95 @@ The palette, the `:` completions, the fix confirmation, the help and the compact
   Consolonia could render a frame in between with the new ghost text but the old popup. Updating as the view model
   changes keeps the two in one frame.
 
+## The wide Status screen on Consolonia's controls (2026-11-06) — for John first, not filed
+
+The foundation and the wide Status screen now use Consolonia's controls (`ListBox`, `TreeView`, `TabStrip`,
+`ScrollViewer`, `TextBox`), restyled to HermitCrab's tokens. Read against Consolonia `main` at 00c26a3 (2026-11-06);
+the package is `12.1.4.14-alpha.2913`. Each gap has a small, labelled workaround in HermitCrab so this work isn't
+blocked; none needs Consolonia changed before it can merge.
+
+### 7. No theme for `TabStrip` / `TabStripItem`
+
+**What's missing:** Consolonia's themes (Modern and TurboVision) have control themes for `TabControl` and `TabItem`,
+but none for `TabStrip` or `TabStripItem`. Avalonia finds a control's theme by its exact type, so a `TabStrip` gets
+no template and draws nothing.
+
+**Minimal repro:** in any Consolonia app with `ModernTheme`,
+`<TabStrip><TabStripItem Content="One" /><TabStripItem Content="Two" /></TabStrip>` renders blank.
+(`grep -rn TabStrip src/Consolonia.Themes` finds only `TabStripPlacement`.)
+
+**What HermitCrab would use:** a `TabStrip` theme like `TabControl`'s header row, and a `TabStripItem` theme like
+`TabItem`'s, so a bar of tabs that isn't a `TabControl` (HermitCrab's machine tabs and view tabs, which switch
+the whole screen) looks like Consolonia's.
+
+**Workaround in HermitCrab (temporary):** our own `TabStrip` and `TabStripItem` control themes in
+`src/HermitCrab.Tui/Styles/HermitCrab.axaml`, marked with a pointer to this finding. We'd keep restyling the
+colours either way; only the templates would go.
+
+### 8. A `ScrollViewer` theme of your own loses ↑↓ scrolling, and the stock one gives up a row and a column to focus
+
+**What's missing:** two things in `Templates/Controls/ScrollViewer.axaml` and
+`Helpers/ScrollViewerExtensions.cs`:
+
+1. Avalonia's `ScrollViewer` scrolls only on PgUp/PgDn. Consolonia adds ↑↓←→ through the attached property
+   `ScrollViewerExtensions.ScrollOnArrows`, set by its `ScrollViewer` theme, but the class is `internal`. A theme of
+   your own can't set it, so it must be `BasedOn` Consolonia's to keep arrow scrolling.
+2. When the `ScrollViewer` is focusable, the template's bottom-right corner shows a `+` caret
+   (`CaretControl IsVisible="{TemplateBinding Focusable}"` in `PART_Root`'s row 1, column 1). With no horizontal
+   scroll bar, that one-cell `TextBlock` still sizes the `Auto` row and column, so a focusable scroll viewer gives up
+   its last row and right-hand column to the corner.
+
+**Minimal repro:** `<ScrollViewer Focusable="True" HorizontalScrollBarVisibility="Disabled"><TextBlock Text="…many
+lines…" /></ScrollViewer>` in a bordered panel: the text stops one row short of the border, a `+` sits in the
+corner, and a style can't hide it (the template binding outranks a style).
+
+**What HermitCrab would use:** `ScrollOnArrows` made public (or arrow scrolling built into the theme's
+`ScrollViewer` without the attached property), and the focus corner shown only when both scroll bars are, or
+switchable off by a public property.
+
+**Workaround in HermitCrab (temporary):** the `HcPaneScroller` theme in `Styles/HermitCrab.axaml` is `BasedOn`
+Consolonia's `ScrollViewer` theme, which keeps `ScrollOnArrows`, and replaces only the template with the content
+presenter and the vertical scroll bar. Confirmed in the tests: ↓ and j scroll the diff a line at a time
+(`WideStatusViewTests.A_long_diff_scrolls_in_its_scroll_viewer_and_says_where_it_is`).
+
+### 9. `ThemeTransparentBrush` is used by Modern but defined only by TurboVision
+
+**What's missing:** the shared templates (`ListBoxItem`, `Button`, `Popup`, `CalendarItem`) set
+`Background="{DynamicResource ThemeTransparentBrush}"`, with the comment "used to make hit test visible". Only the
+TurboVision palettes define that key; Modern's `ModernColors.axaml` doesn't. Under `ModernTheme` the background
+resolves to nothing, so the blank cells of a list row don't take a click.
+
+**Minimal repro:** a `ListBox` under `ModernTheme` with short items, then click to the right of an item's text:
+the row isn't selected. The same thing, seen in HermitCrab's tests: a click on the blank lines of a scroll viewer
+with no background went through to the pane behind it, so the pane didn't take focus, until its theme gave it
+`Background="Transparent"` (`Clicking_a_pane_focuses_it_and_clicking_a_row_selects_it`).
+
+**What HermitCrab would use:** the key in Modern's palette too.
+
+**Workaround in HermitCrab:** our list and tab themes use `Transparent` for those backgrounds. It isn't a colour
+choice, so it doesn't break HermitCrab's rule about colours going through tokens.
+
+### What worked as hoped
+
+- **Theming by palette.** Consolonia's controls take every colour from a dozen `Theme*Brush` keys. HermitCrab
+  defines each one as one of its own tokens in `Application.Resources` (`TuiApp.ConsoloniaPalette`), which are found
+  before the theme's. So the controls not restyled here (scroll bars, check boxes, menus) are already in
+  HermitCrab's colours.
+- **Text input follows key handling.** Consolonia raises `TextInput` only for a `KeyDown` nobody handled
+  (`ConsoleWindow.ConsoleOnKeyEvent`), so the window's tunnel handler can hold every key back through
+  `LeakedEscapeFilter` and hand the released ones to the focused control itself. That is how a leaked `[1;2F` is
+  kept out of a text box.
+- **Mouse.** A click focuses the control under it (Avalonia's `FocusManager` on pointer press) and selects a list
+  row, so clicking a pane moves the focused pane.
+
+## Not Consolonia: Avalonia's lists don't page
+
+`ListBox` and `TreeView` lay out their rows in a `VirtualizingStackPanel`, whose keyboard navigation handles ↑↓,
+Home and End but not PgUp/PgDn (`VirtualizingStackPanel.GetControl` has no case for them; the plain `StackPanel`
+has). So in a list PgDn does nothing. HermitCrab keeps PgUp/PgDn as the shell's on its list panes (ten rows, as
+before; `ShellViewModel.OwnerOf`), and lets the detail and diff scroll viewers page themselves. For Avalonia, not
+Tom; John may want it on the list anyway.
+
 ## Not Consolonia: .NET re-enables terminal echo while a child process runs
 
 This one is for the record, not for Tom. While a child process started with

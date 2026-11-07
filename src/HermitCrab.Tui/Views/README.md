@@ -1,34 +1,108 @@
 # The XAML views
 
-HermitCrab's TUI is moving from the cell renderer (`Render/`, painted by `Host/TuiWindow`) to real Consolonia
-controls and XAML. Until the cut-over the renderer stays the default; `HERMITCRAB_TUI=xaml` opens
+HermitCrab's TUI is moving from the cell renderer (`Render/`, painted by `Host/TuiWindow`) to Consolonia's controls
+and XAML: "the whole point of switching to Consolonia is to use its tools and capabilities". Until the cut-over the renderer stays the default; `HERMITCRAB_TUI=xaml` opens
 `Views/Shell/ShellWindow` instead.
 
 ## How the views work
 
-- **The view models own behaviour and state.** Keys, the focused pane, the selection, scroll offsets, overlays and
-  the layout all live in `HermitCrab.Ui` (`ShellViewModel`, `StatusViewModel`, …). `ShellWindow` hands every key to
-  `ShellViewModel.HandleKeyAsync`, through `Host/KeyTranslator` and `Shell/LeakedEscapeFilter`, exactly as
-  `TuiWindow` does, so the view-model tests cover the XAML UI's keys too.
-- **The views present that state, one way.** Bind to `Selected`, `Focus`, `DetailScroll`, `Layout`… and never write
-  back. No control takes keyboard focus (`ScrollViewer` is unfocusable in `Styles/HermitCrab.axaml`; nothing uses
-  `ListBox`). A selected row is styled from `IStatusRow.IsSelected`, which `StatusViewModel` sets.
-- **Two exceptions, both presentation:** a pane clamps its scroll offset to what it holds and writes the clamped
-  value back (`Controls/PaneScroll`), as the renderer does; and the Items list keeps its own first visible row.
-- **Colours only through tokens.** `{DynamicResource Hc.…}` in XAML; a colour that depends on data goes through a
-  converter in `Styles/Converters.cs`, which looks up a token (`Theme.Brush`). No colour values anywhere.
-- **Compiled bindings only** (`x:DataType` on every view and template), no reflection: the TUI ships as Native AOT.
-- **What isn't built yet falls back.** `Views/Shell/XamlCoverage` says which screens the XAML draws; for the rest,
-  `ShellWindow` paints the cell renderer in the same window. Each hunt widens `XamlCoverage` as its screens land.
+The wide Status screen is built from Consolonia's controls: a `ListBox` for `[1] States` and `[3] Items`, a `TreeView`
+for `[2] Repo`, focusable `ScrollViewer`s for `[4]` and `[5]`, `TabStrip`s for the machines and views, and a `TextBox`
+for the `:` and `/` lines. The controls own keyboard focus, moving, scrolling and typing; the view models own what
+the screen means (which item is selected, which groups are folded, the filter, every command). **The next three
+hunts (overlays as Popups; Settings, Log and startup; narrow, compact and board) build on the same rules.**
+
+### View models that controls can bind to (`HermitCrab.Ui`)
+
+- **Collections are updated in place, never replaced.** `StatusViewModel.Rows` is one `ReadOnlyObservableCollection`
+  for the screen's life; `SyncRows` brings it up to date with removes, moves and inserts, never a reset, so a
+  `ListBox` keeps its containers, focus and selection. `RepoTreeViewModel.Nodes` (and `RepoNode.Children`) work the
+  same way, keyed by file. Do the same for any list a control shows (the Log's lines already are).
+- **A selection is bound both ways, and what a control sets is the user's choice.** `ListBox.SelectedItem` binds
+  `Status.Selected` `TwoWay`. A write from the control ends the screen's own "stay on the first row" pick (the
+  spike's bug), exactly as `j` did. But a list clears its selection while the row under it moves, and that isn't a
+  choice: `Selected` refuses writes made during `SyncRows` and raises `Selected` again afterwards, so the control
+  re-selects the row (`ControlBindingTests`). `SelectedGroup` (the States list) and `RepoTreeViewModel.Selected`
+  (the tree) are settable the same way: choosing a state selects its header, choosing a file selects its item.
+- **The focused pane follows keyboard focus, both ways.** `ShellViewModel.Focus` stays the pane that has focus:
+  `WideStatusView` sets it when a control in a pane gets focus (a click, a list moving between rows), and focuses the
+  pane's control (the selected row's container, for a list or tree) when the view model changes it (Tab, 1–5, ↵,
+  Esc). The pane's accent border binds to `Focus`, so it stays on the pane while the `:` line has the keys.
+- **Scrolling belongs to the controls.** The wide panes' `ScrollViewer`s own their offsets (`Controls/ScrollCaption`
+  reads one for the `3–10/24` caption). `ShellViewModel.DetailScroll`, `DiffScroll` and `LogScroll` remain only for
+  the renderer and the screens not converted yet (`PaneScroll`); drop each with its last user.
+- **`ShellViewModel` keeps every command.** `HandleKeyAsync` still does what each key means, and the renderer (still
+  the default) and the unconverted screens use all of it. The converted screen uses it for the shell's keys only.
+
+### Key routing (`Views/Shell/ShellWindow.axaml.cs`)
+
+```mermaid
+graph LR
+  T[terminal key] --> W[ShellWindow tunnel handler<br/>marks it handled]
+  W --> K[KeyTranslator]
+  K --> F[LeakedEscapeFilter<br/>holds or drops a leaked sequence]
+  F -->|each released key| O{ShellViewModel.OwnerOf}
+  O -->|Shell: commands, Tab, 1-5, Enter, Esc| H[HandleKeyAsync]
+  O -->|Control: moving, scrolling, typing| D[Deliver: our own KeyDown or TextInput<br/>to the focused control; j/k as Down/Up]
+```
+
+- **Every key is caught first**, in the window's tunnel handler, and marked handled, so Consolonia raises no text
+  input of its own (it only does for an unhandled `KeyDown`). The workarounds stay in front: `KeyTranslator` and
+  `LeakedEscapeFilter` (findings 2, 3), and the `Dispatcher.UIThread` claim at startup (finding 0).
+- **`ShellViewModel.OwnerOf` decides who has each key.** On the wide Status list: ↑↓ j/k Home/End are the focused
+  control's, plus ←→ h/l in the Repo tree and PgUp/PgDn in the detail and diff; everything else is the shell's,
+  PgUp/PgDn on a list included (Avalonia's lists don't page; docs/consolonia-findings.md). On the `:` and `/` lines: typed
+  characters, ←→ Home/End and a Backspace with text are the text box's; Enter, Esc, Tab, ↑↓ and Backspace on an
+  empty line are the shell's. Every other screen hands every key to the shell, as before. A hunt that converts a
+  screen widens `OwnerOf` for it and tests the rule in `ControlBindingTests`.
+- **The control's keys are delivered as events we raise ourselves** (`Deliver`) on the focused control: a character
+  as `TextInput` into a text box, a named key as `KeyDown`, and j/k (h/l in the tree) as ↓/↑ (←/→). So nothing
+  reaches a control except through the filter: a leaked `[1;2F` can no more type into a text box than fix a group.
+  A control hidden since it took focus gets nothing; the key goes to the shell.
+- **Why not `KeyBinding`s:** a gesture matches a `Key`, and a terminal sends `?`, `:` and other punctuation with
+  no `Key` at all (only a symbol), with Shift as the symbol's case. And a binding would act before the escape filter
+  had decided whether the key was real. The view model's command table, matched on the translated `KeyPress`, does
+  both.
+
+### Look (`Styles/HermitCrab.axaml`, `Program.cs`)
+
+- **Consolonia's palette is HermitCrab's tokens.** Consolonia's controls take every colour from a dozen
+  `Theme*Brush` keys; `TuiApp.ApplyTheme` defines each as a token in the application's resources, which are found
+  before the theme's (`TuiApp.ConsoloniaPalette`). A control nobody restyled is already in HermitCrab's colours.
+- **Control themes, keyed by type, for the controls the design shapes**: `ListBox`/`ListBoxItem` (no frame, the
+  accent-900 band, a scroll bar only when needed), `TreeView`/`TreeViewItem` (a ▾/▸ fold chevron and a two-cell
+  indent in place of the renderer's `├─` branches), `TabStrip`/`TabStripItem` (Consolonia has none, finding 7),
+  `HcPaneScroller` (a pane's `ScrollViewer`, finding 8), and the `TextBox.line` class. Selected text colours are
+  styles on `ListBoxItem:selected` and `TreeViewItem:selected`.
+- **`Pane` is a `HeaderedContentControl`**: the header in the top border, the caption at its right, the accent
+  border while `IsActive`. `Title` sets the header for the panes that only need text.
+- **Colours only through tokens**, as before; `Transparent` backgrounds (which make a row's blank cells clickable)
+  aren't a colour.
+
+### For the hunts that follow
+
+- **Overlays as Popups:** the palette, completions, confirm and help become `Popup`s (or `OverlayPopupHost`
+  content) over the window, with a `ListBox` for each list. While one is open, `OwnerOf` should give its list the
+  movement keys and its query `TextBox` the typing; Esc, Enter and Tab stay the shell's. Focus returns to the pane
+  through `ShellWindow.FollowFocus` when it closes. The completion popup already reads the `:` line's `TextBox`.
+- **Settings, Log and startup:** the Settings form is a `ListBox` of rows with `CheckBox`es and a `TextBox` for the
+  Spec repo field (`SettingsViewModel` needs its rows as a stable collection and a settable selection); the Log is a
+  `ListBox` or a focusable `HcPaneScroller` that follows the end, and `LogScroll` goes.
+- **Narrow, compact and board:** switch `ItemRows` to `ItemsList` (the narrow list is the same list without the
+  kind column), make the narrow detail split a focusable `HcPaneScroller`, and the board's columns `ListBox`es. Then
+  `DetailScroll` and `PaneScroll` go, and `OwnerOf` covers those layouts.
+
+The test harness reads focus and selection straight off the window (`WideStatusViewTests.Focused`, `InPane`), clicks
+with `TestConsole.Click`, and streams checks into bound controls with `StatusRig.Build(ui: new AvaloniaDispatcher())`.
 
 ## Where things go
 
 | Folder | What | Who |
 | --- | --- | --- |
-| `Controls/` | Reusable controls: `Pane` (the framed pane with an inset title and caption), `PaneScroll`, `BusySpinner`, `FillLine` (a glyph repeated across a row: rules, card edges) | shared; add, don't fork |
-| `Styles/` | `HermitCrab.axaml` (the `Pane` theme, text/row/hint classes) and `Converters.cs` | shared; add, don't fork |
+| `Controls/` | Reusable controls: `Pane` (a `HeaderedContentControl`: the framed pane with an inset title and caption), `ScrollCaption`, `PaneScroll` (until its screens convert), `BusySpinner`, `FillLine` (a glyph repeated across a row: rules, card edges) | shared; add, don't fork |
+| `Styles/` | `HermitCrab.axaml` (the `Pane` theme, Consolonia's controls restyled, text/row/hint classes) and `Converters.cs` | shared; add, don't fork |
 | `Views/Shell/` | `ShellWindow`, `TabBar`, `CommandRow`, `StatusBar`, `XamlCoverage` | foundation; the cut-over removes the fallback |
-| `Views/Status/` | The wide Status screen and its five panes, `DetailSplit`, and `ItemRows` (the list itself, framed by `ItemsPane` when wide and bare when narrow) | foundation |
+| `Views/Status/` | The wide Status screen and its five panes on controls, `ItemsList` (the `ListBox` of `[3] Items`), `DetailSplit`, and `ItemRows` (the narrow and compact layouts' list, until their hunt) | foundation |
 | `Views/Board/` | The board view (`v`) and narrow/compact Status layouts | hunt: narrow, compact and board |
 | `Views/Overlays/` | Palette, `:` command line and completions, confirm, help, `/` filter, compact detail | hunt: overlays |
 | `Views/Settings/` | Settings (`,`): Sections, the form (backends table, toggles, the Spec repo field), help | hunt: Settings, Log and startup |
@@ -42,5 +116,7 @@ role, so two hunts' additions merge cleanly) and a shared control to `Controls/`
 
 `tests/HermitCrab.Tui.Tests/Xaml/` renders the real views into a capturing Consolonia console (`TestConsole`,
 a `ConsoleBase` over Consolonia's `DummyConsoleOutput`) on a UI thread of its own (`XamlHost`), and asserts on the
-cells: text and colours. Keys are pressed through the console, so they take Consolonia's input path. The tmux
+cells (text and colours) and on the controls (focus, selection). Keys and clicks go through the console, so they
+take Consolonia's input path. A converted screen is tested for behaviour and the design, not against the renderer
+cell for cell; the comparison helpers stay for the screens that still are. The tmux
 scripts (`tests/e2e/tui-screenshot.sh`, `tui-smoke.sh`) still run the real binary in a real terminal.

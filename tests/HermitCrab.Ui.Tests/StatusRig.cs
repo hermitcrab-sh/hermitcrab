@@ -60,7 +60,10 @@ internal static class StatusRig
 
     public sealed record Rig(StatusViewModel Status, ScriptedBackend Backend, FakeTransport Transport, Workspace Workspace, ManualClock Clock);
 
-    public static Rig Build(FleetState? fleet = null, StatusOptions? options = null, SessionKind session = SessionKind.Desktop)
+    /// <param name="ui">Where updates run: in place by default; a UI test passes its UI thread's dispatcher, so a check
+    /// it runs can stream results into bound controls.</param>
+    public static Rig Build(FleetState? fleet = null, StatusOptions? options = null, SessionKind session = SessionKind.Desktop,
+        IUiDispatcher? ui = null)
     {
         var transport = new FakeTransport();
         transport.Target = transport.Target with { Session = session };
@@ -73,6 +76,6 @@ internal static class StatusRig
         var workspace = new Workspace(context, [Zshrc, Caps, Ghostty, Dock, Signin, Git], [], new SourceRevision("main", "4f2a1c"),
             new Checker([backend, new ManualBackend()]));
         var clock = new ManualClock(Noon);
-        return new Rig(new StatusViewModel(workspace, ImmediateDispatcher.Instance, clock, options), backend, transport, workspace, clock);
+        return new Rig(new StatusViewModel(workspace, ui ?? ImmediateDispatcher.Instance, clock, options), backend, transport, workspace, clock);
     }
 }

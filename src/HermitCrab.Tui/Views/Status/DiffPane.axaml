@@ -1,5 +1,6 @@
 <!-- [5] chezmoi diff: the selected dotfile's unified diff in the design's colours, or why there isn't one.
-     Scrolled by DiffScroll (DiffPane.axaml.cs). -->
+     A ScrollViewer that takes focus and scrolls itself, with where it is in the
+     caption (Controls/ScrollCaption). -->
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
@@ -9,7 +10,7 @@
              x:DataType="sh:ShellViewModel">
   <hc:Pane Name="Frame" Title="[5] chezmoi diff"
            IsActive="{Binding Focus, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Diff}">
-    <ScrollViewer Name="Scroller">
+    <ScrollViewer Name="Scroller" Classes="pane" Theme="{DynamicResource HcPaneScroller}">
       <Panel Margin="1,0">
         <TextBlock Classes="dim" Text="Loading the diff…" IsVisible="{Binding Status.Detail.IsLoadingDiff}" />
         <ItemsControl ItemsSource="{Binding Status.Detail.Diff, Converter={x:Static hs:ValueConverters.DiffLines}}"

@@ -10,16 +10,16 @@
              x:Class="HermitCrab.Tui.Views.Board.BoardColumnView">
   <UserControl.Styles>
     <!-- The title is in its state's colour, focused or not. -->
-    <Style Selector="hc|Pane.Drifted /template/ TextBlock#PART_Title">
+    <Style Selector="hc|Pane.Drifted /template/ ContentPresenter#PART_HeaderPresenter">
       <Setter Property="Foreground" Value="{DynamicResource Hc.DriftedFg}" />
     </Style>
-    <Style Selector="hc|Pane.Missing /template/ TextBlock#PART_Title">
+    <Style Selector="hc|Pane.Missing /template/ ContentPresenter#PART_HeaderPresenter">
       <Setter Property="Foreground" Value="{DynamicResource Hc.MissingFg}" />
     </Style>
-    <Style Selector="hc|Pane.CantCheck /template/ TextBlock#PART_Title">
+    <Style Selector="hc|Pane.CantCheck /template/ ContentPresenter#PART_HeaderPresenter">
       <Setter Property="Foreground" Value="{DynamicResource Hc.CantCheckFg}" />
     </Style>
-    <Style Selector="hc|Pane.Manual /template/ TextBlock#PART_Title">
+    <Style Selector="hc|Pane.Manual /template/ ContentPresenter#PART_HeaderPresenter">
       <Setter Property="Foreground" Value="{DynamicResource Hc.ManualFg}" />
     </Style>
 

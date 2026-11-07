@@ -35,6 +35,11 @@ public sealed class OverlayViewTests
         }
     }
 
+    /// <summary>The command row while the <c>:</c> or <c>/</c> line is open: a TextBox there, with the terminal's caret,
+    /// where the renderer draws its own block cursor and the ghost after it. Checked by the tests that open a line.</summary>
+    private static IEnumerable<WideStatusViewTests.Region> OpenLine(ShellViewModel shell) =>
+        shell.Overlay is Overlay.CommandLine or Overlay.Filter ? [new(0, shell.Rows - 2, shell.Columns, shell.Rows - 1)] : [];
+
     /// <summary>Press each step's keys, wait for the view model to take them, and compare with the renderer.</summary>
     private static async Task Steps(XamlHost.OpenWindow window, ShellViewModel shell,
         params (string Name, Action<TestConsole> Press, Func<ShellViewModel, bool> Took)[] steps)
@@ -44,7 +49,7 @@ public sealed class OverlayViewTests
         {
             await XamlHost.Ui(() => press(window.Console));
             await window.WaitFor(_ => took(shell), $"`{name}` to take effect");
-            await MatchesRenderer(window, shell, renderer, $"after `{name}`");
+            await MatchesRenderer(window, shell, renderer, $"after `{name}`", masks: _ => OpenLine(shell));
         }
     }
 
@@ -128,9 +133,11 @@ public sealed class OverlayViewTests
         var colors = await Colors();
 
         await XamlHost.Ui(() => Type(window.Console, ":fix g"));
-        var screen = await window.WaitFor(s => s.Row(40).StartsWith(":fix g hostty", StringComparison.Ordinal), "`:fix g` and its ghost");
-        screen.Bg(6, 40).Should().Be(colors[Tokens.Accent300], "the block cursor");
-        screen.Fg(7, 40).Should().Be(colors[Tokens.Neutral700], "the ghost completion");
+        // The line is a TextBox: the terminal's own caret sits after the text, on the ghost's first letter, as the
+        // design draws it (`:fix ghostty`); the renderer drew its own block cursor between the two.
+        var screen = await window.WaitFor(s => s.Row(40).StartsWith(":fix ghostty", StringComparison.Ordinal), "`:fix g` and its ghost");
+        screen.Fg(5, 40).Should().Be(colors[Tokens.Neutral200], "what's typed");
+        screen.Fg(6, 40).Should().Be(colors[Tokens.Neutral700], "the ghost completion");
         Row(screen, "package · brew · ✗").Should().MatchRegex(@"│ ghostty +package · brew · ✗ │");
         var (x, y) = At(screen, "⇥ complete · ↑↓ choose · ^p for all commands");
         screen.Fg(x - 2, y).Should().Be(colors[Tokens.Neutral700], "a popup's border is neutral-700");

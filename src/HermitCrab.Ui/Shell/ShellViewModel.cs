@@ -36,6 +36,16 @@ public enum ShellView
     Settings,
 }
 
+/// <summary>Who handles a key on a screen built from real controls (<see cref="ShellViewModel.OwnerOf"/>).</summary>
+public enum KeyOwner
+{
+    /// <summary>The shell: a command, a pane switch, Esc, Enter. <see cref="ShellViewModel.HandleKeyAsync"/> does it.</summary>
+    Shell,
+
+    /// <summary>The focused control: moving through a list or tree, scrolling, typing into a text box.</summary>
+    Control,
+}
+
 /// <summary>What's drawn over the screen, and so gets the keys first.</summary>
 public enum Overlay
 {
@@ -109,7 +119,8 @@ public sealed partial class ShellViewModel : ObservableObject
     [ObservableProperty]
     private int _rows = 42;
 
-    /// <summary>Lines scrolled down in the focused detail or diff pane.</summary>
+    /// <summary>Lines scrolled down in the focused detail or diff pane. The renderer and the narrow and compact
+    /// XAML layouts scroll by these; the wide XAML screen's panes are ScrollViewers that own their own offset.</summary>
     [ObservableProperty]
     private int _detailScroll;
 
@@ -179,6 +190,36 @@ public sealed partial class ShellViewModel : ObservableObject
                 ShellView.Settings => SettingsKey(key),
                 _ => StatusKey(key),
             },
+        };
+    }
+
+    /// <summary>
+    /// On a screen whose controls take navigation and typing, whether <paramref name="key"/> is the shell's or the
+    /// focused control's. The wide Status list (no board, no overlay) leaves moving and scrolling to its lists,
+    /// tree and scroll viewers, and the Repo tree takes ←→ and h/l to fold its folders. PgUp/PgDn stay the shell's
+    /// (ten rows) except in the detail and diff: Avalonia's lists don't page (VirtualizingStackPanel has no
+    /// PageUp/PageDown navigation); the <c>:</c> and <c>/</c>
+    /// lines leave typing and caret movement to their text box. Everything else, and every key on a screen not
+    /// built from controls yet, is the shell's, through <see cref="HandleKeyAsync"/>.
+    /// </summary>
+    public KeyOwner OwnerOf(KeyPress key)
+    {
+        bool Types(string text) =>
+            key is { Ctrl: false, Char: not null }
+            || key.Key is KeyName.Left or KeyName.Right or KeyName.Home or KeyName.End
+            || (key.Key == KeyName.Backspace && text.Length > 0);
+
+        return Overlay switch
+        {
+            Overlay.CommandLine => Types(CommandLine.Text) ? KeyOwner.Control : KeyOwner.Shell,
+            Overlay.Filter => Types(FilterText) ? KeyOwner.Control : KeyOwner.Shell,
+            Overlay.None when View == ShellView.Status && Layout == LayoutMode.Wide && !Board =>
+                key.Ctrl ? KeyOwner.Shell
+                : key.Key is KeyName.PageUp or KeyName.PageDown ? (Focus is Pane.Detail or Pane.Diff ? KeyOwner.Control : KeyOwner.Shell)
+                : Step(key) != 0 || key.Key is KeyName.Home or KeyName.End ? KeyOwner.Control
+                : Focus == Pane.Repo && key is { Char: 'h' or 'l' } or { Key: KeyName.Left or KeyName.Right } ? KeyOwner.Control
+                : KeyOwner.Shell,
+            _ => KeyOwner.Shell,
         };
     }
 
@@ -379,8 +420,21 @@ public sealed partial class ShellViewModel : ObservableObject
         return Task.CompletedTask;
     }
 
-    /// <summary>What's typed on the <c>/</c> line; the list follows it as it's typed.</summary>
-    public string FilterText { get; private set; } = "";
+    /// <summary>What's typed on the <c>/</c> line; the list follows it as it's typed. A text box binds it both
+    /// ways.</summary>
+    public string FilterText
+    {
+        get => _filterText;
+        set
+        {
+            if (_filterText != value)
+            {
+                SetFilter(value);
+            }
+        }
+    }
+
+    private string _filterText = "";
 
     private Task FilterKey(KeyPress key)
     {
@@ -409,7 +463,7 @@ public sealed partial class ShellViewModel : ObservableObject
 
     private void SetFilter(string text)
     {
-        FilterText = text;
+        _filterText = text;
         OnPropertyChanged(nameof(FilterText));
         Status.Filter = ItemFilter.Parse(text);
     }
@@ -868,6 +922,17 @@ public sealed partial class ShellViewModel : ObservableObject
 
         OnPropertyChanged(nameof(Overlay));
         return Task.CompletedTask;
+    }
+
+    /// <summary>Show <paramref name="view"/>: a view tab clicked. Settings loads its probes first, as <c>,</c> does.</summary>
+    public Task ShowViewAsync(ShellView view)
+    {
+        if (view == View)
+        {
+            return Task.CompletedTask;
+        }
+
+        return view == ShellView.Settings ? OpenSettings() : Toggle(view);
     }
 
     private Task Toggle(ShellView view)

@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using HermitCrab.Engine;
 using HermitCrab.Engine.Catalog;
@@ -46,6 +47,7 @@ public sealed partial class StatusViewModel : ObservableObject
         Options = options ?? new StatusOptions();
 
         Groups = [.. DisplayGroups.Order.Select(g => new GroupViewModel(g, g != DisplayGroup.Ok || Options.ShowOkExpanded))];
+        Rows = new ReadOnlyObservableCollection<IStatusRow>(_rows);
         Items = [.. workspace.Items.Select(i => new ItemViewModel(i))];
         foreach (var item in Items)
         {
@@ -53,6 +55,7 @@ public sealed partial class StatusViewModel : ObservableObject
         }
 
         Detail = new DetailViewModel(workspace, ui, clock);
+        Repo = new RepoTreeViewModel(this);
 
         // Until the first check finishes, show what the fleet file last recorded, so the screen isn't empty.
         foreach (var item in Items)
@@ -63,14 +66,15 @@ public sealed partial class StatusViewModel : ObservableObject
             }
         }
 
+        SyncRows();
         SelectFirst();
     }
 
     /// <summary>The settings it honours; Settings replaces them as they change.</summary>
     public StatusOptions Options { get; set; }
 
-    /// <summary>Tell bound views the rows changed (a group was opened or closed from outside).</summary>
-    public void RefreshRows() => OnPropertyChanged(nameof(Rows));
+    /// <summary>Bring <see cref="Rows"/> up to date after a group was opened or closed from outside.</summary>
+    public void RefreshRows() => SyncRows();
 
     public IReadOnlyList<GroupViewModel> Groups { get; }
 
@@ -80,9 +84,48 @@ public sealed partial class StatusViewModel : ObservableObject
 
     public LogViewModel Log { get; } = new();
 
-    /// <summary>The selected row: an item or a group header.</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(SelectedItem))]
+    /// <summary>The <c>[2] Repo</c> tree, following the selection.</summary>
+    public RepoTreeViewModel Repo { get; }
+
+    /// <summary>The selected row: an item or a group header. A list control binds to it both ways, so what the
+    /// control sets is the user's choice (it ends the "stay on the first row" auto-selection).</summary>
+    public IStatusRow? Selected
+    {
+        get => _selected;
+        set
+        {
+            // A list control clears or shifts its selection while the rows under it move (SyncRows). That isn't the
+            // user's choice: refuse it, and SyncRows puts the selection back once the rows have settled. Nor is
+            // nothing ever a choice: a list writes null when the selection isn't one of its rows (the board selects
+            // an empty column's group, which the list doesn't show).
+            if (_syncing || value is null)
+            {
+                _selectionBounced |= _syncing;
+                return;
+            }
+
+            Choose(value);
+        }
+    }
+
+    private void Choose(IStatusRow? value)
+    {
+        if (ReferenceEquals(_selected, value))
+        {
+            return;
+        }
+
+        var old = _selected;
+        _selected = value;
+        old?.IsSelected = false;
+        value?.IsSelected = true;
+        _autoSelected = _choosing;
+        OnPropertyChanged(nameof(Selected));
+        OnPropertyChanged(nameof(SelectedItem));
+        OnPropertyChanged(nameof(SelectedGroup));
+        _ = Detail.ShowAsync(value as ItemViewModel);
+    }
+
     private IStatusRow? _selected;
 
     public ItemViewModel? SelectedItem => Selected as ItemViewModel;
@@ -136,11 +179,70 @@ public sealed partial class StatusViewModel : ObservableObject
     // ── Rows and keys ────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>What the Items pane shows, top to bottom: each group with items that pass the filter, its header,
-    /// then those items if it's expanded.</summary>
-    public IReadOnlyList<IStatusRow> Rows =>
+    /// then those items if it's expanded. One collection for the screen's life, updated in place
+    /// (<see cref="SyncRows"/>), so a list control bound to it keeps its containers, focus and selection.</summary>
+    public ReadOnlyObservableCollection<IStatusRow> Rows { get; }
+
+    private readonly ObservableCollection<IStatusRow> _rows = [];
+    private bool _syncing;
+    private bool _selectionBounced;
+
+    private List<IStatusRow> WantedRows() =>
         [.. Groups.Select(g => (Group: g, Items: Visible(g)))
             .Where(x => x.Items.Count > 0)
             .SelectMany(x => x.Group.IsExpanded ? [x.Group, .. x.Items] : new IStatusRow[] { x.Group })];
+
+    /// <summary>Make <see cref="Rows"/> what the groups, their expansion and the filter say, with the fewest
+    /// removes, moves and inserts. Then raise <c>Rows</c> changed, for views that rebuild from the whole list (the
+    /// board, the repo tree); the collection itself is the same one.</summary>
+    private void SyncRows()
+    {
+        var wanted = WantedRows();
+        var keep = new HashSet<IStatusRow>(wanted, ReferenceEqualityComparer.Instance);
+        _syncing = true;
+        try
+        {
+            for (var i = _rows.Count - 1; i >= 0; i--)
+            {
+                if (!keep.Contains(_rows[i]))
+                {
+                    _rows.RemoveAt(i);
+                }
+            }
+
+            for (var i = 0; i < wanted.Count; i++)
+            {
+                if (i < _rows.Count && ReferenceEquals(_rows[i], wanted[i]))
+                {
+                    continue;
+                }
+
+                var from = IndexOf(_rows, wanted[i]);
+                if (from > i)
+                {
+                    _rows.Move(from, i);
+                }
+                else
+                {
+                    _rows.Insert(i, wanted[i]);
+                }
+            }
+        }
+        finally
+        {
+            _syncing = false;
+        }
+
+        OnPropertyChanged(nameof(Rows));
+        if (_selectionBounced)
+        {
+            _selectionBounced = false;
+            if (_selected is null || _rows.Contains(_selected))
+            {
+                OnPropertyChanged(nameof(Selected));   // the control re-selects it
+            }
+        }
+    }
 
     /// <summary>The group's items that pass the filter.</summary>
     public IReadOnlyList<ItemViewModel> Visible(GroupViewModel group) =>
@@ -154,7 +256,7 @@ public sealed partial class StatusViewModel : ObservableObject
         {
             if (SetProperty(ref _filter, value))
             {
-                OnPropertyChanged(nameof(Rows));
+                SyncRows();
                 var rows = Rows;
                 if (Selected is null || !rows.Contains(Selected))
                 {
@@ -186,7 +288,7 @@ public sealed partial class StatusViewModel : ObservableObject
         {
             group.IsExpanded = false;
             Selected = group;
-            OnPropertyChanged(nameof(Rows));
+            SyncRows();
         }
     }
 
@@ -196,7 +298,7 @@ public sealed partial class StatusViewModel : ObservableObject
         if (Selected is GroupViewModel group)
         {
             group.IsExpanded = true;
-            OnPropertyChanged(nameof(Rows));
+            SyncRows();
         }
     }
 
@@ -212,14 +314,33 @@ public sealed partial class StatusViewModel : ObservableObject
         if (GroupOf(item) is { IsExpanded: false } group)
         {
             group.IsExpanded = true;
-            OnPropertyChanged(nameof(Rows));
+            SyncRows();
         }
 
         Selected = item;
     }
 
-    /// <summary>The selected group, or the selected item's group.</summary>
-    public GroupViewModel? SelectedGroup => GroupOf(Selected);
+    /// <summary>The selected group, or the selected item's group. The States list sets it: choosing another state
+    /// selects that group's header (the selection already in that group stays), and an empty one is refused.</summary>
+    public GroupViewModel? SelectedGroup
+    {
+        get => GroupOf(Selected);
+        set
+        {
+            if (value is null || ReferenceEquals(value, SelectedGroup))
+            {
+                return;
+            }
+
+            if (Visible(value).Count == 0)
+            {
+                OnPropertyChanged();   // the control goes back to the group that is selected
+                return;
+            }
+
+            Selected = value;
+        }
+    }
 
     /// <summary>The item with this id (case-insensitive), or null.</summary>
     public ItemViewModel? Find(string id) =>
@@ -236,32 +357,12 @@ public sealed partial class StatusViewModel : ObservableObject
         _choosing = true;
         try
         {
-            Selected = FirstRow();
+            Choose(FirstRow());
         }
         finally
         {
             _choosing = false;
         }
-    }
-
-    partial void OnSelectedChanged(IStatusRow? oldValue, IStatusRow? newValue)
-    {
-        if (oldValue is not null)
-        {
-            oldValue.IsSelected = false;
-        }
-
-        if (newValue is not null)
-        {
-            newValue.IsSelected = true;
-        }
-    }
-
-    partial void OnSelectedChanged(IStatusRow? value)
-    {
-        _autoSelected = _choosing;
-        OnPropertyChanged(nameof(SelectedGroup));
-        _ = Detail.ShowAsync(value as ItemViewModel);
     }
 
     // ── Checks ───────────────────────────────────────────────────────────────────────────────────────────
@@ -533,7 +634,7 @@ public sealed partial class StatusViewModel : ObservableObject
             Groups.First(g => g.Group == now).Insert(item);
         }
 
-        OnPropertyChanged(nameof(Rows));
+        SyncRows();
         if (selected && to is { } into && Groups.First(g => g.Group == into).IsExpanded)
         {
             OnPropertyChanged(nameof(Selected));   // same item, new place: the view re-finds it
@@ -543,7 +644,7 @@ public sealed partial class StatusViewModel : ObservableObject
             // Fixed, it went into Ok, which is closed: the selection would vanish from the list. Select whatever
             // took its place instead, which is usually the next thing to fix.
             var rows = Rows;
-            Selected = rows.Count == 0 ? null : rows[Math.Clamp(was, 0, rows.Count - 1)];
+            Choose(rows.Count == 0 ? null : rows[Math.Clamp(was, 0, rows.Count - 1)]);
         }
         else if (Selected is null || (_autoSelected && !ReferenceEquals(Selected, FirstRow())))
         {

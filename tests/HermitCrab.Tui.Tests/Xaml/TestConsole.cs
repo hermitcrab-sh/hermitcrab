@@ -1,4 +1,5 @@
 using System.Reflection;
+using Avalonia;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
 using Avalonia.Media;
@@ -70,6 +71,13 @@ internal sealed class TestConsole(ushort width, ushort height) : ConsoleBase(new
     {
         RaiseKeyPress(key, character, modifiers, true, ++_timestamp);
         RaiseKeyPress(key, character, modifiers, false, ++_timestamp);
+    }
+
+    /// <summary>Click the left button at a cell, as a terminal with mouse reporting sends it. Call on the UI thread.</summary>
+    public void Click(int x, int y)
+    {
+        RaiseMouseEvent(RawPointerEventType.LeftButtonDown, new Point(x, y), null, RawInputModifiers.LeftMouseButton);
+        RaiseMouseEvent(RawPointerEventType.LeftButtonUp, new Point(x, y), null, RawInputModifiers.None);
     }
 
     /// <summary>Type a printable character, as a terminal sends it.</summary>

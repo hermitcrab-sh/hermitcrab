@@ -1,9 +1,75 @@
+using System.ComponentModel;
+using System.Globalization;
+using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Markup.Xaml;
+using Avalonia.Data.Converters;
+using Avalonia.Threading;
+using HermitCrab.Tui.Styles;
+using HermitCrab.Ui.Shell;
 
 namespace HermitCrab.Tui.Views.Shell;
 
+/// <summary>
+/// The command-line row. Its text boxes take keyboard focus while their line is open, and give it back to the pane
+/// when it closes (<see cref="ShellWindow"/> asks the screen to follow its focus again). Text the view model
+/// changes itself (Tab accepting a completion) puts the caret at the end, as typing would have.
+/// </summary>
 public sealed partial class CommandRow : UserControl
 {
-    public CommandRow() => AvaloniaXamlLoader.Load(this);
+    private ShellViewModel? _shell;
+
+    public CommandRow()
+    {
+        InitializeComponent();
+    }
+
+    /// <summary>A text length as a left margin, to lay the ghost over the cells after the text.</summary>
+    public static IValueConverter Indent { get; } = new IndentConverter();
+
+    /// <summary>The text box for the open line, or null when neither is open.</summary>
+    public TextBox? BoxFor(Overlay overlay) => overlay switch
+    {
+        Overlay.CommandLine => CommandLine,
+        Overlay.Filter => Filter,
+        _ => null,
+    };
+
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        if (_shell is not null)
+        {
+            _shell.CommandLine.PropertyChanged -= OnLineChanged;
+            _shell.PropertyChanged -= OnLineChanged;
+        }
+
+        _shell = DataContext as ShellViewModel;
+        if (_shell is not null)
+        {
+            _shell.CommandLine.PropertyChanged += OnLineChanged;
+            _shell.PropertyChanged += OnLineChanged;
+        }
+    }
+
+    private void OnLineChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        var (box, text) = e.PropertyName switch
+        {
+            nameof(CommandLineViewModel.Text) when sender is CommandLineViewModel line => (CommandLine, line.Text),
+            nameof(ShellViewModel.FilterText) when sender is ShellViewModel shell => (Filter, shell.FilterText),
+            _ => (null, ""),
+        };
+
+        // Typed into the box, the box already holds it and its caret is where the typing left it.
+        if (box is not null && box.Text != text)
+        {
+            Dispatcher.UIThread.Post(() => box.CaretIndex = box.Text?.Length ?? 0);
+        }
+    }
+
+    private sealed class IndentConverter : OneWayConverter
+    {
+        public override object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+            new Thickness(value is int n ? n : 0, 0, 0, 0);
+    }
 }

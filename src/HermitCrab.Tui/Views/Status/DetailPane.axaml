@@ -1,5 +1,6 @@
 <!-- [4] <item>: the selected item's facts (state in its colour), its note, what its check said and what a fix would
-     do; or, for a selected group, what F would do to it. Scrolled by DetailScroll (DetailPane.axaml.cs). -->
+     do; or, for a selected group, what F would do to it. A ScrollViewer that takes focus and scrolls itself (↑↓ j/k PgUp/PgDn), with
+     where it is in the caption (Controls/ScrollCaption). -->
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
@@ -10,7 +11,7 @@
              x:DataType="sh:ShellViewModel">
   <hc:Pane Name="Frame" Title="{Binding Status.Selected, Converter={x:Static hs:ValueConverters.DetailTitle}}"
            IsActive="{Binding Focus, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Detail}">
-    <ScrollViewer Name="Scroller">
+    <ScrollViewer Name="Scroller" Classes="pane" Theme="{DynamicResource HcPaneScroller}">
       <Panel Margin="1,0">
       <TextBlock Classes="dim" Text="Nothing selected."
                  IsVisible="{Binding Status.Selected, Converter={x:Static ObjectConverters.IsNull}}" />

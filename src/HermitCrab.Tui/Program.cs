@@ -75,5 +75,33 @@ internal sealed class TuiApp : Application
         var theme = catalog.GetTheme(ThemeName) ?? throw new InvalidOperationException($"Theme preset {ThemeName} isn't embedded.");
         var schema = new TokenSchema(theme.Tokens.Keys.ToDictionary(k => k, _ => TokenKind.Color));
         ResourceCascade.For(app.Resources, schema).ApplyTheme(theme);
+
+        // Consolonia's controls colour themselves from a palette of its own (ThemeChooserBackgroundBrush and the
+        // rest, in Modern's ThemeDictionaries). The application's resources are looked up before the theme's, so
+        // naming each of them after a token here makes every Consolonia control HermitCrab's colours, including
+        // the ones Styles/Controls.axaml doesn't restyle (scroll bars, check boxes, menus).
+        foreach (var (consolonia, token) in ConsoloniaPalette)
+        {
+            app.Resources[consolonia] = app.Resources[token];
+        }
     }
+
+    /// <summary>Consolonia's palette keys and the token each one becomes. The shade brushes are left as
+    /// Consolonia's: they're translucent, and no token is.</summary>
+    internal static IReadOnlyList<(string Consolonia, string Token)> ConsoloniaPalette { get; } =
+    [
+        ("ThemeForegroundBrush", "Hc.Text"),
+        ("ThemeBackgroundBrush", "Hc.Bg"),
+        ("ThemeAlternativeBackgroundBrush", "Hc.Surface"),
+        ("ThemeBorderBrush", "Hc.Neutral800"),
+        ("ThemeChooserBackgroundBrush", "Hc.Accent900"),
+        ("ThemeChooserForegroundBrush", "Hc.Accent100"),
+        ("ThemeActionBackgroundBrush", "Hc.Accent800"),
+        ("ThemeSelectionBackgroundBrush", "Hc.Neutral900"),
+        ("ThemeSelectionForegroundBrush", "Hc.Neutral200"),
+        ("ThemeHighlightForegroundBrush", "Hc.Accent300"),
+        ("ThemeHighlightForegroundBrush2", "Hc.Accent200"),
+        ("ThemeNoDisturbBrush", "Hc.Neutral600"),
+        ("ThemeErrorBrush", "Hc.MissingFg"),
+    ];
 }
