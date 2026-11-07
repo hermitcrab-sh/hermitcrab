@@ -12,11 +12,10 @@ internal static class XamlCoverage
     /// <summary>The screen under the overlays, and the overlay over it, are both built.</summary>
     public static bool Covers(ShellViewModel shell) => CoversScreen(shell) && CoversOverlay(shell.Overlay);
 
-    /// <summary>The screen under any overlay: Status in every layout and the board, the Log in every layout, and
-    /// Settings when wide. Settings' narrow form (no Sections pane, the help below the form) isn't built yet.</summary>
+    /// <summary>The screen under any overlay: every view (Status, the Log and Settings) in every layout, and the
+    /// board.</summary>
     public static bool CoversScreen(ShellViewModel shell) =>
-        shell.View is ShellView.Status or ShellView.Log
-        || shell is { View: ShellView.Settings, Layout: LayoutMode.Wide };
+        shell.View is ShellView.Status or ShellView.Log or ShellView.Settings;
 
     /// <summary>Every overlay is built (Views/Overlays), the compact layout's full-screen detail included.</summary>
     public static bool CoversOverlay(Overlay overlay) =>

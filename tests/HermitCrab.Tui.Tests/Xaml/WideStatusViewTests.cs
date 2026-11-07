@@ -431,23 +431,6 @@ public sealed class WideStatusViewTests
         await window.WaitFor(_ => rig.Status.SelectedItem?.Id == "dock-autohide", "and j moves on from its new place");
     }
 
-    /// <summary>Settings in the narrow layout (its help under the form, no Sections pane) is built by none of the
-    /// XAML hunts, so it's what's left to show the fallback; the cut-over deletes both.</summary>
-    [TestMethod]
-    public async Task Screens_not_built_in_xaml_yet_fall_back_to_the_renderer()
-    {
-        var (shell, rig) = await Build();
-        shell.Settings = new HermitCrab.Ui.Settings.SettingsViewModel(new HermitCrab.Ui.Settings.HermitCrabPreferences(), "/prefs/preferences.json",
-            rig.Status, _ => Task.FromResult<IReadOnlyList<HermitCrab.Engine.Backends.BackendStatus>>([]));
-        await using var window = await XamlHost.Open(shell, columns: 80, rows: 24);
-        await window.WaitFor(s => s.Width == 80, "an 80-column frame");
-
-        await XamlHost.Ui(() => window.Console.Type(','));
-        var screen = await window.WaitFor(_ => shell.View == ShellView.Settings, "narrow Settings");
-        await MatchesRenderer(window, shell, new ScreenRenderer(), "on narrow Settings", corners: false);
-        screen.Should().NotBeNull();
-    }
-
     /// <summary>A known difference: Avalonia's text layout breaks a long word after a hyphen (Unicode line
     /// breaking), where the renderer's own wrap breaks only at spaces. Pinned so a change either way is seen.</summary>
     [TestMethod]

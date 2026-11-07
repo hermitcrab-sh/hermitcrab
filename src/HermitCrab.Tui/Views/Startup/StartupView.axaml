@@ -1,12 +1,33 @@
-<!-- The screens before the status screen (StartupRenderer's): the loading line with its spinner, centred; and the
-     first-run welcome or the load error, in a box centred on the surface ground with r and q at its foot.
-     Positions and the box's lines are StartupView.axaml.cs's, from StartupRenderer. -->
+<!-- The screens before the status screen (StartupRenderer's words): the loading line with its spinner, centred,
+     over Consolonia's indeterminate ProgressBar; and the first-run welcome or the load error, in a box centred on
+     the surface ground, with Try again (the default, ↵ or r) and Quit (q) as Buttons at its foot. Positions and the
+     box's lines are StartupView.axaml.cs's, from StartupRenderer. -->
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
              xmlns:vst="clr-namespace:HermitCrab.Tui.Views.Startup"
              x:Class="HermitCrab.Tui.Views.Startup.StartupView"
              Background="{DynamicResource Hc.Bg}">
+  <UserControl.Styles>
+    <!-- The bar's track (░) and its moving block in accent-600, on the ground. -->
+    <Style Selector="ProgressBar.loading">
+      <Setter Property="BorderBrush" Value="{DynamicResource Hc.Accent600}" />
+      <Setter Property="Background" Value="{DynamicResource Hc.Bg}" />
+      <Setter Property="Height" Value="1" />
+    </Style>
+    <!-- Consolonia's Button, its key accent-200. Try again is the default button, which Consolonia's theme draws on
+         accent-900 (a style here would outrank that); Quit on neutral-800. -->
+    <Style Selector="Button.startup">
+      <Setter Property="Focusable" Value="False" />
+    </Style>
+    <Style Selector="Button.quit">
+      <Setter Property="Background" Value="{DynamicResource Hc.Neutral800}" />
+    </Style>
+    <Style Selector="Button.startup TextBlock.key">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Accent200}" />
+    </Style>
+  </UserControl.Styles>
+
   <UserControl.DataTemplates>
     <DataTemplate DataType="vst:StartupLine">
       <ItemsControl MinHeight="1" ItemsSource="{Binding Segments}">
@@ -25,17 +46,33 @@
   </UserControl.DataTemplates>
 
   <Panel>
-    <StackPanel Name="Loading" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Top">
-      <TextBlock Classes="value" Text="{Binding Frame, Source={x:Static hc:BusySpinner.Shared}}" />
-      <TextBlock Name="LoadingText" Classes="value" />
+    <StackPanel Name="Loading" HorizontalAlignment="Left" VerticalAlignment="Top">
+      <StackPanel Orientation="Horizontal">
+        <TextBlock Classes="value" Text="{Binding Frame, Source={x:Static hc:BusySpinner.Shared}}" />
+        <TextBlock Name="LoadingText" Classes="value" />
+      </StackPanel>
+      <ProgressBar Name="Progress" Classes="loading" Margin="0,1,0,0" IsIndeterminate="True" ShowProgressText="False" />
     </StackPanel>
 
     <hc:Pane Name="Box" IsActive="True" HorizontalAlignment="Left" VerticalAlignment="Top"
              Background="{DynamicResource Hc.Surface}" IsVisible="False">
-      <!-- The lines, a blank row, then the keys. -->
+      <!-- The lines, a blank row, then the buttons. -->
       <Grid Margin="1,0" RowDefinitions="*,1,1">
         <ItemsControl Name="Lines" Grid.Row="0" ClipToBounds="True" />
-        <ItemsControl Name="Footer" Grid.Row="2" />
+        <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="2">
+          <Button Name="Retry" Classes="startup" IsDefault="True">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Classes="key" Text="r" />
+              <TextBlock Text=" try again" />
+            </StackPanel>
+          </Button>
+          <Button Name="Quit" Classes="startup quit">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Classes="key" Text="q" />
+              <TextBlock Text=" quit" />
+            </StackPanel>
+          </Button>
+        </StackPanel>
       </Grid>
     </hc:Pane>
   </Panel>

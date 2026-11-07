@@ -1,6 +1,10 @@
+using System.Text.RegularExpressions;
+using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.VisualTree;
 using HermitCrab.Engine.Tests;
 using HermitCrab.Tui.Render;
+using HermitCrab.Tui.Views.Log;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Tests;
 
@@ -9,14 +13,19 @@ using static HermitCrab.Tui.Tests.Xaml.WideStatusViewTests;
 namespace HermitCrab.Tui.Tests.Xaml;
 
 /// <summary>
-/// The Log (<c>L</c>) as the XAML view draws it, against the renderer: the empty Log, following new output, and
-/// scrolling back with j/k, g and G, the offset clamped to what there is as the renderer clamps it.
+/// The Log (<c>L</c>) on a focusable Consolonia <see cref="ScrollViewer"/>: the empty Log, following new output,
+/// scrolling back with j/k, PgUp, g and the mouse wheel (and staying put while scrolled back), G to the end and
+/// following again, and the colours of each kind of line.
 /// </summary>
 [TestClass]
 public sealed class LogViewTests
 {
     /// <summary>The body holds 36 lines at 156×42: the pane from row 2 to row 39, less its frame.</summary>
     private const int Shown = 36;
+
+    /// <summary>The first and last rows of the pane's body.</summary>
+    private const int Top = 3;
+    private const int Bottom = Top + Shown - 1;
 
     private static async Task<ShellViewModel> Build()
     {
@@ -27,8 +36,8 @@ public sealed class LogViewTests
         return new ShellViewModel(rig.Status, () => { });
     }
 
-    /// <summary>Every kind of line the renderer colours: a rule, errors and warnings, a diff, plain output, and
-    /// lines too long for the pane (a context line is cut, an added one ends in …).</summary>
+    /// <summary>Every kind of line the Log colours: a rule, errors and warnings, a diff, plain output, and lines
+    /// too long for the pane (a context line is cut, an added one ends in …).</summary>
     private static IEnumerable<string> Lines(int count) => Enumerable.Range(1, count).Select(i => (i % 9) switch
     {
         0 => $"── chezmoi apply · run {i} ──",
@@ -50,23 +59,42 @@ public sealed class LogViewTests
         }
     });
 
-    private static Task Matches(XamlHost.OpenWindow window, ShellViewModel shell, string when)
-        => MatchesRenderer(window, shell, new ScreenRenderer(), when);
+    private static async Task<XamlHost.OpenWindow> OpenLog(ShellViewModel shell, string title)
+    {
+        var window = await XamlHost.Open(shell);
+        try
+        {
+            await window.WaitFor("checked 0s ago");
+            await XamlHost.Ui(() => window.Console.Type('L'));
+            await window.WaitFor(title);
+            return window;
+        }
+        catch
+        {
+            await window.DisposeAsync();   // or the next test waits on this window for ever
+            throw;
+        }
+    }
+
+    /// <summary>The text of the pane's last body row, without its frame and the scroll bar in its last column.</summary>
+    private static string Last(Screen screen) => screen.Row(Bottom)[1..^2].TrimEnd();
+
+    private static string First(Screen screen) => screen.Row(Top)[1..^2].TrimEnd();
+
+    /// <summary>The pane's last body row is log line <paramref name="n"/> (every line carries its number).</summary>
+    private static bool EndsAt(Screen screen, int n) => Regex.IsMatch(screen.Row(Bottom), $@"(?<!\d){n}(?!\d)");
 
     [TestMethod]
     public async Task The_empty_log_says_what_will_print_there()
     {
         var shell = await Build();
-        await using var window = await XamlHost.Open(shell);
-        await window.WaitFor("checked 0s ago");
+        await using var window = await OpenLog(shell, "Nothing yet. Fixes and dry runs print here.");
 
-        await XamlHost.Ui(() => window.Console.Type('L'));
-        var screen = await window.WaitFor("Nothing yet. Fixes and dry runs print here.");
-
+        var screen = await window.Settled();
         shell.View.Should().Be(ShellView.Log);
         screen.Find("┌─ Log · 0 lines ─").Should().NotBeNull();
         screen.Row(2).TrimEnd().Should().EndWith(" j/k scroll · G end · esc back ─┐");
-        await Matches(window, shell, "with nothing logged");
+        await window.WaitFor(_ => XamlHost.Ui(() => Focused(window) == Scroller(window)).Result, "the scroll viewer to have the keys");
 
         await XamlHost.Ui(() => window.Console.Press(Key.Escape, '\u001b'));
         await window.WaitFor(_ => shell.View == ShellView.Status, "esc to go back to Status");
@@ -78,32 +106,41 @@ public sealed class LogViewTests
     {
         var shell = await Build();
         await Append(shell, ["the first line"]);
-        await using var window = await XamlHost.Open(shell);
-        await XamlHost.Ui(() => window.Console.Type('L'));
+        await using var window = await OpenLog(shell, "Log · 1 line ");
+        var colors = await Colors();
 
-        await window.WaitFor("Log · 1 line ");
-        await Matches(window, shell, "with one line");
+        var screen = await window.Settled();
+        First(screen).Should().Be(" the first line");
 
         await Append(shell, Lines(60));
-        var screen = await window.WaitFor("Log · 61 lines");
+        screen = await window.WaitFor(s => s.Find("Log · 61 lines") is not null && EndsAt(s, 60), "the end in view");
         screen.Find("the first line").Should().BeNull("it has scrolled off the top");
-        screen.Find("line 53").Should().NotBeNull();
-        await Matches(window, shell, "with more lines than fit");
+
+        // Each kind of line in its colour.
+        var error = At(screen, "error: run 55 failed");
+        screen.Fg(error.X, error.Y).Should().Be(colors[Tokens.DriftedFg]);
+        var rule = At(screen, "── chezmoi apply · run 54 ──");
+        screen.Fg(rule.X, rule.Y).Should().Be(colors[Tokens.Neutral600]);
+        var added = At(screen, "+alias ll=\"eza -la --git\" 51");
+        screen.Fg(added.X, added.Y).Should().Be(colors[Tokens.DiffAddFg]);
+        screen.Bg(added.X, added.Y).Should().Be(colors[Tokens.DiffAddBg]);
+        screen.Row(added.Y)[..^2].TrimEnd().Should().EndWith("…", "an added line too long for the pane is ellipsed");
+        screen.Row(added.Y)[^2].Should().BeOneOf(['░', '█', '▴', '▾'], "the scroll bar, while there's more than fits");
+        var plain = At(screen, "line 53");
+        screen.Fg(plain.X, plain.Y).Should().Be(colors[Tokens.Neutral300]);
 
         await Append(shell, Lines(70).Skip(60));
-        await window.WaitFor("Log · 71 lines");
-        shell.LogScroll.Should().Be(0, "following the end");
-        await Matches(window, shell, "after more output, still at the end");
+        screen = await window.WaitFor(s => s.Find("Log · 71 lines") is not null && EndsAt(s, 70), "still at the end after more output");
+        (await XamlHost.Ui(() => View(window).IsFollowing)).Should().BeTrue();
     }
 
     [TestMethod]
-    public async Task J_k_g_and_G_scroll_the_log_and_the_offset_is_clamped()
+    public async Task J_k_PgUp_g_and_G_scroll_it_and_it_stays_put_while_scrolled_back()
     {
         var shell = await Build();
         await Append(shell, Lines(80));
-        await using var window = await XamlHost.Open(shell);
-        await XamlHost.Ui(() => window.Console.Type('L'));
-        await window.WaitFor("Log · 80 lines");
+        await using var window = await OpenLog(shell, "Log · 80 lines");
+        await window.WaitFor(s => Last(s) == " line 80", "the end");
 
         await XamlHost.Ui(() =>
         {
@@ -111,39 +148,72 @@ public sealed class LogViewTests
             window.Console.Type('k');
             window.Console.Type('k');
         });
-        await window.WaitFor(_ => shell.LogScroll == 3, "three k");
-        await Matches(window, shell, "three lines up from the end");
+        await window.WaitFor(s => EndsAt(s, 77), "three k: three lines up");
+        (await XamlHost.Ui(() => View(window).IsFollowing)).Should().BeFalse();
 
         await XamlHost.Ui(() => window.Console.Type('j'));
-        await window.WaitFor(_ => shell.LogScroll == 2, "j");
-        await Matches(window, shell, "after j");
+        await window.WaitFor(s => EndsAt(s, 78), "j: one line down");
 
-        // g asks for the top; the view clamps it to the first full screen and writes that back, so one j moves.
+        // New output while scrolled back doesn't move the view.
+        var before = await window.Settled();
+        await Append(shell, ["line 81"]);
+        var after = await window.WaitFor("Log · 81 lines");
+        Last(after).Should().Be(Last(before), "scrolled back, the Log stays where it is");
+
+        await XamlHost.Ui(() => window.Console.Press(Key.PageUp));
+        await window.WaitFor(s => EndsAt(s, 78 - Shown), "PgUp: a page up");
+
         await XamlHost.Ui(() => window.Console.Type('g'));
-        await window.WaitFor(_ => shell.LogScroll == 80 - Shown, "g, clamped to the first screenful");
-        var top = await window.WaitFor("error: run 1 failed");
+        var top = await window.WaitFor(s => First(s) == " error: run 1 failed", "g: the top");
         top.Find("line 80").Should().BeNull();
-        await Matches(window, shell, "at the top");
-        await XamlHost.Ui(() => window.Console.Type('j'));
-        await window.WaitFor(_ => shell.LogScroll == 80 - Shown - 1, "j to move at once from the clamped top");
 
         await XamlHost.Ui(() => window.Console.Type('G'));
-        await window.WaitFor(_ => shell.LogScroll == 0, "G back to the end");
-        await Matches(window, shell, "back at the end");
+        await window.WaitFor(s => Last(s) == " line 81", "G: the end");
+        (await XamlHost.Ui(() => View(window).IsFollowing)).Should().BeTrue("back at the end, it follows again");
+        await Append(shell, ["line 82"]);
+        await window.WaitFor(s => Last(s) == " line 82", "following new output again");
     }
 
-    /// <summary>The overlays are drawn over the Log too, as the renderer draws them.</summary>
+    [TestMethod]
+    public async Task The_mouse_wheel_scrolls_it()
+    {
+        var shell = await Build();
+        await Append(shell, Lines(80));
+        await using var window = await OpenLog(shell, "Log · 80 lines");
+        await window.WaitFor(s => Last(s) == " line 80", "the end");
+
+        await XamlHost.Ui(() => window.Console.Wheel(40, 20, 1));
+        var up = await window.WaitFor(s => Last(s) != " line 80", "the wheel to scroll up");
+        (await XamlHost.Ui(() => View(window).IsFollowing)).Should().BeFalse();
+        up.Find("line 80").Should().BeNull();
+
+        await XamlHost.Ui(() => window.Console.Wheel(40, 20, -50));
+        await window.WaitFor(s => Last(s) == " line 80", "the wheel back down to the end");
+        (await XamlHost.Ui(() => View(window).IsFollowing)).Should().BeTrue();
+    }
+
+    /// <summary>The overlays are drawn over the Log too; the Log has the keys again once they close.</summary>
     [TestMethod]
     public async Task Help_opens_over_the_log()
     {
         var shell = await Build();
-        await Append(shell, Lines(20));
-        await using var window = await XamlHost.Open(shell);
-        await XamlHost.Ui(() => window.Console.Type('L'));
-        await window.WaitFor("Log · 20 lines");
+        await Append(shell, Lines(80));
+        await using var window = await OpenLog(shell, "Log · 80 lines");
 
         await XamlHost.Ui(() => window.Console.Type('?'));
         await window.WaitFor(_ => shell.Overlay == Overlay.Help, "? over the Log");
-        await Matches(window, shell, "with help over the Log");
+        await window.WaitFor("Log · 80 lines");
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Escape, '\u001b'));
+        await window.WaitFor(_ => shell.Overlay == Overlay.None, "esc to close help");
+        await window.WaitFor(_ => XamlHost.Ui(() => Focused(window) == Scroller(window)).Result, "the scroll viewer to have the keys");
+        await XamlHost.Ui(() => window.Console.Type('k'));
+        await window.WaitFor(s => EndsAt(s, 79), "k scrolls the Log");
     }
+
+    private static LogView View(XamlHost.OpenWindow window) => window.Window.GetVisualDescendants().OfType<LogView>().Single();
+
+    private static ScrollViewer Scroller(XamlHost.OpenWindow window) => View(window).FindControl<ScrollViewer>("Scroller")!;
+
+    private static Control? Focused(XamlHost.OpenWindow window) => window.Window.FocusManager?.GetFocusedElement() as Control;
 }

@@ -292,6 +292,57 @@ static constructor.
 - **Mouse.** A click focuses the control under it (Avalonia's `FocusManager` on pointer press) and selects a list
   row, so clicking a pane moves the focused pane.
 
+## Settings, the Log and startup on Consolonia's controls (2026-11-06) — for John first, not filed
+
+Settings (`ListBox`, `CheckBox`, `TextBox`), the Log (a focusable `ScrollViewer`) and the startup screens
+(`ProgressBar`, `Button`) on Consolonia's controls (`src/HermitCrab.Tui/Views/Settings`, `Log`, `Startup`). Read
+against Consolonia `main` at bbd2a09 (2026-11-06); the package is still `12.1.4.14-alpha.2913`. One gap, with a
+one-line workaround; the rest are notes.
+
+### 12. `TextBox` draws its placeholder in `BorderBrush`, not `PlaceholderForeground`
+
+**What's missing:** Consolonia's `TextBox` template (`Templates/Controls/TextBox.axaml`) gives the watermark
+`TextBlock` `Foreground="{TemplateBinding BorderBrush}"`. Avalonia's `TextBox` has a `PlaceholderForeground`
+property for exactly this, and Consolonia's own `ComboBox` template uses it (`ComboBox.axaml`), but the `TextBox`
+template ignores it.
+
+**Minimal repro:** `<TextBox PlaceholderText="hint" PlaceholderForeground="Red" BorderBrush="Blue" />` under
+`ModernTheme`: the hint is blue. Change `BorderBrush` and the hint changes colour with it.
+
+**What HermitCrab would use:** `Foreground="{TemplateBinding PlaceholderForeground}"` on the watermark (with the
+theme setting a default, as the `ComboBox` theme does), so the placeholder colour and the border colour are separate.
+HermitCrab's text box has no border of its own, so the two don't clash today; a bordered one would have to choose.
+
+**Workaround in HermitCrab (temporary):** the Spec repo field's style sets `BorderBrush` to neutral-600, the
+placeholder's colour (`Views/Settings/SettingsView.axaml`, `TextBox.field`). It draws no border
+(`BorderThickness="0"`; the frame round it is a `Border` of ours), so nothing else changes.
+
+### Notes for John
+
+- **`CheckBox` symbols are theme keys, which is the right shape.** Consolonia's `CheckBox` draws its box from
+  `ThemeCheckBoxNotSelectedSymbol` / `ThemeCheckBoxSelectedSymbol`: Modern's are `☐` and `🗹`, TurboVision's `[ ]`
+  and `[x]`. The design wants `[ ]` / `[x]`, so Settings defines those two keys in its own resources and the stock
+  `CheckBox` theme does the rest; a click toggles it through `IsChecked`, bound both ways. (Whether `🗹` takes two
+  cells, as `☑` does in finding 1, wasn't measured.)
+- **No `ToggleSwitch` theme in the package we use.** `main` has `Templates/Controls/ToggleSwitch.axaml`; the
+  `12.1.4.14-alpha.2913` package doesn't, so a `ToggleSwitch` there draws nothing (Avalonia finds a theme by
+  exact type, as with `TabStrip` in finding 7). Not needed: the design's settings are check boxes. It arrives with
+  the next package.
+- **`DataGrid` is a separate package** (`Consolonia.Controls.DataGrid` on `main`). Not used: the backends table is
+  rows of a `ListBox` (a `Grid` of columns in each), because one selection runs through the backends, the toggles
+  and the field below them, and `j`/`k` move through all of them.
+- **`ProgressBar` with `IsIndeterminate` is Consolonia's busy indicator,** a block sweeping a `░` track, and it
+  animates in the terminal as is. The loading screen shows it under the spinner line, coloured through its
+  `BorderBrush`.
+- **A `Button` click is delayed a quarter second** (`ButtonExtensions.DelayPress`, 0.25 s in the theme), so the
+  press shows. Worth knowing in tests: a click on Try again loads a moment later.
+
+### Not Consolonia: `ScrollViewer` doesn't take Home and End
+
+Avalonia's `ScrollViewer.OnKeyDown` handles PgUp/PgDn only (Consolonia adds the arrows, finding 8). The Log's
+Home/End (and g/G, delivered as them) are a two-case key handler in `LogView.axaml.cs` calling `ScrollToHome` and
+`ScrollToEnd`.
+
 ## Not Consolonia: Avalonia's lists don't page
 
 `ListBox` and `TreeView` lay out their rows in a `VirtualizingStackPanel`, whose keyboard navigation handles ↑↓,

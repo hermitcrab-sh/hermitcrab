@@ -1,5 +1,6 @@
 using System.Collections.Specialized;
 using HermitCrab.Engine.Status;
+using HermitCrab.Ui.Settings;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
 
@@ -239,6 +240,65 @@ public sealed class ControlBindingTests
         {
             shell.OwnerOf(key).Should().Be(KeyOwner.Shell, $"{key} is the board's");
         }
+    }
+
+    [TestMethod]
+    public async Task On_settings_the_form_list_moves_and_an_edited_field_types()
+    {
+        var rig = await Checked();
+        var shell = new ShellViewModel(rig.Status, () => { })
+        {
+            Settings = new SettingsViewModel(new HermitCrabPreferences(), "/prefs/preferences.json", rig.Status,
+                _ => Task.FromResult<IReadOnlyList<HermitCrab.Engine.Backends.BackendStatus>>([])),
+        };
+        await shell.HandleKeyAsync(KeyPress.Of(','));
+
+        foreach (var key in (KeyPress[])[KeyPress.Of('j'), KeyPress.Of('k'), KeyPress.Named(KeyName.Up), KeyPress.Named(KeyName.Home)])
+        {
+            shell.OwnerOf(key).Should().Be(KeyOwner.Control, $"{key} moves in the form's list");
+        }
+
+        foreach (var key in (KeyPress[])[KeyPress.Of(' '), KeyPress.Named(KeyName.Enter), KeyPress.Named(KeyName.Escape),
+                     KeyPress.Of(','), KeyPress.Of('q'), KeyPress.Named(KeyName.PageDown), KeyPress.CtrlOf('p')])
+        {
+            shell.OwnerOf(key).Should().Be(KeyOwner.Shell, $"{key} is the shell's");
+        }
+
+        shell.Settings!.SelectedIndex = shell.Settings.Rows.Count - 1;
+        await shell.HandleKeyAsync(KeyPress.Named(KeyName.Enter));
+        shell.Settings.Editing.Should().Be("");
+        foreach (var key in (KeyPress[])[KeyPress.Of('j'), KeyPress.Of('q'), KeyPress.Of(' '), KeyPress.Named(KeyName.Left)])
+        {
+            shell.OwnerOf(key).Should().Be(KeyOwner.Control, $"{key} types into the field");
+        }
+
+        shell.OwnerOf(KeyPress.Named(KeyName.Backspace)).Should().Be(KeyOwner.Shell, "nothing to delete");
+        shell.Settings.Editing = "~/d";
+        shell.OwnerOf(KeyPress.Named(KeyName.Backspace)).Should().Be(KeyOwner.Control);
+        shell.OwnerOf(KeyPress.Named(KeyName.Enter)).Should().Be(KeyOwner.Shell, "↵ keeps the text");
+        shell.OwnerOf(KeyPress.Named(KeyName.Escape)).Should().Be(KeyOwner.Shell, "esc throws it away");
+    }
+
+    [TestMethod]
+    public async Task On_the_log_its_scroll_viewer_scrolls()
+    {
+        var rig = await Checked();
+        var shell = new ShellViewModel(rig.Status, () => { });
+        await shell.HandleKeyAsync(KeyPress.Of('L'));
+
+        foreach (var key in (KeyPress[])[KeyPress.Of('j'), KeyPress.Of('k'), KeyPress.Of('g'), KeyPress.Of('G'),
+                     KeyPress.Named(KeyName.PageUp), KeyPress.Named(KeyName.Home), KeyPress.Named(KeyName.End)])
+        {
+            shell.OwnerOf(key).Should().Be(KeyOwner.Control, $"{key} scrolls the Log");
+        }
+
+        foreach (var key in (KeyPress[])[KeyPress.Of('L'), KeyPress.Named(KeyName.Escape), KeyPress.Of('?'), KeyPress.CtrlOf('j')])
+        {
+            shell.OwnerOf(key).Should().Be(KeyOwner.Shell, $"{key} is the shell's");
+        }
+
+        await shell.HandleKeyAsync(KeyPress.Of('?'));
+        shell.OwnerOf(KeyPress.Of('j')).Should().Be(KeyOwner.Shell, "the help over it has the keys");
     }
 
     [TestMethod]

@@ -29,9 +29,13 @@ hunts (overlays as Popups; Settings, Log and startup; narrow, compact and board)
   pane's control (the selected row's container, for a list or tree) when the view model changes it (Tab, 1–5, ↵,
   Esc). The pane's accent border binds to `Focus`, so it stays on the pane while the `:` line has the keys.
 - **Scrolling belongs to the controls.** The panes' `ScrollViewer`s own their offsets (`Controls/ScrollCaption`
-  reads one for the `3–10/24` caption), and so do the narrow split's and the compact detail's.
-  `ShellViewModel.DetailScroll` and `DiffScroll` remain only for the renderer; `LogScroll` for the renderer and
-  the Log until its hunt lands.
+  reads one for the `3–10/24` caption), and so do the narrow split's, the compact detail's and the Log's.
+  `ShellViewModel.DetailScroll`, `DiffScroll` and `LogScroll` remain only for the renderer.
+- **Settings' rows are observable too.** `SettingsViewModel.Rows` is one collection for the screen's life (the
+  backends are inserted above the general settings once probed), `Selected` and `SelectedSection` are settable both
+  ways, and each `SettingRow` is an `ObservableObject`: a `CheckBox` binds `IsOn` (setting it saves the preference),
+  and the Spec repo's `TextBox` binds `Field`, which takes typing only while the row is being edited (`Draft`,
+  mirrored as `SettingsViewModel.Editing`).
 - **`ShellViewModel` keeps every command.** `HandleKeyAsync` still does what each key means, and the renderer (still
   the default) and the unconverted screens use all of it. The converted screen uses it for the shell's keys only.
 
@@ -56,10 +60,13 @@ graph LR
   docs/consolonia-findings.md). On the board, ↑↓ j/k Home/End are the focused column's list's, and h/l ←→ between
   columns the shell's. The compact layout's full-screen detail scrolls itself; esc, ↵ and q close it. On the `:` and `/` lines: typed
   characters, ←→ Home/End and a Backspace with text are the text box's; Enter, Esc, Tab, ↑↓ and Backspace on an
-  empty line are the shell's. Every other screen hands every key to the shell, as before. A hunt that converts a
+  empty line are the shell's. On Settings, ↑↓ j/k Home/End are the form list's (␣ ↵ esc and PgUp/PgDn the shell's),
+  and while the Spec repo is edited its text box types as the `:` line's does. On the Log, ↑↓ j/k PgUp/PgDn
+  Home/End g/G are its scroll viewer's. Every other screen hands every key to the shell, as before. A hunt that converts a
   screen widens `OwnerOf` for it and tests the rule in `ControlBindingTests`.
 - **The control's keys are delivered as events we raise ourselves** (`Deliver`) on the focused control: a character
-  as `TextInput` into a text box, a named key as `KeyDown`, and j/k (h/l in the tree) as ↓/↑ (←/→). So nothing
+  as `TextInput` into a text box, a named key as `KeyDown`, and j/k (h/l in the tree, g/G in the Log) as ↓/↑ (←/→,
+  Home/End). So nothing
   reaches a control except through the filter: a leaked `[1;2F` can no more type into a text box than fix a group.
   A control hidden since it took focus gets nothing; the key goes to the shell.
 - **Why not `KeyBinding`s:** a gesture matches a `Key`, and a terminal sends `?`, `:` and other punctuation with
@@ -88,9 +95,14 @@ graph LR
   content) over the window, with a `ListBox` for each list. While one is open, `OwnerOf` should give its list the
   movement keys and its query `TextBox` the typing; Esc, Enter and Tab stay the shell's. Focus returns to the pane
   through `ShellWindow.FollowFocus` when it closes. The completion popup already reads the `:` line's `TextBox`.
-- **Settings, Log and startup:** the Settings form is a `ListBox` of rows with `CheckBox`es and a `TextBox` for the
-  Spec repo field (`SettingsViewModel` needs its rows as a stable collection and a settable selection); the Log is a
-  `ListBox` or a focusable `HcPaneScroller` that follows the end, and `LogScroll` goes.
+- **Settings, Log and startup (built):** Settings is a `ListBox` of Sections and a `ListBox` form whose rows are
+  the backends table (a `Grid` of columns per row: one selection runs through the backends, the toggles and the
+  field, which a `DataGrid` couldn't share, and the Consolonia package we use has no `DataGrid` theme), `CheckBox`es,
+  and a `TextBox` in a frame; under 120 columns the Sections go and the help sits under the form. The Log is a
+  focusable `HcPaneScroller` over a virtualized `ItemsControl` that follows the end until scrolled back. Startup
+  shows the spinner over Consolonia's indeterminate `ProgressBar`, and the welcome and load error have Try again and
+  Quit `Button`s beside r, ↵ and q. Each view's `Follow()` puts keyboard focus in its control; `ShellWindow.FollowFocus`
+  asks the one showing.
 - **Narrow, compact and board (done):** the narrow and compact list is `ItemsList` with `ShowKind="False"`; the
   narrow split and the compact full-screen detail are one view (`Views/Board/NarrowDetail`): Consolonia's
   `LineSeparator` over a focusable `HcPaneScroller`. `NarrowStatusView` and `BoardView` follow
@@ -113,9 +125,9 @@ with `TestConsole.Click`, and streams checks into bound controls with `StatusRig
 | `Views/Status/` | The wide Status screen and its five panes on controls, `ItemsList` (the `ListBox` of `[3] Items`, and the narrow and compact list), `DetailSplit` | foundation |
 | `Views/Board/` | The board view (`v`), the narrow/compact Status layouts with the compact full-screen detail, and the layout switch (`StatusLayouts`) | hunt: narrow, compact and board |
 | `Views/Overlays/` | Palette, `:` command line and completions, confirm, help, `/` filter | hunt: overlays |
-| `Views/Settings/` | Settings (`,`): Sections, the form (backends table, toggles, the Spec repo field), help | hunt: Settings, Log and startup |
-| `Views/Log/` | The Log (`L`), following the end or scrolled by `LogScroll` | hunt: Settings, Log and startup |
-| `Views/Startup/` | Loading, the first-run welcome and the load error, before there's a shell; words from `StartupRenderer.Content` | hunt: Settings, Log and startup |
+| `Views/Settings/` | Settings (`,`), wide and narrow: the Sections `ListBox`, the form `ListBox` (backends table, `CheckBox`es, the Spec repo `TextBox`), help | hunt: Settings, Log and startup |
+| `Views/Log/` | The Log (`L`): a focusable scroll viewer that follows the end | hunt: Settings, Log and startup |
+| `Views/Startup/` | Loading (spinner and `ProgressBar`), the first-run welcome and the load error with their `Button`s, before there's a shell; words from `StartupRenderer.Content` | hunt: Settings, Log and startup |
 
 A parallel hunt that needs a shared style or converter adds it to `Styles/` (keep additions small and named by
 role, so two hunts' additions merge cleanly) and a shared control to `Controls/`.

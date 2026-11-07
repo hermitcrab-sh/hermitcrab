@@ -1,36 +1,33 @@
-using System.Collections.Specialized;
 using System.ComponentModel;
 using Avalonia.Controls;
-using Avalonia.Markup.Xaml;
-using HermitCrab.Tui.Render;
-using HermitCrab.Tui.Styles;
-using HcTheme = HermitCrab.Tui.Styles.Theme;   // a control's own Theme property would hide it
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Threading;
 using HermitCrab.Ui.Shell;
-using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Tui.Views.Log;
 
 /// <summary>
-/// Shows the window of the Log that fits, ending <see cref="ShellViewModel.LogScroll"/> lines above the newest, as
-/// the renderer does. Only those lines are built, so a 5000-line log costs what a screenful does. The offset is
-/// clamped to what there is and written back, so a <c>j</c> after scrolling past the top moves at once.
+/// The Log's scroll viewer owns its offset; this keeps it at the end while it's following. It follows from the
+/// moment the Log opens; scrolling back (keys or the wheel) stops it, and coming back to the end (End, G, or
+/// scrolling down to it) starts it again. Home and End (g and G, through the window) go to the top and the end:
+/// Avalonia's ScrollViewer takes only PgUp and PgDn, and Consolonia's adds the arrows.
+/// <see cref="ShellViewModel.LogScroll"/> is the renderer's; nothing here reads it.
 /// </summary>
 public sealed partial class LogView : UserControl
 {
-    private readonly Controls.Pane _frame;
-    private readonly Panel _body;
-    private readonly ItemsControl _lines;
     private ShellViewModel? _shell;
-    private LogViewModel? _log;
+    private bool _following = true;
 
     public LogView()
     {
-        AvaloniaXamlLoader.Load(this);
-        _frame = this.FindControl<Controls.Pane>("Frame")!;
-        _body = this.FindControl<Panel>("Body")!;
-        _lines = this.FindControl<ItemsControl>("Lines")!;
-        _body.SizeChanged += (_, _) => Show();
+        InitializeComponent();
+        Scroller.ScrollChanged += OnScrollChanged;
+        Scroller.AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Bubble);
     }
+
+    /// <summary>Whether new output scrolls into view: the Log is at its end.</summary>
+    public bool IsFollowing => _following;
 
     protected override void OnDataContextChanged(EventArgs e)
     {
@@ -38,65 +35,70 @@ public sealed partial class LogView : UserControl
         if (_shell is not null)
         {
             _shell.PropertyChanged -= OnShellChanged;
-            _log!.Lines.CollectionChanged -= OnLinesChanged;
         }
 
         _shell = DataContext as ShellViewModel;
-        _log = _shell?.Status.Log;
         if (_shell is not null)
         {
             _shell.PropertyChanged += OnShellChanged;
-            _log!.Lines.CollectionChanged += OnLinesChanged;
         }
-
-        Show();
     }
 
     private void OnShellChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(ShellViewModel.LogScroll) or nameof(ShellViewModel.View))
+        if (e.PropertyName == nameof(ShellViewModel.View) && _shell!.View == ShellView.Log)
         {
-            Show();
+            // Opening the Log shows its end, as the renderer's does.
+            _following = true;
+            Dispatcher.UIThread.Post(Scroller.ScrollToEnd, DispatcherPriority.Loaded);
         }
     }
 
-    private void OnLinesChanged(object? sender, NotifyCollectionChangedEventArgs e) => Show();
-
-    private void Show()
+    /// <summary>The extent or viewport changed (new lines, a resize): keep the end in view while following. Only
+    /// the offset changed (the user scrolled): follow again exactly when that reached the end.</summary>
+    private void OnScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
-        if (_shell is not { } shell || _log is not { } log)
+        if (e.ExtentDelta.Y != 0 || e.ViewportDelta.Y != 0)
         {
-            return;
+            if (_following)
+            {
+                Scroller.ScrollToEnd();
+            }
         }
-
-        var lines = log.Lines;
-        _frame.Title = lines.Count == 1 ? "Log · 1 line" : $"Log · {lines.Count} lines";
-        var height = (int)_body.Bounds.Height;
-        if (shell.View != ShellView.Log || height <= 0 || lines.Count == 0)
+        else if (e.OffsetDelta.Y != 0)
         {
-            _lines.ItemsSource = null;
-            return;
+            _following = Scroller.Offset.Y >= Scroller.Extent.Height - Scroller.Viewport.Height - 0.5;
         }
-
-        var scroll = Math.Clamp(shell.LogScroll, 0, Math.Max(0, lines.Count - height));
-        if (scroll != shell.LogScroll)
-        {
-            shell.LogScroll = scroll;   // raises LogScroll again, which shows the clamped window
-            return;
-        }
-
-        var last = lines.Count - scroll;
-        var first = Math.Max(0, last - height);
-        _lines.ItemsSource = Enumerable.Range(first, last - first).Select(i => Line(lines[i])).ToList();
     }
 
-    /// <summary>A log line in the renderer's colours: diff lines as the diff pane draws them, rules dim, errors and
-    /// warnings in the drifted colour, the rest neutral-300.</summary>
-    private static DiffLine Line(string line) =>
-        line.StartsWith('+') || line.StartsWith('-') || line.StartsWith("@@", StringComparison.Ordinal)
-            ? DiffLine.Parse(line)
-            : new DiffLine(line, HcTheme.Brush(
-                line.StartsWith("──", StringComparison.Ordinal) ? Tokens.Neutral600
-                : line.StartsWith("error", StringComparison.OrdinalIgnoreCase) || line.StartsWith("warning", StringComparison.OrdinalIgnoreCase) ? Tokens.DriftedFg
-                : Tokens.Neutral300), null);
+    private void OnKey(object? sender, KeyEventArgs e)
+    {
+        switch (e.Key)
+        {
+            case Key.Home:
+                Scroller.ScrollToHome();
+                e.Handled = true;
+                break;
+            case Key.End:
+                _following = true;
+                Scroller.ScrollToEnd();
+                e.Handled = true;
+                break;
+        }
+    }
+
+    /// <summary>Put keyboard focus in the scroll viewer while the Log shows, so its keys scroll it.</summary>
+    public void Follow()
+    {
+        FollowNow();
+        Dispatcher.UIThread.Post(FollowNow, DispatcherPriority.Loaded);
+    }
+
+    private void FollowNow()
+    {
+        if (_shell is { View: ShellView.Log, Overlay: Overlay.None } && IsEffectivelyVisible && !Scroller.IsFocused)
+        {
+            Scroller.Focus();
+        }
+    }
 }

@@ -80,6 +80,11 @@ internal sealed class TestConsole(ushort width, ushort height) : ConsoleBase(new
         RaiseMouseEvent(RawPointerEventType.LeftButtonUp, new Point(x, y), null, RawInputModifiers.None);
     }
 
+    /// <summary>Turn the mouse wheel over a cell: <paramref name="notches"/> up (positive) or down (negative), as a
+    /// terminal with mouse reporting sends it. Call on the UI thread.</summary>
+    public void Wheel(int x, int y, int notches) =>
+        RaiseMouseEvent(RawPointerEventType.Wheel, new Point(x, y), new Vector(0, notches), RawInputModifiers.None);
+
     /// <summary>Type a printable character, as a terminal sends it.</summary>
     public void Type(char c) => Press(c is >= 'a' and <= 'z' ? Key.A + (c - 'a') : c is >= 'A' and <= 'Z' ? Key.A + (c - 'A') : Key.None, c,
         char.IsUpper(c) ? RawInputModifiers.Shift : RawInputModifiers.None);

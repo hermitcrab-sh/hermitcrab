@@ -3,9 +3,12 @@ using HermitCrab.Engine;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Tests;
 using HermitCrab.Engine.Transport;
-using HermitCrab.Tui.Controls;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.VisualTree;
 using HermitCrab.Tui.Render;
 using HermitCrab.Tui.Views.Shell;
+using HermitCrab.Tui.Views.Startup;
 using HermitCrab.Ui.Settings;
 
 using static HermitCrab.Tui.Tests.Xaml.WideStatusViewTests;
@@ -14,8 +17,9 @@ namespace HermitCrab.Tui.Tests.Xaml;
 
 /// <summary>
 /// The screens before the status screen, from a real <see cref="ShellWindow"/> loading a workspace off a
-/// <see cref="FakeTransport"/>: loading, the load error and <c>r</c> to try again once the file is fixed, and the
-/// first-run welcome. Each against <see cref="StartupRenderer"/>.
+/// <see cref="FakeTransport"/>: loading (the spinner and Consolonia's indeterminate <see cref="ProgressBar"/>), the
+/// load error with its Try again and Quit buttons (and r, ↵ and q), trying again once the file is fixed, and the
+/// first-run welcome. The words are <see cref="StartupRenderer"/>'s; the layout is checked against the design.
 /// </summary>
 [TestClass]
 public sealed class StartupViewTests
@@ -57,16 +61,28 @@ public sealed class StartupViewTests
     }
 
     [TestMethod]
-    public async Task While_loading_the_spinner_and_source_are_centred()
+    public async Task While_loading_the_spinner_source_and_progress_bar_are_centred()
     {
         var transport = new GatedTransport(new FakeTransport().WithFile("/repo/hermitcrab.yaml", GoodSpec));
         await using var window = await XamlHost.Open(() => new ShellWindow(transport, "/repo", Prefs()));
+        var colors = await Colors();
 
         var screen = await window.WaitFor("Loading /repo…");
-        At(screen, "Loading /repo…").Y.Should().Be(XamlHost.Rows / 2);
-        await MatchesRenderer(window,
-            () => StartupRenderer.Loading("/repo", XamlHost.Columns, XamlHost.Rows, ScreenRenderer.Spinner.IndexOf(BusySpinner.Shared.Frame[0])),
-            "while loading");
+        var text = At(screen, "Loading /repo…");
+        text.Y.Should().Be(XamlHost.Rows / 2);
+        var length = 2 + "Loading /repo…".Length;
+        text.X.Should().Be((XamlHost.Columns - length) / 2 + 2, "the spinner, a space, then the text, centred");
+        ScreenRenderer.Spinner.Should().Contain(screen.Row(text.Y)[text.X - 2].ToString());
+        screen.Fg(text.X, text.Y).Should().Be(colors[Tokens.Neutral400]);
+
+        await XamlHost.Ui(() =>
+        {
+            var bar = window.Window.GetVisualDescendants().OfType<ProgressBar>().Single();
+            bar.IsIndeterminate.Should().BeTrue("Consolonia's busy bar");
+            bar.IsEffectivelyVisible.Should().BeTrue();
+            bar.Bounds.Width.Should().Be(length, "as wide as the line above it");
+        });
+        screen.Row(text.Y + 2).Substring(text.X - 2, length).Should().Contain("░", "the bar's track, a row under the line");
 
         transport.Open();
         await window.WaitFor("[3] Items · 1");
@@ -77,24 +93,85 @@ public sealed class StartupViewTests
     public async Task A_spec_that_doesnt_load_says_why_and_r_tries_again()
     {
         var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", BadSpec);
-        var failed = await Workspace.LoadAsync(fake, "/repo");
-        failed.Workspace.Should().BeNull("the test needs a load that fails");
         await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/repo", Prefs()));
+        var colors = await Colors();
 
         var screen = await window.WaitFor("The spec repo didn't load");
         screen.Find("From /repo/hermitcrab.yaml:").Should().NotBeNull();
-        screen.Find("r try again   q quit").Should().NotBeNull();
-        await MatchesRenderer(window, () => StartupRenderer.Failed(failed, XamlHost.Columns, XamlHost.Rows), "with the load error");
+        var title = At(screen, "The spec repo didn't load");
+        var box = (X: title.X - 3, Y: title.Y);
+        screen.Row(box.Y)[box.X].Should().Be('┌');
+        screen.Bg(box.X + 2, box.Y + 1).Should().Be(colors[Tokens.Surface], "the box is on the surface ground");
+        var boxWidth = StartupRenderer.BoxWidth(XamlHost.Columns);
+        box.X.Should().Be((XamlHost.Columns - boxWidth) / 2, "centred");
+        screen.Row(box.Y)[box.X + boxWidth - 1].Should().Be('┐');
+
+        // The buttons, at the foot of the box: Consolonia's, Try again the default.
+        var retry = At(screen, "r try again");
+        var quit = At(screen, "q quit");
+        quit.Y.Should().Be(retry.Y);
+        screen.Fg(retry.X, retry.Y).Should().Be(colors[Tokens.Accent200], "the key");
+        screen.Bg(retry.X, retry.Y).Should().Be(colors[Tokens.Accent900], "the default button");
+        screen.Bg(quit.X, quit.Y).Should().Be(colors[Tokens.Neutral800]);
+        screen.Row(retry.Y + 1)[box.X].Should().Be('└', "the buttons sit on the box's last row");
 
         // A key the screen doesn't take changes nothing.
         await XamlHost.Ui(() => window.Console.Type('j'));
-        await MatchesRenderer(window, () => StartupRenderer.Failed(failed, XamlHost.Columns, XamlHost.Rows), "after j");
+        (await window.Settled()).Find("The spec repo didn't load").Should().NotBeNull();
 
         fake.WithFile("/repo/hermitcrab.yaml", GoodSpec);
         await XamlHost.Ui(() => window.Console.Type('r'));
         await window.WaitFor("[3] Items · 1");
         ((ShellWindow)window.Window).Shell.Should().NotBeNull("r loaded the fixed file");
         (await window.Settled()).Find("The spec repo didn't load").Should().BeNull();
+    }
+
+    /// <summary>Retry three ways: clicking Try again (Consolonia delays a button's click a quarter second, to show
+    /// it pressed), ↵ (it's the default button), and r once more after a second failure.</summary>
+    [TestMethod]
+    public async Task Try_again_by_click_and_by_enter_loads_again()
+    {
+        var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", BadSpec);
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/repo", Prefs()));
+        var screen = await window.WaitFor("r try again");
+
+        // Still broken: a click loads it again, and it fails again (the box comes back, with the same words).
+        fake.WithFile("/repo/hermitcrab.yaml", BadSpec.Replace("gadget", "widget", StringComparison.Ordinal));
+        var retry = At(screen, "r try again");
+        await XamlHost.Ui(() => window.Console.Click(retry.X, retry.Y));
+        await window.WaitFor("widget");
+
+        fake.WithFile("/repo/hermitcrab.yaml", GoodSpec);
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter, '\r'));
+        await window.WaitFor("[3] Items · 1");
+        ((ShellWindow)window.Window).Shell.Should().NotBeNull("↵ loaded the fixed file");
+    }
+
+    [TestMethod]
+    public async Task Quit_closes_the_window_by_key_and_by_button()
+    {
+        foreach (var click in new[] { false, true })
+        {
+            var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", BadSpec);
+            await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/repo", Prefs()));
+            var screen = await window.WaitFor("q quit");
+            var closed = new TaskCompletionSource();
+            await XamlHost.Ui(() => window.Window.Closed += (_, _) => closed.TrySetResult());
+
+            var quit = At(screen, "q quit");
+            await XamlHost.Ui(() =>
+            {
+                if (click)
+                {
+                    window.Console.Click(quit.X, quit.Y);
+                }
+                else
+                {
+                    window.Console.Type('q');
+                }
+            });
+            await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
     }
 
     /// <summary>The first run, both ways: chezmoi names no repo (it isn't installed), or names one with nothing
@@ -112,7 +189,11 @@ public sealed class StartupViewTests
         var screen = await window.WaitFor(s => s.Width == 100 && s.Find("Welcome to HermitCrab") is not null, "the welcome at 100×30");
         screen.Find(says).Should().NotBeNull();
         screen.Find("chezmoi init <your-dotfiles-repo>").Should().NotBeNull();
-        await MatchesRenderer(window, () => StartupRenderer.Failed(load, 100, 30), "on the welcome screen");
+        screen.Find("Then press r.").Should().NotBeNull();
+        var title = At(screen, "Welcome to HermitCrab");
+        (title.X - 3).Should().Be((100 - StartupRenderer.BoxWidth(100)) / 2, "the box centred");
+        screen.Find("r try again").Should().NotBeNull();
+        (await XamlHost.Ui(() => window.Window.GetVisualDescendants().OfType<StartupView>().Single()
+            .GetVisualDescendants().OfType<Button>().Count(b => b.IsEffectivelyVisible))).Should().Be(2);
     }
-
 }

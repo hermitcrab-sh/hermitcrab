@@ -200,8 +200,10 @@ public sealed partial class ShellViewModel : ObservableObject
     /// shell's (ten rows) except in the detail and diff: Avalonia's lists don't page (VirtualizingStackPanel has no
     /// PageUp/PageDown navigation). On the board a column's list moves between its cards (↑↓ j/k Home/End), and h/l
     /// between columns stay the shell's. The compact layout's full-screen detail scrolls itself. The <c>:</c> and
-    /// <c>/</c> lines leave typing and caret movement to their text box. Everything else, and every key on a screen
-    /// not built from controls yet, is the shell's, through <see cref="HandleKeyAsync"/>.
+    /// <c>/</c> lines leave typing and caret movement to their text box. Settings leaves moving to its form's list
+    /// (PgUp/PgDn stay the shell's, as on the Status lists) and, while a field is being edited, typing to its text
+    /// box; the Log leaves scrolling to its scroll viewer. Everything else, and every key on a screen not built from
+    /// controls yet, is the shell's, through <see cref="HandleKeyAsync"/>.
     /// </summary>
     public KeyOwner OwnerOf(KeyPress key)
     {
@@ -223,6 +225,17 @@ public sealed partial class ShellViewModel : ObservableObject
                 : key.Key is KeyName.PageUp or KeyName.PageDown ? (Focus is Pane.Detail or Pane.Diff ? KeyOwner.Control : KeyOwner.Shell)
                 : Moves() ? KeyOwner.Control
                 : Focus == Pane.Repo && key is { Char: 'h' or 'l' } or { Key: KeyName.Left or KeyName.Right } ? KeyOwner.Control
+                : KeyOwner.Shell,
+            // Settings: the form's list moves between rows; while a field is being edited its text box types.
+            Overlay.None when View == ShellView.Settings && Settings is { } settings =>
+                settings.Editing is { } editing ? (Types(editing) ? KeyOwner.Control : KeyOwner.Shell)
+                : key.Ctrl || key.Key is KeyName.PageUp or KeyName.PageDown ? KeyOwner.Shell
+                : Step(key) != 0 || key.Key is KeyName.Home or KeyName.End ? KeyOwner.Control
+                : KeyOwner.Shell,
+            // The Log: its scroll viewer scrolls, pages, and goes to the top (g, Home) and the end (G, End).
+            Overlay.None when View == ShellView.Log =>
+                key.Ctrl ? KeyOwner.Shell
+                : Step(key) != 0 || key.Key is KeyName.Home or KeyName.End || key.Char is 'g' or 'G' ? KeyOwner.Control
                 : KeyOwner.Shell,
             _ => KeyOwner.Shell,
         };
