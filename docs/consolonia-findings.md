@@ -143,6 +143,21 @@ spaces and hard-cuts longer words. The XAML detail pane therefore wraps a little
 That's arguably better, and `WideStatusViewTests.Wrapping_breaks_after_a_hyphen_where_the_renderer_breaks_only_at_spaces`
 pins it.
 
+## The overlays in XAML (2026-11-06): nothing new for Tom
+
+The palette, the `:` completions, the fix confirmation, the help and the compact detail
+(`src/HermitCrab.Tui/Views/Overlays/`) turned up no new Consolonia bugs. Notes for John:
+
+- **They're a `Canvas` laid over the screen grid, not `Popup` or `OverlayLayer`.** Each overlay sits at the cell the
+  renderer draws it at (the completions anchor on the word being typed), and nothing may take focus, so a canvas in
+  the window's own tree is the simplest fit: no light-dismiss, no second top level, no focus scope. `Popup` wasn't
+  tried, so this says nothing about how Consolonia handles it.
+- **Finding 4 again:** a popup's border is neutral-700, set with a style on the `Pane` template's border. The corners
+  are square like every pane's.
+- **Not Consolonia: update in the same frame.** The overlay layer first posted its update to the dispatcher, and
+  Consolonia could render a frame in between with the new ghost text but the old popup. Updating as the view model
+  changes keeps the two in one frame.
+
 ## Not Consolonia: .NET re-enables terminal echo while a child process runs
 
 This one is for the record, not for Tom. While a child process started with

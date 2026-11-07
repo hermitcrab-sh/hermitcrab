@@ -1,0 +1,28 @@
+<!-- The fix confirmation (StatusViewModel.PendingFix): an accent-framed box in the middle of the screen, titled for
+     the fix, with what chezmoi apply will do, what it leaves alone, the dry-run diff, and y / n. What's on it comes
+     from OverlayContentBuilder.Confirm; y and n go to ShellViewModel. -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
+             xmlns:ov="clr-namespace:HermitCrab.Tui.Views.Overlays"
+             x:Class="HermitCrab.Tui.Views.Overlays.ConfirmDialog"
+             x:DataType="ov:ConfirmContent">
+  <hc:Pane IsActive="True" Title="{Binding Title}" Background="{DynamicResource Hc.Surface}">
+    <Grid Margin="1,0" RowDefinitions="*,1,1">
+      <ItemsControl Grid.Row="0" ItemsSource="{Binding Lines}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="ov:OverlayLine">
+            <ov:PieceRun Height="1" Pieces="{Binding Pieces}" />
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <TextBlock Grid.Row="1" Classes="dim" Text="{Binding More}" />
+      <StackPanel Grid.Row="2" Orientation="Horizontal">
+        <TextBlock Classes="hint-key" Text="y" />
+        <TextBlock Classes="hint-label" Text=" apply   " />
+        <TextBlock Classes="hint-key" Text="n" />
+        <TextBlock Classes="hint-label" Text=" cancel" />
+      </StackPanel>
+    </Grid>
+  </hc:Pane>
+</UserControl>

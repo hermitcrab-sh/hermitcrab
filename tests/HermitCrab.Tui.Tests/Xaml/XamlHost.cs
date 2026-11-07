@@ -1,7 +1,10 @@
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Threading;
 using Consolonia;
 using Consolonia.Core.Drawing.PixelBufferImplementation;
+using HermitCrab.Tui.Render;
+using HermitCrab.Tui.Styles;
 using HermitCrab.Tui.Views.Shell;
 using HermitCrab.Ui.Shell;
 
@@ -65,6 +68,35 @@ internal static class XamlHost
         }
     }
 
+    /// <summary>Open a bare window holding <paramref name="content"/> (made on the UI thread) over
+    /// <paramref name="dataContext"/>: one view on its own, at the size it would have on screen.</summary>
+    public static async Task<OpenWindow> OpenContent(Func<Control> content, object dataContext, ushort columns, ushort rows)
+    {
+        var console = Console;
+        await OneWindow.WaitAsync();
+        try
+        {
+            var window = await Ui(() =>
+            {
+                if (console.Size.Width != columns || console.Size.Height != rows)
+                {
+                    console.Resize(columns, rows);
+                }
+
+                console.Forget();
+                var w = new Window { Content = content(), DataContext = dataContext, Background = Theme.Brush(Tokens.Bg) };
+                w.Show();
+                return w;
+            });
+            return new OpenWindow(window, console);
+        }
+        catch
+        {
+            OneWindow.Release();
+            throw;
+        }
+    }
+
     private static TestConsole Start()
     {
         var console = new TestConsole(Columns, Rows);
@@ -103,9 +135,9 @@ internal static class XamlHost
     }
 
     /// <summary>A window on screen; disposing closes it and lets the next test open one.</summary>
-    internal sealed class OpenWindow(ShellWindow window, TestConsole console) : IAsyncDisposable
+    internal sealed class OpenWindow(Window window, TestConsole console) : IAsyncDisposable
     {
-        public ShellWindow Window { get; } = window;
+        public Window Window { get; } = window;
 
         public TestConsole Console { get; } = console;
 

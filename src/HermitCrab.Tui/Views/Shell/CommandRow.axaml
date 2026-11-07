@@ -1,10 +1,37 @@
-<!-- The command-line row. Read-only here: it shows the status screen's message. The `:` line, its completions and
-     the `/` filter line are the overlays hunt's; while one is open the renderer draws the screen. -->
+<!-- The command-line row. With the `:` line open: an accent `:`, what's typed, the block cursor and the ghost of the
+     selected completion (its popup is Views/Overlays/CompletionPopup). With the `/` filter open: an accent `/`, the
+     filter, the cursor and, while it's empty, what a filter can say. Otherwise the status screen's message. -->
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
+             xmlns:hs="clr-namespace:HermitCrab.Tui.Styles"
              x:Class="HermitCrab.Tui.Views.Shell.CommandRow"
              x:DataType="sh:ShellViewModel">
-  <TextBlock Margin="1,0" Foreground="{DynamicResource Hc.Neutral400}" TextTrimming="CharacterEllipsis"
-             Text="{Binding Status.Message}" />
+  <Panel>
+    <StackPanel Orientation="Horizontal"
+                IsVisible="{Binding Overlay, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=CommandLine}">
+      <TextBlock Foreground="{DynamicResource Hc.Accent}" Text=":" />
+      <TextBlock Classes="id" Text="{Binding CommandLine.Text}" />
+      <TextBlock Classes="cursor" Text=" " />
+      <TextBlock Classes="branch" Text="{Binding CommandLine.Ghost}" />
+    </StackPanel>
+    <StackPanel Orientation="Horizontal"
+                IsVisible="{Binding Overlay, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Filter}">
+      <TextBlock Foreground="{DynamicResource Hc.Accent}" Text="/ " />
+      <TextBlock Classes="id" Text="{Binding FilterText}" />
+      <TextBlock Classes="cursor" Text=" " />
+      <TextBlock Margin="1,0,0,0" Classes="branch"
+                 Text="text, state:drifted, kind:dotfile, backend:brew; -word excludes · ↵ keep · esc clear"
+                 IsVisible="{Binding FilterText, Converter={x:Static StringConverters.IsNullOrEmpty}}" />
+    </StackPanel>
+    <TextBlock Margin="1,0" Foreground="{DynamicResource Hc.Neutral400}" TextTrimming="CharacterEllipsis"
+               Text="{Binding Status.Message}">
+      <TextBlock.IsVisible>
+        <MultiBinding Converter="{x:Static BoolConverters.And}">
+          <Binding Path="Overlay" Converter="{x:Static hs:ValueConverters.IsNotEqual}" ConverterParameter="CommandLine" />
+          <Binding Path="Overlay" Converter="{x:Static hs:ValueConverters.IsNotEqual}" ConverterParameter="Filter" />
+        </MultiBinding>
+      </TextBlock.IsVisible>
+    </TextBlock>
+  </Panel>
 </UserControl>

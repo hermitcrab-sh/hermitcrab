@@ -9,6 +9,15 @@ namespace HermitCrab.Tui.Views.Shell;
 /// </summary>
 internal static class XamlCoverage
 {
-    public static bool Covers(ShellViewModel shell) =>
-        shell is { View: ShellView.Status, Layout: LayoutMode.Wide, Board: false, Overlay: Overlay.None };
+    /// <summary>The screen under the overlays, and the overlay over it, are both built.</summary>
+    public static bool Covers(ShellViewModel shell) => CoversScreen(shell) && CoversOverlay(shell.Overlay);
+
+    /// <summary>The screen under any overlay.</summary>
+    public static bool CoversScreen(ShellViewModel shell) =>
+        shell is { View: ShellView.Status, Layout: LayoutMode.Wide, Board: false };
+
+    /// <summary>Every overlay is built (Views/Overlays). The full-screen detail opens only in the compact layout,
+    /// so it shows in XAML once that layout does.</summary>
+    public static bool CoversOverlay(Overlay overlay) =>
+        overlay is Overlay.None or Overlay.CommandLine or Overlay.Filter or Overlay.Palette or Overlay.Confirm or Overlay.Help or Overlay.Detail;
 }

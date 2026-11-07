@@ -1,0 +1,24 @@
+<!-- The ? help: an accent-framed box in the middle of the screen, the navigation keys, a blank row, then every
+     command with a key. Any key closes it (ShellViewModel). What's on it comes from OverlayContentBuilder.Help. -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
+             xmlns:ov="clr-namespace:HermitCrab.Tui.Views.Overlays"
+             x:Class="HermitCrab.Tui.Views.Overlays.HelpDialog"
+             x:DataType="ov:HelpContent">
+  <hc:Pane IsActive="True" Title="Keys" Background="{DynamicResource Hc.Surface}">
+    <hc:Pane.Caption>
+      <TextBlock Classes="dim" Text="any key closes" />
+    </hc:Pane.Caption>
+    <ItemsControl Margin="1,0" ItemsSource="{Binding Rows}">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="ov:HelpRow">
+          <Grid ColumnDefinitions="9,*">
+            <TextBlock Grid.Column="0" Classes="hint-key" Text="{Binding Key}" />
+            <TextBlock Grid.Column="1" Classes="hint-label" Text="{Binding Label}" />
+          </Grid>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+  </hc:Pane>
+</UserControl>

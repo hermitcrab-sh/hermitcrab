@@ -6,6 +6,7 @@
         xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
         xmlns:v="clr-namespace:HermitCrab.Tui.Views.Shell"
         xmlns:vs="clr-namespace:HermitCrab.Tui.Views.Status"
+        xmlns:vo="clr-namespace:HermitCrab.Tui.Views.Overlays"
         x:Class="HermitCrab.Tui.Views.Shell.ShellWindow"
         x:DataType="sh:ShellViewModel"
         Background="{DynamicResource Hc.Bg}"
@@ -16,6 +17,7 @@
       <vs:WideStatusView Grid.Row="1" />
       <v:CommandRow Grid.Row="2" />
       <v:StatusBar Grid.Row="3" />
+      <vo:OverlayLayer Grid.Row="0" Grid.RowSpan="4" />
     </Grid>
     <Panel Name="Fallback" />
   </Panel>

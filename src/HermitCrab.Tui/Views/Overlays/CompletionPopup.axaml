@@ -1,0 +1,29 @@
+<!-- The command line's autocomplete popup (design 2a): anchored above the `:` line where the word being typed
+     starts, a surface box with a neutral-700 border, the candidates with their matches lit and their meta at the
+     right, and the footer. What's on it comes from OverlayContentBuilder.Completions. -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
+             xmlns:ov="clr-namespace:HermitCrab.Tui.Views.Overlays"
+             x:Class="HermitCrab.Tui.Views.Overlays.CompletionPopup"
+             x:DataType="ov:CompletionContent">
+  <UserControl.Styles>
+    <!-- A popup's border is neutral-700: lighter than a pane's neutral-800, and never the accent. -->
+    <Style Selector="hc|Pane.popup /template/ Border#PART_Frame">
+      <Setter Property="BorderBrush" Value="{DynamicResource Hc.Neutral700}" />
+    </Style>
+  </UserControl.Styles>
+
+  <hc:Pane Classes="popup" Background="{DynamicResource Hc.Surface}">
+    <Grid RowDefinitions="*,1">
+      <ItemsControl Grid.Row="0" ItemsSource="{Binding Rows}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="ov:ListRow">
+            <ov:ListRowView />
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <TextBlock Grid.Row="1" Margin="1,0" Classes="dim" Text="{Binding Footer}" />
+    </Grid>
+  </hc:Pane>
+</UserControl>

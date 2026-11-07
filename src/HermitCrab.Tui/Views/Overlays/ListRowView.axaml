@@ -1,0 +1,14 @@
+<!-- A palette or completion row: the label from the left with its matched characters accent-300, what goes with it
+     (a key, "package · brew · ✗") at the right, and the accent-900 band when it's the selected row. -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ov="clr-namespace:HermitCrab.Tui.Views.Overlays"
+             x:Class="HermitCrab.Tui.Views.Overlays.ListRowView"
+             x:DataType="ov:ListRow">
+  <Border Classes="row" Classes.selected="{Binding IsSelected}">
+    <Grid Margin="1,0" ColumnDefinitions="*,Auto">
+      <ov:PieceRun Grid.Column="0" Pieces="{Binding Label}" />
+      <ov:PieceRun Grid.Column="1" Pieces="{Binding Meta}" />
+    </Grid>
+  </Border>
+</UserControl>

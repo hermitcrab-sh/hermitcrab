@@ -1,0 +1,16 @@
+<!-- Everything ShellViewModel.Overlay can draw over the screen, on a canvas the size of the window. Only the open
+     overlay shows; OverlayLayer.axaml.cs puts it where the renderer draws it and gives it what it shows. The `:` and
+     `/` lines themselves are the command row (Views/Shell/CommandRow). Nothing here takes focus: the keys still go
+     to ShellViewModel.HandleKeyAsync. -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ov="clr-namespace:HermitCrab.Tui.Views.Overlays"
+             x:Class="HermitCrab.Tui.Views.Overlays.OverlayLayer">
+  <Canvas>
+    <ov:CompletionPopup Name="Completions" IsVisible="False" />
+    <ov:PalettePopup Name="Palette" IsVisible="False" />
+    <ov:HelpDialog Name="Help" IsVisible="False" />
+    <ov:DetailOverlay Name="Detail" IsVisible="False" />
+    <ov:ConfirmDialog Name="Confirm" IsVisible="False" />
+  </Canvas>
+</UserControl>

@@ -104,6 +104,12 @@
     <Setter Property="Foreground" Value="{DynamicResource Hc.Accent200}" />
   </Style>
 
+  <!-- The block cursor of a line being typed into (`:`, `/`, the palette's query): a space on accent-300. -->
+  <Style Selector="TextBlock.cursor">
+    <Setter Property="Background" Value="{DynamicResource Hc.Accent300}" />
+    <Setter Property="Foreground" Value="{DynamicResource Hc.Bg}" />
+  </Style>
+
   <!-- Key hints: the key accent-200, its label neutral-400. -->
   <Style Selector="TextBlock.hint-key">
     <Setter Property="Foreground" Value="{DynamicResource Hc.Accent200}" />

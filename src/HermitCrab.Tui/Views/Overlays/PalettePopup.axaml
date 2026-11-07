@@ -1,0 +1,32 @@
+<!-- The ^p command palette (design 1a): an accent-framed box two rows below the tab bar, the query with its block
+     cursor and "6 of 41", a rule, the matching commands with their keys, and the footer. What's on it comes from
+     OverlayContentBuilder.Palette; the keys go to ShellViewModel, which drives Avalloy's palette. -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
+             xmlns:ov="clr-namespace:HermitCrab.Tui.Views.Overlays"
+             x:Class="HermitCrab.Tui.Views.Overlays.PalettePopup"
+             x:DataType="ov:PaletteContent">
+  <hc:Pane IsActive="True" Background="{DynamicResource Hc.Surface}">
+    <Grid RowDefinitions="1,1,*,1">
+      <Grid Grid.Row="0" Margin="1,0" ColumnDefinitions="Auto,Auto,Auto,*,Auto">
+        <TextBlock Grid.Column="0" Foreground="{DynamicResource Hc.Accent}" Text="› " />
+        <TextBlock Grid.Column="1" Classes="id" Text="{Binding Query}" />
+        <TextBlock Grid.Column="2" Classes="cursor" Text=" " />
+        <TextBlock Grid.Column="4" Classes="dim" Text="{Binding Count}" />
+      </Grid>
+      <TextBlock Grid.Row="1" Foreground="{DynamicResource Hc.Neutral800}" Text="{Binding Rule}" />
+      <Panel Grid.Row="2">
+        <TextBlock Margin="1,0" Classes="dim" Text="No command matches." IsVisible="{Binding IsEmpty}" />
+        <ItemsControl ItemsSource="{Binding Rows}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="ov:ListRow">
+              <ov:ListRowView />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </Panel>
+      <TextBlock Grid.Row="3" Margin="1,0" Classes="dim" Text="{Binding Footer}" />
+    </Grid>
+  </hc:Pane>
+</UserControl>

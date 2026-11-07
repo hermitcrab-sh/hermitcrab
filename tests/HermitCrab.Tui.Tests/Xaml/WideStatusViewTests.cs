@@ -24,7 +24,7 @@ public sealed class WideStatusViewTests
 
     /// <param name="chezmoiState">Answer chezmoi's <c>managed</c> and <c>dump</c>, so a fix path reads as a real one
     /// rather than the fake transport's long "no rule for …" error.</param>
-    private static async Task<(ShellViewModel Shell, StatusRig.Rig Rig)> Build(string diff = Diff, bool chezmoiState = true)
+    internal static async Task<(ShellViewModel Shell, StatusRig.Rig Rig)> Build(string diff = Diff, bool chezmoiState = true)
     {
         var rig = StatusRig.Build();
         rig.Transport.Expect(c => c.Arguments.Contains("diff"), Results.Ok(diff));
@@ -202,9 +202,9 @@ public sealed class WideStatusViewTests
         await using var window = await XamlHost.Open(shell);
         await window.WaitFor("checked 0s ago");
 
-        await XamlHost.Ui(() => window.Console.Type('?'));
-        var screen = await window.WaitFor(_ => shell.Overlay == Overlay.Help, "the help overlay");
-        await MatchesRenderer(window, shell, new ScreenRenderer(), "with help open", corners: false);
+        await XamlHost.Ui(() => window.Console.Type('L'));
+        var screen = await window.WaitFor(_ => shell.View == ShellView.Log, "the Log");
+        await MatchesRenderer(window, shell, new ScreenRenderer(), "on the Log", corners: false);
         screen.Should().NotBeNull();
     }
 
@@ -229,7 +229,7 @@ public sealed class WideStatusViewTests
     /// every character (rounded corners read as square when <paramref name="corners"/>), every foreground of a
     /// visible character, and every background. <paramref name="maskDetail"/> leaves out the text inside the
     /// <c>[4]</c> pane, whose wrapping differs (see the wrapping test), keeping its frame, title and caption.</summary>
-    private static async Task MatchesRenderer(XamlHost.OpenWindow window, ShellViewModel shell, ScreenRenderer renderer, string when, bool corners = true, bool maskDetail = false)
+    internal static async Task MatchesRenderer(XamlHost.OpenWindow window, ShellViewModel shell, ScreenRenderer renderer, string when, bool corners = true, bool maskDetail = false)
     {
         var colors = await Colors();
         var problems = new List<string>();
@@ -273,7 +273,7 @@ public sealed class WideStatusViewTests
     private static string Mask(string row, int y, (int X0, int Y0, int X1, int Y1)? mask) =>
         mask is { } m && y >= m.Y0 && y < m.Y1 && row.Length >= m.X1 ? row[..m.X0] + new string(' ', m.X1 - m.X0) + row[m.X1..] : row;
 
-    private static List<string> Compare(Screen screen, CellBuffer expected, IReadOnlyDictionary<string, Color> colors, bool corners,
+    internal static List<string> Compare(Screen screen, CellBuffer expected, IReadOnlyDictionary<string, Color> colors, bool corners,
         (int X0, int Y0, int X1, int Y1)? mask = null)
     {
         var problems = new List<string>();
@@ -318,11 +318,11 @@ public sealed class WideStatusViewTests
     private static string Name(Color color, IReadOnlyDictionary<string, Color> colors) =>
         colors.FirstOrDefault(c => c.Value == color).Key ?? color.ToString();
 
-    private static Task<Dictionary<string, Color>> Colors() => XamlHost.Ui(() =>
+    internal static Task<Dictionary<string, Color>> Colors() => XamlHost.Ui(() =>
         Tokens.All.ToDictionary(t => t, t => ((ISolidColorBrush)Theme.Brush(t)).Color));
 
     private static string Row(Screen screen, string containing) => screen.Rows.Single(r => r.Contains(containing, StringComparison.Ordinal));
 
-    private static (int X, int Y) At(Screen screen, string text) =>
+    internal static (int X, int Y) At(Screen screen, string text) =>
         screen.Find(text) ?? throw new AssertFailedException($"`{text}` isn't on screen:\n{screen.Dump()}");
 }

@@ -9,6 +9,7 @@
 # Needs: macOS or Linux with tmux, chezmoi, brew, python3, Google Chrome (or CHROME=path) and the .NET 10 SDK.
 # Usage: tests/e2e/tui-screenshot.sh OUT_DIR [MODE...] [-- COLSxROWS]   (default modes: renderer xaml; 156x42)
 # HERMITCRAB=path/to/hermitcrab screenshots that executable (a Native AOT publish, say) instead of building.
+# KEYS='C-p f i x' sends those tmux keys once the screen has loaded, to screenshot an overlay (the palette, here).
 set -uo pipefail
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -58,6 +59,11 @@ for mode in "${modes[@]}"; do
   loaded=false
   for _ in $(seq 1 80); do tmux capture-pane -p -t "$session" | grep -qF "[3] Items · " && { loaded=true; break; }; sleep 0.25; done
   $loaded && sleep 4
+  if $loaded && [ -n "${KEYS:-}" ]; then
+    # shellcheck disable=SC2086 # one tmux key per word
+    tmux send-keys -t "$session" $KEYS
+    sleep 1
+  fi
   tmux capture-pane -e -p -t "$session" > "$out/$mode.ansi"
   tmux capture-pane -p -t "$session" > "$out/$mode.txt"
   tmux send-keys -t "$session" q

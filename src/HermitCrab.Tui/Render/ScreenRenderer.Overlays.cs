@@ -153,7 +153,7 @@ public sealed partial class ScreenRenderer
 
     // ── ? key help ───────────────────────────────────────────────────────────────────────────────────────
 
-    private static readonly (string Key, string Label)[] Navigation =
+    internal static readonly (string Key, string Label)[] Navigation =
     [
         ("j k ↑↓", "move the selection (in the detail panes: scroll)"),
         ("h l ←→", "close or open a group"),
@@ -187,7 +187,7 @@ public sealed partial class ScreenRenderer
     }
 
     // The palette labels name the selected item ("Fix selected · .zshrc"); the help describes the key in general.
-    private static string HelpLabel(ShellCommand command) => command.Id switch
+    internal static string HelpLabel(ShellCommand command) => command.Id switch
     {
         "fix.selected" => "fix the selected item (chezmoi apply)",
         "fix.group" => "fix the selected group; asks first if it would overwrite edits",
