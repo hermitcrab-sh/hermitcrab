@@ -20,15 +20,18 @@
               <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
                                 ContentTemplate="{TemplateBinding ContentTemplate}" Padding="{TemplateBinding Padding}" />
             </Border>
-            <Grid ColumnDefinitions="2,Auto,*,Auto,2" VerticalAlignment="Top">
-              <TextBlock Name="PART_Title" Grid.Column="1" Padding="1,0" Text="{TemplateBinding Title}"
-                         TextTrimming="CharacterEllipsis" Background="{TemplateBinding Background}"
-                         Foreground="{DynamicResource Hc.Neutral400}"
-                         IsVisible="{TemplateBinding Title, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-              <ContentPresenter Name="PART_Caption" Grid.Column="3" Padding="1,0" Content="{TemplateBinding Caption}"
-                                Background="{TemplateBinding Background}"
+            <!-- The caption keeps a cell of the edge before it; the title takes what's left and is cut, not
+                 ellipsed, when it doesn't fit, keeping its padding (as the renderer's frame cuts it). -->
+            <DockPanel Margin="2,0" VerticalAlignment="Top">
+              <ContentPresenter Name="PART_Caption" DockPanel.Dock="Right" Margin="1,0,0,0" Padding="1,0"
+                                Content="{TemplateBinding Caption}" Background="{TemplateBinding Background}"
                                 IsVisible="{TemplateBinding Caption, Converter={x:Static ObjectConverters.IsNotNull}}" />
-            </Grid>
+              <Border HorizontalAlignment="Left" Padding="1,0" Background="{TemplateBinding Background}"
+                      IsVisible="{TemplateBinding Title, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock Name="PART_Title" ClipToBounds="True" Text="{TemplateBinding Title}"
+                           Foreground="{DynamicResource Hc.Neutral400}" />
+              </Border>
+            </DockPanel>
           </Panel>
         </ControlTemplate>
       </Setter>

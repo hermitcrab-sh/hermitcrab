@@ -13,10 +13,16 @@ public static class StartupRenderer
     public static CellBuffer Loading(string? source, int width, int height, int tick)
     {
         var screen = new CellBuffer(width, height);
-        var text = $"{ScreenRenderer.Spinner[tick % ScreenRenderer.Spinner.Length]} Loading {source ?? "the spec repo"}…";
+        var text = $"{ScreenRenderer.Spinner[tick % ScreenRenderer.Spinner.Length]} {LoadingText(source)}";
         screen.Text(Math.Max(0, (width - text.Length) / 2), height / 2, text, Tokens.Neutral400);
         return screen;
     }
+
+    /// <summary>What the loading screen says after its spinner.</summary>
+    public static string LoadingText(string? source) => $"Loading {source ?? "the spec repo"}…";
+
+    /// <summary>The load-failed box's width on a terminal <paramref name="width"/> columns wide.</summary>
+    public static int BoxWidth(int width) => Math.Min(84, width - 4);
 
     /// <summary>
     /// Is this the first run? Either chezmoi can't name a source directory (it isn't installed), or it names one
@@ -30,8 +36,32 @@ public static class StartupRenderer
     public static CellBuffer Failed(WorkspaceLoad load, int width, int height)
     {
         var screen = new CellBuffer(width, height);
-        var boxWidth = Math.Min(84, width - 4);
+        var boxWidth = BoxWidth(width);
         var inner = boxWidth - 4;
+        var (title, lines) = Content(load, inner);
+
+        var height2 = Math.Min(lines.Count + 4, height - 2);
+        var x = (width - boxWidth) / 2;
+        var y = Math.Max(0, (height - height2) / 2);
+        screen.Frame(x, y, boxWidth, height2, true, [new(title, Tokens.Accent300, Tokens.Surface)], bg: Tokens.Surface);
+        for (var i = 0; i < height2 - 4 && i < lines.Count; i++)
+        {
+            screen.Segs(x + 2, y + 1 + i, lines[i].Select(s => s with { Bg = Tokens.Surface }), inner);
+        }
+
+        screen.Segs(x + 2, y + height2 - 2, Footer.Select(s => s with { Bg = Tokens.Surface }));
+        return screen;
+    }
+
+    /// <summary>The keys the welcome and load-failed screens take, at the foot of the box.</summary>
+    public static IReadOnlyList<Seg> Footer { get; } =
+    [
+        new("r", Tokens.Accent200), new(" try again   ", Tokens.Neutral400), new("q", Tokens.Accent200), new(" quit", Tokens.Neutral400),
+    ];
+
+    /// <summary>The welcome or load-failed box's title and lines, wrapped to <paramref name="inner"/> columns.</summary>
+    public static (string Title, List<List<Seg>> Lines) Content(WorkspaceLoad load, int inner)
+    {
         var lines = new List<List<Seg>>();
         string title;
 
@@ -72,21 +102,7 @@ public static class StartupRenderer
             Add(lines, "Fix the file, then press r to load it again. `hermitcrab validate` reports the same problems.", Tokens.Neutral400, inner);
         }
 
-        var height2 = Math.Min(lines.Count + 4, height - 2);
-        var x = (width - boxWidth) / 2;
-        var y = Math.Max(0, (height - height2) / 2);
-        screen.Frame(x, y, boxWidth, height2, true, [new(title, Tokens.Accent300, Tokens.Surface)], bg: Tokens.Surface);
-        for (var i = 0; i < height2 - 4 && i < lines.Count; i++)
-        {
-            screen.Segs(x + 2, y + 1 + i, lines[i].Select(s => s with { Bg = Tokens.Surface }), inner);
-        }
-
-        screen.Segs(x + 2, y + height2 - 2,
-        [
-            new("r", Tokens.Accent200, Tokens.Surface), new(" try again   ", Tokens.Neutral400, Tokens.Surface),
-            new("q", Tokens.Accent200, Tokens.Surface), new(" quit", Tokens.Neutral400, Tokens.Surface),
-        ]);
-        return screen;
+        return (title, lines);
     }
 
     private static void Add(List<List<Seg>> lines, string text, string fg, int width) =>

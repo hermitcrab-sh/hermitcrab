@@ -1,0 +1,19 @@
+<!-- The board view (v, design 1c, screenshot 05): four equal columns — Drifted, Missing, Can't check, Manual — of
+     cards, one-cell gaps between, and the drawer below. Ok items are only counted, in the header. The column widths
+     and the drawer's height follow the terminal's (BoardView.axaml.cs). -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
+             xmlns:vb="clr-namespace:HermitCrab.Tui.Views.Board"
+             x:Class="HermitCrab.Tui.Views.Board.BoardView"
+             x:DataType="sh:ShellViewModel">
+  <Grid Name="Body" Margin="0,1,0,0" RowDefinitions="*,6">
+    <Grid Name="Columns" Grid.Row="0" ColumnDefinitions="*,1,*,1,*,1,*">
+      <vb:BoardColumnView Grid.Column="0" Group="Drifted" />
+      <vb:BoardColumnView Grid.Column="2" Group="Missing" />
+      <vb:BoardColumnView Grid.Column="4" Group="CantCheck" />
+      <vb:BoardColumnView Grid.Column="6" Group="Manual" />
+    </Grid>
+    <vb:BoardDrawer Grid.Row="1" />
+  </Grid>
+</UserControl>

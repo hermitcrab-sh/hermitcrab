@@ -1,0 +1,42 @@
+<!-- The screens before the status screen (StartupRenderer's): the loading line with its spinner, centred; and the
+     first-run welcome or the load error, in a box centred on the surface ground with r and q at its foot.
+     Positions and the box's lines are StartupView.axaml.cs's, from StartupRenderer. -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
+             xmlns:vst="clr-namespace:HermitCrab.Tui.Views.Startup"
+             x:Class="HermitCrab.Tui.Views.Startup.StartupView"
+             Background="{DynamicResource Hc.Bg}">
+  <UserControl.DataTemplates>
+    <DataTemplate DataType="vst:StartupLine">
+      <ItemsControl MinHeight="1" ItemsSource="{Binding Segments}">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate>
+            <StackPanel Orientation="Horizontal" />
+          </ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vst:StartupSegment">
+            <TextBlock Text="{Binding Text}" Foreground="{Binding Foreground}" />
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </DataTemplate>
+  </UserControl.DataTemplates>
+
+  <Panel>
+    <StackPanel Name="Loading" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Top">
+      <TextBlock Classes="value" Text="{Binding Frame, Source={x:Static hc:BusySpinner.Shared}}" />
+      <TextBlock Name="LoadingText" Classes="value" />
+    </StackPanel>
+
+    <hc:Pane Name="Box" IsActive="True" HorizontalAlignment="Left" VerticalAlignment="Top"
+             Background="{DynamicResource Hc.Surface}" IsVisible="False">
+      <!-- The lines, a blank row, then the keys. -->
+      <Grid Margin="1,0" RowDefinitions="*,1,1">
+        <ItemsControl Name="Lines" Grid.Row="0" ClipToBounds="True" />
+        <ItemsControl Name="Footer" Grid.Row="2" />
+      </Grid>
+    </hc:Pane>
+  </Panel>
+</UserControl>

@@ -1,0 +1,93 @@
+<!-- One board column (design 1c): a pane titled with its state's glyph, name and card count in the state's colour
+     (the focused column has the accent border), its cards, a "+3 more" line when they don't all fit, and its bulk
+     action on the last row. Cards, title, focus and scrolling are kept by BoardColumnView.axaml.cs. -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:st="clr-namespace:HermitCrab.Ui.Status;assembly=HermitCrab.Ui"
+             xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
+             xmlns:hs="clr-namespace:HermitCrab.Tui.Styles"
+             xmlns:vb="clr-namespace:HermitCrab.Tui.Views.Board"
+             x:Class="HermitCrab.Tui.Views.Board.BoardColumnView">
+  <UserControl.Styles>
+    <!-- The title is in its state's colour, focused or not. -->
+    <Style Selector="hc|Pane.Drifted /template/ TextBlock#PART_Title">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.DriftedFg}" />
+    </Style>
+    <Style Selector="hc|Pane.Missing /template/ TextBlock#PART_Title">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.MissingFg}" />
+    </Style>
+    <Style Selector="hc|Pane.CantCheck /template/ TextBlock#PART_Title">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.CantCheckFg}" />
+    </Style>
+    <Style Selector="hc|Pane.Manual /template/ TextBlock#PART_Title">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.ManualFg}" />
+    </Style>
+
+    <!-- A card's edges: neutral-800; dashed and neutral-700 when it can't be checked; accent-600 when selected.
+         Its text and band are the list row's (Styles/HermitCrab.axaml: Border.row). -->
+    <!-- :is(), so the FillLine edges (a TextBlock) match too. A side's glyph is set here, not on the element, so
+         the can't-check style can change it. -->
+    <Style Selector="Border.card TextBlock.side">
+      <Setter Property="Text" Value="│" />
+    </Style>
+    <Style Selector="Border.card :is(TextBlock).edge">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral800}" />
+    </Style>
+    <Style Selector="Border.card.cantcheck :is(TextBlock).edge">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral700}" />
+    </Style>
+    <Style Selector="Border.card.cantcheck TextBlock.side">
+      <Setter Property="Text" Value="┆" />
+    </Style>
+    <Style Selector="Border.card.cantcheck hc|FillLine.edge">
+      <Setter Property="Glyph" Value="┄" />
+    </Style>
+    <Style Selector="Border.card.selected :is(TextBlock).edge">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Accent600}" />
+    </Style>
+  </UserControl.Styles>
+
+  <hc:Pane Name="Frame">
+    <Grid RowDefinitions="*,1,1">
+      <ScrollViewer Name="Scroller" Grid.Row="0" Margin="1,0" VerticalAlignment="Top">
+        <ItemsControl Name="Cards">
+          <ItemsControl.ItemTemplate>
+            <!-- ╭──────╮ / │ ~ id │ / │ kind · backend │ / ╰──────╯ -->
+            <DataTemplate x:DataType="st:ItemViewModel">
+              <Border Classes="row card" Height="4" Classes.selected="{Binding IsSelected}"
+                      Classes.cantcheck="{Binding Group, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=CantCheck}">
+                <Grid ColumnDefinitions="1,1,1,1,*,1,1" RowDefinitions="1,1,1,1">
+                  <TextBlock Grid.Row="0" Grid.Column="0" Classes="edge" Text="╭" />
+                  <hc:FillLine Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="5" Classes="edge" />
+                  <TextBlock Grid.Row="0" Grid.Column="6" Classes="edge" Text="╮" />
+                  <TextBlock Grid.Row="1" Grid.Column="0" Classes="edge side" />
+                  <TextBlock Grid.Row="1" Grid.Column="6" Classes="edge side" />
+                  <TextBlock Grid.Row="2" Grid.Column="0" Classes="edge side" />
+                  <TextBlock Grid.Row="2" Grid.Column="6" Classes="edge side" />
+                  <TextBlock Grid.Row="3" Grid.Column="0" Classes="edge" Text="╰" />
+                  <hc:FillLine Grid.Row="3" Grid.Column="1" Grid.ColumnSpan="5" Classes="edge" />
+                  <TextBlock Grid.Row="3" Grid.Column="6" Classes="edge" Text="╯" />
+
+                  <TextBlock Grid.Row="1" Grid.Column="2"
+                             Text="{Binding Glyph, Converter={x:Static hs:ValueConverters.GlyphText}}"
+                             Foreground="{Binding Group, Converter={x:Static hs:GroupConverter.Brush}}" />
+                  <TextBlock Grid.Row="1" Grid.Column="4" Classes="id" TextTrimming="CharacterEllipsis" Text="{Binding Id}" />
+                  <TextBlock Grid.Row="2" Grid.Column="2" Grid.ColumnSpan="3" Classes="meta" TextTrimming="CharacterEllipsis">
+                    <TextBlock.Text>
+                      <MultiBinding Converter="{x:Static vb:LayoutMultiConverters.CardMeta}">
+                        <Binding Path="KindLabel" />
+                        <Binding Path="BackendLabel" />
+                      </MultiBinding>
+                    </TextBlock.Text>
+                  </TextBlock>
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+      <TextBlock Name="More" Grid.Row="1" Margin="1,0" Classes="dim" ClipToBounds="True" />
+      <TextBlock Name="Footer" Grid.Row="2" Margin="1,0" Classes="dim" TextTrimming="CharacterEllipsis" />
+    </Grid>
+  </hc:Pane>
+</UserControl>

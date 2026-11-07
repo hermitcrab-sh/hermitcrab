@@ -1,13 +1,15 @@
 <!-- The machine tab bar (design 2a, row 1): the active host's tab with its transport and badges, + host, and the
-     view tabs at the right. Wide layout only; narrow shortens the labels (a later hunt). -->
+     view tabs at the right. Narrow and compact shorten it (design § Status — narrow): the host's first word, no
+     transport or + host, and the current view's name alone. -->
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
              xmlns:hs="clr-namespace:HermitCrab.Tui.Styles"
+             xmlns:vb="clr-namespace:HermitCrab.Tui.Views.Board"
              x:Class="HermitCrab.Tui.Views.Shell.TabBar"
              x:DataType="sh:ShellViewModel">
   <UserControl.Styles>
-    <Style Selector="StackPanel#HostTab > TextBlock">
+    <Style Selector="StackPanel#HostTab TextBlock">
       <Setter Property="Background" Value="{DynamicResource Hc.Accent900}" />
     </Style>
     <Style Selector="StackPanel#Views > TextBlock">
@@ -25,11 +27,17 @@
   <Grid ColumnDefinitions="Auto,*,Auto">
     <StackPanel Grid.Column="0" Orientation="Horizontal">
       <StackPanel Name="HostTab" Orientation="Horizontal">
-        <TextBlock Foreground="{DynamicResource Hc.Accent100}" Text="{Binding Status.Host, StringFormat=' {0} '}" />
-        <TextBlock Foreground="{DynamicResource Hc.Accent300}" Text="local "
-                   IsVisible="{Binding Status.Mode, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=LOCAL}" />
-        <TextBlock Foreground="{DynamicResource Hc.Accent300}" Text="ssh "
-                   IsVisible="{Binding Status.Mode, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=SSH}" />
+        <TextBlock Foreground="{DynamicResource Hc.Accent100}" Text="{Binding Status.Host, StringFormat=' {0} '}"
+                   IsVisible="{Binding Layout, Converter={x:Static vb:LayoutConverters.IsWide}}" />
+        <TextBlock Foreground="{DynamicResource Hc.Accent100}"
+                   Text="{Binding Status.Host, Converter={x:Static vb:LayoutConverters.ShortHost}, StringFormat=' {0} '}"
+                   IsVisible="{Binding Layout, Converter={x:Static vb:LayoutConverters.IsNotWide}}" />
+        <StackPanel Orientation="Horizontal" IsVisible="{Binding Layout, Converter={x:Static vb:LayoutConverters.IsWide}}">
+          <TextBlock Foreground="{DynamicResource Hc.Accent300}" Text="local "
+                     IsVisible="{Binding Status.Mode, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=LOCAL}" />
+          <TextBlock Foreground="{DynamicResource Hc.Accent300}" Text="ssh "
+                     IsVisible="{Binding Status.Mode, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=SSH}" />
+        </StackPanel>
         <!-- Badges: the non-zero drifted and missing counts, or a green ✓ when nothing needs fixing.
              Groups are in DisplayGroups.Order: Drifted, Missing, Can't check, Manual, Ok. -->
         <TextBlock Foreground="{DynamicResource Hc.DriftedFg}" Text="{Binding Status.Groups[0].Count, StringFormat='~{0} '}"
@@ -48,10 +56,12 @@
           </TextBlock.IsVisible>
         </TextBlock>
       </StackPanel>
-      <TextBlock Margin="2,0,0,0" Foreground="{DynamicResource Hc.Neutral700}" Text="+ host" />
+      <TextBlock Margin="2,0,0,0" Foreground="{DynamicResource Hc.Neutral700}" Text="+ host"
+                 IsVisible="{Binding Layout, Converter={x:Static vb:LayoutConverters.IsWide}}" />
     </StackPanel>
 
-    <StackPanel Name="Views" Grid.Column="2" Orientation="Horizontal">
+    <StackPanel Name="Views" Grid.Column="2" Orientation="Horizontal"
+                IsVisible="{Binding Layout, Converter={x:Static vb:LayoutConverters.IsWide}}">
       <TextBlock Text="Status"
                  Classes.active="{Binding View, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Status}" />
       <TextBlock Text="  Spec" Classes="unavailable" />
@@ -61,5 +71,8 @@
                  Classes.active="{Binding View, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Settings}"
                  Classes.unavailable="{Binding Settings, Converter={x:Static ObjectConverters.IsNull}}" />
     </StackPanel>
+    <TextBlock Grid.Column="2" Foreground="{DynamicResource Hc.Neutral500}"
+               Text="{Binding View, Converter={x:Static vb:LayoutConverters.ViewLabel}}"
+               IsVisible="{Binding Layout, Converter={x:Static vb:LayoutConverters.IsNotWide}}" />
   </Grid>
 </UserControl>

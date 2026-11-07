@@ -11,6 +11,7 @@ using HermitCrab.Engine.Transport;
 using HermitCrab.Tui.Controls;
 using HermitCrab.Tui.Host;
 using HermitCrab.Tui.Render;
+using HermitCrab.Tui.Views.Startup;
 using HermitCrab.Ui.Settings;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
@@ -24,9 +25,9 @@ namespace HermitCrab.Tui.Views.Shell;
 /// to the view models. No control takes keyboard focus or writes selection back: the view models own keys, focus,
 /// selection and scrolling, so every key behaves as it does under the renderer and its tests stay valid.
 ///
-/// <para>What isn't built in XAML yet (<see cref="XamlCoverage"/>) — the startup screens, narrow and compact
-/// layouts, the board, overlays, Settings and the Log — is painted by the cell renderer in this same window until
-/// its hunt replaces it.</para>
+/// <para>What isn't built in XAML yet (<see cref="XamlCoverage"/>) — Settings below 120 columns — is painted by
+/// the cell renderer in this same window until it is. Before the shell exists, <see cref="StartupView"/> shows
+/// loading, the welcome or the load error.</para>
 /// </summary>
 public sealed partial class ShellWindow : Window
 {
@@ -241,6 +242,7 @@ public sealed partial class ShellWindow : Window
                 shell.Resize(width, height);
             }
 
+            this.FindControl<StartupView>("Startup")!.IsVisible = false;
             var xaml = XamlCoverage.Covers(shell);
             screen.IsVisible = xaml;
             _surface.IsVisible = !xaml;
@@ -253,7 +255,16 @@ public sealed partial class ShellWindow : Window
         }
 
         screen.IsVisible = false;
-        _surface.IsVisible = true;
-        _surface.Paint(_failed is { } failed ? StartupRenderer.Failed(failed, width, height) : StartupRenderer.Loading(_source, width, height, _tick));
+        _surface.IsVisible = false;
+        var startup = this.FindControl<StartupView>("Startup")!;
+        startup.IsVisible = true;
+        if (_failed is { } failed)
+        {
+            startup.ShowFailed(failed);
+        }
+        else
+        {
+            startup.ShowLoading(_source);
+        }
     }
 }

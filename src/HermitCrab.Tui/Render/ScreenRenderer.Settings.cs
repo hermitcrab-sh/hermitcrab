@@ -150,7 +150,7 @@ public sealed partial class ScreenRenderer
         }
     }
 
-    private static string Home(string path)
+    internal static string Home(string path)
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         return home.Length > 0 && path.StartsWith(home, StringComparison.Ordinal) ? "~" + path[home.Length..] : path;

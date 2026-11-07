@@ -55,9 +55,10 @@ failures=0
 for mode in "${modes[@]}"; do
   tmux new-session -d -s "$session" -x "$cols" -y "$rows" \
     "HOME='$home' HERMITCRAB_PREFS_DIR='$home/prefs' HERMITCRAB_TUI='$mode' TERM=xterm-256color COLORTERM=truecolor $tui 2> '$out/$mode.stderr'; sleep 30"
-  # Both views title the Items pane with its count once loaded; then give the checks a moment to stream in.
+  # Once loaded, the wide layout titles the Items pane with its count, and the narrow ones show the list's group
+  # headers; then give the checks a moment to stream in.
   loaded=false
-  for _ in $(seq 1 80); do tmux capture-pane -p -t "$session" | grep -qF "[3] Items · " && { loaded=true; break; }; sleep 0.25; done
+  for _ in $(seq 1 80); do tmux capture-pane -p -t "$session" | grep -qE "\[3\] Items · |^ ▾ " && { loaded=true; break; }; sleep 0.25; done
   $loaded && sleep 4
   if $loaded && [ -n "${KEYS:-}" ]; then
     # shellcheck disable=SC2086 # one tmux key per word

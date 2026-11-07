@@ -5,20 +5,30 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
         xmlns:v="clr-namespace:HermitCrab.Tui.Views.Shell"
-        xmlns:vs="clr-namespace:HermitCrab.Tui.Views.Status"
+        xmlns:vb="clr-namespace:HermitCrab.Tui.Views.Board"
         xmlns:vo="clr-namespace:HermitCrab.Tui.Views.Overlays"
+        xmlns:vl="clr-namespace:HermitCrab.Tui.Views.Log"
+        xmlns:vset="clr-namespace:HermitCrab.Tui.Views.Settings"
+        xmlns:vst="clr-namespace:HermitCrab.Tui.Views.Startup"
+        xmlns:hs="clr-namespace:HermitCrab.Tui.Styles"
         x:Class="HermitCrab.Tui.Views.Shell.ShellWindow"
         x:DataType="sh:ShellViewModel"
         Background="{DynamicResource Hc.Bg}"
         Foreground="{DynamicResource Hc.Text}">
   <Panel>
     <Grid Name="Screen" RowDefinitions="1,*,1,1" IsVisible="False">
-      <v:TabBar Grid.Row="0" />
-      <vs:WideStatusView Grid.Row="1" />
+      <vb:StatusHeader Grid.Row="0" />
+      <vb:StatusLayouts Grid.Row="1" />
+      <vl:LogView Grid.Row="1"
+                  IsVisible="{Binding View, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Log}" />
+      <vset:SettingsView Grid.Row="1"
+                         IsVisible="{Binding View, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Settings}" />
       <v:CommandRow Grid.Row="2" />
       <v:StatusBar Grid.Row="3" />
       <vo:OverlayLayer Grid.Row="0" Grid.RowSpan="4" />
     </Grid>
+    <!-- Loading, the first-run welcome and the load error: before there's a shell. -->
+    <vst:StartupView Name="Startup" IsVisible="False" />
     <Panel Name="Fallback" />
   </Panel>
 </Window>

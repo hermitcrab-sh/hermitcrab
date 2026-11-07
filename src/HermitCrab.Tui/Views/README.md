@@ -25,13 +25,15 @@ controls and XAML. Until the cut-over the renderer stays the default; `HERMITCRA
 
 | Folder | What | Who |
 | --- | --- | --- |
-| `Controls/` | Reusable controls: `Pane` (the framed pane with an inset title and caption), `PaneScroll`, `BusySpinner` | shared; add, don't fork |
+| `Controls/` | Reusable controls: `Pane` (the framed pane with an inset title and caption), `PaneScroll`, `BusySpinner`, `FillLine` (a glyph repeated across a row: rules, card edges) | shared; add, don't fork |
 | `Styles/` | `HermitCrab.axaml` (the `Pane` theme, text/row/hint classes) and `Converters.cs` | shared; add, don't fork |
 | `Views/Shell/` | `ShellWindow`, `TabBar`, `CommandRow`, `StatusBar`, `XamlCoverage` | foundation; the cut-over removes the fallback |
-| `Views/Status/` | The wide Status screen and its five panes, `DetailSplit` | foundation |
+| `Views/Status/` | The wide Status screen and its five panes, `DetailSplit`, and `ItemRows` (the list itself, framed by `ItemsPane` when wide and bare when narrow) | foundation |
 | `Views/Board/` | The board view (`v`) and narrow/compact Status layouts | hunt: narrow, compact and board |
 | `Views/Overlays/` | Palette, `:` command line and completions, confirm, help, `/` filter, compact detail | hunt: overlays |
-| `Views/Settings/`, `Views/Log/`, `Views/Startup/` | Settings, the Log, loading / welcome / load-failed | hunt: Settings, Log and startup |
+| `Views/Settings/` | Settings (`,`): Sections, the form (backends table, toggles, the Spec repo field), help | hunt: Settings, Log and startup |
+| `Views/Log/` | The Log (`L`), following the end or scrolled by `LogScroll` | hunt: Settings, Log and startup |
+| `Views/Startup/` | Loading, the first-run welcome and the load error, before there's a shell; words from `StartupRenderer.Content` | hunt: Settings, Log and startup |
 
 A parallel hunt that needs a shared style or converter adds it to `Styles/` (keep additions small and named by
 role, so two hunts' additions merge cleanly) and a shared control to `Controls/`.

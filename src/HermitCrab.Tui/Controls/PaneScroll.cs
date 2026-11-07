@@ -11,10 +11,11 @@ namespace HermitCrab.Tui.Controls;
 /// <c>DiffScroll</c>), and shows <c>3–10/24</c> in the pane's caption while there's more than fits. The view model
 /// only knows the keys pressed, not how many lines there are, so the offset is clamped here and the clamped
 /// value written back, as the renderer does: a <c>k</c> after scrolling past the end then moves at once.
+/// A scroller with no pane (the narrow detail split) gets the clamping without the caption.
 /// </summary>
 public sealed class PaneScroll
 {
-    private readonly Pane _pane;
+    private readonly Pane? _pane;
     private readonly ScrollViewer _scroller;
     private readonly string _property;
     private readonly Func<int> _get;
@@ -22,7 +23,7 @@ public sealed class PaneScroll
     private INotifyPropertyChanged? _owner;
 
     /// <param name="property">The view model property's name, to follow its changes.</param>
-    public PaneScroll(Pane pane, ScrollViewer scroller, string property, Func<int> get, Action<int> set)
+    public PaneScroll(Pane? pane, ScrollViewer scroller, string property, Func<int> get, Action<int> set)
     {
         _pane = pane;
         _scroller = scroller;
@@ -65,8 +66,9 @@ public sealed class PaneScroll
 
     private void Apply()
     {
+        // A hidden scroller (the other layout's detail) keeps its last extent; it mustn't clamp the offset to it.
         var height = (int)_scroller.Viewport.Height;
-        if (_owner is null || height <= 0)
+        if (_owner is null || height <= 0 || !_scroller.IsEffectivelyVisible)
         {
             return;
         }
@@ -79,6 +81,11 @@ public sealed class PaneScroll
         }
 
         _scroller.Offset = new Vector(0, scroll);
+        if (_pane is null)
+        {
+            return;
+        }
+
         if (lines > height)
         {
             _caption.Text = $"{scroll + 1}–{Math.Min(lines, scroll + height)}/{lines}";

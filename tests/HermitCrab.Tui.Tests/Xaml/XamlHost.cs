@@ -40,37 +40,38 @@ internal static class XamlHost
     public static Task Ui(Action action) => Dispatcher.UIThread.InvokeAsync(action).GetTask();
 
     /// <summary>Open a <see cref="ShellWindow"/> on <paramref name="shell"/>, at the terminal size given.</summary>
-    public static async Task<OpenWindow> Open(ShellViewModel shell, ushort columns = Columns, ushort rows = Rows)
-    {
-        var console = Console;
-        await OneWindow.WaitAsync();
-        try
+    public static Task<OpenWindow> Open(ShellViewModel shell, ushort columns = Columns, ushort rows = Rows) =>
+        OpenWith(() =>
         {
-            var window = await Ui(() =>
-            {
-                if (console.Size.Width != columns || console.Size.Height != rows)
-                {
-                    console.Resize(columns, rows);
-                }
+            var w = new ShellWindow();
+            w.Show();
+            w.Present(shell);
+            return w;
+        }, columns, rows);
 
-                console.Forget();
-                var w = new ShellWindow();
-                w.Show();
-                w.Present(shell);
-                return w;
-            });
-            return new OpenWindow(window, console);
-        }
-        catch
+    /// <summary>Open the window <paramref name="create"/> makes without presenting a shell: one that loads its own,
+    /// for the startup screens.</summary>
+    public static Task<OpenWindow> Open(Func<ShellWindow> create, ushort columns = Columns, ushort rows = Rows) =>
+        OpenWith(() =>
         {
-            OneWindow.Release();
-            throw;
-        }
-    }
+            var w = create();
+            w.Show();
+            return w;
+        }, columns, rows);
 
     /// <summary>Open a bare window holding <paramref name="content"/> (made on the UI thread) over
     /// <paramref name="dataContext"/>: one view on its own, at the size it would have on screen.</summary>
-    public static async Task<OpenWindow> OpenContent(Func<Control> content, object dataContext, ushort columns, ushort rows)
+    public static Task<OpenWindow> OpenContent(Func<Control> content, object dataContext, ushort columns, ushort rows) =>
+        OpenWith(() =>
+        {
+            var w = new Window { Content = content(), DataContext = dataContext, Background = Theme.Brush(Tokens.Bg) };
+            w.Show();
+            return w;
+        }, columns, rows);
+
+    /// <summary>Wait for the console, size it, and show the window <paramref name="show"/> makes on the UI thread.
+    /// The console is forgotten first, so the new window's first frame isn't confused with the last one's.</summary>
+    private static async Task<OpenWindow> OpenWith(Func<Window> show, ushort columns, ushort rows)
     {
         var console = Console;
         await OneWindow.WaitAsync();
@@ -84,9 +85,7 @@ internal static class XamlHost
                 }
 
                 console.Forget();
-                var w = new Window { Content = content(), DataContext = dataContext, Background = Theme.Brush(Tokens.Bg) };
-                w.Show();
-                return w;
+                return show();
             });
             return new OpenWindow(window, console);
         }
@@ -158,6 +157,14 @@ internal static class XamlHost
             }
 
             throw new AssertFailedException($"Waited 5 s for {what}; the screen was:\n{last?.Dump() ?? "(nothing rendered)"}");
+        }
+
+        /// <summary>Resize the terminal under the window, as a terminal resizes, and wait for a frame of the new
+        /// size.</summary>
+        public async Task<Screen> Resize(ushort columns, ushort rows)
+        {
+            await Ui(() => Console.Resize(columns, rows));
+            return await WaitFor(s => s.Width == columns && s.Height == rows, $"a {columns}×{rows} frame");
         }
 
         /// <summary>Wait for a frame showing <paramref name="text"/>.</summary>

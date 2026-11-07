@@ -195,16 +195,20 @@ public sealed class WideStatusViewTests
         await MatchesRenderer(window, shell, renderer, "after scrolling past the end and back");
     }
 
+    /// <summary>Settings in the narrow layout (its help under the form, no Sections pane) is built by none of the
+    /// XAML hunts, so it's what's left to show the fallback; the cut-over deletes both.</summary>
     [TestMethod]
     public async Task Screens_not_built_in_xaml_yet_fall_back_to_the_renderer()
     {
-        var (shell, _) = await Build();
-        await using var window = await XamlHost.Open(shell);
-        await window.WaitFor("checked 0s ago");
+        var (shell, rig) = await Build();
+        shell.Settings = new HermitCrab.Ui.Settings.SettingsViewModel(new HermitCrab.Ui.Settings.HermitCrabPreferences(), "/prefs/preferences.json",
+            rig.Status, _ => Task.FromResult<IReadOnlyList<HermitCrab.Engine.Backends.BackendStatus>>([]));
+        await using var window = await XamlHost.Open(shell, columns: 80, rows: 24);
+        await window.WaitFor(s => s.Width == 80, "an 80-column frame");
 
-        await XamlHost.Ui(() => window.Console.Type('L'));
-        var screen = await window.WaitFor(_ => shell.View == ShellView.Log, "the Log");
-        await MatchesRenderer(window, shell, new ScreenRenderer(), "on the Log", corners: false);
+        await XamlHost.Ui(() => window.Console.Type(','));
+        var screen = await window.WaitFor(_ => shell.View == ShellView.Settings, "narrow Settings");
+        await MatchesRenderer(window, shell, new ScreenRenderer(), "on narrow Settings", corners: false);
         screen.Should().NotBeNull();
     }
 
@@ -225,11 +229,26 @@ public sealed class WideStatusViewTests
 
     // ── Comparing with the renderer ──────────────────────────────────────────────────────────────────────
 
+    /// <summary>A region of the screen to leave out: (left, top, right, bottom), exclusive at the end.</summary>
+    internal readonly record struct Region(int X0, int Y0, int X1, int Y1)
+    {
+        public bool Contains(int x, int y) => y >= Y0 && y < Y1 && x >= X0 && x < X1;
+    }
+
     /// <summary>The XAML screen, once settled, equals what <paramref name="renderer"/> draws for the shell now:
     /// every character (rounded corners read as square when <paramref name="corners"/>), every foreground of a
     /// visible character, and every background. <paramref name="maskDetail"/> leaves out the text inside the
-    /// <c>[4]</c> pane, whose wrapping differs (see the wrapping test), keeping its frame, title and caption.</summary>
-    internal static async Task MatchesRenderer(XamlHost.OpenWindow window, ShellViewModel shell, ScreenRenderer renderer, string when, bool corners = true, bool maskDetail = false)
+    /// <c>[4]</c> pane, whose wrapping differs (see the wrapping test), keeping its frame, title and caption;
+    /// <paramref name="masks"/> picks any other regions of the renderer's screen to leave out.</summary>
+    internal static Task MatchesRenderer(XamlHost.OpenWindow window, ShellViewModel shell, ScreenRenderer renderer, string when,
+        bool corners = true, bool maskDetail = false, Func<CellBuffer, IEnumerable<Region>>? masks = null) =>
+        MatchesRenderer(window, () => renderer.Render(shell, shell.Columns, shell.Rows, 0), when, corners, maskDetail, masks);
+
+    /// <summary>The same for a screen that doesn't come from <see cref="ScreenRenderer.Render"/> alone, such as
+    /// <see cref="StartupRenderer"/>'s: <paramref name="draw"/> is asked again each try, on the UI thread, since
+    /// it reads the state as it is then.</summary>
+    internal static async Task MatchesRenderer(XamlHost.OpenWindow window, Func<CellBuffer> draw, string when, bool corners = true,
+        bool maskDetail = false, Func<CellBuffer, IEnumerable<Region>>? masks = null)
     {
         var colors = await Colors();
         var problems = new List<string>();
@@ -239,8 +258,9 @@ public sealed class WideStatusViewTests
         for (var attempt = 0; attempt < 10; attempt++)
         {
             screen = await window.Settled();
-            expected = await XamlHost.Ui(() => renderer.Render(shell, shell.Columns, shell.Rows, 0));
-            problems = Compare(screen, expected, colors, corners, maskDetail ? DetailBody(expected) : null);
+            expected = await XamlHost.Ui(draw);
+            var regions = (masks?.Invoke(expected) ?? []).Concat(maskDetail ? [DetailBody(expected)] : []).ToList();
+            problems = Compare(screen, expected, colors, corners, regions);
             if (problems.Count == 0)
             {
                 return;
@@ -257,8 +277,8 @@ public sealed class WideStatusViewTests
         throw new AssertFailedException(report.ToString());
     }
 
-    /// <summary>The inside of the renderer's <c>[4]</c> pane: (left, top, right, bottom), exclusive at the end.</summary>
-    private static (int X0, int Y0, int X1, int Y1) DetailBody(CellBuffer expected)
+    /// <summary>The inside of the renderer's <c>[4]</c> pane.</summary>
+    internal static Region DetailBody(CellBuffer expected)
     {
         var (x, y) = expected.Find("╭─ [4]") ?? throw new AssertFailedException("The renderer drew no [4] pane.");
         var bottom = y + 1;
@@ -267,25 +287,62 @@ public sealed class WideStatusViewTests
             bottom++;
         }
 
-        return (x + 1, y + 1, x + ScreenRenderer.RightWidthFor(expected.Width) - 1, bottom);
+        return new(x + 1, y + 1, x + ScreenRenderer.RightWidthFor(expected.Width) - 1, bottom);
     }
 
-    private static string Mask(string row, int y, (int X0, int Y0, int X1, int Y1)? mask) =>
-        mask is { } m && y >= m.Y0 && y < m.Y1 && row.Length >= m.X1 ? row[..m.X0] + new string(' ', m.X1 - m.X0) + row[m.X1..] : row;
-
-    internal static List<string> Compare(Screen screen, CellBuffer expected, IReadOnlyDictionary<string, Color> colors, bool corners,
-        (int X0, int Y0, int X1, int Y1)? mask = null)
+    /// <summary>The board drawer's fix lines, from <c>fix:</c> down, which wrap differently on a long path with
+    /// hyphens, as <see cref="DetailBody"/>'s do.</summary>
+    internal static IEnumerable<Region> DrawerFix(CellBuffer expected)
     {
+        var top = expected.Height - 2 - Math.Clamp((expected.Height - 4) / 3, 6, 12);
+        var left = ((expected.Width - 2) / 2) + 2;
+        for (var y = top + 1; y < expected.Height - 3; y++)
+        {
+            if (expected.RowText(y)[left..].StartsWith("fix: ", StringComparison.Ordinal))
+            {
+                return [new(left, y, expected.Width - 1, expected.Height - 3)];
+            }
+        }
+
+        return [];
+    }
+
+    private static char Square(char c) => c switch
+    {
+        '╭' => '┌',
+        '╮' => '┐',
+        '╰' => '└',
+        '╯' => '┘',
+        _ => c,
+    };
+
+    /// <summary>Cell for cell. With <paramref name="corners"/>, a rounded corner and a square one count as the same
+    /// on either side: Consolonia's <c>Border</c> draws square (finding 4), while text the XAML draws itself (a
+    /// board card) keeps the renderer's rounded corners.</summary>
+    internal static List<string> Compare(Screen screen, CellBuffer expected, IReadOnlyDictionary<string, Color> colors, bool corners,
+        IReadOnlyList<Region>? masks = null)
+    {
+        masks ??= [];
         var problems = new List<string>();
+        if (screen.Width != expected.Width || screen.Height != expected.Height)
+        {
+            return [$"size: want {expected.Width}×{expected.Height}, got {screen.Width}×{screen.Height}"];
+        }
+
+        bool Masked(int x, int y) => masks.Any(m => m.Contains(x, y));
         for (var y = 0; y < expected.Height; y++)
         {
-            var want = Mask(expected.RowText(y), y, mask);
-            if (corners)
+            var row = screen.Row(y);
+            if (row.Length != expected.Width)
             {
-                want = want.Replace('╭', '┌').Replace('╮', '┐').Replace('╰', '└').Replace('╯', '┘');
+                problems.Add($"row {y} is {row.Length} characters, not {expected.Width}: |{row.TrimEnd()}|");
+                continue;
             }
 
-            var got = Mask(screen.Row(y), y, mask);
+            string Text(Func<int, char> at) =>
+                new([.. Enumerable.Range(0, expected.Width).Select(x => Masked(x, y) ? ' ' : corners ? Square(at(x)) : at(x))]);
+            var want = Text(x => expected[x, y].Ch);
+            var got = Text(x => row[x]);
             if (got != want)
             {
                 problems.Add($"row {y} text:\n  want |{want.TrimEnd()}|\n  got  |{got.TrimEnd()}|");
@@ -294,7 +351,7 @@ public sealed class WideStatusViewTests
 
             for (var x = 0; x < expected.Width; x++)
             {
-                if (mask is { } m && y >= m.Y0 && y < m.Y1 && x >= m.X0 && x < m.X1)
+                if (Masked(x, y))
                 {
                     continue;
                 }
@@ -321,7 +378,7 @@ public sealed class WideStatusViewTests
     internal static Task<Dictionary<string, Color>> Colors() => XamlHost.Ui(() =>
         Tokens.All.ToDictionary(t => t, t => ((ISolidColorBrush)Theme.Brush(t)).Color));
 
-    private static string Row(Screen screen, string containing) => screen.Rows.Single(r => r.Contains(containing, StringComparison.Ordinal));
+    internal static string Row(Screen screen, string containing) => screen.Rows.Single(r => r.Contains(containing, StringComparison.Ordinal));
 
     internal static (int X, int Y) At(Screen screen, string text) =>
         screen.Find(text) ?? throw new AssertFailedException($"`{text}` isn't on screen:\n{screen.Dump()}");

@@ -62,7 +62,8 @@ public sealed class ValueConverters : OneWayConverter
     /// <summary>The value's text equals the parameter's: <c>Focus</c> is <c>Items</c>, <c>Mode</c> is <c>SSH</c>.</summary>
     public static ValueConverters IsEqual { get; } = new((v, p) => string.Equals(v?.ToString(), p?.ToString(), StringComparison.Ordinal));
 
-    /// <summary>The value's text isn't the parameter's: the command row shows the message unless <c>Overlay</c> is a line.</summary>
+    /// <summary>The value's text isn't the parameter's: <c>View</c> isn't <c>Settings</c>; the command row shows
+    /// the message unless <c>Overlay</c> is a line.</summary>
     public static ValueConverters IsNotEqual { get; } = new((v, p) => !string.Equals(v?.ToString(), p?.ToString(), StringComparison.Ordinal));
 
     public static ValueConverters IsNonZero { get; } = new((v, _) => v is int n && n != 0);

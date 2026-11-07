@@ -1,0 +1,85 @@
+<!-- The board's header row (design 1c, screenshot 05), in place of the tab bar: the host, how many items there
+     are and how many are ok, a bar split ok / drifted / missing on a neutral-900 track, and the view tabs. -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
+             xmlns:vb="clr-namespace:HermitCrab.Tui.Views.Board"
+             x:Class="HermitCrab.Tui.Views.Board.BoardHeader"
+             x:DataType="sh:ShellViewModel">
+  <Grid ColumnDefinitions="Auto,*,Auto">
+    <StackPanel Grid.Column="0" Orientation="Horizontal">
+      <TextBlock Foreground="{DynamicResource Hc.Neutral100}" Text="{Binding Status.Host, StringFormat=' {0} '}" />
+      <TextBlock Classes="muted">
+        <TextBlock.Text>
+          <MultiBinding Converter="{x:Static vb:LayoutMultiConverters.BoardTotal}">
+            <Binding Path="Status" />
+            <Binding Path="Status.Items.Count" />
+          </MultiBinding>
+        </TextBlock.Text>
+      </TextBlock>
+      <TextBlock Foreground="{DynamicResource Hc.Neutral300}" Text="{Binding Status.Groups[4].Count, StringFormat='{}{0} ok'}" />
+      <TextBlock Classes="muted">
+        <TextBlock.Text>
+          <MultiBinding Converter="{x:Static vb:LayoutMultiConverters.BoardPercent}">
+            <Binding Path="Status" />
+            <Binding Path="Status.Groups[4].Count" />
+          </MultiBinding>
+        </TextBlock.Text>
+      </TextBlock>
+      <!-- The bar: whole cells, as wide as the row leaves (BoardMath.Bar). Groups are in DisplayGroups.Order:
+           Drifted, Missing, Can't check, Manual, Ok. -->
+      <TextBlock Foreground="{DynamicResource Hc.OkFg}">
+        <TextBlock.Text>
+          <MultiBinding Converter="{x:Static vb:LayoutMultiConverters.BoardBar}" ConverterParameter="ok">
+            <Binding Path="Status" />
+            <Binding Path="Columns" />
+            <Binding Path="Status.Groups[0].Count" />
+            <Binding Path="Status.Groups[1].Count" />
+            <Binding Path="Status.Groups[4].Count" />
+          </MultiBinding>
+        </TextBlock.Text>
+      </TextBlock>
+      <TextBlock Foreground="{DynamicResource Hc.DriftedFg}">
+        <TextBlock.Text>
+          <MultiBinding Converter="{x:Static vb:LayoutMultiConverters.BoardBar}" ConverterParameter="drifted">
+            <Binding Path="Status" />
+            <Binding Path="Columns" />
+            <Binding Path="Status.Groups[0].Count" />
+            <Binding Path="Status.Groups[1].Count" />
+            <Binding Path="Status.Groups[4].Count" />
+          </MultiBinding>
+        </TextBlock.Text>
+      </TextBlock>
+      <TextBlock Foreground="{DynamicResource Hc.MissingFg}">
+        <TextBlock.Text>
+          <MultiBinding Converter="{x:Static vb:LayoutMultiConverters.BoardBar}" ConverterParameter="missing">
+            <Binding Path="Status" />
+            <Binding Path="Columns" />
+            <Binding Path="Status.Groups[0].Count" />
+            <Binding Path="Status.Groups[1].Count" />
+            <Binding Path="Status.Groups[4].Count" />
+          </MultiBinding>
+        </TextBlock.Text>
+      </TextBlock>
+      <TextBlock Foreground="{DynamicResource Hc.Neutral900}">
+        <TextBlock.Text>
+          <MultiBinding Converter="{x:Static vb:LayoutMultiConverters.BoardBar}" ConverterParameter="track">
+            <Binding Path="Status" />
+            <Binding Path="Columns" />
+            <Binding Path="Status.Groups[0].Count" />
+            <Binding Path="Status.Groups[1].Count" />
+            <Binding Path="Status.Groups[4].Count" />
+          </MultiBinding>
+        </TextBlock.Text>
+      </TextBlock>
+    </StackPanel>
+
+    <!-- As the renderer draws them on the board: Status current, Log openable, Spec and Settings dim. -->
+    <StackPanel Grid.Column="2" Orientation="Horizontal">
+      <TextBlock Foreground="{DynamicResource Hc.Accent200}" Text="Status" />
+      <TextBlock Foreground="{DynamicResource Hc.Neutral700}" Text="  Spec" />
+      <TextBlock Foreground="{DynamicResource Hc.Neutral500}" Text="  Log" />
+      <TextBlock Foreground="{DynamicResource Hc.Neutral700}" Text="  Settings " />
+    </StackPanel>
+  </Grid>
+</UserControl>

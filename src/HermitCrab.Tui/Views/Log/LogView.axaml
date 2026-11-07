@@ -1,0 +1,29 @@
+<!-- The Log (L): one framed pane over the whole body, its newest lines at the bottom. LogScroll counts lines up
+     from the end, so 0 follows new output; LogView.axaml.cs shows the lines that fit and clamps the offset. -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
+             xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
+             xmlns:hs="clr-namespace:HermitCrab.Tui.Styles"
+             x:Class="HermitCrab.Tui.Views.Log.LogView"
+             x:DataType="sh:ShellViewModel">
+  <hc:Pane Name="Frame" Margin="0,1,0,0" IsActive="True">
+    <hc:Pane.Caption>
+      <TextBlock Classes="muted" Text="j/k scroll · G end · esc back" />
+    </hc:Pane.Caption>
+    <Panel Name="Body" Margin="1,0">
+      <TextBlock Classes="dim" Text="Nothing yet. Fixes and dry runs print here."
+                 IsVisible="{Binding Status.Log.Lines.Count, Converter={x:Static hs:ValueConverters.IsZero}}" />
+      <ItemsControl Name="Lines">
+        <ItemsControl.ItemTemplate>
+          <!-- Diff lines as the diff pane draws them; added and removed ones shaded the full width. -->
+          <DataTemplate x:DataType="hs:DiffLine">
+            <Border Background="{Binding Background}">
+              <TextBlock TextTrimming="{Binding Trimming}" Text="{Binding Text}" Foreground="{Binding Foreground}" />
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </Panel>
+  </hc:Pane>
+</UserControl>

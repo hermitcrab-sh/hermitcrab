@@ -1,0 +1,118 @@
+<!-- The narrow layout's detail split: a rule across the full width (accent when the detail has focus), then the
+     selected item's title line (id, state, kind · backend), its note, its check (neutral-600), what the check said
+     in the state's colour, the fix path, the last local result and the diff. A selected group says what F would do.
+     Scrolled by DetailScroll (NarrowDetail.axaml.cs). -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
+             xmlns:st="clr-namespace:HermitCrab.Ui.Status;assembly=HermitCrab.Ui"
+             xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
+             xmlns:hs="clr-namespace:HermitCrab.Tui.Styles"
+             xmlns:vb="clr-namespace:HermitCrab.Tui.Views.Board"
+             x:Class="HermitCrab.Tui.Views.Board.NarrowDetail"
+             x:DataType="sh:ShellViewModel">
+  <UserControl.Styles>
+    <Style Selector="hc|FillLine#Rule">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral800}" />
+    </Style>
+    <Style Selector="hc|FillLine#Rule.active">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Accent}" />
+    </Style>
+  </UserControl.Styles>
+
+  <Grid RowDefinitions="1,*">
+    <hc:FillLine Name="Rule" Grid.Row="0"
+                 Classes.active="{Binding Focus, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Detail}" />
+    <ScrollViewer Name="Scroller" Grid.Row="1">
+      <Panel Margin="1,0">
+        <TextBlock Classes="dim" Text="Nothing selected."
+                   IsVisible="{Binding Status.Selected, Converter={x:Static ObjectConverters.IsNull}}" />
+        <ContentControl Content="{Binding Status.Selected}">
+          <ContentControl.DataTemplates>
+            <DataTemplate DataType="st:GroupViewModel">
+              <StackPanel>
+                <TextBlock Foreground="{Binding Group, Converter={x:Static hs:GroupConverter.Brush}}">
+                  <TextBlock.Text>
+                    <MultiBinding StringFormat="{}{0} {1}">
+                      <Binding Path="Group" Converter="{x:Static hs:GroupConverter.Glyph}" />
+                      <Binding Path="Header" />
+                    </MultiBinding>
+                  </TextBlock.Text>
+                </TextBlock>
+                <TextBlock Margin="0,1,0,0" Classes="value wrap">
+                  <TextBlock.Text>
+                    <MultiBinding Converter="{x:Static hs:MultiConverters.GroupHint}">
+                      <Binding />
+                      <Binding Path="Count" />
+                    </MultiBinding>
+                  </TextBlock.Text>
+                </TextBlock>
+              </StackPanel>
+            </DataTemplate>
+            <DataTemplate DataType="st:ItemViewModel">
+              <StackPanel>
+                <StackPanel Orientation="Horizontal" ClipToBounds="True">
+                  <TextBlock Foreground="{DynamicResource Hc.Neutral100}" Text="{Binding Id}" />
+                  <TextBlock Foreground="{Binding Group, Converter={x:Static hs:GroupConverter.Brush}}">
+                    <TextBlock.Text>
+                      <MultiBinding Converter="{x:Static vb:LayoutMultiConverters.StateLabel}">
+                        <Binding Path="Group" />
+                      </MultiBinding>
+                    </TextBlock.Text>
+                  </TextBlock>
+                  <TextBlock Classes="muted">
+                    <TextBlock.Text>
+                      <MultiBinding Converter="{x:Static vb:LayoutMultiConverters.KindAndBackend}">
+                        <Binding Path="KindLabel" />
+                        <Binding Path="BackendLabel" />
+                      </MultiBinding>
+                    </TextBlock.Text>
+                  </TextBlock>
+                </StackPanel>
+                <DockPanel IsVisible="{Binding Note, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                  <TextBlock DockPanel.Dock="Left" Classes="key" Text="# " />
+                  <TextBlock Classes="note wrap" Text="{Binding Note}" />
+                </DockPanel>
+                <TextBlock Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding Item.Item.Check}"
+                           IsVisible="{Binding Item.Item.Check, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <DockPanel>
+                  <TextBlock DockPanel.Dock="Left" Foreground="{Binding Group, Converter={x:Static hs:GroupConverter.Brush}}"
+                             Text="{Binding Glyph, Converter={x:Static hs:ValueConverters.GlyphText}, StringFormat='{}{0} '}" />
+                  <TextBlock Classes="wrap" Foreground="{Binding Group, Converter={x:Static hs:GroupConverter.Brush}}">
+                    <TextBlock.Text>
+                      <MultiBinding Converter="{x:Static vb:LayoutMultiConverters.FirstText}">
+                        <Binding Path="$parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.CheckOutput" />
+                        <Binding Path="Summary" />
+                      </MultiBinding>
+                    </TextBlock.Text>
+                  </TextBlock>
+                </DockPanel>
+                <TextBlock Classes="value wrap"
+                           Text="{Binding $parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.FixPath, StringFormat='fix: {0}'}"
+                           IsVisible="{Binding $parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.FixPath, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                <StackPanel Orientation="Horizontal" ClipToBounds="True"
+                            IsVisible="{Binding $parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.Facts, Converter={x:Static vb:LayoutConverters.HasLastLocalResult}}">
+                  <TextBlock Classes="key" Text="last local result: " />
+                  <TextBlock Classes="value"
+                             Text="{Binding $parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.Facts, Converter={x:Static vb:LayoutConverters.LastLocalResult}}" />
+                </StackPanel>
+                <!-- The split is short: git's own header lines are left out. -->
+                <ItemsControl Margin="0,1,0,0"
+                              ItemsSource="{Binding $parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.Diff, Converter={x:Static vb:LayoutConverters.SplitDiffLines}}"
+                              IsVisible="{Binding $parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.Diff, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="hs:DiffLine">
+                      <Border Background="{Binding Background}">
+                        <TextBlock TextTrimming="{Binding Trimming}" Text="{Binding Text}" Foreground="{Binding Foreground}" />
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </DataTemplate>
+          </ContentControl.DataTemplates>
+        </ContentControl>
+      </Panel>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

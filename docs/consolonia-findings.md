@@ -131,8 +131,9 @@ model's selection. Two small things worth a sentence to Tom, and one that isn't 
    target: the tests render the real views into a `ConsoleBase` subclass and read each frame from
    `EndFrame(PixelBuffer)` (`tests/HermitCrab.Tui.Tests/Xaml/TestConsole.cs`). `ConsoleBase` has protected raisers
    for keys, text, mouse and focus, but not for `Resized`, so the test console sets `Size` and invokes the event's
-   backing field by reflection. A protected `RaiseResized()` would make it supported. Not used yet (every XAML test
-   runs at 156×42), but the narrow-layout hunt will need it.
+   backing field by reflection. A protected `RaiseResized()` would make it supported. The narrow, compact and
+   board tests now rely on it (`tests/HermitCrab.Tui.Tests/Xaml/Board/`): resizing across 120 and 60 columns in one
+   window works through it, and Consolonia re-lays out correctly each time.
 6. **`ConsoleBase`'s constructor sets `Console.TreatControlCAsInput = true`** on the process console, even for a
    console with no terminal behind it (`DummyConsole`). Harmless in HermitCrab's tests, but it's a side effect a
    dummy console might not expect.
@@ -142,6 +143,22 @@ model's selection. Two small things worth a sentence to Tom, and one that isn't 
 spaces and hard-cuts longer words. The XAML detail pane therefore wraps a little differently from the renderer.
 That's arguably better, and `WideStatusViewTests.Wrapping_breaks_after_a_hyphen_where_the_renderer_breaks_only_at_spaces`
 pins it.
+
+### The narrow, compact and board screens (2026-11-06)
+
+No new Consolonia bugs. Finding 4 shaped the board: a card's dashed border (`┄`/`┆`) and rounded corners are text
+in a grid (`Controls/FillLine` for the edges), not a `Border`, so they match the renderer exactly; the panes around
+them stay square. Three things that are Avalonia's own behaviour, worth knowing when writing these views:
+
+- **A type selector matches the exact type, not subclasses.** `TextBlock.edge` doesn't style a `FillLine`, which
+  is a `TextBlock`; `:is(TextBlock).edge` does.
+- **A value set on an element in XAML beats any style.** A card side written `Text="│"` couldn't be restyled to
+  `┆` for a can't-check card; the glyph has to come from a style for a later style to change it.
+- **Setting a styled property to its default raises no change.** A column whose `Group` is `Drifted` (the enum's
+  first value) never ran its change handler, so it has to apply its class once at construction too.
+
+The wrapping difference above (Avalonia breaks after `-` and `/`, the renderer only at spaces) shows in the narrow
+split and the board drawer too, on long fix paths. The tests mask those regions where it applies.
 
 ## The overlays in XAML (2026-11-06): nothing new for Tom
 

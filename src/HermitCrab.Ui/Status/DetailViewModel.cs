@@ -57,6 +57,7 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
             FixPath = null;
             IsLoadingDiff = false;
             OnPropertyChanged(nameof(Facts));
+            OnPropertyChanged(nameof(CheckOutput));
         });
 
         if (item is not { IsFixable: true, Result: { } result })

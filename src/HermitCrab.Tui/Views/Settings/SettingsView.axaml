@@ -1,0 +1,82 @@
+<!-- Settings (,), design S1: the Sections list on the left, the form in the centre (focused; it writes
+     preferences.json, as its caption says) and help for the highlighted row on the right, in the Status screen's
+     columns. The lines are laid out by SettingsView.axaml.cs from SettingsViewModel, as the renderer lays them. -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
+             xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
+             xmlns:vset="clr-namespace:HermitCrab.Tui.Views.Settings"
+             x:Class="HermitCrab.Tui.Views.Settings.SettingsView"
+             x:DataType="sh:ShellViewModel">
+  <UserControl.DataTemplates>
+    <!-- Text at a cell of padding from the pane's edge; a shaded line is shaded the pane's full width. -->
+    <DataTemplate DataType="vset:SettingsLine">
+      <Border MinHeight="1" Background="{Binding Shade}">
+        <ItemsControl Margin="1,0" ItemsSource="{Binding Segments}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <StackPanel Orientation="Horizontal" />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vset:SettingsSegment">
+              <TextBlock Text="{Binding Text}" Foreground="{Binding Foreground}" />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </Border>
+    </DataTemplate>
+    <!-- The backends table: mark (3), NAME (11), VERSION (12), PATH. -->
+    <DataTemplate DataType="vset:SettingsHeader">
+      <Grid Margin="1,0" ColumnDefinitions="1,3,11,12,*">
+        <TextBlock Grid.Column="2" Classes="muted" Text="NAME" />
+        <TextBlock Grid.Column="3" Classes="muted" Text="VERSION" />
+        <TextBlock Grid.Column="4" Classes="muted" Text="PATH" />
+      </Grid>
+    </DataTemplate>
+    <DataTemplate DataType="vset:SettingsBackend">
+      <Border Background="{Binding Shade}">
+        <Grid Margin="1,0" ColumnDefinitions="1,3,11,12,*">
+          <TextBlock Grid.Column="1" Text="{Binding Mark}" Foreground="{Binding MarkForeground}" />
+          <TextBlock Grid.Column="2" Text="{Binding Name}" Foreground="{Binding NameForeground}" />
+          <TextBlock Grid.Column="3" Classes="value" Text="{Binding Version}" />
+          <TextBlock Grid.Column="4" Text="{Binding Path}" Foreground="{Binding PathForeground}" />
+        </Grid>
+      </Border>
+    </DataTemplate>
+    <DataTemplate DataType="vset:SettingsToggle">
+      <Border Background="{Binding Shade}">
+        <Grid Margin="1,0" ColumnDefinitions="4,*">
+          <TextBlock Grid.Column="0" Text="{Binding Box}" Foreground="{Binding BoxForeground}" />
+          <TextBlock Grid.Column="1" Text="{Binding Label}" Foreground="{Binding LabelForeground}" />
+        </Grid>
+      </Border>
+    </DataTemplate>
+    <!-- A text field: accent while selected or being edited, with the block caret after the text while editing. -->
+    <DataTemplate DataType="vset:SettingsField">
+      <Border Margin="1,0,0,0" Width="{Binding Width}" Height="3" HorizontalAlignment="Left" BorderThickness="1"
+              BorderBrush="{Binding Border}">
+        <StackPanel Margin="1,0" Orientation="Horizontal">
+          <TextBlock Text="{Binding Value}" Foreground="{Binding ValueForeground}" />
+          <TextBlock Text=" " Background="{DynamicResource Hc.Accent300}" IsVisible="{Binding IsEditing}" />
+        </StackPanel>
+      </Border>
+    </DataTemplate>
+  </UserControl.DataTemplates>
+
+  <!-- The right column's width follows the terminal's, as on the Status screen (SettingsView.axaml.cs). -->
+  <Grid Name="Columns" Margin="0,1,0,0" ColumnDefinitions="30,1,*,1,48">
+    <hc:Pane Grid.Column="0" Title="Sections">
+      <ItemsControl Name="Sections" />
+    </hc:Pane>
+    <hc:Pane Name="Form" Grid.Column="2" IsActive="True">
+      <hc:Pane.Caption>
+        <TextBlock Name="Writes" Classes="dim" />
+      </hc:Pane.Caption>
+      <ItemsControl Name="Rows" />
+    </hc:Pane>
+    <hc:Pane Name="Help" Grid.Column="4">
+      <ItemsControl Name="HelpLines" />
+    </hc:Pane>
+  </Grid>
+</UserControl>
