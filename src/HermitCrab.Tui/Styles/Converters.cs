@@ -3,7 +3,7 @@ using Avalonia;
 using Avalonia.Data.Converters;
 using Avalonia.Media;
 using HermitCrab.Engine.Spec;
-using HermitCrab.Tui.Render;
+using HermitCrab.Tui.Styles;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
 
@@ -105,7 +105,7 @@ public sealed class ValueConverters : OneWayConverter
 
 /// <summary>One line of the <c>[5] chezmoi diff</c> pane in the design's colours: headers neutral-600, hunks
 /// sky, context neutral-500, removed rose on rose-900 and added green on green-900. A line too long for the pane
-/// is cut; an added or removed one ends in … (as the renderer draws them).</summary>
+/// is cut; an added or removed one ends in … (as the design draws them).</summary>
 public sealed record DiffLine(string Text, IBrush Foreground, IBrush? Background)
 {
     public TextTrimming Trimming => Background is null ? TextTrimming.None : TextTrimming.CharacterEllipsis;
@@ -162,8 +162,9 @@ public sealed class MultiConverters : OneWayMultiConverter
         return $"{(group.IsExpanded ? "▾" : "▸")} {count}";
     });
 
-    /// <summary>(group, mode) → over SSH, a can't-check group whose every item needs a local session (design 1b).
-    /// Only then, since a winget package on a Mac can't be checked for another reason.</summary>
+    /// <summary>(group, mode, count) → over SSH, a can't-check group whose every item needs a local session (design
+    /// 1b). Only then, since a winget package on a Mac can't be checked for another reason. The count isn't read; it
+    /// re-runs this as the group's items change.</summary>
     public static MultiConverters NeedsLocalSession { get; } = new(v =>
         v[0] is GroupViewModel { Group: DisplayGroup.CantCheck } group && v[1] is "SSH"
         && group.Items.All(i => i.Item.Item.Session == SessionRequirement.Local || i.Item.Native?.Session == SessionRequirement.Local));

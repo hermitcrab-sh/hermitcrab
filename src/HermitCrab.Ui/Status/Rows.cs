@@ -113,9 +113,15 @@ public sealed class LogViewModel
 
     public ObservableCollection<string> Lines { get; } = [];
 
+    /// <summary>Add <paramref name="line"/>; one with line breaks in it (an exception and its stack trace) becomes a line
+    /// per row, so the Log's count, its title and its scrolling all count the rows it draws.</summary>
     public void Append(string line)
     {
-        Lines.Add(line);
+        foreach (var row in line.Replace("\r\n", "\n").Split('\n'))
+        {
+            Lines.Add(row);
+        }
+
         while (Lines.Count > MaxLines)
         {
             Lines.RemoveAt(0);

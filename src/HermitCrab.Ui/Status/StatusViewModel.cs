@@ -73,8 +73,17 @@ public sealed partial class StatusViewModel : ObservableObject
     /// <summary>The settings it honours; Settings replaces them as they change.</summary>
     public StatusOptions Options { get; set; }
 
-    /// <summary>Bring <see cref="Rows"/> up to date after a group was opened or closed from outside.</summary>
-    public void RefreshRows() => SyncRows();
+    /// <summary>Bring <see cref="Rows"/> up to date after a group was opened or closed from outside (Settings'
+    /// "show ok items expanded"). A selected item the closed group took off the list gives way to the group's
+    /// header, as <c>h</c> does, so the detail and the commands never act on a row nobody can see.</summary>
+    public void RefreshRows()
+    {
+        SyncRows();
+        if (_selected is { } selected && !Rows.Contains(selected))
+        {
+            Choose(GroupOf(selected) is { } group && Rows.Contains(group) ? group : FirstRow());
+        }
+    }
 
     public IReadOnlyList<GroupViewModel> Groups { get; }
 

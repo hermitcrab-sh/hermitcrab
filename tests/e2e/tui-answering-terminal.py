@@ -8,7 +8,8 @@ It starts `hermitcrab` in a throwaway HOME, resizes it for the first two seconds
 and kitty queries, and passes if the TUI is still running, and has drawn its screen, after a few seconds; q must
 then quit it.
 
-Usage: tests/e2e/tui-answering-terminal.py path/to/hermitcrab.dll   (exit 0 pass, 1 fail)
+Usage: tests/e2e/tui-answering-terminal.py path/to/hermitcrab.dll   or   path/to/hermitcrab (a Native AOT publish)
+(exit 0 pass, 1 fail)
 """
 import fcntl
 import os
@@ -33,7 +34,7 @@ ANSWERS = [
 KITTY_GRAPHICS_QUERY = re.compile(rb"\x1b_G[^\x1b]*i=(\d+)[^\x1b]*\x1b\\")
 
 
-def main(dll):
+def main(app):
     home = tempfile.mkdtemp(prefix="hermitcrab-answering-")
     env = dict(os.environ, HOME=home, HERMITCRAB_PREFS_DIR=os.path.join(home, "prefs"),
                TERM="xterm-256color", COLORTERM="truecolor", TERM_PROGRAM="ghostty")
@@ -41,7 +42,9 @@ def main(dll):
     pid, fd = pty.fork()
     if pid == 0:
         # An empty spec repo is enough: the bug is in starting up, and the welcome screen proves it drew.
-        os.execvpe("dotnet", ["dotnet", dll, "--source", os.path.join(home, "no-such-repo")], env)
+        args = ["--source", os.path.join(home, "no-such-repo")]
+        command = ["dotnet", app] if app.endswith(".dll") else [app]
+        os.execvpe(command[0], command + args, env)
 
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 42, 156, 0, 0))
     started = time.time()

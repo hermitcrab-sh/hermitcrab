@@ -2,16 +2,7 @@ using HermitCrab.Engine.Spec;
 
 namespace HermitCrab.Ui.Status;
 
-/// <summary>One line of the <c>[2] Repo</c> tree.</summary>
-/// <param name="Name">The file or folder, or <c>3 more, in step</c>.</param>
-/// <param name="Branch">The tree drawing before it: <c>├─ </c>, <c>│  └─ </c>.</param>
-/// <param name="Worst">The state glyph to show beside it, or null for none.</param>
-/// <param name="IsHighlighted">The file behind the selected item.</param>
-/// <param name="IsMuted">A count of files left out, not a file.</param>
-public sealed record RepoEntry(string Name, string Branch, DisplayGroup? Worst, bool IsHighlighted, bool IsMuted);
-
-/// <summary>One file or folder of the repo tree, before it's drawn: <see cref="RepoEntry"/> without the branch
-/// drawing, and with the items it stands for.</summary>
+/// <summary>One file or folder of the repo tree, with the items it stands for.</summary>
 /// <param name="Key">Stays the same while <paramref name="Name"/> changes (<c>3 more, in step</c>).</param>
 /// <param name="IsChild">Inside <c>dotfiles/</c>.</param>
 public sealed record RepoFile(string Key, string Name, IReadOnlyList<ItemViewModel> Items, bool IsChild, DisplayGroup? Worst,
@@ -24,28 +15,6 @@ public sealed record RepoFile(string Key, string Name, IReadOnlyList<ItemViewMod
 /// </summary>
 public static class RepoTree
 {
-    /// <summary>The tree's lines, drawn with their branches (the renderer's form).</summary>
-    public static IReadOnlyList<RepoEntry> Build(StatusViewModel status)
-    {
-        var files = Files(status);
-        var result = new List<RepoEntry>(files.Count);
-        var topLevel = files.Count(f => !f.IsChild);
-        var dotfilesLast = files[files.FindLastIndex(f => !f.IsChild)].Name == "dotfiles/";
-        var seen = 0;
-        for (var i = 0; i < files.Count; i++)
-        {
-            var file = files[i];
-            var lastTop = !file.IsChild && ++seen == topLevel;
-            var lastChild = file.IsChild && (i + 1 == files.Count || !files[i + 1].IsChild);
-            var branch = file.IsChild
-                ? (dotfilesLast ? "   " : "│  ") + (lastChild ? "└─ " : "├─ ")
-                : lastTop ? "└─ " : "├─ ";
-            result.Add(new RepoEntry(file.Name, branch, file.Worst, file.IsHighlighted, file.IsMuted));
-        }
-
-        return result;
-    }
-
     /// <summary>The tree's files in order, children right after <c>dotfiles/</c>.</summary>
     public static List<RepoFile> Files(StatusViewModel status)
     {
@@ -74,7 +43,8 @@ public static class RepoTree
             entries.AddRange(shown.Select(d => ("dotfiles/" + d.Id, d.Id, (IReadOnlyList<ItemViewModel>)[d], true)));
             if (dotfiles.Count > shown.Count)
             {
-                entries.Add(("dotfiles/…", $"{dotfiles.Count - shown.Count} more, in step", [], true));
+                // Keyed with a NUL, which no file name holds, so a dotfile whose id is `…` keeps a node of its own.
+                entries.Add(("dotfiles/\0more", $"{dotfiles.Count - shown.Count} more, in step", [], true));
             }
         }
 

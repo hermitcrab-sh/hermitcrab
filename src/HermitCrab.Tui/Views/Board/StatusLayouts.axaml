@@ -1,4 +1,4 @@
-<!-- The Status view's layout switch, as the renderer chooses (ScreenRenderer.Render): the board on v (not under 60
+<!-- The Status view's layout switch, by the design's breakpoints: the board on v (not under 60
      columns), else wide at 120 columns and up, else narrow, and compact under 60. The shell's body rows. -->
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"

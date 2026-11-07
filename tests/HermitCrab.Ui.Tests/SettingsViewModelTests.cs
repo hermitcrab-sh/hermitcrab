@@ -44,6 +44,36 @@ public sealed class SettingsViewModelTests
         shell.View.Should().Be(ShellView.Status);
     }
 
+    /// <summary>Turning "show ok items expanded" off closes Ok, which takes a selected Ok item off the list; the
+    /// selection then still pointed at it, so the detail and the commands acted on a hidden item (cubic's review of
+    /// #6). It moves to Ok's header, as <c>h</c> would.</summary>
+    [TestMethod]
+    public async Task Closing_ok_from_settings_moves_a_selected_ok_item_to_its_header()
+    {
+        var rig = StatusRig.Build(options: new StatusOptions(ShowOkExpanded: true));
+        await rig.Status.CheckAsync();
+        var prefs = new HermitCrabPreferences();
+        prefs.Status.ShowOkExpanded = true;
+        var shell = new ShellViewModel(rig.Status, () => { })
+        {
+            Settings = new SettingsViewModel(prefs, "/prefs/preferences.json", rig.Status, _ => Task.FromResult(Found)),
+        };
+        var git = rig.Status.Items.Single(i => i.Id == "git");
+        rig.Status.Select(git);
+        rig.Status.Rows.Should().Contain(git, "Ok is open");
+
+        await shell.HandleKeyAsync(KeyPress.Of(','));
+        var settings = shell.Settings!;
+        settings.SelectedIndex = settings.Rows.ToList().FindIndex(r => r.Label == "Show ok items expanded");
+        await shell.HandleKeyAsync(KeyPress.Of(' '));
+
+        prefs.Status.ShowOkExpanded.Should().BeFalse();
+        rig.Status.Rows.Should().NotContain(git, "Ok is closed");
+        rig.Status.Selected.Should().BeOfType<GroupViewModel>().Which.Group.Should().Be(DisplayGroup.Ok);
+        rig.Status.Rows.Should().Contain(rig.Status.Selected!);
+        rig.Status.SelectedItem.Should().BeNull("nothing hidden is selected");
+    }
+
     [TestMethod]
     public async Task Toggles_change_the_preferences_and_apply_to_the_status_screen_at_once()
     {

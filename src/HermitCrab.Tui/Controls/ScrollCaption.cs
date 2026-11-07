@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
-using HermitCrab.Tui.Render;
 using HermitCrab.Tui.Styles;
 using HermitCrab.Ui.Status;
 
@@ -18,6 +17,7 @@ public sealed class ScrollCaption
     private readonly ScrollViewer _scroller;
     private readonly TextBlock _caption = new() { Foreground = Theme.Brush(Tokens.Neutral600) };
     private StatusViewModel? _status;
+    private IStatusRow? _shown;
 
     public ScrollCaption(Pane pane, ScrollViewer scroller)
     {
@@ -42,16 +42,19 @@ public sealed class ScrollCaption
         }
 
         _status = status;
+        _shown = status?.Selected;
         if (_status is not null)
         {
             _status.PropertyChanged += OnStatusChanged;
         }
     }
 
+    // Selected is raised again for the same row when a check moves it to another group; that isn't a new selection.
     private void OnStatusChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(StatusViewModel.Selected))
+        if (e.PropertyName == nameof(StatusViewModel.Selected) && !ReferenceEquals(_status!.Selected, _shown))
         {
+            _shown = _status.Selected;
             _scroller.Offset = default;
         }
     }

@@ -2,7 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using HermitCrab.Engine;
-using HermitCrab.Tui.Render;
+using HermitCrab.Tui.Styles;
 using HcTheme = HermitCrab.Tui.Styles.Theme;   // a control's own Theme property would hide it
 
 namespace HermitCrab.Tui.Views.Startup;
@@ -16,7 +16,7 @@ public sealed record StartupLine(IReadOnlyList<StartupSegment> Segments);
 /// <summary>
 /// What <see cref="Shell.ShellWindow"/> shows before the status screen exists: <see cref="ShowLoading"/> while the
 /// workspace loads, <see cref="ShowFailed"/> when it didn't (the first-run welcome, or the load error). The words
-/// and their colours are <see cref="StartupRenderer"/>'s, laid out where it puts them: the loading line at the
+/// and their colours are <see cref="StartupContent"/>'s, laid out as the design puts them: the loading line at the
 /// middle row, centred, with the progress bar under it; the box centred, 84 columns at most, as tall as its lines.
 /// Its buttons raise <see cref="RetryRequested"/> and <see cref="QuitRequested"/>; the window takes r, ↵ and q.
 /// </summary>
@@ -71,21 +71,22 @@ public sealed partial class StartupView : UserControl
         Box.IsVisible = _failed is not null;
         if (_failed is not { } load)
         {
-            var text = StartupRenderer.LoadingText(_source);
+            var text = StartupContent.LoadingText(_source);
             LoadingText.Text = " " + text;
-            var length = 2 + text.Length;   // the spinner, a space, the text
+            var length = 2 + Words.Width(text);   // the spinner, a space, the text (a source path may hold wide characters)
             Progress.Width = length;
             Loading.Margin = new Thickness(Math.Max(0, (width - length) / 2), height / 2, 0, 0);
             return;
         }
 
-        var boxWidth = StartupRenderer.BoxWidth(width);
-        var (title, lines) = StartupRenderer.Content(load, boxWidth - 4);
-        var boxHeight = Math.Min(lines.Count + 4, height - 2);
+        // A terminal too small for the box (under 4 columns or 2 rows) gets none rather than a negative size.
+        var boxWidth = Math.Max(0, StartupContent.BoxWidth(width));
+        var (title, lines) = StartupContent.Content(load, Math.Max(0, boxWidth - 4));
+        var boxHeight = Math.Max(0, Math.Min(lines.Count + 4, height - 2));
         Box.Title = title;
         Box.Width = boxWidth;
         Box.Height = boxHeight;
-        Box.Margin = new Thickness((width - boxWidth) / 2, Math.Max(0, (height - boxHeight) / 2), 0, 0);
+        Box.Margin = new Thickness(Math.Max(0, (width - boxWidth) / 2), Math.Max(0, (height - boxHeight) / 2), 0, 0);
         Lines.ItemsSource = lines.Select(Line).ToList();
     }
 

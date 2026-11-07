@@ -6,7 +6,6 @@ using Avalonia.Threading;
 using Consolonia;
 using Consolonia.Themes;
 using HermitCrab.Engine.Transport;
-using HermitCrab.Tui.Host;
 using HermitCrab.Ui.Settings;
 
 namespace HermitCrab.Tui;
@@ -25,7 +24,8 @@ public static class TuiHost
         // Claim the UI thread before Consolonia starts. A GUI terminal settles its size while we start, and
         // Consolonia's resize handler posts to Dispatcher.UIThread from a background thread. If that gets there
         // first, the background thread owns the dispatcher, and creating the window on this one throws.
-        // Seen in Ghostty, 2026-11-01; tests/e2e/tui-answering-terminal.py reproduces it.
+        // Seen in Ghostty, 2026-11-01; tests/e2e/tui-answering-terminal.py reproduces it (docs/consolonia-findings.md,
+        // finding 0).
         _ = Dispatcher.UIThread;
 
         AppBuilder.Configure<TuiApp>()
@@ -52,11 +52,7 @@ internal sealed class TuiApp : Application
             PreferencesLocation.Resolve([], HermitCrabPreferences.AppFolder, HermitCrabPreferences.DirectoryVariable),
             HermitCrabPreferences.JsonResolver);
         prefs.Initialize();
-        // HERMITCRAB_TUI=xaml opens the screens rebuilt as Consolonia XAML (Views/); the cell renderer stays the
-        // default until the cut-over.
-        lifetime.MainWindow = Environment.GetEnvironmentVariable("HERMITCRAB_TUI") == "xaml"
-            ? new Views.Shell.ShellWindow(new LocalTransport(), TuiHost.Source, prefs)
-            : new TuiWindow(new LocalTransport(), TuiHost.Source, prefs);
+        lifetime.MainWindow = new Views.Shell.ShellWindow(new LocalTransport(), TuiHost.Source, prefs);
         base.OnFrameworkInitializationCompleted();
     }
 
@@ -79,7 +75,7 @@ internal sealed class TuiApp : Application
         // Consolonia's controls colour themselves from a palette of its own (ThemeChooserBackgroundBrush and the
         // rest, in Modern's ThemeDictionaries). The application's resources are looked up before the theme's, so
         // naming each of them after a token here makes every Consolonia control HermitCrab's colours, including
-        // the ones Styles/Controls.axaml doesn't restyle (scroll bars, check boxes, menus).
+        // the ones Styles/HermitCrab.axaml doesn't restyle (scroll bars, check boxes, menus).
         foreach (var (consolonia, token) in ConsoloniaPalette)
         {
             app.Resources[consolonia] = app.Resources[token];

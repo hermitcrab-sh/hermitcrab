@@ -5,7 +5,7 @@ namespace HermitCrab.Tui.Views.Status;
 
 /// <summary>
 /// The wide layout's right column: the detail pane on top, as tall as its lines (at least 8 rows, at most half the
-/// column), and the diff pane below in the rest. The renderer's rule, as a panel, since the detail's height
+/// column), and the diff pane below in the rest. The design's rule, as a panel, since the detail's height
 /// depends on how its text wraps.
 /// </summary>
 public sealed class DetailSplit : Panel

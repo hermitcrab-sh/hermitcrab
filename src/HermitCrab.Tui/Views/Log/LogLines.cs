@@ -1,10 +1,9 @@
 using System.Globalization;
-using HermitCrab.Tui.Render;
 using HermitCrab.Tui.Styles;
 
 namespace HermitCrab.Tui.Views.Log;
 
-/// <summary>A log line in the renderer's colours: diff lines as the diff pane draws them (<see cref="DiffLine"/>),
+/// <summary>A log line in the design's colours: diff lines as the diff pane draws them (<see cref="DiffLine"/>),
 /// rules dim, errors and warnings in the drifted colour, the rest neutral-300. And the pane's title.</summary>
 public sealed class LogLines(Func<DiffLine, object?> convert) : OneWayConverter
 {

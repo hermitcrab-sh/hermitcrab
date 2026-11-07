@@ -12,7 +12,6 @@ namespace HermitCrab.Tui.Views.Log;
 /// moment the Log opens; scrolling back (keys or the wheel) stops it, and coming back to the end (End, G, or
 /// scrolling down to it) starts it again. Home and End (g and G, through the window) go to the top and the end:
 /// Avalonia's ScrollViewer takes only PgUp and PgDn, and Consolonia's adds the arrows.
-/// <see cref="ShellViewModel.LogScroll"/> is the renderer's; nothing here reads it.
 /// </summary>
 public sealed partial class LogView : UserControl
 {
@@ -48,7 +47,7 @@ public sealed partial class LogView : UserControl
     {
         if (e.PropertyName == nameof(ShellViewModel.View) && _shell!.View == ShellView.Log)
         {
-            // Opening the Log shows its end, as the renderer's does.
+            // Opening the Log shows its end.
             _following = true;
             Dispatcher.UIThread.Post(Scroller.ScrollToEnd, DispatcherPriority.Loaded);
         }

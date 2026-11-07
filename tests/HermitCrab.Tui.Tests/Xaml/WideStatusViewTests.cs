@@ -6,9 +6,10 @@ using Avalonia.Input.Raw;
 using Avalonia.Media;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Tests;
+using HermitCrab.Engine.Transport;
 using HermitCrab.Tui.Host;
-using HermitCrab.Tui.Render;
 using HermitCrab.Tui.Styles;
+using HermitCrab.Tui.Views;
 using HermitCrab.Tui.Views.Status;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Tests;
@@ -18,11 +19,9 @@ namespace HermitCrab.Tui.Tests.Xaml;
 
 /// <summary>
 /// The wide Status screen on Consolonia's controls, as Consolonia renders it into a <see cref="TestConsole"/>, over
-/// the same six-item machine the renderer's tests draw. These check behaviour and the design, not the renderer
-/// cell for cell: the panes are a ListBox, a TreeView and ScrollViewers that take keyboard focus, keys reach them
-/// through Consolonia's input path, and the colours that carry meaning (selection, focus, state) are the design's
-/// tokens. The comparison helpers at the end stay for the screens still matched against the renderer (the board,
-/// narrow and compact layouts, the overlays).
+/// a six-item machine (<see cref="StatusRig"/>). These check behaviour and the design: the panes are a ListBox, a
+/// TreeView and ScrollViewers that take keyboard focus, keys reach them through Consolonia's input path, and the
+/// colours that carry meaning (selection, focus, state) are the design's tokens.
 /// </summary>
 [TestClass]
 public sealed class WideStatusViewTests
@@ -32,9 +31,10 @@ public sealed class WideStatusViewTests
 
     /// <param name="chezmoiState">Answer chezmoi's <c>managed</c> and <c>dump</c>, so a fix path reads as a real one
     /// rather than the fake transport's long "no rule for …" error.</param>
-    internal static async Task<(ShellViewModel Shell, StatusRig.Rig Rig)> Build(string diff = Diff, bool chezmoiState = true)
+    internal static async Task<(ShellViewModel Shell, StatusRig.Rig Rig)> Build(string diff = Diff, bool chezmoiState = true,
+        SessionKind session = SessionKind.Desktop)
     {
-        var rig = StatusRig.Build();
+        var rig = StatusRig.Build(session: session);
         rig.Transport.Expect(c => c.Arguments.Contains("diff"), Results.Ok(diff));
         if (chezmoiState)
         {
@@ -59,9 +59,9 @@ public sealed class WideStatusViewTests
         screen.Row(0).TrimEnd().Should().EndWith("Status  Spec  Log  Settings");
         At(screen, "┌─ [1] States ─").X.Should().Be(0);
         At(screen, "┌─ [2] Repo ─").X.Should().Be(0);
-        At(screen, "┌─ [3] Items · 6 ─").X.Should().Be(ScreenRenderer.LeftWidth + 1);
-        At(screen, "┌─ [4] .zshrc ─").X.Should().Be(156 - ScreenRenderer.RightWidth);
-        At(screen, "┌─ [5] chezmoi diff ─").X.Should().Be(156 - ScreenRenderer.RightWidth);
+        At(screen, "┌─ [3] Items · 6 ─").X.Should().Be(ScreenLayout.LeftWidth + 1);
+        At(screen, "┌─ [4] .zshrc ─").X.Should().Be(156 - ScreenLayout.RightWidth);
+        At(screen, "┌─ [5] chezmoi diff ─").X.Should().Be(156 - ScreenLayout.RightWidth);
         Row(screen, "[3] Items").Should().Contain(" list board v ─┐");
 
         var headers = new[] { "▾ Drifted (2)", "▾ Missing (1)", "▾ Can't check here (1)", "▾ Manual (1)", "▸ Ok (1)" }.Select(h => At(screen, h)).ToList();
@@ -74,7 +74,7 @@ public sealed class WideStatusViewTests
         screen.Find("✓ git").Should().BeNull("Ok is collapsed, so its item isn't listed");
         Row(screen, "~ .zshrc").Should().MatchRegex(@"~ \.zshrc +dotfile +chezmoi");
         Row(screen, "Brewfile").Should().MatchRegex(@"Brewfile +✗ │", "a file's worst state at the pane's right");
-        Within(screen, ".zshrc", 0, ScreenRenderer.LeftWidth).X.Should().BeGreaterThan(At(screen, "dotfiles/").X, "a dotfile sits inside its folder");
+        Within(screen, ".zshrc", 0, ScreenLayout.LeftWidth).X.Should().BeGreaterThan(At(screen, "dotfiles/").X, "a dotfile sits inside its folder");
 
         var bar = screen.Row(41);
         bar.Should().StartWith(" LOCAL   test-mac · ");
@@ -110,7 +110,7 @@ public sealed class WideStatusViewTests
         var drifted = At(screen, "~ drifted");
         screen.Bg(drifted.X, drifted.Y).Should().Be(colors[Tokens.Bg], "States shades its selection only while it has focus");
 
-        var file = Within(screen, ".zshrc", 0, ScreenRenderer.LeftWidth);
+        var file = Within(screen, ".zshrc", 0, ScreenLayout.LeftWidth);
         screen.Bg(file.X, file.Y).Should().Be(colors[Tokens.Accent900], "the file behind the selected item is the tree's selection");
         screen.Fg(file.X, file.Y).Should().Be(colors[Tokens.Accent200]);
 
@@ -302,7 +302,6 @@ public sealed class WideStatusViewTests
         var (shell, _) = await Build(long_);
         await using var window = await XamlHost.Open(shell);
         await window.WaitFor(" line 1");
-        var detailScroll = shell.DetailScroll;
 
         await XamlHost.Ui(() =>
         {
@@ -327,8 +326,6 @@ public sealed class WideStatusViewTests
         await window.WaitFor(" line 40");
         await XamlHost.Ui(() => window.Console.Type('k'));
         await window.WaitFor(s => s.Find(" line 40") is null, "k to scroll up one line");
-        shell.DiffScroll.Should().Be(0, "the scroll viewer owns its offset; the view model's is the renderer's");
-        shell.DetailScroll.Should().Be(detailScroll);
 
         // Another item goes back to the top.
         await XamlHost.Ui(() => { window.Console.Type('3'); window.Console.Type('j'); window.Console.Type('k'); });
@@ -431,10 +428,43 @@ public sealed class WideStatusViewTests
         await window.WaitFor(_ => rig.Status.SelectedItem?.Id == "dock-autohide", "and j moves on from its new place");
     }
 
-    /// <summary>A known difference: Avalonia's text layout breaks a long word after a hyphen (Unicode line
-    /// breaking), where the renderer's own wrap breaks only at spaces. Pinned so a change either way is seen.</summary>
+    /// <summary><c>Selected</c> is raised again for the same row when <c>SyncRows</c> puts back a selection the list
+    /// dropped while its rows moved. That isn't a new selection, so the diff stays where it was scrolled (cubic's review
+    /// of #6: it jumped to the top). The notice is raised here as SyncRows raises it, since which row moves when a list
+    /// drops its selection is the control's business.</summary>
     [TestMethod]
-    public async Task Wrapping_breaks_after_a_hyphen_where_the_renderer_breaks_only_at_spaces()
+    public async Task Selected_raised_again_for_the_same_row_keeps_its_diff_scrolled()
+    {
+        var long_ = "--- a/.zshrc\n+++ b/.zshrc\n@@ -1,40 +1,40 @@\n"
+            + string.Concat(Enumerable.Range(1, 40).Select(i => $" line {i}\n"));
+        var (shell, rig) = await Build(long_);
+        await using var window = await XamlHost.Open(shell);
+        await window.WaitFor(" line 1");
+
+        await XamlHost.Ui(() =>
+        {
+            window.Console.Type('5');
+            for (var i = 0; i < 5; i++)
+            {
+                window.Console.Type('j');
+            }
+        });
+        await window.WaitFor("6–");
+
+        var raise = typeof(CommunityToolkit.Mvvm.ComponentModel.ObservableObject).GetMethod("OnPropertyChanged",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, [typeof(string)])!;
+        await XamlHost.Ui(() => raise.Invoke(rig.Status, [nameof(HermitCrab.Ui.Status.StatusViewModel.Selected)]));
+        var screen = await window.Settled();
+
+        rig.Status.SelectedItem!.Id.Should().Be(".zshrc");
+        screen.Find("6–").Should().NotBeNull($"the diff stays scrolled:\n{screen.Dump()}");
+        screen.Find("+++ b/.zshrc").Should().BeNull();
+    }
+
+    /// <summary>Avalonia's text layout breaks a long word after a hyphen (Unicode line breaking), not only at
+    /// spaces (docs/consolonia-findings.md, "Word wrap"). Pinned so a change is seen.</summary>
+    [TestMethod]
+    public async Task Wrapping_breaks_a_long_word_after_a_hyphen()
     {
         var (shell, rig) = await Build(chezmoiState: false);
         rig.Status.MoveSelection(1);   // caps-to-escape: its fix path is the fake transport's long error
@@ -442,8 +472,27 @@ public sealed class WideStatusViewTests
 
         var screen = await window.WaitFor("rule for `chezmoi --source /repo --no-");
         screen.Find("tty managed --include=scripts --path-").Should().NotBeNull();
-        new ScreenRenderer().Render(shell, 156, 42).Find("rule for `chezmoi --source /repo  ").Should().NotBeNull(
-            "the renderer moves the whole of --no-tty to the next line");
+    }
+
+    /// <summary>Over SSH, a can't-check group says it needs a local session, but only when that is why: a brew
+    /// package that can't be checked for another reason would make it untrue.</summary>
+    [TestMethod]
+    public async Task Over_ssh_a_cant_check_group_says_it_needs_a_local_session_only_when_that_is_why()
+    {
+        var rig = StatusRig.Build(session: SessionKind.Ssh, ui: new AvaloniaDispatcher());
+        rig.Transport.Expect(c => c.Arguments.Contains("diff"), Results.Ok(Diff));
+        rig.Backend.Answers["dock-autohide"] = (ItemState.CantCheckHere, "Needs a logged-in desktop session.", null);
+        var shell = await XamlHost.Ui(() => new ShellViewModel(rig.Status, () => { }));
+        await using var window = await XamlHost.Open(shell);
+        await rig.Status.CheckAsync();
+
+        var screen = await window.WaitFor("▾ Can't check here (1) — needs local session");
+        screen.Row(41).Should().StartWith(" SSH ");
+
+        rig.Backend.Answers["git"] = (ItemState.CantCheckHere, "Homebrew isn't on this machine.", null);
+        await rig.Status.CheckAsync();
+        screen = await window.WaitFor("▾ Can't check here (2)");
+        Row(screen, "▾ Can't check here (2)").Should().NotContain("needs local session");
     }
 
     // ── Reading the window ───────────────────────────────────────────────────────────────────────────────
@@ -463,7 +512,7 @@ public sealed class WideStatusViewTests
 
     /// <summary>Where <paramref name="text"/> is in the <c>[3] Items</c> pane (not the detail's title).</summary>
     private static (int X, int Y) InItems(Screen screen, string text) =>
-        Within(screen, text, ScreenRenderer.LeftWidth, screen.Width - ScreenRenderer.RightWidthFor(screen.Width));
+        Within(screen, text, ScreenLayout.LeftWidth, screen.Width - ScreenLayout.RightWidthFor(screen.Width));
 
     /// <summary>Where <paramref name="text"/> first starts between columns <paramref name="from"/> and
     /// <paramref name="to"/>, top to bottom.</summary>
@@ -471,8 +520,7 @@ public sealed class WideStatusViewTests
     {
         for (var y = 0; y < screen.Height; y++)
         {
-            var at = screen.Row(y).IndexOf(text, from, StringComparison.Ordinal);
-            if (at >= 0 && at < to)
+            if (screen.FindIn(y, text, from) is { } at && at < to)
             {
                 return (at, y);
             }
@@ -488,174 +536,6 @@ public sealed class WideStatusViewTests
         _ => "nothing",
     };
 
-    // ── Comparing with the renderer ──────────────────────────────────────────────────────────────────────
-
-    /// <summary>A region of the screen to leave out: (left, top, right, bottom), exclusive at the end.</summary>
-    internal readonly record struct Region(int X0, int Y0, int X1, int Y1)
-    {
-        public bool Contains(int x, int y) => y >= Y0 && y < Y1 && x >= X0 && x < X1;
-    }
-
-    /// <summary>The XAML screen, once settled, equals what <paramref name="renderer"/> draws for the shell now:
-    /// every character (rounded corners read as square when <paramref name="corners"/>), every foreground of a
-    /// visible character, and every background. <paramref name="maskDetail"/> leaves out the text inside the
-    /// <c>[4]</c> pane, whose wrapping differs (see the wrapping test), keeping its frame, title and caption;
-    /// <paramref name="masks"/> picks any other regions of the renderer's screen to leave out.</summary>
-    internal static Task MatchesRenderer(XamlHost.OpenWindow window, ShellViewModel shell, ScreenRenderer renderer, string when,
-        bool corners = true, bool maskDetail = false, Func<CellBuffer, IEnumerable<Region>>? masks = null) =>
-        MatchesRenderer(window, () => renderer.Render(shell, shell.Columns, shell.Rows, 0), when, corners, maskDetail, masks);
-
-    /// <summary>The same for a screen that doesn't come from <see cref="ScreenRenderer.Render"/> alone, such as
-    /// <see cref="StartupRenderer"/>'s: <paramref name="draw"/> is asked again each try, on the UI thread, since
-    /// it reads the state as it is then.</summary>
-    internal static async Task MatchesRenderer(XamlHost.OpenWindow window, Func<CellBuffer> draw, string when, bool corners = true,
-        bool maskDetail = false, Func<CellBuffer, IEnumerable<Region>>? masks = null)
-    {
-        var colors = await Colors();
-        var problems = new List<string>();
-        Screen? screen = null;
-        CellBuffer? expected = null;
-        // A frame can be mid-update (a binding not yet applied); give it a few frames to settle.
-        for (var attempt = 0; attempt < 10; attempt++)
-        {
-            screen = await window.Settled();
-            expected = await XamlHost.Ui(draw);
-            var regions = (masks?.Invoke(expected) ?? []).Concat(maskDetail ? [DetailBody(expected)] : []).Concat(RepoBody(expected)).ToList();
-            problems = Compare(screen, expected, colors, corners, regions);
-            if (problems.Count == 0)
-            {
-                return;
-            }
-        }
-
-        var report = new StringBuilder($"The XAML screen differs from the renderer {when}:\n");
-        foreach (var p in problems.Take(15))
-        {
-            report.AppendLine(p);
-        }
-
-        report.AppendLine("XAML:").AppendLine(screen!.Dump()).AppendLine("Renderer:").AppendLine(expected!.Dump());
-        throw new AssertFailedException(report.ToString());
-    }
-
-    /// <summary>The inside of the wide layout's <c>[2] Repo</c> pane, below its root line, wherever the renderer
-    /// draws one: the XAML draws Consolonia's TreeView there (a fold chevron and an indent, not <c>├─</c> branches),
-    /// which <see cref="The_wide_screen_has_the_designs_panes_groups_and_status_bar"/> checks for itself. The
-    /// pane's frame, title and root line are still compared.</summary>
-    internal static IEnumerable<Region> RepoBody(CellBuffer expected)
-    {
-        if (expected.Find("╭─ [2] Repo") is not var (x, y))
-        {
-            yield break;
-        }
-
-        var bottom = y + 1;
-        while (bottom < expected.Height && expected[x, bottom].Ch != '╰')
-        {
-            bottom++;
-        }
-
-        yield return new Region(x + 1, y + 2, x + ScreenRenderer.LeftWidth - 1, bottom);
-    }
-
-    /// <summary>The inside of the renderer's <c>[4]</c> pane.</summary>
-    internal static Region DetailBody(CellBuffer expected)
-    {
-        var (x, y) = expected.Find("╭─ [4]") ?? throw new AssertFailedException("The renderer drew no [4] pane.");
-        var bottom = y + 1;
-        while (expected[x, bottom].Ch != '╰')
-        {
-            bottom++;
-        }
-
-        return new(x + 1, y + 1, x + ScreenRenderer.RightWidthFor(expected.Width) - 1, bottom);
-    }
-
-    /// <summary>The board drawer's fix lines, from <c>fix:</c> down, which wrap differently on a long path with
-    /// hyphens, as <see cref="DetailBody"/>'s do.</summary>
-    internal static IEnumerable<Region> DrawerFix(CellBuffer expected)
-    {
-        var top = expected.Height - 2 - Math.Clamp((expected.Height - 4) / 3, 6, 12);
-        var left = ((expected.Width - 2) / 2) + 2;
-        for (var y = top + 1; y < expected.Height - 3; y++)
-        {
-            if (expected.RowText(y)[left..].StartsWith("fix: ", StringComparison.Ordinal))
-            {
-                return [new(left, y, expected.Width - 1, expected.Height - 3)];
-            }
-        }
-
-        return [];
-    }
-
-    private static char Square(char c) => c switch
-    {
-        '╭' => '┌',
-        '╮' => '┐',
-        '╰' => '└',
-        '╯' => '┘',
-        _ => c,
-    };
-
-    /// <summary>Cell for cell. With <paramref name="corners"/>, a rounded corner and a square one count as the same
-    /// on either side: Consolonia's <c>Border</c> draws square (finding 4), while text the XAML draws itself (a
-    /// board card) keeps the renderer's rounded corners.</summary>
-    internal static List<string> Compare(Screen screen, CellBuffer expected, IReadOnlyDictionary<string, Color> colors, bool corners,
-        IReadOnlyList<Region>? masks = null)
-    {
-        masks ??= [];
-        var problems = new List<string>();
-        if (screen.Width != expected.Width || screen.Height != expected.Height)
-        {
-            return [$"size: want {expected.Width}×{expected.Height}, got {screen.Width}×{screen.Height}"];
-        }
-
-        bool Masked(int x, int y) => masks.Any(m => m.Contains(x, y));
-        for (var y = 0; y < expected.Height; y++)
-        {
-            var row = screen.Row(y);
-            if (row.Length != expected.Width)
-            {
-                problems.Add($"row {y} is {row.Length} characters, not {expected.Width}: |{row.TrimEnd()}|");
-                continue;
-            }
-
-            string Text(Func<int, char> at) =>
-                new([.. Enumerable.Range(0, expected.Width).Select(x => Masked(x, y) ? ' ' : corners ? Square(at(x)) : at(x))]);
-            var want = Text(x => expected[x, y].Ch);
-            var got = Text(x => row[x]);
-            if (got != want)
-            {
-                problems.Add($"row {y} text:\n  want |{want.TrimEnd()}|\n  got  |{got.TrimEnd()}|");
-                continue;
-            }
-
-            for (var x = 0; x < expected.Width; x++)
-            {
-                if (Masked(x, y))
-                {
-                    continue;
-                }
-
-                var cell = expected[x, y];
-                if (cell.Ch != ' ' && screen.Fg(x, y) != colors[cell.Fg])
-                {
-                    problems.Add($"row {y} col {x} `{cell.Ch}` fg: want {cell.Fg}, got {Name(screen.Fg(x, y), colors)}");
-                }
-
-                if (screen.Bg(x, y) != colors[cell.Bg ?? Tokens.Bg])
-                {
-                    problems.Add($"row {y} col {x} `{cell.Ch}` bg: want {cell.Bg ?? Tokens.Bg}, got {Name(screen.Bg(x, y), colors)}");
-                }
-            }
-        }
-
-        return problems;
-    }
-
-    private static string Name(Color color, IReadOnlyDictionary<string, Color> colors) =>
-        colors.FirstOrDefault(c => c.Value == color).Key ?? color.ToString();
-
     internal static Task<Dictionary<string, Color>> Colors() => XamlHost.Ui(() =>
         Tokens.All.ToDictionary(t => t, t => ((ISolidColorBrush)Theme.Brush(t)).Color));
 
@@ -663,4 +543,32 @@ public sealed class WideStatusViewTests
 
     internal static (int X, int Y) At(Screen screen, string text) =>
         screen.Find(text) ?? throw new AssertFailedException($"`{text}` isn't on screen:\n{screen.Dump()}");
+
+    /// <summary>A host name of wide characters takes twice the cells it has characters; the hints are budgeted in cells,
+    /// so near the edge they drop rather than run into the left side (cubic's review of #4).</summary>
+    [TestMethod]
+    public async Task A_wide_host_name_never_runs_into_the_key_hints()
+    {
+        var rig = StatusRig.Build(host: "中文中文中文-mac");
+        rig.Transport.Expect(c => c.Arguments.Contains("diff"), Results.Ok(Diff))
+            .Expect(c => c.Arguments.Contains("managed"), Results.Ok(""))
+            .Expect(c => c.Arguments.Contains("dump"), Results.Ok("{}"));
+        await rig.Status.CheckAsync();
+        var shell = new ShellViewModel(rig.Status, () => { });
+        await using var window = await XamlHost.Open(shell, columns: 139, rows: 30);
+        var end = await XamlHost.Ui(() => Words.Width("checked 0s ago"));
+
+        for (ushort columns = 139; columns <= 148; columns++)
+        {
+            await window.Resize(columns, 30);
+            var screen = await window.WaitFor(s => s.Width == columns && s.Find("main@4f2a1c") is not null, $"the status bar at {columns}");
+            screen = await window.Settled();
+            var left = screen.FindIn(29, "checked 0s ago");
+            left.Should().NotBeNull($"the left side is whole at {columns} columns:\n{screen.Row(29)}");
+            if (screen.FindIn(29, "f fix") is { } hints)
+            {
+                hints.Should().BeGreaterThanOrEqualTo(left!.Value + end + 2, $"the hints keep clear at {columns} columns:\n{screen.Row(29)}");
+            }
+        }
+    }
 }

@@ -5,7 +5,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using HermitCrab.Tui.Render;
+using HermitCrab.Tui.Styles;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
 using ShellPane = HermitCrab.Ui.Shell.Pane;
@@ -125,7 +125,7 @@ public sealed partial class WideStatusView : UserControl
     }
 
     /// <summary>The detail column: the design's 48 when there's room, narrowing to 36 so the list keeps its
-    /// columns at the 120-column breakpoint (the renderer's rule).</summary>
+    /// columns at the 120-column breakpoint (<see cref="ScreenLayout.RightWidthFor"/>).</summary>
     private void SizeRightColumn() =>
-        Columns.ColumnDefinitions[4].Width = new GridLength(ScreenRenderer.RightWidthFor(_shell!.Columns));
+        Columns.ColumnDefinitions[4].Width = new GridLength(ScreenLayout.RightWidthFor(_shell!.Columns));
 }

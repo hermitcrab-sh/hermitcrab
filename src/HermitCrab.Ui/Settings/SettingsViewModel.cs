@@ -162,16 +162,25 @@ public sealed partial class SettingsViewModel : ObservableObject
     public IReadOnlyList<string> Sections { get; } = ["Backends", "General"];
 
     /// <summary>The highlighted row. A list sets it when the user picks a row; a null write (a list clearing its
-    /// selection while its items change) is ignored.</summary>
+    /// selection while its items change) is ignored. Picking another row while a field is being edited keeps the
+    /// edit first, as ↵ does (settings are saved as you go), so the list, the view model and keyboard focus all
+    /// move to the row picked.</summary>
     public SettingRow Selected
     {
         get => Rows[Math.Clamp(SelectedIndex, 0, Rows.Count - 1)];
         set
         {
-            if (value is not null && _rows.IndexOf(value) is >= 0 and var index && Editing is null)
+            if (value is null || _rows.IndexOf(value) is not (>= 0 and var index) || index == SelectedIndex)
             {
-                SelectedIndex = index;
+                return;
             }
+
+            if (Editing is not null)
+            {
+                Commit();
+            }
+
+            SelectedIndex = index;
         }
     }
 

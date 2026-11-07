@@ -76,7 +76,7 @@ public sealed class ShellViewModelTests
     }
 
     [TestMethod]
-    public async Task J_and_k_move_the_list_but_scroll_a_focused_detail_pane()
+    public async Task J_and_k_move_the_list_but_belong_to_a_focused_detail_pane()
     {
         var rig = await Build();
         var first = rig.Shell.Status.Selected;
@@ -84,9 +84,10 @@ public sealed class ShellViewModelTests
         await rig.Press(KeyPress.Of('j'));
         rig.Shell.Status.SelectedItem!.Id.Should().Be("caps-to-escape");
 
-        await rig.Press(KeyPress.Of('4'), KeyPress.Of('j'), KeyPress.Of('j'));
-        rig.Shell.DetailScroll.Should().Be(2);
-        rig.Shell.Status.SelectedItem!.Id.Should().Be("caps-to-escape", "the selection stays put while the detail scrolls");
+        await rig.Press(KeyPress.Of('4'));
+        rig.Shell.OwnerOf(KeyPress.Of('j')).Should().Be(KeyOwner.Control, "the detail's scroll viewer scrolls itself");
+        await rig.Press(KeyPress.Of('j'), KeyPress.Of('j'));
+        rig.Shell.Status.SelectedItem!.Id.Should().Be("caps-to-escape", "the selection stays put while the detail has focus");
 
         await rig.Press(Escape, KeyPress.Of('k'));
         rig.Shell.Focus.Should().Be(Pane.Items);

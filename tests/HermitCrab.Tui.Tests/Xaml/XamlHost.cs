@@ -3,7 +3,6 @@ using Avalonia.Controls;
 using Avalonia.Threading;
 using Consolonia;
 using Consolonia.Core.Drawing.PixelBufferImplementation;
-using HermitCrab.Tui.Render;
 using HermitCrab.Tui.Styles;
 using HermitCrab.Tui.Views.Shell;
 using HermitCrab.Ui.Shell;
@@ -34,10 +33,20 @@ internal static class XamlHost
 
     public static TestConsole Console => Started.Value;
 
-    /// <summary>Run <paramref name="action"/> on the UI thread.</summary>
-    public static Task<T> Ui<T>(Func<T> action) => Dispatcher.UIThread.InvokeAsync(action).GetTask();
+    /// <summary>Run <paramref name="action"/> on the UI thread. Consolonia is started first: a test's first touch of
+    /// <c>Dispatcher.UIThread</c> would otherwise make the test's thread its owner (finding 0), and the invoke would
+    /// wait for ever on a loop nobody runs.</summary>
+    public static Task<T> Ui<T>(Func<T> action)
+    {
+        _ = Started.Value;
+        return Dispatcher.UIThread.InvokeAsync(action).GetTask();
+    }
 
-    public static Task Ui(Action action) => Dispatcher.UIThread.InvokeAsync(action).GetTask();
+    public static Task Ui(Action action)
+    {
+        _ = Started.Value;
+        return Dispatcher.UIThread.InvokeAsync(action).GetTask();
+    }
 
     /// <summary>Open a <see cref="ShellWindow"/> on <paramref name="shell"/>, at the terminal size given.</summary>
     public static Task<OpenWindow> Open(ShellViewModel shell, ushort columns = Columns, ushort rows = Rows) =>

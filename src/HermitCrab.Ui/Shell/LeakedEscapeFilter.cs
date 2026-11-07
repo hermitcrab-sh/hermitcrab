@@ -4,7 +4,8 @@ namespace HermitCrab.Ui.Shell;
 /// Drops escape sequences that reach us as ordinary typed keys. When a terminal's terminfo doesn't define a key
 /// (Shift+End under <c>TERM=tmux-256color</c> or <c>screen</c>), Consolonia loses the ESC and delivers the rest of
 /// <c>ESC [ 1 ; 2 F</c> one key at a time: <c>[</c>, <c>1</c>, <c>;</c>, <c>2</c>, <c>F</c>. Here those are commands,
-/// and <c>F</c> fixes a whole group, so a stray Shift+End overwrote files (found 2026-11-01).
+/// and <c>F</c> fixes a whole group, so a stray Shift+End overwrote files (found 2026-11-01;
+/// docs/consolonia-findings.md, finding 2).
 ///
 /// <para>A <c>[</c> means nothing on its own outside a text field, and it's held until the keys after it show what
 /// it was: parameters and a final byte arriving together are a sequence, and all of it is dropped. A <c>[</c> with

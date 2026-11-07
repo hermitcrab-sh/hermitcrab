@@ -1,23 +1,19 @@
 using HermitCrab.Engine;
 using HermitCrab.Engine.Spec;
+using HermitCrab.Tui.Styles;
 
-namespace HermitCrab.Tui.Render;
+namespace HermitCrab.Tui.Views.Startup;
+
+/// <summary>A run of text in one colour token.</summary>
+public readonly record struct Seg(string Text, string Fg);
 
 /// <summary>
-/// The screens before the status screen: loading, the first-run welcome when there's no spec repo yet, and the
-/// load error when there is one but it doesn't load. Each says what to do next; none of them leaves the user
-/// at a blank terminal.
+/// What the screens before the status screen say: loading, the first-run welcome when there's no spec repo yet, and
+/// the load error when there is one but it doesn't load. Each says what to do next; none of them leaves the user
+/// at a blank terminal. <see cref="StartupView"/> lays them out.
 /// </summary>
-public static class StartupRenderer
+public static class StartupContent
 {
-    public static CellBuffer Loading(string? source, int width, int height, int tick)
-    {
-        var screen = new CellBuffer(width, height);
-        var text = $"{ScreenRenderer.Spinner[tick % ScreenRenderer.Spinner.Length]} {LoadingText(source)}";
-        screen.Text(Math.Max(0, (width - text.Length) / 2), height / 2, text, Tokens.Neutral400);
-        return screen;
-    }
-
     /// <summary>What the loading screen says after its spinner.</summary>
     public static string LoadingText(string? source) => $"Loading {source ?? "the spec repo"}…";
 
@@ -33,31 +29,12 @@ public static class StartupRenderer
         load.Workspace is { Items.Count: 0 }
         || load.Diagnostics.Any(d => d.Message.StartsWith("Couldn't find the spec repo", StringComparison.Ordinal));
 
-    public static CellBuffer Failed(WorkspaceLoad load, int width, int height)
-    {
-        var screen = new CellBuffer(width, height);
-        var boxWidth = BoxWidth(width);
-        var inner = boxWidth - 4;
-        var (title, lines) = Content(load, inner);
+    /// <summary>The load-failed screen for a load that threw (an I/O or permissions error reading the target), so
+    /// it shows like a spec that didn't load, with r to try again.</summary>
+    public static WorkspaceLoad Unreadable(string? source, Exception error) =>
+        new(null, [new SpecDiagnostic(DiagnosticSeverity.Error, UnreadablePrefix + error.Message, null)], source ?? "the spec repo");
 
-        var height2 = Math.Min(lines.Count + 4, height - 2);
-        var x = (width - boxWidth) / 2;
-        var y = Math.Max(0, (height - height2) / 2);
-        screen.Frame(x, y, boxWidth, height2, true, [new(title, Tokens.Accent300, Tokens.Surface)], bg: Tokens.Surface);
-        for (var i = 0; i < height2 - 4 && i < lines.Count; i++)
-        {
-            screen.Segs(x + 2, y + 1 + i, lines[i].Select(s => s with { Bg = Tokens.Surface }), inner);
-        }
-
-        screen.Segs(x + 2, y + height2 - 2, Footer.Select(s => s with { Bg = Tokens.Surface }));
-        return screen;
-    }
-
-    /// <summary>The keys the welcome and load-failed screens take, at the foot of the box.</summary>
-    public static IReadOnlyList<Seg> Footer { get; } =
-    [
-        new("r", Tokens.Accent200), new(" try again   ", Tokens.Neutral400), new("q", Tokens.Accent200), new(" quit", Tokens.Neutral400),
-    ];
+    private const string UnreadablePrefix = "Couldn't read it: ";
 
     /// <summary>The welcome or load-failed box's title and lines, wrapped to <paramref name="inner"/> columns.</summary>
     public static (string Title, List<List<Seg>> Lines) Content(WorkspaceLoad load, int inner)
@@ -90,7 +67,7 @@ public static class StartupRenderer
             {
                 var error = diagnostic.Severity == DiagnosticSeverity.Error;
                 var text = diagnostic.Location is { } at ? $"line {at.Line}: {diagnostic.Message}" : diagnostic.Message;
-                var wrapped = ScreenRenderer.Wrap(text, inner - 2);
+                var wrapped = Words.Wrap(text, inner - 2);
                 lines.AddRange(wrapped.Select((l, i) => new List<Seg>
                 {
                     new(i == 0 ? (error ? "✗ " : "~ ") : "  ", error ? Tokens.MissingFg : Tokens.DriftedFg),
@@ -99,15 +76,17 @@ public static class StartupRenderer
             }
 
             lines.Add([]);
-            Add(lines, "Fix the file, then press r to load it again. `hermitcrab validate` reports the same problems.", Tokens.Neutral400, inner);
+            Add(lines, load.Diagnostics.Any(d => d.Message.StartsWith(UnreadablePrefix, StringComparison.Ordinal))
+                ? "Press r to try again once it can be read, or q to quit."
+                : "Fix the file, then press r to load it again. `hermitcrab validate` reports the same problems.", Tokens.Neutral400, inner);
         }
 
         return (title, lines);
     }
 
     private static void Add(List<List<Seg>> lines, string text, string fg, int width) =>
-        lines.AddRange(ScreenRenderer.Wrap(text, width).Select(l => new List<Seg> { new(l, fg) }));
+        lines.AddRange(Words.Wrap(text, width).Select(l => new List<Seg> { new(l, fg) }));
 
     private static void Step(List<List<Seg>> lines, string command, string why, int width) =>
-        lines.Add([new("  ", Tokens.Neutral400), new(command, Tokens.Accent200), new(ScreenRenderer.Fit($"  {why}", width - command.Length - 2), Tokens.Neutral500)]);
+        lines.Add([new("  ", Tokens.Neutral400), new(command, Tokens.Accent200), new(Words.Fit($"  {why}", width - Words.Width(command) - 2), Tokens.Neutral500)]);
 }

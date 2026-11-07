@@ -2,7 +2,8 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
 using Avalonia.VisualTree;
-using HermitCrab.Tui.Render;
+using HermitCrab.Tui.Styles;
+using HermitCrab.Tui.Views;
 using HermitCrab.Tui.Views.Board;
 using HermitCrab.Tui.Views.Status;
 using HermitCrab.Ui.Shell;
@@ -14,14 +15,13 @@ namespace HermitCrab.Tui.Tests.Xaml.Board;
 /// <summary>
 /// The narrow Status screen (60–119 columns, design 2a screenshot 02) and the compact one (under 60) on
 /// Consolonia's controls: the wide screen's Items <see cref="ListBox"/> without the kind column, and the detail as a
-/// focusable scroll viewer under Consolonia's <c>LineSeparator</c>. These check behaviour and the design, not the
-/// renderer cell for cell: keys reach the controls through Consolonia's input path, and selection and focus
+/// focusable scroll viewer under Consolonia's <c>LineSeparator</c>. These check behaviour and the design: keys reach the controls through Consolonia's input path, and selection and focus
 /// survive the breakpoints, crossed by resizing the test console as a terminal resizes.
 /// </summary>
 [TestClass]
 public sealed class NarrowStatusViewTests
 {
-    private const int Split = 24 - 2 - ScreenRenderer.NarrowDetailHeight;
+    private const int Split = 24 - 2 - ScreenLayout.NarrowDetailHeight;
 
     [TestMethod]
     public async Task Narrow_is_the_items_list_over_a_detail_split()
@@ -84,7 +84,6 @@ public sealed class NarrowStatusViewTests
         await window.WaitFor(_ => Offset(window) == 2, "two j to scroll the split two lines");
         screen = await window.Settled();
         screen.Row(Split + 1).Should().NotContain("drifted", "the title line scrolled away");
-        shell.DetailScroll.Should().Be(0, "the scroll viewer owns its offset, not the view model");
         shell.Status.SelectedItem!.Id.Should().Be(".zshrc", "j scrolled the detail, not the list");
 
         await XamlHost.Ui(() =>
@@ -118,7 +117,7 @@ public sealed class NarrowStatusViewTests
         var (shell, _) = await Build();
         await using var window = await XamlHost.Open(shell, columns: 100, rows: 30);
         await NarrowScreen(window, 100);
-        var split = 30 - 2 - ScreenRenderer.NarrowDetailHeight;
+        var split = 30 - 2 - ScreenLayout.NarrowDetailHeight;
 
         (string Name, Action<TestConsole> Press, Func<ShellViewModel, bool> Took)[] steps =
         [
@@ -200,6 +199,15 @@ public sealed class NarrowStatusViewTests
         await window.WaitFor(_ => shell.Overlay == Overlay.None, "esc to close it");
         await window.WaitFor("▾ Drifted");
         (await XamlHost.Ui(() => InNarrow(window, Pane.Items, Focused(window)))).Should().BeTrue("the list has the keys back");
+
+        // Opened again on the same item, it's back at its top, not where it was scrolled to.
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter, '\r'));
+        await window.WaitFor(_ => shell.Overlay == Overlay.Detail, "Enter to open the detail again");
+        screen = await window.WaitFor(s => s.Row(2).StartsWith(" .zshrc ~ drifted", StringComparison.Ordinal), "the detail at its top");
+        Offset(window).Should().Be(0, "it reopens at its top");
+        await XamlHost.Ui(() => window.Console.Press(Key.Escape, '\u001b'));
+        await window.WaitFor(_ => shell.Overlay == Overlay.None, "esc to close it again");
+        await window.WaitFor("▾ Drifted");
         await XamlHost.Ui(() => window.Console.Type('j'));
         await window.WaitFor(_ => shell.Status.SelectedItem?.Id == "caps-to-escape", "j moves from where the list was");
     }
@@ -314,6 +322,32 @@ public sealed class NarrowStatusViewTests
     }
 
     /// <summary>How far the detail's scroll viewer is scrolled, in lines.</summary>
+    /// <summary>The narrow split keeps its place when <c>Selected</c> is raised again for the same row, as SyncRows
+    /// raises it when it puts back a selection the list dropped (cubic's review of #6).</summary>
+    [TestMethod]
+    public async Task The_split_keeps_its_place_when_the_same_row_is_raised_again()
+    {
+        var (shell, rig) = await Build();
+        await using var window = await XamlHost.Open(shell, columns: 80, rows: 24);
+        await NarrowScreen(window, 80);
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Tab));
+        await window.WaitFor(_ => shell.Focus == Pane.Detail, "Tab to focus the detail");
+        await XamlHost.Ui(() =>
+        {
+            window.Console.Type('j');
+            window.Console.Type('j');
+        });
+        await window.WaitFor(_ => Offset(window) == 2, "two j to scroll the split two lines");
+
+        var raise = typeof(CommunityToolkit.Mvvm.ComponentModel.ObservableObject).GetMethod("OnPropertyChanged",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, [typeof(string)])!;
+        await XamlHost.Ui(() => raise.Invoke(rig.Status, [nameof(StatusViewModel.Selected)]));
+        await window.Settled();
+
+        Offset(window).Should().Be(2, "the same row, so the split stays where it was scrolled");
+    }
+
     private static int Offset(XamlHost.OpenWindow window) =>
         XamlHost.Ui(() => (int)((ScrollViewer)Narrow(window).ControlFor(Pane.Detail)).Offset.Y).Result;
 }

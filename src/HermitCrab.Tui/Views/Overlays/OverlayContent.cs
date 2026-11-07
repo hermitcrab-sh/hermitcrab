@@ -1,5 +1,4 @@
 using System.Windows.Input;
-using HermitCrab.Tui.Render;
 using HermitCrab.Tui.Styles;
 using HermitCrab.Ui.Shell;
 
@@ -57,7 +56,7 @@ public static class OverlayContentBuilder
         }
 
         var w = Math.Min(60, width - 2);
-        return new Cells(line.Text.Length - line.CurrentWord.Length - 2, 0, w, Math.Min(CompletionRows, line.Completions.Count) + 3);
+        return new Cells(Words.Width(line.Text[..(line.Text.Length - line.CurrentWord.Length)]) - 2, 0, w, Math.Min(CompletionRows, line.Completions.Count) + 3);
     }
 
     /// <summary>The fix confirmation, centred: up to 90 wide, as tall as what it says (the plan wrapped, the dry
@@ -75,7 +74,7 @@ public static class OverlayContentBuilder
         var leftAlone = pending.Plan.Refused.Select(r => $"{r.Id}: {r.Summary}").ToList();
         var dryRun = pending.Preview.Trim() is { Length: > 0 } preview ? preview.Split('\n').Select(DiffLine.Parse).ToList() : [];
 
-        var lines = 1 + actions.Sum(a => ScreenRenderer.Wrap(a, inner - 2).Count)
+        var lines = 1 + actions.Sum(a => Words.Wrap(a, inner - 2).Count)
             + (leftAlone.Count > 0 ? leftAlone.Count + 2 : 0)
             + (dryRun.Count > 0 ? dryRun.Count + 1 : 0);
         var h = Math.Min(lines + 3, height - 4);   // the frame, and the buttons' row
@@ -88,12 +87,44 @@ public static class OverlayContentBuilder
     public static (Cells At, HelpContent Content) Help(ShellViewModel shell, int width, int height)
     {
         var commands = shell.Commands.Where(c => c.Key.Length > 0).ToList();
-        var rows = ScreenRenderer.Navigation.Concat([("", "")])
-            .Concat(commands.Select(c => (c.Key, Label: ScreenRenderer.HelpLabel(c))))
+        var rows = HelpTable.Navigation.Concat([("", "")])
+            .Concat(commands.Select(c => (c.Key, Label: HelpTable.Label(c))))
             .Select(r => new HelpRow(r.Item1, r.Item2))
             .ToList();
         var w = Math.Min(70, width - 4);
         var h = Math.Min(rows.Count + 2, height - 2);
         return (new Cells((width - w) / 2, Math.Max(1, (height - h) / 2), w, h), new HelpContent(rows));
     }
+}
+
+/// <summary>What the <c>?</c> help says: the navigation keys, then a line for each command with a key.</summary>
+public static class HelpTable
+{
+    public static readonly (string Key, string Label)[] Navigation =
+    [
+        ("j k ↑↓", "move the selection (in the detail panes: scroll)"),
+        ("h l ←→", "close or open a group"),
+        ("↵", "open a group, or go to the item's detail"),
+        ("⇥ ⇧⇥", "next or previous pane"),
+        ("1–5", "go to a pane by its number"),
+        ("esc", "back to the list"),
+    ];
+
+    /// <summary>The palette labels name the selected item ("Fix selected · .zshrc"); the help describes the key in
+    /// general.</summary>
+    public static string Label(ShellCommand command) => command.Id switch
+    {
+        "fix.selected" => "fix the selected item (chezmoi apply)",
+        "fix.group" => "fix the selected group; asks first if it would overwrite edits",
+        "fix.all" => "fix everything that can be fixed, after a confirm",
+        "fix.dry-run" => "dry run: what a fix would do, into the Log",
+        "tick" => "tick or untick a manual step on this machine",
+        "check.selected" => "check the selected item again",
+        "check.all" => "check everything again",
+        "view.log" => "show the Log, or go back",
+        "filter" => "filter the list: text, state:, kind:, backend:, -word",
+        "view.settings" => "settings",
+        "view.board" => "board view, or back to the list",
+        _ => command.Label().ToLowerInvariant(),
+    };
 }

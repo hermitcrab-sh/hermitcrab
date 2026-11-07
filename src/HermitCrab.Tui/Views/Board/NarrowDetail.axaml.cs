@@ -9,6 +9,7 @@ public sealed partial class NarrowDetail : UserControl
 {
     private ShellViewModel? _shell;
     private StatusViewModel? _status;
+    private IStatusRow? _shown;
 
     public NarrowDetail() => InitializeComponent();
 
@@ -26,6 +27,7 @@ public sealed partial class NarrowDetail : UserControl
 
         _shell = DataContext as ShellViewModel;
         _status = _shell?.Status;
+        _shown = _status?.Selected;
         if (_shell is not null)
         {
             _shell.PropertyChanged += OnShellChanged;
@@ -41,6 +43,12 @@ public sealed partial class NarrowDetail : UserControl
         {
             ShowFocus();
         }
+
+        // The compact layout's full-screen detail opens at its top, wherever it was scrolled when last closed.
+        if (e.PropertyName == nameof(ShellViewModel.Overlay) && _shell is { Overlay: Overlay.Detail })
+        {
+            Scroller.Offset = default;
+        }
     }
 
     /// <summary>The rule is the accent while the detail has focus: the narrow split focused, or the compact
@@ -52,12 +60,13 @@ public sealed partial class NarrowDetail : UserControl
         Rule.InvalidateVisual();
     }
 
-    /// <summary>A new selection starts at its top. No frame here, so no <c>3–10/24</c> caption: the scroll bar
-    /// says where it is.</summary>
+    /// <summary>A new selection starts at its top; the same row raised again (a check moved it to another group)
+    /// keeps its place. No frame here, so no <c>3–10/24</c> caption: the scroll bar says where it is.</summary>
     private void OnStatusChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(StatusViewModel.Selected))
+        if (e.PropertyName == nameof(StatusViewModel.Selected) && !ReferenceEquals(_status?.Selected, _shown))
         {
+            _shown = _status?.Selected;
             Scroller.Offset = default;
         }
     }

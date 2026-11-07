@@ -6,7 +6,8 @@ using HermitCrab.Engine.Transport;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.VisualTree;
-using HermitCrab.Tui.Render;
+using HermitCrab.Tui.Styles;
+using HermitCrab.Tui.Controls;
 using HermitCrab.Tui.Views.Shell;
 using HermitCrab.Tui.Views.Startup;
 using HermitCrab.Ui.Settings;
@@ -19,16 +20,16 @@ namespace HermitCrab.Tui.Tests.Xaml;
 /// The screens before the status screen, from a real <see cref="ShellWindow"/> loading a workspace off a
 /// <see cref="FakeTransport"/>: loading (the spinner and Consolonia's indeterminate <see cref="ProgressBar"/>), the
 /// load error with its Try again and Quit buttons (and r, ↵ and q), trying again once the file is fixed, and the
-/// first-run welcome. The words are <see cref="StartupRenderer"/>'s; the layout is checked against the design.
+/// first-run welcome. The words are <see cref="StartupContent"/>'s; the layout is checked against the design.
 /// </summary>
 [TestClass]
 public sealed class StartupViewTests
 {
-    private const string BadSpec = "items:\n  - id: a\n    kind: gadget\n";
-    private const string GoodSpec = "items:\n  - id: git\n    kind: package\n    backend: brew\n";
+    internal const string BadSpec = "items:\n  - id: a\n    kind: gadget\n";
+    internal const string GoodSpec = "items:\n  - id: git\n    kind: package\n    backend: brew\n";
 
     /// <summary>Holds the load at its first step until <see cref="Open"/> is called, so the loading screen stays up.</summary>
-    private sealed class GatedTransport(FakeTransport inner) : ITransport
+    internal sealed class GatedTransport(FakeTransport inner) : ITransport
     {
         private readonly TaskCompletionSource _gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -49,9 +50,42 @@ public sealed class StartupViewTests
         public Task DeleteFileAsync(string path, CancellationToken ct = default) => inner.DeleteFileAsync(path, ct);
     }
 
+    /// <summary>Throws from every read of the target while <see cref="Broken"/> is set, as an I/O or permissions
+    /// error would.</summary>
+    private sealed class ThrowingTransport(FakeTransport inner) : ITransport
+    {
+        public bool Broken { get; set; } = true;
+
+        private void ThrowIfBroken()
+        {
+            if (Broken)
+            {
+                throw new IOException("Permission denied: /repo");
+            }
+        }
+
+        public Task<TargetInfo> DescribeAsync(CancellationToken ct = default)
+        {
+            ThrowIfBroken();
+            return inner.DescribeAsync(ct);
+        }
+
+        public Task<CliResult> RunAsync(CommandRequest request, CancellationToken ct = default) => inner.RunAsync(request, ct);
+
+        public Task<string?> ReadFileAsync(string path, CancellationToken ct = default)
+        {
+            ThrowIfBroken();
+            return inner.ReadFileAsync(path, ct);
+        }
+
+        public Task WriteFileAsync(string path, string contents, CancellationToken ct = default) => inner.WriteFileAsync(path, contents, ct);
+
+        public Task DeleteFileAsync(string path, CancellationToken ct = default) => inner.DeleteFileAsync(path, ct);
+    }
+
     /// <summary>Preferences in a folder of their own, not checking on launch (the fake target answers no checks).
     /// The window disposes the service when it closes.</summary>
-    private static PreferencesService<HermitCrabPreferences> Prefs()
+    internal static PreferencesService<HermitCrabPreferences> Prefs()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"hermitcrab-startup-{Guid.NewGuid():N}");
         var prefs = new PreferencesService<HermitCrabPreferences>(dir, HermitCrabPreferences.JsonResolver);
@@ -72,7 +106,7 @@ public sealed class StartupViewTests
         text.Y.Should().Be(XamlHost.Rows / 2);
         var length = 2 + "Loading /repo…".Length;
         text.X.Should().Be((XamlHost.Columns - length) / 2 + 2, "the spinner, a space, then the text, centred");
-        ScreenRenderer.Spinner.Should().Contain(screen.Row(text.Y)[text.X - 2].ToString());
+        BusySpinner.Frames.Should().Contain(screen.Row(text.Y)[text.X - 2].ToString());
         screen.Fg(text.X, text.Y).Should().Be(colors[Tokens.Neutral400]);
 
         await XamlHost.Ui(() =>
@@ -102,7 +136,7 @@ public sealed class StartupViewTests
         var box = (X: title.X - 3, Y: title.Y);
         screen.Row(box.Y)[box.X].Should().Be('┌');
         screen.Bg(box.X + 2, box.Y + 1).Should().Be(colors[Tokens.Surface], "the box is on the surface ground");
-        var boxWidth = StartupRenderer.BoxWidth(XamlHost.Columns);
+        var boxWidth = StartupContent.BoxWidth(XamlHost.Columns);
         box.X.Should().Be((XamlHost.Columns - boxWidth) / 2, "centred");
         screen.Row(box.Y)[box.X + boxWidth - 1].Should().Be('┐');
 
@@ -124,6 +158,31 @@ public sealed class StartupViewTests
         await window.WaitFor("[3] Items · 1");
         ((ShellWindow)window.Window).Shell.Should().NotBeNull("r loaded the fixed file");
         (await window.Settled()).Find("The spec repo didn't load").Should().BeNull();
+    }
+
+    /// <summary>A load that throws (cubic's review of #2: an I/O error left the loading screen spinning, and r did
+    /// nothing) shows the load-failed screen with the error, and r loads again once the target reads.</summary>
+    [TestMethod]
+    public async Task A_load_that_throws_says_why_and_r_tries_again()
+    {
+        var transport = new ThrowingTransport(new FakeTransport().WithFile("/repo/hermitcrab.yaml", GoodSpec));
+        await using var window = await XamlHost.Open(() => new ShellWindow(transport, "/repo", Prefs()));
+
+        var screen = await window.WaitFor("The spec repo didn't load");
+        screen.Find("From /repo:").Should().NotBeNull();
+        screen.Find("✗ Couldn't read it: Permission denied: /repo").Should().NotBeNull();
+        screen.Find("Press r to try again once it can be read").Should().NotBeNull();
+        screen.Find("r try again").Should().NotBeNull();
+        screen.Find("q quit").Should().NotBeNull();
+
+        // Still broken: r fails the same way, and the screen stays.
+        await XamlHost.Ui(() => window.Console.Type('r'));
+        (await window.Settled()).Find("The spec repo didn't load").Should().NotBeNull();
+
+        transport.Broken = false;
+        await XamlHost.Ui(() => window.Console.Type('r'));
+        await window.WaitFor("[3] Items · 1");
+        ((ShellWindow)window.Window).Shell.Should().NotBeNull("r loaded once the target could be read");
     }
 
     /// <summary>Retry three ways: clicking Try again (Consolonia delays a button's click a quarter second, to show
@@ -183,7 +242,7 @@ public sealed class StartupViewTests
     {
         var fake = source is null ? new FakeTransport().Expect(_ => true, Results.NotStarted()) : new FakeTransport();
         var load = await Workspace.LoadAsync(fake, source);
-        StartupRenderer.IsFirstRun(load).Should().BeTrue();
+        StartupContent.IsFirstRun(load).Should().BeTrue();
         await using var window = await XamlHost.Open(() => new ShellWindow(fake, source, Prefs()), columns: 100, rows: 30);
 
         var screen = await window.WaitFor(s => s.Width == 100 && s.Find("Welcome to HermitCrab") is not null, "the welcome at 100×30");
@@ -191,9 +250,27 @@ public sealed class StartupViewTests
         screen.Find("chezmoi init <your-dotfiles-repo>").Should().NotBeNull();
         screen.Find("Then press r.").Should().NotBeNull();
         var title = At(screen, "Welcome to HermitCrab");
-        (title.X - 3).Should().Be((100 - StartupRenderer.BoxWidth(100)) / 2, "the box centred");
+        (title.X - 3).Should().Be((100 - StartupContent.BoxWidth(100)) / 2, "the box centred");
         screen.Find("r try again").Should().NotBeNull();
         (await XamlHost.Ui(() => window.Window.GetVisualDescendants().OfType<StartupView>().Single()
             .GetVisualDescendants().OfType<Button>().Count(b => b.IsEffectivelyVisible))).Should().Be(2);
+    }
+
+    /// <summary>A terminal too small for the load-error box (under 4 columns, or a single row) mustn't size it
+    /// negative (cubic's review of #4); the window carries on, and the box comes back at a size that fits it.</summary>
+    [TestMethod]
+    [DataRow((ushort)3, (ushort)24)]
+    [DataRow((ushort)156, (ushort)1)]
+    public async Task A_terminal_too_small_for_the_box_shows_none_and_carries_on(ushort columns, ushort rows)
+    {
+        var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", BadSpec);
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/repo", Prefs()));
+        await window.WaitFor("The spec repo didn't load");
+
+        await window.Resize(columns, rows);
+        await window.Settled();
+        await window.Resize(XamlHost.Columns, XamlHost.Rows);
+        await window.WaitFor("The spec repo didn't load");
+        await window.WaitFor("r try again");
     }
 }

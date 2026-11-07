@@ -11,7 +11,7 @@ using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Transport;
 using HermitCrab.Tui.Controls;
 using HermitCrab.Tui.Host;
-using HermitCrab.Tui.Render;
+using HermitCrab.Tui.Styles;
 using HermitCrab.Tui.Views.Log;
 using HermitCrab.Tui.Views.Settings;
 using HermitCrab.Tui.Views.Overlays;
@@ -24,8 +24,7 @@ using HermitCrab.Ui.Status;
 namespace HermitCrab.Tui.Views.Shell;
 
 /// <summary>
-/// The XAML TUI's window (<c>HERMITCRAB_TUI=xaml</c>). It does what <see cref="TuiWindow"/> does — loads the
-/// workspace, builds the view models and checks on launch — and routes the keys.
+/// The TUI's one window. It loads the workspace, builds the view models, checks on launch, and routes the keys.
 ///
 /// <para><b>Keys.</b> Every key is caught here first (a tunnel handler), turned into a <see cref="KeyPress"/>
 /// (<see cref="KeyTranslator"/>) and passed through <see cref="LeakedEscapeFilter"/>, which holds or drops what
@@ -34,19 +33,15 @@ namespace HermitCrab.Tui.Views.Shell;
 /// to <see cref="ShellViewModel.HandleKeyAsync"/>, and the rest (moving, scrolling, typing) back to the focused
 /// control as a key or text event of our own (<see cref="Deliver"/>), j/k as ↓/↑. Nothing reaches a control
 /// except through the filter, so a leaked <c>[1;2F</c> can't type into a text box any more than it can fix a
-/// group. Screens not built from controls yet hand every key to the shell, as before.</para>
+/// group.</para>
 ///
-/// <para>What isn't built in XAML yet (<see cref="XamlCoverage"/>) is painted by the cell renderer in this same
-/// window until it is. Before the shell exists, <see cref="StartupView"/> shows loading, the welcome or the load
-/// error.</para>
+/// <para>Before the shell exists, <see cref="StartupView"/> shows loading, the welcome or the load error.</para>
 /// </summary>
 public sealed partial class ShellWindow : Window
 {
     private readonly ITransport? _transport;
     private readonly string? _source;
     private readonly PreferencesService<HermitCrabPreferences>? _prefs;
-    private readonly CellSurface _surface = new();
-    private readonly ScreenRenderer _renderer = new();
     private readonly DispatcherTimer _timer;
     private readonly LeakedEscapeFilter _escapes = new();
     private bool _delivering;
@@ -58,7 +53,6 @@ public sealed partial class ShellWindow : Window
     public ShellWindow()
     {
         AvaloniaXamlLoader.Load(this);
-        this.FindControl<Panel>("Fallback")!.Children.Add(_surface);
         var startup = this.FindControl<StartupView>("Startup")!;
         startup.RetryRequested += (_, _) => Retry();
         startup.QuitRequested += (_, _) => Close();
@@ -122,8 +116,19 @@ public sealed partial class ShellWindow : Window
         _shell = null;
         Redraw();
         var prefs = _prefs!.Current.Status;
-        var load = await Workspace.LoadAsync(_transport!, _source ?? prefs.SpecRepo);
-        if (load.Workspace is not { } workspace || StartupRenderer.IsFirstRun(load))
+        WorkspaceLoad load;
+        try
+        {
+            load = await Workspace.LoadAsync(_transport!, _source ?? prefs.SpecRepo);
+        }
+        catch (Exception ex)
+        {
+            // An I/O or permissions error reading the target. This runs unobserved (Opened, Retry), so without
+            // this the loading screen would spin for good and r would have nothing to retry.
+            load = StartupContent.Unreadable(_source ?? prefs.SpecRepo, ex);
+        }
+
+        if (load.Workspace is not { } workspace || StartupContent.IsFirstRun(load))
         {
             _failed = load;
             Redraw();
@@ -339,12 +344,6 @@ public sealed partial class ShellWindow : Window
         {
             _shell?.Status.RefreshClock();
         }
-
-        // The XAML screen updates itself through its bindings; only the fallback is painted each tick.
-        if (_shell is null || !XamlCoverage.Covers(_shell))
-        {
-            Redraw();
-        }
     }
 
     private void OnShellChanged(object? sender, PropertyChangedEventArgs e)
@@ -369,19 +368,11 @@ public sealed partial class ShellWindow : Window
             }
 
             this.FindControl<StartupView>("Startup")!.IsVisible = false;
-            var xaml = XamlCoverage.Covers(shell);
-            screen.IsVisible = xaml;
-            _surface.IsVisible = !xaml;
-            if (!xaml)
-            {
-                _surface.Paint(_renderer.Render(shell, width, height, _tick));
-            }
-
+            screen.IsVisible = true;
             return;
         }
 
         screen.IsVisible = false;
-        _surface.IsVisible = false;
         var startup = this.FindControl<StartupView>("Startup")!;
         startup.IsVisible = true;
         if (_failed is { } failed)

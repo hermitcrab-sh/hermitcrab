@@ -16,7 +16,7 @@
       <Panel>
         <TextBox Name="CommandLine" Classes="line" Text="{Binding CommandLine.Text, Mode=TwoWay}" />
         <TextBlock Classes="branch" IsHitTestVisible="False" Text="{Binding CommandLine.Ghost}"
-                   Margin="{Binding CommandLine.Text.Length, Converter={x:Static v:CommandRow.Indent}}" />
+                   Margin="{Binding CommandLine.Text, Converter={x:Static v:CommandRow.Indent}}" />
       </Panel>
     </DockPanel>
     <DockPanel IsVisible="{Binding Overlay, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Filter}">

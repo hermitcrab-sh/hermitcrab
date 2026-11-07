@@ -65,9 +65,12 @@ public sealed class RepoTreeViewModel : ObservableObject
                 return;
             }
 
-            if (_following || value is null)
+            // A row with no items behind it (the fleet file, "3 more, in step") selects nothing on the status screen,
+            // so it can't be the tree's selection either: put the control back on the file behind the selected item.
+            if (_following || value is null || value.Items.Count == 0)
             {
-                // A control clearing its selection as nodes come and go isn't a choice; put it back.
+                // A control clearing its selection as nodes come and go isn't a choice, nor is a row with no items;
+                // put it back.
                 if (!_following)
                 {
                     OnPropertyChanged();

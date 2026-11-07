@@ -2,10 +2,11 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.VisualTree;
-using HermitCrab.Tui.Render;
+using HermitCrab.Tui.Styles;
 using HermitCrab.Tui.Views.Board;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
+using HermitCrab.Ui.Tests;
 using static HermitCrab.Tui.Tests.Xaml.Board.NarrowStatusViewTests;
 using static HermitCrab.Tui.Tests.Xaml.WideStatusViewTests;
 
@@ -13,8 +14,7 @@ namespace HermitCrab.Tui.Tests.Xaml.Board;
 
 /// <summary>
 /// The board view (<c>v</c>, design 1c, screenshot 05) on Consolonia's controls: a <see cref="ListBox"/> of cards per
-/// state column, each card a bordered <see cref="ListBoxItem"/>. These check behaviour and the design, not the
-/// renderer cell for cell: ↑↓ j/k move within the focused column's list, h/l between columns, and keyboard focus is
+/// state column, each card a bordered <see cref="ListBoxItem"/>. These check behaviour and the design: ↑↓ j/k move within the focused column's list, h/l between columns, and keyboard focus is
 /// on the selected card.
 /// </summary>
 [TestClass]
@@ -250,4 +250,25 @@ public sealed class BoardViewTests
 
     private static BoardView Board(XamlHost.OpenWindow window) =>
         window.Window.GetVisualDescendants().OfType<BoardView>().Single();
+
+    /// <summary>One drifted and one missing item at 82 columns: the bar has 19 cells, and each state rounded on its own
+    /// took 10 (half to even), so the green came out -1 and drawing it threw (cubic's review of #5).</summary>
+    [TestMethod]
+    public async Task The_header_bar_fits_one_drifted_and_one_missing_item_at_82_columns()
+    {
+        var rig = StatusRig.Build(items: [StatusRig.Zshrc, StatusRig.Ghostty]);
+        await rig.Status.CheckAsync();
+        rig.Status.CountOf(DisplayGroup.Drifted).Should().Be(1);
+        rig.Status.CountOf(DisplayGroup.Missing).Should().Be(1);
+
+        var (ok, drifted, missing, track) = BoardMath.Bar(rig.Status, 82);
+
+        (ok, drifted, missing).Should().Be((0, 9, 10), "the larger rounding gives a cell back");
+        (ok + drifted + missing + track).Should().Be(19, "the bar's width");
+        foreach (var part in new[] { "ok", "drifted", "missing", "track" })
+        {
+            LayoutMultiConverters.BoardBar.Invoking(c => c.Convert([rig.Status, 82], typeof(string), part, System.Globalization.CultureInfo.InvariantCulture))
+                .Should().NotThrow(part);
+        }
+    }
 }

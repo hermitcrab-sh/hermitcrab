@@ -4,7 +4,8 @@ using Avalonia.Input;
 using Avalonia.VisualTree;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Tests;
-using HermitCrab.Tui.Render;
+using HermitCrab.Tui.Styles;
+using HermitCrab.Tui.Views;
 using HermitCrab.Tui.Views.Settings;
 using HermitCrab.Ui.Settings;
 using HermitCrab.Ui.Shell;
@@ -18,7 +19,7 @@ namespace HermitCrab.Tui.Tests.Xaml;
 /// Settings (<c>,</c>, design S1) on Consolonia's controls: the Sections and the form are <see cref="ListBox"/>es,
 /// the toggles <see cref="CheckBox"/>es and the Spec repo a <see cref="TextBox"/>. Behaviour (keys and clicks reach
 /// the controls, changes reach <c>preferences.json</c>) and the design (layout at 156 and 80 columns, the colours
-/// that mean something), not the renderer cell for cell.
+/// that mean something).
 /// </summary>
 [TestClass]
 public sealed class SettingsViewTests
@@ -124,9 +125,14 @@ public sealed class SettingsViewTests
         });
 
         // Three columns: Sections, the form (focused), help.
-        Row(screen, "┌─ Sections").Should().Contain("┌─ General ─").And.MatchRegex(@" writes /\S+… ─┐ ┌─", "the path, cut to the room the form leaves");
+        // The path in this platform's form (a temp folder: /var/… here, C:\… on Windows), cut to the room the form
+        // leaves.
+        var sections = Row(screen, "┌─ Sections");
+        sections.Should().Contain("┌─ General ─").And.MatchRegex(@" writes \S+… ─┐ ┌─");
+        var shown = System.Text.RegularExpressions.Regex.Match(sections, @" writes (\S+)… ─┐").Groups[1].Value;
+        Words.Home(rig.File).Should().StartWith(shown, "the start of the preferences file's path");
         At(screen, "┌─ Sections").X.Should().Be(0);
-        At(screen, "┌─ Run all checks on launch").X.Should().Be(156 - ScreenRenderer.RightWidthFor(156), "the help pane, titled with the row");
+        At(screen, "┌─ Run all checks on launch").X.Should().Be(156 - ScreenLayout.RightWidthFor(156), "the help pane, titled with the row");
         var formFrame = At(screen, "┌─ General");
         screen.Fg(formFrame.X, formFrame.Y).Should().Be(colors[Tokens.Accent], "the form has focus");
         var section = At(screen, "› General");
@@ -320,7 +326,88 @@ public sealed class SettingsViewTests
         await window.WaitFor(_ => XamlHost.Ui(() => Focused(window) is not TextBox).Result, "the text box to give up focus");
     }
 
-    /// <summary>Under 120 columns, as the renderer lays it out: no Sections pane, the form across the screen, and
+    /// <summary>A click on another row while the Spec repo is being edited (cubic's review of #8: the list moved, the
+    /// view model didn't, and focus left the text box with the edit still open, so typing went nowhere). The edit is
+    /// kept, as ↵ keeps it, and the list, the view model and keyboard focus all move to the clicked row; typing then
+    /// goes to the form, not the field.</summary>
+    [TestMethod]
+    public async Task Clicking_another_row_while_editing_keeps_the_edit_and_moves_there()
+    {
+        using var rig = await Build();
+        await using var window = await OpenSettings(rig);
+        await MoveToSpecRepo(window, rig);
+        var screen = await window.Settled();
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter, '\r'));
+        await window.WaitFor(_ => XamlHost.Ui(() => Focused(window) is TextBox).Result, "the text box to take focus");
+        await XamlHost.Ui(() =>
+        {
+            foreach (var c in "~/dots")
+            {
+                window.Console.Type(c);
+            }
+        });
+        await window.WaitFor(_ => rig.Shell.Settings!.Editing == "~/dots", "the edit typed");
+
+        // A row that is only a row (a check box would take the click itself and toggle).
+        var other = At(screen, "brew       —");
+        await XamlHost.Ui(() => window.Console.Click(other.X, other.Y));
+        var settings = rig.Shell.Settings!;
+        await window.WaitFor(_ => settings.Selected.Label == "brew", "the click to select the row");
+        settings.Editing.Should().BeNull("the edit ended with the move");
+        rig.Prefs.Status.SpecRepo.Should().Be("~/dots", "and was kept, as ↵ keeps it");
+        await Saved(rig, "\"specRepo\": \"~/dots\"");
+        (await XamlHost.Ui(() => FormList(window).SelectedItem)).Should().BeSameAs(settings.Selected, "the list and the view model agree");
+        await window.WaitFor(_ => XamlHost.Ui(() => FocusedRow(window)).Result == settings.Selected, "focus on the clicked row");
+
+        // Keys now go to the form: j moves on from the clicked row, and nothing reaches the field.
+        await XamlHost.Ui(() => window.Console.Type('j'));
+        await window.WaitFor(_ => settings.Selected.Label == "winget", "j to move on in the form");
+        rig.Prefs.Status.SpecRepo.Should().Be("~/dots");
+        settings.Editing.Should().BeNull();
+    }
+
+    /// <summary>A click on another row's check box while the Spec repo is being edited: the box takes the click (it
+    /// toggles), so the list never selected its row, and the edit stayed open. Now the one click does what a click on
+    /// the row does (the edit kept, the selection, the list and focus on that row) and toggles the box too.</summary>
+    [TestMethod]
+    public async Task Clicking_a_check_box_while_editing_keeps_the_edit_selects_its_row_and_toggles_it()
+    {
+        using var rig = await Build();
+        await using var window = await OpenSettings(rig);
+        await MoveToSpecRepo(window, rig);
+        var screen = await window.Settled();
+        rig.Prefs.Status.ShowOkExpanded.Should().BeFalse();
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter, '\r'));
+        await window.WaitFor(_ => XamlHost.Ui(() => Focused(window) is TextBox).Result, "the text box to take focus");
+        await XamlHost.Ui(() =>
+        {
+            foreach (var c in "~/dots")
+            {
+                window.Console.Type(c);
+            }
+        });
+        await window.WaitFor(_ => rig.Shell.Settings!.Editing == "~/dots", "the edit typed");
+
+        var box = At(screen, "[ ] Show ok items expanded");
+        await XamlHost.Ui(() => window.Console.Click(box.X + 1, box.Y));
+        var settings = rig.Shell.Settings!;
+        await window.WaitFor(_ => settings.Selected.Label == "Show ok items expanded", "the click to select the box's row");
+        await window.WaitFor("[x] Show ok items expanded");
+        rig.Prefs.Status.ShowOkExpanded.Should().BeTrue("the box toggled on the same click");
+        settings.Editing.Should().BeNull("the edit ended with the move");
+        rig.Prefs.Status.SpecRepo.Should().Be("~/dots", "and was kept, as ↵ keeps it");
+        (await XamlHost.Ui(() => FormList(window).SelectedItem)).Should().BeSameAs(settings.Selected, "the list and the view model agree");
+        await window.WaitFor(_ => XamlHost.Ui(() => FocusedRow(window)).Result == settings.Selected, "focus on the box's row");
+
+        // Keys go to the form now: k moves up from the box's row, and nothing reaches the field.
+        await XamlHost.Ui(() => window.Console.Type('k'));
+        await window.WaitFor(_ => settings.Selected.Label == "Confirm before Fix all", "k to move in the form");
+        rig.Prefs.Status.SpecRepo.Should().Be("~/dots");
+    }
+
+    /// <summary>Under 120 columns, as the design lays it out: no Sections pane, the form across the screen, and
     /// the help under it (at most 7 rows). The same controls, and the same keys.</summary>
     [TestMethod]
     public async Task Narrow_settings_has_the_form_across_and_the_help_under_it()

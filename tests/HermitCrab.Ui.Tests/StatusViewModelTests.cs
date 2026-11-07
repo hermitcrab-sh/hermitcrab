@@ -367,4 +367,17 @@ public sealed class StatusViewModelTests
         rig.Status.Revision.Should().Be("main@4f2a1c");
         rig.Status.Host.Should().Be("test-mac");
     }
+
+    /// <summary>An exception logged with its stack trace is one entry with line breaks in it, which the Log draws as
+    /// several rows while it counted and scrolled by entries (cubic's review of #4). It becomes a line per row.</summary>
+    [TestMethod]
+    public void A_multi_line_log_entry_becomes_a_line_per_row()
+    {
+        var log = new LogViewModel();
+
+        log.Append("error: System.IO.IOException: boom\n   at A.B()\r\n   at C.D()");
+        log.Append("one line");
+
+        log.Lines.Should().Equal("error: System.IO.IOException: boom", "   at A.B()", "   at C.D()", "one line");
+    }
 }

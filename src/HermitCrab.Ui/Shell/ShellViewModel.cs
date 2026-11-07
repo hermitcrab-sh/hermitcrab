@@ -120,18 +120,6 @@ public sealed partial class ShellViewModel : ObservableObject
     [ObservableProperty]
     private int _rows = 42;
 
-    /// <summary>Lines scrolled down in the focused detail or diff pane. The renderer and the narrow and compact
-    /// XAML layouts scroll by these; the wide XAML screen's panes are ScrollViewers that own their own offset.</summary>
-    [ObservableProperty]
-    private int _detailScroll;
-
-    [ObservableProperty]
-    private int _diffScroll;
-
-    /// <summary>Lines scrolled up from the end of the Log; 0 follows new output.</summary>
-    [ObservableProperty]
-    private int _logScroll;
-
     public LayoutMode Layout => Columns >= WideColumns ? LayoutMode.Wide : Columns >= NarrowColumns ? LayoutMode.Narrow : LayoutMode.Compact;
 
     /// <summary>A pending fix confirmation outranks everything else that's open.</summary>
@@ -270,17 +258,14 @@ public sealed partial class ShellViewModel : ObservableObject
             return Task.CompletedTask;
         }
 
-        // Movement keys act on the focused pane: the list moves its selection, the detail panes scroll.
+        // Movement keys act on the focused pane: the list moves its selection. The detail panes are scroll viewers
+        // that scroll themselves (OwnerOf gives them their keys).
         var step = Step(key);
         if (step != 0)
         {
             switch (Focus)
             {
-                case Pane.Detail:
-                    DetailScroll = Math.Max(0, DetailScroll + step);
-                    break;
-                case Pane.Diff:
-                    DiffScroll = Math.Max(0, DiffScroll + step);
+                case Pane.Detail or Pane.Diff:
                     break;
                 case Pane.States:
                     MoveToGroup(step);
@@ -359,40 +344,18 @@ public sealed partial class ShellViewModel : ObservableObject
             return global;
         }
 
-        var step = Step(key);
-        if (step != 0)
+        // The Log's scroll viewer takes ↑↓ j/k PgUp/PgDn Home/End g/G (OwnerOf); esc and L go back.
+        if (key is { Key: KeyName.Escape } or { Char: 'L' })
         {
-            LogScroll = Math.Clamp(LogScroll - step, 0, Math.Max(0, Status.Log.Lines.Count - 1));
-            return Task.CompletedTask;
-        }
-
-        switch (key)
-        {
-            case { Char: 'G' } or { Key: KeyName.End }:
-                LogScroll = 0;
-                return Task.CompletedTask;
-            case { Char: 'g' } or { Key: KeyName.Home }:
-                LogScroll = Math.Max(0, Status.Log.Lines.Count - 1);
-                return Task.CompletedTask;
-            case { Key: KeyName.Escape } or { Char: 'L' }:
-                View = ShellView.Status;
-                return Task.CompletedTask;
+            View = ShellView.Status;
         }
 
         return Task.CompletedTask;
     }
 
-    private Task DetailOverlayKey(KeyPress key)
-    {
-        var step = Step(key);
-        if (step != 0)
-        {
-            DetailScroll = Math.Max(0, DetailScroll + step);
-            return Task.CompletedTask;
-        }
-
-        return key is { Key: KeyName.Escape or KeyName.Enter } or { Char: 'q' } ? Close() : Task.CompletedTask;
-    }
+    // The full-screen detail is a scroll viewer that scrolls itself (OwnerOf); esc, ↵ and q close it.
+    private Task DetailOverlayKey(KeyPress key) =>
+        key is { Key: KeyName.Escape or KeyName.Enter } or { Char: 'q' } ? Close() : Task.CompletedTask;
 
     private Task ConfirmKey(KeyPress key) => key switch
     {
@@ -911,7 +874,6 @@ public sealed partial class ShellViewModel : ObservableObject
 
                 break;
             case ItemViewModel when Layout == LayoutMode.Compact:
-                DetailScroll = 0;
                 Open(Overlay.Detail);
                 break;
             case ItemViewModel:
@@ -967,17 +929,13 @@ public sealed partial class ShellViewModel : ObservableObject
             return Task.CompletedTask;
         }
 
-        return view == ShellView.Settings ? OpenSettings() : Toggle(view);
+        // Through Guard, as the `,` command is: the tab bar can't await it, and a probe that throws must still say so.
+        return view == ShellView.Settings ? Guard(OpenSettings) : Toggle(view);
     }
 
     private Task Toggle(ShellView view)
     {
         View = View == view ? ShellView.Status : view;
-        if (View == ShellView.Log)
-        {
-            LogScroll = 0;
-        }
-
         return Task.CompletedTask;
     }
 

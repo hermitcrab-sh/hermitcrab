@@ -16,7 +16,8 @@ internal static class KeyTranslator
         var ctrl = modifiers.HasFlag(KeyModifiers.Control);
 
         // Nothing is bound to Alt or Meta, and an unbound chord must not act as the bare key: Alt+F isn't f. Terminals
-        // also decode modified keys unreliably (Ctrl+Up arrived as Alt+Shift+Right under xterm-256color).
+        // also decode modified keys unreliably (Ctrl+Up arrived as Alt+Shift+Right under xterm-256color:
+        // docs/consolonia-findings.md, finding 2).
         if (modifiers.HasFlag(KeyModifiers.Alt) || modifiers.HasFlag(KeyModifiers.Meta))
         {
             return null;

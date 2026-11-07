@@ -3,7 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.VisualTree;
 using HermitCrab.Engine.Tests;
-using HermitCrab.Tui.Render;
+using HermitCrab.Tui.Styles;
 using HermitCrab.Tui.Views.Log;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Tests;

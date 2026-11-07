@@ -1,6 +1,6 @@
 using HermitCrab.Ui.Status;
 
-namespace HermitCrab.Tui.Render;
+namespace HermitCrab.Tui.Styles;
 
 /// <summary>
 /// Every color the TUI draws, by token name. The values live in one theme preset

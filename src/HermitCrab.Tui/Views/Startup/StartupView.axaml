@@ -1,7 +1,7 @@
-<!-- The screens before the status screen (StartupRenderer's words): the loading line with its spinner, centred,
+<!-- The screens before the status screen (StartupContent's words): the loading line with its spinner, centred,
      over Consolonia's indeterminate ProgressBar; and the first-run welcome or the load error, in a box centred on
      the surface ground, with Try again (the default, ↵ or r) and Quit (q) as Buttons at its foot. Positions and the
-     box's lines are StartupView.axaml.cs's, from StartupRenderer. -->
+     box's lines are StartupView.axaml.cs's, from StartupContent. -->
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"

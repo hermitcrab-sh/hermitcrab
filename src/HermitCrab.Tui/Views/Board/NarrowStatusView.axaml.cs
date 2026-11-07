@@ -4,7 +4,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using HermitCrab.Tui.Render;
+using HermitCrab.Tui.Styles;
 using HermitCrab.Ui.Shell;
 using ShellPane = HermitCrab.Ui.Shell.Pane;
 
@@ -65,14 +65,14 @@ public sealed partial class NarrowStatusView : UserControl
     /// <summary>The compact layout's detail is open over the whole body.</summary>
     private bool CompactDetail => _shell is { Layout: LayoutMode.Compact, Overlay: Overlay.Detail };
 
-    /// <summary>Narrow: the split is <see cref="ScreenRenderer.NarrowDetailHeight"/> rows, or half the body on a short
+    /// <summary>Narrow: the split is <see cref="ScreenLayout.NarrowDetailHeight"/> rows, or half the body on a short
     /// terminal (the body is everything but the tab bar, command row and status bar). Compact: no split, or the
     /// detail alone while it's open.</summary>
     private void Arrange()
     {
         var shell = _shell!;
         var compact = shell.Layout == LayoutMode.Compact;
-        var split = compact ? 0 : Math.Min(ScreenRenderer.NarrowDetailHeight, (shell.Rows - 3) / 2);
+        var split = compact ? 0 : Math.Min(ScreenLayout.NarrowDetailHeight, (shell.Rows - 3) / 2);
         Rows.RowDefinitions[2].Height = new GridLength(split);
         Items.IsVisible = !CompactDetail;
         Detail.IsVisible = !compact || CompactDetail;

@@ -59,7 +59,8 @@ internal sealed class TestConsole(ushort width, ushort height) : ConsoleBase(new
     public void Resize(ushort columns, ushort rows)
     {
         Size = new PixelBufferSize(columns, rows);
-        // The event has no raiser a subclass can call; its backing field is the compiler's usual one.
+        // The event has no raiser a subclass can call (docs/consolonia-findings.md, finding 5); its backing field is
+        // the compiler's usual one.
         var field = typeof(ConsoleBase).GetField("m_Resized", BindingFlags.Instance | BindingFlags.NonPublic)
             ?? typeof(ConsoleBase).GetField("Resized", BindingFlags.Instance | BindingFlags.NonPublic)
             ?? throw new InvalidOperationException("ConsoleBase's Resized event field moved.");
@@ -90,90 +91,130 @@ internal sealed class TestConsole(ushort width, ushort height) : ConsoleBase(new
         char.IsUpper(c) ? RawInputModifiers.Shift : RawInputModifiers.None);
 }
 
-/// <summary>One rendered frame: each row's text, and each cell's foreground and background colour.</summary>
+/// <summary>
+/// One rendered frame: each cell's text (its glyph, combining marks and all), foreground and background colour, all
+/// indexed by terminal cell. <see cref="Row"/> is one character per cell, for reading a column: a glyph two cells
+/// wide whose text is one character (中) is followed by <see cref="Continuation"/>, one that is a surrogate pair
+/// (🐚) takes its two characters, and a letter with a combining mark (e + U+0301) is its letter. <see cref="Find"/>,
+/// <see cref="Rows"/> and <see cref="Dump"/> read every cell's whole glyph, as the terminal shows it, and
+/// <see cref="Find"/> still answers in cell columns.
+/// </summary>
 internal sealed class Screen
 {
-    private readonly string[] _rows;
+    /// <summary>Stands in a row for the second cell of a wide glyph whose text is one character.</summary>
+    public const char Continuation = '\uFFFF';
+
+    private readonly string[] _cells;
+    private readonly string[][] _glyphs;
     private readonly Color[][] _fg;
     private readonly Color[][] _bg;
 
-    private Screen(string[] rows, Color[][] fg, Color[][] bg)
+    private Screen(string[] cells, string[][] glyphs, Color[][] fg, Color[][] bg)
     {
-        _rows = rows;
+        _cells = cells;
+        _glyphs = glyphs;
         _fg = fg;
         _bg = bg;
     }
 
-    public int Height => _rows.Length;
+    public int Height => _cells.Length;
 
     /// <summary>The frame's width in cells.</summary>
     public int Width { get; private init; }
 
-    /// <summary>A row as text. A double-width glyph is one character, as the terminal shows it.</summary>
-    public string Row(int y) => _rows[y];
+    /// <summary>A row, one character per cell: <c>Row(y)[x]</c> is cell x, and a wide glyph's second cell is
+    /// <see cref="Continuation"/> (or its low surrogate).</summary>
+    public string Row(int y) => _cells[y];
 
-    public IEnumerable<string> Rows => _rows;
+    /// <summary>Each row's text as the terminal shows it, for searching.</summary>
+    public IEnumerable<string> Rows => _glyphs.Select(g => string.Concat(g));
 
-    public string Dump() => string.Join('\n', _rows.Select(r => r.TrimEnd()));
+    public string Dump() => string.Join('\n', Rows.Select(r => r.TrimEnd()));
 
-    /// <summary>Where <paramref name="text"/> first appears, as (column, row), or null.</summary>
+    /// <summary>Where <paramref name="text"/> first appears, as (cell column, row), or null.</summary>
     public (int X, int Y)? Find(string text)
     {
-        for (var y = 0; y < _rows.Length; y++)
+        for (var y = 0; y < _cells.Length; y++)
         {
-            var at = _rows[y].IndexOf(text, StringComparison.Ordinal);
-            if (at >= 0)
+            if (FindIn(y, text) is { } x)
             {
-                return (at, y);
+                return (x, y);
             }
         }
 
         return null;
     }
 
-    /// <summary>The foreground colour at a row's character index (as in <see cref="Row"/>).</summary>
+    /// <summary>The cell column where <paramref name="text"/> first starts in row <paramref name="y"/> at or after
+    /// cell <paramref name="from"/>, or null.</summary>
+    public int? FindIn(int y, string text, int from = 0)
+    {
+        var row = _glyphs[y];
+        var shown = new System.Text.StringBuilder(row.Length);
+        var columns = new List<int>(row.Length);
+        for (var x = from; x < row.Length; x++)
+        {
+            shown.Append(row[x]);
+            columns.AddRange(Enumerable.Repeat(x, row[x].Length));
+        }
+
+        var at = shown.ToString().IndexOf(text, StringComparison.Ordinal);
+        return at >= 0 ? columns[at] : null;
+    }
+
+    /// <summary>The foreground colour of cell (<paramref name="x"/>, <paramref name="y"/>).</summary>
     public Color Fg(int x, int y) => _fg[y][x];
 
+    /// <summary>The background colour of cell (<paramref name="x"/>, <paramref name="y"/>).</summary>
     public Color Bg(int x, int y) => _bg[y][x];
 
     public static Screen From(PixelBuffer buffer)
     {
         var rows = new string[buffer.Height];
+        var glyphs = new string[buffer.Height][];
         var fg = new Color[buffer.Height][];
         var bg = new Color[buffer.Height][];
         for (ushort y = 0; y < buffer.Height; y++)
         {
             var text = new System.Text.StringBuilder(buffer.Width);
-            var fgs = new List<Color>(buffer.Width);
-            var bgs = new List<Color>(buffer.Width);
+            var cells = new string[buffer.Width];
+            var fgs = new Color[buffer.Width];
+            var bgs = new Color[buffer.Width];
             for (ushort x = 0; x < buffer.Width;)
             {
                 var pixel = buffer[x, y];
                 if (pixel.Width == 0)
                 {
+                    // Covered by the wide glyph before it, which already filled this cell.
                     x++;
                     continue;
                 }
 
                 var symbol = pixel.Foreground.Symbol;
                 var glyph = symbol.NothingToDraw() ? " " : symbol.GetText();
-                // A glyph asked for in text form (☑ + U+FE0E) reads as the glyph alone.
-                glyph = glyph.Replace("︎", "", StringComparison.Ordinal);
-                foreach (var _ in glyph)
+                // A glyph with a presentation selector (☑ + U+FE0E for text, 🐚 + U+FE0F for emoji, which Consolonia
+                // appends) reads as the glyph alone.
+                glyph = glyph.Replace("\uFE0E", "", StringComparison.Ordinal).Replace("\uFE0F", "", StringComparison.Ordinal);
+                var width = Math.Min((int)pixel.Width, buffer.Width - x);
+                // One character per cell for Row: pad a glyph shorter than its cells; a longer one (a letter and its
+                // combining mark) shows its first. The whole glyph is kept for the text.
+                text.Append(glyph.Length >= width ? glyph[..width] : glyph.PadRight(width, Continuation));
+                for (var i = 0; i < width; i++)
                 {
-                    fgs.Add(pixel.Foreground.Color);
-                    bgs.Add(pixel.EffectiveBackgroundColor);
+                    cells[x + i] = i == 0 ? glyph : "";
+                    fgs[x + i] = pixel.Foreground.Color;
+                    bgs[x + i] = pixel.EffectiveBackgroundColor;
                 }
 
-                text.Append(glyph);
                 x += pixel.Width;
             }
 
             rows[y] = text.ToString();
-            fg[y] = [.. fgs];
-            bg[y] = [.. bgs];
+            glyphs[y] = [.. cells.Select(c => c ?? "")];
+            fg[y] = fgs;
+            bg[y] = bgs;
         }
 
-        return new Screen(rows, fg, bg) { Width = buffer.Width };
+        return new Screen(rows, glyphs, fg, bg) { Width = buffer.Width };
     }
 }

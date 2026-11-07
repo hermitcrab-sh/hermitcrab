@@ -1,6 +1,5 @@
 using System.Globalization;
 using HermitCrab.Engine.Backends;
-using HermitCrab.Tui.Render;
 using HermitCrab.Tui.Styles;
 
 namespace HermitCrab.Tui.Views.Settings;
@@ -30,7 +29,7 @@ public sealed class BackendConverter(Func<BackendStatus?, object?> convert) : On
         convert(value as BackendStatus);
 }
 
-/// <summary>The text field's frame: the row's width less its padding, 70 columns at most (the renderer's rule).
+/// <summary>The text field's frame: the row's width less its padding, 70 columns at most.
 /// A star column's <c>MaxWidth</c> came out a column wider, so the width is set outright.</summary>
 public sealed class FieldWidth : OneWayConverter
 {

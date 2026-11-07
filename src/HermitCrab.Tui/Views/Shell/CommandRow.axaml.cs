@@ -23,7 +23,8 @@ public sealed partial class CommandRow : UserControl
         InitializeComponent();
     }
 
-    /// <summary>A text length as a left margin, to lay the ghost over the cells after the text.</summary>
+    /// <summary>The typed text's width in cells as a left margin, to lay the ghost over the cells after it (a wide
+    /// character takes two).</summary>
     public static IValueConverter Indent { get; } = new IndentConverter();
 
     /// <summary>The text box for the open line, or null when neither is open.</summary>
@@ -70,6 +71,6 @@ public sealed partial class CommandRow : UserControl
     private sealed class IndentConverter : OneWayConverter
     {
         public override object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
-            new Thickness(value is int n ? n : 0, 0, 0, 0);
+            new Thickness(value is string text ? Words.Width(text) : 0, 0, 0, 0);
     }
 }

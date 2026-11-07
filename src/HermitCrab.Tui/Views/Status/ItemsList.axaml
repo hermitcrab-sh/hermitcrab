@@ -46,6 +46,8 @@
                 <MultiBinding Converter="{x:Static hs:MultiConverters.NeedsLocalSession}">
                   <Binding />
                   <Binding Path="$parent[UserControl].((sh:ShellViewModel)DataContext).Status.Mode" />
+                  <!-- Not read: it changes as items join or leave the group, which changes the answer. -->
+                  <Binding Path="Count" />
                 </MultiBinding>
               </TextBlock.IsVisible>
             </TextBlock>

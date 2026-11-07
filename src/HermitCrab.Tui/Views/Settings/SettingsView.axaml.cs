@@ -3,7 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using HermitCrab.Tui.Render;
+using HermitCrab.Tui.Styles;
 using HermitCrab.Ui.Settings;
 using HermitCrab.Ui.Shell;
 
@@ -12,7 +12,7 @@ namespace HermitCrab.Tui.Views.Settings;
 /// <summary>
 /// The Settings screen. Its controls bind to <see cref="SettingsViewModel"/> (the panes' <c>DataContext</c>; the
 /// view's own is the shell, which says the width and whether Settings is showing). Here: the panes placed for the
-/// width (the renderer's rule: Sections and help beside the form from 120 columns, the help under it below), the
+/// width (the design's rule: Sections and help beside the form from 120 columns, the help under it below), the
 /// caption's path cut to the room, a blank line above a new section and above the text field, and keyboard focus
 /// on the highlighted row, or in the field's text box while it's being edited.
 /// </summary>
@@ -28,6 +28,15 @@ public sealed partial class SettingsView : UserControl
         Rows.ContainerIndexChanged += (_, e) => Space(e.Container, e.NewIndex);
         // Choosing a section moves the form's selection; the keys stay with the form.
         Sections.SelectionChanged += (_, _) => Follow();
+        // A check box takes its own click (it toggles), so its row isn't selected by the list. Select it here, as a
+        // click on the row would: an open edit is kept first, as ↵ keeps it, and focus follows the selection.
+        Rows.AddHandler(Button.ClickEvent, (_, e) =>
+        {
+            if (e.Source is CheckBox { DataContext: SettingRow row } && _settings is { } settings)
+            {
+                settings.Selected = row;
+            }
+        });
         SizeChanged += (_, _) => Place();
     }
 
@@ -100,7 +109,7 @@ public sealed partial class SettingsView : UserControl
         }
 
         var wide = shell.Layout == LayoutMode.Wide;
-        var right = wide ? ScreenRenderer.RightWidthFor(shell.Columns) : 0;
+        var right = wide ? ScreenLayout.RightWidthFor(shell.Columns) : 0;
         Columns.ColumnDefinitions[4].Width = new GridLength(right);
         SectionsPane.IsVisible = wide;
         Grid.SetColumn(Form, wide ? 2 : 0);
@@ -112,8 +121,8 @@ public sealed partial class SettingsView : UserControl
         Help.Height = wide ? double.NaN : helpHeight;
         Help.IsVisible = wide || helpHeight >= 3;
 
-        var formWidth = wide ? shell.Columns - ScreenRenderer.LeftWidth - 2 - right : shell.Columns;
-        Writes.Text = $"writes {ScreenRenderer.Fit(ScreenRenderer.Home(settings.Path), Math.Max(10, formWidth - 30))}";
+        var formWidth = wide ? shell.Columns - ScreenLayout.LeftWidth - 2 - right : shell.Columns;
+        Writes.Text = $"writes {Words.Fit(Words.Home(settings.Path), Math.Max(10, formWidth - 30))}";
     }
 
     /// <summary>A blank line above the first row of a section after another, and above the text field (its label

@@ -1,4 +1,6 @@
 using System.Collections.Specialized;
+using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Ui.Settings;
 using HermitCrab.Ui.Shell;
@@ -156,6 +158,59 @@ public sealed class ControlBindingTests
 
         repo.Selected = null;                                 // a control clearing its selection
         repo.Selected.Should().BeSameAs(brewfile);
+    }
+
+    /// <summary>The "N more, in step" row was keyed <c>dotfiles/…</c>, which is also the key of a dotfile whose id is
+    /// <c>…</c>: one node then stood for both rows (cubic's review of #6).</summary>
+    [TestMethod]
+    public async Task A_dotfile_named_like_the_summary_row_keeps_a_node_of_its_own()
+    {
+        var ellipsis = StatusRig.Catalog(new SpecItem("…", ItemKind.Dotfile) { Path = "~/…" }, "…");
+        var calm = StatusRig.Catalog(new SpecItem(".vimrc", ItemKind.Dotfile) { Path = "~/.vimrc" }, ".vimrc");
+        var rig = StatusRig.Build(items: [ellipsis, calm]);
+        rig.Backend.Answers["…"] = (ItemState.Drifted, "Differs from the source.", null);
+        await rig.Status.CheckAsync();
+
+        RepoTree.Files(rig.Status).Select(f => f.Key).Should().OnlyHaveUniqueItems();
+        var dotfiles = rig.Status.Repo.Nodes.Single(n => n.Name == "dotfiles/");
+        dotfiles.Children.Select(n => n.Name).Should().Equal("…", "1 more, in step");
+        dotfiles.Children.Should().OnlyHaveUniqueItems("two rows, two nodes");
+    }
+
+    /// <summary>The fleet file and "N more, in step" have no items behind them, so choosing one would leave the tree
+    /// on a row while the commands act on another item (cubic's review of #6). The tree is put back instead.</summary>
+    [TestMethod]
+    public async Task A_repo_row_with_no_items_behind_it_cant_be_the_trees_selection()
+    {
+        var rig = await Checked();
+        var repo = rig.Status.Repo;
+        var before = repo.Selected;
+        var item = rig.Status.SelectedItem;
+        var raised = 0;
+        repo.PropertyChanged += (_, e) => raised += e.PropertyName == nameof(RepoTreeViewModel.Selected) ? 1 : 0;
+
+        repo.Selected = repo.Nodes.Single(n => n.Name == "fleet/test-mac.yaml");   // the TreeView, after a click
+
+        repo.Selected.Should().BeSameAs(before, "the fleet file selects nothing on the status screen");
+        rig.Status.SelectedItem.Should().BeSameAs(item);
+        raised.Should().Be(1, "raised again, so the tree control goes back to the file behind the selected item");
+    }
+
+    /// <summary>The Settings tab can't await what it starts; a probe that throws must still say so, as `,` does
+    /// (cubic's review of #6).</summary>
+    [TestMethod]
+    public async Task A_settings_tab_whose_probe_fails_says_so_instead_of_throwing()
+    {
+        var rig = await Checked();
+        var shell = new ShellViewModel(rig.Status, () => { })
+        {
+            Settings = new SettingsViewModel(new HermitCrabPreferences(), "/prefs/preferences.json", rig.Status,
+                _ => throw new IOException("brew didn't answer")),
+        };
+
+        await shell.Invoking(s => s.ShowViewAsync(ShellView.Settings)).Should().NotThrowAsync();
+        shell.View.Should().Be(ShellView.Settings);
+        rig.Status.Message.Should().Be("Failed: brew didn't answer");
     }
 
     // ── Who handles a key ─────────────────────────────────────────────────────────────────────────────────

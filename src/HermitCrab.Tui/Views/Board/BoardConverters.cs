@@ -1,5 +1,4 @@
 using System.Globalization;
-using HermitCrab.Tui.Render;
 using HermitCrab.Tui.Styles;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
@@ -71,7 +70,7 @@ public sealed class LayoutConverters : OneWayConverter
 public sealed class LayoutMultiConverters : OneWayMultiConverter
 {
     /// <summary>(view, board, layout) → whether the screen named by the parameter (a <see cref="StatusScreen"/>)
-    /// is the one showing. The board needs the Status view and at least the narrow layout, as in the renderer.</summary>
+    /// is the one showing. The board needs the Status view and at least the narrow layout.</summary>
     public static LayoutMultiConverters ScreenIs { get; } = new((v, p) =>
         p is string name && Enum.TryParse<StatusScreen>(name, out var screen) && Screen(v) == screen);
 
@@ -143,7 +142,7 @@ public sealed class LayoutMultiConverters : OneWayMultiConverter
 /// <summary>One fact in the board drawer: its key, padded, and its value.</summary>
 public sealed record DrawerFact(string Key, string Value);
 
-/// <summary>The board's arithmetic, as the renderer does it (<c>ScreenRenderer.Board.cs</c>).</summary>
+/// <summary>The board's arithmetic: the header's ok percentage and bar.</summary>
 internal static class BoardMath
 {
     /// <summary>The views at the header's right.</summary>
@@ -172,7 +171,21 @@ internal static class BoardMath
         int Cells(int n) => n == 0 ? 0 : Math.Max(1, (int)Math.Round((double)width * n / total));
         var drifted = Cells(status.CountOf(DisplayGroup.Drifted));
         var missing = Cells(status.CountOf(DisplayGroup.Missing));
-        var green = Math.Min(Cells(ok), width - drifted - missing);
+        // Rounded each on its own, the two can take more than the bar (one of each in 19 cells: 10 + 10). Give the
+        // larger one back, keeping a cell for each, so the green is never negative.
+        while (drifted + missing > width && (drifted > 1 || missing > 1))
+        {
+            if (drifted >= missing)
+            {
+                drifted--;
+            }
+            else
+            {
+                missing--;
+            }
+        }
+
+        var green = Math.Clamp(Cells(ok), 0, Math.Max(0, width - drifted - missing));
         return (green, drifted, missing, Math.Max(0, width - green - drifted - missing));
     }
 

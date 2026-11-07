@@ -4,7 +4,7 @@ using Avalonia.Input.Raw;
 using Avalonia.LogicalTree;
 using Avalonia.VisualTree;
 using HermitCrab.Engine.Tests;
-using HermitCrab.Tui.Render;
+using HermitCrab.Tui.Styles;
 using HermitCrab.Tui.Views.Overlays;
 using HermitCrab.Tui.Views.Shell;
 using HermitCrab.Tui.Views.Status;
@@ -19,7 +19,7 @@ namespace HermitCrab.Tui.Tests.Xaml;
 /// (a TextBox and a ListBox for the palette, a ListBox on the <c>:</c> line's TextBox for the completions, a
 /// ScrollViewer and Buttons for the fix confirmation, a ScrollViewer for the help). Opened, used and closed with
 /// keys and clicks through Consolonia's input path, and checked for behaviour (what runs, where keyboard focus is)
-/// and the design's tokens, not against the renderer cell for cell.
+/// and the design's tokens.
 /// </summary>
 [TestClass]
 public sealed class OverlayViewTests
@@ -202,7 +202,7 @@ public sealed class OverlayViewTests
         screen.Row(footer.Y + 1)[footer.X - 2].Should().Be('└', "the popup's bottom edge is the row above the line");
         (footer.Y + 2).Should().Be(40, "the command line");
         var gy = At(screen, "package · brew · ✗").Y;
-        var gx = screen.Row(gy).IndexOf("ghostty", StringComparison.Ordinal);
+        var gx = screen.FindIn(gy, "ghostty") ?? -1;
         gx.Should().Be(5, "the candidate lines up with the word typed");
         screen.Fg(gx - 2, gy).Should().Be(colors[Tokens.Neutral700], "a popup's border is neutral-700");
         Row(screen, "package · brew · ✗").Should().MatchRegex(@"│ ghostty +package · brew · ✗ │");
@@ -217,7 +217,9 @@ public sealed class OverlayViewTests
         await XamlHost.Ui(() => window.Console.Press(Key.Down));
         await window.WaitFor(_ => shell.CommandLine.SelectedIndex == 1, "↓ to choose git");
         (await XamlHost.Ui(() => List<CompletionPopup>(window).SelectedIndex)).Should().Be(1, "the list follows");
-        screen = await window.WaitFor(s => s.Bg(At(s, "│ git").X + 2, At(s, "│ git").Y) == colors[Tokens.Accent900], "git's row to be selected");
+        // A frame can catch the popup mid-redraw, without the row yet: that's "not yet", not a failure.
+        screen = await window.WaitFor(s => s.Find("│ git") is { } git && s.Bg(git.X + 2, git.Y) == colors[Tokens.Accent900],
+            "git's row to be selected");
         await XamlHost.Ui(() => window.Console.Press(Key.Up));
         await window.WaitFor(_ => shell.CommandLine.SelectedIndex == 0, "↑ to choose ghostty again");
 
@@ -276,11 +278,18 @@ public sealed class OverlayViewTests
         await window.WaitFor(_ => XamlHost.Ui(() => Focused(window) is TextBox { Name: "Filter" }).Result, "the filter box to take focus");
         await XamlHost.Ui(() => Type(window.Console, "-state:ok kind:package"));
         await window.WaitFor(_ => shell.FilterText == "-state:ok kind:package", "the filter typed");
+        var screen = await window.WaitFor("▾ Missing (1 of 1)");
+        screen.Row(40).Should().StartWith("/ -state:ok kind:package", "the line shows what was typed");
+        Row(screen, "[3] Items").Should().Contain("/ filter: -state:ok kind:package", "the pane shows the filter");
+        screen.Find("▾ Drifted").Should().BeNull("no drifted package");
+        screen.Find("~ .zshrc").Should().BeNull();
         await XamlHost.Ui(() => window.Console.Press(Key.Enter, '\r'));
         await window.WaitFor(_ => shell.Overlay == Overlay.None, "↵ to keep it");
         shell.Status.Filter.IsEmpty.Should().BeFalse();
         await XamlHost.Ui(() => window.Console.Press(Key.Escape, '\u001b'));
         await window.WaitFor(_ => shell.Status.Filter.IsEmpty, "Esc to clear it");
+        screen = await window.WaitFor("~ .zshrc");
+        Row(screen, "[3] Items").Should().Contain("list board v", "the pane's caption is back");
     }
 
     // ── Fix confirmation ─────────────────────────────────────────────────────────────────────────────────
@@ -429,5 +438,39 @@ public sealed class OverlayViewTests
         rig.Backend.Answers["ghostty"] = (Engine.Status.ItemState.Ok, "fine", null);
         await rig.Status.CheckAsync();
         return (shell, rig);
+    }
+
+    /// <summary>The ghost completion sits in the cells after the typed text, which a wide character takes two of
+    /// (cubic's review of #6: it was indented by characters, so a CJK prefix put it over the text).</summary>
+    [TestMethod]
+    public async Task The_ghost_completion_is_indented_by_cells_not_characters()
+    {
+        var margin = await XamlHost.Ui(() => (Avalonia.Thickness)CommandRow.Indent.Convert(
+            "fix 中", typeof(Avalonia.Thickness), null, System.Globalization.CultureInfo.InvariantCulture)!);
+
+        margin.Left.Should().Be(6, "`fix ` takes four cells and 中 two");
+    }
+
+    /// <summary>A click on the palette's scroll bar bubbles to the list as a tap; only a tap on a row runs the
+    /// selected command, which can be a fix (cubic's review of #9).</summary>
+    [TestMethod]
+    public async Task A_click_on_the_palettes_scroll_bar_runs_nothing()
+    {
+        var (shell, _) = await Build();
+        await using var window = await XamlHost.Open(shell, rows: 20);   // a palette with more commands than rows
+        await window.WaitFor("checked 0s ago");
+
+        await XamlHost.Ui(() => Ctrl(window.Console, 'p'));
+        var screen = await window.WaitFor("Fix selected · .zshrc");
+        var frame = At(screen, "Fix selected · .zshrc");
+        var bar = Enumerable.Range(frame.Y, screen.Height - frame.Y)
+            .Select(y => (X: screen.FindIn(y, "▴", frame.X) ?? -1, Y: y))
+            .First(p => p.X >= 0 && p.X < frame.X + 66);
+        await XamlHost.Ui(() => window.Console.Click(bar.X, bar.Y + 2));   // the track, under the arrow
+        await Task.Delay(300);
+        await window.Settled();
+
+        shell.Overlay.Should().Be(Overlay.Palette, "nothing ran: the palette is still open");
+        shell.Status.PendingFix.Should().BeNull();
     }
 }
