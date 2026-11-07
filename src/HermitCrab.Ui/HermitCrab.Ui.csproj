@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- View models shared by the TUI and the later GUI. No views and no terminal: the TUI's views live in
-       HermitCrab.Tui. Avalloy.Core is here for its command palette view model (docs/avalloy-components.md). -->
+       HermitCrab.Tui. Avalloy.Base is here for its command palette view model (docs/avalloy-components.md). -->
 
   <PropertyGroup>
     <!-- The CLI ships as a Native AOT binary, so nothing here may need runtime reflection or code generation. -->

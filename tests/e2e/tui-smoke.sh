@@ -8,7 +8,9 @@
 set -uo pipefail
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
-for tool in tmux chezmoi brew dotnet; do
+tools=(tmux chezmoi brew)
+[ -n "${HERMITCRAB:-}" ] || tools+=(dotnet)   # a prebuilt binary needs no SDK
+for tool in "${tools[@]}"; do
   command -v "$tool" > /dev/null || { echo "SKIP: $tool isn't installed"; exit 0; }
 done
 

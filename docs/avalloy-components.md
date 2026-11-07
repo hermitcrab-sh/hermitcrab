@@ -93,8 +93,11 @@ before the dispatcher fits.
    reference `Avalloy.Base` 0.23.0 alone, with no code changes, and the AOT publish no longer writes Skia, HarfBuzz
    or AvaloniaNative next to the binary. The GUI, when it comes, takes `Avalloy.Desktop`.
 
-**Before HermitCrab goes public:** nothing to do; Core is already public. Pin a nuget.org version rather
-than the private feed's.
+**Before HermitCrab goes public:** `Avalloy.Base` has to be restorable without the private feed. HermitCrab now
+takes Base (not Core), which is published only to the private feed that `NuGet.config` points at with a read-only
+token. So publish Base (and `Avalloy.Common` under it) somewhere public, such as nuget.org, pin that version,
+and remove the private source and its token from `NuGet.config`. Otherwise vendor or replace what HermitCrab uses
+from Base.
 
 ## Avalloy.Engine
 

@@ -35,7 +35,7 @@ def convert(text):
         m = re.fullmatch(r"\x1b\[([0-9;:]*)m", token)
         if not m:
             if token:
-                f, b = (bg, fg) if rev else (fg, bg)
+                f, b = (bg or PAGE_BG, fg or PAGE_FG) if rev else (fg, bg)
                 style = ""
                 if f:
                     style += f"color:{f};"

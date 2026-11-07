@@ -29,7 +29,9 @@ for candidate in "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" 
   [ -n "$chrome" ] && break
   command -v "$candidate" > /dev/null 2>&1 && chrome="$candidate"
 done
-for tool in tmux chezmoi brew dotnet python3; do
+tools=(tmux chezmoi brew python3)
+[ -n "${HERMITCRAB:-}" ] || tools+=(dotnet)   # a prebuilt binary needs no SDK
+for tool in "${tools[@]}"; do
   command -v "$tool" > /dev/null || { echo "SKIP: $tool isn't installed"; exit 0; }
 done
 [ -n "$chrome" ] || { echo "SKIP: no Chrome; set CHROME=path"; exit 0; }
@@ -65,6 +67,7 @@ for mode in "${modes[@]}"; do
   python3 -I "$repo/tests/e2e/ansi2html.py" "$out/$mode.ansi" "$out/$mode.html" "hermitcrab $mode"
   # 13px/20px cells are about 7.8 wide, plus 8px padding each side.
   width=$(( cols * 78 / 10 + 16 )); height=$(( rows * 20 + 16 ))
+  rm -f "$out/$mode.png"   # so a failed render can't pass on an earlier run's screenshot
   "$chrome" --headless=new --disable-gpu --hide-scrollbars --window-size="$width,$height" \
     --screenshot="$out/$mode.png" "file://$out/$mode.html" > /dev/null 2>&1
   [ -s "$out/$mode.stderr" ] || rm -f "$out/$mode.stderr"
