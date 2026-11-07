@@ -1,0 +1,99 @@
+<!-- [3] Items: the rows of StatusViewModel.Rows, grouped by state with a blank line before every group but the
+     first. An ItemsControl, not a ListBox: the selection is the view model's (IStatusRow.IsSelected), shown by a
+     style, and nothing here takes focus or writes it back. -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
+             xmlns:st="clr-namespace:HermitCrab.Ui.Status;assembly=HermitCrab.Ui"
+             xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
+             xmlns:hs="clr-namespace:HermitCrab.Tui.Styles"
+             x:Class="HermitCrab.Tui.Views.Status.ItemsPane"
+             x:DataType="sh:ShellViewModel">
+  <UserControl.Styles>
+    <Style Selector="Border.group">
+      <Setter Property="Margin" Value="0,1,0,0" />
+    </Style>
+    <Style Selector="ItemsControl#Rows ContentPresenter:nth-child(1) > Border.group">
+      <Setter Property="Margin" Value="0" />
+    </Style>
+  </UserControl.Styles>
+
+  <hc:Pane Title="{Binding Status.Items.Count, StringFormat='[3] Items · {0}'}"
+           IsActive="{Binding Focus, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Items}">
+    <hc:Pane.Caption>
+      <Panel>
+        <StackPanel Orientation="Horizontal" IsVisible="{Binding Status.Filter.IsEmpty}">
+          <TextBlock Foreground="{DynamicResource Hc.Accent200}" Text="list" />
+          <TextBlock Foreground="{DynamicResource Hc.Neutral500}" Text=" board v" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" IsVisible="{Binding !Status.Filter.IsEmpty}">
+          <TextBlock Foreground="{DynamicResource Hc.Accent300}" Text="/ filter: " />
+          <TextBlock Foreground="{DynamicResource Hc.Neutral200}" Text="{Binding Status.Filter.Text}" />
+        </StackPanel>
+      </Panel>
+    </hc:Pane.Caption>
+
+    <Panel>
+      <TextBlock Margin="1,0" Classes="muted" TextTrimming="CharacterEllipsis"
+                 IsVisible="{Binding Status.Rows.Count, Converter={x:Static hs:ValueConverters.IsZero}}">
+        <TextBlock.Text>
+          <MultiBinding Converter="{x:Static hs:MultiConverters.EmptyList}">
+            <Binding Path="Status" />
+            <Binding Path="Status.Rows.Count" />
+            <Binding Path="Status.Filter" />
+            <Binding Path="Status.IsChecking" />
+            <Binding Path="Frame" Source="{x:Static hc:BusySpinner.Shared}" />
+          </MultiBinding>
+        </TextBlock.Text>
+      </TextBlock>
+
+      <!-- Scrolled by ItemsPane.axaml.cs to keep the selection on screen. -->
+      <ScrollViewer Name="Scroller">
+        <ItemsControl Name="Rows" ItemsSource="{Binding Status.Rows}">
+          <ItemsControl.DataTemplates>
+            <DataTemplate DataType="st:GroupViewModel">
+              <Border Classes="row group" Classes.selected="{Binding IsSelected}">
+                <StackPanel Margin="1,0" Orientation="Horizontal">
+                  <TextBlock Foreground="{Binding Group, Converter={x:Static hs:GroupConverter.Brush}}">
+                    <TextBlock.Text>
+                      <MultiBinding Converter="{x:Static hs:MultiConverters.GroupHeader}">
+                        <Binding />
+                        <Binding Path="IsExpanded" />
+                        <Binding Path="Count" />
+                        <Binding Path="$parent[UserControl].((sh:ShellViewModel)DataContext).Status.Filter" />
+                      </MultiBinding>
+                    </TextBlock.Text>
+                  </TextBlock>
+                  <TextBlock Classes="dim" Text=" — needs local session">
+                    <TextBlock.IsVisible>
+                      <MultiBinding Converter="{x:Static hs:MultiConverters.NeedsLocalSession}">
+                        <Binding />
+                        <Binding Path="$parent[UserControl].((sh:ShellViewModel)DataContext).Status.Mode" />
+                      </MultiBinding>
+                    </TextBlock.IsVisible>
+                  </TextBlock>
+                </StackPanel>
+              </Border>
+            </DataTemplate>
+            <!-- glyph (2) · id · kind (9) · backend (9), a cell of padding at each end. -->
+            <DataTemplate DataType="st:ItemViewModel">
+              <Border Classes="row" Classes.selected="{Binding IsSelected}"
+                      Classes.cantcheck="{Binding Group, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=CantCheck}">
+                <Grid ColumnDefinitions="1,2,*,1,9,1,9,1">
+                  <TextBlock Grid.Column="1" IsVisible="{Binding !IsBusy}"
+                             Text="{Binding Glyph, Converter={x:Static hs:ValueConverters.GlyphText}}"
+                             Foreground="{Binding Group, Converter={x:Static hs:GroupConverter.Brush}}" />
+                  <TextBlock Grid.Column="1" Classes="busy" IsVisible="{Binding IsBusy}"
+                             Text="{Binding Frame, Source={x:Static hc:BusySpinner.Shared}}" />
+                  <TextBlock Grid.Column="2" Classes="id" TextTrimming="CharacterEllipsis" Text="{Binding Id}" />
+                  <TextBlock Grid.Column="4" Classes="meta" TextTrimming="CharacterEllipsis" Text="{Binding KindLabel}" />
+                  <TextBlock Grid.Column="6" Classes="meta" TextTrimming="CharacterEllipsis" Text="{Binding BackendLabel}" />
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.DataTemplates>
+        </ItemsControl>
+      </ScrollViewer>
+    </Panel>
+  </hc:Pane>
+</UserControl>

@@ -1,0 +1,117 @@
+<!-- HermitCrab's shared look for the XAML views: the Pane control theme and the text, row and status-bar classes
+     every screen uses. Colours only through Hc.* tokens (Themes/hermitcrab-nocturne.json); a colour that depends
+     on data comes from a converter in Converters.cs, which looks up a token the same way. -->
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
+        x:Class="HermitCrab.Tui.Styles.HermitCrabStyles">
+
+  <Styles.Resources>
+    <!-- The pane: a one-cell border, the title laid over its top edge (with the ground behind it, so the line
+         doesn't show through), and the caption at the top edge's right. -->
+    <ControlTheme x:Key="{x:Type hc:Pane}" TargetType="hc:Pane">
+      <Setter Property="Background" Value="{DynamicResource Hc.Bg}" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Panel>
+            <Border Name="PART_Frame" BorderThickness="1" BorderBrush="{DynamicResource Hc.Neutral800}"
+                    Background="{TemplateBinding Background}">
+              <ContentPresenter Name="PART_ContentPresenter" Content="{TemplateBinding Content}"
+                                ContentTemplate="{TemplateBinding ContentTemplate}" Padding="{TemplateBinding Padding}" />
+            </Border>
+            <Grid ColumnDefinitions="2,Auto,*,Auto,2" VerticalAlignment="Top">
+              <TextBlock Name="PART_Title" Grid.Column="1" Padding="1,0" Text="{TemplateBinding Title}"
+                         TextTrimming="CharacterEllipsis" Background="{TemplateBinding Background}"
+                         Foreground="{DynamicResource Hc.Neutral400}"
+                         IsVisible="{TemplateBinding Title, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+              <ContentPresenter Name="PART_Caption" Grid.Column="3" Padding="1,0" Content="{TemplateBinding Caption}"
+                                Background="{TemplateBinding Background}"
+                                IsVisible="{TemplateBinding Caption, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            </Grid>
+          </Panel>
+        </ControlTemplate>
+      </Setter>
+      <Style Selector="^:active /template/ Border#PART_Frame">
+        <Setter Property="BorderBrush" Value="{DynamicResource Hc.Accent}" />
+      </Style>
+      <Style Selector="^:active /template/ TextBlock#PART_Title">
+        <Setter Property="Foreground" Value="{DynamicResource Hc.Accent300}" />
+      </Style>
+    </ControlTheme>
+  </Styles.Resources>
+
+  <!-- Nothing in the XAML views takes keyboard focus: the window hands every key to ShellViewModel, which owns
+       selection, focus and scrolling. -->
+  <Style Selector="ScrollViewer">
+    <Setter Property="Focusable" Value="False" />
+    <Setter Property="HorizontalScrollBarVisibility" Value="Disabled" />
+    <Setter Property="VerticalScrollBarVisibility" Value="Hidden" />
+  </Style>
+
+  <!-- Text by role. -->
+  <Style Selector="TextBlock.id">
+    <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral200}" />
+  </Style>
+  <Style Selector="TextBlock.meta">
+    <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral500}" />
+  </Style>
+  <Style Selector="TextBlock.file">
+    <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral400}" />
+  </Style>
+  <Style Selector="TextBlock.file.muted">
+    <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral600}" />
+  </Style>
+  <Style Selector="TextBlock.branch">
+    <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral700}" />
+  </Style>
+  <Style Selector="TextBlock.key">
+    <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral600}" />
+  </Style>
+  <Style Selector="TextBlock.value">
+    <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral400}" />
+  </Style>
+  <Style Selector="TextBlock.note">
+    <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral200}" />
+  </Style>
+  <Style Selector="TextBlock.dim">
+    <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral600}" />
+  </Style>
+  <Style Selector="TextBlock.muted">
+    <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral500}" />
+  </Style>
+  <Style Selector="TextBlock.busy">
+    <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral400}" />
+  </Style>
+  <Style Selector="TextBlock.wrap">
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+
+  <!-- A list row. Selected: the accent-900 band, the id accent-100, the rest accent-300 (accent-200 for a file). -->
+  <Style Selector="Border.row.cantcheck TextBlock.id">
+    <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral500}" />
+  </Style>
+  <Style Selector="Border.row.selected">
+    <Setter Property="Background" Value="{DynamicResource Hc.Accent900}" />
+  </Style>
+  <Style Selector="Border.row.selected TextBlock.id">
+    <Setter Property="Foreground" Value="{DynamicResource Hc.Accent100}" />
+  </Style>
+  <Style Selector="Border.row.selected TextBlock.meta">
+    <Setter Property="Foreground" Value="{DynamicResource Hc.Accent300}" />
+  </Style>
+  <Style Selector="Border.row.selected TextBlock.file">
+    <Setter Property="Foreground" Value="{DynamicResource Hc.Accent200}" />
+  </Style>
+
+  <!-- Key hints: the key accent-200, its label neutral-400. -->
+  <Style Selector="TextBlock.hint-key">
+    <Setter Property="Foreground" Value="{DynamicResource Hc.Accent200}" />
+  </Style>
+  <Style Selector="TextBlock.hint-label">
+    <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral400}" />
+  </Style>
+  <Style Selector="TextBlock.hint-sep">
+    <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral600}" />
+  </Style>
+</Styles>

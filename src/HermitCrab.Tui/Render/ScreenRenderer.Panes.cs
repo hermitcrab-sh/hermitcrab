@@ -87,84 +87,40 @@ public sealed partial class ScreenRenderer
 
     // ── [2] Repo ─────────────────────────────────────────────────────────────────────────────────────────
 
-    /// <summary>
-    /// The spec repo as HermitCrab reads it: its own spec, the package files, the dotfiles that need attention
-    /// (the rest are counted), and this machine's fleet file. Each file carries the worst state of the items it
-    /// lists, and the file behind the selected item is highlighted.
-    /// </summary>
+    /// <summary>The spec repo's files (<see cref="RepoTree"/>), each with its worst state, and the file behind the
+    /// selected item highlighted.</summary>
     private static void RepoPane(CellBuffer screen, ShellViewModel shell, Box box)
     {
         var focused = shell.Focus == Pane.Repo;
         screen.Frame(box.X, box.Y, box.Width, box.Height, focused, [Title("[2] Repo", focused)]);
         var inner = box.Inner;
         var status = shell.Status;
-        var selected = status.SelectedItem;
-
-        var entries = new List<(string Name, IReadOnlyList<ItemViewModel> Items, bool Child)>
-        {
-            (SpecLoader.FileName, [.. status.Items.Where(i => i.Kind is ItemKind.Setting or ItemKind.Manual or ItemKind.Wish)], false),
-        };
-        var brew = status.Items.Where(i => i.Item.Item.Backend == PackageBackend.Brew).ToList();
-        if (brew.Count > 0)
-        {
-            entries.Add(("Brewfile", brew, false));
-        }
-
-        var winget = status.Items.Where(i => i.Item.Item.Backend == PackageBackend.Winget).ToList();
-        if (winget.Count > 0)
-        {
-            entries.Add(("configuration.dsc.yaml", winget, false));
-        }
-
-        var dotfiles = status.Items.Where(i => i.Kind == ItemKind.Dotfile).ToList();
-        var shown = dotfiles.Where(d => d.Group is DisplayGroup.Drifted or DisplayGroup.Missing or DisplayGroup.CantCheck || ReferenceEquals(d, selected)).ToList();
-        if (dotfiles.Count > 0)
-        {
-            entries.Add(("dotfiles/", [.. dotfiles], false));
-            entries.AddRange(shown.Select(d => (d.Id, (IReadOnlyList<ItemViewModel>)[d], true)));
-            if (dotfiles.Count > shown.Count)
-            {
-                entries.Add(($"{dotfiles.Count - shown.Count} more, in step", [], true));
-            }
-        }
-
-        entries.Add(($"fleet/{status.Host}.yaml", [], false));
 
         var y = inner.Y;
         screen.Text(inner.X + 1, y++, Fit(status.SourceDisplay, inner.Width - 2), Tokens.Neutral500);
-        var topLevel = entries.Count(e => !e.Child);
-        var seen = 0;
-        for (var i = 0; i < entries.Count && y < inner.Bottom; i++, y++)
+        foreach (var entry in RepoTree.Build(status))
         {
-            var (name, items, child) = entries[i];
-            var lastTop = !child && ++seen == topLevel;
-            var lastChild = child && (i + 1 == entries.Count || !entries[i + 1].Child);
-            var dotfilesLast = entries.FindLastIndex(e => !e.Child) is var lastIndex && entries[lastIndex].Name == "dotfiles/";
-            var branch = child
-                ? (dotfilesLast ? "   " : "│  ") + (lastChild ? "└─ " : "├─ ")
-                : lastTop ? "└─ " : "├─ ";
-            var highlight = selected is not null && (child ? items.Contains(selected) : !child && items.Contains(selected) && selected.Kind != ItemKind.Dotfile);
-            var muted = child && items.Count == 0;
-            var x = screen.Text(inner.X + 1, y, branch, Tokens.Neutral700);
-            screen.Text(x, y, Fit(name, inner.Width - 4 - branch.Length), highlight ? Tokens.Accent200 : muted ? Tokens.Neutral600 : Tokens.Neutral400);
-            if (Worst(items) is { } worst && !(name == "dotfiles/" && shown.Count > 0))
+            if (y >= inner.Bottom)
+            {
+                break;
+            }
+
+            var x = screen.Text(inner.X + 1, y, entry.Branch, Tokens.Neutral700);
+            screen.Text(x, y, Fit(entry.Name, inner.Width - 4 - entry.Branch.Length),
+                entry.IsHighlighted ? Tokens.Accent200 : entry.IsMuted ? Tokens.Neutral600 : Tokens.Neutral400);
+            if (entry.Worst is { } worst)
             {
                 screen.Text(inner.Right - 2, y, worst.Glyph(), Tokens.Fg(worst));
             }
 
-            if (highlight)
+            if (entry.IsHighlighted)
             {
                 screen.Shade(inner.X, y, inner.Width, Tokens.Accent900);
             }
+
+            y++;
         }
     }
-
-    /// <summary>The worst problem among <paramref name="items"/>: missing, then drifted, then can't check.</summary>
-    private static DisplayGroup? Worst(IReadOnlyList<ItemViewModel> items) =>
-        items.Any(i => i.Group == DisplayGroup.Missing) ? DisplayGroup.Missing
-        : items.Any(i => i.Group == DisplayGroup.Drifted) ? DisplayGroup.Drifted
-        : items.Any(i => i.Group == DisplayGroup.CantCheck) ? DisplayGroup.CantCheck
-        : null;
 
     // ── [3] Items ────────────────────────────────────────────────────────────────────────────────────────
 

@@ -1,0 +1,37 @@
+<!-- [1] States: a row per state in the design's order, glyph and label at the left and the count at the right, all
+     in the state's colour. With the pane focused, the selection's group is shaded. -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
+             xmlns:st="clr-namespace:HermitCrab.Ui.Status;assembly=HermitCrab.Ui"
+             xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
+             xmlns:hs="clr-namespace:HermitCrab.Tui.Styles"
+             x:Class="HermitCrab.Tui.Views.Status.StatesPane"
+             x:DataType="sh:ShellViewModel">
+  <hc:Pane Title="[1] States"
+           IsActive="{Binding Focus, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=States}">
+    <ItemsControl ItemsSource="{Binding Status.Groups}">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="st:GroupViewModel">
+          <Border Classes="row">
+            <Classes.selected>
+              <MultiBinding Converter="{x:Static hs:MultiConverters.StatesRowSelected}">
+                <Binding Path="$parent[UserControl].((sh:ShellViewModel)DataContext).Focus" />
+                <Binding Path="$parent[UserControl].((sh:ShellViewModel)DataContext).Status.SelectedGroup" />
+                <Binding />
+              </MultiBinding>
+            </Classes.selected>
+            <Grid Margin="1,0" ColumnDefinitions="2,*,Auto">
+              <TextBlock Grid.Column="0" Text="{Binding Group, Converter={x:Static hs:GroupConverter.Glyph}}"
+                         Foreground="{Binding Group, Converter={x:Static hs:GroupConverter.Brush}}" />
+              <TextBlock Grid.Column="1" Text="{Binding Group, Converter={x:Static hs:GroupConverter.Label}}"
+                         Foreground="{Binding Group, Converter={x:Static hs:GroupConverter.Brush}}" />
+              <TextBlock Grid.Column="2" Text="{Binding Count}"
+                         Foreground="{Binding Group, Converter={x:Static hs:GroupConverter.Brush}}" />
+            </Grid>
+          </Border>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+  </hc:Pane>
+</UserControl>

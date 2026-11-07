@@ -244,6 +244,19 @@ public sealed partial class StatusViewModel : ObservableObject
         }
     }
 
+    partial void OnSelectedChanged(IStatusRow? oldValue, IStatusRow? newValue)
+    {
+        if (oldValue is not null)
+        {
+            oldValue.IsSelected = false;
+        }
+
+        if (newValue is not null)
+        {
+            newValue.IsSelected = true;
+        }
+    }
+
     partial void OnSelectedChanged(IStatusRow? value)
     {
         _autoSelected = _choosing;

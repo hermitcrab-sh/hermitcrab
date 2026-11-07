@@ -1,0 +1,57 @@
+<!-- The status bar (design 2a, last row): the mode badge, host and OS, branch@sha and how long ago the checks ran,
+     then the key hints at the right. -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
+             xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
+             xmlns:hs="clr-namespace:HermitCrab.Tui.Styles"
+             xmlns:v="clr-namespace:HermitCrab.Tui.Views.Shell"
+             x:Class="HermitCrab.Tui.Views.Shell.StatusBar"
+             x:DataType="sh:ShellViewModel"
+             Background="{DynamicResource Hc.Surface}">
+  <UserControl.Styles>
+    <Style Selector="TextBlock.badge">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.LocalFg}" />
+      <Setter Property="Background" Value="{DynamicResource Hc.LocalBg}" />
+    </Style>
+    <Style Selector="TextBlock.badge.ssh">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.SshFg}" />
+      <Setter Property="Background" Value="{DynamicResource Hc.SshBg}" />
+    </Style>
+  </UserControl.Styles>
+
+  <Grid ColumnDefinitions="Auto,*,Auto">
+    <StackPanel Name="Left" Grid.Column="0" Orientation="Horizontal">
+      <TextBlock Classes="badge" Text="{Binding Status.Mode, StringFormat=' {0} '}"
+                 Classes.ssh="{Binding Status.Mode, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=SSH}" />
+      <TextBlock Classes="value" Text="{Binding Status.Host, StringFormat='  {0}'}" />
+      <TextBlock Classes="value" Text="{Binding Status.OsName, StringFormat=' · {0}'}" />
+      <TextBlock Classes="dim" Text="   " />
+      <TextBlock Classes="dim" Text="{Binding Status.Revision, StringFormat='{}{0} · '}"
+                 IsVisible="{Binding Status.Revision, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <TextBlock Classes="dim" Text="{Binding Status.CheckedAgo}" IsVisible="{Binding !Status.IsChecking}" />
+      <StackPanel Orientation="Horizontal" IsVisible="{Binding Status.IsChecking}">
+        <TextBlock Classes="dim" Text="{Binding Frame, Source={x:Static hc:BusySpinner.Shared}}" />
+        <TextBlock Classes="dim" Text=" checking…" />
+      </StackPanel>
+    </StackPanel>
+
+    <!-- Right-aligned; the hints that don't fit are dropped from the end (StatusBar.axaml.cs). -->
+    <ItemsControl Name="Hints" Grid.Column="2">
+      <ItemsControl.ItemsPanel>
+        <ItemsPanelTemplate>
+          <StackPanel Orientation="Horizontal" />
+        </ItemsPanelTemplate>
+      </ItemsControl.ItemsPanel>
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="v:KeyHint">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Classes="hint-sep" Text="{Binding Separator}" />
+            <TextBlock Classes="hint-key" Text="{Binding Key}" />
+            <TextBlock Classes="hint-label" Text="{Binding Label}" />
+          </StackPanel>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+  </Grid>
+</UserControl>

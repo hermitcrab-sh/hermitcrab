@@ -4,7 +4,7 @@
 # by headless Chrome. Needs no desktop. Not a pass/fail test.
 #
 # Each mode is a value of HERMITCRAB_TUI: `renderer` (the default cell renderer) and `xaml` (the Consolonia XAML
-# spike). For each it writes MODE.png, MODE.html, MODE.ansi and MODE.txt (plain text, for diffing).
+# views, src/HermitCrab.Tui/Views). For each it writes MODE.png, MODE.html, MODE.ansi and MODE.txt (plain text, for diffing).
 #
 # Needs: macOS or Linux with tmux, chezmoi, brew, python3, Google Chrome (or CHROME=path) and the .NET 10 SDK.
 # Usage: tests/e2e/tui-screenshot.sh OUT_DIR [MODE...] [-- COLSxROWS]   (default modes: renderer xaml; 156x42)

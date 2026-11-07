@@ -1,0 +1,34 @@
+<!-- [2] Repo: the spec repo's files (RepoTree), each with its worst state's glyph at a fixed column, and the file
+     behind the selected item highlighted. -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
+             xmlns:st="clr-namespace:HermitCrab.Ui.Status;assembly=HermitCrab.Ui"
+             xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
+             xmlns:hs="clr-namespace:HermitCrab.Tui.Styles"
+             x:Class="HermitCrab.Tui.Views.Status.RepoPane"
+             x:DataType="sh:ShellViewModel">
+  <hc:Pane Title="[2] Repo"
+           IsActive="{Binding Focus, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Repo}">
+    <StackPanel>
+      <TextBlock Margin="1,0" Classes="muted" TextTrimming="CharacterEllipsis" Text="{Binding Status.SourceDisplay}" />
+      <!-- Filled by RepoPane.axaml.cs as the selection and the results change. -->
+      <ItemsControl Name="Entries">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="st:RepoEntry">
+            <Border Classes="row" Classes.selected="{Binding IsHighlighted}">
+              <Grid ColumnDefinitions="1,Auto,*,1,1,1">
+                <TextBlock Grid.Column="1" Classes="branch" Text="{Binding Branch}" />
+                <TextBlock Grid.Column="2" Classes="file" Classes.muted="{Binding IsMuted}" TextTrimming="CharacterEllipsis"
+                           Text="{Binding Name}" />
+                <TextBlock Grid.Column="4" Text="{Binding Worst, Converter={x:Static hs:GroupConverter.Glyph}}"
+                           Foreground="{Binding Worst, Converter={x:Static hs:GroupConverter.Brush}}"
+                           IsVisible="{Binding Worst, Converter={x:Static ObjectConverters.IsNotNull}}" />
+              </Grid>
+            </Border>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </StackPanel>
+  </hc:Pane>
+</UserControl>

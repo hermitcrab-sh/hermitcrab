@@ -1,0 +1,22 @@
+<!-- The XAML TUI's one window (HERMITCRAB_TUI=xaml): the tab bar, the current screen, the command line and the
+     status bar, over ShellViewModel. Screens not built in XAML yet are painted by the cell renderer in the same
+     window (XamlCoverage). -->
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
+        xmlns:v="clr-namespace:HermitCrab.Tui.Views.Shell"
+        xmlns:vs="clr-namespace:HermitCrab.Tui.Views.Status"
+        x:Class="HermitCrab.Tui.Views.Shell.ShellWindow"
+        x:DataType="sh:ShellViewModel"
+        Background="{DynamicResource Hc.Bg}"
+        Foreground="{DynamicResource Hc.Text}">
+  <Panel>
+    <Grid Name="Screen" RowDefinitions="1,*,1,1" IsVisible="False">
+      <v:TabBar Grid.Row="0" />
+      <vs:WideStatusView Grid.Row="1" />
+      <v:CommandRow Grid.Row="2" />
+      <v:StatusBar Grid.Row="3" />
+    </Grid>
+    <Panel Name="Fallback" />
+  </Panel>
+</Window>

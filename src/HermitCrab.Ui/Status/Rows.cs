@@ -8,7 +8,12 @@ namespace HermitCrab.Ui.Status;
 
 /// <summary>A row of the Items pane: a group header or an item. Selection moves over both, so a collapsed
 /// group (Ok, by default) can still be reached and opened.</summary>
-public interface IStatusRow;
+public interface IStatusRow
+{
+    /// <summary>This row is <see cref="StatusViewModel.Selected"/>. Set by the status screen only, so a view can
+    /// style the selected row without a list control that writes its own selection back.</summary>
+    bool IsSelected { get; set; }
+}
 
 /// <summary>One item on the status screen.</summary>
 public sealed partial class ItemViewModel(CatalogItem item) : ObservableObject, IStatusRow
@@ -45,6 +50,9 @@ public sealed partial class ItemViewModel(CatalogItem item) : ObservableObject, 
     [ObservableProperty]
     private bool _isBusy;
 
+    [ObservableProperty]
+    private bool _isSelected;
+
     /// <summary>Null until the item has a result.</summary>
     public DisplayGroup? Group => Result is null ? null : DisplayGroups.For(Result.State);
 
@@ -76,6 +84,9 @@ public sealed partial class GroupViewModel : ObservableObject, IStatusRow
 
     [ObservableProperty]
     private bool _isExpanded;
+
+    [ObservableProperty]
+    private bool _isSelected;
 
     public int Count => Items.Count;
 

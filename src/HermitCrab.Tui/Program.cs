@@ -45,19 +45,27 @@ internal sealed class TuiApp : Application
     public override void OnFrameworkInitializationCompleted()
     {
         var lifetime = (ConsoloniaLifetime)ApplicationLifetime!;
-        Styles.Add(new ModernTheme());
-        ApplyTheme(this);
+        ApplyLook(this);
         // Avalloy's place for an app's settings: the platform's config folder, unless HERMITCRAB_PREFS_DIR names
         // another (the test scripts use it, since that folder doesn't follow a throwaway HOME).
         var prefs = new PreferencesService<HermitCrabPreferences>(
             PreferencesLocation.Resolve([], HermitCrabPreferences.AppFolder, HermitCrabPreferences.DirectoryVariable),
             HermitCrabPreferences.JsonResolver);
         prefs.Initialize();
-        // SPIKE: HERMITCRAB_TUI=xaml opens the States and Items panes as Consolonia controls instead.
+        // HERMITCRAB_TUI=xaml opens the screens rebuilt as Consolonia XAML (Views/); the cell renderer stays the
+        // default until the cut-over.
         lifetime.MainWindow = Environment.GetEnvironmentVariable("HERMITCRAB_TUI") == "xaml"
-            ? new Xaml.XamlStatusWindow(new LocalTransport(), TuiHost.Source, prefs)
+            ? new Views.Shell.ShellWindow(new LocalTransport(), TuiHost.Source, prefs)
             : new TuiWindow(new LocalTransport(), TuiHost.Source, prefs);
         base.OnFrameworkInitializationCompleted();
+    }
+
+    /// <summary>Consolonia's theme, HermitCrab's shared styles (Styles/HermitCrab.axaml) and the theme preset.</summary>
+    internal static void ApplyLook(Application app)
+    {
+        app.Styles.Add(new ModernTheme());
+        app.Styles.Add(new Styles.HermitCrabStyles());
+        ApplyTheme(app);
     }
 
     /// <summary>Load the theme preset with Avalloy's own machinery and cascade its tokens into the resources.</summary>

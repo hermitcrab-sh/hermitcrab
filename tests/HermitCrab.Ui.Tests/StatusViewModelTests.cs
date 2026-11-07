@@ -46,6 +46,29 @@ public sealed class StatusViewModelTests
     }
 
     [TestMethod]
+    public async Task Exactly_the_selected_row_says_it_is_selected_as_the_selection_moves_and_rows_move()
+    {
+        var rig = Build();
+        await rig.Status.CheckAsync();
+        IEnumerable<IStatusRow> All() => [.. rig.Status.Groups, .. rig.Status.Items];
+
+        All().Where(r => r.IsSelected).Should().Equal([rig.Status.Selected!]);
+
+        rig.Status.MoveSelection(1);
+        rig.Status.MoveSelection(1);
+        rig.Status.Selected.Should().BeOfType<GroupViewModel>();
+        All().Where(r => r.IsSelected).Should().Equal([rig.Status.Selected!]);
+
+        // Fixed, the selected item moves to the closed Ok group, and the selection moves on with the flag.
+        var zshrc = rig.Status.Items.Single(i => i.Id == ".zshrc");
+        rig.Status.Select(zshrc);
+        rig.Backend.Answers[".zshrc"] = (ItemState.Ok, "fine", null);
+        await rig.Status.CheckAsync([zshrc]);
+        zshrc.IsSelected.Should().BeFalse();
+        All().Where(r => r.IsSelected).Should().Equal([rig.Status.Selected!]);
+    }
+
+    [TestMethod]
     public async Task Check_failed_is_shown_as_cant_check_with_its_reason()
     {
         var rig = Build();

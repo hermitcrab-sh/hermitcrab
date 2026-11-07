@@ -1,0 +1,10 @@
+<!-- The command-line row. Read-only here: it shows the status screen's message. The `:` line, its completions and
+     the `/` filter line are the overlays hunt's; while one is open the renderer draws the screen. -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
+             x:Class="HermitCrab.Tui.Views.Shell.CommandRow"
+             x:DataType="sh:ShellViewModel">
+  <TextBlock Margin="1,0" Foreground="{DynamicResource Hc.Neutral400}" TextTrimming="CharacterEllipsis"
+             Text="{Binding Status.Message}" />
+</UserControl>

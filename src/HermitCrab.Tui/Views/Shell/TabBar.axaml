@@ -1,0 +1,65 @@
+<!-- The machine tab bar (design 2a, row 1): the active host's tab with its transport and badges, + host, and the
+     view tabs at the right. Wide layout only; narrow shortens the labels (a later hunt). -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
+             xmlns:hs="clr-namespace:HermitCrab.Tui.Styles"
+             x:Class="HermitCrab.Tui.Views.Shell.TabBar"
+             x:DataType="sh:ShellViewModel">
+  <UserControl.Styles>
+    <Style Selector="StackPanel#HostTab > TextBlock">
+      <Setter Property="Background" Value="{DynamicResource Hc.Accent900}" />
+    </Style>
+    <Style Selector="StackPanel#Views > TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral500}" />
+    </Style>
+    <Style Selector="StackPanel#Views > TextBlock.active">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Accent200}" />
+    </Style>
+    <!-- Spec isn't built yet, and Settings needs preferences: drawn dimmer than a tab you can open. -->
+    <Style Selector="StackPanel#Views > TextBlock.unavailable">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral700}" />
+    </Style>
+  </UserControl.Styles>
+
+  <Grid ColumnDefinitions="Auto,*,Auto">
+    <StackPanel Grid.Column="0" Orientation="Horizontal">
+      <StackPanel Name="HostTab" Orientation="Horizontal">
+        <TextBlock Foreground="{DynamicResource Hc.Accent100}" Text="{Binding Status.Host, StringFormat=' {0} '}" />
+        <TextBlock Foreground="{DynamicResource Hc.Accent300}" Text="local "
+                   IsVisible="{Binding Status.Mode, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=LOCAL}" />
+        <TextBlock Foreground="{DynamicResource Hc.Accent300}" Text="ssh "
+                   IsVisible="{Binding Status.Mode, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=SSH}" />
+        <!-- Badges: the non-zero drifted and missing counts, or a green ✓ when nothing needs fixing.
+             Groups are in DisplayGroups.Order: Drifted, Missing, Can't check, Manual, Ok. -->
+        <TextBlock Foreground="{DynamicResource Hc.DriftedFg}" Text="{Binding Status.Groups[0].Count, StringFormat='~{0} '}"
+                   IsVisible="{Binding Status.Groups[0].Count, Converter={x:Static hs:ValueConverters.IsNonZero}}" />
+        <TextBlock Foreground="{DynamicResource Hc.MissingFg}" Text="{Binding Status.Groups[1].Count, StringFormat='✗{0} '}"
+                   IsVisible="{Binding Status.Groups[1].Count, Converter={x:Static hs:ValueConverters.IsNonZero}}" />
+        <TextBlock Foreground="{DynamicResource Hc.OkFg}" Text="✓ ">
+          <TextBlock.IsVisible>
+            <MultiBinding Converter="{x:Static hs:MultiConverters.AllClean}">
+              <Binding Path="Status.Groups[0].Count" />
+              <Binding Path="Status.Groups[1].Count" />
+              <Binding Path="Status.Groups[2].Count" />
+              <Binding Path="Status.Groups[3].Count" />
+              <Binding Path="Status.Groups[4].Count" />
+            </MultiBinding>
+          </TextBlock.IsVisible>
+        </TextBlock>
+      </StackPanel>
+      <TextBlock Margin="2,0,0,0" Foreground="{DynamicResource Hc.Neutral700}" Text="+ host" />
+    </StackPanel>
+
+    <StackPanel Name="Views" Grid.Column="2" Orientation="Horizontal">
+      <TextBlock Text="Status"
+                 Classes.active="{Binding View, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Status}" />
+      <TextBlock Text="  Spec" Classes="unavailable" />
+      <TextBlock Text="  Log"
+                 Classes.active="{Binding View, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Log}" />
+      <TextBlock Text="  Settings "
+                 Classes.active="{Binding View, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Settings}"
+                 Classes.unavailable="{Binding Settings, Converter={x:Static ObjectConverters.IsNull}}" />
+    </StackPanel>
+  </Grid>
+</UserControl>

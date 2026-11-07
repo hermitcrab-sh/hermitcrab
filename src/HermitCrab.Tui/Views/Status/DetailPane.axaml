@@ -1,0 +1,74 @@
+<!-- [4] <item>: the selected item's facts (state in its colour), its note, what its check said and what a fix would
+     do; or, for a selected group, what F would do to it. Scrolled by DetailScroll (DetailPane.axaml.cs). -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
+             xmlns:st="clr-namespace:HermitCrab.Ui.Status;assembly=HermitCrab.Ui"
+             xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
+             xmlns:hs="clr-namespace:HermitCrab.Tui.Styles"
+             x:Class="HermitCrab.Tui.Views.Status.DetailPane"
+             x:DataType="sh:ShellViewModel">
+  <hc:Pane Name="Frame" Title="{Binding Status.Selected, Converter={x:Static hs:ValueConverters.DetailTitle}}"
+           IsActive="{Binding Focus, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Detail}">
+    <ScrollViewer Name="Scroller">
+      <Panel Margin="1,0">
+      <TextBlock Classes="dim" Text="Nothing selected."
+                 IsVisible="{Binding Status.Selected, Converter={x:Static ObjectConverters.IsNull}}" />
+      <ContentControl Content="{Binding Status.Selected}">
+        <ContentControl.DataTemplates>
+          <DataTemplate DataType="st:GroupViewModel">
+            <StackPanel>
+              <TextBlock Foreground="{Binding Group, Converter={x:Static hs:GroupConverter.Brush}}">
+                <TextBlock.Text>
+                  <MultiBinding StringFormat="{}{0} {1}">
+                    <Binding Path="Group" Converter="{x:Static hs:GroupConverter.Glyph}" />
+                    <Binding Path="Header" />
+                  </MultiBinding>
+                </TextBlock.Text>
+              </TextBlock>
+              <TextBlock Margin="0,1,0,0" Classes="value wrap">
+                <TextBlock.Text>
+                  <MultiBinding Converter="{x:Static hs:MultiConverters.GroupHint}">
+                    <Binding />
+                    <Binding Path="Count" />
+                  </MultiBinding>
+                </TextBlock.Text>
+              </TextBlock>
+            </StackPanel>
+          </DataTemplate>
+          <DataTemplate DataType="st:ItemViewModel">
+            <StackPanel>
+              <ItemsControl>
+                <ItemsControl.ItemsSource>
+                  <MultiBinding Converter="{x:Static hs:MultiConverters.Facts}">
+                    <Binding Path="$parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.Facts" />
+                    <Binding Path="Group" />
+                  </MultiBinding>
+                </ItemsControl.ItemsSource>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="hs:FactLine">
+                    <DockPanel>
+                      <TextBlock DockPanel.Dock="Left" MinWidth="10" Classes="key" Text="{Binding Key}" />
+                      <TextBlock Classes="wrap" Text="{Binding Value}" Foreground="{Binding Foreground}" />
+                    </DockPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <DockPanel Margin="0,1,0,0" IsVisible="{Binding Note, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock DockPanel.Dock="Left" Classes="key" Text="# " />
+                <TextBlock Classes="note wrap" Text="{Binding Note}" />
+              </DockPanel>
+              <TextBlock Margin="0,1,0,0" Classes="value wrap" Text="{Binding Summary}" />
+              <DockPanel Margin="0,1,0,0"
+                         IsVisible="{Binding $parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.FixPath, Converter={x:Static ObjectConverters.IsNotNull}}">
+                <TextBlock DockPanel.Dock="Left" Classes="key" Text="fix: " />
+                <TextBlock Classes="value wrap" Text="{Binding $parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.FixPath}" />
+              </DockPanel>
+            </StackPanel>
+          </DataTemplate>
+        </ContentControl.DataTemplates>
+      </ContentControl>
+      </Panel>
+    </ScrollViewer>
+  </hc:Pane>
+</UserControl>

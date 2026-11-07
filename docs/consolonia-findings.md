@@ -120,6 +120,29 @@ sides. `CornerRadius` doesn't round the corners (`┌┐└┘` either way).
 the top border as the design wants (`╭─ [3] Items · 147 ───╮`). It's probably by design, but it's worth a
 sentence in Consolonia's docs.
 
+## Found while building the XAML views (2026-11-06) — for John first, not filed
+
+The wide Status screen in XAML (`src/HermitCrab.Tui/Views/`) turned up no new Consolonia bugs. Finding 4 still
+applies (the panes have square corners). The spike's `ListBox` troubles (focus and two-way selection) are avoided
+by design rather than worked around: nothing takes focus, and rows are an `ItemsControl` styled from the view
+model's selection. Two small things worth a sentence to Tom, and one that isn't Consolonia's:
+
+5. **A test console can't raise `Resized`.** Consolonia's `DummyConsole` / `ConsoleBase` make a good headless test
+   target: the tests render the real views into a `ConsoleBase` subclass and read each frame from
+   `EndFrame(PixelBuffer)` (`tests/HermitCrab.Tui.Tests/Xaml/TestConsole.cs`). `ConsoleBase` has protected raisers
+   for keys, text, mouse and focus, but not for `Resized`, so the test console sets `Size` and invokes the event's
+   backing field by reflection. A protected `RaiseResized()` would make it supported. Not used yet (every XAML test
+   runs at 156×42), but the narrow-layout hunt will need it.
+6. **`ConsoleBase`'s constructor sets `Console.TreatControlCAsInput = true`** on the process console, even for a
+   console with no terminal behind it (`DummyConsole`). Harmless in HermitCrab's tests, but it's a side effect a
+   dummy console might not expect.
+
+**Not Consolonia: word wrap.** Avalonia's text layout wraps by Unicode line breaking, so a long word breaks after
+`-` or `/` (`--no-` / `tty`, `.chezmoiscripts/` / `run_onchange_…`). HermitCrab's renderer breaks only at
+spaces and hard-cuts longer words. The XAML detail pane therefore wraps a little differently from the renderer.
+That's arguably better, and `WideStatusViewTests.Wrapping_breaks_after_a_hyphen_where_the_renderer_breaks_only_at_spaces`
+pins it.
+
 ## Not Consolonia: .NET re-enables terminal echo while a child process runs
 
 This one is for the record, not for Tom. While a child process started with
