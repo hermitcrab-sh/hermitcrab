@@ -165,7 +165,7 @@ public sealed class BoardViewTests
         await window.WaitFor(_ => shell.Status.SelectedItem?.Id == "caps-to-escape", "j to caps-to-escape");
         await XamlHost.Ui(() => rig.Status.Detail.ShowAsync(rig.Status.SelectedItem));
 
-        var screen = await window.WaitFor("check    hidutil property --get UserKeyMapping");
+        var screen = await window.WaitFor("check     hidutil property --get UserKeyMapping");
         var colors = await Colors();
         var expected = At(screen, "{ Src: 0x700000039");
         screen.Fg(expected.X, expected.Y).Should().Be(colors[Tokens.OkFg], "what the check expected is green");

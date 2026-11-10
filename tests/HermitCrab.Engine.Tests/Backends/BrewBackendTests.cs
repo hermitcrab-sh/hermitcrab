@@ -39,10 +39,11 @@ public sealed class BrewBackendTests
         var results = await new BrewBackend().CheckAsync(Items, Context(transport));
 
         results.Should().OnlyContain(r => r.State == ItemState.Ok);
-        var call = transport.Calls.Should().ContainSingle().Which;
+        var call = transport.Calls.Should().ContainSingle(c => IsBundleCheck(c)).Which;
         call.Executable.Should().Be("brew");
         call.Arguments.Should().Equal("bundle", "check", "--verbose", "--no-upgrade", "--file=/repo/Brewfile");
-        call.Environment!["HOMEBREW_NO_AUTO_UPDATE"].Should().Be("1");
+        transport.Calls.Should().OnlyContain(c => c.Environment!["HOMEBREW_NO_AUTO_UPDATE"] == "1")
+            .And.NotContain(c => c.Arguments.Contains("update") || c.Arguments.Contains("upgrade"));
     }
 
     [TestMethod]
@@ -70,7 +71,7 @@ public sealed class BrewBackendTests
         var results = await new BrewBackend().CheckAsync(Items, Context(nowhere));
 
         results.Should().OnlyContain(r => r.State == ItemState.CheckFailed && r.Summary == "brew isn't installed here (couldn't start it).");
-        nowhere.Calls.Select(c => c.Executable).Should().Equal(
+        nowhere.Calls.Where(IsBundleCheck).Select(c => c.Executable).Should().Equal(
             "brew", "/opt/homebrew/bin/brew", "/usr/local/bin/brew", "/home/linuxbrew/.linuxbrew/bin/brew");
     }
 

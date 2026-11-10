@@ -75,5 +75,38 @@ public sealed record ItemResult(CatalogItem Item, ItemState State, string Summar
     /// <summary>The longer story for a detail pane: a diff, the check's stderr. Null when there isn't one.</summary>
     public string? Detail { get; init; }
 
+    /// <summary>For an installed package, what its package manager says about versions; null for anything else, and
+    /// when the package manager couldn't say.</summary>
+    public PackageVersion? Version { get; init; }
+
     public string Id => Item.Id;
+}
+
+/// <summary>
+/// An installed package's version and the newest its package manager knows of. Information only: the Brewfile and the
+/// WinGet configuration don't pin versions, so an update being available never changes an item's state.
+/// </summary>
+/// <param name="Installed">The version installed, in the package manager's own form (<c>1.1_7</c>, <c>&gt; 1.8.10</c>).</param>
+/// <param name="Newest">The newest version the package manager's index has, or null when it has none.</param>
+/// <param name="UpdateAvailable">The package manager itself counts the package as outdated.</param>
+public sealed record PackageVersion(string Installed, string? Newest, bool UpdateAvailable)
+{
+    /// <summary>Pinned in the package manager, so an upgrade would leave it where it is.</summary>
+    public bool Pinned { get; init; }
+
+    /// <summary>The app updates itself (a cask with <c>auto_updates</c>): <see cref="Installed"/> is the version the
+    /// package manager installed, which the app may have moved past, so it isn't counted as outdated.</summary>
+    public bool UpdatesItself { get; init; }
+
+    /// <summary>Whose index <see cref="Newest"/> comes from: <c>Homebrew</c>, <c>winget</c>.</summary>
+    public string Index { get; init; } = "";
+
+    /// <summary>When that index was last refreshed (Homebrew's last <c>brew update</c>), when it can be told.
+    /// "Newest" is only as fresh as this.</summary>
+    public DateTimeOffset? IndexUpdatedAt { get; init; }
+
+    /// <summary>Text from a package's own metadata, made safe to print: a control character (an escape sequence's
+    /// ESC, a line break) becomes <c>?</c>, so a version can't redraw the terminal or spill onto another line.</summary>
+    internal static string Printable(string text) =>
+        text.Any(char.IsControl) ? string.Concat(text.Select(c => char.IsControl(c) ? '?' : c)) : text;
 }

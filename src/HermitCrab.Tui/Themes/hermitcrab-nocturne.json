@@ -40,6 +40,8 @@
     "Hc.ManualBg":    "#0A3341",
     "Hc.CantCheckFg": "#9397AB",
 
+    "Hc.UpdateFg":    "#6AC5E8",
+
     "Hc.LocalFg":     "#72CF8E",
     "Hc.LocalBg":     "#16321F",
     "Hc.SshFg":       "#6AC5E8",

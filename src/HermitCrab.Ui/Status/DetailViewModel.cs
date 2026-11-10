@@ -36,8 +36,9 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
     /// <summary>The check's own output for a setting ("got"), else null.</summary>
     public string? CheckOutput => Item is { Kind: ItemKind.Setting } item ? Got(item.Result?.Detail, item.Item.Item.Check) : null;
 
-    /// <summary>Key/value facts, in the design's order: state, kind, os, source, then check, apply, expected, got
-    /// for a setting, and the last local result for an item that can't be checked here.</summary>
+    /// <summary>Key/value facts, in the design's order: state, kind, os, source, then installed, newest and as of for an
+    /// installed package, check, apply, expected, got for a setting, and the last local result for an item that
+    /// can't be checked here.</summary>
     public IReadOnlyList<(string Key, string Value)> Facts => Item is null ? [] : BuildFacts(Item);
 
     /// <summary>Show <paramref name="item"/>; returns once its diff (if any) has loaded or been superseded.</summary>
@@ -129,6 +130,11 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
             facts.Add(("source", native.Id));
         }
 
+        if (item.Result?.Version is { } version)
+        {
+            AddVersions(facts, version);
+        }
+
         if (spec.Kind == ItemKind.Setting)
         {
             AddIf(facts, "check", spec.Check);
@@ -145,6 +151,28 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
         return facts;
     }
 
+    // installed · newest · as of: what the package manager said, and how fresh its idea of "newest" is.
+    private void AddVersions(List<(string, string)> facts, PackageVersion version)
+    {
+        facts.Add(("installed", version.UpdatesItself
+            ? $"{version.Installed} (as {version.Index} installed it; the app updates itself)"
+            : version.Installed));
+        facts.Add(("newest", version switch
+        {
+            { Newest: null } => $"unknown: no {version.Index} source lists it",
+            { UpdateAvailable: true, Pinned: true } => $"{version.Newest} · update available, but it's pinned",
+            { UpdateAvailable: true } => $"{version.Newest} · update available",
+            _ when version.Newest == version.Installed => $"{version.Newest} · up to date",
+            _ => version.Newest!,
+        }));
+        facts.Add(("as of", version.Index switch
+        {
+            "Homebrew" when version.IndexUpdatedAt is { } at => $"Homebrew's index from {Format(at)}; brew update refreshes it",
+            "Homebrew" => "Homebrew's index as of its last brew update",
+            var index => $"{index}'s sources, last refresh unknown",
+        }));
+    }
+
     // A setting's detail is "$ <check>\n<output>"; "got" is the output alone.
     private static string? Got(string? detail, string? check)
     {
@@ -158,8 +186,10 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
         return rest.Trim() is { Length: > 0 } text ? text : null;
     }
 
-    private string When(DateTimeOffset? at) =>
-        at is { } t ? " · " + TimeZoneInfo.ConvertTime(t, clock.LocalTimeZone).ToString("MMM d HH:mm", CultureInfo.InvariantCulture) : "";
+    private string When(DateTimeOffset? at) => at is { } t ? " · " + Format(t) : "";
+
+    private string Format(DateTimeOffset at) =>
+        TimeZoneInfo.ConvertTime(at, clock.LocalTimeZone).ToString("MMM d HH:mm", CultureInfo.InvariantCulture);
 
     private static void AddIf(List<(string, string)> facts, string key, string? value)
     {

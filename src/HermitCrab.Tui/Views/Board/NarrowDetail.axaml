@@ -1,7 +1,7 @@
 <!-- The narrow layout's detail split, and the compact layout's full-screen detail: Consolonia's LineSeparator across
      the full width (accent while the detail has focus), then the selected item's title line (id, state,
-     kind · backend), its note, its check (neutral-600), what the check said in the state's colour, the fix path, the
-     last local result and the diff. A selected group says what F would do. The body is a focusable scroll viewer
+     kind · backend), its note, its check (neutral-600), what the check said in the state's colour, a package's
+     version (and ↑ when there's an update), the fix path, the last local result and the diff. A selected group says what F would do. The body is a focusable scroll viewer
      (HcPaneScroller) that scrolls itself on ↑↓ j/k PgUp/PgDn, and goes back to the top when the selection changes. -->
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -88,6 +88,16 @@
                     </TextBlock.Text>
                   </TextBlock>
                 </DockPanel>
+                <!-- The mark is docked first, so a long version is trimmed rather than pushing it out of sight; left-aligned,
+                     the row is as wide as its text, so the mark follows the version when there's room. -->
+                <DockPanel HorizontalAlignment="Left" IsVisible="{Binding VersionText, Converter={x:Static ObjectConverters.IsNotNull}}">
+                  <TextBlock Name="UpdateNote" DockPanel.Dock="Right" Classes="update" Text=" ↑ update available" IsVisible="{Binding HasUpdate}" />
+                  <TextBlock DockPanel.Dock="Left" Classes="key" Text="version: " />
+                  <TextBlock Classes="value" TextTrimming="CharacterEllipsis" Text="{Binding VersionText}" />
+                </DockPanel>
+                <TextBlock Classes="dim wrap"
+                           Text="{Binding $parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.Facts, Converter={x:Static vb:LayoutConverters.AsOf}, StringFormat='as of: {0}'}"
+                           IsVisible="{Binding VersionText, Converter={x:Static ObjectConverters.IsNotNull}}" />
                 <TextBlock Classes="value wrap"
                            Text="{Binding $parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.FixPath, StringFormat='fix: {0}'}"
                            IsVisible="{Binding $parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.FixPath, Converter={x:Static ObjectConverters.IsNotNull}}" />

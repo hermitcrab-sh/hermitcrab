@@ -254,6 +254,9 @@
   <Style Selector="TextBlock.muted">
     <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral500}" />
   </Style>
+  <Style Selector="TextBlock.update">
+    <Setter Property="Foreground" Value="{DynamicResource Hc.UpdateFg}" />
+  </Style>
   <Style Selector="TextBlock.busy">
     <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral400}" />
   </Style>

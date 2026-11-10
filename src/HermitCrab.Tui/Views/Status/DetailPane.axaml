@@ -44,6 +44,7 @@
                   <MultiBinding Converter="{x:Static hs:MultiConverters.Facts}">
                     <Binding Path="$parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.Facts" />
                     <Binding Path="Group" />
+                    <Binding Path="HasUpdate" />
                   </MultiBinding>
                 </ItemsControl.ItemsSource>
                 <ItemsControl.ItemTemplate>

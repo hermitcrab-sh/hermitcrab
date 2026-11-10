@@ -180,6 +180,67 @@ public sealed class StatusViewModelTests
     }
 
     [TestMethod]
+    public async Task A_package_with_an_update_stays_ok_and_shows_installed_newest_and_how_fresh_newest_is()
+    {
+        var rig = Build();
+        rig.Backend.Versions["git"] = new PackageVersion("2.51.0", "2.52.0", true)
+        {
+            Index = "Homebrew",
+            IndexUpdatedAt = new DateTimeOffset(2026, 10, 28, 21, 38, 0, TimeSpan.Zero),
+        };
+        await rig.Status.CheckAsync();
+        var git = rig.Status.Items.Single(i => i.Id == "git");
+
+        git.Group.Should().Be(DisplayGroup.Ok, "an update available is not drift");
+        git.HasUpdate.Should().BeTrue();
+        git.VersionText.Should().Be("2.51.0 → 2.52.0");
+        rig.Status.Items.Where(i => i.Id != "git").Should().OnlyContain(i => !i.HasUpdate && i.VersionText == null);
+
+        rig.Status.Select(git);
+
+        rig.Status.Detail.Facts.Should().Equal(
+            ("state", "ok"),
+            ("kind", "package · brew"),
+            ("os", "all"),
+            ("source", "git"),
+            ("installed", "2.51.0"),
+            ("newest", "2.52.0 · update available"),
+            ("as of", "Homebrew's index from Oct 28 21:38; brew update refreshes it"));
+    }
+
+    [TestMethod]
+    public async Task Versions_say_up_to_date_pinned_self_updating_and_unknown_in_words()
+    {
+        var rig = Build();
+        rig.Backend.Answers["ghostty"] = (ItemState.Ok, "Installed.", null);
+        rig.Backend.Versions["git"] = new PackageVersion("2.52.0", "2.52.0", false) { Index = "Homebrew" };
+        rig.Backend.Versions["ghostty"] = new PackageVersion("1.2.0", "1.3.0", true) { Index = "Homebrew", Pinned = true };
+        await rig.Status.CheckAsync();
+
+        string Fact(string id, string key)
+        {
+            rig.Status.Select(rig.Status.Items.Single(i => i.Id == id));
+            return rig.Status.Detail.Facts.Single(f => f.Key == key).Value;
+        }
+
+        Fact("git", "newest").Should().Be("2.52.0 · up to date");
+        Fact("git", "as of").Should().Be("Homebrew's index as of its last brew update", "when the index's time is unknown");
+        rig.Status.Items.Single(i => i.Id == "git").VersionText.Should().Be("2.52.0");
+        Fact("ghostty", "newest").Should().Be("1.3.0 · update available, but it's pinned");
+
+        rig.Backend.Versions["ghostty"] = new PackageVersion("1.2.0,4751", "1.5.3,6604", false) { Index = "Homebrew", UpdatesItself = true };
+        rig.Backend.Versions["git"] = new PackageVersion("2.56.0.3", null, false) { Index = "winget" };
+        await rig.Status.CheckAsync();
+
+        Fact("ghostty", "installed").Should().Be("1.2.0,4751 (as Homebrew installed it; the app updates itself)");
+        Fact("ghostty", "newest").Should().Be("1.5.3,6604");
+        Fact("git", "newest").Should().Be("unknown: no winget source lists it");
+        rig.Status.Items.Single(i => i.Id == "git").VersionText.Should().Be("2.56.0.3 · newest unknown",
+            "the narrow detail shows this alone, so it has to say newest is unknown");
+        Fact("git", "as of").Should().Be("winget's sources, last refresh unknown", "HermitCrab can't tell when winget last refreshed");
+    }
+
+    [TestMethod]
     public async Task A_drifted_dotfiles_diff_loads_on_demand()
     {
         var rig = Build();

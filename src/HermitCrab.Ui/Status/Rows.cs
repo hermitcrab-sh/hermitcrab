@@ -49,7 +49,7 @@ public sealed partial class ItemViewModel(CatalogItem item) : ObservableObject, 
 
     /// <summary>The latest result, or null before the first check.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Group), nameof(Glyph), nameof(Summary), nameof(IsFixable))]
+    [NotifyPropertyChangedFor(nameof(Group), nameof(Glyph), nameof(Summary), nameof(IsFixable), nameof(HasUpdate), nameof(VersionText))]
     private ItemResult? _result;
 
     /// <summary>A check or fix of this item is running: the view shows a spinner in place of the glyph.</summary>
@@ -68,6 +68,21 @@ public sealed partial class ItemViewModel(CatalogItem item) : ObservableObject, 
     public string Summary => Result?.Summary ?? "Not checked yet.";
 
     public bool IsFixable => Result?.State.IsFixable() == true;
+
+    /// <summary>The package manager has a newer version of this package: a mark beside the item's state, never a
+    /// state of its own, since the Brewfile and the WinGet configuration don't pin versions.</summary>
+    public bool HasUpdate => Result?.Version?.UpdateAvailable == true;
+
+    /// <summary><c>2.1.308 → 2.1.311</c> with an update, <c>2.1.0 · newest unknown</c> when the package manager has
+    /// no newest, else the installed version; null for anything that isn't an installed package.</summary>
+    public string? VersionText => Result?.Version is { } version
+        ? version switch
+        {
+            { Newest: null } => $"{version.Installed} · newest unknown",
+            { UpdateAvailable: true } => $"{version.Installed} → {version.Newest}",
+            _ => version.Installed,
+        }
+        : null;
 }
 
 /// <summary>A group of the Items pane: a state's, its items sorted by id, or a kind's or backend's

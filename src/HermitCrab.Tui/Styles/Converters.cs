@@ -126,14 +126,14 @@ public sealed record DiffLine(string Text, IBrush Foreground, IBrush? Background
 }
 
 /// <summary>One key/value line of the <c>[4]</c> pane. The <c>state</c> value carries its glyph, and it and
-/// <c>got</c> are in the state's colour.</summary>
+/// <c>got</c> are in the state's colour; <c>newest</c>, when it's an update, is in the update colour.</summary>
 public sealed record FactLine(string Key, string Value, IBrush Foreground);
 
 /// <summary>The multi-value conversions views share. Extra bound values that aren't read are there so the
 /// binding re-evaluates when they change.</summary>
 public sealed class MultiConverters : OneWayMultiConverter
 {
-    /// <summary>(facts, group) → <see cref="FactLine"/>s.</summary>
+    /// <summary>(facts, group, has update) → <see cref="FactLine"/>s.</summary>
     public static MultiConverters Facts { get; } = new(v =>
     {
         if (v[0] is not IReadOnlyList<(string Key, string Value)> facts)
@@ -142,10 +142,15 @@ public sealed class MultiConverters : OneWayMultiConverter
         }
 
         var group = v[1] as DisplayGroup?;
+        var update = v.Count > 2 && v[2] is true;
         return facts.Select(f => new FactLine(
             f.Key,
-            f.Key == "state" && group is { } g ? $"{g.Glyph()} {f.Value}" : f.Value,
-            Theme.Brush(f.Key is "state" or "got" ? Tokens.Fg(group) : Tokens.Neutral400))).ToList();
+            f.Key == "state" && group is { } g ? $"{g.Glyph()} {f.Value}"
+                : f.Key == "newest" && update ? $"↑ {f.Value}"
+                : f.Value,
+            Theme.Brush(f.Key is "state" or "got" ? Tokens.Fg(group)
+                : f.Key == "newest" && update ? Tokens.UpdateFg
+                : Tokens.Neutral400))).ToList();
     });
 
     /// <summary>(group, isExpanded, count, filter) → <c>▾ Drifted (3)</c>, or <c>▾ Drifted (1 of 3)</c> while a

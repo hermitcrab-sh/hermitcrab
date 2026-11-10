@@ -31,6 +31,10 @@ public sealed class LayoutConverters : OneWayConverter
     public static LayoutConverters LastLocalResult { get; } = new(v =>
         v is IReadOnlyList<(string Key, string Value)> facts && facts.FirstOrDefault(f => f.Key == "last local result") is { Value: { } value } ? value : null);
 
+    /// <summary>A package's <c>as of</c> fact: how fresh its newest version is.</summary>
+    public static LayoutConverters AsOf { get; } = new(v =>
+        v is IReadOnlyList<(string Key, string Value)> facts && facts.FirstOrDefault(f => f.Key == "as of") is { Value: { } value } ? value : null);
+
     public static LayoutConverters HasLastLocalResult { get; } = new(v => LastLocalResult.Convert(v, typeof(string), null, CultureInfo.InvariantCulture) is not null);
 
     /// <summary>A unified diff for the narrow split: as the diff pane's lines, without git's <c>diff</c> and
@@ -49,11 +53,12 @@ public sealed class LayoutConverters : OneWayConverter
         _ => "",
     });
 
-    /// <summary>The drawer's left-hand facts: check, apply, os, source and the last local result, each key padded
-    /// to 9 (<see cref="DrawerFact"/>). The value is trimmed by its text block.</summary>
+    /// <summary>The drawer's left-hand facts: check, apply, os, source, a package's installed, newest and as of, and the
+    /// last local result, each key padded to 10 so the longest short one, <c>installed</c>, still has a space after it
+    /// (<see cref="DrawerFact"/>). The value is trimmed by its text block.</summary>
     public static LayoutConverters DrawerFacts { get; } = new(v => v is IReadOnlyList<(string Key, string Value)> facts
-        ? facts.Where(f => f.Key is "check" or "apply" or "os" or "source" or "last local result")
-            .Select(f => new DrawerFact(f.Key.PadRight(9), f.Value)).ToList()
+        ? facts.Where(f => f.Key is "check" or "apply" or "os" or "source" or "installed" or "newest" or "as of" or "last local result")
+            .Select(f => new DrawerFact(f.Key.PadRight(9) + " ", f.Value)).ToList()
         : null);
 
     internal static string Short(string host) =>

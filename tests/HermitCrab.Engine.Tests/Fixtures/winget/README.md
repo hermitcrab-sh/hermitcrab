@@ -20,3 +20,27 @@ What the capture showed:
   (`> 1.8.10`).
 - `winget list --id jqlang.jq --exact` for a missing package exits -1978335212 (0x8A150014, no
   applications found).
+
+## `winget list`
+
+Captured on 2026-11-09 from winvm (Windows 11 Pro 25H2 arm64, winget v1.29.380, en-US), through
+`cmd /c "winget list --accept-source-agreements --disable-interactivity > file 2>&1"` so the output is
+redirected, as HermitCrab runs it. 0.5 seconds for 94 packages. The `Microsoft.WinGet.Client` PowerShell module
+isn't installed there, and winget 1.29 has no structured output for `list`.
+
+- `list.txt`: 14 of the 94 rows, copied from the capture and laid out at its column positions (Id at 64,
+  Version at 152, Available at 173, Source at 193: the widest cells plus one space), CRLF line ends as captured.
+  They cover updates (Git.Git, Microsoft.Teams with the widest versions, Microsoft.WindowsTerminal), none
+  (GitHub.cli), a non-numeric version (`> 1.8.10`), an id listed twice (Microsoft.UI.Xaml.2.8), ids with a `+`
+  and with spaces (`ARP\Machine\X86\Microsoft Copilot`), and packages no source knows (empty Source).
+- `list-no-updates.txt`: `winget list --id GitHub.cli`, byte for byte.
+
+What the capture showed:
+
+- Redirected, winget sizes every column to its longest cell and truncates nothing: no `…`, and no progress
+  spinner in the file.
+- With no update anywhere in the table, the **Available column is left out** entirely.
+- The header is in the display language (only English was captured), so the parser reads English headers and
+  otherwise gives no versions rather than guessing.
+- `winget list --id No.Such.Package` prints "No installed package found matching input criteria." and exits 0
+  through cmd.

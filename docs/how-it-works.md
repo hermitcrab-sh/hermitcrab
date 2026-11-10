@@ -118,6 +118,23 @@ These came from recording real output (see `tests/HermitCrab.Engine.Tests/Fixtur
 | `chezmoi status` | Exits 0 even when files have drifted; `chezmoi verify` exits 1 but names no file. | Reads each line's second letter (what `chezmoi apply` would do): `A` is missing, `M` or `D` is drifted, and a file not listed is ok. Scripts are excluded. |
 | A setting's `check` on Windows | Runs in PowerShell, where unquoted `echo not set` prints two lines. | Starts PowerShell with `-NonInteractive -OutputFormat Text`; quote your strings. |
 
+## Package versions
+
+For each installed Homebrew formula or cask and each WinGet package, HermitCrab also shows the version installed
+and the newest its package manager knows of, and marks it **↑** when there's an update. Other Brewfile entries
+(`mas`, `vscode`, `whalebrew`) get no versions. An available update is information, not a state: the Brewfile
+doesn't pin versions, so an outdated package stays **ok**. A WinGet resource that pins `settings.version` is
+different: installed at another version, it is **drifted**, as before. Nothing is installed or upgraded.
+
+| Tool | Read with | Notes |
+| --- | --- | --- |
+| Homebrew | `brew info --json=v2 --installed`, beside `brew bundle check` | Its per-package `outdated` is what `brew outdated` says. Only the Brewfile's entries are shown, not their outdated dependencies. A cask that updates itself (`auto_updates`) isn't counted outdated. |
+| WinGet | `winget list`, beside `winget configure test` | Read as text (there's no structured output): columns from the header, which must be in English. |
+
+"Newest" is only as fresh as the package manager's index. For Homebrew that's its last `brew update`, which the
+detail pane shows as a date (the newest of `.git/FETCH_HEAD` and the API files in its cache); HermitCrab never
+runs `brew update` itself. For winget the time of its last source refresh isn't known, and the detail pane says so.
+
 ## Running it
 
 ```text

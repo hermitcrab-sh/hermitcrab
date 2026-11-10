@@ -91,7 +91,7 @@
             </TextBlock>
           </StackPanel>
         </DataTemplate>
-        <!-- glyph (2) · id · kind (9, ShowKind) · backend (9). -->
+        <!-- glyph (2) · id · ↑ when the package has an update · kind (9, ShowKind) · backend (9). -->
         <DataTemplate DataType="st:ItemViewModel">
           <DockPanel Classes="row"
                      Classes.cantcheck="{Binding Group, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=CantCheck}">
@@ -106,6 +106,8 @@
                        Text="{Binding BackendLabel}" />
             <TextBlock DockPanel.Dock="Right" Width="9" Margin="1,0,0,0" Classes="meta" TextTrimming="CharacterEllipsis"
                        Text="{Binding KindLabel}" IsVisible="{Binding $parent[vs:ItemsList].ShowKind}" />
+            <TextBlock Name="UpdateMark" DockPanel.Dock="Right" Margin="1,0,0,0" Classes="update" Text="↑"
+                       IsVisible="{Binding HasUpdate}" />
             <TextBlock Classes="id" TextTrimming="CharacterEllipsis" Text="{Binding Id}" />
           </DockPanel>
         </DataTemplate>

@@ -13,11 +13,22 @@ namespace HermitCrab.Engine.Backends;
 /// <para><b>Outdated is not drift.</b> <c>--no-upgrade</c> asks only "is it installed". Without it, brew reports
 /// an outdated package with the same line as a missing one, and a Brewfile doesn't pin versions, so being
 /// behind the latest release isn't a departure from the spec.</para>
+///
+/// <para>An installed package also gets its <see cref="PackageVersion"/>, from <see cref="BrewInfo"/>: the version
+/// installed, the newest Homebrew knows of, and whether an update is available. That is information on an Ok item,
+/// never a state of its own.</para>
 /// </summary>
 public sealed class BrewBackend(string brewfileName = "Brewfile") : IBackend
 {
     /// <summary><c>brew bundle check</c> walks every installed keg; a large machine takes several seconds.</summary>
     public static readonly TimeSpan CheckTimeout = TimeSpan.FromSeconds(120);
+
+    /// <summary><c>brew info --installed</c> reads every installed keg's metadata; about a second on a Mac with 200.</summary>
+    public static readonly TimeSpan InfoTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>How long the check waits for versions after its own verdict is in. <c>brew info</c> normally
+    /// finishes first (a second against several); past this the items are reported without versions.</summary>
+    public TimeSpan VersionsGrace { get; init; } = TimeSpan.FromSeconds(5);
 
     private static readonly Dictionary<string, string> QuietEnvironment = new()
     {
@@ -46,13 +57,22 @@ public sealed class BrewBackend(string brewfileName = "Brewfile") : IBackend
         }
 
         var brewfile = BackendResults.Combine(context.SourceDirectory, brewfileName, context.Target);
-        var run = await ToolLocator.RunAsync(context.Transport, ToolLocator.Brew, brew =>
+        var check = ToolLocator.RunAsync(context.Transport, ToolLocator.Brew, brew =>
             new CommandRequest(brew, ["bundle", "check", "--verbose", "--no-upgrade", $"--file={brewfile}"])
             {
                 WorkingDirectory = context.SourceDirectory,
                 Environment = QuietEnvironment,
                 Timeout = CheckTimeout,
-            }, ct).ConfigureAwait(false);
+            }, ct);
+        using var versionsStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var versions = VersionsAsync(context, versionsStop.Token);
+        var run = await check.ConfigureAwait(false);
+
+        // The verdict never waits out brew info's own timeout: versions get a short grace once it's in, then are left out.
+        var info = await Task.WhenAny(versions, Task.Delay(VersionsGrace, ct)).ConfigureAwait(false) == versions
+            ? await versions.ConfigureAwait(false)
+            : null;
+        await versionsStop.CancelAsync().ConfigureAwait(false);
 
         var verdict = BrewBundleCheck.Parse(run);
         if (verdict.Failure is { } failure)
@@ -65,10 +85,38 @@ public sealed class BrewBackend(string brewfileName = "Brewfile") : IBackend
         {
             results.Add(verdict.IsMissing(item.Native!)
                 ? new ItemResult(item, ItemState.Missing, $"Not installed ({Describe(item.Native!)} in the {brewfileName}).")
-                : new ItemResult(item, ItemState.Ok, "Installed."));
+                : new ItemResult(item, ItemState.Ok, "Installed.") { Version = info?.Find(item.Native!) });
         }
 
         return results;
+    }
+
+    /// <summary>Every installed package's versions, read beside the check (it takes about a second, the check
+    /// several), or null when brew couldn't say: versions are extra, so their failure leaves the check alone.</summary>
+    private static async Task<BrewInfo?> VersionsAsync(CheckContext context, CancellationToken ct)
+    {
+        try
+        {
+            var info = ToolLocator.RunAsync(context.Transport, ToolLocator.Brew, brew =>
+                new CommandRequest(brew, ["info", "--json=v2", "--installed"])
+                {
+                    Environment = QuietEnvironment,
+                    Timeout = InfoTimeout,
+                }, ct);
+            var index = context.Transport.RunAsync(BrewIndex.Request(QuietEnvironment), ct);
+
+            var parsed = await info.ConfigureAwait(false) is { Ok: true } run ? BrewInfo.Parse(run.Stdout) : null;
+            var updatedAt = BrewIndex.Parse(await index.ConfigureAwait(false));
+            return parsed?.WithIndexUpdatedAt(updatedAt);
+        }
+        catch (OperationCanceledException)
+        {
+            return null;   // stopped after the grace ran out, or the whole check was cancelled
+        }
+        catch (Exception)
+        {
+            return null;   // a fault in optional data never turns the check's own verdict into "check failed"
+        }
     }
 
     private static string Describe(NativeEntry entry) => entry.Subtype is { } kind ? $"{kind} \"{entry.Id}\"" : $"\"{entry.Id}\"";

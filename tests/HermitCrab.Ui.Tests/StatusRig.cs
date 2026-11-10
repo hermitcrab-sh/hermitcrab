@@ -22,14 +22,17 @@ internal static class StatusRig
     {
         public Dictionary<string, (ItemState State, string Summary, string? Detail)> Answers { get; } = [];
 
+        /// <summary>The package versions to report beside an item's answer, by id.</summary>
+        public Dictionary<string, PackageVersion> Versions { get; } = [];
+
         public string Name => "scripted";
 
         public bool Handles(CatalogItem item) => item.Kind is not (ItemKind.Manual or ItemKind.Wish);
 
         public Task<IReadOnlyList<ItemResult>> CheckAsync(IReadOnlyList<CatalogItem> items, CheckContext context, CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<ItemResult>>([.. items.Select(i => Answers.TryGetValue(i.Id, out var a)
-                ? new ItemResult(i, a.State, a.Summary) { Detail = a.Detail }
-                : new ItemResult(i, ItemState.Ok, "fine"))]);
+                ? new ItemResult(i, a.State, a.Summary) { Detail = a.Detail, Version = Versions.GetValueOrDefault(i.Id) }
+                : new ItemResult(i, ItemState.Ok, "fine") { Version = Versions.GetValueOrDefault(i.Id) })]);
     }
 
     public sealed class ManualClock(DateTimeOffset now) : TimeProvider

@@ -42,6 +42,10 @@ public static class Tokens
     public const string ManualBg = "Hc.ManualBg";
     public const string CantCheckFg = "Hc.CantCheckFg";
 
+    /// <summary>A package's "update available" mark (↑) and its newest version. Information, not a state: the item
+    /// keeps its own state's colour.</summary>
+    public const string UpdateFg = "Hc.UpdateFg";
+
     /// <summary>The status bar's mode badges.</summary>
     public const string LocalFg = "Hc.LocalFg";
     public const string LocalBg = "Hc.LocalBg";

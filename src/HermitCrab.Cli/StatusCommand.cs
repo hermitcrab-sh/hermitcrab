@@ -68,7 +68,7 @@ internal static class StatusCommand
             Console.WriteLine($"{Title(group.Key)} ({group.Count()})");
             foreach (var result in group)
             {
-                Console.WriteLine($"  {result.Id.PadRight(width)}  {result.Summary}");
+                Console.WriteLine($"  {result.Id.PadRight(width)}  {result.Summary}{UpdateNote(result.Version)}");
                 if (group.Key is not (ItemState.Ok or ItemState.CantCheckHere) && result.Item.Item.Note is { Length: > 0 } note)
                 {
                     Console.WriteLine($"  {new string(' ', width)}  note: {note}");
@@ -116,6 +116,17 @@ internal static class StatusCommand
                 json.WriteString("note", note);
             }
 
+            if (result.Version is { } version)
+            {
+                json.WriteString("installed", version.Installed);
+                if (version.Newest is { } newest)
+                {
+                    json.WriteString("newest", newest);
+                }
+
+                json.WriteBoolean("updateAvailable", version.UpdateAvailable);
+            }
+
             json.WriteEndObject();
         }
 
@@ -124,6 +135,9 @@ internal static class StatusCommand
         json.Flush();
         stdout.WriteByte((byte)'\n');
     }
+
+    private static string UpdateNote(PackageVersion? version) =>
+        version is { UpdateAvailable: true } v ? $" {v.Installed}; {v.Newest} available{(v.Pinned ? ", but it's pinned." : ".")}" : "";
 
     private static string Title(ItemState state)
     {

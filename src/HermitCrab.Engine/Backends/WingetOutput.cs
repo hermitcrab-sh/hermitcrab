@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using HermitCrab.Engine.Status;
 
 namespace HermitCrab.Engine.Backends;
 
@@ -90,4 +92,130 @@ public static class WingetExport
             return null;
         }
     }
+}
+
+/// <summary>One package <c>winget list</c> printed.</summary>
+/// <param name="Version">The installed version, as winget writes it (not always a number: <c>&gt; 1.8.10</c>).</param>
+/// <param name="Available">The newer version winget's sources have, or null when there's none.</param>
+/// <param name="Source">The source winget matched it to (<c>winget</c>, <c>msstore</c>), or null for a package no
+/// source knows, whose newest version is unknown.</param>
+public sealed record WingetListed(string Version, string? Available, string? Source);
+
+/// <summary>
+/// Reads the table <c>winget list</c> prints: Name, Id, Version, then Available and Source. winget 1.29 has no
+/// structured output for it, so this reads the text, as recorded on a real box (tests/…/Fixtures/winget):
+/// <list type="bullet">
+/// <item>Column positions come from the header line, the one above the line of dashes. Redirected, as HermitCrab
+/// always runs it, winget sizes each column to its longest cell and truncates nothing; a cell cut short with
+/// <c>…</c> (a console's width) is skipped rather than guessed at.</item>
+/// <item>The Available column is left out altogether when nothing has an update.</item>
+/// <item>Names can hold spaces and Ids can too (<c>ARP\Machine\X86\Microsoft Copilot</c>), so cells are cut by
+/// position, never split on spaces. winget pads by display width, so a double-width character in a name counts
+/// as two columns.</item>
+/// <item>The header is in the box's display language. Only English headers are read; any other gives null, and
+/// the packages simply show no versions.</item>
+/// </list>
+/// </summary>
+public static partial class WingetList
+{
+    [GeneratedRegex(@"\S+")]
+    private static partial Regex Word();
+
+    /// <summary>Package id → what was listed for it, the first row for an id listed twice. Null when there's no
+    /// table this can read.</summary>
+    public static IReadOnlyDictionary<string, WingetListed>? Parse(string output)
+    {
+        // A progress spinner is drawn with carriage returns; what stays on screen is what follows the last one.
+        var lines = output.Split('\n').Select(l => l.TrimEnd('\r')).Select(l => l[(l.LastIndexOf('\r') + 1)..]).ToList();
+        var rule = lines.FindIndex(1, l => l.Length > 0 && l.All(c => c == '-'));
+        if (rule < 1)
+        {
+            return null;
+        }
+
+        var columns = Word().Matches(lines[rule - 1]).ToDictionary(m => m.Value, m => m.Index, StringComparer.Ordinal);
+        if (!columns.TryGetValue("Name", out var name) || name != 0
+            || !columns.TryGetValue("Id", out var id) || !columns.TryGetValue("Version", out var version))
+        {
+            return null;
+        }
+
+        var starts = columns.Values.Order().ToList();
+        int End(int start) => starts.FirstOrDefault(s => s > start, int.MaxValue);
+        string? Cell(string row, string column) =>
+            columns.TryGetValue(column, out var start) ? Slice(row, start, End(start)).Trim() is { Length: > 0 } text ? PackageVersion.Printable(text) : null : null;
+
+        var listed = new Dictionary<string, WingetListed>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in lines.Skip(rule + 1))
+        {
+            if (Cell(row, "Id") is not { } packageId || Cell(row, "Version") is not { } installed)
+            {
+                continue;
+            }
+
+            var available = Cell(row, "Available");
+            var source = Cell(row, "Source");
+            if (new[] { packageId, installed, available, source }.Any(cell => cell?.EndsWith('…') == true))
+            {
+                continue;   // a cut-off update or source would read as a version, or as "up to date"
+            }
+
+            listed.TryAdd(packageId, new WingetListed(installed, available, source));
+        }
+
+        return listed;
+    }
+
+    // The characters of `row` whose display columns start in [from, to).
+    private static string Slice(string row, int from, int to)
+    {
+        var text = new System.Text.StringBuilder();
+        var column = 0;
+        var taking = false;
+        foreach (var c in row)
+        {
+            if (char.IsLowSurrogate(c))
+            {
+                if (taking)
+                {
+                    text.Append(c);   // the rest of the character before it
+                }
+
+                continue;
+            }
+
+            if (column >= to)
+            {
+                break;
+            }
+
+            taking = column >= from;
+            if (taking)
+            {
+                text.Append(c);
+            }
+
+            column += Width(c);
+        }
+
+        return text.ToString();
+    }
+
+    // Zero for marks and joiners that sit on the character before them (a decomposed é, ZWJ, a variation selector),
+    // two for East Asian wide characters and a surrogate pair's first half, one otherwise.
+    private static int Width(char c) => CharUnicodeInfo.GetUnicodeCategory(c) switch
+    {
+        UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.Format => 0,
+        _ when char.IsHighSurrogate(c) || IsWide(c) => 2,
+        _ => 1,
+    };
+
+    // East Asian wide and fullwidth ranges: what a terminal, and winget's padding, draw two columns wide.
+    private static bool IsWide(char c) => c is >= 'ᄀ' and <= 'ᅟ'
+        or >= '⺀' and <= '꓏' and not '〿'
+        or >= '가' and <= '힣'
+        or >= '豈' and <= '﫿'
+        or >= '︰' and <= '﹏'
+        or >= '＀' and <= '｠'
+        or >= '￠' and <= '￦';
 }
