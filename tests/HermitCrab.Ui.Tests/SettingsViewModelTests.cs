@@ -181,4 +181,38 @@ public sealed class SettingsViewModelTests
             Directory.Delete(dir, recursive: true);
         }
     }
+
+    [TestMethod]
+    public void Settings_shows_the_machines_profile_and_it_cant_be_edited_there()
+    {
+        var rig = StatusRig.Build(profile: "standard", repoProfiles: ["standard", "minimal-dev"]);
+        var settings = new SettingsViewModel(new HermitCrabPreferences(), "/prefs/preferences.json", rig.Status, _ => Task.FromResult(Found));
+
+        var row = settings.Rows.Single(r => r.Label == "This machine's profile");
+        row.Text.Should().Be("standard");
+        row.Help.Should().Contain("The repo's profiles: standard, minimal-dev.").And.Contain("chezmoi init --prompt");
+
+        settings.Selected = row;
+        settings.Activate();
+        settings.Editing.Should().BeNull("chezmoi keeps the profile; Settings only shows it");
+    }
+
+    [TestMethod]
+    public void A_repo_without_profiles_has_no_profile_row()
+    {
+        var settings = new SettingsViewModel(new HermitCrabPreferences(), "/prefs/preferences.json", StatusRig.Build().Status, _ => Task.FromResult(Found));
+
+        settings.Rows.Should().NotContain(r => r.Label == "This machine's profile");
+    }
+
+    /// <summary>cubic on #13: with no question in the template, chezmoi init --prompt has nothing to ask again.</summary>
+    [TestMethod]
+    public void Without_a_profile_question_settings_says_to_change_chezmois_config()
+    {
+        var rig = StatusRig.Build(profile: "standard", items: [StatusRig.Catalog(new HermitCrab.Engine.Spec.SpecItem("vpn", HermitCrab.Engine.Spec.ItemKind.Manual) { Profiles = ["standard"] })]);
+        var settings = new SettingsViewModel(new HermitCrabPreferences(), "/prefs/preferences.json", rig.Status, _ => Task.FromResult(Found));
+
+        var row = settings.Rows.Single(r => r.Label == "This machine's profile");
+        row.Help.Should().Contain("chezmoi edit-config").And.NotContain("--prompt");
+    }
 }

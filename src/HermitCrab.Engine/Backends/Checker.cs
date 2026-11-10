@@ -34,7 +34,7 @@ public sealed class Checker(IReadOnlyList<IBackend> backends)
         var groups = new Dictionary<IBackend, List<CatalogItem>>(ReferenceEqualityComparer.Instance);
         foreach (var item in items)
         {
-            if (Applicability.CantCheckHere(item, context.Target) is { } cantCheck)
+            if (Applicability.CantCheckHere(item, context.Target, context.Profile) is { } cantCheck)
             {
                 yield return cantCheck;
                 continue;

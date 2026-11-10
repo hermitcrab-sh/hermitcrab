@@ -55,6 +55,15 @@ public sealed class Workspace
 
     public IReadOnlyList<SpecDiagnostic> Diagnostics { get; }
 
+    /// <summary>This machine's profile, from chezmoi's data; null when it has none.</summary>
+    public string? Profile => Context.Profile;
+
+    /// <summary>The profiles the repo's chezmoi config template offers; empty when it has none.</summary>
+    public IReadOnlyList<string> RepoProfiles { get; init; } = [];
+
+    /// <summary>The repo has profiles, or this machine has one: whether a profile is worth showing.</summary>
+    public bool HasProfiles => RepoProfiles.Count > 0 || Profile is not null || Items.Any(i => i.Item.Profiles.Count > 0);
+
     public const string BrewfileName = "Brewfile";
     public const string WingetConfigurationName = "configuration.dsc.yaml";
 
@@ -104,7 +113,46 @@ public sealed class Workspace
             return new WorkspaceLoad(null, diagnostics, fleet.Source);
         }
 
-        var context = new CheckContext(transport, target, sourceDirectory, fleet.State);
+        // Profiles. A repo without any runs nothing more than it always has.
+        var prompt = await Profiles.ReadPromptAsync(transport, target, sourceDirectory, ct).ConfigureAwait(false);
+        var repoProfiles = prompt?.Choices ?? [];
+        string? profile = null;
+        if (prompt is not null || spec.Items.Any(i => i.Profiles.Count > 0))
+        {
+            var machine = await Profiles.ReadMachineProfileAsync(transport, target, sourceDirectory, ct).ConfigureAwait(false);
+            profile = machine.Profile;
+            var offered = repoProfiles.Count > 0 ? $" ({string.Join(", ", repoProfiles)})" : "";
+            if (machine.Problem is { } problem)
+            {
+                diagnostics.Add(Warning($"Couldn't read this machine's profile from chezmoi: {problem} Only what every profile shares is checked."));
+            }
+            else if (profile is null)
+            {
+                diagnostics.Add(Warning($"This repo has profiles{offered}, but this machine has none in chezmoi's config, so only what every profile shares is checked. `chezmoi init` asks for one."));
+            }
+            else if (!Profiles.IsValidName(profile))
+            {
+                diagnostics.Add(Warning($"This machine's profile, `{Profiles.Printable(profile)}`, can't name a file, so no Brewfile.<profile> is read for it."));
+            }
+            else if (prompt is not null && !repoProfiles.Contains(profile, StringComparer.Ordinal))
+            {
+                diagnostics.Add(Warning($"This machine's profile, {Profiles.Printable(profile)}, isn't one the repo's {prompt.Template} offers{offered}."));
+            }
+
+            if (prompt is not null)
+            {
+                foreach (var item in spec.Items)
+                {
+                    if (item.Profiles.FirstOrDefault(p => !repoProfiles.Contains(p, StringComparer.Ordinal)) is { } unknown)
+                    {
+                        diagnostics.Add(new SpecDiagnostic(DiagnosticSeverity.Warning,
+                            $"Item `{item.Id}` is for the {unknown} profile, which {prompt.Template} doesn't offer{offered}.", item.Location));
+                    }
+                }
+            }
+        }
+
+        var context = new CheckContext(transport, target, sourceDirectory, fleet.State) { Profile = profile };
         var sources = new List<NativeSource>();
 
         var (managed, managedFailure) = await ChezmoiBackend.LoadManagedAsync(context, ct).ConfigureAwait(false);
@@ -117,7 +165,7 @@ public sealed class Workspace
             {
                 diagnostics.Add(Warning(
                     $"chezmoi manages HermitCrab's own files as dotfiles ({string.Join(", ", own.Select(e => e.Id))}). " +
-                    $"Add {string.Join(", ", HermitCrabFiles)} and {FleetFile.DirectoryName}/** to .chezmoiignore."));
+                    $"Add {string.Join(", ", HermitCrabFiles)}{(own.Any(e => IsProfileFile(e.Id)) ? ", " + string.Join(", ", ProfileFilePatterns) : "")} and {FleetFile.DirectoryName}/** to .chezmoiignore."));
                 managed = managed with { Entries = [.. managed.Entries.Except(own)] };
             }
 
@@ -130,22 +178,38 @@ public sealed class Workspace
 
         // Both package files are read on every OS: one spec repo serves Macs and Windows boxes, and the other
         // OS's packages then show as "can't check here" rather than vanishing.
-        if (await transport.ReadFileAsync(BackendResults.Combine(sourceDirectory, BrewfileName, target), ct).ConfigureAwait(false) is { } brewfile)
+        // So are every profile's: another profile's packages show as "can't check here" too.
+        await ReadPackagesAsync(BrewfileName, WingetConfigurationName, null).ConfigureAwait(false);
+        // Once per file: on a Mac's or Windows' disk Brewfile.Work and Brewfile.work are one file, read once as this
+        // machine's spelling when it's one of them.
+        var sameFile = target.Os == TargetOs.Linux ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+        foreach (var name in new[] { profile }.Concat(repoProfiles).Concat(spec.Items.SelectMany(i => i.Profiles)).OfType<string>()
+                     .Where(Profiles.IsValidName).Distinct(sameFile))
         {
-            sources.Add(BrewfileParser.Parse(brewfile, BrewfileName));
+            await ReadPackagesAsync(Profiles.BrewfileName(name), Profiles.WingetConfigurationName(name), name).ConfigureAwait(false);
         }
 
-        if (await transport.ReadFileAsync(BackendResults.Combine(sourceDirectory, WingetConfigurationName, target), ct).ConfigureAwait(false) is { } winget)
-        {
-            var configuration = WingetConfigurationParser.Parse(winget);
-            diagnostics.AddRange(configuration.Diagnostics.Select(d => d with { Message = $"{WingetConfigurationName}: {d.Message}" }));
-            sources.Add(configuration.ToNativeSource(WingetConfigurationName));
-        }
-
-        var catalog = ItemCatalog.Build(spec, sources);
+        var catalog = ItemCatalog.Build(spec, sources, profile);
         diagnostics.AddRange(catalog.Diagnostics);
         var revision = await SourceRevision.ReadAsync(transport, sourceDirectory, ct).ConfigureAwait(false);
-        return new WorkspaceLoad(new Workspace(context, catalog.Items, diagnostics, revision), diagnostics, specPath);
+        return new WorkspaceLoad(new Workspace(context, catalog.Items, diagnostics, revision) { RepoProfiles = repoProfiles }, diagnostics, specPath);
+
+        async Task ReadPackagesAsync(string brewName, string wingetName, string? forProfile)
+        {
+            if (await transport.ReadFileAsync(BackendResults.Combine(sourceDirectory, brewName, target), ct).ConfigureAwait(false) is { } brewfile)
+            {
+                var parsed = BrewfileParser.Parse(brewfile, brewName);
+                sources.Add(forProfile is null ? parsed : parsed.ForProfile(forProfile));
+            }
+
+            if (await transport.ReadFileAsync(BackendResults.Combine(sourceDirectory, wingetName, target), ct).ConfigureAwait(false) is { } winget)
+            {
+                var configuration = WingetConfigurationParser.Parse(winget);
+                diagnostics.AddRange(configuration.Diagnostics.Select(d => d with { Message = $"{wingetName}: {d.Message}" }));
+                var parsed = configuration.ToNativeSource(wingetName);
+                sources.Add(forProfile is null ? parsed : parsed.ForProfile(forProfile));
+            }
+        }
 
         WorkspaceLoad Failed(string message) =>
             new(null, [new SpecDiagnostic(DiagnosticSeverity.Error, message, null)], sourceDirectory ?? "");
@@ -281,8 +345,17 @@ public sealed class Workspace
 
     private static readonly string[] HermitCrabFiles = [SpecLoader.FileName, BrewfileName, WingetConfigurationName];
 
+    /// <summary>The <c>.chezmoiignore</c> patterns for the profiles' package files.</summary>
+    public static readonly IReadOnlyList<string> ProfileFilePatterns = [BrewfileName + ".*", "configuration.*.dsc.yaml"];
+
+    private static bool IsProfileFile(string path) =>
+        !path.Contains('/')
+        && (path.StartsWith(BrewfileName + ".", StringComparison.OrdinalIgnoreCase)
+            || path.StartsWith("configuration.", StringComparison.OrdinalIgnoreCase) && path.EndsWith(".dsc.yaml", StringComparison.OrdinalIgnoreCase) && path.Length > "configuration.dsc.yaml".Length);
+
     private static bool IsHermitCrabFile(string path) =>
         HermitCrabFiles.Contains(path, StringComparer.OrdinalIgnoreCase)
+        || IsProfileFile(path)
         || path.StartsWith(FleetFile.DirectoryName + "/", StringComparison.OrdinalIgnoreCase);
 
     private static SpecDiagnostic Warning(string message) => new(DiagnosticSeverity.Warning, message, null);

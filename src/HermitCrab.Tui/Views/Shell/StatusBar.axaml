@@ -1,4 +1,4 @@
-<!-- The status bar (design 2a, last row): the mode badge, host and OS, branch@sha and how long ago the checks ran,
+<!-- The status bar (design 2a, last row): the mode badge, host, this machine's profile when the repo has profiles, OS, branch@sha and how long ago the checks ran,
      then the key hints at the right. Narrow and compact keep the badge and host, and the spinner while checking. -->
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -27,6 +27,8 @@
       <TextBlock Classes="badge" Text="{Binding Status.Mode, StringFormat=' {0} '}"
                  Classes.ssh="{Binding Status.Mode, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=SSH}" />
       <TextBlock Classes="value" Text="{Binding Status.Host, StringFormat='  {0}'}" />
+      <TextBlock Classes="value" Text="{Binding Status.ProfileLabel, StringFormat=' · {0}'}"
+                 IsVisible="{Binding Status.ProfileLabel, Converter={x:Static ObjectConverters.IsNotNull}}" />
       <StackPanel Orientation="Horizontal" IsVisible="{Binding Layout, Converter={x:Static vb:LayoutConverters.IsWide}}">
         <TextBlock Classes="value" Text="{Binding Status.OsName, StringFormat=' · {0}'}" />
         <TextBlock Classes="dim" Text="   " />

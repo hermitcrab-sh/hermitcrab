@@ -69,7 +69,7 @@ public static class SpecLoader
         // Keys every item may carry, then the ones that belong to a single kind. A key valid for another kind
         // gets its own message ("check only applies to setting items"), which is far more useful than
         // "unknown key" when someone retypes a setting into a wish and forgets to drop its check.
-        private static readonly HashSet<string> CommonKeys = ["id", "kind", "os", "note", "session"];
+        private static readonly HashSet<string> CommonKeys = ["id", "kind", "os", "profiles", "note", "session"];
 
         private static readonly Dictionary<string, ItemKind> KindKeys = new()
         {
@@ -241,6 +241,7 @@ public static class SpecLoader
             }
 
             var os = ParseOs(fields, label);
+            var profiles = ParseProfiles(fields, label);
             var note = OptionalScalar(fields, "note", label);
             var check = OptionalScalar(fields, "check", label);
             var apply = OptionalScalar(fields, "apply", label);
@@ -283,6 +284,7 @@ public static class SpecLoader
             return new SpecItem(id, kind.Value)
             {
                 Os = os,
+                Profiles = profiles,
                 Note = note,
                 Check = check,
                 Apply = apply,
@@ -324,6 +326,46 @@ public static class SpecLoader
                 else if (Lookup(OsNames, name, entry, $"{label}: `os`") is { } os && !result.Contains(os))
                 {
                     result.Add(os);
+                }
+            }
+
+            return result;
+        }
+
+        // Like `os`: a list, or one name written bare. The names are the repo's own, so any valid one goes.
+        private List<string> ParseProfiles(Dictionary<string, (YamlNode Key, YamlNode Value)> fields, string label)
+        {
+            var result = new List<string>();
+            if (!fields.TryGetValue("profiles", out var field) || IsNull(field.Value))
+            {
+                return result;
+            }
+
+            IEnumerable<YamlNode> entries = field.Value switch
+            {
+                YamlSequenceNode list => list,
+                YamlScalarNode scalar => [scalar],
+                _ => [],
+            };
+
+            if (field.Value is YamlMappingNode)
+            {
+                Error($"{label}: `profiles` must be a list such as [standard, minimal-dev].", At(field.Value));
+            }
+
+            foreach (var entry in entries)
+            {
+                if (entry is not YamlScalarNode { Value: { Length: > 0 } name })
+                {
+                    Error($"{label}: each `profiles` entry must be a name.", At(entry));
+                }
+                else if (!Profiles.IsValidName(name))
+                {
+                    Error($"{label}: `{name}` can't be a profile: use letters, digits, dots, dashes and underscores.", At(entry));
+                }
+                else if (!result.Contains(name))
+                {
+                    result.Add(name);
                 }
             }
 

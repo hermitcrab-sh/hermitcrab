@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The first-run welcome against real chezmoi and Homebrew: the real `hermitcrab` in tmux, in a throwaway HOME with
-# nothing set up, starting a new repo drafted from this machine. Reads what's installed; installs nothing.
+# nothing set up, starting a new repo drafted from this machine as the minimal-dev profile; then a second throwaway
+# HOME clones what it pushed and chooses a profile from the repo's list. Reads what's installed; installs nothing.
 #
 # Needs: macOS or Linux with tmux, chezmoi, brew and the .NET 10 SDK.
 # Usage: tests/e2e/tui-welcome.sh
@@ -12,10 +13,14 @@ for tool in tmux chezmoi brew dotnet; do
 done
 
 home="$(mktemp -d)"
+home2="$(mktemp -d)"
 source_repo="$home/.local/share/chezmoi"
 session="hermitcrab-tui-welcome-$$"
-trap 'tmux kill-session -t "$session" 2> /dev/null; rm -rf "$home"' EXIT
+trap 'tmux kill-session -t "$session" 2> /dev/null; rm -rf "$home" "$home2"' EXIT
 printf 'export TOKEN=not-to-be-copied\n' > "$home/.zshrc"
+# A chezmoi config of the user's own, which the draft's init would otherwise replace with the template's.
+mkdir -p "$home/.config/chezmoi"
+printf '[diff]\n    pager = "less"\n' > "$home/.config/chezmoi/chezmoi.toml"
 
 log="$(mktemp)"
 dotnet build "$repo/src/HermitCrab.Cli" -v q -nologo > "$log" 2>&1 || { cat "$log"; echo "FAIL: build"; exit 1; }
@@ -36,13 +41,46 @@ check "welcome: offers the three choices" 'wait_for "Clone my dotfiles repo" && 
 key j
 check "welcome: j highlights the next choice" 'wait_for "› Start a new repo from this machine"'
 key Enter
-check "draft: says what it found" 'wait_for "Drafted from this machine"'
+check "draft: asks for this machine's profile, standard unless changed" 'wait_for "↵ go · esc back" && screen | grep -qF "standard"'
+sleep 1   # the field takes focus a moment after it opens; keys before that go nowhere
+for _ in 1 2 3 4 5 6 7 8; do tmux send-keys -t "$session" BSpace; done
+check "draft: backspace clears the suggested profile" 'sleep 0.4; ! screen | grep -qE "│ standard +│"'
+
+tmux send-keys -t "$session" -l "minimal-dev"; sleep 0.4
+key Enter
+check "draft: says what it found, as the profile named" 'wait_for "Drafted from this machine, as the minimal-dev profile"'
+check "draft: chezmoi keeps the profile in this machine's config" 'HOME="$home" chezmoi data --format=json | grep -qE "\"profile\": *\"minimal-dev\""'
+check "draft: the chezmoi config there before is kept aside, as it was" 'grep -qxF "    pager = \"less\"" "$home/.config/chezmoi/chezmoi.toml.before-hermitcrab"'
+check "draft: and chezmoi's config is now the template's" 'grep -qF "profile = \"minimal-dev\"" "$home/.config/chezmoi/chezmoi.toml" && ! grep -qF pager "$home/.config/chezmoi/chezmoi.toml"'
+check "draft: the config template asks for it once" 'grep -qF "promptChoiceOnce . \"profile\"" "$source_repo/.chezmoi.toml.tmpl"'
 check "draft: the repo has a Brewfile that lists packages" 'grep -qE "^(brew|cask) " "$source_repo/Brewfile"'
 check "draft: chezmoi knows the repo" '[ -d "$source_repo/.git" ]'
 check "draft: the spec names the dotfile" 'grep -qF "chezmoi add ~/.zshrc" "$source_repo/hermitcrab.yaml"'
 check "draft: the dotfile's contents stayed out of the repo" '! grep -rqF "not-to-be-copied" "$source_repo" --exclude-dir=.git'
 check "draft: nothing was committed" '! git -C "$source_repo" rev-parse --verify HEAD > /dev/null 2>&1'
 check "draft: chezmoi leaves its own files alone" '! HOME="$home" chezmoi --source "$source_repo" managed | grep -qE "^(hermitcrab.yaml|Brewfile)$"'
+
+# The install script, rendered by real chezmoi (rendered only, never run): the shared Brewfile, and this machine's
+# profile's once it has one. Taken away again, so the rest of the run sees the draft as written.
+script="$source_repo/.chezmoiscripts/run_onchange_install-packages.sh.tmpl"
+render() { HOME="$home" chezmoi --source "$source_repo" execute-template < "$script"; }
+check "script: the shared Brewfile only, while the profile has none" 'render | grep -qF "/Brewfile\" --no-upgrade" && ! render | grep -qF "Brewfile.minimal-dev"'
+printf 'brew "hermitcrab-e2e-never-installed"\n' > "$source_repo/Brewfile.minimal-dev"
+check "script: then the profile's Brewfile as well" 'render | grep -qF "/Brewfile.minimal-dev\" --no-upgrade"'
+check "script: chezmoi leaves the profile's Brewfile alone" '! HOME="$home" chezmoi --source "$source_repo" managed | grep -qF "Brewfile.minimal-dev"'
+# Run as rendered, against a stand-in brew (never the real one): either install failing must fail the script, or
+# chezmoi would record it as done and not run it again.
+mkdir -p "$home/fails-shared" "$home/works"
+printf '#!/bin/sh\ncase "$*" in *Brewfile.minimal-dev*) exit 0;; *) exit 1;; esac\n' > "$home/fails-shared/brew"
+printf '#!/bin/sh\nexit 0\n' > "$home/works/brew"
+chmod +x "$home/fails-shared/brew" "$home/works/brew"
+render > "$home/install.sh"
+check "script: a failed shared install fails it, even when the profile's works" '! PATH="$home/fails-shared:$PATH" sh "$home/install.sh" > /dev/null 2>&1'
+check "script: both installs working, it succeeds" 'PATH="$home/works:$PATH" sh "$home/install.sh" > /dev/null 2>&1'
+rm "$source_repo/Brewfile.minimal-dev"
+
+# Offer a second profile, so the clone below has a choice to make.
+sed -i.bak 's/(list "minimal-dev")/(list "minimal-dev" "standard")/' "$source_repo/.chezmoi.toml.tmpl" && rm "$source_repo/.chezmoi.toml.tmpl.bak"
 
 # The guide opens by itself: pick a dotfile, commit, stop before pushing; then come back from What's next and push.
 git -C "$source_repo" config user.name "HermitCrab test"
@@ -80,6 +118,7 @@ check "save: what was pushed has the dotfile" 'git -C "$home/remote.git" log --a
 check "guide: says how to set up another machine" 'screen | grep -qF "Clone my dotfiles repo"'
 key Enter
 check "status: back, and what's next has gone" 'wait_for "[3] Items" && ! screen | grep -qF "What'"'"'s next"'
+check "status: the status bar names the profile" 'screen | grep -qF "minimal-dev profile"'
 
 key a
 check "add item: a opens its own screen" 'wait_for "Add a step or setting" && ! screen | grep -qF "Group status by"'
@@ -128,6 +167,26 @@ sleep 0.5
 key q
 sleep 1
 check "q: quits" '! screen | grep -qF "[3] Items"'
+tmux kill-session -t "$session" 2> /dev/null
+
+# Another machine: a fresh HOME clones what was pushed. chezmoi clones it, then stops at the profile question, which
+# the welcome asks instead.
+tmux new-session -d -s "$session" -x 156 -y 42 "env -u GH_TOKEN -u GITHUB_TOKEN HOME='$home2' HERMITCRAB_PREFS_DIR='$home2/prefs' PATH='$PATH' dotnet '$tui'; sleep 30"
+check "clone: welcome again on the new machine" 'wait_for "› Clone my dotfiles repo"'
+key Enter
+type_in "$home/remote.git"
+key Enter
+check "clone: offers the repo's profiles" 'wait_for "› minimal-dev" && screen | grep -qF "standard" && screen | grep -qF "Which kind of machine is this?"'
+key j
+check "clone: j highlights the next profile" 'wait_for "› standard"'
+key Enter
+check "clone: saved and loaded" 'wait_for "This machine is the standard profile"'
+check "clone: chezmoi keeps the profile chosen" 'HOME="$home2" chezmoi data --format=json | grep -qE "\"profile\": *\"standard\""'
+check "clone: the status bar names it" 'wait_for "standard profile"'
+check "clone: nothing was applied" '[ ! -f "$home2/.zshrc" ]'
+key q
+sleep 0.5
+key q
 
 echo
 [ "$failures" -eq 0 ] && echo "PASS" || echo "$failures FAILED"

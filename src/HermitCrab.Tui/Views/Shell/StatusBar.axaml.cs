@@ -65,7 +65,7 @@ public sealed partial class StatusBar : UserControl
         static int W(string text) => Words.Width(text);
         var left = settings
             ? W(" SETTINGS ") + W("  saved as you go") + (status.IsChecking ? W("  ⠋ checking…") : 0)
-            : W($" {status.Mode} ") + W($"  {status.Host}") + (wide
+            : W($" {status.Mode} ") + W($"  {status.Host}") + (status.ProfileLabel is { } profile ? W($" · {profile}") : 0) + (wide
                 ? W($" · {status.OsName}") + 3 + (status.Revision is { } rev ? W(rev) + 3 : 0)
                     + (status.IsChecking ? W("⠋ checking…") : W(status.CheckedAgo))
                 : status.IsChecking ? W("  ⠋ checking…") : 0);

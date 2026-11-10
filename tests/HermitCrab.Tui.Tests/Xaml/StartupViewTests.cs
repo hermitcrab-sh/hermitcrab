@@ -272,19 +272,29 @@ public sealed class StartupViewTests
             .GetVisualDescendants().OfType<Button>().Count(b => b.IsEffectivelyVisible))).Should().Be(2);
     }
 
+    /// <summary>A chezmoi that keeps the profile <c>init --promptChoice</c> answers and gives it back from
+    /// <c>chezmoi data</c>, as the real one does through its config.</summary>
     private static FakeTransport EmptyRepo(Action<FakeTransport>? onInit = null, string? initFails = null)
     {
         var fake = new FakeTransport();
-        fake.Expect(c => c.Arguments.Contains("init"), _ =>
+        string? profile = null;
+        fake.Expect(c => c.Arguments.Contains("init"), c =>
         {
             if (initFails is not null)
             {
                 return Results.Fail(initFails);
             }
 
+            if (c.Arguments.SkipWhile(a => a != "--promptChoice").Skip(1).FirstOrDefault() is { } answer)
+            {
+                profile = answer[(answer.IndexOf('=') + 1)..];
+                return Results.Ok();
+            }
+
             onInit?.Invoke(fake);
             return Results.Ok();
         });
+        fake.Expect(c => c.Arguments.Contains("data"), _ => Results.Ok(profile is null ? "{}" : $$"""{"profile":"{{profile}}"}"""));
         return fake;
     }
 
@@ -348,12 +358,59 @@ public sealed class StartupViewTests
 
         await Press(window, 'j');
         await window.WaitFor("› Start a new repo from this machine");
-        (await window.Settled()).Find("GitHub username or repo URL").Should().BeNull("this choice has no field");
+        (await window.Settled()).Find("Profile for this machine, such as standard").Should().NotBeNull("its field names this machine's profile");
+        await Press(window, '\r');
+        await window.WaitFor(_ => XamlHost.Ui(() => FocusManagerHasTextBox(window)).Result, "focus in the field");
+        (await window.Settled()).Find("standard").Should().NotBeNull("standard unless it's changed");
         await Press(window, '\r');
 
-        var screen = await window.WaitFor("Drafted from this machine: 2 package(s).");
+        var screen = await window.WaitFor("Drafted from this machine, as the standard profile: 2 package(s).");
         screen.Find("Welcome to HermitCrab").Should().BeNull("the status screen took over");
         fake.Files.Should().ContainKey("/empty/hermitcrab.yaml");
+        fake.Files.Should().ContainKey("/empty/.chezmoi.toml.tmpl");
+    }
+
+    /// <summary>A repo with profiles: chezmoi clones it and stops at its question, which the welcome asks instead,
+    /// in the rows the choices had; the status bar then says which this machine is.</summary>
+    [TestMethod]
+    public async Task Cloning_a_repo_with_profiles_asks_which_this_machine_is()
+    {
+        var fake = new FakeTransport();
+        string? profile = null;
+        fake.Expect(c => c.Arguments.Contains("init"), c =>
+        {
+            if (c.Arguments.Contains("--promptChoice"))
+            {
+                profile = c.Arguments[^1].Split('=')[1];
+                return Results.Ok();
+            }
+
+            fake.WithFile("/empty/.chezmoi.toml.tmpl", HermitCrab.Engine.Spec.Profiles.Template(["standard", "minimal-dev"]))
+                .WithFile("/empty/hermitcrab.yaml", GoodSpec).WithFile("/empty/Brewfile", "brew \"git\"\n");
+            return Results.Fail("Which profile is this machine (standard/minimal-dev)? chezmoi: template: chezmoi.toml:4:16: executing \"chezmoi.toml\" at <promptChoiceOnce . \"profile\" \"Which profile is this machine\" (list \"standard\" \"minimal-dev\")>: error calling promptChoiceOnce: EOF");
+        });
+        fake.Expect(c => c.Arguments.Contains("data"), _ => Results.Ok(profile is null ? "{}" : $$"""{"profile":"{{profile}}"}"""));
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/empty", Prefs()), columns: 100, rows: 30);
+        await window.WaitFor("› Clone my dotfiles repo");
+        await Press(window, '\r');
+        await window.WaitFor(_ => XamlHost.Ui(() => FocusManagerHasTextBox(window)).Result, "focus in the field");
+        var before = At(await window.Settled(), "› Clone my dotfiles repo");
+
+        await Press(window, 'j', 'c', '\r');
+
+        var screen = await window.WaitFor("› standard");
+        At(screen, "› standard").Y.Should().Be(before.Y, "the profiles take the choices' rows");
+        screen.Find("minimal-dev").Should().NotBeNull();
+        screen.Find("Clone my dotfiles repo").Should().BeNull();
+        screen.Find("The repo has profiles. Which kind of machine is this?").Should().NotBeNull();
+        screen.Find("j/k choose a profile · ↵ go · esc back").Should().NotBeNull();
+
+        await Press(window, 'j');
+        await window.WaitFor("› minimal-dev");
+        await Press(window, '\r');
+
+        screen = await window.WaitFor("Cloned jc. This machine is the minimal-dev profile.");
+        screen.Find("test-mac · minimal-dev profile").Should().NotBeNull("the status bar names it");
     }
 
     private static async Task KeepAllPackages(XamlHost.OpenWindow window)
@@ -393,6 +450,8 @@ public sealed class StartupViewTests
         await window.WaitFor("› Clone my dotfiles repo");
         await Press(window, 'j');
         await window.WaitFor("› Start a new repo from this machine");
+        await Press(window, '\r');
+        await window.WaitFor(_ => XamlHost.Ui(() => FocusManagerHasTextBox(window)).Result, "focus in the profile field");
         await Press(window, '\r');
     }
 

@@ -429,6 +429,15 @@ public sealed class StatusViewModelTests
         rig.Status.Host.Should().Be("test-mac");
     }
 
+    [TestMethod]
+    public void The_status_bar_names_the_machines_profile_only_when_the_repo_has_profiles()
+    {
+        StatusRig.Build(profile: "minimal-dev", repoProfiles: ["standard", "minimal-dev"]).Status.ProfileLabel.Should().Be("minimal-dev profile");
+        StatusRig.Build(repoProfiles: ["standard"]).Status.ProfileLabel.Should().Be("no profile");
+        StatusRig.Build().Status.ProfileLabel.Should().BeNull("a repo without profiles looks as it always has");
+        StatusRig.Build(profile: "work\u001b[2J", repoProfiles: ["work"]).Status.ProfileLabel.Should().Be("work?[2J profile", "chezmoi's config can hold anything");
+    }
+
     /// <summary>An exception logged with its stack trace is one entry with line breaks in it, which the Log draws as
     /// several rows while it counted and scrolled by entries (cubic's review of #4). It becomes a line per row.</summary>
     [TestMethod]

@@ -92,6 +92,10 @@ public sealed partial class StartupView : UserControl
             // Now, and again after layout: the field only takes focus once IsEditing has reached it.
             Dispatcher.UIThread.Post(FocusField, DispatcherPriority.Loaded);
         }
+        else if (e.PropertyName == nameof(WelcomeViewModel.ProfileChoices))
+        {
+            Layout(force: true);   // the list may be longer than the choices it replaces
+        }
     }
 
     private void FocusField()
@@ -139,9 +143,18 @@ public sealed partial class StartupView : UserControl
 
     // The welcome's height, the same whatever is highlighted: a blank row, the choices, a blank row, the longest help,
     // the field's frame, and two rows for the hint, what's running or what went wrong.
-    private int WelcomeRows(int inner) => _welcome is not { } welcome ? 0 : 1 + welcome.Choices.Count + 1 + HelpRows(inner) + 3 + 2;
+    // The choices and a clone's profiles share their rows: as many as the longer has.
+    private int WelcomeRows(int inner) => _welcome is not { } welcome ? 0 : 1 + ListRows(welcome) + 1 + HelpRows(inner) + 3 + 2;
 
-    private int HelpRows(int inner) => _welcome?.Choices.Max(c => Words.Wrap(c.Help, Math.Max(1, inner)).Count) ?? 0;
+    private int ListRows(WelcomeViewModel welcome)
+    {
+        var rows = Math.Max(welcome.Choices.Count, welcome.ProfileChoices.Count);
+        Lists.Height = rows;
+        return rows;
+    }
+
+    private int HelpRows(int inner) => _welcome?.Choices.Select(c => c.Help).Append(WelcomeViewModel.ProfileHelp)
+        .Max(help => Words.Wrap(help, Math.Max(1, inner)).Count) ?? 0;
 
     private static StartupLine Line(IEnumerable<Seg> segs) => new([.. segs.Select(s => new StartupSegment(s.Text, HcTheme.Brush(s.Fg)))]);
 }

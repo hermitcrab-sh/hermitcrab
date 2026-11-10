@@ -69,10 +69,14 @@ public sealed partial class RepoActions(Workspace workspace)
         }
 
         var writes = new List<(string Path, string Text)>();
-        foreach (var group in packages.GroupBy(p => p.Item.Backend))
+        // Each from the file that lists it: the shared one, or a profile's. Brewfile.Work and Brewfile.work are one
+        // file on a Mac's or Windows' disk, so they're one group there: two writes would put back what the first took out.
+        var sameFile = Context.Target.Os == TargetOs.Linux ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+        foreach (var group in packages.GroupBy(p => $"{p.Item.Backend}/{p.Native!.File}", sameFile))
         {
-            var brew = group.Key == PackageBackend.Brew;
-            var name = brew ? Workspace.BrewfileName : Workspace.WingetConfigurationName;
+            var first = group.First();
+            var brew = first.Item.Backend == PackageBackend.Brew;
+            var name = first.Native!.File ?? (brew ? Workspace.BrewfileName : Workspace.WingetConfigurationName);
             var path = BackendResults.Combine(Context.SourceDirectory, name, Context.Target);
             if (await Context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false) is not { } text)
             {
@@ -80,7 +84,7 @@ public sealed partial class RepoActions(Workspace workspace)
             }
 
             var ids = group.Select(p => p.Native!.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var (updated, problem) = brew ? WithoutBrewEntries(text, ids) : WithoutWingetPackages(text, ids);
+            var (updated, problem) = brew ? WithoutBrewEntries(text, ids, name) : WithoutWingetPackages(text, ids, name);
             if (problem is not null)
             {
                 return new SetupResult(problem);
@@ -99,7 +103,7 @@ public sealed partial class RepoActions(Workspace workspace)
             : $"Left {packages.Count} packages out of the repo. They stay installed on this machine.");
     }
 
-    internal static (string? Text, string? Problem) WithoutBrewEntries(string brewfile, IReadOnlySet<string> ids)
+    internal static (string? Text, string? Problem) WithoutBrewEntries(string brewfile, IReadOnlySet<string> ids, string name = Workspace.BrewfileName)
     {
         var before = BrewfileParser.Parse(brewfile).Entries;
         var lines = brewfile.Split('\n').ToList();
@@ -109,7 +113,7 @@ public sealed partial class RepoActions(Workspace workspace)
             var at = entry.Location!.Value.Line - 1;
             if (lines[at].TrimEnd().EndsWith(',') || lines[at].TrimEnd().EndsWith('\\'))
             {
-                return (null, $"{entry.Id} goes on past its line in the {Workspace.BrewfileName}; take it out by hand.");
+                return (null, $"{entry.Id} goes on past its line in the {name}; take it out by hand.");
             }
 
             drop.Add(at);
@@ -123,11 +127,11 @@ public sealed partial class RepoActions(Workspace workspace)
         var text = string.Join('\n', lines);
         var after = BrewfileParser.Parse(text).Entries;
         return after.Any(e => ids.Contains(e.Id)) || after.Count != before.Count - drop.Count
-            ? (null, $"Couldn't take that out of the {Workspace.BrewfileName} cleanly; edit it by hand.")
+            ? (null, $"Couldn't take that out of the {name} cleanly; edit it by hand.")
             : (text, null);
     }
 
-    internal static (string? Text, string? Problem) WithoutWingetPackages(string yaml, IReadOnlySet<string> ids)
+    internal static (string? Text, string? Problem) WithoutWingetPackages(string yaml, IReadOnlySet<string> ids, string name = Workspace.WingetConfigurationName)
     {
         var before = WingetConfigurationParser.Parse(yaml).Packages;
         var lines = yaml.Split('\n').ToList();
@@ -139,7 +143,7 @@ public sealed partial class RepoActions(Workspace workspace)
             var dash = lines[start].IndexOf('-');
             if (dash < 0)
             {
-                return (null, $"Couldn't find where {resource.PackageId} starts in {Workspace.WingetConfigurationName}; edit it by hand.");
+                return (null, $"Couldn't find where {resource.PackageId} starts in {name}; edit it by hand.");
             }
 
             var end = start + 1;
@@ -163,7 +167,7 @@ public sealed partial class RepoActions(Workspace workspace)
         var after = WingetConfigurationParser.Parse(text);
         return after.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error) || after.Packages.Any(p => ids.Contains(p.PackageId))
             || after.Packages.Count != before.Count - before.Count(p => ids.Contains(p.PackageId))
-            ? (null, $"Couldn't take that out of {Workspace.WingetConfigurationName} cleanly; edit it by hand.")
+            ? (null, $"Couldn't take that out of {name} cleanly; edit it by hand.")
             : (text, null);
     }
 

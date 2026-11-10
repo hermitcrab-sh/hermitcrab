@@ -67,8 +67,11 @@ internal static class StatusRig
     /// it runs can stream results into bound controls.</param>
     /// <param name="items">The machine's items, in place of the usual six.</param>
     /// <param name="host">The target's host name, in place of <c>test-mac</c>.</param>
+    /// <param name="profile">This machine's profile, as chezmoi has it.</param>
+    /// <param name="repoProfiles">The profiles the repo offers; none by default, as a repo without profiles.</param>
     public static Rig Build(FleetState? fleet = null, StatusOptions? options = null, SessionKind session = SessionKind.Desktop,
-        IUiDispatcher? ui = null, IReadOnlyList<CatalogItem>? items = null, string? host = null)
+        IUiDispatcher? ui = null, IReadOnlyList<CatalogItem>? items = null, string? host = null, string? profile = null,
+        IReadOnlyList<string>? repoProfiles = null)
     {
         var transport = new FakeTransport();
         transport.Target = transport.Target with { Session = session, Hostname = host ?? transport.Target.Hostname };
@@ -77,9 +80,9 @@ internal static class StatusRig
         backend.Answers["caps-to-escape"] = (ItemState.Drifted, "The check exited 1.", "$ hidutil property --get UserKeyMapping\n(null)");
         backend.Answers["ghostty"] = (ItemState.Missing, "Not installed.", null);
         backend.Answers["dock-autohide"] = (ItemState.CheckFailed, "defaults didn't answer in time and was stopped.", null);
-        var context = new CheckContext(transport, transport.Target, "/repo", fleet ?? new FleetState(transport.Target.Hostname));
+        var context = new CheckContext(transport, transport.Target, "/repo", fleet ?? new FleetState(transport.Target.Hostname)) { Profile = profile };
         var workspace = new Workspace(context, items ?? [Zshrc, Caps, Ghostty, Dock, Signin, Git], [], new SourceRevision("main", "4f2a1c"),
-            new Checker([backend, new ManualBackend()]));
+            new Checker([backend, new ManualBackend()])) { RepoProfiles = repoProfiles ?? [] };
         var clock = new ManualClock(Noon);
         return new Rig(new StatusViewModel(workspace, ui ?? ImmediateDispatcher.Instance, clock, options), backend, transport, workspace, clock);
     }

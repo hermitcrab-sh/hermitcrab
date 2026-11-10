@@ -16,6 +16,9 @@ public sealed record CheckContext(ITransport Transport, TargetInfo Target, strin
 {
     /// <summary>The tools turned off in Settings › Backends, by name (<c>chezmoi</c>, <c>brew</c>, <c>winget</c>).</summary>
     public IReadOnlySet<string> DisabledBackends { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>This machine's profile, from chezmoi's data; null when it has none (or the repo has no profiles).</summary>
+    public string? Profile { get; init; }
 }
 
 /// <summary>

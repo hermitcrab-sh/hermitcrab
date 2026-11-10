@@ -12,15 +12,23 @@ namespace HermitCrab.Engine.Status;
 public static class Applicability
 {
     /// <summary>A <see cref="ItemState.CantCheckHere"/> result for <paramref name="item"/>, or null when it can be
-    /// checked on <paramref name="target"/>.</summary>
-    public static ItemResult? CantCheckHere(CatalogItem item, TargetInfo target) =>
-        WhyNot(item.Item, target) is { } reason ? new ItemResult(item, ItemState.CantCheckHere, reason) : null;
+    /// checked on <paramref name="target"/>, a machine of <paramref name="profile"/> (null: no profile).</summary>
+    public static ItemResult? CantCheckHere(CatalogItem item, TargetInfo target, string? profile = null) =>
+        WhyNot(item.Item, target, profile) is { } reason ? new ItemResult(item, ItemState.CantCheckHere, reason) : null;
 
-    internal static string? WhyNot(SpecItem item, TargetInfo target)
+    internal static string? WhyNot(SpecItem item, TargetInfo target, string? profile = null)
     {
         if (!item.AppliesTo(target.Os))
         {
             return $"Only for {string.Join(" and ", item.Os.Select(Name))}; this machine runs {Name(target.Os)}.";
+        }
+
+        if (!item.AppliesToProfile(profile))
+        {
+            var only = $"Only for the {string.Join(" and ", item.Profiles)} profile{(item.Profiles.Count == 1 ? "" : "s")}";
+            return profile is null
+                ? $"{only}; this machine has no profile set."
+                : $"{only}; this machine is {profile}.";
         }
 
         if (item.Kind == ItemKind.Package && item.Backend is { } backend && !Runs(backend, target.Os))

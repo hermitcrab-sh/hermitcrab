@@ -41,6 +41,34 @@ public sealed class WingetBackend(string configurationName = "configuration.dsc.
     public async Task<IReadOnlyList<ItemResult>> CheckAsync(
         IReadOnlyList<CatalogItem> items, CheckContext context, CancellationToken ct = default)
     {
+        // The shared configuration and this machine's profile's (configuration.<profile>.dsc.yaml), one at a time:
+        // two winget configure runs at once would contend for the same DSC module. `winget list` is the machine's,
+        // so it runs once, started beside the first test that needs it, and is cancelled on every way out, so winget
+        // isn't left running when its answer isn't needed.
+        using var listStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        Task<CliResult>? list = null;
+        Task<CliResult> List() => list ??= context.Transport.RunAsync(new CommandRequest("winget",
+            ["list", "--accept-source-agreements", "--disable-interactivity"]) { Timeout = ListTimeout }, listStop.Token);
+
+        try
+        {
+            var results = new List<ItemResult>();
+            foreach (var file in items.GroupBy(i => i.Native?.File ?? configurationName))
+            {
+                results.AddRange(await CheckFileAsync(file.Key, [.. file], List, ListGrace, context, ct).ConfigureAwait(false));
+            }
+
+            return results;
+        }
+        finally
+        {
+            await listStop.CancelAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<IReadOnlyList<ItemResult>> CheckFileAsync(
+        string configurationName, IReadOnlyList<CatalogItem> items, Func<Task<CliResult>> listAsync, TimeSpan grace, CheckContext context, CancellationToken ct)
+    {
         var path = BackendResults.Combine(context.SourceDirectory, configurationName, context.Target);
         var yaml = await context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false);
         if (yaml is null)
@@ -80,55 +108,45 @@ public sealed class WingetBackend(string configurationName = "configuration.dsc.
             return results;
         }
 
-        // Cancelled on every way out, so winget isn't left running when its answer isn't needed.
-        using var listStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var list = context.Transport.RunAsync(new CommandRequest("winget",
-            ["list", "--accept-source-agreements", "--disable-interactivity"]) { Timeout = ListTimeout }, listStop.Token);
-        try
+        var list = listAsync();
+        var test = await context.Transport.RunAsync(new CommandRequest("winget",
+            ["configure", "test", "-f", path, "--accept-configuration-agreements", "--disable-interactivity"])
         {
-            var test = await context.Transport.RunAsync(new CommandRequest("winget",
-                ["configure", "test", "-f", path, "--accept-configuration-agreements", "--disable-interactivity"])
-            {
-                WorkingDirectory = context.SourceDirectory,
-                Timeout = TestTimeout,
-            }, ct).ConfigureAwait(false);
+            WorkingDirectory = context.SourceDirectory,
+            Timeout = TestTimeout,
+        }, ct).ConfigureAwait(false);
 
-            var verdicts = test.Failure is CliFailure.None or CliFailure.ExitCode
-                ? WingetConfigureTest.Parse(test.Stdout + "\n" + test.Stderr)
-                : new Dictionary<string, bool>();
+        var verdicts = test.Failure is CliFailure.None or CliFailure.ExitCode
+            ? WingetConfigureTest.Parse(test.Stdout + "\n" + test.Stderr)
+            : new Dictionary<string, bool>();
 
-            if (verdicts.Count == 0)
-            {
-                var why = test.Failure is CliFailure.None or CliFailure.ExitCode
-                    ? $"winget configure test gave no verdicts: {BackendResults.FirstLine(test.Message("no output"))}"
-                    : BackendResults.Why(test, "winget");
-                results.AddRange(BackendResults.AllFailed(resources.Select(r => r.Item), why));
-                return results;
-            }
-
-            var installed = verdicts.Values.Any(inState => !inState)
-                ? await ExportAsync(context, ct).ConfigureAwait(false)
-                : null;
-
-            // The verdicts never wait out winget list's own timeout: versions get a short grace, then are left out.
-            var listed = await Task.WhenAny(list, Task.Delay(ListGrace, ct)).ConfigureAwait(false) == list
-                && await list.ConfigureAwait(false) is { Ok: true } run
-                    ? WingetList.Parse(run.Stdout)
-                    : null;
-            foreach (var (item, resource) in resources)
-            {
-                var result = Judge(item, resource, verdicts, installed);
-                results.Add(result.State is ItemState.Ok or ItemState.Drifted && listed?.GetValueOrDefault(resource.PackageId) is { } package
-                    ? result with { Version = Version(package) }
-                    : result);
-            }
-
+        if (verdicts.Count == 0)
+        {
+            var why = test.Failure is CliFailure.None or CliFailure.ExitCode
+                ? $"winget configure test gave no verdicts: {BackendResults.FirstLine(test.Message("no output"))}"
+                : BackendResults.Why(test, "winget");
+            results.AddRange(BackendResults.AllFailed(resources.Select(r => r.Item), why));
             return results;
         }
-        finally
+
+        var installed = verdicts.Values.Any(inState => !inState)
+            ? await ExportAsync(context, ct).ConfigureAwait(false)
+            : null;
+
+        // The verdicts never wait out winget list's own timeout: versions get a short grace, then are left out.
+        var listed = await Task.WhenAny(list, Task.Delay(grace, ct)).ConfigureAwait(false) == list
+            && await list.ConfigureAwait(false) is { Ok: true } run
+                ? WingetList.Parse(run.Stdout)
+                : null;
+        foreach (var (item, resource) in resources)
         {
-            await listStop.CancelAsync().ConfigureAwait(false);
+            var result = Judge(item, resource, verdicts, installed);
+            results.Add(result.State is ItemState.Ok or ItemState.Drifted && listed?.GetValueOrDefault(resource.PackageId) is { } package
+                ? result with { Version = Version(package) }
+                : result);
         }
+
+        return results;
     }
 
     /// <summary>A package winget's sources know and has nothing newer for is at the newest; one no source knows

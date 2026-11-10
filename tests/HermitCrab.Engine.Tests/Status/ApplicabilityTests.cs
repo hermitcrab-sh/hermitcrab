@@ -67,4 +67,17 @@ public sealed class ApplicabilityTests
         ItemStates.DisplayOrder[0].Should().Be(ItemState.Drifted);
         ItemState.CantCheckHere.Label().Should().Be("can't check here");
     }
+
+    [TestMethod]
+    public void An_item_for_another_profile_says_which_profile_it_is_for()
+    {
+        var item = Item(new SpecItem("docker-signin", ItemKind.Manual) { Profiles = ["standard"] });
+        var both = Item(new SpecItem("vpn", ItemKind.Manual) { Profiles = ["standard", "work"] });
+
+        Applicability.CantCheckHere(item, MacDesktop, "standard").Should().BeNull();
+        Applicability.CantCheckHere(item, MacDesktop, "minimal-dev")!.Summary.Should().Be("Only for the standard profile; this machine is minimal-dev.");
+        Applicability.CantCheckHere(item, MacDesktop)!.Summary.Should().Be("Only for the standard profile; this machine has no profile set.");
+        Applicability.CantCheckHere(both, MacDesktop, "home")!.Summary.Should().Be("Only for the standard and work profiles; this machine is home.");
+        Applicability.CantCheckHere(Item(new SpecItem("any", ItemKind.Manual)), MacDesktop).Should().BeNull("no profiles means every profile");
+    }
 }

@@ -314,7 +314,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             case { Kind: SettingKind.Choice } choice:
                 choice.ChooseNext();
                 break;
-            case { Kind: SettingKind.Text } text:
+            case { Kind: SettingKind.Text, SetText: not null } text:
                 Editing = text.Text ?? "";
                 break;
         }
@@ -423,6 +423,20 @@ public sealed partial class SettingsViewModel : ObservableObject
             Placeholder = "where `chezmoi source-path` says",
             SavedMessage = "Saved. The spec repo takes effect the next time HermitCrab starts.",
         };
+        if (_status.HasProfiles)
+        {
+            var profile = _status.Profile is { } p ? HermitCrab.Engine.Spec.Profiles.Printable(p) : "none yet";
+            // Shown, not set here: chezmoi keeps it, and its question decides what's on offer.
+            // Only a repo whose template asks the question can ask it again; otherwise the value is chezmoi's config.
+            var change = _status.RepoProfiles.Count > 0
+                ? $" The repo's profiles: {string.Join(", ", _status.RepoProfiles)}. To change it, run chezmoi init --prompt in a terminal and start HermitCrab again."
+                : " The repo's chezmoi config template doesn't ask for one, so set profile under [data] in chezmoi's config (chezmoi edit-config) and start HermitCrab again.";
+            yield return new SettingRow(SettingKind.Text, "General", "This machine's profile",
+                $"Which kind of machine this is, from chezmoi's config: it decides which Brewfile.<profile> and which items with profiles: apply here.{change}")
+            {
+                GetText = () => profile,
+            };
+        }
     }
 
     // What the status screen can use straight away.

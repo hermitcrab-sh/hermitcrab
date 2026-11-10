@@ -135,6 +135,48 @@ different: installed at another version, it is **drifted**, as before. Nothing i
 detail pane shows as a date (the newest of `.git/FETCH_HEAD` and the API files in its cache); HermitCrab never
 runs `brew update` itself. For winget the time of its last source refresh isn't known, and the detail pane says so.
 
+## Profiles: one repo, different kinds of machine
+
+A repo can hold, say, a `standard` Mac and a `minimal-dev` Mac. The machine's profile lives in **chezmoi's data**,
+not in HermitCrab: the repo's `.chezmoi.toml.tmpl` asks once, at `chezmoi init`, and chezmoi keeps the answer in the
+machine's own config.
+
+```text
+{{- $profile := promptChoiceOnce . "profile" "Which profile is this machine" (list "standard" "minimal-dev") -}}
+[data]
+    profile = {{ $profile | quote }}
+```
+
+- **The repo's profiles** are that question's list. HermitCrab reads it from whichever `.chezmoi.*.tmpl` the repo has
+  (the list may also be a variable set with `list`).
+- **This machine's profile** is `.profile` in `chezmoi data --format=json`. A repo with no question and no
+  `profiles:` in its spec never runs that, so it behaves exactly as it did before profiles.
+- **Packages:** the shared `Brewfile` plus `Brewfile.<profile>`, and `configuration.dsc.yaml` plus
+  `configuration.<profile>.dsc.yaml`. Each file is checked with its own `brew bundle check` (or `winget configure
+  test`). A profile file's packages are only for that profile: on another machine they show as "can't check here".
+  Versions are the machine's, read once, so a profile's packages show theirs like the shared file's.
+- **Spec items** take `profiles: [standard, …]`, which works like `os:`: an item for another profile is "can't check
+  here", and no `profiles:` means every profile. A machine with no profile yet checks only what every profile shares,
+  and HermitCrab warns that the repo has profiles.
+- **The install script** a draft writes runs `brew bundle` on the shared Brewfile, then on this machine's profile's
+  when it has one; both files' hashes are in it, so a change to either runs it again.
+
+How chezmoi's questions behave, as tested with chezmoi v2.73.3 and `--no-tty`:
+
+| What | What chezmoi does |
+| --- | --- |
+| `chezmoi init <repo>` with no answer | Clones, then fails at the question (`error calling promptChoiceOnce: EOF`). The clone stays. |
+| `--promptChoice profile=standard` | Ignored: the flag is keyed by the question's **text**, not the data key. |
+| `--promptChoice "Which profile is this machine=standard"` | Answers it. A comma or `=` in the question can't be passed this way. |
+| An answer that isn't in the list | Saved anyway: chezmoi doesn't check it, so HermitCrab does. |
+| `init` again, with a value already saved | Keeps the saved value (`Once`); `--prompt` asks again. |
+| `--promptDefaults` with no default | Fails with EOF, like no answer. |
+
+So the welcome screen clones, and when chezmoi stops at the profile question, offers the repo's profiles and answers
+with `--promptChoice` keyed by the question it read from the template. "Start a new repo from this machine" names
+this machine's profile (`standard` unless changed), writes the template with that one profile, and answers it the same
+way. The status bar and Settings show the profile; it's changed with `chezmoi init --prompt`, not from HermitCrab.
+
 ## Running it
 
 ```text
@@ -171,7 +213,9 @@ the feature is on all the same.
 ## Where things live
 
 - `hermitcrab.yaml`: what every machine should have, at the root of the chezmoi source repo.
-- `Brewfile` and `configuration.dsc.yaml`: the package lists, beside it.
+- `Brewfile` and `configuration.dsc.yaml`: the package lists, beside it, with `Brewfile.<profile>` and
+  `configuration.<profile>.dsc.yaml` for packages only one profile has.
+- `.chezmoi.toml.tmpl`: chezmoi's config template, which asks which profile a machine is.
 - `fleet/<hostname>.yaml`: where one machine stands, meaning its manual-step ticks and the last check's
   states. It's committed beside the spec, and rewritten only when a state or tick changes.
 
@@ -182,6 +226,8 @@ into your home directory as if they were dotfiles:
 hermitcrab.yaml
 Brewfile
 configuration.dsc.yaml
+Brewfile.*
+configuration.*.dsc.yaml
 fleet/**
 ```
 

@@ -83,6 +83,13 @@ public sealed record SpecItem(string Id, ItemKind Kind)
     /// <summary>Where the item starts in the spec file.</summary>
     public SourceLocation Location { get; init; }
 
+    /// <summary>The profiles this item applies to (see <see cref="Spec.Profiles"/>). Empty means every profile.</summary>
+    public IReadOnlyList<string> Profiles { get; init; } = [];
+
     /// <summary>Whether this item applies to <paramref name="os"/> at all.</summary>
     public bool AppliesTo(TargetOs os) => Os.Count == 0 || Os.Contains(os);
+
+    /// <summary>Whether this item applies to a machine of <paramref name="profile"/>; null is a machine with no
+    /// profile, which has only what every profile shares.</summary>
+    public bool AppliesToProfile(string? profile) => Profiles.Count == 0 || profile is not null && Profiles.Contains(profile, StringComparer.Ordinal);
 }

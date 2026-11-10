@@ -181,6 +181,19 @@ public sealed partial class StatusViewModel : ObservableObject
 
     public string OsName => _workspace.Context.Target.OsName;
 
+    /// <summary>This machine's profile, from chezmoi's data: <c>standard profile</c>, <c>no profile</c> when the repo has
+    /// profiles and this machine hasn't chosen one, or null when the repo has none.</summary>
+    public string? ProfileLabel => !_workspace.HasProfiles ? null : _workspace.Profile is { } profile ? $"{Profiles.Printable(profile)} profile" : "no profile";
+
+    /// <summary>This machine's profile; null when it has none.</summary>
+    public string? Profile => _workspace.Profile;
+
+    /// <summary>The repo has profiles, so the status bar and Settings say which this machine is.</summary>
+    public bool HasProfiles => _workspace.HasProfiles;
+
+    /// <summary>The repo's profiles, as its chezmoi config template offers them.</summary>
+    public IReadOnlyList<string> RepoProfiles => _workspace.RepoProfiles;
+
     /// <summary>The status bar's badge: <c>SSH</c> in an SSH session, else <c>LOCAL</c>.</summary>
     public string Mode => _workspace.Context.Target.Session == SessionKind.Ssh ? "SSH" : "LOCAL";
 

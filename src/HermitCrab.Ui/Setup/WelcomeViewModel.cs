@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using HermitCrab.Engine.Setup;
+using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
 using HermitCrab.Ui.Status;
 
@@ -24,6 +25,10 @@ public sealed record WelcomeChoice(WelcomeAction Action, string Label, string He
 /// The first-run welcome's choices: clone a dotfiles repo, start one drafted from this machine, or use a folder
 /// that's already here. <c>j</c>/<c>k</c> choose and <c>↵</c> goes, by way of the text field when the choice needs one.
 /// Whatever goes wrong stays on this screen in the tool's own words, so the user can correct it and go again.
+///
+/// <para>Both ways of getting a repo say which profile this machine is: a new repo starts with the one typed into
+/// its field (<c>standard</c> unless changed), and a clone of a repo with profiles offers them as a second list,
+/// <see cref="ProfileChoices"/>, before chezmoi can finish.</para>
 /// </summary>
 /// <param name="useFolder">Remember this folder as the spec repo.</param>
 /// <param name="reload">Load the workspace again and show what's there now; takes what to tell the user and whether
@@ -36,15 +41,38 @@ public sealed partial class WelcomeViewModel(
         new(WelcomeAction.Clone, "Clone my dotfiles repo",
             "Runs chezmoi init with your repo. It only clones: nothing in your home folder changes until you fix something.", "GitHub username or repo URL"),
         new(WelcomeAction.Draft, "Start a new repo from this machine",
-            "Lists what's installed in a new repo: a Brewfile or WinGet configuration and a hermitcrab.yaml. Nothing is installed or committed.", null),
+            "Lists what's installed in a new repo: a Brewfile or WinGet configuration and a hermitcrab.yaml, with this machine as the profile you name, so other kinds of machine can join later. Nothing is installed or committed.",
+            "Profile for this machine, such as standard"),
         new(WelcomeAction.UseFolder, "Use a folder that's already here",
             "A chezmoi source folder with a hermitcrab.yaml. It's saved as the Spec repo setting.", "Path to the folder"),
     ];
 
+    /// <summary>What the help says while the repo's profiles are offered.</summary>
+    public const string ProfileHelp =
+        "The repo has profiles. Which kind of machine is this? It decides which packages and items apply here; chezmoi keeps the answer in this machine's config.";
+
     public IReadOnlyList<WelcomeChoice> Choices => AllChoices;
 
+    /// <summary>The cloned repo's profiles, while this machine's is being chosen; empty otherwise.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowsField))]
+    [NotifyPropertyChangedFor(nameof(IsChoosingProfile), nameof(IsChoosingAction), nameof(ShowsField), nameof(HelpText), nameof(Hint))]
+    private IReadOnlyList<string> _profileChoices = [];
+
+    [ObservableProperty]
+    private string? _selectedProfile;
+
+    public bool IsChoosingProfile => ProfileChoices.Count > 0;
+
+    public bool IsChoosingAction => !IsChoosingProfile;
+
+    /// <summary>The highlighted choice's help, or the profile question's.</summary>
+    public string HelpText => IsChoosingProfile ? ProfileHelp : Current.Help;
+
+    // What the clone said, kept for after the profile is chosen.
+    private string? _cloned;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowsField), nameof(HelpText))]
     private WelcomeChoice? _selected = AllChoices[0];
 
     /// <summary>The text field, while <see cref="IsEditing"/>.</summary>
@@ -69,18 +97,24 @@ public sealed partial class WelcomeViewModel(
 
     public bool IsIdle => Step is null;
 
-    public bool ShowsField => Current.NeedsText;
+    public bool ShowsField => Current.NeedsText && !IsChoosingProfile;
 
     /// <summary>The hint shares its rows with what's running and what went wrong.</summary>
     public bool ShowsHint => IsIdle && Problem is null;
 
-    public string Hint => IsEditing ? "↵ go · esc back" : "j/k choose · ↵ go";
+    public string Hint => IsEditing ? "↵ go · esc back" : IsChoosingProfile ? "j/k choose a profile · ↵ go · esc back" : "j/k choose · ↵ go";
 
     private WelcomeChoice Current => Selected ?? Choices[0];
 
     public void Move(int delta)
     {
-        if (!IsEditing && !IsBusy)
+        if (IsChoosingProfile && !IsBusy)
+        {
+            var at = Math.Max(0, ProfileChoices.ToList().IndexOf(SelectedProfile ?? ""));
+            SelectedProfile = ProfileChoices[Math.Clamp(at + delta, 0, ProfileChoices.Count - 1)];
+            Problem = null;
+        }
+        else if (!IsEditing && !IsBusy)
         {
             var at = Math.Max(0, Choices.ToList().IndexOf(Current));
             Selected = Choices[Math.Clamp(at + delta, 0, Choices.Count - 1)];
@@ -96,9 +130,15 @@ public sealed partial class WelcomeViewModel(
             return;
         }
 
+        if (IsChoosingProfile)
+        {
+            await ChooseProfileAsync();
+            return;
+        }
+
         if (Current.NeedsText && !IsEditing)
         {
-            Field = "";
+            Field = Current.Action == WelcomeAction.Draft ? Profiles.DefaultProfile : "";
             Problem = null;
             IsEditing = true;
             return;
@@ -115,10 +155,12 @@ public sealed partial class WelcomeViewModel(
         await GoAsync();
     }
 
+    /// <summary><c>esc</c>: leave the field, or the profiles. The clone stays; Clone again asks again.</summary>
     public void CancelEdit()
     {
         IsEditing = false;
-        Problem = null;
+        Problem = IsChoosingProfile ? "Cloned, but this machine has no profile yet. Clone again to choose one." : null;
+        ProfileChoices = [];
     }
 
     private async Task GoAsync()
@@ -135,13 +177,48 @@ public sealed partial class WelcomeViewModel(
                     break;
                 case WelcomeAction.Clone:
                     Step = $"Cloning {text}…";
-                    await FinishAsync(await RepoSetup.CloneAsync(transport, target, sourceDirectory, text), guide: false);
+                    var cloned = await RepoSetup.CloneAsync(transport, target, sourceDirectory, text);
+                    if (cloned.NeedsProfile)
+                    {
+                        _cloned = cloned.Summary;
+                        ProfileChoices = cloned.ProfileChoices!;
+                        SelectedProfile = ProfileChoices[0];
+                        break;
+                    }
+
+                    await FinishAsync(cloned, guide: false);
                     break;
                 default:
                     Step = "Starting…";
-                    await FinishAsync(await RepoSetup.CreateFromMachineAsync(transport, target, sourceDirectory, s => ui.Post(() => Step = s)), guide: true);
+                    await FinishAsync(await RepoSetup.CreateFromMachineAsync(transport, target, sourceDirectory, s => ui.Post(() => Step = s), text), guide: true);
                     break;
             }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            Problem = ex.Message;
+        }
+        finally
+        {
+            Step = null;
+        }
+    }
+
+    private async Task ChooseProfileAsync()
+    {
+        var profile = SelectedProfile ?? ProfileChoices[0];
+        Problem = null;
+        Step = $"Saving this machine as the {profile} profile…";
+        try
+        {
+            var chosen = await RepoSetup.ChooseProfileAsync(transport, target, sourceDirectory, profile);
+            if (chosen.Ok)
+            {
+                ProfileChoices = [];
+                chosen = chosen with { Summary = $"{_cloned} {chosen.Summary}".Trim() };
+            }
+
+            await FinishAsync(chosen, guide: false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {

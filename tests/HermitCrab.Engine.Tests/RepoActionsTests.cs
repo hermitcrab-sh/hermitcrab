@@ -235,6 +235,22 @@ public sealed class RepoActionsTests
     }
 
     [TestMethod]
+    public async Task A_package_from_a_profiles_brewfile_is_left_out_of_that_file()
+    {
+        var transport = new FakeTransport()
+            .WithFile("/repo/Brewfile", "brew \"jq\"\n")
+            .WithFile("/repo/Brewfile.standard", "brew \"jq\"\ncask \"slack\"\n");
+        var slack = new CatalogItem(new SpecItem("slack", ItemKind.Package) { Backend = PackageBackend.Brew, Profiles = ["standard"] },
+            new NativeEntry("slack") { File = "Brewfile.standard", Profile = "standard" });
+
+        var result = await Build(transport).LeaveOutAsync([slack]);
+
+        result.Ok.Should().BeTrue();
+        transport.Files["/repo/Brewfile.standard"].Should().Be("brew \"jq\"\n");
+        transport.Files["/repo/Brewfile"].Should().Be("brew \"jq\"\n", "the shared Brewfile isn't touched");
+    }
+
+    [TestMethod]
     public async Task An_entry_that_runs_past_its_line_is_refused_and_nothing_is_written()
     {
         const string brewfile = "brew \"git\"\nbrew \"postgresql\",\n  restart_service: true\n";
@@ -441,5 +457,19 @@ public sealed class RepoActionsTests
         await Build(transport).AddItemAsync(ItemKind.Manual, "a", null, null);
 
         SpecLoader.Parse(transport.Files[Spec]).Spec!.Items.Should().ContainSingle();
+    }
+
+    /// <summary>cubic on #13: Brewfile.Work and Brewfile.work are one file on a Mac, so leaving out from both writes it once.</summary>
+    [TestMethod]
+    public async Task Profile_files_differing_only_in_case_are_one_file_on_a_mac()
+    {
+        var transport = new FakeTransport().WithFile("/repo/Brewfile.Work", "brew \"jq\"\ncask \"slack\"\nbrew \"git\"\n");
+        CatalogItem From(string id, string file) =>
+            new(new SpecItem(id, ItemKind.Package) { Backend = PackageBackend.Brew }, new NativeEntry(id) { File = file, Profile = file[9..] });
+
+        var result = await Build(transport).LeaveOutAsync([From("jq", "Brewfile.Work"), From("slack", "Brewfile.work")]);
+
+        result.Ok.Should().BeTrue(result.Problem);
+        transport.Files["/repo/Brewfile.Work"].Should().Be("brew \"git\"\n");
     }
 }

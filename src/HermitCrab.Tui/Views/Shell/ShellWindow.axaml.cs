@@ -362,7 +362,7 @@ public sealed partial class ShellWindow : Window
     }
 
     /// <summary>The welcome's keys: ↑↓ and j/k choose, ↵ goes (through the text field when there is one), esc
-    /// leaves the field, and everything else typed while it's open goes into it.</summary>
+    /// leaves the field or a clone's profiles, and everything else typed while the field is open goes into it.</summary>
     private void WelcomeKey(WelcomeViewModel welcome, KeyPress key)
     {
         if (key is { Ctrl: true, Char: 'c' })
@@ -387,6 +387,10 @@ public sealed partial class ShellWindow : Window
             {
                 Deliver(key);
             }
+        }
+        else if (key.Key == KeyName.Escape && welcome.IsChoosingProfile)
+        {
+            welcome.CancelEdit();
         }
         else if (key.Char == 'j' || key.Key == KeyName.Down)
         {

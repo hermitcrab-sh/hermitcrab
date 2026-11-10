@@ -59,7 +59,8 @@ internal static class StatusCommand
     private static void WriteText(Workspace workspace, IReadOnlyList<ItemResult> results)
     {
         var target = workspace.Context.Target;
-        Console.WriteLine($"{target.Hostname} · {target.OsName} · {workspace.Context.SourceDirectory}");
+        var profile = workspace.HasProfiles ? $" · {(workspace.Profile is { } p ? Profiles.Printable(p) : "no")} profile" : "";
+        Console.WriteLine($"{target.Hostname} · {target.OsName}{profile} · {workspace.Context.SourceDirectory}");
 
         var width = Math.Min(40, results.Select(r => r.Id.Length).DefaultIfEmpty(0).Max());
         foreach (var group in results.GroupBy(r => r.State))
@@ -96,6 +97,11 @@ internal static class StatusCommand
         json.WriteStartObject();
         json.WriteString("host", workspace.Context.Target.Hostname);
         json.WriteString("source", workspace.Context.SourceDirectory);
+        if (workspace.HasProfiles)
+        {
+            json.WriteString("profile", workspace.Profile);
+        }
+
         json.WriteStartArray("warnings");
         foreach (var warning in workspace.Diagnostics)
         {

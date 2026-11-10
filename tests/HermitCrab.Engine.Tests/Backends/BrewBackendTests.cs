@@ -107,4 +107,30 @@ public sealed class BrewBackendTests
         check.IsMissing(new NativeEntry("Bob's Tool")).Should().BeTrue("mas app names contain spaces");
         check.IsMissing(new NativeEntry("some/tap/mongo")).Should().BeTrue("brew may print a tap's package by its short name");
     }
+
+    /// <summary>A machine's profile has its own Brewfile; each file gets its own brew bundle check, and versions, which
+    /// are the machine's, are read once for both.</summary>
+    [TestMethod]
+    public async Task The_shared_brewfile_and_the_profiles_are_checked_each_against_its_own_file()
+    {
+        var items = BuildCatalog("items: []",
+            BrewfileParser.Parse("brew \"asciiquarium\"\n", "Brewfile"),
+            BrewfileParser.Parse("brew \"gh\"\nbrew \"jq\"\n", "Brewfile.standard").ForProfile("standard"));
+        var transport = new FakeTransport()
+            .Expect(c => IsBundleCheck(c) && c.Arguments.Contains("--file=/repo/Brewfile"), Results.Ok())
+            .Expect(c => IsBundleCheck(c) && c.Arguments.Contains("--file=/repo/Brewfile.standard"),
+                Results.Fail("→ Formula jq needs to be installed or updated.\nSatisfy missing dependencies with `brew bundle install`.\n"))
+            .Expect(c => c.Arguments is ["info", "--json=v2", "--installed"], Results.Ok(Fixture.Read("brew/info-installed.json")))
+            .Expect(c => c.Executable == "/bin/sh", Results.Ok("1794191885\n"));
+
+        var results = (await new BrewBackend().CheckAsync(items, Context(transport))).ToDictionary(r => r.Id);
+
+        results["asciiquarium"].State.Should().Be(ItemState.Ok);
+        results["jq"].Summary.Should().Be("Not installed (brew \"jq\" in the Brewfile.standard).");
+        results["gh"].State.Should().Be(ItemState.Ok);
+        results["gh"].Version.Should().NotBeNull("a profile's package has its version, as a shared one does");
+        results["asciiquarium"].Version.Should().NotBeNull();
+        transport.Calls.Count(IsBundleCheck).Should().Be(2);
+        transport.Calls.Count(c => c.Arguments.Contains("info")).Should().Be(1, "versions are the machine's, read once");
+    }
 }

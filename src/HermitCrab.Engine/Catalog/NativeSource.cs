@@ -29,6 +29,11 @@ public sealed record NativeSource(NativeSourceKind Kind, string Name, IReadOnlyL
         NativeSourceKind.WingetConfiguration => (ItemKind.Package, PackageBackend.Winget),
         _ => (ItemKind.Dotfile, null),
     };
+
+    /// <summary>The same file read as one profile's (<c>Brewfile.minimal-dev</c>): each entry says so, so its item
+    /// applies only to that profile and is checked against that file.</summary>
+    public NativeSource ForProfile(string profile) =>
+        this with { Entries = [.. Entries.Select(e => e with { File = Name, Profile = profile })] };
 }
 
 /// <summary>One thing a native file lists.</summary>
@@ -44,4 +49,10 @@ public sealed record NativeEntry(string Id)
 
     /// <summary>The native file itself says this entry needs a desktop session (<c>mas</c> installs do).</summary>
     public SessionRequirement Session { get; init; } = SessionRequirement.Any;
+
+    /// <summary>The file that lists it, when it isn't the shared Brewfile or WinGet configuration.</summary>
+    public string? File { get; init; }
+
+    /// <summary>The profile whose file lists it; null for the shared files.</summary>
+    public string? Profile { get; init; }
 }

@@ -204,4 +204,133 @@ var on = new DateOnly(2026, 10, 29);
         (await reloaded.RecordAsync(results, DateTimeOffset.UtcNow)).Should().BeFalse("nothing changed but the time");
         (await reloaded.RecordAsync([results[0] with { State = ItemState.Drifted }, .. results.Skip(1)], DateTimeOffset.UtcNow)).Should().BeTrue();
     }
+
+    private const string ProfileSpec = """
+        items:
+          - id: docker-signin
+            kind: manual
+            profiles: [standard]
+          - id: shared-step
+            kind: manual
+        """;
+
+    private static FakeTransport WithProfiles(string? machineProfile) =>
+        Repo(ProfileSpec)
+            .WithFile("/repo/.chezmoi.toml.tmpl", Profiles.Template(["standard", "minimal-dev"]))
+            .WithFile("/repo/Brewfile.standard", "cask \"slack\"\n")
+            .WithFile("/repo/Brewfile.minimal-dev", "brew \"neovim\"\n")
+            .Expect(c => Chezmoi(c, "data"), Results.Ok(machineProfile is null ? "{}" : $$"""{"profile":"{{machineProfile}}"}"""));
+
+    [TestMethod]
+    public async Task A_machines_profile_comes_from_chezmoi_and_every_profiles_packages_are_listed()
+    {
+        var load = await Workspace.LoadAsync(WithProfiles("standard"));
+
+        load.Diagnostics.Should().BeEmpty();
+        var workspace = load.Workspace!;
+        workspace.Profile.Should().Be("standard");
+        workspace.RepoProfiles.Should().Equal("standard", "minimal-dev");
+        workspace.HasProfiles.Should().BeTrue();
+        workspace.Items.Single(i => i.Id == "slack").Native!.File.Should().Be("Brewfile.standard");
+        workspace.Items.Single(i => i.Id == "neovim").Item.Profiles.Should().Equal("minimal-dev");
+    }
+
+    [TestMethod]
+    public async Task What_another_profile_has_is_cant_check_here_and_what_every_profile_shares_is_checked()
+    {
+        var workspace = (await Workspace.LoadAsync(WithProfiles("minimal-dev"))).Workspace!;
+        var items = workspace.Items.Where(i => i.Id is "docker-signin" or "slack" or "shared-step").ToList();
+
+        var results = (await workspace.CheckAsync(items).ToListAsync()).ToDictionary(r => r.Id, r => (r.State, r.Summary));
+
+        results["docker-signin"].Should().Be((ItemState.CantCheckHere, "Only for the standard profile; this machine is minimal-dev."));
+        results["slack"].Should().Be((ItemState.CantCheckHere, "Only for the standard profile; this machine is minimal-dev."));
+        results["shared-step"].State.Should().Be(ItemState.Manual);
+    }
+
+    [TestMethod]
+    public async Task A_machine_with_no_profile_yet_checks_only_what_every_profile_shares_and_says_so()
+    {
+        var load = await Workspace.LoadAsync(WithProfiles(null));
+        var workspace = load.Workspace!;
+
+        workspace.Profile.Should().BeNull();
+        load.Diagnostics.Select(d => d.Message).Should().Contain(
+            "This repo has profiles (standard, minimal-dev), but this machine has none in chezmoi's config, so only what every profile shares is checked. `chezmoi init` asks for one.");
+        var signin = workspace.Items.Single(i => i.Id == "docker-signin");
+        (await workspace.CheckAsync([signin]).ToListAsync()).Single().Summary.Should().Be("Only for the standard profile; this machine has no profile set.");
+    }
+
+    [TestMethod]
+    public async Task A_profile_the_repo_doesnt_offer_is_flagged_on_the_machine_and_on_an_item()
+    {
+        var transport = WithProfiles("travel").WithFile("/repo/hermitcrab.yaml", "items:\n  - id: kiosk\n    kind: manual\n    profiles: [kiosk]\n");
+
+        var load = await Workspace.LoadAsync(transport);
+
+        load.Diagnostics.Select(d => d.Message).Should().Contain([
+            "This machine's profile, travel, isn't one the repo's .chezmoi.toml.tmpl offers (standard, minimal-dev).",
+            "Item `kiosk` is for the kiosk profile, which .chezmoi.toml.tmpl doesn't offer (standard, minimal-dev).",
+        ]);
+    }
+
+    /// <summary>cubic on #13: a repo with profiles: in its spec but no question still has those profiles' files read,
+    /// so their packages show as can't check here rather than vanishing.</summary>
+    [TestMethod]
+    public async Task A_profile_named_only_in_the_spec_has_its_packages_listed()
+    {
+        var transport = Repo("items:\n  - id: kiosk-signin\n    kind: manual\n    profiles: [kiosk]\n")
+            .WithFile("/repo/Brewfile.kiosk", "cask \"kiosk-browser\"\n")
+            .Expect(c => Chezmoi(c, "data"), Results.Ok("""{"profile":"standard"}"""));
+
+        var workspace = (await Workspace.LoadAsync(transport)).Workspace!;
+
+        var kiosk = workspace.Items.Single(i => i.Id == "kiosk-browser");
+        kiosk.Item.Profiles.Should().Equal("kiosk");
+        (await workspace.CheckAsync([kiosk]).ToListAsync()).Single().Summary.Should().Be("Only for the kiosk profile; this machine is standard.");
+    }
+
+    /// <summary>Baz on #13: on a Mac, profiles differing only in case name one file, which is listed once.</summary>
+    [TestMethod]
+    public async Task Profiles_differing_only_in_case_list_their_file_once_on_a_mac()
+    {
+        var transport = Repo("items: []\n")
+            .WithFile("/repo/.chezmoi.toml.tmpl", Profiles.Template(["Work", "work"]))
+            .WithFile("/repo/Brewfile.Work", "cask \"slack\"\n")
+            .WithFile("/repo/Brewfile.work", "cask \"slack\"\n")   // the same file, as a case-insensitive disk has it
+            .Expect(c => Chezmoi(c, "data"), Results.Ok("""{"profile":"work"}"""));
+
+        var workspace = (await Workspace.LoadAsync(transport)).Workspace!;
+
+        var slack = workspace.Items.Should().ContainSingle(i => i.Id == "slack").Which;
+        slack.Native!.File.Should().Be("Brewfile.work", "read as this machine's spelling");
+        slack.Item.AppliesToProfile("work").Should().BeTrue();
+    }
+
+    /// <summary>A repo with no profiles must behave as it always has: not even one more command.</summary>
+    [TestMethod]
+    public async Task A_repo_without_profiles_never_asks_chezmoi_for_one()
+    {
+        var transport = Repo("items:\n  - id: signin\n    kind: manual\n");
+
+        var workspace = (await Workspace.LoadAsync(transport)).Workspace!;
+
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("data"));
+        workspace.Profile.Should().BeNull();
+        workspace.HasProfiles.Should().BeFalse();
+    }
+
+    [TestMethod]
+    public async Task A_profiles_brewfile_managed_as_a_dotfile_is_flagged_with_the_patterns_to_ignore()
+    {
+        var transport = new FakeTransport()
+            .Expect(c => Chezmoi(c, "managed"), Results.Ok(".zshrc\nBrewfile.standard\n"));
+
+        var load = await Workspace.LoadAsync(transport, "/repo");
+
+        load.Workspace!.Items.Select(i => i.Id).Should().Equal(".zshrc");
+        load.Diagnostics.Select(d => d.Message).Should().Contain(
+            "chezmoi manages HermitCrab's own files as dotfiles (Brewfile.standard). " +
+            "Add hermitcrab.yaml, Brewfile, configuration.dsc.yaml, Brewfile.*, configuration.*.dsc.yaml and fleet/** to .chezmoiignore.");
+    }
 }

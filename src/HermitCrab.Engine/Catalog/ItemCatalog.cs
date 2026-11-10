@@ -27,7 +27,11 @@ public sealed record ItemCatalogResult(IReadOnlyList<CatalogItem> Items, IReadOn
 /// </summary>
 public static class ItemCatalog
 {
-    public static ItemCatalogResult Build(MachineSpec spec, IReadOnlyList<NativeSource> sources)
+    /// <param name="spec">The parsed spec.</param>
+    /// <param name="sources">The native files read, shared and profiles'.</param>
+    /// <param name="profile">This machine's profile. Where several files list a package, its item is checked against
+    /// this profile's file first, then the shared one.</param>
+    public static ItemCatalogResult Build(MachineSpec spec, IReadOnlyList<NativeSource> sources, string? profile = null)
     {
         var items = new List<CatalogItem>();
         var diagnostics = new List<SpecDiagnostic>();
@@ -42,9 +46,14 @@ public static class ItemCatalog
             }
 
             var relevant = sources.Where(s => s.Supplies == (item.Kind, item.Kind == ItemKind.Package ? item.Backend : null)).ToList();
-            var native = relevant
+            var matching = relevant
                 .SelectMany(s => s.Entries)
-                .FirstOrDefault(entry => !claimed.Contains(entry) && Matches(item, entry));
+                .Where(entry => !claimed.Contains(entry) && Matches(item, entry))
+                .ToList();
+            var native = matching
+                .Where(entry => ForItsProfiles(item, entry))
+                .OrderBy(entry => Preference(entry, profile))
+                .FirstOrDefault();
 
             if (native is null)
             {
@@ -62,25 +71,59 @@ public static class ItemCatalog
                 continue;
             }
 
-            claimed.Add(native);
+            // The item stands for the package in every file that lists it, so none of them becomes a second item with
+            // the same id (two results for one id in the fleet file, the last one winning).
+            claimed.UnionWith(matching);
+            if (item.Profiles.Count > 0 && matching.FirstOrDefault(e => !ForItsProfiles(item, e)) is { } elsewhere)
+            {
+                diagnostics.Add(new SpecDiagnostic(
+                    DiagnosticSeverity.Warning,
+                    $"Item `{item.Id}` is for the {string.Join(" and ", item.Profiles)} profile{(item.Profiles.Count == 1 ? "" : "s")} in {SpecLoader.FileName}, but {elsewhere.File} lists it too; it's checked only where {SpecLoader.FileName} says.",
+                    item.Location));
+            }
+
             var merged = native.Session == SessionRequirement.Local ? item with { Session = SessionRequirement.Local } : item;
+            if (merged.Profiles.Count == 0 && ProfilesOf(matching) is { Count: > 0 } listedFor)
+            {
+                merged = merged with { Profiles = listedFor };
+            }
+
             items.Add(new CatalogItem(merged, native) { InSpec = true });
         }
 
-        foreach (var source in sources)
+        // What only the native files list: one item per package, however many files list it. A package in the shared
+        // file is everyone's; one only in profiles' files is theirs, checked against this machine's when it's one.
+        var unclaimed = sources
+            .SelectMany(source => source.Entries.Where(e => !claimed.Contains(e)).Select(entry => (source.Supplies, entry)))
+            .GroupBy(x => (x.Supplies.Kind, x.Supplies.Backend, x.Supplies.Kind == ItemKind.Dotfile ? x.entry.Id : x.entry.Id.ToLowerInvariant()));
+        foreach (var group in unclaimed)
         {
-            var (kind, backend) = source.Supplies;
-            foreach (var entry in source.Entries.Where(e => !claimed.Contains(e)))
-            {
-                var item = kind == ItemKind.Dotfile
-                    ? new SpecItem(entry.Id, kind) { Path = "~/" + entry.Id, Session = entry.Session }
-                    : new SpecItem(entry.Id, kind) { Backend = backend, Session = entry.Session };
-                items.Add(new CatalogItem(item, entry));
-            }
+            var (kind, backend, _) = group.Key;
+            var entries = group.Select(x => x.entry).ToList();
+            var entry = entries.OrderBy(e => Preference(e, profile)).First();
+            var item = kind == ItemKind.Dotfile
+                ? new SpecItem(entry.Id, kind) { Path = "~/" + entry.Id, Session = entry.Session }
+                : new SpecItem(entry.Id, kind) { Backend = backend, Session = entry.Session, Profiles = ProfilesOf(entries) };
+            items.Add(new CatalogItem(item, entry));
         }
 
         return new ItemCatalogResult(items, diagnostics);
     }
+
+    // This machine's profile's file first, then the shared one, then another profile's.
+    private static int Preference(NativeEntry entry, string? profile) =>
+        entry.Profile is null ? 1 : entry.Profile == profile ? 0 : 2;
+
+    // The profiles that list a package; none when the shared file does, since that's every profile.
+    private static IReadOnlyList<string> ProfilesOf(IEnumerable<NativeEntry> entries)
+    {
+        var all = entries.ToList();
+        return all.Any(e => e.Profile is null) ? [] : [.. all.Select(e => e.Profile!).Distinct(StringComparer.Ordinal)];
+    }
+
+    // An item for some profiles is checked against the shared file or one of theirs, never another profile's.
+    private static bool ForItsProfiles(SpecItem item, NativeEntry entry) =>
+        entry.Profile is null || item.Profiles.Count == 0 || item.Profiles.Contains(entry.Profile, StringComparer.Ordinal);
 
     private static bool Matches(SpecItem item, NativeEntry entry)
     {

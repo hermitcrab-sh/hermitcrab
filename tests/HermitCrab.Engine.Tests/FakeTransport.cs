@@ -53,6 +53,26 @@ internal sealed class FakeTransport : ITransport
     public FakeTransport Expect(string executable, string[] argumentPrefix, CliResult result) =>
         Expect(c => c.Executable == executable && c.Arguments.Take(argumentPrefix.Length).SequenceEqual(argumentPrefix), result);
 
+    /// <summary>A chezmoi whose <c>init</c> keeps the profile a <c>--promptChoice</c> answers, as the real one does
+    /// through its config: a profile already saved stays unless <c>--prompt</c> asks again (chezmoi 2.73.3), and
+    /// <c>chezmoi data</c> gives it back with the config file's path.</summary>
+    public FakeTransport WithChezmoiProfiles(string? saved = null, string configFile = "/Users/tester/.config/chezmoi/chezmoi.toml")
+    {
+        var profile = saved;
+        Expect(c => c.Arguments.Contains("init"), c =>
+        {
+            if (c.Arguments.SkipWhile(a => a != "--promptChoice").Skip(1).FirstOrDefault() is { } answer
+                && (profile is null || c.Arguments.Contains("--prompt")))
+            {
+                profile = answer[(answer.IndexOf('=') + 1)..];
+            }
+
+            return Results.Ok();
+        });
+        return Expect(c => c.Arguments.Contains("data"), _ => Results.Ok(
+            $"{{\"chezmoi\":{{\"configFile\":\"{System.Text.Json.JsonEncodedText.Encode(configFile)}\"}}{(profile is null ? "" : $",\"profile\":\"{profile}\"")}}}"));
+    }
+
     /// <summary>Put a file on the fake target.</summary>
     public FakeTransport WithFile(string path, string contents)
     {

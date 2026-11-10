@@ -7,7 +7,8 @@ using HermitCrab.Engine.Transport;
 namespace HermitCrab.Engine.Backends;
 
 /// <summary>
-/// Checks Homebrew packages with one <c>brew bundle check --verbose --no-upgrade</c> over the Brewfile. Output
+/// Checks Homebrew packages with one <c>brew bundle check --verbose --no-upgrade</c> over the Brewfile, and another
+/// over this machine's profile's <c>Brewfile.&lt;profile&gt;</c> when it has packages there. Output
 /// recorded on a real Mac is in tests/…/Fixtures/brew.
 ///
 /// <para><b>Outdated is not drift.</b> <c>--no-upgrade</c> asks only "is it installed". Without it, brew reports
@@ -56,39 +57,47 @@ public sealed class BrewBackend(string brewfileName = "Brewfile") : IBackend
             return results;
         }
 
-        var brewfile = BackendResults.Combine(context.SourceDirectory, brewfileName, context.Target);
-        var check = ToolLocator.RunAsync(context.Transport, ToolLocator.Brew, brew =>
+        // The shared Brewfile and this machine's profile's (Brewfile.<profile>) are checked one run each. Versions
+        // are the machine's, not a file's, so they're read once, beside the checks, for every file's packages, and
+        // stopped once every file has its verdict.
+        using var versionsStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var versions = VersionsAsync(context, versionsStop.Token);
+        var checks = listed.GroupBy(i => i.Native!.File ?? brewfileName).Select(g => CheckFileAsync(g.Key, [.. g], versions, VersionsGrace, context, ct));
+        foreach (var checkedFile in await Task.WhenAll(checks).ConfigureAwait(false))
+        {
+            results.AddRange(checkedFile);
+        }
+
+        await versionsStop.CancelAsync().ConfigureAwait(false);
+        return results;
+    }
+
+    private static async Task<IReadOnlyList<ItemResult>> CheckFileAsync(
+        string name, IReadOnlyList<CatalogItem> listed, Task<BrewInfo?> versions, TimeSpan grace, CheckContext context, CancellationToken ct)
+    {
+        var brewfile = BackendResults.Combine(context.SourceDirectory, name, context.Target);
+        var run = await ToolLocator.RunAsync(context.Transport, ToolLocator.Brew, brew =>
             new CommandRequest(brew, ["bundle", "check", "--verbose", "--no-upgrade", $"--file={brewfile}"])
             {
                 WorkingDirectory = context.SourceDirectory,
                 Environment = QuietEnvironment,
                 Timeout = CheckTimeout,
-            }, ct);
-        using var versionsStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var versions = VersionsAsync(context, versionsStop.Token);
-        var run = await check.ConfigureAwait(false);
+            }, ct).ConfigureAwait(false);
 
         // The verdict never waits out brew info's own timeout: versions get a short grace once it's in, then are left out.
-        var info = await Task.WhenAny(versions, Task.Delay(VersionsGrace, ct)).ConfigureAwait(false) == versions
+        var info = await Task.WhenAny(versions, Task.Delay(grace, ct)).ConfigureAwait(false) == versions
             ? await versions.ConfigureAwait(false)
             : null;
-        await versionsStop.CancelAsync().ConfigureAwait(false);
 
         var verdict = BrewBundleCheck.Parse(run);
         if (verdict.Failure is { } failure)
         {
-            results.AddRange(BackendResults.AllFailed(listed, failure, run.Stderr.Trim() is { Length: > 0 } e ? e : null));
-            return results;
+            return BackendResults.AllFailed(listed, failure, run.Stderr.Trim() is { Length: > 0 } e ? e : null);
         }
 
-        foreach (var item in listed)
-        {
-            results.Add(verdict.IsMissing(item.Native!)
-                ? new ItemResult(item, ItemState.Missing, $"Not installed ({Describe(item.Native!)} in the {brewfileName}).")
-                : new ItemResult(item, ItemState.Ok, "Installed.") { Version = info?.Find(item.Native!) });
-        }
-
-        return results;
+        return [.. listed.Select(item => verdict.IsMissing(item.Native!)
+            ? new ItemResult(item, ItemState.Missing, $"Not installed ({Describe(item.Native!)} in the {name}).")
+            : new ItemResult(item, ItemState.Ok, "Installed.") { Version = info?.Find(item.Native!) })];
     }
 
     /// <summary>Every installed package's versions, read beside the check (it takes about a second, the check

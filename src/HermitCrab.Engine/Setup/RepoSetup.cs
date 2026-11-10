@@ -15,6 +15,12 @@ namespace HermitCrab.Engine.Setup;
 public sealed record SetupResult(string? Problem, string? Summary = null)
 {
     public bool Ok => Problem is null;
+
+    /// <summary>The step worked so far, but chezmoi needs to know which of these profiles this machine is before it
+    /// can finish (<see cref="RepoSetup.ChooseProfileAsync"/>).</summary>
+    public IReadOnlyList<string>? ProfileChoices { get; init; }
+
+    public bool NeedsProfile => ProfileChoices is not null;
 }
 
 /// <summary>What a scan of this machine found. Nothing here has been written anywhere.</summary>
@@ -52,7 +58,9 @@ public static class RepoSetup
         ".config/fish/config.fish", ".wezterm.lua",
     ];
 
-    /// <summary>Clone <paramref name="repo"/> (a GitHub username, or any repo URL) as the spec repo.</summary>
+    /// <summary>Clone <paramref name="repo"/> (a GitHub username, or any repo URL) as the spec repo. When the repo has
+    /// profiles and this machine has none yet, the result <see cref="SetupResult.NeedsProfile"/>: chezmoi has cloned it
+    /// and stopped at its question, which <see cref="ChooseProfileAsync"/> answers.</summary>
     public static async Task<SetupResult> CloneAsync(ITransport transport, TargetInfo target, string sourceDirectory, string repo, CancellationToken ct = default)
     {
         repo = repo.Trim();
@@ -62,15 +70,106 @@ public static class RepoSetup
         }
 
         var run = await ChezmoiInitAsync(transport, target, sourceDirectory, ["--", repo], ct).ConfigureAwait(false);
-        return run.Ok
-            ? new SetupResult(null, $"Cloned {repo}. Nothing has been applied yet.")
-            : new SetupResult(Why(run, $"chezmoi couldn't clone {repo}."));
+        var shown = Shown(repo);
+        if (run.Ok)
+        {
+            return new SetupResult(null, $"Cloned {shown}. Nothing has been applied yet.");
+        }
+
+        // With no terminal, chezmoi clones and then fails at the first question its config template asks, naming the
+        // call (`at <promptChoiceOnce . "profile" …>`). Only when that's the profile question is the answer all that's
+        // missing; another question first is chezmoi's error to report.
+        if (run.Failure == CliFailure.ExitCode && run.Stderr.Contains("<promptChoiceOnce . \"profile\"", StringComparison.Ordinal)
+            && await Profiles.ReadPromptAsync(transport, target, sourceDirectory, ct).ConfigureAwait(false) is { } prompt)
+        {
+            // Only names HermitCrab can save are offered; a choice with anything else in it couldn't be chosen anyway,
+            // and showing it would put whatever it holds on the terminal.
+            var choices = prompt.Choices.Where(Profiles.IsValidName).ToList();
+            return choices.Count == 0
+                ? new SetupResult($"Cloned {shown}, but none of the profiles in {prompt.Template} is a name HermitCrab can use: letters, digits, dots, dashes and underscores.")
+                : new SetupResult(null, $"Cloned {shown}.") { ProfileChoices = choices };
+        }
+
+        return new SetupResult(Why(run, $"chezmoi couldn't clone {shown}."));
     }
 
-    /// <summary>Start a spec repo and draft it from this machine. <paramref name="onStep"/> gets what it's doing.</summary>
-    public static async Task<SetupResult> CreateFromMachineAsync(
-        ITransport transport, TargetInfo target, string sourceDirectory, Action<string>? onStep = null, CancellationToken ct = default)
+    /// <summary>A repo as it's safe to show: a URL's user name and password (a token pasted into it) left out.</summary>
+    internal static string Shown(string repo) =>
+        Uri.TryCreate(repo, UriKind.Absolute, out var uri) && uri.UserInfo.Length > 0
+            ? new UriBuilder(uri) { UserName = "", Password = "" }.Uri.ToString()
+            : repo;
+
+    /// <summary>Answer the repo's profile question with <paramref name="profile"/>, through <c>chezmoi init</c>, which
+    /// keeps it in this machine's chezmoi config. Only one of the profiles the question offers: chezmoi takes any answer.</summary>
+    public static async Task<SetupResult> ChooseProfileAsync(ITransport transport, TargetInfo target, string sourceDirectory, string profile, CancellationToken ct = default)
     {
+        if (await Profiles.ReadPromptAsync(transport, target, sourceDirectory, ct).ConfigureAwait(false) is not { } prompt)
+        {
+            return new SetupResult("The repo's chezmoi config template doesn't ask for a profile.");
+        }
+
+        if (!prompt.Choices.Contains(profile, StringComparer.Ordinal))
+        {
+            return new SetupResult($"{profile} isn't one of the repo's profiles: {string.Join(", ", prompt.Choices)}.");
+        }
+
+        // chezmoi reads --promptChoice as comma-separated prompt=answer pairs, keyed by the question's text.
+        if (prompt.Prompt.Contains(',') || prompt.Prompt.Contains('='))
+        {
+            return new SetupResult($"The question in {prompt.Template} has a comma or = in it, which chezmoi can't be given an answer for. Run chezmoi init in a terminal to answer it.");
+        }
+
+        // The answer also names this machine's Brewfile.<profile>, so a comma (another pair) or a path can't be one.
+        if (!Profiles.IsValidName(profile))
+        {
+            return new SetupResult($"{profile} can't be a profile: use letters, digits, dots, dashes and underscores. Rename it in {prompt.Template}.");
+        }
+
+        // promptChoiceOnce keeps a profile this machine already has, and init still exits 0 (chezmoi 2.73.3), so the
+        // answer is read back. If chezmoi kept the old one, --prompt asks again; it asks every *Once question again,
+        // so it's only for that case.
+        var answer = $"{prompt.Prompt}={profile}";
+        var run = await ChezmoiInitAsync(transport, target, sourceDirectory, ["--promptChoice", answer], ct).ConfigureAwait(false);
+        if (!run.Ok)
+        {
+            return new SetupResult(Why(run, "chezmoi couldn't save the profile."));
+        }
+
+        var saved = await Profiles.ReadMachineProfileAsync(transport, target, sourceDirectory, ct).ConfigureAwait(false);
+        if (saved.Problem is null && saved.Profile != profile)
+        {
+            run = await ChezmoiInitAsync(transport, target, sourceDirectory, ["--prompt", "--promptChoice", answer], ct).ConfigureAwait(false);
+            if (!run.Ok)
+            {
+                return new SetupResult(Why(run, "chezmoi couldn't change the profile."));
+            }
+
+            saved = await Profiles.ReadMachineProfileAsync(transport, target, sourceDirectory, ct).ConfigureAwait(false);
+        }
+
+        if (saved.Problem is { } problem)
+        {
+            return new SetupResult($"chezmoi ran, but couldn't say which profile it saved: {problem}");
+        }
+
+        return saved.Profile == profile
+            ? new SetupResult(null, $"This machine is the {profile} profile. Nothing has been applied yet.")
+            : new SetupResult($"chezmoi kept this machine's profile as {(saved.Profile is { } kept ? Profiles.Printable(kept) : "none")}, not {profile}. Run chezmoi init --prompt in a terminal to change it.");
+    }
+
+    /// <summary>Start a spec repo and draft it from this machine, as <paramref name="profile"/>: the repo's first
+    /// profile, which chezmoi then keeps as this machine's. <paramref name="onStep"/> gets what it's doing.</summary>
+    public static async Task<SetupResult> CreateFromMachineAsync(
+        ITransport transport, TargetInfo target, string sourceDirectory, Action<string>? onStep = null, string profile = Profiles.DefaultProfile, CancellationToken ct = default)
+    {
+        profile = profile.Trim();
+        if (!Profiles.IsValidName(profile))
+        {
+            return new SetupResult(profile.Length == 0
+                ? "Name this machine's profile first, such as standard."
+                : $"{profile} can't be a profile: use letters, digits, dots, dashes and underscores.");
+        }
+
         // The scan first: if it can't say what's installed, nothing has been created to clear up.
         var scan = await ScanAsync(transport, target, onStep, ct).ConfigureAwait(false);
         if (scan.Problem is { } problem)
@@ -86,9 +185,42 @@ public static class RepoSetup
         }
 
         onStep?.Invoke("Writing the draft…");
-        await WriteDraftAsync(transport, target, sourceDirectory, scan, ct).ConfigureAwait(false);
+        await WriteDraftAsync(transport, target, sourceDirectory, scan, profile, ct).ConfigureAwait(false);
+
+        // chezmoi asks the new template's question once; answer it, so this machine's config says which profile it is.
+        // init then writes the config from the template, so a config of the user's own is set aside first, not lost.
+        onStep?.Invoke($"Saving this machine as the {profile} profile…");
+        var keptAt = await SetConfigAsideAsync(transport, target, sourceDirectory, ct).ConfigureAwait(false);
+        var chosen = await ChooseProfileAsync(transport, target, sourceDirectory, profile, ct).ConfigureAwait(false);
+        var kept = keptAt is null ? "" : $" Your chezmoi config is now the repo's template; the one you had is at {keptAt}.";
+        if (!chosen.Ok)
+        {
+            return chosen with { Problem = chosen.Problem + kept };
+        }
+
         var dotfiles = scan.Dotfiles.Count == 0 ? "" : $" Found {scan.Dotfiles.Count} dotfile(s) you can add.";
-        return new SetupResult(null, $"Drafted from this machine: {scan.Packages} package(s).{dotfiles}");
+        return new SetupResult(null, $"Drafted from this machine, as the {profile} profile: {scan.Packages} package(s).{dotfiles}{kept}");
+    }
+
+    /// <summary>Move chezmoi's config file, if there is one, to a backup beside it, and say where; null when there was
+    /// none. A backup already there is never overwritten.</summary>
+    private static async Task<string?> SetConfigAsideAsync(ITransport transport, TargetInfo target, string sourceDirectory, CancellationToken ct)
+    {
+        var machine = await Profiles.ReadMachineProfileAsync(transport, target, sourceDirectory, ct).ConfigureAwait(false);
+        if (machine.ConfigFile is not { } config || await transport.ReadFileAsync(config, ct).ConfigureAwait(false) is not { } text)
+        {
+            return null;
+        }
+
+        var backup = $"{config}.before-hermitcrab";
+        for (var n = 2; await transport.ReadFileAsync(backup, ct).ConfigureAwait(false) is not null; n++)
+        {
+            backup = $"{config}.before-hermitcrab-{n}";
+        }
+
+        await transport.WriteFileAsync(backup, text, ct).ConfigureAwait(false);
+        await transport.DeleteFileAsync(config, ct).ConfigureAwait(false);
+        return backup;
     }
 
     /// <summary>What's on this machine. A package manager that isn't here leaves its file out; one that's here and
@@ -147,11 +279,19 @@ public static class RepoSetup
         return dotfiles;
     }
 
-    /// <summary>Write the spec repo's files for <paramref name="scan"/>, leaving any file that's already there.</summary>
-    public static async Task WriteDraftAsync(ITransport transport, TargetInfo target, string sourceDirectory, MachineScan scan, CancellationToken ct = default)
+    /// <summary>Write the spec repo's files for <paramref name="scan"/>, leaving any file that's already there. The
+    /// packages go in the shared files; <paramref name="profile"/> is the one profile the config template offers.</summary>
+    public static async Task WriteDraftAsync(
+        ITransport transport, TargetInfo target, string sourceDirectory, MachineScan scan, string profile = Profiles.DefaultProfile, CancellationToken ct = default)
     {
         await WriteNewAsync(SpecLoader.FileName, Spec(scan)).ConfigureAwait(false);
-        await WriteNewAsync(".chezmoiignore", $"{SpecLoader.FileName}\n{Workspace.BrewfileName}\n{Workspace.WingetConfigurationName}\n{FleetFile.DirectoryName}/**\n").ConfigureAwait(false);
+        await WriteNewAsync(".chezmoiignore",
+            $"{SpecLoader.FileName}\n{Workspace.BrewfileName}\n{Workspace.WingetConfigurationName}\n{string.Join("\n", Workspace.ProfileFilePatterns)}\n{FleetFile.DirectoryName}/**\n").ConfigureAwait(false);
+        if (await Profiles.ReadPromptAsync(transport, target, sourceDirectory, ct).ConfigureAwait(false) is null)
+        {
+            await WriteNewAsync(Profiles.TemplateNames[0], Profiles.Template([profile])).ConfigureAwait(false);
+        }
+
         if (scan.Brewfile is { } brewfile)
         {
             await WriteNewAsync(Workspace.BrewfileName, brewfile).ConfigureAwait(false);
@@ -268,19 +408,37 @@ public static class RepoSetup
         run.Failure == CliFailure.TimedOut ? $"{fallback} It didn't finish in time." : BackendResults.FirstLine(run.Message(fallback));
 
     // run_onchange_: chezmoi re-runs it when the hash in its comment changes, which is what a package fix relies on.
-    private const string BrewScript = """
+    // The shared file, then this machine's profile's when there is one; its hash is in the script too, so a change to
+    // either runs it again. `and` stops at a machine with no profile, before `.profile` would be an error. Both run
+    // even when the first fails, and either failing fails the script: chezmoi records a script that exits 0 as done,
+    // and a run_onchange_ one wouldn't run again until a file changed.
+    internal const string BrewScript = """
         {{ if ne .chezmoi.os "windows" -}}
         #!/bin/sh
         # Runs again whenever the Brewfile changes: {{ include "Brewfile" | sha256sum }}
-        brew bundle --file="{{ .chezmoi.sourceDir }}/Brewfile" --no-upgrade
+        status=0
+        brew bundle --file="{{ .chezmoi.sourceDir }}/Brewfile" --no-upgrade || status=1
+        {{ if and (hasKey . "profile") (stat (joinPath .chezmoi.sourceDir (printf "Brewfile.%s" .profile))) -}}
+        # And this machine's profile, {{ .profile }}: {{ include (printf "Brewfile.%s" .profile) | sha256sum }}
+        brew bundle --file="{{ .chezmoi.sourceDir }}/Brewfile.{{ .profile }}" --no-upgrade || status=1
+        {{ end -}}
+        exit $status
         {{ end -}}
 
         """;
 
-    private const string WingetScript = """
+    internal const string WingetScript = """
         {{ if eq .chezmoi.os "windows" -}}
         # Runs again whenever the configuration changes: {{ include "configuration.dsc.yaml" | sha256sum }}
+        $failed = $false
         winget configure -f "{{ .chezmoi.sourceDir }}\configuration.dsc.yaml" --accept-configuration-agreements
+        if ($LASTEXITCODE -ne 0) { $failed = $true }
+        {{ if and (hasKey . "profile") (stat (joinPath .chezmoi.sourceDir (printf "configuration.%s.dsc.yaml" .profile))) -}}
+        # And this machine's profile, {{ .profile }}: {{ include (printf "configuration.%s.dsc.yaml" .profile) | sha256sum }}
+        winget configure -f "{{ .chezmoi.sourceDir }}\configuration.{{ .profile }}.dsc.yaml" --accept-configuration-agreements
+        if ($LASTEXITCODE -ne 0) { $failed = $true }
+        {{ end -}}
+        if ($failed) { exit 1 }
         {{ end -}}
 
         """;

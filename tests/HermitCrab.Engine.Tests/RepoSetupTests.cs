@@ -15,7 +15,7 @@ public sealed class RepoSetupTests
     private static FakeTransport Machine()
     {
         var transport = new FakeTransport()
-            .Expect(c => c.Arguments.Contains("init"), Results.Ok())
+            .WithChezmoiProfiles()
             .Expect(c => c.Arguments.Contains("bundle"), Results.Ok(Dump));
         transport.Target = transport.Target with { HomeDirectory = "/Users/tester" };
         return transport;
@@ -74,10 +74,10 @@ public sealed class RepoSetupTests
         var result = await Draft(transport);
 
         result.Ok.Should().BeTrue();
-        result.Summary.Should().Be("Drafted from this machine: 2 package(s).");
+        result.Summary.Should().Be("Drafted from this machine, as the standard profile: 2 package(s).");
         transport.Files[$"{Source}/Brewfile"].Should().Be(Dump);
         BrewfileParser.Parse(transport.Files[$"{Source}/Brewfile"]).Entries.Should().HaveCount(2);
-        transport.Files[$"{Source}/.chezmoiignore"].Should().Be("hermitcrab.yaml\nBrewfile\nconfiguration.dsc.yaml\nfleet/**\n");
+        transport.Files[$"{Source}/.chezmoiignore"].Should().Be("hermitcrab.yaml\nBrewfile\nconfiguration.dsc.yaml\nBrewfile.*\nconfiguration.*.dsc.yaml\nfleet/**\n");
         transport.Files[$"{Source}/.chezmoiscripts/run_onchange_install-packages.sh.tmpl"].Should().Contain("brew bundle", "what the fixer looks for");
         SpecLoader.Parse(transport.Files[$"{Source}/hermitcrab.yaml"]).Diagnostics.Should().BeEmpty();
     }
@@ -154,7 +154,7 @@ public sealed class RepoSetupTests
     public async Task With_no_package_manager_the_spec_is_still_written()
     {
         var transport = new FakeTransport()
-            .Expect(c => c.Arguments.Contains("init"), Results.Ok())
+            .WithChezmoiProfiles()
             .Expect(c => c.Arguments.Contains("bundle"), Results.NotStarted());
 
         var result = await RepoSetup.CreateFromMachineAsync(transport, transport.Target, "/repo");
@@ -184,7 +184,7 @@ public sealed class RepoSetupTests
     {
         var transport = new FakeTransport();
         transport.Target = transport.Target with { Os = TargetOs.Windows, HomeDirectory = @"C:\Users\t", TempDirectory = @"C:\t" };
-        transport.Expect(c => c.Arguments.Contains("init"), Results.Ok())
+        transport.WithChezmoiProfiles(configFile: @"C:\Users\t\.config\chezmoi\chezmoi.toml")
             .Expect(c => c.Executable == "winget", c =>
             {
                 transport.WithFile(c.Arguments[2], WingetExport);
@@ -193,9 +193,262 @@ public sealed class RepoSetupTests
 
         var result = await RepoSetup.CreateFromMachineAsync(transport, transport.Target, @"C:\src");
 
-        result.Summary.Should().Be("Drafted from this machine: 2 package(s).");
+        result.Summary.Should().Be("Drafted from this machine, as the standard profile: 2 package(s).");
         transport.Files[@"C:\src\configuration.dsc.yaml"].Should().Contain("id: Git.Git");
         transport.Files.Keys.Should().Contain(k => k.EndsWith("run_onchange_install-packages.ps1.tmpl", StringComparison.Ordinal));
         transport.Files.Keys.Should().NotContain(k => k.Contains("hermitcrab-export"), "the export is a temporary file");
+    }
+
+    private const string Prompt = "Which profile is this machine";
+
+    [TestMethod]
+    public async Task A_draft_asks_once_which_profile_and_saves_this_machine_as_the_one_named()
+    {
+        var transport = Machine();
+
+        var result = await RepoSetup.CreateFromMachineAsync(transport, transport.Target, Source, profile: " minimal-dev ");
+
+        result.Summary.Should().Be("Drafted from this machine, as the minimal-dev profile: 2 package(s).");
+        var prompt = Profiles.ParsePrompt(transport.Files[$"{Source}/.chezmoi.toml.tmpl"], ".chezmoi.toml.tmpl")!;
+        prompt.Choices.Should().Equal("minimal-dev");
+        transport.Calls.Where(c => c.Arguments.Contains("init")).Select(c => string.Join(" ", c.Arguments)).Should().Equal(
+            $"--source {Source} --no-tty init",
+            $"--source {Source} --no-tty init --promptChoice {Prompt}=minimal-dev");
+        transport.Files.Should().NotContainKey($"{Source}/Brewfile.minimal-dev", "the packages go in the shared Brewfile; profiles split them later");
+    }
+
+    [TestMethod]
+    public async Task The_install_script_runs_the_shared_brewfile_and_the_machines_profiles()
+    {
+        var transport = Machine();
+
+        await Draft(transport);
+
+        var script = transport.Files[$"{Source}/.chezmoiscripts/run_onchange_install-packages.sh.tmpl"];
+        script.Should().Contain("brew bundle --file=\"{{ .chezmoi.sourceDir }}/Brewfile\" --no-upgrade")
+            .And.Contain("brew bundle --file=\"{{ .chezmoi.sourceDir }}/Brewfile.{{ .profile }}\" --no-upgrade")
+            .And.Contain("{{ include (printf \"Brewfile.%s\" .profile) | sha256sum }}", "a change to the profile's file runs it again");
+    }
+
+    [TestMethod]
+    public async Task A_profile_that_cant_name_a_file_stops_the_draft_before_anything_runs()
+    {
+        var transport = Machine();
+
+        var result = await RepoSetup.CreateFromMachineAsync(transport, transport.Target, Source, profile: "my laptop");
+
+        result.Problem.Should().Be("my laptop can't be a profile: use letters, digits, dots, dashes and underscores.");
+        transport.Calls.Should().BeEmpty();
+    }
+
+    /// <summary>Recorded with chezmoi 2.73.3: with no terminal it clones, then fails at the question with EOF.</summary>
+    [TestMethod]
+    public async Task A_clone_whose_repo_asks_for_a_profile_stops_there_and_offers_the_repos_profiles()
+    {
+        var transport = new FakeTransport();
+        transport.Expect(c => c.Arguments.Contains("init"), c =>
+        {
+            transport.WithFile($"{Source}/.chezmoi.toml.tmpl", Profiles.Template(["standard", "minimal-dev"]));
+            return Results.Fail($"{Prompt} (standard/minimal-dev)? chezmoi: template: chezmoi.toml:4:16: executing \"chezmoi.toml\" at <promptChoiceOnce . \"profile\" \"{Prompt}\" (list \"standard\" \"minimal-dev\")>: error calling promptChoiceOnce: EOF");
+        });
+
+        var result = await RepoSetup.CloneAsync(transport, transport.Target, Source, "example-user");
+
+        result.Ok.Should().BeTrue();
+        result.NeedsProfile.Should().BeTrue();
+        result.ProfileChoices.Should().Equal("standard", "minimal-dev");
+    }
+
+    [TestMethod]
+    public async Task A_clone_that_fails_at_another_question_says_so_in_chezmois_words()
+    {
+        var transport = new FakeTransport();
+        transport.Expect(c => c.Arguments.Contains("init"), c =>
+        {
+            transport.WithFile($"{Source}/.chezmoi.toml.tmpl", Profiles.Template(["standard"]));
+            return Results.Fail("chezmoi: template: chezmoi.toml:2:9: error calling promptStringOnce: EOF");
+        });
+
+        var result = await RepoSetup.CloneAsync(transport, transport.Target, Source, "example-user");
+
+        result.NeedsProfile.Should().BeFalse();
+        result.Problem.Should().Be("chezmoi: template: chezmoi.toml:2:9: error calling promptStringOnce: EOF");
+    }
+
+    /// <summary>chezmoi keys --promptChoice by the question's text, not the data key: `profile=…` is ignored (checked
+    /// against chezmoi 2.73.3, which then fails with EOF).</summary>
+    [TestMethod]
+    public async Task Choosing_answers_the_repos_own_question_by_its_text()
+    {
+        var transport = new FakeTransport()
+            .WithFile($"{Source}/.chezmoi.toml.tmpl", """{{ $p := promptChoiceOnce . "profile" "Work or home" (list "work" "home") }}""")
+            .WithChezmoiProfiles();
+
+        var result = await RepoSetup.ChooseProfileAsync(transport, transport.Target, Source, "home");
+
+        result.Summary.Should().Be("This machine is the home profile. Nothing has been applied yet.");
+        transport.Calls.Single(c => c.Arguments.Contains("init")).Arguments.Should().Equal("--source", Source, "--no-tty", "init", "--promptChoice", "Work or home=home");
+    }
+
+    /// <summary>chezmoi takes any answer (2.73.3 saved `bogus` without a word), so HermitCrab checks it.</summary>
+    [TestMethod]
+    public async Task Only_a_profile_the_repo_offers_is_saved()
+    {
+        var transport = new FakeTransport()
+            .WithFile($"{Source}/.chezmoi.toml.tmpl", Profiles.Template(["standard"]))
+            .Expect(c => c.Arguments.Contains("init"), Results.Ok());
+
+        var result = await RepoSetup.ChooseProfileAsync(transport, transport.Target, Source, "bogus");
+
+        result.Problem.Should().Be("bogus isn't one of the repo's profiles: standard.");
+        transport.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task A_question_chezmoi_cant_be_given_an_answer_for_is_refused()
+    {
+        var transport = new FakeTransport()
+            .WithFile($"{Source}/.chezmoi.toml.tmpl", """{{ promptChoiceOnce . "profile" "Work, or home" (list "work" "home") }}""");
+
+        var result = await RepoSetup.ChooseProfileAsync(transport, transport.Target, Source, "work");
+
+        result.Problem.Should().StartWith("The question in .chezmoi.toml.tmpl has a comma or = in it");
+        transport.Calls.Should().BeEmpty();
+    }
+
+    /// <summary>cubic on #13: an earlier choice question's EOF names that call, not the profile's, and offering
+    /// profiles then would leave init failing at the unanswered one.</summary>
+    [TestMethod]
+    public async Task A_clone_stopped_at_another_choice_says_so_rather_than_offering_profiles()
+    {
+        var transport = new FakeTransport();
+        transport.Expect(c => c.Arguments.Contains("init"), c =>
+        {
+            transport.WithFile($"{Source}/.chezmoi.toml.tmpl", Profiles.Template(["standard"]));
+            return Results.Fail("Which shell (zsh/fish)? chezmoi: template: chezmoi.toml:2:9: executing \"chezmoi.toml\" at <promptChoiceOnce . \"shell\" \"Which shell\" (list \"zsh\" \"fish\")>: error calling promptChoiceOnce: EOF");
+        });
+
+        var result = await RepoSetup.CloneAsync(transport, transport.Target, Source, "example-user");
+
+        result.NeedsProfile.Should().BeFalse();
+        result.Problem.Should().Contain("<promptChoiceOnce . \"shell\"");
+    }
+
+    /// <summary>cubic on #13: --promptChoice splits on commas, so "a,b" would be read as a second pair.</summary>
+    [TestMethod]
+    public async Task A_listed_profile_chezmoi_cant_be_given_is_refused()
+    {
+        var transport = new FakeTransport()
+            .WithFile($"{Source}/.chezmoi.toml.tmpl", """{{ promptChoiceOnce . "profile" "Profile" (list "a,b" "c") }}""")
+            .Expect(c => c.Arguments.Contains("init"), Results.Ok());
+
+        var result = await RepoSetup.ChooseProfileAsync(transport, transport.Target, Source, "a,b");
+
+        result.Problem.Should().Be("a,b can't be a profile: use letters, digits, dots, dashes and underscores. Rename it in .chezmoi.toml.tmpl.");
+        transport.Calls.Should().BeEmpty();
+    }
+
+    /// <summary>cubic on #13: chezmoi records a script that exits 0 as done, so a failed shared install followed by a
+    /// working profile one must still fail, or the run_onchange_ script never runs again.</summary>
+    [TestMethod]
+    public void Either_install_failing_fails_the_script()
+    {
+        RepoSetup.BrewScript.Should().Contain("/Brewfile\" --no-upgrade || status=1")
+            .And.Contain("/Brewfile.{{ .profile }}\" --no-upgrade || status=1")
+            .And.Contain("exit $status");
+        RepoSetup.WingetScript.Split("if ($LASTEXITCODE -ne 0) { $failed = $true }").Should().HaveCount(3, "checked after both");
+        RepoSetup.WingetScript.Should().Contain("if ($failed) { exit 1 }");
+    }
+
+    private const string ConfigFile = "/Users/tester/.config/chezmoi/chezmoi.toml";
+
+    /// <summary>Baz on #13, checked against chezmoi 2.73.3: with a profile already saved, init --promptChoice exits 0
+    /// and keeps the old one. The answer is read back, and asked again with --prompt.</summary>
+    [TestMethod]
+    public async Task A_profile_chezmoi_kept_is_asked_again_and_read_back()
+    {
+        var transport = new FakeTransport()
+            .WithFile($"{Source}/.chezmoi.toml.tmpl", Profiles.Template(["standard", "minimal-dev"]))
+            .WithChezmoiProfiles(saved: "standard");
+
+        var result = await RepoSetup.ChooseProfileAsync(transport, transport.Target, Source, "minimal-dev");
+
+        result.Summary.Should().Be("This machine is the minimal-dev profile. Nothing has been applied yet.");
+        transport.Calls.Where(c => c.Arguments.Contains("init")).Select(c => string.Join(" ", c.Arguments.Skip(4))).Should().Equal(
+            $"--promptChoice {Prompt}=minimal-dev",
+            $"--prompt --promptChoice {Prompt}=minimal-dev");
+    }
+
+    [TestMethod]
+    public async Task A_profile_chezmoi_wont_change_is_reported_not_claimed()
+    {
+        var transport = new FakeTransport()
+            .WithFile($"{Source}/.chezmoi.toml.tmpl", Profiles.Template(["standard", "minimal-dev"]))
+            .Expect(c => c.Arguments.Contains("init"), Results.Ok())
+            .Expect(c => c.Arguments.Contains("data"), Results.Ok("""{"profile":"standard"}"""));
+
+        var result = await RepoSetup.ChooseProfileAsync(transport, transport.Target, Source, "minimal-dev");
+
+        result.Problem.Should().Be("chezmoi kept this machine's profile as standard, not minimal-dev. Run chezmoi init --prompt in a terminal to change it.");
+    }
+
+    /// <summary>Baz on #13: init writes chezmoi's config from the new template, so a config of the user's own is moved
+    /// aside first, and the summary says where. An earlier backup is never overwritten.</summary>
+    [TestMethod]
+    public async Task A_draft_sets_an_existing_chezmoi_config_aside_and_says_where()
+    {
+        var transport = Machine()
+            .WithFile(ConfigFile, "[diff]\n    pager = \"less\"\n")
+            .WithFile($"{ConfigFile}.before-hermitcrab", "an older backup\n");
+
+        var result = await Draft(transport);
+
+        result.Summary.Should().EndWith($" Your chezmoi config is now the repo's template; the one you had is at {ConfigFile}.before-hermitcrab-2.");
+        transport.Files[$"{ConfigFile}.before-hermitcrab-2"].Should().Be("[diff]\n    pager = \"less\"\n");
+        transport.Files[$"{ConfigFile}.before-hermitcrab"].Should().Be("an older backup\n");
+        transport.Files.Should().NotContainKey(ConfigFile, "moved, so init writes the template's in its place");
+    }
+
+    [TestMethod]
+    public async Task A_draft_with_no_chezmoi_config_yet_has_nothing_to_set_aside()
+    {
+        var transport = Machine();
+
+        var result = await Draft(transport);
+
+        result.Summary.Should().NotContain("chezmoi config");
+        transport.Files.Keys.Should().NotContain(k => k.Contains("before-hermitcrab"));
+    }
+
+    /// <summary>Baz on #13: a token pasted into the URL stays out of what HermitCrab shows.</summary>
+    [TestMethod]
+    public async Task A_repo_urls_credentials_are_left_out_of_what_is_shown()
+    {
+        var transport = Machine();
+
+        var cloned = await RepoSetup.CloneAsync(transport, transport.Target, Source, "https://me:ghp_secret@github.com/me/dots.git");
+        var failed = await RepoSetup.CloneAsync(new FakeTransport().Expect(c => c.Arguments.Contains("init"), Results.Fail("")),
+            transport.Target, Source, "https://me:ghp_secret@github.com/me/dots.git");
+
+        cloned.Summary.Should().Be("Cloned https://github.com/me/dots.git. Nothing has been applied yet.");
+        failed.Problem.Should().NotContain("ghp_secret").And.NotContain("me:");
+        transport.Calls.Single().Arguments.Should().EndWith("https://me:ghp_secret@github.com/me/dots.git", "chezmoi still gets the URL as typed");
+        RepoSetup.Shown("example-user").Should().Be("example-user");
+    }
+
+    /// <summary>Baz on #13: only choices HermitCrab can save are offered, so nothing else in the template reaches the screen.</summary>
+    [TestMethod]
+    public async Task Only_choices_that_are_profile_names_are_offered()
+    {
+        var transport = new FakeTransport();
+        transport.Expect(c => c.Arguments.Contains("init"), c =>
+        {
+            transport.WithFile($"{Source}/.chezmoi.toml.tmpl", "{{ promptChoiceOnce . \"profile\" \"P\" (list \"standard\" \"evil\\u001b[2J\" \"a b\") }}");
+            return Results.Fail("at <promptChoiceOnce . \"profile\" \"P\" (list …)>: error calling promptChoiceOnce: EOF");
+        });
+
+        var result = await RepoSetup.CloneAsync(transport, transport.Target, Source, "example-user");
+
+        result.ProfileChoices.Should().Equal("standard");
     }
 }

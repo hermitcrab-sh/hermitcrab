@@ -239,4 +239,37 @@ public sealed class SpecLoaderTests
         missing.Spec.Should().BeNull();
         Errors(missing).Should().Equal("error: No spec file at /elsewhere/hermitcrab.yaml.");
     }
+
+    [TestMethod]
+    public void Profiles_are_a_list_or_one_bare_name_and_none_means_every_profile()
+    {
+        var items = Parse("""
+            items:
+              - id: docker-signin
+                kind: manual
+                profiles: [standard, minimal-dev]
+              - id: big-screen
+                kind: wish
+                profiles: standard
+              - id: everywhere
+                kind: manual
+            """).Spec!.Items;
+
+        items[0].Profiles.Should().Equal("standard", "minimal-dev");
+        items[1].Profiles.Should().Equal("standard");
+        items[2].Profiles.Should().BeEmpty();
+        items[2].AppliesToProfile(null).Should().BeTrue("an item for every profile applies to a machine with none too");
+        items[1].AppliesToProfile("minimal-dev").Should().BeFalse();
+        items[1].AppliesToProfile(null).Should().BeFalse();
+        items[0].AppliesToProfile("minimal-dev").Should().BeTrue();
+    }
+
+    [TestMethod]
+    public void A_profile_that_cant_name_a_file_or_a_mapping_is_an_error()
+    {
+        Errors(Parse("items:\n  - id: a\n    kind: manual\n    profiles: [\"../x\"]\n"))
+            .Should().Equal("4:16: error: Item `a`: `../x` can't be a profile: use letters, digits, dots, dashes and underscores.");
+        Errors(Parse("items:\n  - id: a\n    kind: manual\n    profiles: {standard: true}\n"))
+            .Should().Equal("4:15: error: Item `a`: `profiles` must be a list such as [standard, minimal-dev].");
+    }
 }
