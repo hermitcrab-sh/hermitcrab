@@ -23,10 +23,11 @@ public static class StartupContent
     /// <summary>
     /// Is this the first run? Either chezmoi can't name a source directory (it isn't installed), or it names one
     /// that holds nothing: <c>chezmoi source-path</c> answers <c>~/.local/share/chezmoi</c> even before
-    /// <c>chezmoi init</c> has made it, so the workspace loads, empty.
+    /// <c>chezmoi init</c> has made it, so the workspace loads, empty. A repo with a spec is set up, even with
+    /// nothing in it yet.
     /// </summary>
     public static bool IsFirstRun(WorkspaceLoad load) =>
-        load.Workspace is { Items.Count: 0 }
+        (load.Workspace is { Items.Count: 0 } && load.Diagnostics.Any(d => d.Message.StartsWith($"No {SpecLoader.FileName} in", StringComparison.Ordinal)))
         || load.Diagnostics.Any(d => d.Message.StartsWith("Couldn't find the spec repo", StringComparison.Ordinal));
 
     /// <summary>The load-failed screen for a load that threw (an I/O or permissions error reading the target), so
@@ -35,6 +36,9 @@ public static class StartupContent
         new(null, [new SpecDiagnostic(DiagnosticSeverity.Error, UnreadablePrefix + error.Message, null)], source ?? "the spec repo");
 
     private const string UnreadablePrefix = "Couldn't read it: ";
+
+    /// <summary>Can the welcome screen set up a repo itself? It needs chezmoi, and a workspace means chezmoi answered.</summary>
+    public static bool CanSetUp(WorkspaceLoad load) => IsFirstRun(load) && load.Workspace is not null;
 
     /// <summary>The welcome or load-failed box's title and lines, wrapped to <paramref name="inner"/> columns.</summary>
     public static (string Title, List<List<Seg>> Lines) Content(WorkspaceLoad load, int inner)
@@ -50,13 +54,12 @@ public static class StartupContent
             Add(lines, load.Workspace is { } empty
                 ? $"{empty.Context.SourceDirectory} has no hermitcrab.yaml, no package files and no dotfiles yet."
                 : load.Diagnostics[0].Message, Tokens.DriftedFg, inner);
-            lines.Add([]);
-            lines.Add([new("To start:", Tokens.Neutral400)]);
-            Step(lines, "chezmoi init <your-dotfiles-repo>", "if you already keep one", inner);
-            Step(lines, "chezmoi init", "to start an empty one", inner);
-            Step(lines, "hermitcrab --source <dir>", "to point at a repo somewhere else", inner);
-            lines.Add([]);
-            Add(lines, "Then press r.", Tokens.Neutral400, inner);
+            if (!CanSetUp(load))
+            {
+                lines.Add([]);
+                Add(lines, "Install chezmoi, then press r. Or point at a repo somewhere else:", Tokens.Neutral400, inner);
+                Step(lines, "hermitcrab --source <dir>", "", inner);
+            }
         }
         else
         {

@@ -13,7 +13,7 @@ namespace HermitCrab.Tui.Views.Settings;
 /// The Settings screen. Its controls bind to <see cref="SettingsViewModel"/> (the panes' <c>DataContext</c>; the
 /// view's own is the shell, which says the width and whether Settings is showing). Here: the panes placed for the
 /// width (the design's rule: Sections and help beside the form from 120 columns, the help under it below), the
-/// caption's path cut to the room, a blank line above a new section and above the text field, and keyboard focus
+/// caption's path cut to the room, a blank line above a new section and around the radios and the text field, and keyboard focus
 /// on the highlighted row, or in the field's text box while it's being edited.
 /// </summary>
 public sealed partial class SettingsView : UserControl
@@ -32,9 +32,18 @@ public sealed partial class SettingsView : UserControl
         // click on the row would: an open edit is kept first, as ↵ keeps it, and focus follows the selection.
         Rows.AddHandler(Button.ClickEvent, (_, e) =>
         {
-            if (e.Source is CheckBox { DataContext: SettingRow row } && _settings is { } settings)
+            if (_settings is not { } settings)
+            {
+                return;
+            }
+
+            if (e.Source is CheckBox { DataContext: SettingRow row })
             {
                 settings.Selected = row;
+            }
+            else if (e.Source is RadioButton { DataContext: SettingChoice choice })
+            {
+                settings.Selected = choice.Row;
             }
         });
         SizeChanged += (_, _) => Place();
@@ -135,8 +144,9 @@ public sealed partial class SettingsView : UserControl
             return;
         }
 
-        var newSection = index > 0 && Rows.Items[index - 1] is SettingRow above && above.Section != row.Section;
-        container.Margin = newSection || row.IsText ? new Thickness(0, 1, 0, 0) : default;
+        var above = index > 0 ? Rows.Items[index - 1] as SettingRow : null;
+        var apart = above is not null && (above.Section != row.Section || above.IsChoice);
+        container.Margin = apart || row.IsText ? new Thickness(0, 1, 0, 0) : default;
         container.Classes.Set("field", row.IsText);
     }
 

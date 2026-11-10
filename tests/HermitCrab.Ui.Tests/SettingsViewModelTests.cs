@@ -38,7 +38,7 @@ public sealed class SettingsViewModelTests
         shell.View.Should().Be(ShellView.Settings);
         var settings = shell.Settings!;
         settings.Rows.Where(r => r.Kind == SettingKind.Backend).Select(r => r.Label).Should().Equal("chezmoi", "brew", "winget");
-        settings.Selected.Label.Should().Be("Run all checks on launch", "the selection stays where it was while the backends loaded");
+        settings.Selected.Label.Should().Be("Group status by", "the selection stays where it was while the backends loaded");
 
         await shell.HandleKeyAsync(KeyPress.Named(KeyName.Escape));
         shell.View.Should().Be(ShellView.Status);
@@ -85,6 +85,11 @@ public sealed class SettingsViewModelTests
         await shell.HandleKeyAsync(KeyPress.Of(' '));
         prefs.Status.ConfirmFixAll.Should().BeFalse();
         shell.Status.Options.ConfirmFixAll.Should().BeFalse("Fix all stops asking straight away");
+
+        await shell.HandleKeyAsync(KeyPress.Of('j'));
+        await shell.HandleKeyAsync(KeyPress.Of(' '));
+        prefs.Status.CommitTicks.Should().BeTrue();
+        shell.Status.Options.CommitTicks.Should().BeTrue();
 
         await shell.HandleKeyAsync(KeyPress.Of('j'));
         await shell.HandleKeyAsync(KeyPress.Of(' '));

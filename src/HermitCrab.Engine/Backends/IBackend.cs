@@ -12,7 +12,11 @@ namespace HermitCrab.Engine.Backends;
 /// <param name="SourceDirectory">The spec repo (chezmoi source) on the target: where <c>hermitcrab.yaml</c>,
 /// the native files and the setting scripts live, and the working directory for check commands.</param>
 /// <param name="Fleet">This machine's fleet state, for manual ticks.</param>
-public sealed record CheckContext(ITransport Transport, TargetInfo Target, string SourceDirectory, FleetState Fleet);
+public sealed record CheckContext(ITransport Transport, TargetInfo Target, string SourceDirectory, FleetState Fleet)
+{
+    /// <summary>The tools turned off in Settings › Backends, by name (<c>chezmoi</c>, <c>brew</c>, <c>winget</c>).</summary>
+    public IReadOnlySet<string> DisabledBackends { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+}
 
 /// <summary>
 /// One tool that knows how to check a kind of item. A backend is handed only items it <see cref="Handles"/> and

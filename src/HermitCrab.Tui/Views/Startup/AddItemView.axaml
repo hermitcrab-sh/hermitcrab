@@ -1,0 +1,132 @@
+<!-- The Add item screen (AddItemViewModel), a box of its own over the status screen: the kind as RadioButtons, then
+     the fields, each TextBox in a frame lit while it has the keys. Check and Set show for a setting only. The window takes the keys (ShellWindow.AddItemKey). -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
+             xmlns:su="clr-namespace:HermitCrab.Ui.Setup;assembly=HermitCrab.Ui"
+             xmlns:se="clr-namespace:HermitCrab.Engine.Setup;assembly=HermitCrab.Engine"
+             x:Class="HermitCrab.Tui.Views.Startup.AddItemView"
+             x:DataType="su:AddItemViewModel"
+             Focusable="True"
+             Background="{DynamicResource Hc.Bg}">
+  <UserControl.Resources>
+    <!-- As in Settings: the design's radios. -->
+    <x:String x:Key="ThemeRadioButtonNotSelectedSymbol">( )</x:String>
+    <x:String x:Key="ThemeRadioButtonSelectedSymbol">(•)</x:String>
+  </UserControl.Resources>
+  <UserControl.Styles>
+    <Style Selector="RadioButton.kind">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral500}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hc.Neutral500}" />
+      <Setter Property="Margin" Value="0,0,2,0" />
+    </Style>
+    <Style Selector="RadioButton.kind:checked">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Accent200}" />
+    </Style>
+    <Style Selector="Border.field">
+      <Setter Property="BorderBrush" Value="{DynamicResource Hc.Neutral800}" />
+    </Style>
+    <Style Selector="Border.field.editing">
+      <Setter Property="BorderBrush" Value="{DynamicResource Hc.Accent}" />
+    </Style>
+    <Style Selector="TextBlock.label">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral400}" />
+    </Style>
+    <Style Selector="TextBlock.label.editing">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Accent200}" />
+    </Style>
+    <!-- Consolonia's template draws the placeholder in BorderBrush (docs/consolonia-findings.md, finding 12). -->
+    <Style Selector="TextBox.field">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Accent100}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hc.Neutral600}" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="MinHeight" Value="1" />
+    </Style>
+  </UserControl.Styles>
+
+  <hc:Pane Name="Box" IsActive="True" HorizontalAlignment="Center" VerticalAlignment="Center"
+           Background="{DynamicResource Hc.Surface}" Title="{Binding Title}">
+    <Panel>
+    <!-- The picker: the search, the matches, and what the highlighted one will run. -->
+    <Grid Margin="1,0" RowDefinitions="3,1,*,9" IsVisible="{Binding IsBrowsing}">
+      <Border Classes="field editing" BorderThickness="1">
+        <TextBox Name="QueryBox" Classes="field" Margin="1,0" Text="{Binding Query, Mode=TwoWay}" PlaceholderText="search: dock, finder, screenshots…" />
+      </Border>
+      <TextBlock Grid.Row="1" Classes="dim" Text="↑↓ move · ↵ use this · esc back" />
+      <ListBox Grid.Row="2" ItemsSource="{Binding Matches}" SelectedItem="{Binding SelectedTweak, Mode=TwoWay}" Focusable="False">
+        <!-- Not the default VirtualizingStackPanel, for the same reason as the Items list (ItemsListScrollTests). -->
+        <ListBox.ItemsPanel>
+          <ItemsPanelTemplate>
+            <StackPanel />
+          </ItemsPanelTemplate>
+        </ListBox.ItemsPanel>
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="se:Tweak">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Classes="dim" Width="20" TextTrimming="CharacterEllipsis" Text="{Binding Category}" />
+              <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+      <StackPanel Grid.Row="3" Margin="0,1,0,0" IsVisible="{Binding HasSelectedTweak}">
+        <TextBlock Classes="wrap" Text="{Binding SelectedTweak.Description, FallbackValue=''}" Height="2" />
+        <TextBlock Classes="dim" Text="{Binding SelectedTested}" Height="1" />
+        <TextBlock Classes="wrap" Foreground="{DynamicResource Hc.Accent100}" Height="2" Text="{Binding SelectedTweak.Set, FallbackValue=''}" />
+        <TextBlock Classes="wrap dim" Height="2" Text="{Binding SelectedTweak.Check, FallbackValue=''}" />
+      </StackPanel>
+      <TextBlock Grid.Row="2" Classes="muted" Text="Nothing matches that."
+                 IsVisible="{Binding !Matches.Count}" />
+    </Grid>
+
+    <StackPanel Margin="1,0" IsVisible="{Binding !IsBrowsing}">
+      <TextBlock Name="KindLabel" Classes="label" Text="Kind" />
+      <ItemsControl ItemsSource="{Binding Kinds}">
+        <ItemsControl.ItemsPanel>
+          <ItemsPanelTemplate>
+            <StackPanel Orientation="Horizontal" />
+          </ItemsPanelTemplate>
+        </ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="su:AddItemKind">
+            <RadioButton Classes="kind" Focusable="False" IsChecked="{Binding IsSelected, Mode=TwoWay}">
+              <TextBlock Text="{Binding Label}" />
+            </RadioButton>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <TextBlock Classes="dim" Text="{Binding Kind.Help}" />
+
+      <!-- Up here so a short terminal, which cuts the box off at the bottom, still shows it. -->
+      <Panel Height="2">
+        <TextBlock Classes="dim" Text="{Binding Hint}" IsVisible="{Binding ShowsHint}" />
+        <TextBlock Classes="wrap" Foreground="{DynamicResource Hc.MissingFg}" Text="{Binding Problem}"
+                   IsVisible="{Binding Problem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      </Panel>
+
+      <TextBlock Name="IdLabel" Classes="label" Text="Id: a short name, unique in the spec" />
+      <Border Name="IdFrame" Classes="field" BorderThickness="1">
+        <TextBox Name="IdBox" Classes="field" Margin="1,0" Text="{Binding Id, Mode=TwoWay}" PlaceholderText="1password-signin" />
+      </Border>
+
+      <TextBlock Name="NoteLabel" Classes="label" Text="Note: optional, shown in the detail pane" />
+      <Border Name="NoteFrame" Classes="field" BorderThickness="1">
+        <TextBox Name="NoteBox" Classes="field" Margin="1,0" Text="{Binding Note, Mode=TwoWay}" PlaceholderText="Sign in and turn on the SSH agent" />
+      </Border>
+
+      <StackPanel IsVisible="{Binding IsSetting}">
+        <TextBlock Name="CheckLabel" Classes="label" Text="{Binding CheckLabel}" />
+        <Border Name="CheckFrame" Classes="field" BorderThickness="1">
+          <TextBox Name="CheckBox" Classes="field" Margin="1,0" Text="{Binding Check, Mode=TwoWay}" PlaceholderText="{Binding CheckPlaceholder}" />
+        </Border>
+        <TextBlock Name="SetLabel" Classes="label" Text="{Binding SetLabel}" />
+        <Border Name="SetFrame" Classes="field" BorderThickness="1">
+          <TextBox Name="SetBox" Classes="field" Margin="1,0" Text="{Binding Set, Mode=TwoWay}" PlaceholderText="{Binding SetPlaceholder}" />
+        </Border>
+      </StackPanel>
+    </StackPanel>
+    </Panel>
+  </hc:Pane>
+</UserControl>

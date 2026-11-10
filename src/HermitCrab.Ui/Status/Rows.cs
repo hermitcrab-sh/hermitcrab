@@ -33,7 +33,13 @@ public sealed partial class ItemViewModel(CatalogItem item) : ObservableObject, 
     {
         ItemKind.Package => Item.Item.Backend?.ToString().ToLowerInvariant() ?? "",
         ItemKind.Dotfile => "chezmoi",
-        ItemKind.Setting => Item.Item.Check?.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "",
+        // A check that opens with a shell keyword hasn't named a tool.
+        ItemKind.Setting => Item.Item.Check?.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() switch
+        {
+            null => "",
+            "exit" or "if" or "[" or "test" => "shell",
+            var tool => tool,
+        },
         _ => "you",
     };
 
@@ -64,12 +70,17 @@ public sealed partial class ItemViewModel(CatalogItem item) : ObservableObject, 
     public bool IsFixable => Result?.State.IsFixable() == true;
 }
 
-/// <summary>A group of the Items pane, its items sorted by id.</summary>
+/// <summary>A group of the Items pane: a state's, its items sorted by id, or a kind's or backend's
+/// (<see cref="GroupBy"/>), its items sorted worst state first.</summary>
 public sealed partial class GroupViewModel : ObservableObject, IStatusRow
 {
     public GroupViewModel(DisplayGroup group, bool isExpanded)
+        : this(group.Title(), group.Label(), isExpanded) => Group = group;
+
+    public GroupViewModel(string title, string label, bool isExpanded)
     {
-        Group = group;
+        Title = title;
+        Label = label;
         _isExpanded = isExpanded;
         Items.CollectionChanged += (_, _) =>
         {
@@ -78,7 +89,14 @@ public sealed partial class GroupViewModel : ObservableObject, IStatusRow
         };
     }
 
-    public DisplayGroup Group { get; }
+    /// <summary>The state this group is, or null for a kind's or a backend's.</summary>
+    public DisplayGroup? Group { get; }
+
+    /// <summary>The header's words: <c>Drifted</c>, <c>Dotfiles</c>, <c>chezmoi</c>.</summary>
+    public string Title { get; }
+
+    /// <summary>How a sentence names it: <c>Fix all drifted</c>, <c>Fix all dotfiles</c>.</summary>
+    public string Label { get; }
 
     public ObservableCollection<ItemViewModel> Items { get; } = [];
 
@@ -91,17 +109,24 @@ public sealed partial class GroupViewModel : ObservableObject, IStatusRow
     public int Count => Items.Count;
 
     /// <summary><c>Drifted (3)</c>; the view adds <c>▾</c>/<c>▸</c> by <see cref="IsExpanded"/>.</summary>
-    public string Header => $"{Group.Title()} ({Count})";
+    public string Header => $"{Title} ({Count})";
 
     internal void Insert(ItemViewModel item)
     {
         var at = 0;
-        while (at < Items.Count && string.Compare(Items[at].Id, item.Id, StringComparison.OrdinalIgnoreCase) < 0)
+        while (at < Items.Count && Compare(Items[at], item) < 0)
         {
             at++;
         }
 
         Items.Insert(at, item);
+    }
+
+    // A state's items all share it; a kind's or backend's mix them, so what needs attention comes first.
+    private int Compare(ItemViewModel a, ItemViewModel b)
+    {
+        var state = Group is null ? Nullable.Compare(a.Group, b.Group) : 0;
+        return state != 0 ? state : string.Compare(a.Id, b.Id, StringComparison.OrdinalIgnoreCase);
     }
 }
 

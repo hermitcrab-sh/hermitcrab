@@ -32,6 +32,7 @@ public sealed class BoardViewTests
     public async Task The_board_has_a_list_of_cards_per_state_a_drawer_and_the_ok_count_in_the_header()
     {
         var (shell, _) = await Build();
+        shell.Status.Options = shell.Status.Options with { CommitTicks = true };   // the column's hint says so only when it does
         await using var window = await XamlHost.Open(shell);
         var screen = await OpenBoard(window, shell);
         var colors = await Colors();

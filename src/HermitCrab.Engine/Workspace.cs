@@ -170,6 +170,56 @@ public sealed class Workspace
         return UpdateFleetAsync(fleet => fleet.Untick(id), ct);
     }
 
+    /// <summary>Say which tools are turned off (Settings › Backends). Later checks and fixes honour it; recheck the
+    /// items it changes to show them.</summary>
+    public async Task SetDisabledBackendsAsync(IEnumerable<string> names, CancellationToken ct = default)
+    {
+        await _fleetGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            Context = Context with { DisabledBackends = names.ToHashSet(StringComparer.OrdinalIgnoreCase) };
+        }
+        finally
+        {
+            _fleetGate.Release();
+        }
+    }
+
+    /// <summary>Commit this machine's fleet file to the spec repo, and only that file: anything else staged stays
+    /// staged. Never pushes. A failure is reported rather than thrown, because the file is saved either way.</summary>
+    public async Task<FleetCommit> CommitFleetAsync(string message, CancellationToken ct = default)
+    {
+        var file = $"{FleetFile.DirectoryName}/{FleetFile.NormalizeHost(Context.Target.Hostname)}.yaml";
+        await _fleetGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var added = await GitAsync(["add", "--", file], ct).ConfigureAwait(false);
+            if (!added.Ok)
+            {
+                return new FleetCommit(false, BackendResults.FirstLine(added.Message("git add failed.")));
+            }
+
+            var status = await GitAsync(["status", "--porcelain", "--", file], ct).ConfigureAwait(false);
+            if (status.Ok && status.Stdout.Trim().Length == 0)
+            {
+                return new FleetCommit(false, null);   // already committed as it stands
+            }
+
+            var committed = await GitAsync(["commit", "-m", message, "--only", "--", file], ct).ConfigureAwait(false);
+            return committed.Ok
+                ? new FleetCommit(true, null)
+                : new FleetCommit(false, BackendResults.FirstLine(committed.Message("git commit failed.")));
+        }
+        finally
+        {
+            _fleetGate.Release();
+        }
+    }
+
+    private Task<CliResult> GitAsync(IReadOnlyList<string> arguments, CancellationToken ct) =>
+        Context.Transport.RunAsync(
+            new CommandRequest("git", ["-C", Context.SourceDirectory, .. arguments]) { Timeout = TimeSpan.FromSeconds(30) }, ct);
+
     /// <summary>Check <paramref name="items"/> (all of them when null) against this workspace as it is now,
     /// streaming results as they arrive. "As it is now" matters: a manual step ticked a moment ago rechecks as
     /// ok, because the check reads the current fleet state, not the one loaded at startup.</summary>
@@ -240,6 +290,11 @@ public sealed class Workspace
 
 /// <summary>A workspace, or why there isn't one. <see cref="Source"/> names the file the diagnostics are about.</summary>
 public sealed record WorkspaceLoad(Workspace? Workspace, IReadOnlyList<SpecDiagnostic> Diagnostics, string Source);
+
+/// <summary>What committing the fleet file did.</summary>
+/// <param name="Committed">A commit was made. False with no <paramref name="Problem"/> means there was nothing to commit.</param>
+/// <param name="Problem">Why it couldn't be committed, in git's words.</param>
+public sealed record FleetCommit(bool Committed, string? Problem);
 
 /// <summary>Where the spec repo is in git: what the status bar shows as <c>main@4f2a1c</c>.</summary>
 /// <param name="Branch">The checked-out branch; null when HEAD is detached.</param>

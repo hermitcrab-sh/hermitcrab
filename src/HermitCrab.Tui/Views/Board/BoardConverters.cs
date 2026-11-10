@@ -45,7 +45,7 @@ public sealed class LayoutConverters : OneWayConverter
     public static LayoutConverters DrawerTitle { get; } = new(v => v switch
     {
         ItemViewModel item => item.Id,
-        GroupViewModel group => group.Group.Title(),
+        GroupViewModel group => group.Title,
         _ => "",
     });
 

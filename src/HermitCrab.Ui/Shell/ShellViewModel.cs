@@ -1,7 +1,10 @@
 using Avalloy.Commands;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Spec;
 using HermitCrab.Ui.Settings;
+using HermitCrab.Ui.Setup;
 using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Ui.Shell;
@@ -96,6 +99,26 @@ public sealed partial class ShellViewModel : ObservableObject
     }
 
     public StatusViewModel Status { get; }
+
+    /// <summary>Opens the guide: the host shows it in place of the status screen. Null when the host has none.</summary>
+    public Action? OpenGuide { get; set; }
+
+    /// <summary>Takes a package out of the repo and loads it again. Null when the host can't.</summary>
+    public Func<CatalogItem, Task>? LeaveOut { get; set; }
+
+    private ItemViewModel? _leaveOutArmed;
+
+    /// <summary>Opens the Add item screen, the same way. Null when the host has none.</summary>
+    public Action? OpenAddItem { get; set; }
+
+    /// <summary>The What's next panel's lines; null when there's nothing to suggest.</summary>
+    public IReadOnlyList<WhatsNextRow>? NextSteps
+    {
+        get => _nextSteps;
+        set => SetProperty(ref _nextSteps, value);
+    }
+
+    private IReadOnlyList<WhatsNextRow>? _nextSteps;
 
     /// <summary>The Settings screen; null when the host has no preferences to edit (as in most tests).</summary>
     public SettingsViewModel? Settings { get; set; }
@@ -507,16 +530,19 @@ public sealed partial class ShellViewModel : ObservableObject
     {
         var s = Status;
         int Fixable(IEnumerable<ItemViewModel> items) => items.Count(i => i.IsFixable);
+
+        // What F acts on: the board's column is a state; the list's group is whatever it's grouped by.
+        GroupViewModel? Bulk() => Board ? s.SelectedGroup : s.SelectedListGroup;
         return
         [
             new("fix.selected", () => $"Fix selected · {s.SelectedItem?.Id}", "f",
                 () => s.SelectedItem is { IsFixable: true }, s.FixSelectedAsync) { Hint = "fix" },
-            new("fix.group", () => $"Fix all {s.SelectedGroup?.Group.Label()} · {Items(Fixable(s.SelectedGroup?.Items ?? []))}", "F",
-                () => Fixable(s.SelectedGroup?.Items ?? []) > 0, s.FixGroupAsync) { Hint = "fix all" },
+            new("fix.group", () => $"Fix all {Bulk()?.Label} · {Items(Fixable(Bulk()?.Items ?? []))}", "F",
+                () => Fixable(Bulk()?.Items ?? []) > 0, () => s.FixGroupAsync(Bulk())) { Hint = "fix all" },
             new("fix.all", () => $"Fix all · {Items(Fixable(s.Items))}, confirms first", "⇧A",
                 () => Fixable(s.Items) > 0, s.FixAllAsync),
             new("fix.dry-run", () => "Fix dry-run · chezmoi apply --dry-run", "d",
-                () => s.SelectedItem is { IsFixable: true } || Fixable(s.SelectedGroup?.Items ?? []) > 0, s.DryRunAsync),
+                () => s.SelectedItem is { IsFixable: true } || Fixable(Bulk()?.Items ?? []) > 0, s.DryRunAsync),
             new("tick", () => $"Tick or untick · {s.SelectedItem?.Id}", "␣",
                 () => s.SelectedItem is { IsTickable: true }, s.ToggleTickAsync) { Hint = "tick" },
             new("check.selected", () => $"Check again · {s.SelectedItem?.Id}", "r",
@@ -527,6 +553,12 @@ public sealed partial class ShellViewModel : ObservableObject
                 () => true, () => Toggle(ShellView.Log)) { Hint = "log" },
             new("view.board", () => Board ? "List view" : "Board view", "v",
                 () => Layout != LayoutMode.Compact, () => Do(ToggleBoard)) { Hint = "board" },
+            new("guide", () => "Get started · dotfiles and saving this repo", "g",
+                () => OpenGuide is not null, () => Do(OpenGuide!)),
+            new("leave-out", () => $"Leave out of the repo · {s.SelectedItem?.Id}", "x",
+                () => LeaveOut is not null && s.SelectedItem is { Kind: ItemKind.Package, Item: { InSpec: false, Native: not null } }, LeaveOutSelected),
+            new("add-item", () => "Add a step or setting", "a",
+                () => OpenAddItem is not null, () => Do(OpenAddItem!)),
             new("view.settings", () => View == ShellView.Settings ? "Back to Status" : "Settings", ",",
                 () => Settings is not null, OpenSettings) { Hint = "settings" },
             new("filter", () => Status.Filter.IsEmpty ? "Filter the list" : "Change the filter", "/",
@@ -575,7 +607,7 @@ public sealed partial class ShellViewModel : ObservableObject
                 }
                 else if (args.FirstOrDefault(a => a.StartsWith("--group=", StringComparison.Ordinal)) is { } flag)
                 {
-                    var group = Status.Groups.FirstOrDefault(g => string.Equals(g.Group.Label(), flag["--group=".Length..], StringComparison.OrdinalIgnoreCase));
+                    var group = Status.Groups.FirstOrDefault(g => string.Equals(g.Label, flag["--group=".Length..], StringComparison.OrdinalIgnoreCase));
                     if (group is null)
                     {
                         Status.Message = $"No group called `{flag["--group=".Length..]}`. Try drifted or missing.";
@@ -663,6 +695,23 @@ public sealed partial class ShellViewModel : ObservableObject
 
     // ── Settings (design S1) ────────────────────────────────────────────────────────────────────────────
 
+    /// <summary><c>x</c> asks, a second <c>x</c> on the same package does it: it edits the repo, so one stray key
+    /// shouldn't.</summary>
+    private Task LeaveOutSelected()
+    {
+        var item = Status.SelectedItem!;
+        if (!ReferenceEquals(_leaveOutArmed, item))
+        {
+            _leaveOutArmed = item;
+            var file = item.Item.Item.Backend == PackageBackend.Winget ? "WinGet configuration" : "Brewfile";
+            Status.Message = $"Press x again to take {item.Id} out of the {file}, so other machines don't get it. It stays installed here.";
+            return Task.CompletedTask;
+        }
+
+        _leaveOutArmed = null;
+        return LeaveOut!(item.Item);
+    }
+
     private Task OpenSettings()
     {
         if (View == ShellView.Settings || Settings is null)
@@ -735,7 +784,7 @@ public sealed partial class ShellViewModel : ObservableObject
     private bool _board;
 
     /// <summary>The column holding the selection: the selected item's or group's state, else the first.</summary>
-    public int BoardColumn => Status.SelectedGroup is { } g && BoardColumns.Contains(g.Group) ? IndexOf(g.Group) : 0;
+    public int BoardColumn => Status.SelectedGroup is { Group: { } g } && BoardColumns.Contains(g) ? IndexOf(g) : 0;
 
     /// <summary>A column's cards: its group's items that pass the filter.</summary>
     public IReadOnlyList<ItemViewModel> Cards(DisplayGroup column) =>
@@ -757,7 +806,7 @@ public sealed partial class ShellViewModel : ObservableObject
     private void ToggleBoard()
     {
         Board = !Board;
-        if (Board && !(Status.SelectedGroup is { } g && BoardColumns.Contains(g.Group)))
+        if (Board && !(Status.SelectedGroup is { Group: { } g } && BoardColumns.Contains(g)))
         {
             // Ok isn't on the board: start on the first card there is.
             SelectCard(BoardColumns.FirstOrDefault(c => Cards(c).Count > 0, BoardColumns[0]), 0);

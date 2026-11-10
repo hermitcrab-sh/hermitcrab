@@ -22,7 +22,14 @@ if [ -n "${HERMITCRAB:-}" ]; then
   tui="'$HERMITCRAB'"
   running="^$HERMITCRAB"
 else
-  log="$(mktemp)"
+  # A real git repo with an identity, so a tick has somewhere to be committed.
+git -C "$home/.local/share/chezmoi" init -q
+git -C "$home/.local/share/chezmoi" config user.name "HermitCrab smoke test"
+git -C "$home/.local/share/chezmoi" config user.email "smoke@example.invalid"
+git -C "$home/.local/share/chezmoi" add -A
+git -C "$home/.local/share/chezmoi" commit -qm "The fixture"
+
+log="$(mktemp)"
   dotnet build "$repo/src/HermitCrab.Cli" -v q -nologo > "$log" 2>&1 || { cat "$log"; echo "FAIL: build"; exit 1; }
   tui="dotnet '$repo/src/HermitCrab.Cli/bin/Debug/net10.0/hermitcrab.dll'"
   running="^dotnet .*hermitcrab.dll"
@@ -60,12 +67,40 @@ tmux resize-window -t "$session" -x 156 -y 42
 sleep 1
 
 key ,
-check "settings: lists the real chezmoi with its version" 'wait_for "✓  chezmoi" && screen | grep -qE "✓  chezmoi +[0-9]+\.[0-9]+"'
+check "settings: lists the real chezmoi with its version" 'wait_for "[x]chezmoi" && screen | grep -qE "\[x\]chezmoi +[0-9]+\.[0-9]+"'
 check "settings: saved under HERMITCRAB_PREFS_DIR, not the real Library" '[ -f "$home/prefs/preferences.json" ]'
 # An empty "status": {} is what a trimmed or source-generated model that lost its properties writes.
 check "settings: the file holds the settings, not an empty object" 'grep -qF "\"checkOnLaunch\": true" "$home/prefs/preferences.json"'
+
+key Space
+check "settings: space moves the group-by radio" 'wait_for "(•) kind"'
 key Escape
-sleep 1
+check "group by kind: the list has a group per kind" 'wait_for "Dotfiles (" && screen | grep -qF "Packages ("'
+check "group by kind: the States pane is still by state" 'screen | grep -qF "[1] States"'
+key ,
+key Space
+key Space
+check "settings: back to grouping by state" 'wait_for "(•) state"'
+
+key k
+key k
+key Space
+check "settings: space turns brew off" 'wait_for "[ ]brew"'
+key Escape
+check "brew off: its packages stop counting as missing" 'wait_for "✗ missing                1"'
+key ,
+key Space
+check "settings: space turns brew back on" 'wait_for "[x]brew"'
+key j
+key j
+key j
+key j
+key j
+check "settings: commit ticks starts off" 'wait_for "[ ] Commit manual ticks"'
+key Space
+check "settings: space turns commit ticks on" 'wait_for "[x] Commit manual ticks"'
+key Escape
+check "brew on: its packages are checked again" 'wait_for "✗ missing                3"'
 
 key C-p
 check "palette: opens with the fix commands" 'screen | grep -qF "Fix selected · .zshrc"'
@@ -90,6 +125,11 @@ check "f: the dotfile moved to ok" 'screen | grep -qF "~ drifted                
 key :
 key t i c k ' ' 1 Tab Enter
 check ":tick: the manual step is ticked into the fleet file" 'wait_for "☐ manual                 1" && grep -q "1password-signin" "$home/.local/share/chezmoi/fleet/"*.yaml'
+sleep 2
+source_repo="$home/.local/share/chezmoi"
+check ":tick: committed, with the item named" 'git -C "$source_repo" log -1 --format=%s | grep -q "^Tick 1password-signin on "'
+check ":tick: the commit holds only the fleet file" '[ "$(git -C "$source_repo" show --name-only --format= HEAD | grep -vc "^fleet/")" = 0 ]'
+check ":tick: the fleet file is left clean" '[ -z "$(git -C "$source_repo" status --porcelain -- fleet)" ]'
 
 key q
 sleep 1

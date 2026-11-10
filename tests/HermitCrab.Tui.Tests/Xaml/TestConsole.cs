@@ -74,6 +74,9 @@ internal sealed class TestConsole(ushort width, ushort height) : ConsoleBase(new
         RaiseKeyPress(key, character, modifiers, false, ++_timestamp);
     }
 
+    /// <summary>Paste text: one text input with no keys behind it, as Consolonia raises a paste. Call on the UI thread.</summary>
+    public void Paste(string text) => RaiseTextInput(text, ++_timestamp);
+
     /// <summary>Click the left button at a cell, as a terminal with mouse reporting sends it. Call on the UI thread.</summary>
     public void Click(int x, int y)
     {

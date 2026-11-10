@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using HermitCrab.Engine;
+using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Fix;
 using HermitCrab.Engine.Spec;
@@ -12,7 +13,9 @@ namespace HermitCrab.Ui.Status;
 /// <summary>Settings the status screen honours (Settings screen, S1).</summary>
 /// <param name="ConfirmFixAll">"Confirm before Fix all": <see cref="StatusViewModel.FixAllAsync"/> asks first.</param>
 /// <param name="ShowOkExpanded">"Show ok items expanded": the Ok group starts open.</param>
-public sealed record StatusOptions(bool ConfirmFixAll = true, bool ShowOkExpanded = false);
+/// <param name="GroupBy">"Group status by": what the Items pane groups by.</param>
+/// <param name="CommitTicks">"Commit manual ticks": <see cref="StatusViewModel.ToggleTickAsync"/> commits the fleet file.</param>
+public sealed record StatusOptions(bool ConfirmFixAll = true, bool ShowOkExpanded = false, GroupBy GroupBy = GroupBy.State, bool CommitTicks = false);
 
 /// <summary>A fix waiting for the user's yes: what will happen, and the dry-run diff.</summary>
 public sealed record FixConfirmation(FixPlan Plan, string Preview, IReadOnlyList<ItemViewModel> Items)
@@ -44,9 +47,9 @@ public sealed partial class StatusViewModel : ObservableObject
         _workspace = workspace;
         _ui = ui;
         _clock = clock;
-        Options = options ?? new StatusOptions();
+        _options = options ?? new StatusOptions();
 
-        Groups = [.. DisplayGroups.Order.Select(g => new GroupViewModel(g, g != DisplayGroup.Ok || Options.ShowOkExpanded))];
+        Groups = [.. DisplayGroups.Order.Select(g => new GroupViewModel(g, g != DisplayGroup.Ok || _options.ShowOkExpanded))];
         Rows = new ReadOnlyObservableCollection<IStatusRow>(_rows);
         Items = [.. workspace.Items.Select(i => new ItemViewModel(i))];
         foreach (var item in Items)
@@ -70,8 +73,22 @@ public sealed partial class StatusViewModel : ObservableObject
         SelectFirst();
     }
 
-    /// <summary>The settings it honours; Settings replaces them as they change.</summary>
-    public StatusOptions Options { get; set; }
+    /// <summary>The settings it honours; Settings replaces them as they change. A new grouping applies at once.</summary>
+    public StatusOptions Options
+    {
+        get => _options;
+        set
+        {
+            var regroup = value.GroupBy != _options.GroupBy;
+            _options = value;
+            if (regroup)
+            {
+                Regroup();
+            }
+        }
+    }
+
+    private StatusOptions _options;
 
     /// <summary>Bring <see cref="Rows"/> up to date after a group was opened or closed from outside (Settings'
     /// "show ok items expanded"). A selected item the closed group took off the list gives way to the group's
@@ -79,12 +96,18 @@ public sealed partial class StatusViewModel : ObservableObject
     public void RefreshRows()
     {
         SyncRows();
+        KeepSelectionOnTheList();
+    }
+
+    private void KeepSelectionOnTheList()
+    {
         if (_selected is { } selected && !Rows.Contains(selected))
         {
-            Choose(GroupOf(selected) is { } group && Rows.Contains(group) ? group : FirstRow());
+            Choose(ListGroupOf(selected) is { } group && Rows.Contains(group) ? group : FirstRow());
         }
     }
 
+    /// <summary>One group per state, always: the States pane, the board and the counts read these.</summary>
     public IReadOnlyList<GroupViewModel> Groups { get; }
 
     public IReadOnlyList<ItemViewModel> Items { get; }
@@ -132,6 +155,7 @@ public sealed partial class StatusViewModel : ObservableObject
         OnPropertyChanged(nameof(Selected));
         OnPropertyChanged(nameof(SelectedItem));
         OnPropertyChanged(nameof(SelectedGroup));
+        OnPropertyChanged(nameof(SelectedListGroup));
         _ = Detail.ShowAsync(value as ItemViewModel);
     }
 
@@ -140,6 +164,7 @@ public sealed partial class StatusViewModel : ObservableObject
     public ItemViewModel? SelectedItem => Selected as ItemViewModel;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsAllClear))]
     private bool _isChecking;
 
     /// <summary>A one-line message for the user: what a fix did, what it refused and why.</summary>
@@ -197,7 +222,7 @@ public sealed partial class StatusViewModel : ObservableObject
     private bool _selectionBounced;
 
     private List<IStatusRow> WantedRows() =>
-        [.. Groups.Select(g => (Group: g, Items: Visible(g)))
+        [.. ListGroups.Select(g => (Group: g, Items: Visible(g)))
             .Where(x => x.Items.Count > 0)
             .SelectMany(x => x.Group.IsExpanded ? [x.Group, .. x.Items] : new IStatusRow[] { x.Group })];
 
@@ -243,6 +268,7 @@ public sealed partial class StatusViewModel : ObservableObject
         }
 
         OnPropertyChanged(nameof(Rows));
+        OnPropertyChanged(nameof(IsAllClear));
         if (_selectionBounced)
         {
             _selectionBounced = false;
@@ -256,6 +282,9 @@ public sealed partial class StatusViewModel : ObservableObject
     /// <summary>The group's items that pass the filter.</summary>
     public IReadOnlyList<ItemViewModel> Visible(GroupViewModel group) =>
         Filter.IsEmpty ? group.Items : [.. group.Items.Where(Filter.Matches)];
+
+    /// <summary>Nothing needs fixing: no check is running, and nothing is drifted or missing.</summary>
+    public bool IsAllClear => !IsChecking && CountOf(DisplayGroup.Drifted) == 0 && CountOf(DisplayGroup.Missing) == 0;
 
     /// <summary>The <c>/</c> filter; <see cref="ItemFilter.None"/> shows everything.</summary>
     public ItemFilter Filter
@@ -293,7 +322,7 @@ public sealed partial class StatusViewModel : ObservableObject
     /// <summary><c>h</c>: collapse the selected group (or the selected item's), selecting its header.</summary>
     public void Collapse()
     {
-        if (GroupOf(Selected) is { } group)
+        if (ListGroupOf(Selected) is { } group)
         {
             group.IsExpanded = false;
             Selected = group;
@@ -320,7 +349,7 @@ public sealed partial class StatusViewModel : ObservableObject
             Filter = ItemFilter.None;   // otherwise the selection would be hidden
         }
 
-        if (GroupOf(item) is { IsExpanded: false } group)
+        if (ListGroupOf(item) is { IsExpanded: false } group)
         {
             group.IsExpanded = true;
             SyncRows();
@@ -329,11 +358,12 @@ public sealed partial class StatusViewModel : ObservableObject
         Selected = item;
     }
 
-    /// <summary>The selected group, or the selected item's group. The States list sets it: choosing another state
-    /// selects that group's header (the selection already in that group stays), and an empty one is refused.</summary>
+    /// <summary>The state of the selection: the selected state group, or the selected item's. The States list sets
+    /// it: choosing another state selects that group's header (the selection already in that group stays), or its
+    /// first item when the list isn't grouped by state, and an empty one is refused.</summary>
     public GroupViewModel? SelectedGroup
     {
-        get => GroupOf(Selected);
+        get => StateGroupOf(Selected);
         set
         {
             if (value is null || ReferenceEquals(value, SelectedGroup))
@@ -347,9 +377,19 @@ public sealed partial class StatusViewModel : ObservableObject
                 return;
             }
 
-            Selected = value;
+            if (Options.GroupBy == GroupBy.State)
+            {
+                Selected = value;
+            }
+            else
+            {
+                Select(Visible(value)[0]);
+            }
         }
     }
+
+    /// <summary>The Items list's group the selection is in: what <c>F</c> fixes, whatever the list is grouped by.</summary>
+    public GroupViewModel? SelectedListGroup => ListGroupOf(Selected);
 
     /// <summary>The item with this id (case-insensitive), or null.</summary>
     public ItemViewModel? Find(string id) =>
@@ -445,7 +485,8 @@ public sealed partial class StatusViewModel : ObservableObject
             return;
         }
 
-        if (_workspace.Context.Fleet.IsTicked(item.Id))
+        var untick = _workspace.Context.Fleet.IsTicked(item.Id);
+        if (untick)
         {
             await _workspace.UntickAsync(item.Id).ConfigureAwait(false);
         }
@@ -455,6 +496,40 @@ public sealed partial class StatusViewModel : ObservableObject
         }
 
         await CheckAsync([item]).ConfigureAwait(false);
+
+        // After the recheck, which writes the item's new state to the same file: one commit holds both.
+        if (Options.CommitTicks)
+        {
+            var message = $"{(untick ? "Untick" : "Tick")} {item.Id} on {Host}";
+            var commit = await _workspace.CommitFleetAsync(message).ConfigureAwait(false);
+            _ui.Post(() =>
+            {
+                if (commit.Problem is { } problem)
+                {
+                    Message = $"Saved, but not committed: {problem}";
+                }
+                else if (commit.Committed)
+                {
+                    Log.Append($"committed: {message}");
+                }
+            });
+        }
+    }
+
+    // ── Backends ─────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>Settings › Backends: turn these tools off, and check again the items that changes, so they move to
+    /// (or back from) "can't check" at once.</summary>
+    public async Task SetDisabledBackendsAsync(IReadOnlyCollection<string> names, CancellationToken ct = default)
+    {
+        var before = _workspace.Context.DisabledBackends;
+        await _workspace.SetDisabledBackendsAsync(names, ct).ConfigureAwait(false);
+        var after = _workspace.Context.DisabledBackends;
+        var changed = Items.Where(i => BackendSwitches.NameFor(i.Item) is { } name && before.Contains(name) != after.Contains(name)).ToList();
+        if (changed.Count > 0)
+        {
+            await CheckAsync(changed, ct).ConfigureAwait(false);
+        }
     }
 
     // ── Fixes ────────────────────────────────────────────────────────────────────────────────────────────
@@ -463,20 +538,21 @@ public sealed partial class StatusViewModel : ObservableObject
     public Task FixSelectedAsync() =>
         SelectedItem is { } item ? FixAsync([item]) : Task.CompletedTask;
 
-    /// <summary><c>F</c>: fix every item in the selected group (or the selected item's group).</summary>
+    /// <summary><c>F</c>: fix every item in <paramref name="group"/> (the Items list's selected group when null).</summary>
     /// <remarks>A drifted dotfile has edits on disk that the fix overwrites, so a group holding one asks first,
     /// whatever "Confirm before Fix all" says: that setting is about <c>⇧A</c>. Creating a missing file or re-running a
     /// script loses nothing, and stays instant.</remarks>
-    public Task FixGroupAsync()
+    public Task FixGroupAsync(GroupViewModel? group = null)
     {
-        if (GroupOf(Selected) is not { } group)
+        group ??= SelectedListGroup;
+        if (group is null)
         {
             return Task.CompletedTask;
         }
 
         List<ItemViewModel> items = [.. group.Items];
         return items.Any(i => i is { Kind: ItemKind.Dotfile, Result.State: ItemState.Drifted })
-            ? ConfirmAsync([.. items.Where(i => i.IsFixable)], $"Fix {group.Group.Label()}")
+            ? ConfirmAsync([.. items.Where(i => i.IsFixable)], $"Fix {group.Label}")
             : FixAsync(items);
     }
 
@@ -524,7 +600,7 @@ public sealed partial class StatusViewModel : ObservableObject
 
     /// <summary><c>d</c>: what fixing the selected item (or group) would do, written to the Log; changes nothing.</summary>
     public Task DryRunAsync() =>
-        DryRunItemsAsync(SelectedItem is { } item ? [item] : GroupOf(Selected)?.Items.ToList() ?? []);
+        DryRunItemsAsync(SelectedItem is { } item ? [item] : SelectedListGroup?.Items.ToList() ?? []);
 
     /// <summary>What fixing <paramref name="items"/> would do, written to the Log; changes nothing.</summary>
     public async Task DryRunItemsAsync(IReadOnlyList<ItemViewModel> items)
@@ -643,8 +719,15 @@ public sealed partial class StatusViewModel : ObservableObject
             Groups.First(g => g.Group == now).Insert(item);
         }
 
+        if (Options.GroupBy != GroupBy.State && to is not null)
+        {
+            var listed = ListGroupFor(item);
+            listed.Items.Remove(item);   // its state decides its place
+            listed.Insert(item);
+        }
+
         SyncRows();
-        if (selected && to is { } into && Groups.First(g => g.Group == into).IsExpanded)
+        if (selected && ListGroupOf(item) is { IsExpanded: true })
         {
             OnPropertyChanged(nameof(Selected));   // same item, new place: the view re-finds it
         }
@@ -667,12 +750,93 @@ public sealed partial class StatusViewModel : ObservableObject
     /// <summary>Where the selection starts: the first item, not its group's header.</summary>
     private IStatusRow? FirstRow() => Rows.OfType<ItemViewModel>().FirstOrDefault() ?? Rows.FirstOrDefault();
 
-    private GroupViewModel? GroupOf(IStatusRow? row) => row switch
+    private GroupViewModel? StateGroupOf(IStatusRow? row) => row switch
     {
-        GroupViewModel group => group,
+        GroupViewModel { Group: not null } group => group,
         ItemViewModel { Group: { } g } => Groups.First(x => x.Group == g),
         _ => null,
     };
+
+    private GroupViewModel? ListGroupOf(IStatusRow? row) => row switch
+    {
+        GroupViewModel group => group,
+        ItemViewModel { Group: not null } item when Options.GroupBy != GroupBy.State => ListGroupFor(item),
+        _ => StateGroupOf(row),
+    };
+
+    // ── Grouping the list by kind or backend ─────────────────────────────────────────────────────────────
+
+    private readonly Dictionary<(GroupBy By, string Key), GroupViewModel> _otherGroups = [];
+    private readonly List<(int Order, GroupViewModel Group)> _listed = [];
+
+    /// <summary>The groups the Items pane shows, top to bottom.</summary>
+    private IEnumerable<GroupViewModel> ListGroups =>
+        Options.GroupBy == GroupBy.State ? Groups : _listed.Select(x => x.Group);
+
+    // The group is kept when the grouping changes, so one the user closed stays closed if they come back to it.
+    private GroupViewModel ListGroupFor(ItemViewModel item)
+    {
+        var (order, title, label) = Options.GroupBy == GroupBy.Kind ? KindGroup(item.Kind) : BackendGroup(item.BackendLabel);
+        var key = (Options.GroupBy, title);
+        if (!_otherGroups.TryGetValue(key, out var group))
+        {
+            _otherGroups[key] = group = new GroupViewModel(title, label, isExpanded: true);
+        }
+
+        if (!_listed.Exists(x => ReferenceEquals(x.Group, group)))
+        {
+            var at = _listed.FindIndex(x => x.Order > order || (x.Order == order && string.CompareOrdinal(x.Group.Title, title) > 0));
+            _listed.Insert(at < 0 ? _listed.Count : at, (order, group));
+        }
+
+        return group;
+    }
+
+    private static (int Order, string Title, string Label) KindGroup(ItemKind kind) => kind switch
+    {
+        ItemKind.Dotfile => (0, "Dotfiles", "dotfiles"),
+        ItemKind.Package => (1, "Packages", "packages"),
+        ItemKind.Setting => (2, "Settings", "settings"),
+        ItemKind.Manual => (3, "Manual", "manual"),
+        _ => (4, "Wishes", "wishes"),
+    };
+
+    // Alphabetical, with the things only a person can do last, as Manual is on the state list.
+    private static (int Order, string Title, string Label) BackendGroup(string backend) => backend switch
+    {
+        "" => (1, "other", "other"),
+        "you" => (2, "you", "you"),
+        _ => (0, backend, backend),
+    };
+
+    private void Regroup()
+    {
+        foreach (var group in _otherGroups.Values)
+        {
+            group.Items.Clear();
+        }
+
+        _listed.Clear();
+        if (Options.GroupBy != GroupBy.State)
+        {
+            foreach (var item in Items.Where(i => i.Group is not null))
+            {
+                ListGroupFor(item).Insert(item);
+            }
+        }
+
+        SyncRows();
+        if (_autoSelected)
+        {
+            SelectFirst();
+        }
+        else
+        {
+            KeepSelectionOnTheList();
+            OnPropertyChanged(nameof(Selected));   // same row, new place: the view re-finds it
+            OnPropertyChanged(nameof(SelectedListGroup));
+        }
+    }
 
     private static int IndexOf(IReadOnlyList<IStatusRow> rows, IStatusRow row)
     {

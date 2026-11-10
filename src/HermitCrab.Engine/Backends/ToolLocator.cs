@@ -19,6 +19,10 @@ internal static class ToolLocator
         : ["chezmoi", "/opt/homebrew/bin/chezmoi", "/usr/local/bin/chezmoi",
             $"{target.HomeDirectory}/.local/bin/chezmoi", $"{target.HomeDirectory}/bin/chezmoi"];
 
+    public static IReadOnlyList<string> Gh(TargetInfo target) => target.Os == TargetOs.Windows
+        ? ["gh"]
+        : ["gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/home/linuxbrew/.linuxbrew/bin/gh"];
+
     public static async Task<CliResult> RunAsync(
         ITransport transport, IReadOnlyList<string> candidates, Func<string, CommandRequest> request, CancellationToken ct)
     {

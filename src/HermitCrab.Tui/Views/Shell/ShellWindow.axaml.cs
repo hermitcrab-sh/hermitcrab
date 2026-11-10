@@ -8,6 +8,8 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using HermitCrab.Engine;
 using HermitCrab.Engine.Backends;
+using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Transport;
 using HermitCrab.Tui.Controls;
 using HermitCrab.Tui.Host;
@@ -18,6 +20,7 @@ using HermitCrab.Tui.Views.Overlays;
 using HermitCrab.Tui.Views.Startup;
 using HermitCrab.Tui.Views.Status;
 using HermitCrab.Ui.Settings;
+using HermitCrab.Ui.Setup;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
 
@@ -40,12 +43,17 @@ namespace HermitCrab.Tui.Views.Shell;
 public sealed partial class ShellWindow : Window
 {
     private readonly ITransport? _transport;
-    private readonly string? _source;
+    private string? _source;
     private readonly PreferencesService<HermitCrabPreferences>? _prefs;
     private readonly DispatcherTimer _timer;
     private readonly LeakedEscapeFilter _escapes = new();
     private bool _delivering;
     private WorkspaceLoad? _failed;
+    private WelcomeViewModel? _welcome;
+    private GuideViewModel? _guide;
+    private AddItemViewModel? _addItem;
+    private string? _afterLoad;
+    private bool _guideAfterLoad;
     private ShellViewModel? _shell;
     private int _tick;
 
@@ -59,7 +67,10 @@ public sealed partial class ShellWindow : Window
 
         // Tunnel, so the window sees every key before any control could.
         AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Tunnel);
-        AddHandler(TextInputEvent, (_, e) => e.Handled |= !_delivering, RoutingStrategies.Tunnel);
+        // A paste, or anything typed very fast, arrives as one text input with no keys behind it, so a text box being
+        // edited takes those as they come. Single characters come as keys too, and Deliver hands those on.
+        AddHandler(TextInputEvent, (_, e) => e.Handled |= !_delivering
+            && !(e.Text is { Length: > 1 } && FocusManager?.GetFocusedElement() is TextBox { IsReadOnly: false }), RoutingStrategies.Tunnel);
         SizeChanged += (_, _) => Redraw();
 
         _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(100), DispatcherPriority.Background, (_, _) => OnTimer());
@@ -113,7 +124,10 @@ public sealed partial class ShellWindow : Window
     private async Task LoadAsync()
     {
         _failed = null;
+        _welcome = null;
         _shell = null;
+        CloseGuide();
+        CloseAddItem();
         Redraw();
         var prefs = _prefs!.Current.Status;
         WorkspaceLoad load;
@@ -131,12 +145,27 @@ public sealed partial class ShellWindow : Window
         if (load.Workspace is not { } workspace || StartupContent.IsFirstRun(load))
         {
             _failed = load;
+            _welcome = load.Workspace is { } empty && StartupContent.CanSetUp(load)
+                ? new WelcomeViewModel(_transport!, empty.Context.Target, empty.Context.SourceDirectory, new AvaloniaDispatcher(),
+                    folder =>
+                    {
+                        _source = null;
+                        prefs.SpecRepo = folder;
+                    },
+                    (message, guide) =>
+                    {
+                        _afterLoad = message;
+                        _guideAfterLoad = guide;
+                        return LoadAsync();
+                    })
+                : null;
             Redraw();
             return;
         }
 
+        await workspace.SetDisabledBackendsAsync(prefs.DisabledBackends);
         var status = new StatusViewModel(workspace, new AvaloniaDispatcher(), TimeProvider.System,
-            new StatusOptions(prefs.ConfirmFixAll, prefs.ShowOkExpanded));
+            new StatusOptions(prefs.ConfirmFixAll, prefs.ShowOkExpanded, prefs.GroupBy, prefs.CommitTicks));
         foreach (var warning in status.LoadWarnings)
         {
             status.Log.Append(warning);
@@ -147,11 +176,22 @@ public sealed partial class ShellWindow : Window
             status.Message = $"{status.LoadWarnings.Count} warning(s) loading the spec repo; L shows them in the Log.";
         }
 
+        var lead = _afterLoad;
+        if (lead is not null)
+        {
+            status.Message = lead;
+            _afterLoad = null;
+        }
+
         var transport = _transport!;
+        var actions = new RepoActions(workspace);
         var shell = new ShellViewModel(status, Close)
         {
             Settings = new SettingsViewModel(_prefs.Current, _prefs.PreferencesPath, status,
                 ct => BackendProbe.ProbeAsync(transport, workspace.Context.Target, ct)),
+            OpenGuide = () => OpenGuide(actions, null),
+            OpenAddItem = () => OpenAddItem(actions),
+            LeaveOut = item => LeaveOutAsync(actions, item),
         };
         if (_prefs.LastLoadError is { } error)
         {
@@ -159,6 +199,12 @@ public sealed partial class ShellWindow : Window
         }
 
         Present(shell);
+        _ = RunGuardedAsync(async () => shell.NextSteps = await WhatsNext.LoadAsync(actions));
+        if (_guideAfterLoad)
+        {
+            _guideAfterLoad = false;
+            OpenGuide(actions, lead);
+        }
 
         // "Run all checks on launch" (Settings, S1), on by default; the screen shows the fleet file's last
         // results until each check comes back. Off, they stay until R.
@@ -166,6 +212,86 @@ public sealed partial class ShellWindow : Window
         {
             await RunGuardedAsync(() => status.CheckAsync());
         }
+    }
+
+    private void OpenGuide(RepoActions actions, string? lead)
+    {
+        var guide = new GuideViewModel(actions, lead, (message, reload) => FinishGuide(actions, message, reload));
+        _guide = guide;
+        this.FindControl<GuideView>("Guide")!.Show(guide);
+        Redraw();
+        _ = RunGuardedAsync(guide.LoadAsync);
+    }
+
+    private void CloseGuide()
+    {
+        _guide = null;
+        this.FindControl<GuideView>("Guide")!.Show(null);
+    }
+
+    /// <summary>A dotfile added means a new item, and the items are fixed per load; otherwise just back to the status
+    /// screen, with What's next brought up to date.</summary>
+    private void FinishGuide(RepoActions actions, string? message, bool reload)
+    {
+        if (reload)
+        {
+            _afterLoad = message;
+            _ = LoadAsync();
+            return;
+        }
+
+        CloseGuide();
+        if (_shell is { } shell)
+        {
+            shell.Status.Message = message ?? shell.Status.Message;
+            _ = RunGuardedAsync(async () => shell.NextSteps = await WhatsNext.LoadAsync(actions));
+        }
+
+        Redraw();
+        FollowFocus();
+    }
+
+    /// <summary>The list is fixed per load, so a package taken out of the repo means loading it again.</summary>
+    private async Task LeaveOutAsync(RepoActions actions, CatalogItem item)
+    {
+        var result = await actions.LeaveOutAsync([item]);
+        if (result.Ok)
+        {
+            _afterLoad = result.Summary;
+            await LoadAsync();
+        }
+        else if (_shell is { } shell)
+        {
+            shell.Status.Message = result.Problem;
+        }
+    }
+
+    private void OpenAddItem(RepoActions actions)
+    {
+        _addItem = new AddItemViewModel(actions, FinishAddItem);
+        this.FindControl<AddItemView>("AddItem")!.Show(_addItem);
+        Redraw();
+    }
+
+    private void CloseAddItem()
+    {
+        _addItem = null;
+        this.FindControl<AddItemView>("AddItem")!.Show(null);
+    }
+
+    /// <summary>An item added means a new item on the status screen, and the items are fixed per load.</summary>
+    private void FinishAddItem(string? message)
+    {
+        if (message is not null)
+        {
+            _afterLoad = message;
+            _ = LoadAsync();
+            return;
+        }
+
+        CloseAddItem();
+        Redraw();
+        FollowFocus();
     }
 
     private void OnKey(object? sender, KeyEventArgs e)
@@ -188,6 +314,18 @@ public sealed partial class ShellWindow : Window
 
     private void Dispatch(KeyPress key)
     {
+        if (_guide is { } guide)
+        {
+            GuideKey(guide, key);
+            return;
+        }
+
+        if (_addItem is { } addItem)
+        {
+            AddItemKey(addItem, key);
+            return;
+        }
+
         if (_shell is { } shell)
         {
             if (shell.OwnerOf(key) == KeyOwner.Control && Deliver(key))
@@ -205,6 +343,12 @@ public sealed partial class ShellWindow : Window
             return;
         }
 
+        if (_welcome is { } welcome)
+        {
+            WelcomeKey(welcome, key);
+            return;
+        }
+
         // Before the status screen: the load error and welcome screens take r (or ↵, Try again being the default
         // button) and q.
         if (key.Char == 'q' || key is { Ctrl: true, Char: 'c' })
@@ -214,6 +358,193 @@ public sealed partial class ShellWindow : Window
         else if (key.Char == 'r' || key.Key == KeyName.Enter)
         {
             Retry();
+        }
+    }
+
+    /// <summary>The welcome's keys: ↑↓ and j/k choose, ↵ goes (through the text field when there is one), esc
+    /// leaves the field, and everything else typed while it's open goes into it.</summary>
+    private void WelcomeKey(WelcomeViewModel welcome, KeyPress key)
+    {
+        if (key is { Ctrl: true, Char: 'c' })
+        {
+            Close();
+        }
+        else if (welcome.IsBusy)
+        {
+            return;
+        }
+        else if (key.Key == KeyName.Enter)
+        {
+            _ = RunGuardedAsync(welcome.ActivateAsync);
+        }
+        else if (welcome.IsEditing)
+        {
+            if (key.Key == KeyName.Escape)
+            {
+                welcome.CancelEdit();
+            }
+            else
+            {
+                Deliver(key);
+            }
+        }
+        else if (key.Char == 'j' || key.Key == KeyName.Down)
+        {
+            welcome.Move(1);
+        }
+        else if (key.Char == 'k' || key.Key == KeyName.Up)
+        {
+            welcome.Move(-1);
+        }
+        else if (key.Char == 'q')
+        {
+            Close();
+        }
+        else if (key.Char == 'r')
+        {
+            Retry();
+        }
+    }
+
+    /// <summary>The guide's keys: ↵ does the step on screen, esc skips it, and tab swaps creating a GitHub repo for
+    /// pasting a URL. While it's asking for either the rest is typing; otherwise j/k and ↑↓ move, space ticks.</summary>
+    private void GuideKey(GuideViewModel guide, KeyPress key)
+    {
+        if (key is { Ctrl: true, Char: 'c' })
+        {
+            Close();
+        }
+        else if (guide.IsBusy)
+        {
+            return;
+        }
+        else if (key.Key == KeyName.Enter)
+        {
+            _ = RunGuardedAsync(guide.ActivateAsync);
+        }
+        else if (key.Key == KeyName.Escape)
+        {
+            _ = RunGuardedAsync(guide.SkipAsync);
+        }
+        else if (key.Key == KeyName.Tab)
+        {
+            guide.SwitchRemoteKind();
+        }
+        else if (guide.ShowsField)
+        {
+            Deliver(key);
+        }
+        else if (key.Char == 'j' || key.Key == KeyName.Down)
+        {
+            guide.Move(1);
+        }
+        else if (key.Char == 'k' || key.Key == KeyName.Up)
+        {
+            guide.Move(-1);
+        }
+        else if (key.Key is KeyName.PageDown or KeyName.PageUp)
+        {
+            guide.Move(key.Key == KeyName.PageDown ? 10 : -10);
+        }
+        else if (key.Char == ' ')
+        {
+            guide.Toggle();
+        }
+        else if (key.Char == 'q')
+        {
+            Close();
+        }
+    }
+
+    /// <summary>The Add item screen's keys: ↵ adds, esc cancels, tab and ↑↓ move through the form. On the kinds ←→
+    /// and h/l choose and j/k move; in a field the rest is typing.</summary>
+    private void AddItemKey(AddItemViewModel form, KeyPress key)
+    {
+        if (key is { Ctrl: true, Char: 'c' })
+        {
+            Close();
+        }
+        else if (form.IsBusy)
+        {
+            return;
+        }
+        else if (form.IsBrowsing)
+        {
+            BrowseKey(form, key);
+        }
+        else if (key.Key == KeyName.Enter)
+        {
+            _ = RunGuardedAsync(form.AddAsync);
+        }
+        else if (key.Key == KeyName.Escape)
+        {
+            form.Cancel();
+        }
+        else if (key.Key == KeyName.Tab)
+        {
+            form.Move(key.Shift ? -1 : 1);
+        }
+        else if (key.Key == KeyName.Down)
+        {
+            form.Move(1);
+        }
+        else if (key.Key == KeyName.Up)
+        {
+            form.Move(-1);
+        }
+        else if (form.IsTyping)
+        {
+            Deliver(key);
+        }
+        else if (key.Char == '/')
+        {
+            form.Browse();
+        }
+        else if (key.Char == 'j')
+        {
+            form.Move(1);
+        }
+        else if (key.Char == 'k')
+        {
+            form.Move(-1);
+        }
+        else if (key.Char == 'h' || key.Key == KeyName.Left)
+        {
+            form.MoveKind(-1);
+        }
+        else if (key.Char == 'l' || key.Key == KeyName.Right)
+        {
+            form.MoveKind(1);
+        }
+    }
+
+    /// <summary>The tweak picker's keys: ↑↓ and PgUp/PgDn move, ↵ fills in the form, esc goes back to it, and the rest
+    /// is the search.</summary>
+    private void BrowseKey(AddItemViewModel form, KeyPress key)
+    {
+        switch (key.Key)
+        {
+            case KeyName.Enter:
+                form.UseSelected();
+                break;
+            case KeyName.Escape:
+                form.CloseBrowser();
+                break;
+            case KeyName.Down:
+                form.MoveMatch(1);
+                break;
+            case KeyName.Up:
+                form.MoveMatch(-1);
+                break;
+            case KeyName.PageDown:
+                form.MoveMatch(10);
+                break;
+            case KeyName.PageUp:
+                form.MoveMatch(-10);
+                break;
+            default:
+                Deliver(key);
+                break;
         }
     }
 
@@ -360,6 +691,8 @@ public sealed partial class ShellWindow : Window
         var width = Math.Max(20, (int)ClientSize.Width);
         var height = Math.Max(8, (int)ClientSize.Height);
         var screen = this.FindControl<Grid>("Screen")!;
+        this.FindControl<GuideView>("Guide")!.IsVisible = _guide is not null;
+        this.FindControl<AddItemView>("AddItem")!.IsVisible = _addItem is not null;
         if (_shell is { } shell)
         {
             if (shell.Columns != width || shell.Rows != height)
@@ -368,7 +701,7 @@ public sealed partial class ShellWindow : Window
             }
 
             this.FindControl<StartupView>("Startup")!.IsVisible = false;
-            screen.IsVisible = true;
+            screen.IsVisible = _guide is null && _addItem is null;
             return;
         }
 
@@ -377,7 +710,7 @@ public sealed partial class ShellWindow : Window
         startup.IsVisible = true;
         if (_failed is { } failed)
         {
-            startup.ShowFailed(failed);
+            startup.ShowFailed(failed, _welcome);
         }
         else
         {

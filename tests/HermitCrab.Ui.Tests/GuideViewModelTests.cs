@@ -1,0 +1,340 @@
+using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Setup;
+using HermitCrab.Engine.Tests;
+using HermitCrab.Ui.Setup;
+
+namespace HermitCrab.Ui.Tests;
+
+/// <summary>The guide a new user is walked through after a draft.</summary>
+[TestClass]
+public sealed class GuideViewModelTests
+{
+    private sealed class Rig
+    {
+        public required StatusRig.Rig Status { get; init; }
+
+        public required GuideViewModel Guide { get; init; }
+
+        public List<(string? Message, bool Reload)> Finished { get; } = [];
+
+        public FakeTransport Transport => Status.Transport;
+
+        public IEnumerable<string> Run(string verb) => Transport.Calls.Where(c => c.Arguments.Contains(verb)).Select(c => string.Join(' ', c.Arguments));
+    }
+
+    private static async Task<Rig> Build(string? gitStatus = " M a\n", string? remote = null, bool dotfile = true, bool load = true, string? gitHub = null)
+    {
+        var status = StatusRig.Build();
+        if (dotfile)
+        {
+            status.Transport.WithFile($"{status.Transport.Target.HomeDirectory}/.gitconfig", "x");
+        }
+
+        status.Transport
+            .Expect(c => c.Arguments.Contains("status"), Results.Ok(gitStatus ?? ""))
+            .Expect(c => c.Arguments.Contains("get-url"), remote is null ? Results.Fail("no remote") : Results.Ok(remote + "\n"))
+            .Expect(c => c.Arguments.Contains("api"), gitHub is null ? Results.Fail("not logged in") : Results.Ok(gitHub + "\n"));
+        Rig? rig = null;
+        var guide = new GuideViewModel(new RepoActions(status.Workspace), "Drafted.", (m, r) => rig!.Finished.Add((m, r)));
+        rig = new Rig { Status = status, Guide = guide };
+        if (load)
+        {
+            await guide.LoadAsync();
+        }
+
+        return rig;
+    }
+
+    [TestMethod]
+    public async Task It_opens_on_the_dotfiles_unticked_with_the_warning_in_view()
+    {
+        var rig = await Build();
+
+        rig.Guide.Page.Should().Be(GuidePage.Dotfiles);
+        rig.Guide.Dotfiles.Select(d => d.Label).Should().Equal("~/.gitconfig");
+        rig.Guide.Dotfiles.Should().OnlyContain(d => !d.IsTicked, "adding one copies it as it stands");
+        rig.Guide.ShowsDotfiles.Should().BeTrue();
+        rig.Guide.Warning.Should().Contain("token or password");
+        rig.Guide.Lead.Should().Be("Drafted.");
+    }
+
+    [TestMethod]
+    public async Task With_no_dotfiles_to_offer_it_opens_on_save()
+    {
+        var rig = await Build(dotfile: false);
+
+        rig.Guide.Page.Should().Be(GuidePage.Save);
+        rig.Guide.Stage.Should().Be(SaveStage.Commit);
+        rig.Guide.Lead.Should().Be("Drafted.", "what just happened shows on whichever page comes first");
+    }
+
+    [TestMethod]
+    public async Task Enter_with_nothing_ticked_adds_nothing_and_moves_on()
+    {
+        var rig = await Build();
+
+        await rig.Guide.ActivateAsync();
+
+        rig.Guide.Page.Should().Be(GuidePage.Save);
+        rig.Guide.Lead.Should().BeNull();
+        rig.Transport.Calls.Should().NotContain(c => c.Arguments.Contains("--no-tty"));
+    }
+
+    [TestMethod]
+    public async Task Enter_adds_only_whats_ticked_and_the_hint_counts_them()
+    {
+        var rig = await Build();
+        rig.Transport.Expect(c => c.Arguments.Contains("--no-tty"), Results.Ok());
+        rig.Guide.Hint.Should().Contain("continue without any");
+
+        rig.Guide.Toggle();
+        rig.Guide.Hint.Should().Contain("add 1 file(s)");
+        await rig.Guide.ActivateAsync();
+
+        rig.Transport.Calls.Single(c => c.Arguments.Contains("--no-tty")).Arguments.Last().Should().EndWith(".gitconfig");
+        rig.Guide.Page.Should().Be(GuidePage.Save);
+    }
+
+    [TestMethod]
+    public async Task A_failed_add_stays_on_the_page_and_says_why()
+    {
+        var rig = await Build();
+        rig.Transport.Expect(c => c.Arguments.Contains("--no-tty"), Results.Fail("chezmoi: boom"));
+        rig.Guide.Toggle();
+
+        await rig.Guide.ActivateAsync();
+
+        rig.Guide.Page.Should().Be(GuidePage.Dotfiles);
+        rig.Guide.Problem.Should().Contain("boom");
+        rig.Guide.ShowsHint.Should().BeFalse();
+    }
+
+    [TestMethod]
+    public async Task Committing_asks_where_to_push_and_doesnt_push()
+    {
+        var rig = await Build(dotfile: false);
+        rig.Transport.Expect(c => c.Arguments.Contains("commit"), Results.Ok()).Expect(c => c.Arguments.Contains("add"), Results.Ok());
+
+        await rig.Guide.ActivateAsync();
+
+        rig.Run("commit").Should().ContainSingle();
+        rig.Guide.Stage.Should().BeOneOf(SaveStage.Remote, SaveStage.Push);
+        rig.Run("push").Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Pushing_needs_a_url_typed_first()
+    {
+        var rig = await Build(gitStatus: "", dotfile: false);
+        rig.Guide.Stage.Should().Be(SaveStage.Remote);
+        rig.Guide.ShowsField.Should().BeTrue();
+
+        await rig.Guide.ActivateAsync();
+
+        rig.Guide.Problem.Should().Contain("URL");
+        rig.Run("push").Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task The_url_typed_is_where_it_pushes_and_the_last_page_says_how_to_clone()
+    {
+        var rig = await Build(gitStatus: "", dotfile: false);
+        rig.Transport.Expect(c => c.Arguments.Contains("remote") && c.Arguments.Contains("add"), Results.Ok()).Expect(c => c.Arguments.Contains("push"), Results.Ok());
+
+        rig.Guide.Field = " git@x:y.git ";
+        await rig.Guide.ActivateAsync();
+
+        rig.Transport.Calls.Should().Contain(c => c.Arguments.Contains("git@x:y.git"));
+        rig.Run("push").Should().ContainSingle();
+        rig.Guide.Page.Should().Be(GuidePage.Done);
+        rig.Guide.Intro.Should().Contain("git@x:y.git").And.Contain("Clone");
+    }
+
+    [TestMethod]
+    public async Task With_a_remote_already_it_still_waits_for_enter_to_push()
+    {
+        var rig = await Build(gitStatus: "", remote: "git@x:y.git", dotfile: false);
+
+        rig.Guide.Stage.Should().Be(SaveStage.Push);
+        rig.Guide.Hint.Should().StartWith("↵ push");
+        rig.Run("push").Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Signed_in_to_gh_it_offers_a_private_repo_by_name_and_creates_nothing_until_enter()
+    {
+        var rig = await Build(gitStatus: "", dotfile: false, gitHub: "octo");
+
+        rig.Guide.Stage.Should().Be(SaveStage.GitHub);
+        rig.Guide.Field.Should().Be("dotfiles");
+        rig.Guide.Intro.Should().Contain("github.com/octo/dotfiles").And.Contain("private");
+        rig.Run("create").Should().BeEmpty();
+
+        rig.Guide.Field = "my-config";
+        rig.Guide.Intro.Should().Contain("github.com/octo/my-config", "the screen names what ↵ will create");
+    }
+
+    [TestMethod]
+    public async Task Enter_creates_it_and_the_last_page_says_to_sign_in_on_the_next_machine()
+    {
+        var rig = await Build(gitStatus: "", dotfile: false, gitHub: "octo");
+        rig.Transport.Expect(c => c.Arguments.Contains("create"), Results.Ok());
+
+        await rig.Guide.ActivateAsync();
+
+        rig.Run("create").Should().ContainSingle().Which.Should().Contain("dotfiles --private");
+        rig.Guide.Page.Should().Be(GuidePage.Done);
+        rig.Guide.Intro.Should().Contain("https://github.com/octo/dotfiles").And.Contain("gh auth login");
+    }
+
+    [TestMethod]
+    public async Task A_name_already_taken_stays_on_the_page_and_says_so()
+    {
+        var rig = await Build(gitStatus: "", dotfile: false, gitHub: "octo");
+        rig.Transport.Expect(c => c.Arguments.Contains("create"), Results.Fail("Name already exists on this account"));
+
+        await rig.Guide.ActivateAsync();
+
+        rig.Guide.Stage.Should().Be(SaveStage.GitHub);
+        rig.Guide.Problem.Should().Contain("already exists");
+    }
+
+    [TestMethod]
+    public async Task Tab_swaps_between_creating_a_repo_and_pasting_a_url()
+    {
+        var rig = await Build(gitStatus: "", dotfile: false, gitHub: "octo");
+
+        rig.Guide.SwitchRemoteKind();
+        rig.Guide.Stage.Should().Be(SaveStage.Remote);
+        rig.Guide.Field.Should().BeEmpty("a repo name isn't a URL");
+        rig.Guide.SwitchRemoteKind();
+
+        rig.Guide.Stage.Should().Be(SaveStage.GitHub);
+        rig.Guide.Field.Should().Be("dotfiles");
+    }
+
+    [TestMethod]
+    public async Task Not_signed_in_it_asks_for_a_url_and_tab_does_nothing()
+    {
+        var rig = await Build(gitStatus: "", dotfile: false);
+
+        rig.Guide.Intro.Should().Contain("gh auth login");
+        rig.Guide.SwitchRemoteKind();
+
+        rig.Guide.Stage.Should().Be(SaveStage.Remote);
+    }
+
+    [TestMethod]
+    public async Task A_repo_with_a_remote_never_asks_github()
+    {
+        var rig = await Build(gitStatus: "", remote: "git@x:y.git", dotfile: false, gitHub: "octo");
+
+        rig.Guide.Stage.Should().Be(SaveStage.Push);
+        rig.Run("api").Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Esc_skips_each_step_without_running_it()
+    {
+        var rig = await Build();
+
+        await rig.Guide.SkipAsync();
+        rig.Guide.Page.Should().Be(GuidePage.Save);
+        await rig.Guide.SkipAsync();
+        rig.Guide.Page.Should().Be(GuidePage.Done);
+        rig.Guide.Intro.Should().Contain("Nothing was pushed");
+        await rig.Guide.SkipAsync();
+
+        rig.Finished.Should().Equal([(null, false)]);
+        rig.Run("commit").Should().BeEmpty();
+        rig.Run("push").Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Finishing_reloads_only_when_a_dotfile_was_added_and_reports_what_was_done()
+    {
+        var rig = await Build(gitStatus: "");
+        rig.Transport.Expect(c => c.Arguments.Contains("--no-tty"), Results.Ok());
+        rig.Guide.Toggle();
+
+        await rig.Guide.ActivateAsync();
+        await rig.Guide.SkipAsync();
+        await rig.Guide.ActivateAsync();
+
+        rig.Finished.Should().Equal([("Added 1 dotfile(s) to the spec repo.", true)]);
+    }
+
+    private static async Task<(GuideViewModel Guide, StatusRig.Rig Status, List<(string? Message, bool Reload)> Finished)> AfterDraft(string? lead = "Drafted.")
+    {
+        CatalogItem Listed(string id) => new(new SpecItem(id, ItemKind.Package) { Backend = PackageBackend.Brew }, new NativeEntry(id) { Subtype = "brew" });
+        var status = StatusRig.Build(items: [Listed("git"), Listed("jq")]);
+        status.Transport.WithFile("/repo/Brewfile", "brew \"git\"\nbrew \"jq\"\n")
+            .Expect(c => c.Arguments.Contains("status"), Results.Ok(" M Brewfile\n"))
+            .Expect(c => c.Arguments.Contains("get-url"), Results.Fail("no remote"));
+        var finished = new List<(string?, bool)>();
+        var guide = new GuideViewModel(new RepoActions(status.Workspace), lead, (m, r) => finished.Add((m, r)));
+        await guide.LoadAsync();
+        return (guide, status, finished);
+    }
+
+    [TestMethod]
+    public async Task After_a_draft_it_opens_on_the_packages_all_ticked()
+    {
+        var (guide, _, _) = await AfterDraft();
+
+        guide.Page.Should().Be(GuidePage.Packages);
+        guide.Title.Should().StartWith("Step 1 of 3");
+        guide.Packages.Select(p => p.Label).Should().Equal("brew git", "brew jq");
+        guide.Packages.Should().OnlyContain(p => p.IsTicked, "the draft put them all in");
+        guide.Hint.Should().Contain("keep them all");
+    }
+
+    [TestMethod]
+    public async Task Coming_back_later_doesnt_ask_about_packages_again()
+    {
+        var (guide, _, _) = await AfterDraft(lead: null);
+
+        guide.Page.Should().NotBe(GuidePage.Packages);
+        guide.Title.Should().Contain("of 2");
+    }
+
+    [TestMethod]
+    public async Task Unticked_packages_leave_the_brewfile_and_the_guide_moves_on()
+    {
+        var (guide, status, finished) = await AfterDraft();
+
+        guide.Move(1);
+        guide.Toggle();
+        guide.Hint.Should().Contain("leave out 1");
+        await guide.ActivateAsync();
+
+        status.Transport.Files["/repo/Brewfile"].Should().Be("brew \"git\"\n");
+        guide.Page.Should().Be(GuidePage.Save);
+        guide.Title.Should().StartWith("Step 3 of 3");
+        await guide.SkipAsync();
+        await guide.SkipAsync();
+        finished.Should().Equal([("Left jq out of the repo. It stays installed on this machine.", true)]);
+    }
+
+    [TestMethod]
+    public async Task Keeping_them_all_writes_nothing()
+    {
+        var (guide, status, _) = await AfterDraft();
+
+        await guide.ActivateAsync();
+
+        status.Transport.Files["/repo/Brewfile"].Should().Be("brew \"git\"\nbrew \"jq\"\n");
+    }
+
+    [TestMethod]
+    public async Task Moving_stops_at_the_ends_of_the_list()
+    {
+        var rig = await Build();
+
+        rig.Guide.Move(1);
+        rig.Guide.Selected.Should().BeSameAs(rig.Guide.Dotfiles[^1]);
+        rig.Guide.Move(-5);
+        rig.Guide.Selected.Should().BeSameAs(rig.Guide.Dotfiles[0]);
+    }
+}

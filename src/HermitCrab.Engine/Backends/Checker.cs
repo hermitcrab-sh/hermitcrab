@@ -9,7 +9,8 @@ namespace HermitCrab.Engine.Backends;
 /// <summary>
 /// Checks every item in a catalog and streams the verdicts as they arrive.
 /// <list type="number">
-/// <item>Items that can't be checked on this target become "can't check here" first, without running anything.</item>
+/// <item>Items that can't be checked on this target, or whose tool is turned off, become "can't check here" first,
+/// without running anything.</item>
 /// <item>Every other item goes to the one backend that <see cref="IBackend.Handles"/> it. Backends run in
 /// parallel, so a slow <c>brew bundle check</c> doesn't hold up the setting checks.</item>
 /// <item>Results stream back as each backend finishes, which is what lets a TUI fill in while the check runs.</item>
@@ -36,6 +37,12 @@ public sealed class Checker(IReadOnlyList<IBackend> backends)
             if (Applicability.CantCheckHere(item, context.Target) is { } cantCheck)
             {
                 yield return cantCheck;
+                continue;
+            }
+
+            if (BackendSwitches.TurnedOff(item, context) is { } turnedOff)
+            {
+                yield return turnedOff;
                 continue;
             }
 

@@ -77,7 +77,7 @@ public sealed class ValueConverters : OneWayConverter
     public static ValueConverters DetailTitle { get; } = new((v, _) => v switch
     {
         ItemViewModel item => $"[4] {item.Id}",
-        GroupViewModel group => $"[4] {group.Group.Title()}",
+        GroupViewModel group => $"[4] {group.Title}",
         _ => "[4] Detail",
     });
 
@@ -158,7 +158,7 @@ public sealed class MultiConverters : OneWayMultiConverter
         }
 
         var filter = v[3] as ItemFilter ?? ItemFilter.None;
-        var count = filter.IsEmpty ? group.Header : $"{group.Group.Title()} ({group.Items.Count(filter.Matches)} of {group.Count})";
+        var count = filter.IsEmpty ? group.Header : $"{group.Title} ({group.Items.Count(filter.Matches)} of {group.Count})";
         return $"{(group.IsExpanded ? "▾" : "▸")} {count}";
     });
 
@@ -180,9 +180,10 @@ public sealed class MultiConverters : OneWayMultiConverter
         var fixable = group.Items.Count(i => i.IsFixable);
         return group.Group switch
         {
-            DisplayGroup.Drifted or DisplayGroup.Missing when fixable > 0 => $"F fixes all {fixable} with chezmoi apply.",
+            DisplayGroup.Drifted or DisplayGroup.Missing or null when fixable > 0 => $"F fixes all {fixable} with chezmoi apply.",
             DisplayGroup.Manual => "Steps only a person can do. ␣ ticks one off on this machine.",
             DisplayGroup.CantCheck => "These can't be checked from here; each says why.",
+            DisplayGroup.Ok => "These match the spec.",
             _ => "Nothing to fix here.",
         };
     });
@@ -207,7 +208,7 @@ public sealed class MultiConverters : OneWayMultiConverter
 
         return !status.Filter.IsEmpty ? "Nothing matches the filter. Esc clears it."
             : status.IsChecking ? $"{v[4]} Checking {status.Items.Count} items…"
-            : status.Items.Count == 0 ? "The spec lists nothing yet. Add items to hermitcrab.yaml."
+            : status.Items.Count == 0 ? "The spec lists nothing yet."
             : "Nothing checked yet. Press R to check.";
     });
 

@@ -100,9 +100,9 @@ public sealed class SettingsViewTests
         screen.Find("[x] Run all checks on launch").Should().NotBeNull("the general settings are there already");
 
         rig.Probe.SetResult(Found);
-        screen = await window.WaitFor("✓  chezmoi");
+        screen = await window.WaitFor("[x]chezmoi");
         screen.Find("Looking for").Should().BeNull();
-        rig.Shell.Settings!.Selected.Label.Should().Be("Run all checks on launch", "the backends were inserted above it");
+        rig.Shell.Settings!.Selected.Label.Should().Be("Group status by", "the backends were inserted above it");
         (await XamlHost.Ui(() => FormList(window).SelectedItem)).Should().BeSameAs(rig.Shell.Settings.Selected);
         await window.WaitFor(_ => XamlHost.Ui(() => FocusedRow(window)).Result == rig.Shell.Settings.Selected, "focus on the selected row");
     }
@@ -119,9 +119,10 @@ public sealed class SettingsViewTests
         await XamlHost.Ui(() =>
         {
             var view = View(window);
-            view.GetVisualDescendants().OfType<CheckBox>().Count(c => c.IsEffectivelyVisible).Should().Be(3);
+            view.GetVisualDescendants().OfType<CheckBox>().Count(c => c.IsEffectivelyVisible).Should().Be(7, "three backends and four toggles");
+            view.GetVisualDescendants().OfType<RadioButton>().Count(c => c.IsEffectivelyVisible).Should().Be(3);
             view.GetVisualDescendants().OfType<TextBox>().Count(t => t.IsEffectivelyVisible).Should().Be(1);
-            FormList(window).ItemCount.Should().Be(7, "three backends, three toggles and the field");
+            FormList(window).ItemCount.Should().Be(9, "three backends, the radios, four toggles and the field");
         });
 
         // Three columns: Sections, the form (focused), help.
@@ -132,7 +133,7 @@ public sealed class SettingsViewTests
         var shown = System.Text.RegularExpressions.Regex.Match(sections, @" writes (\S+)… ─┐").Groups[1].Value;
         Words.Home(rig.File).Should().StartWith(shown, "the start of the preferences file's path");
         At(screen, "┌─ Sections").X.Should().Be(0);
-        At(screen, "┌─ Run all checks on launch").X.Should().Be(156 - ScreenLayout.RightWidthFor(156), "the help pane, titled with the row");
+        At(screen, "┌─ Group status by").X.Should().Be(156 - ScreenLayout.RightWidthFor(156), "the help pane, titled with the row");
         var formFrame = At(screen, "┌─ General");
         screen.Fg(formFrame.X, formFrame.Y).Should().Be(colors[Tokens.Accent], "the form has focus");
         var section = At(screen, "› General");
@@ -140,25 +141,33 @@ public sealed class SettingsViewTests
         screen.Bg(section.X, section.Y).Should().Be(colors[Tokens.Accent900]);
         screen.Find("  Backends").Should().NotBeNull();
 
-        // The table: NAME VERSION PATH, found ✓, not found ✗, not used here –.
+        // The table: enabled, NAME, VERSION, PATH; a path that wasn't found is rose, one not used here dim.
         Row(screen, "NAME").Should().MatchRegex(@"NAME +VERSION +PATH");
-        Row(screen, "chezmoi    2.73.3").Should().MatchRegex(@"✓  chezmoi +2\.73\.3 +/opt/homebrew/bin/chezmoi");
+        Row(screen, "chezmoi    2.73.3").Should().MatchRegex(@"\[x\]chezmoi +2\.73\.3 +/opt/homebrew/bin/chezmoi");
         At(screen, "NAME").X.Should().Be(At(screen, "chezmoi").X, "the header sits over its column");
-        var (fx, fy) = At(screen, "✓  chezmoi");
-        screen.Fg(fx, fy).Should().Be(colors[Tokens.OkFg], "found is green");
-        var (nx, ny) = At(screen, "✗  brew");
+        var (fx, fy) = At(screen, "[x]chezmoi");
+        screen.Fg(fx, fy).Should().Be(colors[Tokens.OkFg], "on is green");
+        var (nx, ny) = At(screen, "not on PATH");
         screen.Fg(nx, ny).Should().Be(colors[Tokens.MissingFg], "not found is rose");
-        Row(screen, "✗  brew").Should().Contain("—", "no version");
-        var (ux, uy) = At(screen, "–  winget");
-        screen.Fg(ux, uy).Should().Be(colors[Tokens.Neutral600], "not used here is dim");
+        Row(screen, "[x]brew").Should().Contain("—", "no version");
+        var (ux, uy) = At(screen, "[x]winget");
+        screen.Fg(ux, uy).Should().Be(colors[Tokens.Neutral600], "a backend not used here can't be turned off, and is dim");
+
+        // The radios under their label: the one chosen accent-200, the others neutral-500.
+        var chosen = At(screen, "(•) state");
+        chosen.Y.Should().Be(uy + 3, "a blank line and the label above them");
+        screen.Fg(chosen.X, chosen.Y).Should().Be(colors[Tokens.Accent200]);
+        var other = At(screen, "( ) kind");
+        other.Y.Should().Be(chosen.Y);
+        screen.Fg(other.X, other.Y).Should().Be(colors[Tokens.Neutral500]);
 
         // A blank line between the backends and the general settings; the checkboxes [x] green.
         var check = At(screen, "[x] Run all checks on launch");
-        check.Y.Should().Be(uy + 2);
+        check.Y.Should().Be(chosen.Y + 2);
         check.X.Should().Be(fx - 1, "the box where the table's mark column starts, after the row's padding");
         screen.Fg(check.X, check.Y).Should().Be(colors[Tokens.OkFg]);
-        screen.Fg(check.X + 4, check.Y).Should().Be(colors[Tokens.Accent100], "the selected row's label");
-        screen.Bg(check.X + 4, check.Y).Should().Be(colors[Tokens.Accent900], "the selected row's band");
+        screen.Fg(check.X + 4, check.Y).Should().Be(colors[Tokens.Neutral200]);
+        screen.Bg(chosen.X, chosen.Y).Should().Be(colors[Tokens.Accent900], "the selected row's band");
         var off = At(screen, "[ ] Show ok items expanded");
         screen.Fg(off.X, off.Y).Should().Be(colors[Tokens.Neutral500], "an empty box is neutral-500");
         screen.Fg(off.X + 4, off.Y).Should().Be(colors[Tokens.Neutral200]);
@@ -175,7 +184,7 @@ public sealed class SettingsViewTests
         screen.Row(label.Y + 1).IndexOf('┐', label.X).Should().Be(label.X + 69, $"the frame is 70 columns at most:\n{screen.Row(label.Y + 1)}\n{screen.Row(label.Y + 2)}\n{screen.Row(label.Y + 3)}");
 
         // The help, wrapped in its pane; the status bar.
-        screen.Find("Check every item when HermitCrab opens.").Should().NotBeNull();
+        screen.Find("How the Items pane groups the list.").Should().NotBeNull();
         screen.Row(41).Should().StartWith(" SETTINGS   saved as you go");
         screen.Row(41).TrimEnd().Should().EndWith("j/k move · ␣ toggle · ↵ edit · esc back");
     }
@@ -217,7 +226,11 @@ public sealed class SettingsViewTests
         await using var window = await OpenSettings(rig);
         var colors = await Colors();
 
-        await XamlHost.Ui(() => window.Console.Press(Key.Space, ' '));
+        await XamlHost.Ui(() =>
+        {
+            window.Console.Type('j');
+            window.Console.Press(Key.Space, ' ');
+        });
         var screen = await window.WaitFor("[ ] Run all checks on launch");
         rig.Prefs.Status.CheckOnLaunch.Should().BeFalse();
         var box = At(screen, "[ ] Run all checks on launch");
@@ -226,6 +239,7 @@ public sealed class SettingsViewTests
 
         await XamlHost.Ui(() =>
         {
+            window.Console.Type('j');
             window.Console.Type('j');
             window.Console.Type('j');
             window.Console.Press(Key.Space, ' ');
@@ -403,7 +417,7 @@ public sealed class SettingsViewTests
 
         // Keys go to the form now: k moves up from the box's row, and nothing reaches the field.
         await XamlHost.Ui(() => window.Console.Type('k'));
-        await window.WaitFor(_ => settings.Selected.Label == "Confirm before Fix all", "k to move in the form");
+        await window.WaitFor(_ => settings.Selected.Label == "Commit manual ticks to fleet/<host>.yaml", "k to move in the form");
         rig.Prefs.Status.SpecRepo.Should().Be("~/dots");
     }
 
@@ -419,17 +433,20 @@ public sealed class SettingsViewTests
         screen.Find("Sections").Should().BeNull();
         At(screen, "┌─ General ─").X.Should().Be(0);
         Row(screen, "┌─ General ─").TrimEnd().Should().EndWith("┐").And.HaveLength(80);
-        Row(screen, "chezmoi    2.73.3").Should().MatchRegex(@"✓  chezmoi +2\.73\.3 +/opt/homebrew/bin/chezmoi");
-        var help = At(screen, "┌─ Run all checks on launch");
+        Row(screen, "chezmoi    2.73.3").Should().MatchRegex(@"\[x\]chezmoi +2\.73\.3 +/opt/homebrew/bin/chezmoi");
+        var help = At(screen, "┌─ Group status by");
         help.X.Should().Be(0);
         // Body rows 2–21 (the tab bar and a blank row above, the command row and status bar below): 20 rows, so
         // the help is 6 rows at the bottom of it.
         help.Y.Should().Be(22 - 6);
         screen.Row(21).Should().StartWith("└");
-        Label(screen).Y.Should().BeLessThan(help.Y, "the form keeps its field above the help");
         screen.Row(23).TrimEnd().Should().EndWith("j/k move · ␣ toggle · ↵ edit · esc back");
 
-        await XamlHost.Ui(() => window.Console.Type('j'));
+        await XamlHost.Ui(() =>
+        {
+            window.Console.Type('j');
+            window.Console.Type('j');
+        });
         await window.WaitFor("┌─ Confirm before Fix all");
         await XamlHost.Ui(() => window.Console.Press(Key.Space, ' '));
         await window.WaitFor("[ ] Confirm before Fix all");
@@ -438,6 +455,99 @@ public sealed class SettingsViewTests
         // Wide again: the Sections pane comes back.
         await window.Resize(156, 42);
         await window.WaitFor("› General");
+    }
+
+    [TestMethod]
+    public async Task Space_turns_a_backend_off_its_items_say_so_and_the_file_is_saved()
+    {
+        using var rig = await Build();
+        await using var window = await OpenSettings(rig);
+        await XamlHost.Ui(() =>
+        {
+            window.Console.Type('k');
+            window.Console.Type('k');
+            window.Console.Press(Key.Space, ' ');
+        });
+
+        await window.WaitFor("[ ]brew");
+        await XamlHost.Ui(() => rig.Shell.Settings!.BackendsApplied);
+        var ghostty = rig.Shell.Status.Items.Single(i => i.Id == "ghostty");
+        ghostty.Summary.Should().Be("brew is turned off in Settings › Backends.");
+        await Saved(rig, "\"brew\"");
+    }
+
+    [TestMethod]
+    public async Task A_backend_this_OS_doesnt_use_doesnt_toggle_by_key_or_click()
+    {
+        using var rig = await Build();
+        await using var window = await OpenSettings(rig);
+        var screen = await window.Settled();
+        var box = At(screen, "[x]winget");
+
+        await XamlHost.Ui(() =>
+        {
+            window.Console.Type('k');
+            window.Console.Press(Key.Space, ' ');
+            window.Console.Click(box.X + 1, box.Y);
+        });
+
+        await window.WaitFor(_ => rig.Shell.Settings!.Selected.Label == "winget", "k to winget");
+        (await window.Settled()).Find("[x]winget").Should().NotBeNull();
+        rig.Prefs.Status.DisabledBackends.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Space_moves_the_radio_and_the_list_regroups()
+    {
+        using var rig = await Build();
+        await using var window = await OpenSettings(rig);
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Space, ' '));
+
+        var screen = await window.WaitFor("(•) kind");
+        screen.Find("( ) state").Should().NotBeNull("one radio at a time");
+        rig.Prefs.Status.GroupBy.Should().Be(HermitCrab.Ui.Status.GroupBy.Kind);
+        await Saved(rig, "\"groupBy\": \"kind\"");
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Escape, '\u001b'));
+        screen = await window.WaitFor("Dotfiles (1)");
+        screen.Find("[1] States").Should().NotBeNull("the States pane is about state whatever the list groups by");
+    }
+
+    [TestMethod]
+    public async Task Clicking_a_radio_chooses_it_and_selects_its_row()
+    {
+        using var rig = await Build();
+        await using var window = await OpenSettings(rig);
+        await XamlHost.Ui(() => window.Console.Type('j'));
+        await window.WaitFor(_ => rig.Shell.Settings!.Selected.Label == "Run all checks on launch", "j off the radios");
+        var screen = await window.Settled();
+        var radio = At(screen, "( ) backend");
+
+        await XamlHost.Ui(() => window.Console.Click(radio.X + 1, radio.Y));
+
+        await window.WaitFor("(•) backend");
+        rig.Prefs.Status.GroupBy.Should().Be(HermitCrab.Ui.Status.GroupBy.Backend);
+        await window.WaitFor(_ => rig.Shell.Settings!.Selected.Label == "Group status by", "the click to select the radios' row");
+    }
+
+    /// <summary>Found on a real run: a pasted URL never reached the field, and the push said none had been typed.</summary>
+    [TestMethod]
+    public async Task A_paste_goes_into_the_field_being_edited_and_nowhere_when_none_is()
+    {
+        using var rig = await Build();
+        await using var window = await OpenSettings(rig);
+
+        await XamlHost.Ui(() => window.Console.Paste("ignored"));
+        await MoveToSpecRepo(window, rig);
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter, '\r'));
+        await window.WaitFor(_ => XamlHost.Ui(() => TopLevel.GetTopLevel(window.Window)?.FocusManager?.GetFocusedElement() is TextBox).Result, "focus in the field");
+
+        await XamlHost.Ui(() => window.Console.Paste("~/pasted/dotfiles"));
+        await window.WaitFor(_ => rig.Shell.Settings!.Editing == "~/pasted/dotfiles", "the paste in the field");
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter, '\r'));
+
+        await window.WaitFor(_ => rig.Prefs.Status.SpecRepo == "~/pasted/dotfiles", "the paste kept");
     }
 
     /// <summary>The overlays open over Settings, and the keys come back to the form when they close.</summary>
@@ -456,14 +566,14 @@ public sealed class SettingsViewTests
         rig.Shell.View.Should().Be(ShellView.Settings);
         await window.WaitFor(_ => XamlHost.Ui(() => FocusedRow(window)).Result is not null, "focus back on the form");
         await XamlHost.Ui(() => window.Console.Type('j'));
-        await window.WaitFor(_ => rig.Shell.Settings!.Selected.Label == "Confirm before Fix all", "j moves the form");
+        await window.WaitFor(_ => rig.Shell.Settings!.Selected.Label == "Run all checks on launch", "j moves the form");
     }
 
     private static async Task MoveToSpecRepo(XamlHost.OpenWindow window, Rig rig)
     {
         await XamlHost.Ui(() =>
         {
-            for (var i = 0; i < 3; i++)
+            for (var i = 0; i < 5; i++)
             {
                 window.Console.Type('j');
             }

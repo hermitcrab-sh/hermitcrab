@@ -4,26 +4,16 @@ using HermitCrab.Tui.Styles;
 
 namespace HermitCrab.Tui.Views.Settings;
 
-/// <summary>A backend's mark and colours in the Settings table: found ✓ (ok), not found ✗ (missing), not used
-/// on this OS – (dim), its path dim when it isn't used.</summary>
+/// <summary>A backend's path colour in the Settings table: missing's when it wasn't found, dim when this OS doesn't
+/// use it.</summary>
 public sealed class BackendConverter(Func<BackendStatus?, object?> convert) : OneWayConverter
 {
-    public static BackendConverter Mark { get; } = new(b => b switch
-    {
-        null => "",
-        { Applies: false } => "–",
-        { Found: true } => "✓",
-        _ => "✗",
-    });
-
-    public static BackendConverter MarkBrush { get; } = new(b => Theme.Brush(b switch
+    public static BackendConverter PathBrush { get; } = new(b => Theme.Brush(b switch
     {
         null or { Applies: false } => Tokens.Neutral600,
-        { Found: true } => Tokens.OkFg,
+        { Found: true } => Tokens.Neutral400,
         _ => Tokens.MissingFg,
     }));
-
-    public static BackendConverter PathBrush { get; } = new(b => Theme.Brush(b is { Applies: true } ? Tokens.Neutral400 : Tokens.Neutral600));
 
     public override object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         convert(value as BackendStatus);

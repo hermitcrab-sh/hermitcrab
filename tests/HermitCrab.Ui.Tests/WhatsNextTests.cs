@@ -1,0 +1,54 @@
+using HermitCrab.Engine.Setup;
+using HermitCrab.Ui.Setup;
+
+namespace HermitCrab.Ui.Tests;
+
+[TestClass]
+public sealed class WhatsNextTests
+{
+    private static readonly RepoState Pushed = new(true, 0, "git@x:y.git");
+
+    [TestMethod]
+    public void A_fresh_draft_lists_everything_still_to_do()
+    {
+        var rows = WhatsNext.For(3, false, new RepoState(true, 5, null))!;
+
+        rows.Select(r => r.Text).Should().Equal("Add your dotfiles", "Save this repo", "Set up another machine", "Add a step or setting");
+        rows[0].Detail.Should().Be("3 found on this machine");
+        rows[0].Mark.Should().Be("g");
+        rows[1].Detail.Should().Be("5 file(s) not committed");
+        rows[2].Detail.Should().Be("after you've pushed");
+    }
+
+    [TestMethod]
+    public void Committed_but_not_pushed_says_so()
+    {
+        var rows = WhatsNext.For(0, true, new RepoState(true, 0, null))!;
+
+        rows[0].IsDone.Should().BeTrue();
+        rows[0].Mark.Should().Be("✓");
+        rows[1].Detail.Should().Be("not pushed anywhere");
+    }
+
+    [TestMethod]
+    public void Once_its_saved_and_has_dotfiles_the_panel_goes_away_even_with_files_left_unadded()
+    {
+        WhatsNext.For(4, true, Pushed).Should().BeNull("nobody adds every file found");
+    }
+
+    [TestMethod]
+    public void A_machine_with_no_dotfiles_to_offer_can_finish_too()
+    {
+        WhatsNext.For(0, false, Pushed).Should().BeNull();
+    }
+
+    [TestMethod]
+    public void Saved_without_dotfiles_still_points_at_them()
+    {
+        var rows = WhatsNext.For(2, false, Pushed)!;
+
+        rows[0].IsDone.Should().BeFalse();
+        rows[1].IsDone.Should().BeTrue();
+        rows[2].Detail.Should().Contain("Clone");
+    }
+}

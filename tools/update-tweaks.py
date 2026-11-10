@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Regenerates the tweak catalog the Add item screen offers, src/HermitCrab.Engine/Setup/tweaks.json.
+
+macOS comes from yannbertrand/macos-defaults and Windows from ChrisTitusTech/winutil (both MIT; see tweaks-NOTICE.txt).
+Whatever lands in the file ends up running on someone's machine, so nothing is copied through on trust: a macOS command
+must be exactly one plain `defaults write` of a scalar, optionally restarting an app, and Windows commands are written
+here from the registry values, leaving out anything WinUtil runs as a script. Windows keeps to HKCU, because a chezmoi
+script isn't elevated. Skips are printed, so a change upstream shows up as a count that moved.
+
+Needs: gh, signed in. Usage: python3 -I tools/update-tweaks.py   (then review the diff of tweaks.json)
+"""
+import concurrent.futures
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+OUT = pathlib.Path(__file__).resolve().parent.parent / "src/HermitCrab.Engine/Setup/tweaks.json"
+MACOS = "yannbertrand/macos-defaults"
+WINUTIL = "ChrisTitusTech/winutil"
+SAFE = r'[^"$`\\\n]'
+WRITE = re.compile(
+    rf'defaults(?P<host> -currentHost)? write (?P<domain>[\w.-]+) "(?P<key>{SAFE}+)" -(?P<type>bool|int|float|string) "(?P<value>{SAFE}*)"(?: && killall [A-Za-z]+)?')
+READ = re.compile(rf'defaults(?P<host> -currentHost)? read (?P<domain>[\w.-]+) "(?P<key>{SAFE}+)"')
+REG_SAFE = re.compile(r"^[^'`$\"\n]+$")
+
+
+def gh(*args):
+    return subprocess.run(["gh", "api", *args], check=True, capture_output=True, text=True, encoding="utf-8").stdout
+
+
+def raw(repo, path, sha):
+    return gh(f"repos/{repo}/contents/{path}?ref={sha}", "-H", "Accept: application/vnd.github.raw")
+
+
+def head(repo):
+    return gh(f"repos/{repo}/commits/HEAD", "--jq", ".sha").strip()
+
+
+def plain(text):
+    text = re.sub(r"<[^>]+>", "", text).replace("`", "")
+    return " ".join(text.split())
+
+
+def expected(kind, value):
+    if kind == "bool":
+        return "1" if value.lower() in ("true", "yes", "1") else "0"
+    if kind == "float":
+        return f"{float(value):g}"
+    return value
+
+
+def macos_page(path, text, skipped):
+    title = re.search(r"^title: (.+?) \| (.+)$", text, re.M)
+    read = re.search(r"## Read current value\s+```bash\n(.+?)\n```", text)
+    if not title or not read or not (reader := READ.fullmatch(read.group(1).strip())):
+        skipped["macOS: no plain read command"] += 1
+        return []
+
+    tested = re.search(r"Tested on macOS\*\*:\n\s+- (.+)", text)
+    slug = re.sub(r"[^a-z0-9]+", "-", path.removeprefix("docs/").removesuffix(".md").lower()).strip("-")
+    options = [o for o in re.finditer(r"^## Set to (.+?)\n(.*?)```bash\n(.+?)\n```", text, re.M | re.S)]
+    choices = []
+    for option in options:
+        if "default" in option.group(1).lower():
+            continue
+        write = WRITE.fullmatch(option.group(3).strip())
+        if not write or (write["domain"], write["key"], write["host"]) != (reader["domain"], reader["key"], reader["host"]):
+            skipped["macOS: set isn't one plain defaults write"] += 1
+            continue
+        choices.append((option, write))
+
+    result = []
+    for option, write in choices:
+        value = write["value"]
+        result.append({
+            "id": slug if len(choices) == 1 else f"{slug}-{re.sub(r'[^a-z0-9]+', '-', value.lower()).strip('-') or 'empty'}",
+            "os": "macos",
+            "category": plain(title[2]),
+            "title": f"{plain(title[1])}: {value}",
+            "description": plain(option.group(2)),
+            "tested": tested.group(1).strip() if tested else None,
+            "check": f'{read.group(1).strip()} 2>/dev/null | grep -qxF "{expected(write["type"], value)}"',
+            "set": option.group(3).strip(),
+        })
+    return result
+
+
+def macos(sha, skipped):
+    tree = json.loads(gh(f"repos/{MACOS}/git/trees/{sha}?recursive=1"))["tree"]
+    pages = [t["path"] for t in tree if re.fullmatch(r"docs/[^/]+/[^/]+\.md", t["path"]) and not t["path"].endswith("index.md")]
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        texts = list(pool.map(lambda p: raw(MACOS, p, sha), pages))
+    return [t for path, text in zip(pages, texts) for t in macos_page(path, text, skipped)]
+
+
+def ps_value(entry, value):
+    return value if entry["Type"] == "DWord" else f"'{value}'"
+
+
+def ps_check(registry, field):
+    tests = [f"((Get-ItemProperty '{r['Path']}' -ErrorAction SilentlyContinue).'{r['Name']}' -eq {ps_value(r, r[field])})" for r in registry]
+    return f"exit [int](-not ({' -and '.join(tests)}))"
+
+
+def ps_set(registry, field):
+    steps = []
+    for path in dict.fromkeys(r["Path"] for r in registry):
+        # Only if it's missing: New-Item -Force on a key that exists empties it.
+        steps.append(f"if (-not (Test-Path '{path}')) {{ New-Item -Path '{path}' -Force | Out-Null }}")
+    steps += [f"Set-ItemProperty -Path '{r['Path']}' -Name '{r['Name']}' -Value {ps_value(r, r[field])} -Type {r['Type']} -Force" for r in registry]
+    return "; ".join(steps)
+
+
+def windows(sha, skipped):
+    tweaks = json.loads(raw(WINUTIL, "config/tweaks.json", sha).lstrip("﻿"), strict=False)
+    result = []
+    for name, tweak in tweaks.items():
+        if not isinstance(tweak, dict):
+            continue
+        registry = tweak.get("registry")
+        if "CAUTION" in (tweak.get("category") or ""):
+            skipped["Windows: marked caution upstream"] += 1
+        elif not registry or tweak.get("InvokeScript") or tweak.get("service") or tweak.get("UndoScript") or tweak.get("ScheduledTask"):
+            skipped["Windows: runs a script or touches services"] += 1
+        elif not all(r["Path"].startswith("HKCU:") for r in registry):
+            skipped["Windows: needs elevation (HKLM)"] += 1
+        elif not all(r["Type"] in ("DWord", "String") and all(REG_SAFE.match(str(r[f])) for f in ("Path", "Name", "Value", "OriginalValue")) for r in registry):
+            skipped["Windows: value not plain enough"] += 1
+        else:
+            slug = re.sub(r"(?<!^)(?=[A-Z])", "-", re.sub(r"^WPF(Toggle|Tweaks)", "", name)).lower()
+            base = {"os": "windows", "category": plain(tweak["category"]), "description": plain(tweak["Description"]), "tested": None}
+            title = plain(tweak["Content"])
+            if tweak.get("Type") != "Toggle":
+                result.append({**base, "id": f"windows-{slug}", "title": title, "check": ps_check(registry, "Value"), "set": ps_set(registry, "Value")})
+                continue
+
+            result.append({**base, "id": f"windows-{slug}-on", "title": f"{title}: on", "check": ps_check(registry, "Value"), "set": ps_set(registry, "Value")})
+            if any(r["OriginalValue"] == "<RemoveEntry>" for r in registry):
+                skipped["Windows: no off value to set (toggle kept as on only)"] += 1
+            else:
+                result.append({**base, "id": f"windows-{slug}-off", "title": f"{title}: off", "check": ps_check(registry, "OriginalValue"), "set": ps_set(registry, "OriginalValue")})
+    return result
+
+
+def main():
+    shas = {MACOS: head(MACOS), WINUTIL: head(WINUTIL)}
+    skipped = {}
+
+    class Count(dict):
+        def __missing__(self, key):
+            return 0
+
+    skipped = Count()
+    tweaks = sorted(macos(shas[MACOS], skipped) + windows(shas[WINUTIL], skipped), key=lambda t: (t["os"], t["category"], t["title"]))
+    ids = [t["id"] for t in tweaks]
+    if len(ids) != len(set(ids)):
+        sys.exit(f"duplicate ids: {sorted({i for i in ids if ids.count(i) > 1})}")
+
+    OUT.write_text(json.dumps({"sources": shas, "tweaks": tweaks}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"wrote {len(tweaks)} tweaks: {sum(t['os'] == 'macos' for t in tweaks)} macOS, {sum(t['os'] == 'windows' for t in tweaks)} Windows")
+    for reason, count in sorted(skipped.items()):
+        print(f"skipped {count:3}  {reason}")
+
+
+if __name__ == "__main__":
+    main()

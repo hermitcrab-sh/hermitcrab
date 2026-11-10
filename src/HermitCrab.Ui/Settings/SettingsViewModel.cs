@@ -8,7 +8,7 @@ namespace HermitCrab.Ui.Settings;
 /// <summary>What a Settings row is.</summary>
 public enum SettingKind
 {
-    /// <summary>A backend in the table: read-only, shown with its version and path.</summary>
+    /// <summary>A backend in the table, shown with its version and path: <c>␣</c> turns it on or off.</summary>
     Backend,
 
     /// <summary>A checkbox: <c>␣</c> toggles it.</summary>
@@ -16,6 +16,34 @@ public enum SettingKind
 
     /// <summary>A text field: <c>↵</c> edits it.</summary>
     Text,
+
+    /// <summary>Radio buttons: <c>␣</c> moves to the next.</summary>
+    Choice,
+}
+
+/// <summary>One radio button of a <see cref="SettingKind.Choice"/> row. A radio button binds <see cref="IsSelected"/>
+/// both ways; it writes false to the one it replaces, which only the row's own choosing should change.</summary>
+public sealed partial class SettingChoice(SettingRow row, string label, string value) : ObservableObject
+{
+    public SettingRow Row { get; } = row;
+
+    public string Label { get; } = label;
+
+    internal string Value { get; } = value;
+
+    public bool IsSelected
+    {
+        get => Row.GetChoice?.Invoke() == Value;
+        set
+        {
+            if (value)
+            {
+                Row.Choose(Value);
+            }
+        }
+    }
+
+    internal void Refresh() => OnPropertyChanged(nameof(IsSelected));
 }
 
 /// <summary>
@@ -33,7 +61,15 @@ public sealed partial class SettingRow(SettingKind kind, string section, string 
 
     public string Label { get; } = label;
 
-    public string Help { get; } = help;
+    /// <summary>What the help pane says about it; some rows say how things stand now.</summary>
+    [ObservableProperty]
+    private string _help = help;
+
+    /// <summary>What an empty text field asks for.</summary>
+    public string? Placeholder { get; init; }
+
+    /// <summary>What to say once a text field's edit is kept; null says nothing.</summary>
+    internal string? SavedMessage { get; init; }
 
     internal Func<bool>? Get { get; init; }
 
@@ -42,6 +78,13 @@ public sealed partial class SettingRow(SettingKind kind, string section, string 
     internal Func<string?>? GetText { get; init; }
 
     internal Action<string?>? SetText { get; init; }
+
+    internal Func<string>? GetChoice { get; init; }
+
+    internal Action<string>? SetChoice { get; init; }
+
+    /// <summary>A <see cref="SettingKind.Choice"/> row's radio buttons.</summary>
+    public IReadOnlyList<SettingChoice> Choices { get; internal set; } = [];
 
     /// <summary>Called after <see cref="IsOn"/> changes the preferences: the owner applies what it can.</summary>
     internal Action? Changed { get; set; }
@@ -53,6 +96,32 @@ public sealed partial class SettingRow(SettingKind kind, string section, string 
     public bool IsToggle => Kind == SettingKind.Toggle;
 
     public bool IsText => Kind == SettingKind.Text;
+
+    public bool IsChoice => Kind == SettingKind.Choice;
+
+    /// <summary>Whether <see cref="IsOn"/> can change: a backend this OS doesn't use can't be turned off.</summary>
+    public bool CanToggle => Set is not null;
+
+    internal void Choose(string value)
+    {
+        if (GetChoice?.Invoke() == value)
+        {
+            return;
+        }
+
+        SetChoice?.Invoke(value);
+        Changed?.Invoke();
+        foreach (var choice in Choices)
+        {
+            choice.Refresh();
+        }
+    }
+
+    internal void ChooseNext()
+    {
+        var at = Choices.ToList().FindIndex(c => c.IsSelected);
+        Choose(Choices[(at + 1) % Choices.Count].Value);
+    }
 
     /// <summary>A checkbox's value. Setting it saves the preference.</summary>
     public bool IsOn
@@ -202,6 +271,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     /// <summary>Every row, top to bottom: the backends (once found), then the general settings.</summary>
     public ReadOnlyObservableCollection<SettingRow> Rows { get; }
 
+    /// <summary>The recheck the last backend change started, for whoever needs to wait for it.</summary>
+    public Task BackendsApplied { get; private set; } = Task.CompletedTask;
+
     /// <summary>Find the backends (once): runs the tools' <c>--version</c>.</summary>
     public async Task LoadAsync(CancellationToken ct = default)
     {
@@ -221,7 +293,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         for (var i = 0; i < found.Count; i++)
         {
             var backend = found[i];
-            _rows.Insert(i, new SettingRow(SettingKind.Backend, "Backends", backend.Name, BackendHelp(backend)) { Backend = backend });
+            _rows.Insert(i, BackendRow(backend));
         }
 
         SelectedIndex = _rows.IndexOf(selected);
@@ -236,8 +308,11 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         switch (Selected)
         {
-            case { Kind: SettingKind.Toggle } toggle:
+            case { Kind: SettingKind.Toggle or SettingKind.Backend, CanToggle: true } toggle:
                 toggle.IsOn = !toggle.IsOn;
+                break;
+            case { Kind: SettingKind.Choice } choice:
+                choice.ChooseNext();
                 break;
             case { Kind: SettingKind.Text } text:
                 Editing = text.Text ?? "";
@@ -262,7 +337,10 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (Editing is { } text && row.SetText is { } set)
         {
             set(text);
-            _status.Message = "Saved. The spec repo takes effect the next time HermitCrab starts.";
+            if (row.SavedMessage is { } saved)
+            {
+                _status.Message = saved;
+            }
         }
 
         Editing = null;
@@ -280,28 +358,78 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
+    private SettingRow BackendRow(BackendStatus backend)
+    {
+        var status = _prefs.Status;
+        return new SettingRow(SettingKind.Backend, "Backends", backend.Name, BackendHelp(backend))
+        {
+            Backend = backend,
+            Get = () => !status.DisabledBackends.Contains(backend.Name),
+            Set = backend.Applies
+                ? on => status.DisabledBackends = on
+                    ? [.. status.DisabledBackends.Where(n => n != backend.Name)]
+                    : [.. status.DisabledBackends, backend.Name]
+                : null,
+            Changed = () => BackendsApplied = ApplyBackendsAsync(),
+        };
+    }
+
+    private async Task ApplyBackendsAsync()
+    {
+        try
+        {
+            await _status.SetDisabledBackendsAsync(_prefs.Status.DisabledBackends);
+        }
+        catch (Exception ex)
+        {
+            _status.Message = $"Saved, but the items couldn't be checked again: {ex.Message}";
+        }
+    }
+
+    private SettingRow GroupByRow()
+    {
+        var status = _prefs.Status;
+        var row = new SettingRow(SettingKind.Choice, "General", "Group status by",
+            "How the Items pane groups the list. By kind or backend, the items that need attention come first in each group. The States pane and the board are always by state.")
+        {
+            GetChoice = () => status.GroupBy.ToString(),
+            SetChoice = v => status.GroupBy = Enum.Parse<GroupBy>(v),
+        };
+        row.Choices = [.. Enum.GetValues<GroupBy>().Select(g => new SettingChoice(row, g.ToString().ToLowerInvariant(), g.ToString()))];
+        return row;
+    }
+
     private IEnumerable<SettingRow> GeneralRows()
     {
         var status = _prefs.Status;
+        yield return GroupByRow();
         yield return new SettingRow(SettingKind.Toggle, "General", "Run all checks on launch",
             "Check every item when HermitCrab opens. Off, the screen shows the last results from the fleet file until you press R.")
         { Get = () => status.CheckOnLaunch, Set = v => status.CheckOnLaunch = v };
         yield return new SettingRow(SettingKind.Toggle, "General", "Confirm before Fix all",
             "⇧A shows what chezmoi apply will do, and the dry-run diff, and waits for a yes. Off, it fixes at once.")
         { Get = () => status.ConfirmFixAll, Set = v => status.ConfirmFixAll = v };
+        yield return new SettingRow(SettingKind.Toggle, "General", "Commit manual ticks to fleet/<host>.yaml",
+            "␣ on a manual step also commits this machine's fleet file to the spec repo. Only that file, and it never pushes. Off, the tick is saved and committing it is up to you.")
+        { Get = () => status.CommitTicks, Set = v => status.CommitTicks = v };
         yield return new SettingRow(SettingKind.Toggle, "General", "Show ok items expanded",
-            "Open the Ok group when the screen starts. It's usually the longest group and the least interesting.")
+            "Open the Ok group when the screen starts. It's usually the longest group and the least interesting. Only when grouped by state.")
         { Get = () => status.ShowOkExpanded, Set = v => status.ShowOkExpanded = v };
         yield return new SettingRow(SettingKind.Text, "General", "Spec repo",
             "The chezmoi source with hermitcrab.yaml. Empty means wherever `chezmoi source-path` says. --source on the command line wins. Takes effect next launch.")
-        { GetText = () => status.SpecRepo, SetText = v => status.SpecRepo = string.IsNullOrWhiteSpace(v) ? null : v.Trim() };
+        {
+            GetText = () => status.SpecRepo,
+            SetText = v => status.SpecRepo = string.IsNullOrWhiteSpace(v) ? null : v.Trim(),
+            Placeholder = "where `chezmoi source-path` says",
+            SavedMessage = "Saved. The spec repo takes effect the next time HermitCrab starts.",
+        };
     }
 
     // What the status screen can use straight away.
     private void Apply()
     {
         var prefs = _prefs.Status;
-        _status.Options = new StatusOptions(prefs.ConfirmFixAll, prefs.ShowOkExpanded);
+        _status.Options = new StatusOptions(prefs.ConfirmFixAll, prefs.ShowOkExpanded, prefs.GroupBy, prefs.CommitTicks);
         var ok = _status.Groups.First(g => g.Group == DisplayGroup.Ok);
         if (ok.IsExpanded != prefs.ShowOkExpanded)
         {
@@ -314,8 +442,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         { Applies: false } => $"{backend.Name} isn't used on this OS; its items show as can't check here.",
         { Found: false } => $"{backend.Name} wasn't found, so its items can't be checked. Install it, or put it on PATH.",
-        { Name: "chezmoi" } => "Every fix runs through chezmoi apply. Packages install through run_onchange_ scripts when the Brewfile or WinGet YAML changes.",
-        { Name: "brew" } => "Checks packages with brew bundle check against the Brewfile. Never installs anything itself.",
-        _ => "Checks packages with winget configure test against configuration.dsc.yaml. Never installs anything itself.",
+        { Name: "chezmoi" } => "Every fix runs through chezmoi apply. Packages install through run_onchange_ scripts when the Brewfile or WinGet YAML changes. ␣ turns it off: dotfiles show as can't check, and nothing can be fixed.",
+        { Name: "brew" } => "Checks packages with brew bundle check against the Brewfile. Never installs anything itself. ␣ turns it off: its packages show as can't check.",
+        _ => "Checks packages with winget configure test against configuration.dsc.yaml. Never installs anything itself. ␣ turns it off: its packages show as can't check.",
     };
 }

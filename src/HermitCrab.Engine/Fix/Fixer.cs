@@ -56,6 +56,11 @@ public sealed class Fixer
     public async Task<FixPlan> PlanAsync(IEnumerable<ItemResult> results, CheckContext context, CancellationToken ct = default)
     {
         var fixable = results.Where(r => r.State.IsFixable()).ToList();
+        if (context.DisabledBackends.Contains(BackendSwitches.Chezmoi))
+        {
+            return new FixPlan([], [.. fixable.Select(r => Refuse(r, "chezmoi is turned off in Settings › Backends, and every fix runs through it."))]);
+        }
+
         var refused = new List<ItemResult>();
         var actions = new List<FixAction>();
 

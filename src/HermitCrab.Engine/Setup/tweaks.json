@@ -1,0 +1,958 @@
+{
+ "sources": {
+  "yannbertrand/macos-defaults": "ae534d931241dd8c62a813818bcb921c8c9313d8",
+  "ChrisTitusTech/winutil": "2ef5e5dc7852634bc40ad789a3d1115ee3913c41"
+ },
+ "tweaks": [
+  {
+   "id": "desktop-createdesktop",
+   "os": "macos",
+   "category": "Desktop",
+   "title": "All icons: false",
+   "description": "Hide all icons",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.finder \"CreateDesktop\" 2>/dev/null | grep -qxF \"0\"",
+   "set": "defaults write com.apple.finder \"CreateDesktop\" -bool \"false\" && killall Finder"
+  },
+  {
+   "id": "desktop-showmountedserversondesktop",
+   "os": "macos",
+   "category": "Desktop",
+   "title": "Connected servers: true",
+   "description": "Show connected servers",
+   "tested": "Monterey",
+   "check": "defaults read com.apple.finder \"ShowMountedServersOnDesktop\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.finder \"ShowMountedServersOnDesktop\" -bool \"true\" && killall Finder"
+  },
+  {
+   "id": "desktop-showharddrivesondesktop",
+   "os": "macos",
+   "category": "Desktop",
+   "title": "Disks: true",
+   "description": "Show hard disks",
+   "tested": "Monterey",
+   "check": "defaults read com.apple.finder \"ShowHardDrivesOnDesktop\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.finder \"ShowHardDrivesOnDesktop\" -bool \"true\" && killall Finder"
+  },
+  {
+   "id": "desktop-showexternalharddrivesondesktop",
+   "os": "macos",
+   "category": "Desktop",
+   "title": "External disks: false",
+   "description": "Hide external disks",
+   "tested": "Monterey",
+   "check": "defaults read com.apple.finder \"ShowExternalHardDrivesOnDesktop\" 2>/dev/null | grep -qxF \"0\"",
+   "set": "defaults write com.apple.finder \"ShowExternalHardDrivesOnDesktop\" -bool \"false\" && killall Finder"
+  },
+  {
+   "id": "desktop-fxsortfoldersfirstondesktop",
+   "os": "macos",
+   "category": "Desktop",
+   "title": "Keep folders on top: true",
+   "description": "Keep folders on top",
+   "tested": "Ventura",
+   "check": "defaults read com.apple.finder \"_FXSortFoldersFirstOnDesktop\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.finder \"_FXSortFoldersFirstOnDesktop\" -bool \"true\" && killall Finder"
+  },
+  {
+   "id": "desktop-showremovablemediaondesktop",
+   "os": "macos",
+   "category": "Desktop",
+   "title": "Removable media: false",
+   "description": "Hide removable media",
+   "tested": "Monterey",
+   "check": "defaults read com.apple.finder \"ShowRemovableMediaOnDesktop\" 2>/dev/null | grep -qxF \"0\"",
+   "set": "defaults write com.apple.finder \"ShowRemovableMediaOnDesktop\" -bool \"false\" && killall Finder"
+  },
+  {
+   "id": "dock-static-only",
+   "os": "macos",
+   "category": "Dock",
+   "title": "Active applications only: true",
+   "description": "Only show active apps",
+   "tested": "Sequoia",
+   "check": "defaults read com.apple.dock \"static-only\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.dock \"static-only\" -bool \"true\" && killall Dock"
+  },
+  {
+   "id": "dock-autohide-time-modifier-0",
+   "os": "macos",
+   "category": "Dock",
+   "title": "Autohide animation time: 0",
+   "description": "Remove the Dock autohide animation",
+   "tested": "Sequoia",
+   "check": "defaults read com.apple.dock \"autohide-time-modifier\" 2>/dev/null | grep -qxF \"0\"",
+   "set": "defaults write com.apple.dock \"autohide-time-modifier\" -float \"0\" && killall Dock"
+  },
+  {
+   "id": "dock-autohide-time-modifier-2",
+   "os": "macos",
+   "category": "Dock",
+   "title": "Autohide animation time: 2",
+   "description": "Increase the Dock animation time",
+   "tested": "Sequoia",
+   "check": "defaults read com.apple.dock \"autohide-time-modifier\" 2>/dev/null | grep -qxF \"2\"",
+   "set": "defaults write com.apple.dock \"autohide-time-modifier\" -float \"2\" && killall Dock"
+  },
+  {
+   "id": "dock-autohide-delay",
+   "os": "macos",
+   "category": "Dock",
+   "title": "Autohide delay: 0",
+   "description": "Remove the autohide delay, the Dock appears instantly",
+   "tested": "Sequoia",
+   "check": "defaults read com.apple.dock \"autohide-delay\" 2>/dev/null | grep -qxF \"0\"",
+   "set": "defaults write com.apple.dock \"autohide-delay\" -float \"0\" && killall Dock"
+  },
+  {
+   "id": "dock-autohide",
+   "os": "macos",
+   "category": "Dock",
+   "title": "Autohide: true",
+   "description": "Autohide the Dock when the mouse is out",
+   "tested": "Sequoia",
+   "check": "defaults read com.apple.dock \"autohide\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.dock \"autohide\" -bool \"true\" && killall Dock"
+  },
+  {
+   "id": "dock-tilesize",
+   "os": "macos",
+   "category": "Dock",
+   "title": "Icon size: 36",
+   "description": "Dock icon size of 36 pixels.",
+   "tested": "Sequoia",
+   "check": "defaults read com.apple.dock \"tilesize\" 2>/dev/null | grep -qxF \"36\"",
+   "set": "defaults write com.apple.dock \"tilesize\" -int \"36\" && killall Dock"
+  },
+  {
+   "id": "dock-mineffect-scale",
+   "os": "macos",
+   "category": "Dock",
+   "title": "Minimize animation effect: scale",
+   "description": "",
+   "tested": "Sequoia",
+   "check": "defaults read com.apple.dock \"mineffect\" 2>/dev/null | grep -qxF \"scale\"",
+   "set": "defaults write com.apple.dock \"mineffect\" -string \"scale\" && killall Dock"
+  },
+  {
+   "id": "dock-mineffect-suck",
+   "os": "macos",
+   "category": "Dock",
+   "title": "Minimize animation effect: suck",
+   "description": "Suck is an secret value you can't find inside the System Preferences",
+   "tested": "Sequoia",
+   "check": "defaults read com.apple.dock \"mineffect\" 2>/dev/null | grep -qxF \"suck\"",
+   "set": "defaults write com.apple.dock \"mineffect\" -string \"suck\" && killall Dock"
+  },
+  {
+   "id": "dock-orientation-left",
+   "os": "macos",
+   "category": "Dock",
+   "title": "Position: left",
+   "description": "Put the Dock on the left of the screen",
+   "tested": "Sequoia",
+   "check": "defaults read com.apple.dock \"orientation\" 2>/dev/null | grep -qxF \"left\"",
+   "set": "defaults write com.apple.dock \"orientation\" -string \"left\" && killall Dock"
+  },
+  {
+   "id": "dock-orientation-right",
+   "os": "macos",
+   "category": "Dock",
+   "title": "Position: right",
+   "description": "Put the Dock on the right of the screen",
+   "tested": "Sequoia",
+   "check": "defaults read com.apple.dock \"orientation\" 2>/dev/null | grep -qxF \"right\"",
+   "set": "defaults write com.apple.dock \"orientation\" -string \"right\" && killall Dock"
+  },
+  {
+   "id": "dock-scroll-to-open",
+   "os": "macos",
+   "category": "Dock",
+   "title": "Scroll to Exposé app: true",
+   "description": "Enable",
+   "tested": "Sequoia",
+   "check": "defaults read com.apple.dock \"scroll-to-open\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.dock \"scroll-to-open\" -bool \"true\" && killall Dock"
+  },
+  {
+   "id": "dock-show-recents",
+   "os": "macos",
+   "category": "Dock",
+   "title": "Show recents: false",
+   "description": "Do not display recent apps in the Dock",
+   "tested": "Sequoia",
+   "check": "defaults read com.apple.dock \"show-recents\" 2>/dev/null | grep -qxF \"0\"",
+   "set": "defaults write com.apple.dock \"show-recents\" -bool \"false\" && killall Dock"
+  },
+  {
+   "id": "feedback-assistant-autogather",
+   "os": "macos",
+   "category": "Feedback Assistant",
+   "title": "Autogather: false",
+   "description": "Do not autogather large files when submitting a report",
+   "tested": "Monterey",
+   "check": "defaults read com.apple.appleseed.FeedbackAssistant \"Autogather\" 2>/dev/null | grep -qxF \"0\"",
+   "set": "defaults write com.apple.appleseed.FeedbackAssistant \"Autogather\" -bool \"false\""
+  },
+  {
+   "id": "finder-fxenableextensionchangewarning",
+   "os": "macos",
+   "category": "Finder",
+   "title": "Changing file extension warning: false",
+   "description": "Do not display the warning",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.finder \"FXEnableExtensionChangeWarning\" 2>/dev/null | grep -qxF \"0\"",
+   "set": "defaults write com.apple.finder \"FXEnableExtensionChangeWarning\" -bool \"false\" && killall Finder"
+  },
+  {
+   "id": "finder-fxenablecolumnautosizing",
+   "os": "macos",
+   "category": "Finder",
+   "title": "Column auto sizing: true",
+   "description": "Columns automatically resize to fit content",
+   "tested": "Tahoe",
+   "check": "defaults read com.apple.finder \"_FXEnableColumnAutoSizing\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.finder \"_FXEnableColumnAutoSizing\" -bool \"true\" && killall Finder"
+  },
+  {
+   "id": "finder-fxdefaultsearchscope-sccf",
+   "os": "macos",
+   "category": "Finder",
+   "title": "Default search scope: SCcf",
+   "description": "Search the current folder",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.finder \"FXDefaultSearchScope\" 2>/dev/null | grep -qxF \"SCcf\"",
+   "set": "defaults write com.apple.finder \"FXDefaultSearchScope\" -string \"SCcf\" && killall Finder"
+  },
+  {
+   "id": "finder-fxdefaultsearchscope-scsp",
+   "os": "macos",
+   "category": "Finder",
+   "title": "Default search scope: SCsp",
+   "description": "Use the previous search scope",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.finder \"FXDefaultSearchScope\" 2>/dev/null | grep -qxF \"SCsp\"",
+   "set": "defaults write com.apple.finder \"FXDefaultSearchScope\" -string \"SCsp\" && killall Finder"
+  },
+  {
+   "id": "finder-fxpreferredviewstyle-nlsv",
+   "os": "macos",
+   "category": "Finder",
+   "title": "Default view style: Nlsv",
+   "description": "List view",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.finder \"FXPreferredViewStyle\" 2>/dev/null | grep -qxF \"Nlsv\"",
+   "set": "defaults write com.apple.finder \"FXPreferredViewStyle\" -string \"Nlsv\" && killall Finder"
+  },
+  {
+   "id": "finder-fxpreferredviewstyle-clmv",
+   "os": "macos",
+   "category": "Finder",
+   "title": "Default view style: clmv",
+   "description": "Column view",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.finder \"FXPreferredViewStyle\" 2>/dev/null | grep -qxF \"clmv\"",
+   "set": "defaults write com.apple.finder \"FXPreferredViewStyle\" -string \"clmv\" && killall Finder"
+  },
+  {
+   "id": "finder-fxpreferredviewstyle-glyv",
+   "os": "macos",
+   "category": "Finder",
+   "title": "Default view style: glyv",
+   "description": "Gallery View",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.finder \"FXPreferredViewStyle\" 2>/dev/null | grep -qxF \"glyv\"",
+   "set": "defaults write com.apple.finder \"FXPreferredViewStyle\" -string \"glyv\" && killall Finder"
+  },
+  {
+   "id": "finder-fxremoveoldtrashitems",
+   "os": "macos",
+   "category": "Finder",
+   "title": "Empty bin items after 30 days: true",
+   "description": "Automatically empty bin after 30 days",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.finder \"FXRemoveOldTrashItems\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.finder \"FXRemoveOldTrashItems\" -bool \"true\" && killall Finder"
+  },
+  {
+   "id": "finder-fxsortfoldersfirst",
+   "os": "macos",
+   "category": "Finder",
+   "title": "Keep folders on top: true",
+   "description": "Keep folders on top",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.finder \"_FXSortFoldersFirst\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.finder \"_FXSortFoldersFirst\" -bool \"true\" && killall Finder"
+  },
+  {
+   "id": "finder-finderspawntab",
+   "os": "macos",
+   "category": "Finder",
+   "title": "Open folders destination: false",
+   "description": "Open folders in a new window",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.finder \"FinderSpawnTab\" 2>/dev/null | grep -qxF \"0\"",
+   "set": "defaults write com.apple.finder \"FinderSpawnTab\" -bool \"false\" && killall Finder"
+  },
+  {
+   "id": "finder-showpathbar",
+   "os": "macos",
+   "category": "Finder",
+   "title": "Path bar: true",
+   "description": "Show path bar",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.finder \"ShowPathbar\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.finder \"ShowPathbar\" -bool \"true\" && killall Finder"
+  },
+  {
+   "id": "finder-quitmenuitem",
+   "os": "macos",
+   "category": "Finder",
+   "title": "Quit: true",
+   "description": "Display the Finder \"Quit\" option",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.finder \"QuitMenuItem\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.finder \"QuitMenuItem\" -bool \"true\" && killall Finder"
+  },
+  {
+   "id": "finder-nsdocumentsavenewdocumentstocloud",
+   "os": "macos",
+   "category": "Finder",
+   "title": "Save to disk location: false",
+   "description": "home directory is opened in the fileviewer dialog when saving a new document",
+   "tested": "Catalina",
+   "check": "defaults read NSGlobalDomain \"NSDocumentSaveNewDocumentsToCloud\" 2>/dev/null | grep -qxF \"0\"",
+   "set": "defaults write NSGlobalDomain \"NSDocumentSaveNewDocumentsToCloud\" -bool \"false\""
+  },
+  {
+   "id": "finder-appleshowallextensions",
+   "os": "macos",
+   "category": "Finder",
+   "title": "Show extensions: true",
+   "description": "Show all file extensions inside the Finder",
+   "tested": "Sonoma",
+   "check": "defaults read NSGlobalDomain \"AppleShowAllExtensions\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write NSGlobalDomain \"AppleShowAllExtensions\" -bool \"true\" && killall Finder"
+  },
+  {
+   "id": "finder-appleshowallfiles",
+   "os": "macos",
+   "category": "Finder",
+   "title": "Show hidden files: true",
+   "description": "Show hidden files inside the Finder",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.finder \"AppleShowAllFiles\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.finder \"AppleShowAllFiles\" -bool \"true\" && killall Finder"
+  },
+  {
+   "id": "finder-nstableviewdefaultsizemode-1",
+   "os": "macos",
+   "category": "Finder",
+   "title": "Sidebar icon size: 1",
+   "description": "Small",
+   "tested": "Sonoma",
+   "check": "defaults read NSGlobalDomain \"NSTableViewDefaultSizeMode\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write NSGlobalDomain \"NSTableViewDefaultSizeMode\" -int \"1\" && killall Finder"
+  },
+  {
+   "id": "finder-nstableviewdefaultsizemode-3",
+   "os": "macos",
+   "category": "Finder",
+   "title": "Sidebar icon size: 3",
+   "description": "Large",
+   "tested": "Sonoma",
+   "check": "defaults read NSGlobalDomain \"NSTableViewDefaultSizeMode\" 2>/dev/null | grep -qxF \"3\"",
+   "set": "defaults write NSGlobalDomain \"NSTableViewDefaultSizeMode\" -int \"3\" && killall Finder"
+  },
+  {
+   "id": "finder-showstatusbar",
+   "os": "macos",
+   "category": "Finder",
+   "title": "Status bar: true",
+   "description": "Show path bar",
+   "tested": "Sequoia",
+   "check": "defaults read com.apple.finder \"ShowStatusBar\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.finder \"ShowStatusBar\" -bool \"true\" && killall Finder"
+  },
+  {
+   "id": "finder-showwindowtitlebaricons",
+   "os": "macos",
+   "category": "Finder",
+   "title": "Title bar icons: true",
+   "description": "Show icon in the title bar",
+   "tested": "Ventura",
+   "check": "defaults read com.apple.universalaccess \"showWindowTitlebarIcons\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.universalaccess \"showWindowTitlebarIcons\" -bool \"true\" && killall Finder"
+  },
+  {
+   "id": "finder-nstoolbartitleviewrolloverdelay-0",
+   "os": "macos",
+   "category": "Finder",
+   "title": "Toolbar title rollover delay: 0",
+   "description": "Remove the delay when hovering the toolbar title",
+   "tested": "Ventura",
+   "check": "defaults read NSGlobalDomain \"NSToolbarTitleViewRolloverDelay\" 2>/dev/null | grep -qxF \"0\"",
+   "set": "defaults write NSGlobalDomain \"NSToolbarTitleViewRolloverDelay\" -float \"0\" && killall Finder"
+  },
+  {
+   "id": "finder-nstoolbartitleviewrolloverdelay-1",
+   "os": "macos",
+   "category": "Finder",
+   "title": "Toolbar title rollover delay: 1",
+   "description": "Increase the delay when hovering the toolbar title",
+   "tested": "Ventura",
+   "check": "defaults read NSGlobalDomain \"NSToolbarTitleViewRolloverDelay\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write NSGlobalDomain \"NSToolbarTitleViewRolloverDelay\" -float \"1\" && killall Finder"
+  },
+  {
+   "id": "keyboard-applepressandholdenabled",
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Key held down behavior: false",
+   "description": "Repeats the key as long as it is held down.",
+   "tested": "Ventura",
+   "check": "defaults read NSGlobalDomain \"ApplePressAndHoldEnabled\" 2>/dev/null | grep -qxF \"0\"",
+   "set": "defaults write NSGlobalDomain \"ApplePressAndHoldEnabled\" -bool \"false\""
+  },
+  {
+   "id": "menubar-flashdateseparators",
+   "os": "macos",
+   "category": "Menu Bar",
+   "title": "Flash clock time separators: true",
+   "description": "The time separator flashes every second.",
+   "tested": "Ventura",
+   "check": "defaults read com.apple.menuextra.clock \"FlashDateSeparators\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.menuextra.clock \"FlashDateSeparators\" -bool \"true\" && killall SystemUIServer"
+  },
+  {
+   "id": "messages-show-subject-field",
+   "os": "macos",
+   "category": "Messages",
+   "title": "Show Subject Field: true",
+   "description": "Show the subject field in Messages",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.MobileSMS \"MMSShowSubject\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.MobileSMS \"MMSShowSubject\" -bool \"true\" && killall Messages"
+  },
+  {
+   "id": "misc-nsclosealwaysconfirmschanges",
+   "os": "macos",
+   "category": "Miscellaneous",
+   "title": "Close confirm changes popup: false",
+   "description": "Auto saving is disabled, you are prompted if you want to save changes.",
+   "tested": "Sonoma",
+   "check": "defaults read NSGlobalDomain \"NSCloseAlwaysConfirmsChanges\" 2>/dev/null | grep -qxF \"0\"",
+   "set": "defaults write NSGlobalDomain \"NSCloseAlwaysConfirmsChanges\" -bool \"false\""
+  },
+  {
+   "id": "misc-lsquarantine",
+   "os": "macos",
+   "category": "Miscellaneous",
+   "title": "Disable application quarantine message: false",
+   "description": "\"Application Downloaded from Internet\" popup will not display",
+   "tested": "Catalina",
+   "check": "defaults read com.apple.LaunchServices \"LSQuarantine\" 2>/dev/null | grep -qxF \"0\"",
+   "set": "defaults write com.apple.LaunchServices \"LSQuarantine\" -bool \"false\""
+  },
+  {
+   "id": "misc-devmode",
+   "os": "macos",
+   "category": "Miscellaneous",
+   "title": "Help Menu position: true",
+   "description": "The Help Menu can go behind other windows",
+   "tested": "Ventura",
+   "check": "defaults read com.apple.helpviewer \"DevMode\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.helpviewer \"DevMode\" -bool \"true\""
+  },
+  {
+   "id": "misc-nsquitalwayskeepwindows",
+   "os": "macos",
+   "category": "Miscellaneous",
+   "title": "Keep windows when quitting an application: false",
+   "description": "Close windows when quitting an application. Open documents and windows will not be restored when you re-open an application.",
+   "tested": "Sequoia",
+   "check": "defaults read NSGlobalDomain \"NSQuitAlwaysKeepsWindows\" 2>/dev/null | grep -qxF \"0\"",
+   "set": "defaults write NSGlobalDomain \"NSQuitAlwaysKeepsWindows\" -bool \"false\""
+  },
+  {
+   "id": "misc-userwantsplaybacknotifications",
+   "os": "macos",
+   "category": "Miscellaneous",
+   "title": "Show Music song notifications: false",
+   "description": "Notifications will not be displayed.",
+   "tested": "Ventura",
+   "check": "defaults read com.apple.Music \"userWantsPlaybackNotifications\" 2>/dev/null | grep -qxF \"0\"",
+   "set": "defaults write com.apple.Music \"userWantsPlaybackNotifications\" -bool \"false\" && killall Music"
+  },
+  {
+   "id": "misc-enable-spring-load-actions-on-all-items",
+   "os": "macos",
+   "category": "Miscellaneous",
+   "title": "Spring loading for all Dock items: true",
+   "description": "Spring loading is enabled for Dock items.",
+   "tested": "Monterey",
+   "check": "defaults read com.apple.dock \"enable-spring-load-actions-on-all-items\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.dock \"enable-spring-load-actions-on-all-items\" -bool \"true\" && killall Dock"
+  },
+  {
+   "id": "misc-apple-intelligence",
+   "os": "macos",
+   "category": "Miscellaneous",
+   "title": "Toggle Apple Intelligence: false",
+   "description": "Deactivate Apple Intelligence.",
+   "tested": "Sequoia",
+   "check": "defaults read com.apple.CloudSubscriptionFeatures.optIn \"545129924\" 2>/dev/null | grep -qxF \"0\"",
+   "set": "defaults write com.apple.CloudSubscriptionFeatures.optIn \"545129924\" -bool \"false\""
+  },
+  {
+   "id": "mission-control-spans-displays",
+   "os": "macos",
+   "category": "Mission Control",
+   "title": "Displays have separate Spaces: true",
+   "description": "Spaces span all displays.",
+   "tested": "Ventura",
+   "check": "defaults read com.apple.spaces \"spans-displays\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.spaces \"spans-displays\" -bool \"true\" && killall SystemUIServer"
+  },
+  {
+   "id": "mission-control-expose-group-apps",
+   "os": "macos",
+   "category": "Mission Control",
+   "title": "Group windows by application: true",
+   "description": "Group windows by application.",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.dock \"expose-group-apps\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.dock \"expose-group-apps\" -bool \"true\" && killall Dock"
+  },
+  {
+   "id": "mission-control-mru-spaces",
+   "os": "macos",
+   "category": "Mission Control",
+   "title": "Rearrange automatically: false",
+   "description": "Keep the Spaces arrangement",
+   "tested": "Sequoia",
+   "check": "defaults read com.apple.dock \"mru-spaces\" 2>/dev/null | grep -qxF \"0\"",
+   "set": "defaults write com.apple.dock \"mru-spaces\" -bool \"false\" && killall Dock"
+  },
+  {
+   "id": "mission-control-applespacesswitchonactivate",
+   "os": "macos",
+   "category": "Mission Control",
+   "title": "Switch to Space with open windows: false",
+   "description": "Do not switch to a Space with open windows for the application.",
+   "tested": "Sonoma",
+   "check": "defaults read NSGlobalDomain \"AppleSpacesSwitchOnActivate\" 2>/dev/null | grep -qxF \"0\"",
+   "set": "defaults write NSGlobalDomain \"AppleSpacesSwitchOnActivate\" -bool \"false\" && killall Dock"
+  },
+  {
+   "id": "mouse-focusfollowsmouse",
+   "os": "macos",
+   "category": "Mouse",
+   "title": "Focus Follows Mouse: true",
+   "description": "Focus follows the mouse cursor to any Terminal windows.",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.Terminal \"FocusFollowsMouse\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.Terminal \"FocusFollowsMouse\" -bool \"true\" && killall Terminal"
+  },
+  {
+   "id": "safari-showfullurlinsmartsearchfield",
+   "os": "macos",
+   "category": "Safari",
+   "title": "Show full URL: true",
+   "description": "Show full website URL",
+   "tested": "Monterey",
+   "check": "defaults read com.apple.Safari \"ShowFullURLInSmartSearchField\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.Safari \"ShowFullURLInSmartSearchField\" -bool \"true\" && killall Safari"
+  },
+  {
+   "id": "screenshots-type-heic",
+   "os": "macos",
+   "category": "Screenshots",
+   "title": "Choose screenshot format: heic",
+   "description": "The generated image is a HEIF image (.heic)",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.screencapture \"type\" 2>/dev/null | grep -qxF \"heic\"",
+   "set": "defaults write com.apple.screencapture \"type\" -string \"heic\""
+  },
+  {
+   "id": "screenshots-type-jpg",
+   "os": "macos",
+   "category": "Screenshots",
+   "title": "Choose screenshot format: jpg",
+   "description": "The generated image is a jpg",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.screencapture \"type\" 2>/dev/null | grep -qxF \"jpg\"",
+   "set": "defaults write com.apple.screencapture \"type\" -string \"jpg\""
+  },
+  {
+   "id": "screenshots-disable-shadow",
+   "os": "macos",
+   "category": "Screenshots",
+   "title": "Disable shadow: true",
+   "description": "Remove the default shadow from screenshots",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.screencapture \"disable-shadow\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.screencapture \"disable-shadow\" -bool \"true\""
+  },
+  {
+   "id": "screenshots-show-thumbnail",
+   "os": "macos",
+   "category": "Screenshots",
+   "title": "Display thumbnail: false",
+   "description": "Do not display the thumbnail",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.screencapture \"show-thumbnail\" 2>/dev/null | grep -qxF \"0\"",
+   "set": "defaults write com.apple.screencapture \"show-thumbnail\" -bool \"false\""
+  },
+  {
+   "id": "screenshots-include-date",
+   "os": "macos",
+   "category": "Screenshots",
+   "title": "Include date: false",
+   "description": "- Screenshot.png - Screenshot 1.png",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.screencapture \"include-date\" 2>/dev/null | grep -qxF \"0\"",
+   "set": "defaults write com.apple.screencapture \"include-date\" -bool \"false\""
+  },
+  {
+   "id": "screenshots-location",
+   "os": "macos",
+   "category": "Screenshots",
+   "title": "Location: ~/Pictures",
+   "description": "",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.screencapture \"location\" 2>/dev/null | grep -qxF \"~/Pictures\"",
+   "set": "defaults write com.apple.screencapture \"location\" -string \"~/Pictures\" && killall SystemUIServer"
+  },
+  {
+   "id": "simulator-screenshotsavelocation",
+   "os": "macos",
+   "category": "Simulator",
+   "title": "Screenshot location: ~/Pictures/Simulator Screenshots",
+   "description": "",
+   "tested": "Catalina",
+   "check": "defaults read com.apple.iphonesimulator \"ScreenShotSaveLocation\" 2>/dev/null | grep -qxF \"~/Pictures/Simulator Screenshots\"",
+   "set": "defaults write com.apple.iphonesimulator \"ScreenShotSaveLocation\" -string \"~/Pictures/Simulator Screenshots\""
+  },
+  {
+   "id": "textedit-richtext",
+   "os": "macos",
+   "category": "TextEdit",
+   "title": "Default document format: false",
+   "description": "Rich text is disabled.",
+   "tested": "Ventura",
+   "check": "defaults read com.apple.TextEdit \"RichText\" 2>/dev/null | grep -qxF \"0\"",
+   "set": "defaults write com.apple.TextEdit \"RichText\" -bool \"false\" && killall TextEdit"
+  },
+  {
+   "id": "textedit-smartquotes",
+   "os": "macos",
+   "category": "TextEdit",
+   "title": "Smart quotes: false",
+   "description": "Quotes will remain in the form they are typed.",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.TextEdit \"SmartQuotes\" 2>/dev/null | grep -qxF \"0\"",
+   "set": "defaults write com.apple.TextEdit \"SmartQuotes\" -bool \"false\" && killall TextEdit"
+  },
+  {
+   "id": "timemachine-donotoffernewdisksforbackup",
+   "os": "macos",
+   "category": "Time Machine",
+   "title": "Don't offer new disks for Time Machine backup: true",
+   "description": "When a new disk is connected, system does not prompt to ask if you want to use it as a backup volume.",
+   "tested": "Catalina",
+   "check": "defaults read com.apple.TimeMachine \"DoNotOfferNewDisksForBackup\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.TimeMachine \"DoNotOfferNewDisksForBackup\" -bool \"true\""
+  },
+  {
+   "id": "trackpad-firstclickthreshold-0",
+   "os": "macos",
+   "category": "Trackpad",
+   "title": "Click weight (threshold): 0",
+   "description": "Light",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.AppleMultitouchTrackpad \"FirstClickThreshold\" 2>/dev/null | grep -qxF \"0\"",
+   "set": "defaults write com.apple.AppleMultitouchTrackpad \"FirstClickThreshold\" -int \"0\""
+  },
+  {
+   "id": "trackpad-firstclickthreshold-2",
+   "os": "macos",
+   "category": "Trackpad",
+   "title": "Click weight (threshold): 2",
+   "description": "Firm",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.AppleMultitouchTrackpad \"FirstClickThreshold\" 2>/dev/null | grep -qxF \"2\"",
+   "set": "defaults write com.apple.AppleMultitouchTrackpad \"FirstClickThreshold\" -int \"2\""
+  },
+  {
+   "id": "trackpad-draglock",
+   "os": "macos",
+   "category": "Trackpad",
+   "title": "Dragging with drag lock: true",
+   "description": "",
+   "tested": "Ventura",
+   "check": "defaults read com.apple.AppleMultitouchTrackpad \"DragLock\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.AppleMultitouchTrackpad \"DragLock\" -bool \"true\""
+  },
+  {
+   "id": "trackpad-trackpadthreefingerdrag",
+   "os": "macos",
+   "category": "Trackpad",
+   "title": "Dragging with three finger drag: true",
+   "description": "",
+   "tested": "Ventura",
+   "check": "defaults read com.apple.AppleMultitouchTrackpad \"TrackpadThreeFingerDrag\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.AppleMultitouchTrackpad \"TrackpadThreeFingerDrag\" -bool \"true\""
+  },
+  {
+   "id": "trackpad-dragging",
+   "os": "macos",
+   "category": "Trackpad",
+   "title": "Dragging without drag lock: true",
+   "description": "",
+   "tested": "Ventura",
+   "check": "defaults read com.apple.AppleMultitouchTrackpad \"Dragging\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.AppleMultitouchTrackpad \"Dragging\" -bool \"true\""
+  },
+  {
+   "id": "xcode-showbuildoperationduration",
+   "os": "macos",
+   "category": "Xcode",
+   "title": "Show Build Durations: true",
+   "description": "Show the build duration in the Xcode's toolbar",
+   "tested": "Catalina",
+   "check": "defaults read com.apple.dt.Xcode \"ShowBuildOperationDuration\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.dt.Xcode \"ShowBuildOperationDuration\" -bool \"true\" && killall Xcode"
+  },
+  {
+   "os": "windows",
+   "category": "Customize Preferences",
+   "description": "Toggles Windows prioritizes gaming performance by allocating system resources to games.",
+   "tested": null,
+   "id": "windows-game-mode-off",
+   "title": "Game Mode: off",
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\GameBar' -ErrorAction SilentlyContinue).'AllowAutoGameMode' -eq 0) -and ((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\GameBar' -ErrorAction SilentlyContinue).'AutoGameModeEnabled' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\GameBar')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name 'AllowAutoGameMode' -Value 0 -Type DWord -Force; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name 'AutoGameModeEnabled' -Value 0 -Type DWord -Force"
+  },
+  {
+   "os": "windows",
+   "category": "Customize Preferences",
+   "description": "Toggles Windows prioritizes gaming performance by allocating system resources to games.",
+   "tested": null,
+   "id": "windows-game-mode-on",
+   "title": "Game Mode: on",
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\GameBar' -ErrorAction SilentlyContinue).'AllowAutoGameMode' -eq 1) -and ((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\GameBar' -ErrorAction SilentlyContinue).'AutoGameModeEnabled' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\GameBar')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name 'AllowAutoGameMode' -Value 1 -Type DWord -Force; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name 'AutoGameModeEnabled' -Value 1 -Type DWord -Force"
+  },
+  {
+   "os": "windows",
+   "category": "Customize Preferences",
+   "description": "This will ensure the new Outlook application is used.",
+   "tested": null,
+   "id": "windows-new-outlook-on",
+   "title": "Microsoft Outlook New Version: on",
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\SOFTWARE\\Microsoft\\Office\\16.0\\Outlook\\Preferences' -ErrorAction SilentlyContinue).'UseNewOutlook' -eq 1) -and ((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Office\\16.0\\Outlook\\Options\\General' -ErrorAction SilentlyContinue).'HideNewOutlookToggle' -eq 0) -and ((Get-ItemProperty 'HKCU:\\Software\\Policies\\Microsoft\\Office\\16.0\\Outlook\\Options\\General' -ErrorAction SilentlyContinue).'DoNewOutlookAutoMigration' -eq 0) -and ((Get-ItemProperty 'HKCU:\\Software\\Policies\\Microsoft\\Office\\16.0\\Outlook\\Preferences' -ErrorAction SilentlyContinue).'NewOutlookMigrationUserSetting' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\SOFTWARE\\Microsoft\\Office\\16.0\\Outlook\\Preferences')) { New-Item -Path 'HKCU:\\SOFTWARE\\Microsoft\\Office\\16.0\\Outlook\\Preferences' -Force | Out-Null }; if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Office\\16.0\\Outlook\\Options\\General')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Office\\16.0\\Outlook\\Options\\General' -Force | Out-Null }; if (-not (Test-Path 'HKCU:\\Software\\Policies\\Microsoft\\Office\\16.0\\Outlook\\Options\\General')) { New-Item -Path 'HKCU:\\Software\\Policies\\Microsoft\\Office\\16.0\\Outlook\\Options\\General' -Force | Out-Null }; if (-not (Test-Path 'HKCU:\\Software\\Policies\\Microsoft\\Office\\16.0\\Outlook\\Preferences')) { New-Item -Path 'HKCU:\\Software\\Policies\\Microsoft\\Office\\16.0\\Outlook\\Preferences' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\SOFTWARE\\Microsoft\\Office\\16.0\\Outlook\\Preferences' -Name 'UseNewOutlook' -Value 1 -Type DWord -Force; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Office\\16.0\\Outlook\\Options\\General' -Name 'HideNewOutlookToggle' -Value 0 -Type DWord -Force; Set-ItemProperty -Path 'HKCU:\\Software\\Policies\\Microsoft\\Office\\16.0\\Outlook\\Options\\General' -Name 'DoNewOutlookAutoMigration' -Value 0 -Type DWord -Force; Set-ItemProperty -Path 'HKCU:\\Software\\Policies\\Microsoft\\Office\\16.0\\Outlook\\Preferences' -Name 'NewOutlookMigrationUserSetting' -Value 0 -Type DWord -Force"
+  },
+  {
+   "os": "windows",
+   "category": "Customize Preferences",
+   "description": "Makes it so Cursor movement is affected by the speed of your physical mouse movements.",
+   "tested": null,
+   "id": "windows-mouse-acceleration-off",
+   "title": "Mouse Acceleration: off",
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Control Panel\\Mouse' -ErrorAction SilentlyContinue).'MouseSpeed' -eq '0') -and ((Get-ItemProperty 'HKCU:\\Control Panel\\Mouse' -ErrorAction SilentlyContinue).'MouseThreshold1' -eq '0') -and ((Get-ItemProperty 'HKCU:\\Control Panel\\Mouse' -ErrorAction SilentlyContinue).'MouseThreshold2' -eq '0')))",
+   "set": "if (-not (Test-Path 'HKCU:\\Control Panel\\Mouse')) { New-Item -Path 'HKCU:\\Control Panel\\Mouse' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Mouse' -Name 'MouseSpeed' -Value '0' -Type String -Force; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Mouse' -Name 'MouseThreshold1' -Value '0' -Type String -Force; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Mouse' -Name 'MouseThreshold2' -Value '0' -Type String -Force"
+  },
+  {
+   "os": "windows",
+   "category": "Customize Preferences",
+   "description": "Makes it so Cursor movement is affected by the speed of your physical mouse movements.",
+   "tested": null,
+   "id": "windows-mouse-acceleration-on",
+   "title": "Mouse Acceleration: on",
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Control Panel\\Mouse' -ErrorAction SilentlyContinue).'MouseSpeed' -eq '1') -and ((Get-ItemProperty 'HKCU:\\Control Panel\\Mouse' -ErrorAction SilentlyContinue).'MouseThreshold1' -eq '6') -and ((Get-ItemProperty 'HKCU:\\Control Panel\\Mouse' -ErrorAction SilentlyContinue).'MouseThreshold2' -eq '10')))",
+   "set": "if (-not (Test-Path 'HKCU:\\Control Panel\\Mouse')) { New-Item -Path 'HKCU:\\Control Panel\\Mouse' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Mouse' -Name 'MouseSpeed' -Value '1' -Type String -Force; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Mouse' -Name 'MouseThreshold1' -Value '6' -Type String -Force; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Mouse' -Name 'MouseThreshold2' -Value '10' -Type String -Force"
+  },
+  {
+   "os": "windows",
+   "category": "Customize Preferences",
+   "description": "Toggles network connectivity during S0 Sleep which is low power idle in modern laptops.",
+   "tested": null,
+   "id": "windows-standby-fix-off",
+   "title": "S0 Sleep Network Connectivity: off",
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\SOFTWARE\\Policies\\Microsoft\\Power\\PowerSettings\\f15576e8-98b7-4186-b944-eafa664402d9' -ErrorAction SilentlyContinue).'ACSettingIndex' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\SOFTWARE\\Policies\\Microsoft\\Power\\PowerSettings\\f15576e8-98b7-4186-b944-eafa664402d9')) { New-Item -Path 'HKCU:\\SOFTWARE\\Policies\\Microsoft\\Power\\PowerSettings\\f15576e8-98b7-4186-b944-eafa664402d9' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\SOFTWARE\\Policies\\Microsoft\\Power\\PowerSettings\\f15576e8-98b7-4186-b944-eafa664402d9' -Name 'ACSettingIndex' -Value 0 -Type DWord -Force"
+  },
+  {
+   "os": "windows",
+   "category": "Customize Preferences",
+   "description": "Toggles network connectivity during S0 Sleep which is low power idle in modern laptops.",
+   "tested": null,
+   "id": "windows-standby-fix-on",
+   "title": "S0 Sleep Network Connectivity: on",
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\SOFTWARE\\Policies\\Microsoft\\Power\\PowerSettings\\f15576e8-98b7-4186-b944-eafa664402d9' -ErrorAction SilentlyContinue).'ACSettingIndex' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\SOFTWARE\\Policies\\Microsoft\\Power\\PowerSettings\\f15576e8-98b7-4186-b944-eafa664402d9')) { New-Item -Path 'HKCU:\\SOFTWARE\\Policies\\Microsoft\\Power\\PowerSettings\\f15576e8-98b7-4186-b944-eafa664402d9' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\SOFTWARE\\Policies\\Microsoft\\Power\\PowerSettings\\f15576e8-98b7-4186-b944-eafa664402d9' -Name 'ACSettingIndex' -Value 1 -Type DWord -Force"
+  },
+  {
+   "os": "windows",
+   "category": "Customize Preferences",
+   "description": "If enabled, scrollbars will always be visible. If disabled, Windows will automatically hide scrollbars when not in use.",
+   "tested": null,
+   "id": "windows-scrollbars-off",
+   "title": "Scrollbars Always Visible: off",
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Control Panel\\Accessibility' -ErrorAction SilentlyContinue).'DynamicScrollbars' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Control Panel\\Accessibility')) { New-Item -Path 'HKCU:\\Control Panel\\Accessibility' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Accessibility' -Name 'DynamicScrollbars' -Value 1 -Type DWord -Force"
+  },
+  {
+   "os": "windows",
+   "category": "Customize Preferences",
+   "description": "If enabled, scrollbars will always be visible. If disabled, Windows will automatically hide scrollbars when not in use.",
+   "tested": null,
+   "id": "windows-scrollbars-on",
+   "title": "Scrollbars Always Visible: on",
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Control Panel\\Accessibility' -ErrorAction SilentlyContinue).'DynamicScrollbars' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Control Panel\\Accessibility')) { New-Item -Path 'HKCU:\\Control Panel\\Accessibility' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Accessibility' -Name 'DynamicScrollbars' -Value 0 -Type DWord -Force"
+  },
+  {
+   "os": "windows",
+   "category": "Customize Preferences",
+   "description": "Toggles the Home Page in the Windows Settings app.",
+   "tested": null,
+   "id": "windows-hide-settings-home-off",
+   "title": "Settings Home Page: off",
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer' -ErrorAction SilentlyContinue).'SettingsPageVisibility' -eq 'hide:home')))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer' -Name 'SettingsPageVisibility' -Value 'hide:home' -Type String -Force"
+  },
+  {
+   "os": "windows",
+   "category": "Customize Preferences",
+   "description": "Toggles the Home Page in the Windows Settings app.",
+   "tested": null,
+   "id": "windows-hide-settings-home-on",
+   "title": "Settings Home Page: on",
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer' -ErrorAction SilentlyContinue).'SettingsPageVisibility' -eq 'show:home')))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer' -Name 'SettingsPageVisibility' -Value 'show:home' -Type String -Force"
+  },
+  {
+   "os": "windows",
+   "category": "Customize Preferences",
+   "description": "Toggles Bing web search results in Windows Search.",
+   "tested": null,
+   "id": "windows-bing-search-off",
+   "title": "Start Menu Bing Search: off",
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -ErrorAction SilentlyContinue).'BingSearchEnabled' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -Name 'BingSearchEnabled' -Value 0 -Type DWord -Force"
+  },
+  {
+   "os": "windows",
+   "category": "Customize Preferences",
+   "description": "Toggles Bing web search results in Windows Search.",
+   "tested": null,
+   "id": "windows-bing-search-on",
+   "title": "Start Menu Bing Search: on",
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -ErrorAction SilentlyContinue).'BingSearchEnabled' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -Name 'BingSearchEnabled' -Value 1 -Type DWord -Force"
+  },
+  {
+   "os": "windows",
+   "category": "Customize Preferences",
+   "description": "Toggles the Sticky Keys, which activate when clicking shift rapidly.",
+   "tested": null,
+   "id": "windows-sticky-keys-off",
+   "title": "Sticky Keys: off",
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -ErrorAction SilentlyContinue).'Flags' -eq 58)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys')) { New-Item -Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -Name 'Flags' -Value 58 -Type DWord -Force"
+  },
+  {
+   "os": "windows",
+   "category": "Customize Preferences",
+   "description": "Toggles the Sticky Keys, which activate when clicking shift rapidly.",
+   "tested": null,
+   "id": "windows-sticky-keys-on",
+   "title": "Sticky Keys: on",
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -ErrorAction SilentlyContinue).'Flags' -eq 506)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys')) { New-Item -Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -Name 'Flags' -Value 506 -Type DWord -Force"
+  },
+  {
+   "os": "windows",
+   "category": "Customize Preferences",
+   "description": "Shows numeric battery percentage next to the battery icon in the system tray.",
+   "tested": null,
+   "id": "windows-battery-percentage-on",
+   "title": "System Tray Battery Percentage: on",
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'IsBatteryPercentageEnabled' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'IsBatteryPercentageEnabled' -Value 1 -Type DWord -Force"
+  },
+  {
+   "os": "windows",
+   "category": "Customize Preferences",
+   "description": "Toggles the Search Button on the Taskbar.",
+   "tested": null,
+   "id": "windows-taskbar-search-off",
+   "title": "Taskbar Search Icon: off",
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -ErrorAction SilentlyContinue).'SearchboxTaskbarMode' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -Name 'SearchboxTaskbarMode' -Value 0 -Type DWord -Force"
+  },
+  {
+   "os": "windows",
+   "category": "Customize Preferences",
+   "description": "Toggles the Search Button on the Taskbar.",
+   "tested": null,
+   "id": "windows-taskbar-search-on",
+   "title": "Taskbar Search Icon: on",
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -ErrorAction SilentlyContinue).'SearchboxTaskbarMode' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -Name 'SearchboxTaskbarMode' -Value 1 -Type DWord -Force"
+  },
+  {
+   "os": "windows",
+   "category": "Customize Preferences",
+   "description": "Toggles the Task View Button in the Taskbar.",
+   "tested": null,
+   "id": "windows-task-view-off",
+   "title": "Taskbar Task View Icon: off",
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'ShowTaskViewButton' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'ShowTaskViewButton' -Value 0 -Type DWord -Force"
+  },
+  {
+   "os": "windows",
+   "category": "Customize Preferences",
+   "description": "Toggles the Task View Button in the Taskbar.",
+   "tested": null,
+   "id": "windows-task-view-on",
+   "title": "Taskbar Task View Icon: on",
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'ShowTaskViewButton' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'ShowTaskViewButton' -Value 1 -Type DWord -Force"
+  },
+  {
+   "os": "windows",
+   "category": "Customize Preferences",
+   "description": "Toggles the window snapping feature when dragging windows.",
+   "tested": null,
+   "id": "windows-window-snapping-off",
+   "title": "Window Snapping: off",
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Control Panel\\Desktop' -ErrorAction SilentlyContinue).'WindowArrangementActive' -eq '0')))",
+   "set": "if (-not (Test-Path 'HKCU:\\Control Panel\\Desktop')) { New-Item -Path 'HKCU:\\Control Panel\\Desktop' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name 'WindowArrangementActive' -Value '0' -Type String -Force"
+  },
+  {
+   "os": "windows",
+   "category": "Customize Preferences",
+   "description": "Toggles the window snapping feature when dragging windows.",
+   "tested": null,
+   "id": "windows-window-snapping-on",
+   "title": "Window Snapping: on",
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Control Panel\\Desktop' -ErrorAction SilentlyContinue).'WindowArrangementActive' -eq '1')))",
+   "set": "if (-not (Test-Path 'HKCU:\\Control Panel\\Desktop')) { New-Item -Path 'HKCU:\\Control Panel\\Desktop' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name 'WindowArrangementActive' -Value '1' -Type String -Force"
+  },
+  {
+   "os": "windows",
+   "category": "Essential Tweaks",
+   "description": "Enables option to end task when right-clicking a program in the taskbar.",
+   "tested": null,
+   "id": "windows-end-task-on-taskbar",
+   "title": "End Task With Right Click - Enable",
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings' -ErrorAction SilentlyContinue).'TaskbarEndTask' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings' -Name 'TaskbarEndTask' -Value 1 -Type DWord -Force"
+  }
+ ]
+}

@@ -1,8 +1,10 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.Threading;
 using HermitCrab.Engine;
 using HermitCrab.Tui.Styles;
+using HermitCrab.Ui.Setup;
 using HcTheme = HermitCrab.Tui.Styles.Theme;   // a control's own Theme property would hide it
 
 namespace HermitCrab.Tui.Views.Startup;
@@ -23,6 +25,7 @@ public sealed record StartupLine(IReadOnlyList<StartupSegment> Segments);
 public sealed partial class StartupView : UserControl
 {
     private WorkspaceLoad? _failed;
+    private WelcomeViewModel? _welcome;
     private string? _source;
     private Size _laidOut;
 
@@ -46,15 +49,58 @@ public sealed partial class StartupView : UserControl
         var changed = _failed is not null || _source != source;
         _failed = null;
         _source = source;
+        Bind(null);
         Layout(changed);
     }
 
-    /// <summary>The welcome screen when this is the first run, else the load error.</summary>
-    public void ShowFailed(WorkspaceLoad load)
+    /// <summary>The welcome screen when this is the first run, else the load error. <paramref name="welcome"/> adds
+    /// the choices that set up a repo here.</summary>
+    public void ShowFailed(WorkspaceLoad load, WelcomeViewModel? welcome = null)
     {
-        var changed = !ReferenceEquals(_failed, load);
+        var changed = !ReferenceEquals(_failed, load) || !ReferenceEquals(_welcome, welcome);
         _failed = load;
+        Bind(welcome);
         Layout(changed);
+    }
+
+    private void Bind(WelcomeViewModel? welcome)
+    {
+        if (ReferenceEquals(_welcome, welcome))
+        {
+            return;
+        }
+
+        if (_welcome is not null)
+        {
+            _welcome.PropertyChanged -= OnWelcomeChanged;
+        }
+
+        _welcome = welcome;
+        if (_welcome is not null)
+        {
+            _welcome.PropertyChanged += OnWelcomeChanged;
+        }
+
+        Welcome.DataContext = _welcome;
+        Welcome.IsVisible = _welcome is not null;
+    }
+
+    private void OnWelcomeChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(WelcomeViewModel.IsEditing))
+        {
+            // Now, and again after layout: the field only takes focus once IsEditing has reached it.
+            Dispatcher.UIThread.Post(FocusField, DispatcherPriority.Loaded);
+        }
+    }
+
+    private void FocusField()
+    {
+        if (_welcome is { IsEditing: true })
+        {
+            Field.Focus();
+            Field.CaretIndex = Field.Text?.Length ?? 0;
+        }
     }
 
     private void Layout(bool force)
@@ -82,13 +128,20 @@ public sealed partial class StartupView : UserControl
         // A terminal too small for the box (under 4 columns or 2 rows) gets none rather than a negative size.
         var boxWidth = Math.Max(0, StartupContent.BoxWidth(width));
         var (title, lines) = StartupContent.Content(load, Math.Max(0, boxWidth - 4));
-        var boxHeight = Math.Max(0, Math.Min(lines.Count + 4, height - 2));
+        Help.Height = HelpRows(boxWidth - 4);
+        var boxHeight = Math.Max(0, Math.Min(lines.Count + 4 + WelcomeRows(boxWidth - 4), height - 2));
         Box.Title = title;
         Box.Width = boxWidth;
         Box.Height = boxHeight;
         Box.Margin = new Thickness(Math.Max(0, (width - boxWidth) / 2), Math.Max(0, (height - boxHeight) / 2), 0, 0);
         Lines.ItemsSource = lines.Select(Line).ToList();
     }
+
+    // The welcome's height, the same whatever is highlighted: a blank row, the choices, a blank row, the longest help,
+    // the field's frame, and two rows for the hint, what's running or what went wrong.
+    private int WelcomeRows(int inner) => _welcome is not { } welcome ? 0 : 1 + welcome.Choices.Count + 1 + HelpRows(inner) + 3 + 2;
+
+    private int HelpRows(int inner) => _welcome?.Choices.Max(c => Words.Wrap(c.Help, Math.Max(1, inner)).Count) ?? 0;
 
     private static StartupLine Line(IEnumerable<Seg> segs) => new([.. segs.Select(s => new StartupSegment(s.Text, HcTheme.Brush(s.Fg)))]);
 }

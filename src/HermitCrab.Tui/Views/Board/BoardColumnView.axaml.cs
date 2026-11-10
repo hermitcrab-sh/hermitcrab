@@ -118,7 +118,7 @@ public sealed partial class BoardColumnView : UserControl
         Footer.Text = Group switch
         {
             DisplayGroup.Drifted or DisplayGroup.Missing when cards.Any(i => i.IsFixable) => "F fix column",
-            DisplayGroup.Manual when cards.Count > 0 => "␣ tick · commits to fleet/",
+            DisplayGroup.Manual when cards.Count > 0 => shell.Status.Options.CommitTicks ? "␣ tick · commits to fleet/" : "␣ tick",
             _ => "",
         };
     }

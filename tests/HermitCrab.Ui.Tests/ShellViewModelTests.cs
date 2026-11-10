@@ -306,4 +306,33 @@ public sealed class ShellViewModelTests
         await rig.Press(Escape);
         rig.Shell.View.Should().Be(ShellView.Status);
     }
+
+    [TestMethod]
+    public async Task X_asks_first_and_a_second_x_leaves_the_package_out()
+    {
+        var git = new HermitCrab.Engine.Catalog.CatalogItem(new HermitCrab.Engine.Spec.SpecItem("git", HermitCrab.Engine.Spec.ItemKind.Package) { Backend = HermitCrab.Engine.Spec.PackageBackend.Brew }, new HermitCrab.Engine.Catalog.NativeEntry("git"));
+        var rig = StatusRig.Build(items: [git]);
+        await rig.Status.CheckAsync();
+        var left = new List<string>();
+        var shell = new ShellViewModel(rig.Status, () => { }) { LeaveOut = i => { left.Add(i.Id); return Task.CompletedTask; } };
+        rig.Status.Selected = rig.Status.Items.Single(i => i.Id == "git");
+
+        await shell.HandleKeyAsync(KeyPress.Of('x'));
+        left.Should().BeEmpty();
+        rig.Status.Message.Should().Contain("Press x again").And.Contain("Brewfile");
+
+        await shell.HandleKeyAsync(KeyPress.Of('x'));
+        left.Should().Equal("git");
+    }
+
+    [TestMethod]
+    public async Task X_isnt_offered_for_a_package_the_spec_names()
+    {
+        var rig = StatusRig.Build();
+        await rig.Status.CheckAsync();
+        var shell = new ShellViewModel(rig.Status, () => { }) { LeaveOut = _ => Task.CompletedTask };
+        rig.Status.Selected = rig.Status.Items.Single(i => i.Id == "ghostty");
+
+        shell.Commands.Single(c => c.Id == "leave-out").CanRun().Should().BeFalse("ghostty is in the spec, with its note");
+    }
 }

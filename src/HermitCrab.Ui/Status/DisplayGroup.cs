@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+using Avalloy.Preferences;
 using HermitCrab.Engine.Status;
 
 namespace HermitCrab.Ui.Status;
@@ -14,6 +16,16 @@ public enum DisplayGroup
     CantCheck,
     Manual,
     Ok,
+}
+
+/// <summary>What the Items pane groups by (Settings, "Group status by"). Only that list: the States pane and the
+/// board are about state whatever this says.</summary>
+[JsonConverter(typeof(CamelCaseEnumConverter<GroupBy>))]
+public enum GroupBy
+{
+    State,
+    Kind,
+    Backend,
 }
 
 public static class DisplayGroups

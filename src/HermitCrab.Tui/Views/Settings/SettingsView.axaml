@@ -2,7 +2,8 @@
      (it writes preferences.json, as its caption says) and help for the highlighted row on the right, in the Status
      screen's columns. Narrow (under 120 columns): the form across the screen and the help under it, no Sections.
      The form is one ListBox over SettingsViewModel.Rows, its selection bound both ways: the backends as a table
-     (a Grid of columns in each row), the toggles as CheckBoxes and the Spec repo as a TextBox in a frame.
+     (a Grid of columns in each row, its first a CheckBox), group by as RadioButtons, the toggles as CheckBoxes and
+     the Spec repo as a TextBox in a frame.
      SettingsView.axaml.cs places the panes for the width and keeps keyboard focus on the highlighted row, or in
      the text box while it's being edited. -->
 <UserControl xmlns="https://github.com/avaloniaui"
@@ -18,6 +19,9 @@
          design's [ ] and [x] are what Consolonia's TurboVision theme uses. -->
     <x:String x:Key="ThemeCheckBoxNotSelectedSymbol">[ ]</x:String>
     <x:String x:Key="ThemeCheckBoxSelectedSymbol">[x]</x:String>
+    <!-- Modern's radios are ◯ and ⬤; the design's are ( ) and (•). -->
+    <x:String x:Key="ThemeRadioButtonNotSelectedSymbol">( )</x:String>
+    <x:String x:Key="ThemeRadioButtonSelectedSymbol">(•)</x:String>
   </UserControl.Resources>
 
   <UserControl.Styles>
@@ -27,6 +31,20 @@
     </Style>
     <Style Selector="CheckBox.setting:checked">
       <Setter Property="Foreground" Value="{DynamicResource Hc.OkFg}" />
+    </Style>
+    <!-- A backend this OS doesn't use: ticked, but it can't be turned off. -->
+    <Style Selector="CheckBox.setting:disabled">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral600}" />
+    </Style>
+
+    <!-- Group by: the chosen radio accent-200, the others neutral-500. The template draws the empty ( ) in BorderBrush. -->
+    <Style Selector="RadioButton.setting">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral500}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Hc.Neutral500}" />
+      <Setter Property="Margin" Value="0,0,2,0" />
+    </Style>
+    <Style Selector="RadioButton.setting:checked">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Accent200}" />
     </Style>
 
     <!-- Sections: neutral-400, the current one accent-200 with its › marker. -->
@@ -98,7 +116,7 @@
             <TextBlock Classes="busy" Text="{Binding Frame, Source={x:Static hc:BusySpinner.Shared}}" />
             <TextBlock Classes="muted" Text=" Looking for chezmoi, brew and winget…" />
           </StackPanel>
-          <!-- mark (3), NAME (11), VERSION (12), PATH, after a cell of padding. -->
+          <!-- enabled (3), NAME (11), VERSION (12), PATH, after a cell of padding. -->
           <Grid ColumnDefinitions="1,3,11,12,*" IsVisible="{Binding !IsProbing}">
             <TextBlock Grid.Column="2" Classes="muted" Text="NAME" />
             <TextBlock Grid.Column="3" Classes="muted" Text="VERSION" />
@@ -111,8 +129,8 @@
             <DataTemplate x:DataType="set:SettingRow">
               <Panel>
                 <Grid ColumnDefinitions="1,3,11,12,*" IsVisible="{Binding IsBackend}">
-                  <TextBlock Grid.Column="1" Text="{Binding Backend, Converter={x:Static vset:BackendConverter.Mark}}"
-                             Foreground="{Binding Backend, Converter={x:Static vset:BackendConverter.MarkBrush}}" />
+                  <CheckBox Grid.Column="1" Classes="setting" Focusable="False" IsEnabled="{Binding CanToggle}"
+                            IsChecked="{Binding IsOn, Mode=TwoWay}" />
                   <TextBlock Grid.Column="2" Classes="id" TextTrimming="CharacterEllipsis" Text="{Binding Label}" />
                   <TextBlock Grid.Column="3" Classes="value" Text="{Binding Backend.Version, TargetNullValue=—, FallbackValue=—}" />
                   <TextBlock Grid.Column="4" TextTrimming="CharacterEllipsis" Text="{Binding Backend.Path, FallbackValue=''}"
@@ -124,6 +142,25 @@
                   <TextBlock Classes="id" TextTrimming="CharacterEllipsis" Text="{Binding Label}" />
                 </CheckBox>
 
+                <!-- The label, then the radios on one line: ␣ moves to the next, a click picks one. -->
+                <StackPanel IsVisible="{Binding IsChoice}">
+                  <TextBlock Classes="muted" Text="{Binding Label}" />
+                  <ItemsControl ItemsSource="{Binding Choices}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="set:SettingChoice">
+                        <RadioButton Classes="setting" Focusable="False" IsChecked="{Binding IsSelected, Mode=TwoWay}">
+                          <TextBlock Classes="id" Text="{Binding Label}" />
+                        </RadioButton>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+
                 <!-- The label, then the field in a frame 70 columns at most. The text box takes focus and typing
                      only while the row is being edited (↵); ↵ keeps the text and esc throws it away. -->
                 <StackPanel IsVisible="{Binding IsText}">
@@ -132,7 +169,7 @@
                           Width="{Binding $parent[ListBoxItem].Bounds.Width, Converter={x:Static vset:FieldWidth.Instance}}">
                     <TextBox Name="Field" Classes="field" Margin="1,0" Text="{Binding Field, Mode=TwoWay}"
                              IsReadOnly="{Binding !IsEditing}" Focusable="{Binding IsEditing}"
-                             PlaceholderText="where `chezmoi source-path` says" />
+                             PlaceholderText="{Binding Placeholder}" />
                   </Border>
                 </StackPanel>
               </Panel>

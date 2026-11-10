@@ -8,12 +8,43 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
              xmlns:st="clr-namespace:HermitCrab.Ui.Status;assembly=HermitCrab.Ui"
+             xmlns:su="clr-namespace:HermitCrab.Ui.Setup;assembly=HermitCrab.Ui"
              xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
              xmlns:hs="clr-namespace:HermitCrab.Tui.Styles"
              xmlns:vs="clr-namespace:HermitCrab.Tui.Views.Status"
              x:Class="HermitCrab.Tui.Views.Status.ItemsList"
              x:DataType="sh:ShellViewModel">
-  <Panel>
+  <UserControl.Styles>
+    <Style Selector="TextBlock.nextkey">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Accent200}" />
+    </Style>
+    <Style Selector="Grid.done TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral600}" />
+    </Style>
+  </UserControl.Styles>
+  <DockPanel>
+    <!-- What's next: above the list whenever nothing needs fixing and setting up isn't finished. -->
+    <StackPanel DockPanel.Dock="Top" Margin="1,0,1,1">
+      <StackPanel.IsVisible>
+        <MultiBinding Converter="{x:Static BoolConverters.And}">
+          <Binding Path="Status.IsAllClear" />
+          <Binding Path="NextSteps" Converter="{x:Static ObjectConverters.IsNotNull}" />
+        </MultiBinding>
+      </StackPanel.IsVisible>
+      <TextBlock Classes="value" Text="What's next" />
+      <ItemsControl ItemsSource="{Binding NextSteps}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="su:WhatsNextRow">
+            <Grid ColumnDefinitions="3,26,*" Classes.done="{Binding IsDone}">
+              <TextBlock Classes="nextkey" Text="{Binding Mark}" />
+              <TextBlock Grid.Column="1" TextTrimming="CharacterEllipsis" Text="{Binding Text}" />
+              <TextBlock Grid.Column="2" Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding Detail}" />
+            </Grid>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </StackPanel>
+    <Panel>
     <TextBlock Margin="1,0" Classes="muted" TextTrimming="CharacterEllipsis"
                IsVisible="{Binding Status.Rows.Count, Converter={x:Static hs:ValueConverters.IsZero}}">
       <TextBlock.Text>
@@ -28,6 +59,13 @@
     </TextBlock>
 
     <ListBox Name="List" ItemsSource="{Binding Status.Rows}" SelectedItem="{Binding Status.Selected, Mode=TwoWay}">
+      <!-- Not the default VirtualizingStackPanel: with it, holding an arrow on a long list drew about one frame in five
+           with the rows blank (ItemsListScrollTests). A machine has hundreds of items at most, so every row can exist. -->
+      <ListBox.ItemsPanel>
+        <ItemsPanelTemplate>
+          <StackPanel />
+        </ItemsPanelTemplate>
+      </ListBox.ItemsPanel>
       <ListBox.DataTemplates>
         <DataTemplate DataType="st:GroupViewModel">
           <StackPanel Orientation="Horizontal">
@@ -73,5 +111,6 @@
         </DataTemplate>
       </ListBox.DataTemplates>
     </ListBox>
-  </Panel>
+    </Panel>
+  </DockPanel>
 </UserControl>

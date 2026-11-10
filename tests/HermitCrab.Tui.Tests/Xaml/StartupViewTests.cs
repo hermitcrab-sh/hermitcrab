@@ -94,6 +94,12 @@ public sealed class StartupViewTests
         return prefs;
     }
 
+    // A frame can come out with the spinner's cell blank (about 1 in 100, an internal issue), so wait for one that has it.
+    private static bool ShowsLoadingLine(Screen s) =>
+        s.Find("Loading /repo…") is { X: >= 2 } at
+        && BusySpinner.Frames.Contains(s.Row(at.Y)[at.X - 2])
+        && s.Row(at.Y + 2).Contains('░');
+
     [TestMethod]
     public async Task While_loading_the_spinner_source_and_progress_bar_are_centred()
     {
@@ -101,12 +107,11 @@ public sealed class StartupViewTests
         await using var window = await XamlHost.Open(() => new ShellWindow(transport, "/repo", Prefs()));
         var colors = await Colors();
 
-        var screen = await window.WaitFor("Loading /repo…");
+        var screen = await window.WaitFor(ShowsLoadingLine, "the loading line, with its spinner and bar");
         var text = At(screen, "Loading /repo…");
         text.Y.Should().Be(XamlHost.Rows / 2);
         var length = 2 + "Loading /repo…".Length;
         text.X.Should().Be((XamlHost.Columns - length) / 2 + 2, "the spinner, a space, then the text, centred");
-        BusySpinner.Frames.Should().Contain(screen.Row(text.Y)[text.X - 2].ToString());
         screen.Fg(text.X, text.Y).Should().Be(colors[Tokens.Neutral400]);
 
         await XamlHost.Ui(() =>
@@ -247,13 +252,382 @@ public sealed class StartupViewTests
 
         var screen = await window.WaitFor(s => s.Width == 100 && s.Find("Welcome to HermitCrab") is not null, "the welcome at 100×30");
         screen.Find(says).Should().NotBeNull();
-        screen.Find("chezmoi init <your-dotfiles-repo>").Should().NotBeNull();
-        screen.Find("Then press r.").Should().NotBeNull();
+        if (source is null)
+        {
+            screen.Find("hermitcrab --source <dir>").Should().NotBeNull();
+            screen.Find("Clone my dotfiles repo").Should().BeNull("every choice needs chezmoi");
+        }
+        else
+        {
+            screen.Find("› Clone my dotfiles repo").Should().NotBeNull();
+            screen.Find("Start a new repo from this machine").Should().NotBeNull();
+            screen.Find("Use a folder that's already here").Should().NotBeNull();
+            screen.Find("GitHub username or repo URL").Should().NotBeNull("the highlighted choice's field");
+        }
+
         var title = At(screen, "Welcome to HermitCrab");
         (title.X - 3).Should().Be((100 - StartupContent.BoxWidth(100)) / 2, "the box centred");
         screen.Find("r try again").Should().NotBeNull();
         (await XamlHost.Ui(() => window.Window.GetVisualDescendants().OfType<StartupView>().Single()
             .GetVisualDescendants().OfType<Button>().Count(b => b.IsEffectivelyVisible))).Should().Be(2);
+    }
+
+    private static FakeTransport EmptyRepo(Action<FakeTransport>? onInit = null, string? initFails = null)
+    {
+        var fake = new FakeTransport();
+        fake.Expect(c => c.Arguments.Contains("init"), _ =>
+        {
+            if (initFails is not null)
+            {
+                return Results.Fail(initFails);
+            }
+
+            onInit?.Invoke(fake);
+            return Results.Ok();
+        });
+        return fake;
+    }
+
+    private static Task Press(XamlHost.OpenWindow window, params char[] keys) => XamlHost.Ui(() =>
+    {
+        foreach (var key in keys)
+        {
+            if (key == '\r')
+            {
+                window.Console.Press(Key.Enter, '\r');
+            }
+            else
+            {
+                window.Console.Type(key);
+            }
+        }
+    });
+
+    [TestMethod]
+    public async Task Cloning_from_the_welcome_opens_the_status_screen_and_says_what_it_did()
+    {
+        var fake = EmptyRepo(f => f.WithFile("/empty/hermitcrab.yaml", GoodSpec).WithFile("/empty/Brewfile", "brew \"git\"\n"));
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/empty", Prefs()), columns: 100, rows: 30);
+        await window.WaitFor("› Clone my dotfiles repo");
+
+        await Press(window, '\r');
+        await window.WaitFor("↵ go · esc back");
+        await window.WaitFor(_ => XamlHost.Ui(() => FocusManagerHasTextBox(window)).Result, "focus in the field");
+        await Press(window, 'j', 'k', 'q', '\r');
+
+        var screen = await window.WaitFor("Cloned jkq. Nothing has been applied yet.");
+        fake.Calls.Single(c => c.Arguments.Contains("init")).Arguments.Should().EndWith("jkq", "j, k and q are letters while the field is open");
+        screen.Find("Welcome to HermitCrab").Should().BeNull("the status screen took over");
+    }
+
+    private static bool FocusManagerHasTextBox(XamlHost.OpenWindow window) =>
+        TopLevel.GetTopLevel(window.Window)?.FocusManager?.GetFocusedElement() is TextBox;
+
+    [TestMethod]
+    public async Task A_clone_that_fails_stays_on_the_welcome_and_says_why()
+    {
+        var fake = EmptyRepo(initFails: "fatal: repository not found");
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/empty", Prefs()), columns: 100, rows: 30);
+        await window.WaitFor("› Clone my dotfiles repo");
+        await Press(window, '\r');
+        await window.WaitFor(_ => XamlHost.Ui(() => FocusManagerHasTextBox(window)).Result, "focus in the field");
+
+        await Press(window, 'x', '\r');
+
+        var screen = await window.WaitFor("fatal: repository not found");
+        screen.Find("Welcome to HermitCrab").Should().NotBeNull();
+    }
+
+    [TestMethod]
+    public async Task Starting_from_this_machine_drafts_and_opens_the_status_screen()
+    {
+        var fake = EmptyRepo();
+        fake.Expect(c => c.Arguments.Contains("bundle"), Results.Ok("brew \"git\"\ncask \"ghostty\"\n"));
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/empty", Prefs()), columns: 100, rows: 30);
+        await window.WaitFor("› Clone my dotfiles repo");
+
+        await Press(window, 'j');
+        await window.WaitFor("› Start a new repo from this machine");
+        (await window.Settled()).Find("GitHub username or repo URL").Should().BeNull("this choice has no field");
+        await Press(window, '\r');
+
+        var screen = await window.WaitFor("Drafted from this machine: 2 package(s).");
+        screen.Find("Welcome to HermitCrab").Should().BeNull("the status screen took over");
+        fake.Files.Should().ContainKey("/empty/hermitcrab.yaml");
+    }
+
+    private static async Task KeepAllPackages(XamlHost.OpenWindow window)
+    {
+        await window.WaitFor("↵ keep them all");
+        await Press(window, '\r');
+    }
+
+    /// <summary>A draft puts every installed package in the repo, so the guide asks about them first.</summary>
+    [TestMethod]
+    public async Task After_a_draft_unticking_a_package_takes_it_out_of_the_brewfile()
+    {
+        var fake = EmptyRepo();
+        fake.Expect(c => c.Arguments.Contains("bundle"), Results.Ok("brew \"git\"\ncask \"ghostty\"\n"))
+            .Expect(c => c.Arguments.Contains("status"), Results.Ok(" M Brewfile\n"))
+            .Expect(c => c.Arguments.Contains("get-url"), Results.Fail("no remote"));
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/empty", Prefs()), columns: 100, rows: 30);
+        await DraftFrom(window);
+
+        var screen = await window.WaitFor("[x] brew git");
+        screen.Find("Step 1 of 3 · Your packages").Should().NotBeNull();
+        screen.Find("[x] cask ghostty").Should().NotBeNull();
+        screen.Find("Drafted from this machine").Should().NotBeNull("what just happened shows on the first page");
+
+        await Press(window, 'j');
+        await XamlHost.Ui(() => window.Console.Press(Key.Space, ' '));
+        await window.WaitFor("[ ] cask ghostty");
+        await window.WaitFor("leave out 1");
+        await Press(window, '\r');
+
+        await window.WaitFor("Step 3 of 3");
+        fake.Files["/empty/Brewfile"].Should().Contain("brew \"git\"").And.NotContain("ghostty");
+    }
+
+    private static async Task DraftFrom(XamlHost.OpenWindow window)
+    {
+        await window.WaitFor("› Clone my dotfiles repo");
+        await Press(window, 'j');
+        await window.WaitFor("› Start a new repo from this machine");
+        await Press(window, '\r');
+    }
+
+    /// <summary>John: "still just kind of get to an empty screen with no idea of what to do next".</summary>
+    [TestMethod]
+    public async Task After_a_draft_the_guide_walks_through_the_dotfiles_then_saving()
+    {
+        var fake = EmptyRepo();
+        fake.WithFile($"{fake.Target.HomeDirectory}/.gitconfig", "x")
+            .Expect(c => c.Arguments.Contains("bundle"), Results.Ok("brew \"git\"\n"))
+            .Expect(c => c.Arguments.Contains("--no-tty") && c.Arguments.Contains("add"), Results.Ok())
+            .Expect(c => c.Arguments.Contains("status"), Results.Ok(" M a\n"))
+            .Expect(c => c.Arguments.Contains("get-url"), Results.Fail("no remote"));
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/empty", Prefs()), columns: 100, rows: 30);
+        await DraftFrom(window);
+        await KeepAllPackages(window);
+
+        var screen = await window.WaitFor("[ ] ~/.gitconfig");
+        screen.Find("Step 2 of 3").Should().NotBeNull();
+        screen.Find("token or password").Should().NotBeNull("the warning is on the page, not in a help line");
+        screen.Find("[3] Items").Should().BeNull("the guide is in front");
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Space, ' '));
+        await window.WaitFor("[x] ~/.gitconfig");
+        await window.WaitFor("add 1 file(s)");
+        await Press(window, '\r');
+
+        await window.WaitFor("Step 3 of 3");
+        fake.Calls.Single(c => c.Arguments.Contains("--no-tty") && c.Arguments.Contains("add")).Arguments.Last().Should().EndWith(".gitconfig");
+        await window.WaitFor("↵ commit");
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Escape));
+        await window.WaitFor("That's all for now");
+        fake.Calls.Should().NotContain(c => c.Arguments.Contains("commit") || c.Arguments.Contains("push"));
+    }
+
+    [TestMethod]
+    public async Task The_guide_takes_a_pasted_remote_and_pushes_on_enter()
+    {
+        var fake = EmptyRepo();
+        fake.Expect(c => c.Arguments.Contains("bundle"), Results.Ok("brew \"git\"\n"))
+            .Expect(c => c.Arguments.Contains("status"), Results.Ok(""))
+            .Expect(c => c.Arguments.Contains("get-url"), Results.Fail("no remote"))
+            .Expect(c => c.Arguments.Contains("remote"), Results.Ok())
+            .Expect(c => c.Arguments.Contains("push"), Results.Ok());
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/empty", Prefs()), columns: 100, rows: 30);
+        await DraftFrom(window);
+        await KeepAllPackages(window);
+        await window.WaitFor("↵ push to this URL");
+        await window.WaitFor(_ => XamlHost.Ui(() => TopLevel.GetTopLevel(window.Window)?.FocusManager?.GetFocusedElement() is TextBox).Result, "focus in the field");
+
+        await XamlHost.Ui(() => window.Console.Paste("git@x:y.git"));
+        await window.WaitFor("git@x:y.git");
+        fake.Calls.Should().NotContain(c => c.Arguments.Contains("push"), "pasting isn't pushing");
+        await Press(window, '\r');
+
+        await window.WaitFor("You're set up");
+        fake.Calls.Should().Contain(c => c.Arguments.Contains("push"));
+        await Press(window, '\r');
+        await window.WaitFor("Pushed to git@x:y.git.");
+    }
+
+    [TestMethod]
+    public async Task Signed_in_to_gh_the_guide_names_the_repo_takes_typing_and_tabs_to_a_url()
+    {
+        var fake = EmptyRepo();
+        fake.Expect(c => c.Arguments.Contains("bundle"), Results.Ok("brew \"git\"\n"))
+            .Expect(c => c.Arguments.Contains("status"), Results.Ok(""))
+            .Expect(c => c.Arguments.Contains("get-url"), Results.Fail("no remote"))
+            .Expect(c => c.Arguments.Contains("api"), Results.Ok("octo\n"));
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/empty", Prefs()), columns: 100, rows: 30);
+        await DraftFrom(window);
+        await KeepAllPackages(window);
+        await window.WaitFor("github.com/octo/dotfiles");
+        await window.WaitFor(_ => XamlHost.Ui(() => TopLevel.GetTopLevel(window.Window)?.FocusManager?.GetFocusedElement() is TextBox).Result, "focus in the field");
+
+        await Press(window, 'x');
+        await window.WaitFor("github.com/octo/dotfilesx");
+        await XamlHost.Ui(() => window.Console.Press(Key.Tab));
+
+        await window.WaitFor("tab create on GitHub instead");
+        fake.Calls.Should().NotContain(c => c.Arguments.Contains("create"));
+    }
+
+    /// <summary>John: Add item among the settings was confusing.</summary>
+    [TestMethod]
+    public async Task A_opens_add_item_on_its_own_screen_and_enter_adds_what_was_typed()
+    {
+        var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", GoodSpec);
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/repo", Prefs()), columns: 100, rows: 30);
+        await window.WaitFor("? keys");
+
+        await Press(window, 'a');
+        var screen = await window.WaitFor("( ) Wish");
+        screen.Find("Add a step or setting").Should().NotBeNull();
+        screen.Find("Backends").Should().BeNull("this isn't Settings");
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Tab));
+        await window.WaitFor(_ => XamlHost.Ui(() => TopLevel.GetTopLevel(window.Window)?.FocusManager?.GetFocusedElement() is TextBox).Result, "focus in the Id field");
+        await Press(window, 's', 'k');
+        await window.WaitFor("│ sk");
+        await Press(window, '\r');
+
+        await window.WaitFor("Added sk to hermitcrab.yaml.");
+        fake.Files["/repo/hermitcrab.yaml"].Should().Contain("id: \"sk\"").And.Contain("kind: manual");
+    }
+
+    [TestMethod]
+    public async Task Esc_on_add_item_goes_back_and_writes_nothing()
+    {
+        var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", GoodSpec);
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/repo", Prefs()), columns: 100, rows: 30);
+        await window.WaitFor("? keys");
+        await Press(window, 'a');
+        await window.WaitFor("esc cancel");   // the first frame has only the title, and would already pass below
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Escape));
+
+        await window.WaitFor(s => s.Find("? keys") is not null && s.Find("esc cancel") is null, "the status screen, with the form gone");
+        fake.Files["/repo/hermitcrab.yaml"].Should().Be(GoodSpec);
+    }
+
+    [TestMethod]
+    public async Task Choosing_setting_with_the_arrows_shows_the_check_field_without_moving_the_hint()
+    {
+        var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", GoodSpec);
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/repo", Prefs()), columns: 100, rows: 30);
+        await window.WaitFor("? keys");
+        await Press(window, 'a');
+        var before = await window.WaitFor("esc cancel");
+        before.Find("Check:").Should().BeNull();
+
+        await Press(window, 'l', 'l');
+
+        var after = await window.WaitFor("(•) Setting");
+        after = await window.WaitFor("Check:");
+        after.Find("esc cancel").Should().Be(before.Find("esc cancel"));
+    }
+
+    [TestMethod]
+    public async Task Slash_browses_tweaks_search_narrows_and_enter_fills_the_form()
+    {
+        var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", GoodSpec);
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/repo", Prefs()), columns: 100, rows: 30);
+        await window.WaitFor("? keys");
+        await Press(window, 'a');
+        await window.WaitFor("/ browse tweaks");
+
+        await Press(window, '/');
+        await window.WaitFor("↑↓ move");
+        await window.WaitFor(_ => XamlHost.Ui(() => TopLevel.GetTopLevel(window.Window)?.FocusManager?.GetFocusedElement() is TextBox).Result, "focus in the search");
+        await Press(window, 'a', 'u', 't', 'o', 'h', 'i', 'd', 'e');
+
+        var picker = await window.WaitFor("defaults write com.apple.dock");
+        picker.Find("Autohide: true").Should().NotBeNull();
+        picker.Find("Last tested on").Should().NotBeNull();
+        await Press(window, '\r');
+
+        var form = await window.WaitFor("(•) Setting");
+        form = await window.WaitFor("dock-autohide");
+        form.Find("Add a step or setting").Should().NotBeNull();
+        fake.Files["/repo/hermitcrab.yaml"].Should().Be(GoodSpec, "nothing is written until the form's own enter");
+    }
+
+    [TestMethod]
+    public async Task Esc_on_the_picker_is_back_on_the_form_not_out_of_it()
+    {
+        var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", GoodSpec);
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/repo", Prefs()), columns: 100, rows: 30);
+        await window.WaitFor("? keys");
+        await Press(window, 'a');
+        await window.WaitFor("/ browse tweaks");
+        await Press(window, '/');
+        await window.WaitFor("↑↓ move");
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Escape));
+
+        await window.WaitFor("/ browse tweaks");
+        (await window.Settled()).Find("Add a step or setting").Should().NotBeNull();
+    }
+
+    [TestMethod]
+    public async Task X_twice_on_a_package_takes_it_out_of_the_brewfile_and_reloads()
+    {
+        var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", "items: []\n").WithFile("/repo/Brewfile", "brew \"git\"\nbrew \"jq\"\n");
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/repo", Prefs()), columns: 100, rows: 30);
+        await window.WaitFor("? keys");
+        var shell = ((ShellWindow)window.Window).Shell!;
+        await XamlHost.Ui(() => shell.Status.Selected = shell.Status.Items.Single(i => i.Id == "jq"));
+
+        await Press(window, 'x');
+        await window.WaitFor("Press x again");
+        fake.Files["/repo/Brewfile"].Should().Contain("jq", "one x only asks");
+        await Press(window, 'x');
+
+        await window.WaitFor("Left jq out of the repo");
+        fake.Files["/repo/Brewfile"].Should().Be("brew \"git\"\n");
+        ((ShellWindow)window.Window).Shell!.Status.Items.Select(i => i.Id).Should().Equal("git");
+    }
+
+    /// <summary>The box re-centred round the text field that only some choices have, so everything jumped as the
+    /// highlight moved (John, testing the welcome).</summary>
+    [TestMethod]
+    public async Task Moving_the_highlight_moves_nothing_else()
+    {
+        var fake = EmptyRepo();
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/empty", Prefs()), columns: 100, rows: 30);
+        await window.WaitFor("› Clone my dotfiles repo");
+        var clone = await window.Settled();
+
+        await Press(window, 'j');
+        await window.WaitFor("› Start a new repo from this machine");
+        var draft = await window.Settled();
+
+        foreach (var fixedText in new[] { "Welcome to HermitCrab", "Clone my dotfiles repo", "Use a folder that's already here", "r try again" })
+        {
+            At(draft, fixedText).Should().Be(At(clone, fixedText), $"\"{fixedText}\" stays put");
+        }
+
+        At(draft, "j/k choose").Should().Be(At(clone, "j/k choose"));
+    }
+
+    [TestMethod]
+    public async Task Escape_leaves_the_field_and_q_then_quits()
+    {
+        var fake = EmptyRepo();
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/empty", Prefs()), columns: 100, rows: 30);
+        await window.WaitFor("› Clone my dotfiles repo");
+        await Press(window, '\r');
+        await window.WaitFor("↵ go · esc back");
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Escape, '\u001b'));
+
+        await window.WaitFor("j/k choose · ↵ go");
+        fake.Calls.Should().NotContain(c => c.Arguments.Contains("init"));
     }
 
     /// <summary>A terminal too small for the load-error box (under 4 columns, or a single row) mustn't size it

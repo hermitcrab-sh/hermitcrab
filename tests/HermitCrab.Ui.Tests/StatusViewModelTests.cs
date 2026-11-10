@@ -31,7 +31,7 @@ public sealed class StatusViewModelTests
 
         await rig.Status.CheckAsync();
 
-        rig.Status.Groups.Select(g => g.Group).Should().Equal(DisplayGroups.Order);
+        rig.Status.Groups.Select(g => g.Group!.Value).Should().Equal(DisplayGroups.Order);
         Ids(Group(rig.Status, DisplayGroup.Drifted)).Should().Equal(".zshrc", "caps-to-escape");
         Ids(Group(rig.Status, DisplayGroup.Missing)).Should().Equal("ghostty");
         Ids(Group(rig.Status, DisplayGroup.CantCheck)).Should().Equal("dock-autohide");

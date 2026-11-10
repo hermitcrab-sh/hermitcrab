@@ -3,13 +3,14 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Avalloy.Preferences;
 using CommunityToolkit.Mvvm.ComponentModel;
+using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Ui.Settings;
 
 /// <summary>
 /// HermitCrab's settings, kept by Avalloy's <see cref="PreferencesService{T}"/> in its <c>preferences.json</c>,
 /// in Avalloy's place for the app (decided 2026-10-29), not the design's <c>~/.config/hermitcrab/config.yaml</c>.
-/// Every setting here does something; the design's "group by kind/backend" and "commit ticks" wait until they do.
+/// Every setting here does something.
 /// </summary>
 public sealed class HermitCrabPreferences : IPreferencesModel
 {
@@ -42,6 +43,7 @@ public sealed partial class StatusPreferences : ObservableObject
     {
         CheckOnLaunch = true;
         ConfirmFixAll = true;
+        DisabledBackends = [];
     }
 
     /// <summary>"Run all checks on launch": otherwise the screen shows the fleet file's last results until R.</summary>
@@ -55,6 +57,20 @@ public sealed partial class StatusPreferences : ObservableObject
     /// <summary>"Show ok items expanded".</summary>
     [ObservableProperty]
     public partial bool ShowOkExpanded { get; set; }
+
+    /// <summary>"Group status by".</summary>
+    [ObservableProperty]
+    public partial GroupBy GroupBy { get; set; }
+
+    /// <summary>"Commit manual ticks to fleet/&lt;host&gt;.yaml". Off unless asked for, unlike the design: it writes to the
+    /// user's git history (decided 2026-11-08).</summary>
+    [ObservableProperty]
+    public partial bool CommitTicks { get; set; }
+
+    /// <summary>The backends unticked in the Backends table, by name. Off rather than on, so a backend added later
+    /// starts on. Replaced whole, so the change is seen and saved.</summary>
+    [ObservableProperty]
+    public partial string[] DisabledBackends { get; set; }
 
     /// <summary>The spec repo, when it isn't where chezmoi says (<c>chezmoi source-path</c>). <c>--source</c>
     /// still wins.</summary>
