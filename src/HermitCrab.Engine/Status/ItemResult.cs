@@ -1,4 +1,5 @@
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Processes;
 
 namespace HermitCrab.Engine.Status;
 
@@ -72,8 +73,24 @@ public static class ItemStates
 /// <param name="Summary">One line saying why — the tool's own words where it has them.</param>
 public sealed record ItemResult(CatalogItem Item, ItemState State, string Summary)
 {
-    /// <summary>The longer story for a detail pane: a diff, the check's stderr. Null when there isn't one.</summary>
-    public string? Detail { get; init; }
+    private readonly string _summary = ToolText.Clean(Summary);
+    private readonly string? _detail;
+
+    /// <summary>What the status screen and <c>hermitcrab status</c> show for it. Often built from a tool's output, so
+    /// it's always <see cref="ToolText.Clean"/>ed.</summary>
+    public string Summary
+    {
+        get => _summary;
+        init => _summary = ToolText.Clean(value);
+    }
+
+    /// <summary>The longer story for a detail pane: a diff, the check's stderr. Null when there isn't one. Made
+    /// <see cref="ToolText.Printable"/>, but not redacted: a diff of the user's own file must read as the file does.</summary>
+    public string? Detail
+    {
+        get => _detail;
+        init => _detail = value is null ? null : ToolText.IsPrintable(value) ? value : ToolText.Printable(value);
+    }
 
     /// <summary>For an installed package, what its package manager says about versions; null for anything else, and
     /// when the package manager couldn't say.</summary>

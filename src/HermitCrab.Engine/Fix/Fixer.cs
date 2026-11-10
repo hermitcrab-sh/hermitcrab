@@ -25,7 +25,25 @@ public sealed record FixPlan(IReadOnlyList<FixAction> Actions, IReadOnlyList<Ite
 }
 
 /// <summary>How an applied fix went. <see cref="Output"/> is chezmoi's own output, including what any script printed.</summary>
-public sealed record FixOutcome(bool Ok, string Summary, string Output);
+public sealed record FixOutcome(bool Ok, string Summary, string Output)
+{
+    private readonly string _summary = ToolText.Clean(Summary);
+    private readonly string _output = ToolText.Clean(Output);
+
+    /// <summary>What happened, in a line: it carries chezmoi's words, so it's <see cref="ToolText.Clean"/>ed.</summary>
+    public string Summary
+    {
+        get => _summary;
+        init => _summary = ToolText.Clean(value);
+    }
+
+    /// <summary>chezmoi's and the scripts' output, <see cref="ToolText.Clean"/>ed for whoever prints it.</summary>
+    public string Output
+    {
+        get => _output;
+        init => _output = ToolText.Clean(value);
+    }
+}
 
 /// <summary>
 /// Turns drifted and missing items into <c>chezmoi apply</c> runs. HermitCrab never writes a dotfile or installs
@@ -108,7 +126,8 @@ public sealed class Fixer
         }
 
         var run = await RunAsync(context, ["apply", "--dry-run", "--verbose", "--force", .. files], QueryTimeout, ct).ConfigureAwait(false);
-        return run.Ok ? run.Stdout : $"(chezmoi couldn't preview the change: {BackendResults.FirstLine(run.Message("no output"))})";
+        // The user's own files, so printable but not redacted, as the TUI's fix confirmation and Log show it.
+        return run.Ok ? ToolText.Printable(run.Stdout) : $"(chezmoi couldn't preview the change: {BackendResults.FirstLine(run.Message("no output"))})";
     }
 
     /// <summary>Apply the plan: delete each script's state entry, then one <c>chezmoi apply</c> over every target.

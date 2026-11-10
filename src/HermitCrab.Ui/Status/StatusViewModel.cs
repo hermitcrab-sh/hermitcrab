@@ -4,6 +4,7 @@ using HermitCrab.Engine;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Fix;
+using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Transport;
@@ -595,7 +596,7 @@ public sealed partial class StatusViewModel : ObservableObject
         }
 
         var preview = await new Fixer().PreviewAsync(plan, _workspace.Context).ConfigureAwait(false);
-        _ui.Post(() => PendingFix = new FixConfirmation(plan, preview, items) { Title = title });
+        _ui.Post(() => PendingFix = new FixConfirmation(plan, ToolText.Printable(preview), items) { Title = title });
     }
 
     public async Task ConfirmFixAsync()
@@ -635,7 +636,7 @@ public sealed partial class StatusViewModel : ObservableObject
 
             foreach (var line in preview.Split('\n', StringSplitOptions.RemoveEmptyEntries))
             {
-                Log.Append(line);
+                Log.AppendPreview(line);
             }
 
             Message = $"Dry run: {plan.Actions.Count} change(s), nothing applied. See the Log.";

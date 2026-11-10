@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 
@@ -154,10 +155,17 @@ public sealed class LogViewModel
     public ObservableCollection<string> Lines { get; } = [];
 
     /// <summary>Add <paramref name="line"/>; one with line breaks in it (an exception and its stack trace) becomes a line
-    /// per row, so the Log's count, its title and its scrolling all count the rows it draws.</summary>
-    public void Append(string line)
+    /// per row, so the Log's count, its title and its scrolling all count the rows it draws. Most of what comes here is
+    /// a tool's own output, so it's <see cref="ToolText.Clean"/>ed first.</summary>
+    public void Append(string line) => Add(ToolText.Clean(line.Replace("\r\n", "\n")));
+
+    /// <summary>Add a preview of the user's own files (a dry run's diff): made <see cref="ToolText.Printable"/> but not
+    /// redacted, so it reads as the files do and matches what the fix confirmation shows.</summary>
+    public void AppendPreview(string line) => Add(ToolText.Printable(line.Replace("\r\n", "\n")));
+
+    private void Add(string text)
     {
-        foreach (var row in line.Replace("\r\n", "\n").Split('\n'))
+        foreach (var row in text.Split('\n'))
         {
             Lines.Add(row);
         }

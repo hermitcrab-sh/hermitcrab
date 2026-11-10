@@ -125,7 +125,7 @@ public sealed class WingetBackend(string configurationName = "configuration.dsc.
             var why = test.Failure is CliFailure.None or CliFailure.ExitCode
                 ? $"winget configure test gave no verdicts: {BackendResults.FirstLine(test.Message("no output"))}"
                 : BackendResults.Why(test, "winget");
-            results.AddRange(BackendResults.AllFailed(resources.Select(r => r.Item), why));
+            results.AddRange(BackendResults.AllFailed(resources.Select(r => r.Item), why, test.Message("") is { Length: > 0 } said ? said : null));
             return results;
         }
 

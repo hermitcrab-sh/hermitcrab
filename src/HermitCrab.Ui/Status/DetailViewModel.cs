@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using HermitCrab.Engine;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Fix;
+using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Transport;
@@ -181,7 +182,9 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
             return null;
         }
 
-        var prefix = $"$ {check}";
+        // The detail was made printable when it was stored, so the prefix has to be too, or a check with a tab or an
+        // escape in it would never match.
+        var prefix = ToolText.Printable($"$ {check}");
         var rest = detail.StartsWith(prefix, StringComparison.Ordinal) ? detail[prefix.Length..] : detail;
         return rest.Trim() is { Length: > 0 } text ? text : null;
     }

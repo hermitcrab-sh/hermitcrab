@@ -42,8 +42,13 @@ public interface IBackend
 
 internal static class BackendResults
 {
-    public static IReadOnlyList<ItemResult> AllFailed(IEnumerable<CatalogItem> items, string summary, string? detail = null) =>
-        [.. items.Select(i => new ItemResult(i, ItemState.CheckFailed, summary) { Detail = detail })];
+    /// <summary>Every item failed. <paramref name="detail"/> is the tool's own output, so credentials in it are hidden
+    /// and it's cut to <see cref="ToolText.MaxDetail"/> once, then shared by every item.</summary>
+    public static IReadOnlyList<ItemResult> AllFailed(IEnumerable<CatalogItem> items, string summary, string? detail = null)
+    {
+        var shown = detail is null ? null : ToolText.Detail(detail);
+        return [.. items.Select(i => new ItemResult(i, ItemState.CheckFailed, summary) { Detail = shown })];
+    }
 
     /// <summary>A one-line explanation of why a command didn't produce an answer.</summary>
     public static string Why(CliResult result, string tool) => result.Failure switch
@@ -54,8 +59,8 @@ internal static class BackendResults
         _ => FirstLine(result.Message($"{tool} failed with exit code {result.ExitCode}.")),
     };
 
-    public static string FirstLine(string text) =>
-        text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? "";
+    /// <summary>A tool's output as a one-line message: safe for a terminal and short (<see cref="ToolText.Line"/>).</summary>
+    public static string FirstLine(string text) => ToolText.Line(text);
 
     /// <summary>Join a target directory and a relative name in the target's own flavor. Names from chezmoi and
     /// the catalog use forward slashes (<c>.config/ghostty/config</c>); on Windows they're turned round.</summary>
