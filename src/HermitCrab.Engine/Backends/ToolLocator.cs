@@ -26,6 +26,13 @@ internal static class ToolLocator
         : ["mise", $"{target.HomeDirectory}/.local/bin/mise", "/opt/homebrew/bin/mise", "/usr/local/bin/mise",
             "/home/linuxbrew/.linuxbrew/bin/mise", $"{target.HomeDirectory}/.cargo/bin/mise"];
 
+    /// <summary>fnm comes through Homebrew on a Mac, its install script's <c>~/.local/share/fnm</c> on Linux, cargo, or
+    /// WinGet's links on Windows.</summary>
+    public static IReadOnlyList<string> Fnm(TargetInfo target) => target.Os == TargetOs.Windows
+        ? ["fnm", $"{target.HomeDirectory}\\AppData\\Local\\Microsoft\\WinGet\\Links\\fnm.exe"]
+        : ["fnm", "/opt/homebrew/bin/fnm", "/usr/local/bin/fnm", "/home/linuxbrew/.linuxbrew/bin/fnm",
+            $"{target.HomeDirectory}/.local/share/fnm/fnm", $"{target.HomeDirectory}/.cargo/bin/fnm"];
+
     public static IReadOnlyList<string> Gh(TargetInfo target) => target.Os == TargetOs.Windows
         ? ["gh"]
         : ["gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/home/linuxbrew/.linuxbrew/bin/gh"];

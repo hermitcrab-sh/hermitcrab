@@ -30,6 +30,21 @@ public sealed class SessionClassificationTests
         ClassifySession(new SessionProbe(IsMacOS: true, HasTty: true)).Kind.Should().Be(SessionKind.Headless);
     }
 
+    /// <summary>A scheduled task run whether or not the user is signed in, or remote management, can have a session of its
+    /// own and a window station, but its token lacks INTERACTIVE (S-1-5-4): nobody is at its desktop, which
+    /// <c>session: local</c> items need.</summary>
+    [TestMethod]
+    public void A_windows_logon_that_isnt_interactive_is_headless_even_with_a_session_and_a_station()
+    {
+        var batch = ClassifySession(new SessionProbe(IsWindows: true, WindowsSessionId: 2, InteractiveLogon: false));
+        batch.Kind.Should().Be(SessionKind.Headless);
+        batch.Detail.Should().Be("A Windows logon that isn't interactive (a service, a scheduled task or remote management), so nobody is signed in at its desktop.");
+
+        ClassifySession(new SessionProbe(IsWindows: true, WindowsSessionId: 2, InteractiveLogon: true)).Kind.Should().Be(SessionKind.Desktop);
+        ClassifySession(new SessionProbe(IsWindows: true, WindowsSessionId: 2)).Kind
+            .Should().Be(SessionKind.Desktop, "a token that couldn't be read leaves the other signals to decide, as before");
+    }
+
     [TestMethod]
     public void Windows_session_zero_and_non_interactive_stations_are_headless()
     {

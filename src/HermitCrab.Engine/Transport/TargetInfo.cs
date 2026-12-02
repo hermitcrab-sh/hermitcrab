@@ -47,6 +47,10 @@ public sealed record TargetInfo(
     /// <summary>A directory on the target for a command's output file (<c>winget export</c> writes only to a file).</summary>
     public string TempDirectory { get; init; } = "";
 
+    /// <summary>Windows: the engine runs with an administrator's elevated token, so an installer that needs one (an MSI
+    /// installed per machine) can run without asking. Null where that isn't known, which counts as not.</summary>
+    public bool? IsElevated { get; init; }
+
     /// <summary>Items marked <c>session: local</c> can be checked and fixed only when this is true.</summary>
     public bool HasDesktopSession => Session == SessionKind.Desktop;
 }

@@ -41,6 +41,9 @@ WinGet, not something HermitCrab copies. It works the way the Brewfile does:
   `{{ if eq .profile "work" }}…{{ end }}`. There's no `config.<profile>.toml`: mise would only read one with
   `MISE_ENV` set, a second place to keep the profile. A tool another profile's machines get isn't listed here at
   all, where a `Brewfile.<profile>` package shows as "can't check here".
+- **Toolchains:** a `kind: toolchain` item with `via: mise` *is* the runtime's `[tools]` entry. The catalog joins
+  them, so it's one item, checked and fixed as above, and adding it from Add item writes the entry into the config's
+  source. See [Toolchains](how-it-works.md#toolchains-who-installs-a-runtime) for fnm and the official installers.
 - **Starting a repo from this machine:** when mise is installed and has a config, the draft names it among the
   dotfiles to `chezmoi add` (it can hold secrets in `[env]`, so it's never copied unasked) and writes the install
   scripts, which do nothing until the config is in the repo.
@@ -49,7 +52,6 @@ What isn't built yet:
 
 - **One list for both platforms:** command-line tools can move from the Brewfile and WinGet list into mise, so
   they're declared once for macOS and Windows. Nothing moves them for you.
-- **Choosing who installs a runtime:** mise, fnm for Node, or the official installer, per runtime.
 - **mise's other config files:** `conf.d/*.toml`, `config.local.toml` and a project's `mise.toml` aren't read; only
   the global `config.toml` is.
 
@@ -57,6 +59,15 @@ What isn't built yet:
 
 Whichever tool installs a runtime should be the only one that does. Homebrew's `dotnet` formula,
 Microsoft's .NET installer and mise's `dotnet` all installed on one Mac will fight over `PATH` and
-`DOTNET_ROOT`. The same goes for Node or Python installed by Homebrew and by a version manager. Spotting
-two installs of the same runtime is a check HermitCrab can make, and it's planned next. Until then, a tool both
-the Brewfile and mise's config list (`node` in each) shows as two items with the same name.
+`DOTNET_ROOT`. The same goes for Node or Python installed by Homebrew and by a version manager.
+
+A toolchain item says who the owner is (`via: mise`, `fnm` or `official`), and its check looks for every other install
+of the runtime: Homebrew's formulae and casks, mise's and fnm's copies, the vendors' own installers, and copies on PATH.
+Each one makes the toolchain **drifted**, named with who owns it and how to remove it. HermitCrab never removes one.
+See [Toolchains](how-it-works.md#toolchains-who-installs-a-runtime).
+
+mise's own copies are asked for where they really are: its .NET shares one root, which is `DOTNET_ROOT` when that's
+set, so `~/.dotnet` can be mise's and isn't then another install.
+
+Without a toolchain item nothing is checked for overlap: a tool both the Brewfile and mise's config list (`node` in
+each) still shows as two package items with the same name.

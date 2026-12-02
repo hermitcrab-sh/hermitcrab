@@ -9,7 +9,7 @@ namespace HermitCrab.Tui.Views.Startup;
 public sealed partial class AddItemView : UserControl
 {
     private const int BoxWidth = 84;
-    private const int BoxHeight = 23;
+    private const int BoxHeight = 24;
 
     private AddItemViewModel? _form;
 
@@ -27,6 +27,7 @@ public sealed partial class AddItemView : UserControl
         NoteBox.GotFocus += (_, _) => Follow(AddItemField.Note);
         CheckBox.GotFocus += (_, _) => Follow(AddItemField.Check);
         SetBox.GotFocus += (_, _) => Follow(AddItemField.Set);
+        VersionBox.GotFocus += (_, _) => Follow(AddItemField.Version);
     }
 
     public void Show(AddItemViewModel? form)
@@ -70,6 +71,10 @@ public sealed partial class AddItemView : UserControl
         Mark(NoteLabel, NoteFrame, at == AddItemField.Note);
         Mark(CheckLabel, CheckFrame, at == AddItemField.Check);
         Mark(SetLabel, SetFrame, at == AddItemField.Set);
+        RuntimeLabel.Classes.Set("editing", at == AddItemField.Runtime);
+        InstallerLabel.Classes.Set("editing", at == AddItemField.Installer);
+        FnmDefaultLabel.Classes.Set("editing", at == AddItemField.FnmDefault);
+        Mark(VersionLabel, VersionFrame, at == AddItemField.Version);
     }
 
     private static void Mark(TextBlock label, Border frame, bool on)
@@ -86,6 +91,7 @@ public sealed partial class AddItemView : UserControl
             AddItemField.Note => NoteBox,
             AddItemField.Check => CheckBox,
             AddItemField.Set => SetBox,
+            AddItemField.Version => VersionBox,
             _ => null,
         };
         if (box is not null)

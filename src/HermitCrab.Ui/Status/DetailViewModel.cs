@@ -6,6 +6,7 @@ using HermitCrab.Engine.Fix;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
+using HermitCrab.Engine.Toolchains;
 using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Ui.Status;
@@ -136,6 +137,11 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
             AddVersions(facts, version);
         }
 
+        if (spec.Kind == ItemKind.Toolchain)
+        {
+            AddToolchain(facts, spec, item.Result?.Toolchain);
+        }
+
         if (spec.Kind == ItemKind.Setting)
         {
             AddIf(facts, "check", spec.Check);
@@ -150,6 +156,25 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
         }
 
         return facts;
+    }
+
+    // runtime · installed by · shell, then each other install with how it goes: HermitCrab only ever says so.
+    private void AddToolchain(List<(string, string)> facts, SpecItem spec, ToolchainFindings? findings)
+    {
+        if (RuntimeCatalog.Find(spec.Runtime) is not { } runtime || spec.Via is not { } via)
+        {
+            return;
+        }
+
+        facts.Add(("runtime", $"{runtime.Name} {spec.Version}"));
+        var install = runtime.Installer(spec, workspace.Context.Target.Os);
+        facts.Add(("installed by", install?.Owner ?? $"{RuntimeCatalog.Describe(via)}, not set up for this OS"));
+        AddIf(facts, "shell", install?.Shell);
+        foreach (var other in findings?.Others ?? [])
+        {
+            facts.Add(("also", $"{other.Owner}: {other.What}"));
+            facts.Add(("remove", other.Remove));
+        }
     }
 
     // installed · newest · as of: what the package manager said, and how fresh its idea of "newest" is.

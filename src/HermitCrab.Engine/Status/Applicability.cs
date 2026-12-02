@@ -1,5 +1,6 @@
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Toolchains;
 using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Status;
@@ -39,6 +40,16 @@ public static class Applicability
                 PackageBackend.Winget => $"WinGet packages are checked on Windows; this machine runs {Name(target.Os)}.",
                 _ => $"{backend} packages can't be checked on {Name(target.Os)}.",
             };
+        }
+
+        // fnm on every OS, but official means something different on each, and isn't offered everywhere.
+        if (item.Kind == ItemKind.Toolchain && RuntimeCatalog.Find(item.Runtime) is { } runtime && item.Via is { } via
+            && runtime.Installer(item, target.Os) is null)
+        {
+            var oses = runtime.OsesFor(via, item.Installer);
+            var here = runtime.Offered(target.Os).Select(RuntimeCatalog.ViaName).ToList();
+            return $"{runtime.Name} through {RuntimeCatalog.Describe(via)}{(item.Installer is { } variant ? $" ({variant})" : "")} is set up for {string.Join(" and ", oses.Select(Name))}; this machine runs {Name(target.Os)}."
+                + (here.Count > 0 ? $" Here it's {string.Join(" or ", here)}." : "");
         }
 
         if (item.Session == SessionRequirement.Local && !target.HasDesktopSession)

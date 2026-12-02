@@ -225,6 +225,135 @@ public sealed class AddItemViewModelTests
 
         rig.Form.Kinds[1].IsSelected = true;
 
-        rig.Form.Kinds.Select(k => k.IsSelected).Should().Equal(false, true, false);
+        rig.Form.Kinds.Select(k => k.IsSelected).Should().Equal(false, true, false, false);
+    }
+
+    [TestMethod]
+    public void A_toolchain_offers_this_oss_runtimes_and_who_can_install_each_with_a_version_and_id_to_start_from()
+    {
+        var rig = new Rig();
+
+        rig.Form.MoveKind(3);
+
+        rig.Form.IsToolchain.Should().BeTrue();
+        rig.Form.Title.Should().Be("Add a toolchain");
+        rig.Form.Runtimes.Select(r => r.Label).Should().Equal("Node.js", "Python", ".NET SDK", "Rust");
+        rig.Form.Installers.Select(i => i.Label).Should().Equal("mise", "fnm", "official");
+        (rig.Form.Version, rig.Form.Id).Should().Be(("24", "node"));
+        rig.Form.InstallerHelp.Should().StartWith("A [tools] entry in mise's config");
+    }
+
+    [TestMethod]
+    public void Another_runtime_offers_only_its_installers_and_brings_its_own_version_and_id()
+    {
+        var rig = new Rig();
+        rig.Form.MoveKind(3);
+        rig.Form.Focus = AddItemField.Installer;
+        rig.Form.MoveChoice(1);
+        rig.Form.Installer!.Label.Should().Be("fnm");
+        rig.Form.InstallerHelp.Should().Contain("Shell: eval \"$(fnm env --use-on-cd --shell zsh)\"");
+
+        rig.Form.Focus = AddItemField.Runtime;
+        rig.Form.MoveChoice(1);
+
+        rig.Form.Runtime.Label.Should().Be("Python");
+        rig.Form.Installers.Select(i => i.Label).Should().Equal("mise", "official");
+        rig.Form.Installer!.Label.Should().Be("mise", "fnm doesn't install Python, so the first that does");
+        (rig.Form.Version, rig.Form.Id).Should().Be(("3.14", "python"));
+        rig.Form.Installers.Count(i => i.IsSelected).Should().Be(1);
+    }
+
+    [TestMethod]
+    public void A_toolchain_moves_through_its_own_fields_and_its_choices_arent_typing()
+    {
+        var rig = new Rig();
+        rig.Form.MoveKind(3);
+        var visited = new List<AddItemField>();
+        for (var i = 0; i < 6; i++)
+        {
+            rig.Form.Move(1);
+            visited.Add(rig.Form.Focus);
+        }
+
+        visited.Should().Equal(AddItemField.Runtime, AddItemField.Installer, AddItemField.Version, AddItemField.Id, AddItemField.Note, AddItemField.Kind);
+        rig.Form.Focus = AddItemField.Installer;
+        rig.Form.IsTyping.Should().BeFalse();
+        rig.Form.Hint.Should().StartWith("←→ choose");
+        rig.Form.Focus = AddItemField.Version;
+        rig.Form.IsTyping.Should().BeTrue();
+    }
+
+    [TestMethod]
+    public async Task Adding_a_toolchain_writes_it_and_what_its_installer_needs()
+    {
+        var rig = new Rig();
+        rig.Form.MoveKind(3);
+        rig.Form.Focus = AddItemField.Installer;
+        rig.Form.MoveChoice(1);
+
+        await rig.Form.AddAsync();
+
+        rig.Yaml.Should().Contain("kind: toolchain").And.Contain("runtime: node").And.Contain("via: fnm").And.Contain("version: \"24\"");
+        rig.Status.Transport.Files["/repo/Brewfile"].Should().Be("brew \"fnm\"\n");
+        rig.Finished.Should().ContainSingle().Which.Should().StartWith("Added node to hermitcrab.yaml: Node.js 24 through fnm.");
+    }
+
+    [TestMethod]
+    public async Task Dotnet_on_a_mac_offers_both_official_installers_the_pkg_first_and_per_user_by_name()
+    {
+        var rig = new Rig();
+        rig.Form.MoveKind(3);
+        rig.Form.Focus = AddItemField.Runtime;
+        rig.Form.MoveChoice(2);
+
+        rig.Form.Installers.Select(i => i.Label).Should().Equal("mise", "official", "official · user");
+        rig.Form.Focus = AddItemField.Installer;
+        rig.Form.MoveChoice(2);
+        rig.Form.InstallerHelp.Should().StartWith("Microsoft's dotnet-install.sh, per user");
+        await rig.Form.AddAsync();
+
+        rig.Yaml.Should().Contain("runtime: dotnet").And.Contain("via: official").And.Contain("installer: user");
+    }
+
+    [TestMethod]
+    public async Task Through_fnm_the_form_asks_whether_it_is_fnms_default_and_writes_it_when_ticked()
+    {
+        var rig = new Rig();
+        rig.Form.MoveKind(3);
+        rig.Form.IsFnm.Should().BeFalse("mise is first");
+        rig.Form.Focus = AddItemField.Installer;
+        rig.Form.MoveChoice(1);
+        rig.Form.IsFnm.Should().BeTrue();
+
+        rig.Form.Move(1);
+        rig.Form.Focus.Should().Be(AddItemField.FnmDefault);
+        rig.Form.IsTyping.Should().BeFalse();
+        rig.Form.MoveChoice(1);
+        rig.Form.FnmDefault.Should().BeTrue();
+        await rig.Form.AddAsync();
+
+        rig.Yaml.Should().Contain("via: fnm").And.Contain("default: true");
+    }
+
+    [TestMethod]
+    public void Leaving_fnm_takes_the_focus_off_its_default_box()
+    {
+        var rig = new Rig();
+        rig.Form.MoveKind(3);
+        rig.Form.Focus = AddItemField.Installer;
+        rig.Form.MoveChoice(1);
+        rig.Form.Focus = AddItemField.FnmDefault;
+
+        rig.Form.Installer = rig.Form.Installers[0];
+
+        rig.Form.Focus.Should().Be(AddItemField.Installer);
+    }
+
+    [TestMethod]
+    public void A_toolchains_backend_column_is_who_installs_it()
+    {
+        var item = StatusRig.Catalog(new SpecItem("node", ItemKind.Toolchain) { Runtime = "node", Via = ToolchainInstaller.Fnm, Version = "24" });
+
+        new HermitCrab.Ui.Status.ItemViewModel(item).BackendLabel.Should().Be("fnm");
     }
 }

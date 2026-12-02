@@ -10,11 +10,12 @@ public static class BackendSwitches
     public const string Chezmoi = "chezmoi";
 
     /// <summary>The tool that checks <paramref name="item"/>, or null for one no switch applies to: settings run
-    /// their own check command, and manual steps and wishes have no tool.</summary>
+    /// their own check command, manual steps and wishes have no tool, and a toolchain has one only when its choice
+    /// lives in mise's config or the WinGet configuration.</summary>
     public static string? NameFor(CatalogItem item) => item.Kind switch
     {
         ItemKind.Dotfile => Chezmoi,
-        ItemKind.Package => item.Item.Backend?.ToString().ToLowerInvariant(),
+        ItemKind.Package or ItemKind.Toolchain => item.Item.Backend?.ToString().ToLowerInvariant(),
         _ => null,
     };
 

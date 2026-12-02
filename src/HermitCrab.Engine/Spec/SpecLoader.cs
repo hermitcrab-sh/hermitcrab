@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+using HermitCrab.Engine.Toolchains;
 using HermitCrab.Engine.Transport;
 using YamlDotNet.Core;
 using YamlDotNet.RepresentationModel;
@@ -78,6 +80,11 @@ public static class SpecLoader
             ["expected"] = ItemKind.Setting,
             ["backend"] = ItemKind.Package,
             ["path"] = ItemKind.Dotfile,
+            ["runtime"] = ItemKind.Toolchain,
+            ["via"] = ItemKind.Toolchain,
+            ["version"] = ItemKind.Toolchain,
+            ["installer"] = ItemKind.Toolchain,
+            ["default"] = ItemKind.Toolchain,
         };
 
         private static readonly Dictionary<string, ItemKind> Kinds = new()
@@ -87,7 +94,17 @@ public static class SpecLoader
             ["setting"] = ItemKind.Setting,
             ["manual"] = ItemKind.Manual,
             ["wish"] = ItemKind.Wish,
+            ["toolchain"] = ItemKind.Toolchain,
         };
+
+        private static readonly Dictionary<string, ToolchainInstaller> Installers =
+            Enum.GetValues<ToolchainInstaller>().ToDictionary(RuntimeCatalog.ViaName);
+
+        // The version lands in a chezmoi script's shell commands, so it's kept to what a version is written with.
+        private static readonly Regex VersionText = new(@"^[A-Za-z0-9][A-Za-z0-9._-]*$");
+
+        // An unquoted 3.10 is a number to YAML, and chezmoi's templates read the spec as YAML: they'd install 3.1.
+        private static readonly Regex Decimal = new(@"^[0-9]+\.[0-9]+$");
 
         private static readonly Dictionary<string, TargetOs> OsNames = new()
         {
@@ -174,8 +191,46 @@ public static class SpecLoader
                 }
             }
 
+            CheckFnmDefaults(items);
             return new MachineSpec(items);
         }
+
+        // fnm has one default Node per machine. Each kind of machine the spec describes (an OS, and a profile its items
+        // name or none) that two or more fnm toolchains apply to needs exactly one of them marked `default: true`.
+        private void CheckFnmDefaults(List<SpecItem> items)
+        {
+            var fnm = items.Where(i => i is { Kind: ItemKind.Toolchain, Via: ToolchainInstaller.Fnm }).ToList();
+            if (fnm.Count < 2)
+            {
+                return;
+            }
+
+            var profiles = fnm.SelectMany(i => i.Profiles).Distinct(StringComparer.Ordinal).Cast<string?>().Prepend(null).ToList();
+            var reported = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var os in Enum.GetValues<TargetOs>())
+            {
+                foreach (var profile in profiles)
+                {
+                    foreach (var group in fnm.Where(i => i.AppliesTo(os) && i.AppliesToProfile(profile)).GroupBy(i => i.Runtime, StringComparer.Ordinal))
+                    {
+                        var applying = group.ToList();
+                        var marked = applying.Where(i => i.Default).ToList();
+                        if (applying.Count < 2 || marked.Count == 1 || !reported.Add(string.Join(",", applying.Select(i => i.Id))))
+                        {
+                            continue;
+                        }
+
+                        var machine = $"a {OsDisplay(os)} machine{(profile is null ? profiles.Count > 1 ? " with no profile" : "" : $" of the {profile} profile")}";
+                        Error(marked.Count == 0
+                            ? $"Toolchains {Names(applying.Select(i => $"`{i.Id}`"), "and")} all install {RuntimeCatalog.Find(group.Key)?.Name} through fnm on {machine}, and fnm has one default: mark one of them `default: true`."
+                            : $"Toolchains {Names(marked.Select(i => $"`{i.Id}`"), "and")} are each `default: true` on {machine}, and fnm has one default: keep it on one.",
+                            applying[0].Location);
+                    }
+                }
+            }
+        }
+
+        private static string OsDisplay(TargetOs os) => RuntimeCatalog.DisplayOs(os);
 
         private SpecItem? ParseItem(YamlNode node)
         {
@@ -261,6 +316,10 @@ public static class SpecLoader
                 session = Lookup(Sessions, sessionName, fields["session"].Value, $"{label}: `session`") ?? session;
             }
 
+            var (runtime, via, version, installer, fnmDefault) = kind == ItemKind.Toolchain
+                ? ParseToolchain(fields, map, label, os)
+                : (null, null, null, null, false);
+
             switch (kind)
             {
                 case ItemKind.Setting when check is null:
@@ -294,7 +353,104 @@ public static class SpecLoader
                 Path = path,
                 Session = session,
                 Location = At(map),
+                Runtime = runtime,
+                Installer = installer,
+                Default = fnmDefault,
+                Via = via,
+                Version = version,
             };
+        }
+
+        // A runtime the catalog knows, an installer it offers for that runtime, and a version a script can be given.
+        private (string? Runtime, ToolchainInstaller? Via, string? Version, string? Installer, bool Default) ParseToolchain(
+            Dictionary<string, (YamlNode Key, YamlNode Value)> fields, YamlNode item, string label, IReadOnlyList<TargetOs> oses)
+        {
+            var runtimeName = OptionalScalar(fields, "runtime", label);
+            var viaName = OptionalScalar(fields, "via", label);
+            var version = OptionalScalar(fields, "version", label);
+            var runtime = RuntimeCatalog.Find(runtimeName);
+
+            if (runtimeName is null)
+            {
+                Error($"{label}: a toolchain needs a `runtime`: {Names(RuntimeCatalog.All.Select(r => r.Id))}.", At(item));
+            }
+            else if (runtime is null)
+            {
+                Error($"{label}: `runtime` is `{runtimeName}`; expected one of: {string.Join(", ", RuntimeCatalog.All.Select(r => r.Id))}.", At(fields["runtime"].Value));
+            }
+
+            ToolchainInstaller? via = null;
+            if (viaName is null)
+            {
+                Error($"{label}: a toolchain needs `via`, who installs it: {Names(Installers.Keys)}.", At(item));
+            }
+            else if (Lookup(Installers, viaName, fields["via"].Value, $"{label}: `via`") is { } chosen)
+            {
+                via = chosen;
+                if (runtime is not null && !runtime.Offers(chosen))
+                {
+                    var offered = Enum.GetValues<ToolchainInstaller>().Where(runtime.Offers).Select(RuntimeCatalog.ViaName);
+                    Error($"{label}: {viaName} doesn't install {runtime.Name}; choose {Names(offered, "or")}.", At(fields["via"].Value));
+                }
+            }
+
+            if (version is null)
+            {
+                Error($"{label}: a toolchain needs a `version`, such as \"{runtime?.Versions.FirstOrDefault() ?? "24"}\".", At(item));
+            }
+            else if (fields["version"].Value is YamlScalarNode { Style: ScalarStyle.Plain or ScalarStyle.Any } && Decimal.IsMatch(version))
+            {
+                Error($"{label}: write the version in quotes, `version: \"{version}\"`. Unquoted, YAML reads it as a number, which turns 3.10 into 3.1.", At(fields["version"].Value));
+            }
+            else if (!VersionText.IsMatch(version))
+            {
+                Error($"{label}: `{version}` can't be a version: use letters, digits, dots, dashes and underscores.", At(fields["version"].Value));
+            }
+
+            // Which of the choice's installers, where it has more than one: a name the catalog gives one of them.
+            var installer = OptionalScalar(fields, "installer", label);
+            if (installer is not null && runtime is not null && via is { } v)
+            {
+                var variants = runtime.Variants(v);
+                if (variants.Count == 0)
+                {
+                    Error($"{label}: {runtime.Name} through {RuntimeCatalog.Describe(v)} has no `installer` to choose; leave it out.", At(fields["installer"].Value));
+                }
+                else if (!variants.Contains(installer, StringComparer.Ordinal))
+                {
+                    Error($"{label}: `installer` is `{installer}`; {runtime.Name} through {RuntimeCatalog.Describe(v)} can be {Names(variants)}.", At(fields["installer"].Value));
+                }
+            }
+
+            // An OS the item names must be one its choice is offered on there; where it isn't, say what is.
+            if (runtime is not null && via is { } chosenVia && (installer is null || runtime.Variants(chosenVia).Contains(installer, StringComparer.Ordinal)))
+            {
+                foreach (var os in oses.Where(os => runtime.Installer(chosenVia, os, installer) is null))
+                {
+                    var there = runtime.Offered(os).Select(RuntimeCatalog.ViaName).ToList();
+                    Error($"{label}: {runtime.Name} through {RuntimeCatalog.Describe(chosenVia)}{(installer is null ? "" : $" ({installer})")} isn't offered on {OsDisplay(os)}; there it's {Names(there)}.",
+                        At(fields.TryGetValue("os", out var osField) ? osField.Value : item));
+                }
+            }
+
+            var fnmDefault = false;
+            if (fields.TryGetValue("default", out var defaultField) && !IsNull(defaultField.Value))
+            {
+                if (defaultField.Value is not YamlScalarNode { Value: "true" or "false" } flag)
+                {
+                    Error($"{label}: `default` is true or false.", At(defaultField.Value));
+                }
+                else if (via is not ToolchainInstaller.Fnm)
+                {
+                    Error($"{label}: `default` is only for fnm toolchains, which share fnm's one default Node.", At(defaultField.Key));
+                }
+                else
+                {
+                    fnmDefault = flag.Value == "true";
+                }
+            }
+
+            return (runtime?.Id, via, version, installer, fnmDefault);
         }
 
         private List<TargetOs> ParseOs(Dictionary<string, (YamlNode Key, YamlNode Value)> fields, string label)
@@ -421,6 +577,13 @@ public static class SpecLoader
             Diagnostics.Add(new SpecDiagnostic(DiagnosticSeverity.Warning, message, at));
 
         private static string Name(ItemKind kind) => kind.ToString().ToLowerInvariant();
+
+        // "node, python, dotnet or rust"
+        private static string Names(IEnumerable<string> names, string last = "or")
+        {
+            var all = names.ToList();
+            return all.Count <= 1 ? string.Join("", all) : $"{string.Join(", ", all[..^1])} {last} {all[^1]}";
+        }
 
         // YAML's null: an empty value, `~` or `null`, written plain (a quoted "null" is the string).
         private static bool IsNull(YamlNode node) =>

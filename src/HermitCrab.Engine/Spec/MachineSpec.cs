@@ -5,7 +5,7 @@ namespace HermitCrab.Engine.Spec;
 /// <summary>What a machine should have: the parsed <c>hermitcrab.yaml</c>.</summary>
 public sealed record MachineSpec(IReadOnlyList<SpecItem> Items);
 
-/// <summary>The five item kinds. See the spec's kind table for who checks and who fixes each.</summary>
+/// <summary>The item kinds. See the spec's kind table for who checks and who fixes each.</summary>
 public enum ItemKind
 {
     /// <summary>Listed in a backend's native file (Brewfile, WinGet YAML); the spec entry only adds a note.</summary>
@@ -22,6 +22,10 @@ public enum ItemKind
 
     /// <summary>Something wanted but not automated yet; becomes a <see cref="Setting"/> once it is.</summary>
     Wish,
+
+    /// <summary>A dev runtime (Node, Python, .NET, Rust) and who installs it: mise, fnm or the official installer.
+    /// That tool checks it, a chezmoi script installs it, and no other install of the runtime should be there.</summary>
+    Toolchain,
 }
 
 /// <summary>Which package manager owns a <see cref="ItemKind.Package"/> item.</summary>
@@ -32,6 +36,21 @@ public enum PackageBackend
 
     /// <summary>mise's global config, <c>~/.config/mise/config.toml</c>: dev tools and their versions, on every OS.</summary>
     Mise,
+}
+
+/// <summary>Who installs a <see cref="ItemKind.Toolchain"/>'s runtime (<c>via:</c>). Which ones a runtime offers, and on
+/// which OSes, is <see cref="Toolchains.RuntimeCatalog"/>'s to say.</summary>
+public enum ToolchainInstaller
+{
+    /// <summary>A <c>[tools]</c> entry in mise's config, checked and installed by mise like any mise tool.</summary>
+    Mise,
+
+    /// <summary>fnm, Node only: <c>fnm install</c> and <c>fnm default</c>.</summary>
+    Fnm,
+
+    /// <summary>The vendor's own installer: a WinGet package on Windows; on macOS a per-user script where the vendor
+    /// has one (dotnet-install, rustup), otherwise its <c>.pkg</c>.</summary>
+    Official,
 }
 
 /// <summary>Where an item can be checked and fixed from.</summary>
@@ -74,8 +93,27 @@ public sealed record SpecItem(string Id, ItemKind Kind)
     /// printed ("expected vs got"). Display only: the check's exit code still decides the state.</summary>
     public string? Expected { get; init; }
 
-    /// <summary><see cref="ItemKind.Package"/>: which package manager's file lists it.</summary>
+    /// <summary><see cref="ItemKind.Package"/>: which package manager's file lists it. On a
+    /// <see cref="ItemKind.Toolchain"/> the catalog sets it when the choice lives in one of those files (mise's config, the
+    /// WinGet configuration), so that file's backend checks it; the spec never names it there.</summary>
     public PackageBackend? Backend { get; init; }
+
+    /// <summary><see cref="ItemKind.Toolchain"/>: the runtime, as <see cref="Toolchains.RuntimeCatalog"/> names it (<c>node</c>).</summary>
+    public string? Runtime { get; init; }
+
+    /// <summary><see cref="ItemKind.Toolchain"/>: who installs it.</summary>
+    public ToolchainInstaller? Via { get; init; }
+
+    /// <summary><see cref="ItemKind.Toolchain"/>: the version, as its installer takes it (<c>24</c>, <c>3.14</c>, <c>stable</c>).</summary>
+    public string? Version { get; init; }
+
+    /// <summary><see cref="ItemKind.Toolchain"/>: which of the choice's installers, where it has more than one (.NET's
+    /// official is <c>system</c>, Microsoft's <c>.pkg</c>, or <c>user</c>, its per-user script); null for the OS's default.</summary>
+    public string? Installer { get; init; }
+
+    /// <summary><see cref="ItemKind.Toolchain"/> through fnm: the one fnm defaults to, where several apply to a machine.
+    /// The catalog sets it on the only one there is.</summary>
+    public bool Default { get; init; }
 
     /// <summary><see cref="ItemKind.Dotfile"/>: the target path chezmoi manages, e.g. <c>~/.zshrc</c>.</summary>
     public string? Path { get; init; }

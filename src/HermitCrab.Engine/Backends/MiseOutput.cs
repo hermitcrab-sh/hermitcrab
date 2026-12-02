@@ -8,7 +8,12 @@ namespace HermitCrab.Engine.Backends;
 /// <param name="Version">The version it resolves to (<c>22.11.0</c>).</param>
 /// <param name="Requested">What a config asks for (<c>22</c>, <c>latest</c>); null for an installed version no config asks for.</param>
 /// <param name="Installed">It's on disk. A requested version that isn't is still listed, with this false.</param>
-public sealed record MiseToolVersion(string Version, string? Requested, bool Installed);
+public sealed record MiseToolVersion(string Version, string? Requested, bool Installed)
+{
+    /// <summary>Where mise says it is (<c>install_path</c>). Its .NET's is a link into the root every SDK shares, which
+    /// may be <c>DOTNET_ROOT</c>.</summary>
+    public string? InstallPath { get; init; }
+}
 
 /// <summary>
 /// What <c>mise ls --global --json</c> says: an object keyed by tool, each an array of version records with
@@ -49,7 +54,10 @@ public sealed record MiseList(IReadOnlyDictionary<string, IReadOnlyList<MiseTool
                     .Select(v => new MiseToolVersion(
                         MiseJson.String(v, "version")!,
                         MiseJson.String(v, "requested_version"),
-                        v.TryGetProperty("installed", out var installed) && installed.ValueKind == JsonValueKind.True))];
+                        v.TryGetProperty("installed", out var installed) && installed.ValueKind == JsonValueKind.True)
+                    {
+                        InstallPath = MiseJson.String(v, "install_path"),
+                    })];
             }
 
             return new MiseList(tools, null);

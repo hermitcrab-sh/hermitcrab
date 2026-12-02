@@ -1,5 +1,6 @@
 <!-- The Add item screen (AddItemViewModel), a box of its own over the status screen: the kind as RadioButtons, then
-     the fields, each TextBox in a frame lit while it has the keys. Check and Set show for a setting only. The window takes the keys (ShellWindow.AddItemKey). -->
+     the fields, each TextBox in a frame lit while it has the keys. Check and Set show for a setting only; a toolchain's
+     runtime and installer are rows of RadioButtons too, then its version. The window takes the keys (ShellWindow.AddItemKey). -->
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
@@ -13,6 +14,8 @@
     <!-- As in Settings: the design's radios. -->
     <x:String x:Key="ThemeRadioButtonNotSelectedSymbol">( )</x:String>
     <x:String x:Key="ThemeRadioButtonSelectedSymbol">(•)</x:String>
+    <x:String x:Key="ThemeCheckBoxNotSelectedSymbol">[ ]</x:String>
+    <x:String x:Key="ThemeCheckBoxSelectedSymbol">[x]</x:String>
   </UserControl.Resources>
   <UserControl.Styles>
     <Style Selector="RadioButton.kind">
@@ -21,6 +24,12 @@
       <Setter Property="Margin" Value="0,0,2,0" />
     </Style>
     <Style Selector="RadioButton.kind:checked">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Accent200}" />
+    </Style>
+    <Style Selector="CheckBox.kind">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral500}" />
+    </Style>
+    <Style Selector="CheckBox.kind:checked">
       <Setter Property="Foreground" Value="{DynamicResource Hc.Accent200}" />
     </Style>
     <Style Selector="Border.field">
@@ -106,9 +115,58 @@
                    IsVisible="{Binding Problem, Converter={x:Static ObjectConverters.IsNotNull}}" />
       </Panel>
 
+      <!-- One line each for the runtime and installer rows, so a toolchain's form fits the box. -->
+      <StackPanel IsVisible="{Binding IsToolchain}">
+        <StackPanel Orientation="Horizontal">
+          <TextBlock Name="RuntimeLabel" Classes="label" Width="11" Text="Runtime" />
+          <ItemsControl ItemsSource="{Binding Runtimes}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <StackPanel Orientation="Horizontal" />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="su:AddItemOption">
+                <RadioButton Classes="kind" Focusable="False" IsChecked="{Binding IsSelected, Mode=TwoWay}">
+                  <TextBlock Text="{Binding Label}" />
+                </RadioButton>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal">
+          <TextBlock Name="InstallerLabel" Classes="label" Width="11" Text="Installed by" />
+          <ItemsControl ItemsSource="{Binding Installers}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <StackPanel Orientation="Horizontal" />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="su:AddItemOption">
+                <RadioButton Classes="kind" Focusable="False" IsChecked="{Binding IsSelected, Mode=TwoWay}">
+                  <TextBlock Text="{Binding Label}" />
+                </RadioButton>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" IsVisible="{Binding IsFnm}">
+          <TextBlock Name="FnmDefaultLabel" Classes="label" Width="11" Text="Default" />
+          <CheckBox Classes="kind" Focusable="False" IsChecked="{Binding FnmDefault, Mode=TwoWay}">
+            <TextBlock Text="fnm's default Node, where a machine has several" />
+          </CheckBox>
+        </StackPanel>
+        <TextBlock Classes="dim wrap" Height="2" Text="{Binding InstallerHelp}" />
+        <TextBlock Name="VersionLabel" Classes="label" Text="{Binding VersionLabel}" />
+        <Border Name="VersionFrame" Classes="field" BorderThickness="1">
+          <TextBox Name="VersionBox" Classes="field" Margin="1,0" Text="{Binding Version, Mode=TwoWay}" />
+        </Border>
+      </StackPanel>
+
       <TextBlock Name="IdLabel" Classes="label" Text="Id: a short name, unique in the spec" />
       <Border Name="IdFrame" Classes="field" BorderThickness="1">
-        <TextBox Name="IdBox" Classes="field" Margin="1,0" Text="{Binding Id, Mode=TwoWay}" PlaceholderText="1password-signin" />
+        <TextBox Name="IdBox" Classes="field" Margin="1,0" Text="{Binding Id, Mode=TwoWay}" PlaceholderText="{Binding IdPlaceholder}" />
       </Border>
 
       <TextBlock Name="NoteLabel" Classes="label" Text="Note: optional, shown in the detail pane" />

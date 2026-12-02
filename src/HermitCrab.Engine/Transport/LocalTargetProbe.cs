@@ -26,6 +26,9 @@ internal static class LocalTargetProbe
     /// <c>Background</c>/<c>System</c> a daemon or SSH login. Or <c>systemd</c> when it launched us.</param>
     /// <param name="HasDisplay">Linux: <c>DISPLAY</c> or <c>WAYLAND_DISPLAY</c> is set.</param>
     /// <param name="HasTty">A terminal is attached — evidence for the detail line, never for a desktop.</param>
+    /// <param name="InteractiveLogon">Windows: the process token carries the INTERACTIVE group (S-1-5-4), which every
+    /// interactive logon, at the console or over Remote Desktop, has, and a service, batch (a scheduled task run whether
+    /// or not the user is signed in) or network logon (remote management, SSH) doesn't. Null when it couldn't be read.</param>
     internal sealed record SessionProbe(
         bool IsWindows = false,
         bool IsMacOS = false,
@@ -34,7 +37,8 @@ internal static class LocalTargetProbe
         bool UserInteractive = true,
         string? SessionManager = null,
         bool HasDisplay = false,
-        bool HasTty = false);
+        bool HasTty = false,
+        bool? InteractiveLogon = null);
 
     /// <summary>
     /// The session verdict plus the evidence for it. Pure — no OS calls.
@@ -66,6 +70,15 @@ internal static class LocalTargetProbe
             {
                 return (SessionKind.Headless,
                     "Non-interactive Windows session with no window station.");
+            }
+
+            // A session with a window station can still belong to a logon nobody is signed in to: a scheduled task run
+            // whether or not the user is signed in, or remote management. Nobody is at its desktop, which `session: local`
+            // items need.
+            if (probe.InteractiveLogon == false)
+            {
+                return (SessionKind.Headless,
+                    "A Windows logon that isn't interactive (a service, a scheduled task or remote management), so nobody is signed in at its desktop.");
             }
 
             return (SessionKind.Desktop,
@@ -126,6 +139,7 @@ internal static class LocalTargetProbe
             SessionDetail: detail)
         {
             TempDirectory = Path.GetTempPath(),
+            IsElevated = OperatingSystem.IsWindows() ? IsElevated() : null,
         };
     }
 
@@ -154,7 +168,7 @@ internal static class LocalTargetProbe
             int? session = null;
             try { session = Process.GetCurrentProcess().SessionId; } catch { /* unreadable — fall back to UserInteractive */ }
             return new SessionProbe(IsWindows: true, SshConnection: ssh, WindowsSessionId: session,
-                UserInteractive: Environment.UserInteractive);
+                UserInteractive: Environment.UserInteractive, InteractiveLogon: HasInteractiveLogon());
         }
 
         string? manager = HasEnv("INVOCATION_ID") ? "systemd" : null;
@@ -172,6 +186,40 @@ internal static class LocalTargetProbe
     }
 
     private static bool HasEnv(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 };
+
+    /// <summary>The process token is an administrator's, elevated: under UAC an administrator's unelevated token isn't in
+    /// the role. Null when the token can't be read.</summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static bool? IsElevated()
+    {
+        try
+        {
+            using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+            return new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The INTERACTIVE well-known SID in the process token's groups; null when the token can't be read.</summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static bool? HasInteractiveLogon()
+    {
+        try
+        {
+            using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+            return identity.Groups?.Any(g => g.Value == InteractiveSid) ?? null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>INTERACTIVE: "a group that includes all users who log on interactively" (Windows' well-known SIDs).</summary>
+    internal const string InteractiveSid = "S-1-5-4";
 
     private static bool HasControllingTerminal()
     {

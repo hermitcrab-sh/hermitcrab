@@ -5,6 +5,7 @@ using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Fleet;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Toolchains;
 using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Setup;

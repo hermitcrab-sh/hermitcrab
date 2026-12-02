@@ -5,6 +5,7 @@ using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Fleet;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Toolchains;
 using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Setup;
@@ -392,6 +393,390 @@ public sealed partial class RepoActions(Workspace workspace)
         return new SetupResult(null, script is null
             ? $"Added {id} to {SpecLoader.FileName}."
             : $"Added {id} to {SpecLoader.FileName}, with a chezmoi script that sets it.");
+    }
+
+    /// <summary>
+    /// Add a toolchain: <paramref name="runtime"/> at <paramref name="version"/>, installed by <paramref name="via"/>, with
+    /// everything that choice needs in the repo. That's the spec item, and then:
+    /// <list type="bullet">
+    /// <item>mise: the tool under <c>[tools]</c> in mise's config (in its source, a template's too), the scripts that run
+    /// <c>mise install</c>, and mise in the package file;</item>
+    /// <item>fnm: the scripts that run <c>fnm install</c>, and fnm in the package file;</item>
+    /// <item>official: a WinGet resource on Windows, or the installer's script elsewhere. Official means something
+    /// different on each OS, so the item is for this one.</item>
+    /// </list>
+    /// "The package file" is this OS's (the Brewfile, or the WinGet configuration on Windows), created when the repo has
+    /// none, and the other OS's too when the repo has it. Every file is worked out and checked before any is written, and
+    /// nothing already there is overwritten: a script the repo has is kept as it is. <c>installer</c> picks one of a
+    /// choice's installers (<see cref="RuntimeInstall.Variant"/>), null for this OS's default; <c>fnmDefault</c> marks
+    /// the toolchain fnm defaults to, where several apply.
+    /// </summary>
+    public async Task<SetupResult> AddToolchainAsync(
+        string runtime, ToolchainInstaller via, string version, string? id = null, string? note = null,
+        string? installer = null, bool fnmDefault = false, CancellationToken ct = default)
+    {
+        var os = Context.Target.Os;
+        if (RuntimeCatalog.Find(runtime) is not { } known)
+        {
+            return new SetupResult($"{runtime} isn't a runtime HermitCrab knows.");
+        }
+
+        if (known.Installer(via, os, installer) is not { } install)
+        {
+            var here = known.Offered(os).Select(RuntimeCatalog.ViaName).ToList();
+            return new SetupResult($"{RuntimeCatalog.Describe(via)}{(installer is null ? "" : $" ({installer})")} doesn't install {known.Name} on {RuntimeCatalog.DisplayOs(os)}"
+                + (here.Count > 0 ? $"; here it's {string.Join(" or ", here)}." : "."));
+        }
+
+        // The spec names the installer only where it isn't the one this OS gets anyway.
+        installer = ReferenceEquals(install, known.Installer(via, os)) ? null : install.Variant;
+
+        version = version.Trim();
+        if (version.Length == 0)
+        {
+            return new SetupResult($"Give it a version, such as {known.Versions.FirstOrDefault()}.");
+        }
+
+        if (!install.Takes(version))
+        {
+            var takes = install.Versions.Count == 1 ? install.Versions[0] : $"{string.Join(", ", install.Versions.SkipLast(1))} or {install.Versions[^1]}";
+            return new SetupResult($"{install.Owner} has {known.Name} {takes} here, not {version}.");
+        }
+
+        id = string.IsNullOrWhiteSpace(id) ? known.Id : id.Trim();
+        var specPath = BackendResults.Combine(Context.SourceDirectory, SpecLoader.FileName, Context.Target);
+        var yaml = await Context.Transport.ReadFileAsync(specPath, ct).ConfigureAwait(false) ?? "items: []\n";
+        var spec = WithToolchain(yaml, id, known.Id, via, version, via == ToolchainInstaller.Official ? os : null, note, installer, fnmDefault && via == ToolchainInstaller.Fnm);
+        if (SpecLoader.Parse(spec, specPath).Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error) is { } error)
+        {
+            return new SetupResult(error.Message);
+        }
+
+        var writes = new List<(string Path, string Text)>();
+        var also = new List<string>();
+        string? problem;
+        switch (via)
+        {
+            case ToolchainInstaller.Mise:
+                problem = await AddMiseToolAsync(known.MiseTool!, version, writes, also, ct).ConfigureAwait(false);
+                break;
+            case ToolchainInstaller.Official when install.WingetFor(version) is { } package:
+                problem = await AddWingetPackageAsync(package, writes, also, required: true, ct).ConfigureAwait(false);
+                break;
+            default:
+                problem = await AddScriptsAsync(ToolchainScripts.For(known, install), writes, also, ct).ConfigureAwait(false);
+                break;
+        }
+
+        // The tool the installer runs (mise, fnm, the Python install manager), in the package file when it isn't there.
+        if (problem is null && install.NeedsTool is { } needs && RuntimeCatalog.Tools.TryGetValue(needs, out var tool))
+        {
+            problem = await AddToolPackageAsync(tool, writes, also, ct).ConfigureAwait(false);
+        }
+
+        if (problem is not null)
+        {
+            return new SetupResult(problem);
+        }
+
+        foreach (var (path, text) in writes)
+        {
+            await Context.Transport.WriteFileAsync(path, text, ct).ConfigureAwait(false);
+        }
+
+        await Context.Transport.WriteFileAsync(specPath, spec, ct).ConfigureAwait(false);
+        var summary = new StringBuilder($"Added {id} to {SpecLoader.FileName}: {known.Name} {version} through {install.Owner}.");
+        if (also.Count > 0)
+        {
+            summary.Append($" Also wrote {string.Join(", ", also)}.");
+        }
+
+        if (install.Shell is { } shell)
+        {
+            summary.Append($" Your shell needs {shell}");
+        }
+
+        if (install.Sudo)
+        {
+            summary.Append(" Its installer needs your password, so its fix is run in a terminal; the item says how.");
+        }
+
+        if (RuntimeCatalog.MsiFor(install) is not null)
+        {
+            summary.Append($" {char.ToUpperInvariant(install.Owner[0])}{install.Owner[1..]} comes from an MSI an administrator installs once: its script installs it when it runs elevated, asks through UAC from a terminal, and otherwise skips it, saying what an administrator runs, and the rest goes on.");
+        }
+
+        return new SetupResult(null, summary.ToString());
+    }
+
+    // The tool's [tools] entry, in the source chezmoi writes mise's config from. A config that's on this machine but not
+    // in the repo is the user's own, and chezmoi would overwrite it with one that has only this tool, so that's refused.
+    private async Task<string?> AddMiseToolAsync(string tool, string version, List<(string, string)> writes, List<string> also, CancellationToken ct)
+    {
+        var source = await MiseConfigSourceAsync(ct).ConfigureAwait(false);
+        foreach (var candidate in MiseConfigSources.Where(_ => source is null))
+        {
+            var path = BackendResults.Combine(Context.SourceDirectory, candidate, Context.Target);
+            if (await Context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false) is not null)
+            {
+                source = path;
+            }
+        }
+
+        if (source is null)
+        {
+            if (await Context.Transport.ReadFileAsync(BackendResults.Combine(Context.Target.HomeDirectory, MiseConfigParser.TargetPath, Context.Target), ct).ConfigureAwait(false) is not null)
+            {
+                return $"~/{MiseConfigParser.TargetPath} is on this machine but not in the spec repo. Add it first (chezmoi add ~/{MiseConfigParser.TargetPath}), then the toolchain.";
+            }
+
+            writes.Add((BackendResults.Combine(Context.SourceDirectory, "dot_config/mise/config.toml", Context.Target), $"[tools]\n{tool} = \"{version}\"\n"));
+            also.Add("mise's config");
+        }
+        else
+        {
+            if (source.Contains("encrypted_", StringComparison.Ordinal))
+            {
+                return $"mise's config is encrypted in the spec repo; add {tool} = \"{version}\" under [tools] with chezmoi edit ~/{MiseConfigParser.TargetPath}.";
+            }
+
+            var text = await Context.Transport.ReadFileAsync(source, ct).ConfigureAwait(false) ?? "";
+            if (MiseConfigParser.ReadTools(text).Select(t => t.Entry).FirstOrDefault(e => string.Equals(e.Id, tool, StringComparison.OrdinalIgnoreCase)) is { } listed)
+            {
+                if (!listed.Requested.SequenceEqual([version]))
+                {
+                    return $"mise's config already has {tool}{(listed.Requested.Count > 0 ? $" at {string.Join(" and ", listed.Requested.Select(r => $"\"{r}\""))}" : "")}. Add the toolchain at that version, or change it there first.";
+                }
+            }
+            else
+            {
+                var (updated, trouble) = WithMiseTool(text, tool, version);
+                if (trouble is not null)
+                {
+                    return trouble;
+                }
+
+                writes.Add((source, updated!));
+                also.Add($"{tool} in mise's config");
+            }
+        }
+
+        return await AddScriptsAsync(
+            [(RepoSetup.MiseScriptName + ".sh.tmpl", RepoSetup.MiseScript), (RepoSetup.MiseScriptName + ".ps1.tmpl", RepoSetup.MiseWindowsScript)],
+            writes, also, ct).ConfigureAwait(false);
+    }
+
+    // The names `chezmoi add` gives mise's config in the source, for when chezmoi can't say which it is.
+    private static readonly string[] MiseConfigSources =
+        [.. from dir in new[] { "dot_config", "private_dot_config" }
+            from mise in new[] { "mise", "private_mise" }
+            from file in new[] { "config.toml", "config.toml.tmpl", "private_config.toml", "private_config.toml.tmpl" }
+            select $"{dir}/{mise}/{file}"];
+
+    /// <summary>mise's config with <paramref name="tool"/> under <c>[tools]</c>, right after its header, or in a new
+    /// <c>[tools]</c> table at the end; read back to prove it's there once, at that version, and nothing else moved.</summary>
+    internal static (string? Text, string? Problem) WithMiseTool(string config, string tool, string version)
+    {
+        var before = MiseConfigParser.ReadTools(config);
+        var lines = config.Split('\n').ToList();
+        var line = $"{(Regex.IsMatch(tool, "^[A-Za-z0-9_-]+$") ? tool : $"\"{tool}\"")} = \"{version}\"";
+        var header = lines.FindIndex(l => l.Trim() == "[tools]");
+        if (header >= 0)
+        {
+            lines.Insert(header + 1, line);
+        }
+        else
+        {
+            while (lines.Count > 0 && lines[^1].Trim().Length == 0)
+            {
+                lines.RemoveAt(lines.Count - 1);
+            }
+
+            lines.AddRange(lines.Count == 0 ? ["[tools]", line, ""] : ["", "[tools]", line, ""]);
+        }
+
+        var text = string.Join('\n', lines);
+        var after = MiseConfigParser.ReadTools(text);
+        return after.Count == before.Count + 1 && after.Count(t => t.Entry.Id == tool && t.Entry.Requested.SequenceEqual([version])) == 1
+            ? (text, null)
+            : (null, $"Couldn't add {tool} to mise's config cleanly; add {line} under [tools] by hand.");
+    }
+
+    // fnm or mise itself, in this OS's package file and in the other OS's when the repo has one.
+    private async Task<string?> AddToolPackageAsync(InstallTool tool, List<(string, string)> writes, List<string> also, CancellationToken ct)
+    {
+        var windows = Context.Target.Os == TargetOs.Windows;
+        if (tool.Brew is { } formula)
+        {
+            var problem = await AddBrewFormulaAsync(formula, writes, also, required: !windows, ct).ConfigureAwait(false);
+            if (problem is not null)
+            {
+                return problem;
+            }
+        }
+
+        return tool.Winget is { } package ? await AddWingetPackageAsync(package, writes, also, required: windows, ct).ConfigureAwait(false) : null;
+    }
+
+    // A formula line at the end of the Brewfile; a new Brewfile, its install script and its ignore line when there's none
+    // and this OS uses it (required), otherwise nothing.
+    private async Task<string?> AddBrewFormulaAsync(string formula, List<(string, string)> writes, List<string> also, bool required, CancellationToken ct)
+    {
+        var path = BackendResults.Combine(Context.SourceDirectory, Workspace.BrewfileName, Context.Target);
+        var text = Pending(writes, path) ?? await Context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false);
+        if (text is null)
+        {
+            if (!required)
+            {
+                return null;
+            }
+
+            writes.Add((path, $"brew \"{formula}\"\n"));
+            also.Add($"a Brewfile with {formula}");
+            await AddNewAsync(".chezmoiscripts/run_onchange_install-packages.sh.tmpl", RepoSetup.BrewScript, writes, ct).ConfigureAwait(false);
+            await IgnoreAsync(Workspace.BrewfileName, writes, ct).ConfigureAwait(false);
+            return null;
+        }
+
+        var entries = BrewfileParser.Parse(text).Entries;
+        if (entries.Any(e => string.Equals(e.Id, formula, StringComparison.OrdinalIgnoreCase) || e.Id.EndsWith("/" + formula, StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
+        var updated = (text.Length == 0 || text.EndsWith('\n') ? text : text + "\n") + $"brew \"{formula}\"\n";
+        if (BrewfileParser.Parse(updated).Entries.Count != entries.Count + 1)
+        {
+            return $"Couldn't add {formula} to the Brewfile cleanly; add brew \"{formula}\" by hand.";
+        }
+
+        Put(writes, path, updated);
+        also.Add($"{formula} in the Brewfile");
+        return null;
+    }
+
+    // A WinGetPackage resource at the end of the configuration's resources, indented as its others are; a new
+    // configuration, its install script and its ignore line when there's none and it's needed (required).
+    private async Task<string?> AddWingetPackageAsync(string package, List<(string, string)> writes, List<string> also, bool required, CancellationToken ct)
+    {
+        var path = BackendResults.Combine(Context.SourceDirectory, Workspace.WingetConfigurationName, Context.Target);
+        var text = Pending(writes, path) ?? await Context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false);
+        if (text is null)
+        {
+            if (!required)
+            {
+                return null;
+            }
+
+            writes.Add((path, RepoSetup.WingetConfiguration([(package, "winget")])));
+            also.Add($"a WinGet configuration with {package}");
+            await AddNewAsync(".chezmoiscripts/run_onchange_install-packages.ps1.tmpl", RepoSetup.WingetScript, writes, ct).ConfigureAwait(false);
+            await IgnoreAsync(Workspace.WingetConfigurationName, writes, ct).ConfigureAwait(false);
+            return null;
+        }
+
+        var before = WingetConfigurationParser.Parse(text);
+        if (before.Packages.Any(p => string.Equals(p.PackageId, package, StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
+        var first = text.Split('\n').FirstOrDefault(l => l.TrimStart().StartsWith("- resource:", StringComparison.Ordinal));
+        var indent = new string(' ', first is null ? 4 : first.TakeWhile(c => c == ' ').Count());
+        var updated = (text.EndsWith('\n') ? text : text + "\n")
+            + $"{indent}- resource: Microsoft.WinGet.DSC/WinGetPackage\n{indent}  id: {package}\n{indent}  settings:\n{indent}    id: {package}\n{indent}    source: winget\n";
+        var after = WingetConfigurationParser.Parse(updated);
+        if (after.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error) || after.Packages.Count != before.Packages.Count + 1
+            || !after.Packages.Any(p => p.PackageId == package && p.ResourceId == package))
+        {
+            return $"Couldn't add {package} to {Workspace.WingetConfigurationName} cleanly; add a WinGetPackage resource for it by hand.";
+        }
+
+        Put(writes, path, updated);
+        also.Add($"{package} in {Workspace.WingetConfigurationName}");
+        return null;
+    }
+
+    private async Task<string?> AddScriptsAsync(IReadOnlyList<(string Path, string Text)> scripts, List<(string, string)> writes, List<string> also, CancellationToken ct)
+    {
+        var added = 0;
+        foreach (var (path, text) in scripts)
+        {
+            added += await AddNewAsync(path, text, writes, ct).ConfigureAwait(false) ? 1 : 0;
+        }
+
+        if (added > 0)
+        {
+            also.Add(added == 1 ? "the chezmoi script that installs it" : "the chezmoi scripts that install it");
+        }
+
+        return null;
+    }
+
+    // A file only when the repo doesn't have it already.
+    private async Task<bool> AddNewAsync(string relative, string text, List<(string, string)> writes, CancellationToken ct)
+    {
+        var path = BackendResults.Combine(Context.SourceDirectory, relative, Context.Target);
+        if (Pending(writes, path) is not null || await Context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false) is not null)
+        {
+            return false;
+        }
+
+        writes.Add((path, text));
+        return true;
+    }
+
+    // A new package file must be in .chezmoiignore, or chezmoi copies it into the home directory as a dotfile.
+    private async Task IgnoreAsync(string name, List<(string, string)> writes, CancellationToken ct)
+    {
+        var path = BackendResults.Combine(Context.SourceDirectory, ".chezmoiignore", Context.Target);
+        var text = Pending(writes, path) ?? await Context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false) ?? "";
+        if (!text.Split('\n').Any(l => l.Trim() == name))
+        {
+            Put(writes, path, (text.Length == 0 || text.EndsWith('\n') ? text : text + "\n") + name + "\n");
+        }
+    }
+
+    private static string? Pending(List<(string Path, string Text)> writes, string path) =>
+        writes.LastOrDefault(w => w.Path == path).Text;
+
+    private static void Put(List<(string Path, string Text)> writes, string path, string text)
+    {
+        writes.RemoveAll(w => w.Path == path);
+        writes.Add((path, text));
+    }
+
+    internal static string WithToolchain(
+        string yaml, string id, string runtime, ToolchainInstaller via, string version, TargetOs? os, string? note, string? installer = null, bool fnmDefault = false)
+    {
+        var text = new StringBuilder(EmptyItems().Replace(yaml, "items:\n").TrimEnd());
+        if (!Regex.IsMatch(text.ToString(), @"^items:", RegexOptions.Multiline))
+        {
+            text.Append("\nitems:");
+        }
+
+        text.Append($"\n  - id: {Quote(id)}\n    kind: toolchain\n    runtime: {runtime}\n    via: {RuntimeCatalog.ViaName(via)}\n    version: {Quote(version)}");
+        if (installer is not null)
+        {
+            text.Append($"\n    installer: {installer}");
+        }
+
+        if (fnmDefault)
+        {
+            text.Append("\n    default: true");
+        }
+
+        if (os is { } only)
+        {
+            text.Append($"\n    os: {only.ToString().ToLowerInvariant()}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(note))
+        {
+            text.Append($"\n    note: {Quote(note.Trim())}");
+        }
+
+        return text.Append('\n').ToString();
     }
 
     private static string ScriptPath(string id, TargetOs os) =>

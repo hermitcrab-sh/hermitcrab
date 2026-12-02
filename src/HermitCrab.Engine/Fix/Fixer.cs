@@ -3,6 +3,7 @@ using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
+using HermitCrab.Engine.Toolchains;
 using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Fix;
@@ -53,6 +54,9 @@ public sealed record FixOutcome(bool Ok, string Summary, string Output)
 /// <item>A setting: the chezmoi script its <c>apply</c> names, by source path.</item>
 /// <item>A package: the scripts in the source repo that mention <c>brew bundle</c>, <c>winget configure</c> or
 /// <c>mise install</c>; for mise, its config file too.</item>
+/// <item>A toolchain: as a package when its choice is an entry in mise's config or the WinGet configuration; otherwise
+/// its installer's own script (<see cref="ToolchainScripts"/>). One that needs an administrator password is refused,
+/// with the command to run in a terminal, and so is one whose only drift is another install: only a person removes that.</item>
 /// </list>
 /// A script whose contents haven't changed won't run again on its own, so its state entry is deleted first.
 /// Which bucket holds it depends on the script (see docs/how-it-works.md); the mechanism was tested against
@@ -102,13 +106,13 @@ public sealed class Fixer
             }
         }
 
-        var scripted = fixable.Where(r => r.Item.Kind is ItemKind.Setting or ItemKind.Package).ToList();
+        var scripted = fixable.Where(r => r.Item.Kind is ItemKind.Setting or ItemKind.Package or ItemKind.Toolchain).ToList();
         if (scripted.Count > 0)
         {
             await PlanScriptsAsync(scripted, context, actions, refused, ct).ConfigureAwait(false);
         }
 
-        foreach (var other in fixable.Where(r => r.Item.Kind is not (ItemKind.Dotfile or ItemKind.Setting or ItemKind.Package)))
+        foreach (var other in fixable.Where(r => r.Item.Kind is not (ItemKind.Dotfile or ItemKind.Setting or ItemKind.Package or ItemKind.Toolchain)))
         {
             refused.Add(Refuse(other, "Only a person can fix this."));
         }
@@ -226,7 +230,60 @@ public sealed class Fixer
             actions.Add(Rerun(script, setting.Item));
         }
 
-        var packages = scripted.Where(r => r.Item.Kind == ItemKind.Package).ToList();
+        // A toolchain the chosen installer has right is drifted only by other installs, which a fix would leave there.
+        var toolchains = new List<ItemResult>();
+        foreach (var toolchain in scripted.Where(r => r.Item.Kind == ItemKind.Toolchain))
+        {
+            if (toolchain.Toolchain is { Installer: ItemState.Ok })
+            {
+                refused.Add(Refuse(toolchain,
+                    "Its own installer has it as the spec says; what's drifted is the other installs, and HermitCrab never removes one. The detail says how to remove each."));
+            }
+            else
+            {
+                toolchains.Add(toolchain);
+            }
+        }
+
+        foreach (var toolchain in toolchains.Where(t => t.Item.Item.Backend is null))
+        {
+            var item = toolchain.Item.Item;
+            if (RuntimeCatalog.Find(item.Runtime)?.Installer(item, context.Target.Os) is not { Script: { } name } install)
+            {
+                refused.Add(Refuse(toolchain, "Its installer has no script to run."));
+                continue;
+            }
+
+            var targetName = ToolchainScripts.TargetName(name, context.Target.Os);
+            if (scripts.FirstOrDefault(s => string.Equals(s.TargetName, targetName, StringComparison.Ordinal)) is not { } script)
+            {
+                refused.Add(Refuse(toolchain,
+                    $"No chezmoi script in the source repo installs it: {ToolchainScripts.SourcePath(name, context.Target.Os)} isn't there. Adding the toolchain from Add item writes it."));
+                continue;
+            }
+
+            // Its tool comes from an MSI only an administrator installs. A fix doesn't ask for one through UAC: that would
+            // leave the fix waiting on a prompt the user may never see.
+            if (toolchain.NeedsPerson == PersonNeeded.Administrator && RuntimeCatalog.MsiFor(install) is { } msi)
+            {
+                refused.Add(Refuse(toolchain,
+                    $"{install.Owner} comes from an MSI an administrator installs once, and this session isn't elevated, so it isn't run from here. As an administrator, run in PowerShell: {string.Join("; ", msi.AdminCommands)}. Then, as you: {TerminalCommand(script, state, context)}"));
+                continue;
+            }
+
+            if (install.Sudo)
+            {
+                refused.Add(Refuse(toolchain,
+                    $"{install.Owner} needs an administrator password, which a fix from HermitCrab can't type, so it isn't run from here. In a terminal, run: {TerminalCommand(script, state, context)}"));
+                continue;
+            }
+
+            actions.Add(Rerun(script, toolchain.Item));
+        }
+
+        var packages = scripted.Where(r => r.Item.Kind == ItemKind.Package)
+            .Concat(toolchains.Where(t => t.Item.Item.Backend is not null))
+            .ToList();
         if (packages.Count == 0)
         {
             return;
@@ -285,6 +342,23 @@ public sealed class Fixer
                 ClearState = [.. g.SelectMany(a => a.ClearState).Distinct()],
                 Items = [.. g.SelectMany(a => a.Items).Distinct()],
             })];
+
+    /// <summary>What re-runs <paramref name="script"/> from a terminal, where its installer can ask for a password: the
+    /// same state deletion and apply a fix does.</summary>
+    /// <remarks>On Windows it's for PowerShell: single quotes doubled inside, and <c>;</c> between the commands, since
+    /// Windows PowerShell 5.1 has no <c>&amp;&amp;</c>.</remarks>
+    internal static string TerminalCommand(ChezmoiScript script, ChezmoiState state, CheckContext context)
+    {
+        var windows = context.Target.Os == TargetOs.Windows;
+        string Quote(string text) => windows ? $"'{text.Replace("'", "''", StringComparison.Ordinal)}'" : ShellQuote(text);
+        var chezmoi = $"chezmoi --source {Quote(context.SourceDirectory)}";
+        var target = BackendResults.Combine(context.Target.HomeDirectory, script.TargetName, context.Target);
+        return string.Join(windows ? "; " : " && ", state.ToClear(script)
+            .Select(c => $"{chezmoi} state delete --bucket={c.Bucket} --key={Quote(c.Key)}")
+            .Append($"{chezmoi} apply {Quote(target)}"));
+    }
+
+    private static string ShellQuote(string text) => $"'{text.Replace("'", "'\\''", StringComparison.Ordinal)}'";
 
     private static bool IsPowerShell(ChezmoiScript script) => script.TargetName.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase);
 

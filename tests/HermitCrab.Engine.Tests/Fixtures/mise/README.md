@@ -12,6 +12,8 @@ runs against a real mise.
   ripgrep and npm:prettier are installed at what's asked for; python has 3.14 installed and 3.13 not; go is asked
   for at 1.24 here, not the repo's 1.25; usage isn't in this machine's config at all; cargo:eza isn't installed.
 - `outdated.json`: `mise outdated --json` with node behind within its `22` request.
+- `ls-installed.json`: `mise ls --installed --json`, for a toolchain check looking for mise's copies of a runtime it
+  doesn't own: two Node versions (one no config asks for) and Rust, in rustup's own homes as mise's Rust uses them.
 
 Where each shape comes from:
 

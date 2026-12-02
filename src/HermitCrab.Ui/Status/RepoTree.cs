@@ -22,7 +22,7 @@ public static class RepoTree
         var selected = status.SelectedItem;
         var entries = new List<(string Key, string Name, IReadOnlyList<ItemViewModel> Items, bool Child)>
         {
-            (SpecLoader.FileName, SpecLoader.FileName, [.. status.Items.Where(i => i.Kind is ItemKind.Setting or ItemKind.Manual or ItemKind.Wish)], false),
+            (SpecLoader.FileName, SpecLoader.FileName, [.. status.Items.Where(i => i.Kind is ItemKind.Setting or ItemKind.Manual or ItemKind.Wish or ItemKind.Toolchain)], false),
         };
         var brew = status.Items.Where(i => i.Item.Item.Backend == PackageBackend.Brew).ToList();
         if (brew.Count > 0)

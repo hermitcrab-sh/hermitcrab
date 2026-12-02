@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Toolchains;
 using HermitCrab.Engine.Status;
 
 namespace HermitCrab.Ui.Status;
@@ -25,14 +26,17 @@ public sealed partial class ItemViewModel(CatalogItem item) : ObservableObject, 
 
     public ItemKind Kind => Item.Kind;
 
-    /// <summary>The design's "kind" column: <c>dotfile</c>, <c>package</c>, <c>setting</c>, <c>manual</c>, <c>wish</c>.</summary>
+    /// <summary>The design's "kind" column: <c>dotfile</c>, <c>package</c>, <c>setting</c>, <c>manual</c>, <c>wish</c>,
+    /// <c>toolchain</c>.</summary>
     public string KindLabel => Item.Kind.ToString().ToLowerInvariant();
 
     /// <summary>The design's "backend" column: the package manager, <c>chezmoi</c> for dotfiles, the check's own
-    /// tool for settings (<c>hidutil</c>, <c>defaults</c>), and <c>you</c> for manual steps and wishes.</summary>
+    /// tool for settings (<c>hidutil</c>, <c>defaults</c>), who installs a toolchain (<c>fnm</c>, <c>official</c>), and
+    /// <c>you</c> for manual steps and wishes.</summary>
     public string BackendLabel => Item.Kind switch
     {
         ItemKind.Package => Item.Item.Backend?.ToString().ToLowerInvariant() ?? "",
+        ItemKind.Toolchain => Item.Item.Via is { } via ? RuntimeCatalog.ViaName(via) : "",
         ItemKind.Dotfile => "chezmoi",
         // A check that opens with a shell keyword hasn't named a tool.
         ItemKind.Setting => Item.Item.Check?.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() switch

@@ -460,8 +460,8 @@ public sealed partial class ShellWindow : Window
         }
     }
 
-    /// <summary>The Add item screen's keys: ↵ adds, esc cancels, tab and ↑↓ move through the form. On the kinds ←→
-    /// and h/l choose and j/k move; in a field the rest is typing.</summary>
+    /// <summary>The Add item screen's keys: ↵ adds, esc cancels, tab and ↑↓ move through the form. On a row of choices
+    /// (the kinds, a toolchain's runtime or installer) ←→ and h/l choose and j/k move; in a field the rest is typing.</summary>
     private void AddItemKey(AddItemViewModel form, KeyPress key)
     {
         if (key is { Ctrl: true, Char: 'c' })
@@ -500,7 +500,11 @@ public sealed partial class ShellWindow : Window
         {
             Deliver(key);
         }
-        else if (key.Char == '/')
+        else if (key.Char == ' ' && form.Focus == AddItemField.FnmDefault)
+        {
+            form.MoveChoice(1);
+        }
+        else if (key.Char == '/' && form.Focus == AddItemField.Kind)
         {
             form.Browse();
         }
@@ -514,11 +518,11 @@ public sealed partial class ShellWindow : Window
         }
         else if (key.Char == 'h' || key.Key == KeyName.Left)
         {
-            form.MoveKind(-1);
+            form.MoveChoice(-1);
         }
         else if (key.Char == 'l' || key.Key == KeyName.Right)
         {
-            form.MoveKind(1);
+            form.MoveChoice(1);
         }
     }
 

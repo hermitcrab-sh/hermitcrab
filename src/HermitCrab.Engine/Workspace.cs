@@ -204,7 +204,7 @@ public sealed class Workspace
             await ReadPackagesAsync(Profiles.BrewfileName(name), Profiles.WingetConfigurationName(name), name).ConfigureAwait(false);
         }
 
-        var catalog = ItemCatalog.Build(spec, sources, profile);
+        var catalog = ItemCatalog.Build(spec, sources, profile, target.Os);
         diagnostics.AddRange(catalog.Diagnostics);
         var revision = await SourceRevision.ReadAsync(transport, sourceDirectory, ct).ConfigureAwait(false);
         return new WorkspaceLoad(new Workspace(context, catalog.Items, diagnostics, revision) { RepoProfiles = repoProfiles }, diagnostics, specPath);

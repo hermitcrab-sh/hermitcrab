@@ -592,6 +592,38 @@ public sealed class StartupViewTests
     }
 
     [TestMethod]
+    public async Task A_toolchain_is_chosen_with_the_arrows_row_by_row_and_enter_adds_it()
+    {
+        var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", GoodSpec);
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/repo", Prefs()), columns: 100, rows: 30);
+        await window.WaitFor("? keys");
+        await Press(window, 'a');
+        await window.WaitFor("esc cancel");
+
+        await Press(window, 'l', 'l', 'l');
+        var form = await window.WaitFor("(•) Toolchain");
+        form = await window.WaitFor("(•) Node.js");
+        form.Find("Add a toolchain").Should().NotBeNull();
+        form.Find("( ) fnm").Should().NotBeNull();
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Tab));
+        await window.WaitFor("←→ choose");
+        await Press(window, 'l');
+        form = await window.WaitFor("(•) Python");
+        form.Find("fnm").Should().BeNull("fnm only installs Node");
+        await XamlHost.Ui(() => window.Console.Press(Key.Tab));
+        await Press(window, 'l');
+        await window.WaitFor("(•) official");
+        await window.WaitFor("python.org's .pkg");
+
+        await Press(window, '\r');
+
+        await window.WaitFor("Added python to hermitcrab.yaml");
+        fake.Files["/repo/hermitcrab.yaml"].Should().Contain("via: official").And.Contain("version: \"3.14\"").And.Contain("os: macos");
+        fake.Files.Should().ContainKey("/repo/.chezmoiscripts/run_onchange_after_install-python-official.sh.tmpl");
+    }
+
+    [TestMethod]
     public async Task Slash_browses_tweaks_search_narrows_and_enter_fills_the_form()
     {
         var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", GoodSpec);

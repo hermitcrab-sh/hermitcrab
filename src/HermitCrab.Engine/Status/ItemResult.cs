@@ -96,8 +96,35 @@ public sealed record ItemResult(CatalogItem Item, ItemState State, string Summar
     /// when the package manager couldn't say.</summary>
     public PackageVersion? Version { get; init; }
 
+    /// <summary>For a toolchain, what its own installer said and the other installs of its runtime; null for anything else.</summary>
+    public ToolchainFindings? Toolchain { get; init; }
+
+    /// <summary>It isn't right, and this session can't put it right: it waits on a person, of the kind named. Null for
+    /// everything a fix here can do, or that's left for another reason.</summary>
+    public PersonNeeded? NeedsPerson { get; init; }
+
     public string Id => Item.Id;
 }
+
+/// <summary>Who an item waits on, when this session can't put it right itself (<see cref="ItemResult.NeedsPerson"/>).</summary>
+public enum PersonNeeded
+{
+    /// <summary>An administrator, for a one-time install this session can't elevate to: official Python on Windows
+    /// installs the Python install manager's MSI that way.</summary>
+    Administrator,
+}
+
+/// <summary>Another install of a toolchain's runtime, beside the one the spec chose. HermitCrab never removes one.</summary>
+/// <param name="Owner">Who put it there: "Homebrew", "Microsoft's .pkg installer".</param>
+/// <param name="What">What's there: "node 26.12.1", "8.0.422 and 10.0.301", or the path found on PATH.</param>
+/// <param name="Remove">How a person takes it off.</param>
+public sealed record OtherInstall(string Owner, string What, string Remove);
+
+/// <summary>A toolchain's check, in its two parts.</summary>
+/// <param name="Installer">What the chosen installer's own check said. The item's state is this, or drifted when it's
+/// ok and other installs are there: a fix can put the chosen one right, but only a person removes the others.</param>
+/// <param name="Others">The other installs of the runtime found here.</param>
+public sealed record ToolchainFindings(ItemState Installer, IReadOnlyList<OtherInstall> Others);
 
 /// <summary>
 /// An installed package's version and the newest its package manager knows of. Information only: the Brewfile and the

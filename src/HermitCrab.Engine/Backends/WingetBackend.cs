@@ -34,6 +34,10 @@ public sealed class WingetBackend(string configurationName = "configuration.dsc.
     /// reported without versions, as <see cref="BrewBackend.VersionsGrace"/> does for Homebrew.</summary>
     public TimeSpan ListGrace { get; init; } = TimeSpan.FromSeconds(5);
 
+    // Two configure runs at once contend for the same DSC module, and toolchains WinGet installs are checked by a second
+    // WingetBackend beside the packages' one.
+    private static readonly SemaphoreSlim ConfigureGate = new(1, 1);
+
     public string Name => "winget";
 
     public bool Handles(CatalogItem item) => item is { Kind: ItemKind.Package, Item.Backend: PackageBackend.Winget };
@@ -109,12 +113,21 @@ public sealed class WingetBackend(string configurationName = "configuration.dsc.
         }
 
         var list = listAsync();
-        var test = await context.Transport.RunAsync(new CommandRequest("winget",
-            ["configure", "test", "-f", path, "--accept-configuration-agreements", "--disable-interactivity"])
+        CliResult test;
+        await ConfigureGate.WaitAsync(ct).ConfigureAwait(false);
+        try
         {
-            WorkingDirectory = context.SourceDirectory,
-            Timeout = TestTimeout,
-        }, ct).ConfigureAwait(false);
+            test = await context.Transport.RunAsync(new CommandRequest("winget",
+                ["configure", "test", "-f", path, "--accept-configuration-agreements", "--disable-interactivity"])
+            {
+                WorkingDirectory = context.SourceDirectory,
+                Timeout = TestTimeout,
+            }, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            ConfigureGate.Release();
+        }
 
         var verdicts = test.Failure is CliFailure.None or CliFailure.ExitCode
             ? WingetConfigureTest.Parse(test.Stdout + "\n" + test.Stderr)

@@ -1,4 +1,6 @@
 using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Toolchains;
+using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Catalog;
 
@@ -31,14 +33,30 @@ public static class ItemCatalog
     /// <param name="sources">The native files read, shared and profiles'.</param>
     /// <param name="profile">This machine's profile. Where several files list a package, its item is checked against
     /// this profile's file first, then the shared one.</param>
-    public static ItemCatalogResult Build(MachineSpec spec, IReadOnlyList<NativeSource> sources, string? profile = null)
+    /// <param name="os">This machine's OS, which decides what a toolchain's "official" installer is here; null leaves
+    /// a toolchain only mise's entry (tests that don't care which OS).</param>
+    public static ItemCatalogResult Build(MachineSpec spec, IReadOnlyList<NativeSource> sources, string? profile = null, TargetOs? os = null)
     {
         var items = new List<CatalogItem>();
         var diagnostics = new List<SpecDiagnostic>();
         var claimed = new HashSet<NativeEntry>(ReferenceEqualityComparer.Instance);
 
+        // fnm has one default Node: the toolchain marked so, or the only one this machine has.
+        var soleFnm = spec.Items
+            .Where(i => i is { Kind: ItemKind.Toolchain, Via: ToolchainInstaller.Fnm } && (os is not { } here || i.AppliesTo(here)) && i.AppliesToProfile(profile))
+            .GroupBy(i => i.Runtime, StringComparer.Ordinal)
+            .Where(g => g.Count() == 1)
+            .Select(g => g.Single())
+            .ToHashSet(ReferenceEqualityComparer.Instance);
+
         foreach (var item in spec.Items)
         {
+            if (item.Kind == ItemKind.Toolchain)
+            {
+                items.Add(Toolchain(soleFnm.Contains(item) ? item with { Default = true } : item, sources, profile, os, claimed, diagnostics));
+                continue;
+            }
+
             if (item.Kind is not (ItemKind.Package or ItemKind.Dotfile))
             {
                 items.Add(new CatalogItem(item, null) { InSpec = true });
@@ -113,6 +131,72 @@ public static class ItemCatalog
         }
 
         return new ItemCatalogResult(items, diagnostics);
+    }
+
+    /// <summary>A toolchain whose choice is an entry in a native file stands for that entry, so the file's own backend
+    /// checks it and it isn't a second item: mise's <c>[tools]</c> entry for <c>via: mise</c>, and the WinGet resource
+    /// for <c>via: official</c>, which is the official installer on Windows. That resource is claimed on every OS, so a
+    /// Mac doesn't list it as a WinGet package beside the toolchain, but it's the item's own only on Windows.</summary>
+    private static CatalogItem Toolchain(
+        SpecItem item, IReadOnlyList<NativeSource> sources, string? profile, TargetOs? os, HashSet<NativeEntry> claimed, List<SpecDiagnostic> diagnostics)
+    {
+        var runtime = RuntimeCatalog.Find(item.Runtime)!;
+        var (backend, name) = item.Via switch
+        {
+            ToolchainInstaller.Mise => ((PackageBackend?)PackageBackend.Mise, runtime.MiseTool),
+            ToolchainInstaller.Official => (PackageBackend.Winget, runtime.Installer(ToolchainInstaller.Official, TargetOs.Windows, item.Installer)?.WingetFor(item.Version)),
+            _ => (null, (string?)null),
+        };
+
+        if (backend is null || name is null)
+        {
+            return new CatalogItem(item, null) { InSpec = true };
+        }
+
+        var relevant = sources.Where(s => s.Supplies == (ItemKind.Package, backend)).ToList();
+        var matching = relevant
+            .SelectMany(s => s.Entries)
+            .Where(entry => !claimed.Contains(entry) && Matches(item with { Id = name }, entry))
+            .ToList();
+        claimed.UnionWith(matching);
+
+        // A WinGet resource is the item's own only where WinGet is the official installer.
+        var ownHere = backend == PackageBackend.Mise || os == TargetOs.Windows;
+        if (!ownHere)
+        {
+            return new CatalogItem(item, null) { InSpec = true };
+        }
+
+        var native = matching.Where(entry => ForItsProfiles(item, entry)).OrderBy(entry => Preference(entry, profile)).FirstOrDefault();
+        if (native is null)
+        {
+            if (relevant.Count > 0)
+            {
+                diagnostics.Add(new SpecDiagnostic(
+                    DiagnosticSeverity.Warning,
+                    $"Toolchain `{item.Id}` is installed by {(backend == PackageBackend.Mise ? "mise" : "WinGet")}, but {string.Join(" or ", relevant.Select(s => s.Name))} doesn't list {name}, so nothing installs it.",
+                    item.Location));
+            }
+
+            return new CatalogItem(item with { Backend = backend }, null) { InSpec = true };
+        }
+
+        // mise installs what its config asks for, so a different version in the spec would be read and never installed.
+        if (backend == PackageBackend.Mise && native.Requested.Count > 0 && !native.Requested.Contains(item.Version, StringComparer.Ordinal))
+        {
+            diagnostics.Add(new SpecDiagnostic(
+                DiagnosticSeverity.Warning,
+                $"Toolchain `{item.Id}` asks for {runtime.Name} \"{item.Version}\" in {SpecLoader.FileName}, but mise's config asks for {string.Join(" and ", native.Requested.Select(r => $"\"{r}\""))}; mise installs what its config says.",
+                item.Location));
+        }
+
+        var merged = item with { Backend = backend };
+        if (merged.Os.Count == 0 && native.Os.Count > 0)
+        {
+            merged = merged with { Os = native.Os };
+        }
+
+        return new CatalogItem(merged, native) { InSpec = true };
     }
 
     // This machine's profile's file first, then the shared one, then another profile's.

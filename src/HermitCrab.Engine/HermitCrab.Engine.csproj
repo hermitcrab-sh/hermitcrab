@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Setup\tweaks.json" LogicalName="HermitCrab.Engine.Setup.tweaks.json" />
+    <EmbeddedResource Include="Toolchains\runtimes.json" LogicalName="HermitCrab.Engine.Toolchains.runtimes.json" />
   </ItemGroup>
 
 </Project>
