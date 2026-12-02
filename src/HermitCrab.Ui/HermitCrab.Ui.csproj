@@ -6,6 +6,8 @@
   <PropertyGroup>
     <!-- The CLI ships as a Native AOT binary, so nothing here may need runtime reflection or code generation. -->
     <IsAotCompatible>true</IsAotCompatible>
+    <!-- Compiled into the hermitcrab tool, never released on its own (docs/releasing.md). -->
+    <IsPackable>false</IsPackable>
   </PropertyGroup>
 
   <ItemGroup>

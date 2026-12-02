@@ -1,0 +1,16 @@
+{
+  "$schema": "https://rigsmith.dev/schemas/changeset-config.json",
+  "baseBranch": "main",
+  "access": "restricted",
+  "updateInternalDependencies": "patch",
+  "tagTemplate": "v${version}",
+  "ignore": [],
+  "linked": [],
+  "fixed": [],
+  "dotnet": {
+    "packageSource": "https://f.feedz.io/example-user/packages/nuget/index.json",
+    "oidc": "off",
+    "user": "feedz",
+    "auth": "cmd:sed -n -E 's/.*key=\"ClearTextPassword\" value=\"([^\"]+)\".*/\\1/p' NuGet.config"
+  }
+}

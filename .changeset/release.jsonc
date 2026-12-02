@@ -1,0 +1,22 @@
+{
+  // shiprig release pipeline. Building and publishing are DELEGATED TO CI: pushing the tag v<version> triggers
+  // .github/workflows/release.yml, which tests, compiles hermitcrab ahead of time on each OS, and pushes the
+  // packages to the private feedz feed. So the feedz write key never needs to be on a laptop (docs/releasing.md).
+  //
+  // version: consume the changesets, bump <Version> in src/HermitCrab.Cli/HermitCrab.Cli.csproj, write CHANGELOG.md.
+  // commit:  commit the bump and the CHANGELOG together.
+  // tag:     tag v<version> (the tagTemplate in config.json).
+  // push:    push the commit and the tag; the tag starts the release workflow.
+  //
+  // No publish step: `shiprig publish` would pack and push only the top-level HermitCrab package, which points at
+  // per-platform packages only CI can build. dotnet.packageSource in config.json still names the feedz feed, so
+  // nothing defaults to nuget.org, and dotnet.auth there is the READ-ONLY token NuGet.config already carries (read out
+  // of that file, never copied): `shiprig version --release-as` has to ask the feed whether a version is already on
+  // it, and a stray `shiprig publish` is refused by feedz instead of pushing.
+  "tool": "shiprig",
+  "order": ["version", "commit", "tag", "push"],
+  "steps": {
+    // Pause before the tag leaves the machine: it publishes, and a feed version is permanent.
+    "push": { "confirm": true }
+  }
+}

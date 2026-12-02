@@ -1,0 +1,211 @@
+name: Release
+
+# Tag-triggered release of the `hermitcrab` .NET tool to the PRIVATE feedz feed (docs/releasing.md). Never nuget.org.
+#
+# Trigger: `shiprig release` bumps <Version> in src/HermitCrab.Cli/HermitCrab.Cli.csproj, commits, tags v<version>
+# and pushes (.changeset/release.jsonc); the tag lands here. Run by hand (workflow_dispatch) it packs everything and
+# pushes nothing: a rehearsal of the build on every OS.
+#
+# The tool is .NET 10's RID-specific packaging (https://learn.microsoft.com/dotnet/core/tools/rid-specific-tools):
+# one top-level HermitCrab package that points at HermitCrab.<rid>, a Native AOT binary per platform. AOT compiles
+# only for the OS it runs on, so each OS packs its own RIDs, and one job pushes the lot, the pointer last, since
+# `dotnet tool install` fails if the pointer is on the feed before the package for its platform.
+#
+# One-time setup: repository secret FEEDZ_API_KEY, a feedz.io push key for example-user/packages (docs/releasing.md).
+# Restoring needs no secret: NuGet.config carries a read-only token for the same feed (Avalloy.Base comes from it).
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: 'true'
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+  FEEDZ_SOURCE: https://f.feedz.io/example-user/packages/nuget/index.json
+  CLI_PROJECT: src/HermitCrab.Cli/HermitCrab.Cli.csproj
+
+jobs:
+  version:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.cfg.outputs.version }}
+      publish: ${{ steps.cfg.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # all of main, for the ancestry check below
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      # shiprig tags the release commit it just made on main. A tag anywhere else (a feature branch, an old commit) is a
+      # mistake, and would ship code main never had. This guards against mistakes, not against someone with write
+      # access, who could edit this check too: that is the tag ruleset in docs/releasing.md.
+      - name: Check the tag is on main
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo "::error::tag $GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main"; exit 1; }
+
+      # The csproj is the version's only home; the tag has to agree with it, or the binaries would report one version
+      # while the feed lists another.
+      - name: Read the version, check the tag
+        id: cfg
+        shell: bash
+        run: |
+          version="$(dotnet msbuild "$CLI_PROJECT" -getProperty:Version)"
+          [ -n "$version" ] || { echo "::error::no <Version> in $CLI_PROJECT"; exit 1; }
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            [ "$GITHUB_REF_NAME" = "v$version" ] || {
+              echo "::error::tag $GITHUB_REF_NAME does not match <Version>$version</Version> in $CLI_PROJECT"; exit 1; }
+            publish=true
+          else
+            publish=false
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "Version=$version  Publish=$publish"
+
+  # A feed version is permanent, so the suite runs here rather than trusting that main was green. On macOS, where the
+  # suite is developed and known to pass.
+  test:
+    name: Test
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build
+        run: dotnet build HermitCrab.slnx --configuration Release -p:ContinuousIntegrationBuild=true
+
+      - name: Test
+        run: dotnet test --solution HermitCrab.slnx --configuration Release --no-build
+
+  pack-native:
+    name: Pack ${{ matrix.rids }}
+    needs: version
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          # One macOS job for both: the arm64 runner's Apple toolchain links x64 too, and macOS minutes cost the most.
+          - { os: macos-latest, rids: osx-arm64 osx-x64, smoke: osx-arm64 }
+          # Native runners, same price per minute as each other, so each binary is smoke-tested where it runs.
+          - { os: windows-latest, rids: win-x64, smoke: win-x64 }
+          - { os: windows-11-arm, rids: win-arm64, smoke: win-arm64 }
+          # 22.04 rather than latest: the binary links the build machine's glibc, so this sets the oldest Linux it runs
+          # on (glibc 2.35: Ubuntu 22.04, Debian 12 and newer).
+          - { os: ubuntu-22.04, rids: linux-x64, smoke: linux-x64 }
+          - { os: ubuntu-22.04-arm, rids: linux-arm64, smoke: linux-arm64 }
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      # Native AOT on Linux links with clang and needs zlib's headers
+      # (https://learn.microsoft.com/dotnet/core/deploying/native-aot/#prerequisites).
+      - name: AOT prerequisites
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang zlib1g-dev
+
+      - name: Pack
+        shell: bash
+        run: |
+          for rid in ${{ matrix.rids }}; do
+            dotnet pack "$CLI_PROJECT" --configuration Release --runtime "$rid" --output artifacts \
+              -p:ContinuousIntegrationBuild=true
+          done
+
+      - name: Smoke test
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          exe="src/HermitCrab.Cli/bin/Release/net10.0/${{ matrix.smoke }}/publish/hermitcrab"
+          [ "$RUNNER_OS" = "Windows" ] && exe="$exe.exe"
+          out="$("$exe" --version)"
+          echo "$out"
+          [ "$out" = "hermitcrab $VERSION" ] || { echo "::error::expected 'hermitcrab $VERSION'"; exit 1; }
+          "$exe" info
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nupkg-${{ matrix.os }}
+          path: artifacts/*.nupkg
+          if-no-files-found: error
+
+  publish:
+    name: Pack pointer and push to feedz
+    needs: [version, test, pack-native]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: nupkg-*
+          path: artifacts
+          merge-multiple: true
+
+      # No --runtime: with PublishAot on, this makes only the top-level package naming the RIDs in
+      # ToolPackageRuntimeIdentifiers.
+      - name: Pack the pointer package
+        run: dotnet pack "$CLI_PROJECT" --configuration Release --output artifacts -p:ContinuousIntegrationBuild=true
+
+      # Every RID the pointer names must be here: a missing one is a platform whose install would fail.
+      - name: Check the package set
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          ls -l artifacts
+          rids="$(dotnet msbuild "$CLI_PROJECT" -getProperty:ToolPackageRuntimeIdentifiers)"
+          for rid in ${rids//;/ }; do
+            [ -f "artifacts/HermitCrab.$rid.$VERSION.nupkg" ] || { echo "::error::missing HermitCrab.$rid.$VERSION.nupkg"; exit 1; }
+          done
+          [ -f "artifacts/HermitCrab.$VERSION.nupkg" ] || { echo "::error::missing HermitCrab.$VERSION.nupkg"; exit 1; }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: artifacts/*.nupkg
+          if-no-files-found: error
+
+      - name: Push to feedz
+        if: needs.version.outputs.publish == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          FEEDZ_API_KEY: ${{ secrets.FEEDZ_API_KEY }}
+        run: |
+          [ -n "$FEEDZ_API_KEY" ] || { echo "::error::repository secret FEEDZ_API_KEY is not set"; exit 1; }
+          push() { dotnet nuget push "$1" --source "$FEEDZ_SOURCE" --api-key "$FEEDZ_API_KEY" --skip-duplicate; }
+          for pkg in artifacts/HermitCrab.*.*.nupkg; do
+            [ "$pkg" = "artifacts/HermitCrab.$VERSION.nupkg" ] || push "$pkg"
+          done
+          push "artifacts/HermitCrab.$VERSION.nupkg"
