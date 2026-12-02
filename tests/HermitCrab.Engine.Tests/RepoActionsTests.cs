@@ -472,4 +472,37 @@ public sealed class RepoActionsTests
         result.Ok.Should().BeTrue(result.Problem);
         transport.Files["/repo/Brewfile.Work"].Should().Be("brew \"git\"\n");
     }
+
+    private static FakeTransport MiseSource(string source, string text) => new FakeTransport()
+        .Expect(c => c.Arguments.Contains("source-path"), Results.Ok(source + "\n"))
+        .WithFile(source, text);
+
+    [TestMethod]
+    public async Task Leaving_out_a_mise_tool_edits_the_source_chezmoi_names()
+    {
+        const string config = "[tools]\nnode = \"22\"\ngo = \"1.25\"\n\n[tools.\"cargo:eza\"]\nversion = \"0.23\"\n\n[settings]\nexperimental = true\n";
+        var transport = MiseSource("/repo/private_dot_config/mise/config.toml.tmpl", config);
+
+        var result = await Build(transport).LeaveOutAsync([Listed("go", PackageBackend.Mise), Listed("cargo:eza", PackageBackend.Mise)]);
+
+        result.Summary.Should().Be("Left 2 packages out of the repo. They stay installed on this machine. " +
+            "chezmoi apply takes it out of ~/.config/mise/config.toml here too, so mise stops providing it.");
+        transport.Files["/repo/private_dot_config/mise/config.toml.tmpl"].Should().Be("[tools]\nnode = \"22\"\n\n\n[settings]\nexperimental = true\n");
+        transport.Calls.Single(c => c.Arguments.Contains("source-path")).Arguments.Should().EndWith("/Users/t/.config/mise/config.toml");
+    }
+
+    [TestMethod]
+    public async Task A_mise_tool_the_source_doesnt_write_out_or_an_encrypted_config_is_refused()
+    {
+        const string template = "[tools]\n{{ range .tools }}{{ . }} = \"latest\"\n{{ end }}";
+        var generated = MiseSource("/repo/dot_config/mise/config.toml.tmpl", template);
+
+        var result = await Build(generated).LeaveOutAsync([Listed("node", PackageBackend.Mise)]);
+
+        result.Problem.Should().Be("Couldn't find node written out in the source of mise's config; edit it by hand.");
+        generated.Files["/repo/dot_config/mise/config.toml.tmpl"].Should().Be(template);
+
+        var encrypted = MiseSource("/repo/dot_config/mise/encrypted_config.toml.age", "age…");
+        (await Build(encrypted).LeaveOutAsync([Listed("node", PackageBackend.Mise)])).Problem.Should().StartWith("mise's config is encrypted");
+    }
 }

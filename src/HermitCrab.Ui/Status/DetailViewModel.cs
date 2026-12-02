@@ -160,6 +160,7 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
             : version.Installed));
         facts.Add(("newest", version switch
         {
+            { Newest: null, Index: "mise" } => "unknown: mise outdated didn't answer",
             { Newest: null } => $"unknown: no {version.Index} source lists it",
             { UpdateAvailable: true, Pinned: true } => $"{version.Newest} · update available, but it's pinned",
             { UpdateAvailable: true } => $"{version.Newest} · update available",
@@ -170,6 +171,7 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
         {
             "Homebrew" when version.IndexUpdatedAt is { } at => $"Homebrew's index from {Format(at)}; brew update refreshes it",
             "Homebrew" => "Homebrew's index as of its last brew update",
+            "mise" => "mise outdated, within the version the config asks for",
             var index => $"{index}'s sources, last refresh unknown",
         }));
     }

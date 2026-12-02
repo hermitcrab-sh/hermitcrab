@@ -450,4 +450,25 @@ public sealed class StatusViewModelTests
 
         log.Lines.Should().Equal("error: System.IO.IOException: boom", "   at A.B()", "   at C.D()", "one line");
     }
+
+    [TestMethod]
+    public async Task A_mise_tools_newest_says_where_it_comes_from_and_when_mise_couldnt_say()
+    {
+        var node = StatusRig.Catalog(new SpecItem("node", ItemKind.Package) { Backend = PackageBackend.Mise }, "node");
+        var rig = StatusRig.Build(items: [node]);
+        rig.Backend.Versions["node"] = new PackageVersion("22.11.0", "22.12.0", true) { Index = "mise" };
+        await rig.Status.CheckAsync();
+
+        string Fact(string key) => rig.Status.Detail.Facts.Single(f => f.Key == key).Value;
+
+        rig.Status.Select(rig.Status.Items.Single());
+        Fact("kind").Should().Be("package · mise");
+        Fact("newest").Should().Be("22.12.0 · update available");
+        Fact("as of").Should().Be("mise outdated, within the version the config asks for");
+
+        rig.Backend.Versions["node"] = new PackageVersion("22.11.0", null, false) { Index = "mise" };
+        await rig.Status.CheckAsync();
+        rig.Status.Select(rig.Status.Items.Single());
+        Fact("newest").Should().Be("unknown: mise outdated didn't answer");
+    }
 }

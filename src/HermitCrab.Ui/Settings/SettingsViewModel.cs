@@ -456,8 +456,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         { Applies: false } => $"{backend.Name} isn't used on this OS; its items show as can't check here.",
         { Found: false } => $"{backend.Name} wasn't found, so its items can't be checked. Install it, or put it on PATH.",
-        { Name: "chezmoi" } => "Every fix runs through chezmoi apply. Packages install through run_onchange_ scripts when the Brewfile or WinGet YAML changes. ␣ turns it off: dotfiles show as can't check, and nothing can be fixed.",
+        { Name: "chezmoi" } => "Every fix runs through chezmoi apply. Packages install through run_onchange_ scripts when the Brewfile, WinGet YAML or mise's config changes. ␣ turns it off: dotfiles show as can't check, and nothing can be fixed.",
         { Name: "brew" } => "Checks packages with brew bundle check against the Brewfile. Never installs anything itself. ␣ turns it off: its packages show as can't check.",
+        { Name: "mise" } => "Checks the tools in mise's config (~/.config/mise/config.toml, from the repo) with mise ls. Never installs anything itself. ␣ turns it off: its tools show as can't check.",
         _ => "Checks packages with winget configure test against configuration.dsc.yaml. Never installs anything itself. ␣ turns it off: its packages show as can't check.",
     };
 }

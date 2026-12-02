@@ -1,6 +1,7 @@
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Fix;
+using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Tests.Fixtures;
@@ -187,5 +188,59 @@ public sealed class FixerTests
         preview.Should().Contain("+export EDITOR=vim");
         transport.Calls.Single(c => Chezmoi(c, "apply")).Arguments.Skip(3).Should().Equal("apply", "--dry-run", "--verbose", "--force", "/home/tester/.zshrc");
         transport.Calls.Should().NotContain(c => Chezmoi(c, "state", "delete"));
+    }
+
+    private static FakeTransport WithMiseScripts(FakeTransport transport) => transport
+        .Expect(c => Chezmoi(c, "managed"), Results.Ok(
+            ".chezmoiscripts/run_onchange_after_install-mise-tools.ps1.tmpl\n.chezmoiscripts/run_onchange_after_install-mise-tools.sh.tmpl\n"))
+        .Expect(c => Chezmoi(c, "state", "dump"), Results.Ok("{\"entryState\":{\"/home/tester/.chezmoiscripts/install-mise-tools.sh\":{}}}"))
+        .WithFile("/repo/.chezmoiscripts/run_onchange_after_install-mise-tools.sh.tmpl", RepoSetup.MiseScript)
+        .WithFile("/repo/.chezmoiscripts/run_onchange_after_install-mise-tools.ps1.tmpl", RepoSetup.MiseWindowsScript);
+
+    private static ItemResult MiseTool(string id, ItemState state) =>
+        Result(new SpecItem(id, ItemKind.Package) { Backend = PackageBackend.Mise }, state, new NativeEntry(id));
+
+    /// <summary>mise installs what the config on disk lists, so a fix writes the repo's config and reruns this OS's script.</summary>
+    [TestMethod]
+    public async Task A_mise_tool_is_fixed_by_its_config_and_this_oss_install_script()
+    {
+        var plan = await new Fixer().PlanAsync([MiseTool("node", ItemState.Missing), MiseTool("go", ItemState.Drifted)], Context(WithMiseScripts(Target())));
+
+        plan.Refused.Should().BeEmpty();
+        plan.Actions.Select(a => (a.Description, a.Target)).Should().Equal(
+            ("Re-run .chezmoiscripts/run_onchange_after_install-mise-tools.sh.tmpl", "/home/tester/.chezmoiscripts/install-mise-tools.sh"),
+            ("Write ~/.config/mise/config.toml from the source where it differs, replacing any edits made on disk", "/home/tester/.config/mise/config.toml"));
+        plan.Actions[0].ClearState.Should().Equal(("entryState", "/home/tester/.chezmoiscripts/install-mise-tools.sh"));
+        plan.Actions.Should().OnlyContain(a => a.Items.Select(i => i.Id).SequenceEqual(new[] { "node", "go" }));
+
+        var windows = WithMiseScripts(Target())
+            .WithFile(@"/repo\.chezmoiscripts\run_onchange_after_install-mise-tools.sh.tmpl", RepoSetup.MiseScript)
+            .WithFile(@"/repo\.chezmoiscripts\run_onchange_after_install-mise-tools.ps1.tmpl", RepoSetup.MiseWindowsScript);
+        windows.Target = windows.Target with { Os = TargetOs.Windows };   // which reads the scripts at Windows paths
+        var onWindows = await new Fixer().PlanAsync([MiseTool("node", ItemState.Missing)], Context(windows));
+        onWindows.Actions[0].Description.Should().Be("Re-run .chezmoiscripts/run_onchange_after_install-mise-tools.ps1.tmpl");
+    }
+
+    [TestMethod]
+    public async Task A_mise_tool_with_no_script_running_mise_install_is_refused()
+    {
+        var plan = await new Fixer().PlanAsync([MiseTool("node", ItemState.Missing)], Context(WithScripts(Target())));
+
+        plan.Actions.Should().BeEmpty();
+        plan.Refused.Single().Summary.Should().Be(
+            "Can't fix: No chezmoi script in the source repo runs `mise install`, so nothing can install it. Add a run_onchange_ script that does.");
+    }
+
+    [TestMethod]
+    public async Task Preview_shows_what_writing_mises_config_would_change()
+    {
+        var transport = WithMiseScripts(Target()).Expect(c => Chezmoi(c, "apply"), Results.Ok("diff\n"));
+        var fixer = new Fixer();
+        var plan = await fixer.PlanAsync([MiseTool("node", ItemState.Missing)], Context(transport));
+
+        await fixer.PreviewAsync(plan, Context(transport));
+
+        transport.Calls.Single(c => Chezmoi(c, "apply")).Arguments.Skip(3).Should().Equal(
+            "apply", "--dry-run", "--verbose", "--force", "/home/tester/.config/mise/config.toml");
     }
 }

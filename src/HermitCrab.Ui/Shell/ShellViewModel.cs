@@ -703,7 +703,12 @@ public sealed partial class ShellViewModel : ObservableObject
         if (!ReferenceEquals(_leaveOutArmed, item))
         {
             _leaveOutArmed = item;
-            var file = item.Item.Item.Backend == PackageBackend.Winget ? "WinGet configuration" : "Brewfile";
+            var file = item.Item.Item.Backend switch
+            {
+                PackageBackend.Winget => "WinGet configuration",
+                PackageBackend.Mise => "repo's mise config",
+                _ => "Brewfile",
+            };
             Status.Message = $"Press x again to take {item.Id} out of the {file}, so other machines don't get it. It stays installed here.";
             return Task.CompletedTask;
         }

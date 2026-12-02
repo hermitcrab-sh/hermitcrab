@@ -1,3 +1,4 @@
+using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Spec;
 
 namespace HermitCrab.Ui.Status;
@@ -33,6 +34,13 @@ public static class RepoTree
         if (winget.Count > 0)
         {
             entries.Add(("configuration.dsc.yaml", "configuration.dsc.yaml", winget, false));
+        }
+
+        // mise's config is a dotfile too, but its tools are packages: it stands for them, under its home path.
+        var mise = status.Items.Where(i => i.Item.Item.Backend == PackageBackend.Mise).ToList();
+        if (mise.Count > 0)
+        {
+            entries.Add(("mise", MiseConfigParser.TargetPath, mise, false));
         }
 
         var dotfiles = status.Items.Where(i => i.Kind == ItemKind.Dotfile).ToList();

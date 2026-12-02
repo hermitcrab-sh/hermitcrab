@@ -155,7 +155,7 @@ public sealed class SpecLoaderTests
             "4:5: error: Item has no `id`.",
             "7:17: error: Item `b`: `os` is `beos`; expected one of: macos, windows, linux.",
             "5:5: error: Item `b`: a setting needs a `check` command, or it can't be checked at all.",
-            "8:5: error: Item `c`: a package needs a `backend` (brew or winget) saying which file lists it.",
+            "8:5: error: Item `c`: a package needs a `backend` (brew, winget or mise) saying which file lists it.",
             "12:14: error: Item `d`: `session` is `remote`; expected one of: any, local.",
             "10:5: error: Item `d`: a dotfile needs the `path` chezmoi manages, such as ~/.zshrc.");
     }

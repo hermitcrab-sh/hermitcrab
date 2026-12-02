@@ -4,7 +4,7 @@ using HermitCrab.Engine.Transport;
 namespace HermitCrab.Engine.Backends;
 
 /// <summary>One tool HermitCrab drives, as found on the target (Settings › Backends).</summary>
-/// <param name="Name"><c>chezmoi</c>, <c>brew</c>, <c>winget</c>.</param>
+/// <param name="Name"><c>chezmoi</c>, <c>brew</c>, <c>winget</c>, <c>mise</c>.</param>
 /// <param name="Applies">Whether this OS uses it at all (no Homebrew on Windows, no WinGet elsewhere).</param>
 /// <param name="Version">Its version (<c>2.52.1</c>), or null when it isn't there.</param>
 /// <param name="Path">Where it was found, or why it wasn't.</param>
@@ -13,7 +13,7 @@ public sealed record BackendStatus(string Name, bool Applies, string? Version, s
     public bool Found => Version is not null;
 }
 
-/// <summary>Finds chezmoi, Homebrew and WinGet on the target, with their versions and paths, looking where
+/// <summary>Finds chezmoi, Homebrew, WinGet and mise on the target, with their versions and paths, looking where
 /// the checks themselves look (<see cref="ToolLocator"/>), so what Settings shows is what a check would run.</summary>
 public static partial class BackendProbe
 {
@@ -23,7 +23,8 @@ public static partial class BackendProbe
         var chezmoi = ProbeOneAsync(transport, target, "chezmoi", ToolLocator.Chezmoi(target), applies: true, ct);
         var brew = ProbeOneAsync(transport, target, "brew", ToolLocator.Brew, applies: !windows, ct);
         var winget = ProbeOneAsync(transport, target, "winget", ["winget"], applies: windows, ct);
-        return await Task.WhenAll(chezmoi, brew, winget).ConfigureAwait(false);
+        var mise = ProbeOneAsync(transport, target, "mise", ToolLocator.Mise(target), applies: true, ct);
+        return await Task.WhenAll(chezmoi, brew, winget, mise).ConfigureAwait(false);
     }
 
     private static async Task<BackendStatus> ProbeOneAsync(

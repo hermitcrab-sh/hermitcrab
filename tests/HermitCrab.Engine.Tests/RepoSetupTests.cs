@@ -451,4 +451,34 @@ public sealed class RepoSetupTests
 
         result.ProfileChoices.Should().Equal("standard");
     }
+
+    private const string MiseConfig = "[env]\nGITHUB_TOKEN = \"ghp_secret\"\n[tools]\nnode = \"22\"\ngo = \"1.25\"\n";
+
+    /// <summary>mise's config is a dotfile, so it's named for the user to add, never copied; its scripts are written.</summary>
+    [TestMethod]
+    public async Task With_mise_the_draft_names_its_config_and_writes_the_scripts_that_install_it()
+    {
+        var transport = Machine()
+            .Expect(c => c.Arguments is ["--version"] && c.Executable.EndsWith("mise", StringComparison.Ordinal), Results.Ok("2026.10.4 macos-arm64 (2026-10-07)\n"))
+            .WithFile("/Users/tester/.config/mise/config.toml", MiseConfig);
+
+        var result = await Draft(transport);
+
+        result.Summary.Should().EndWith("Found 1 dotfile(s) you can add. mise's config, one of them, lists 2 tool(s).");
+        var spec = transport.Files[$"{Source}/hermitcrab.yaml"];
+        spec.Should().Contain("# mise's config lists 2 tool(s).").And.Contain("#   chezmoi add ~/.config/mise/config.toml");
+        transport.Files[$"{Source}/.chezmoiscripts/run_onchange_after_install-mise-tools.sh.tmpl"].Should().Contain("mise install", "what the fixer looks for");
+        transport.Files[$"{Source}/.chezmoiscripts/run_onchange_after_install-mise-tools.ps1.tmpl"].Should().Contain("mise install");
+        transport.Files.Where(f => f.Key.StartsWith(Source, StringComparison.Ordinal)).Should().NotContain(f => f.Value.Contains("ghp_secret"));
+    }
+
+    [TestMethod]
+    public async Task Without_mise_its_config_writes_no_scripts()
+    {
+        var transport = Machine().WithFile("/Users/tester/.config/mise/config.toml", MiseConfig);
+
+        await Draft(transport);
+
+        transport.Files.Keys.Should().NotContain(k => k.Contains("mise-tools"), "mise --version didn't answer");
+    }
 }

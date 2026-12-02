@@ -19,6 +19,13 @@ internal static class ToolLocator
         : ["chezmoi", "/opt/homebrew/bin/chezmoi", "/usr/local/bin/chezmoi",
             $"{target.HomeDirectory}/.local/bin/chezmoi", $"{target.HomeDirectory}/bin/chezmoi"];
 
+    /// <summary>mise's installer puts it in <c>~/.local/bin</c> on every OS; Homebrew in its prefix; winget and Scoop
+    /// on PATH.</summary>
+    public static IReadOnlyList<string> Mise(TargetInfo target) => target.Os == TargetOs.Windows
+        ? ["mise", $"{target.HomeDirectory}\\.local\\bin\\mise.exe"]
+        : ["mise", $"{target.HomeDirectory}/.local/bin/mise", "/opt/homebrew/bin/mise", "/usr/local/bin/mise",
+            "/home/linuxbrew/.linuxbrew/bin/mise", $"{target.HomeDirectory}/.cargo/bin/mise"];
+
     public static IReadOnlyList<string> Gh(TargetInfo target) => target.Os == TargetOs.Windows
         ? ["gh"]
         : ["gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/home/linuxbrew/.linuxbrew/bin/gh"];

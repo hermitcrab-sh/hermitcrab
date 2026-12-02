@@ -29,7 +29,9 @@ public sealed record SetupResult(string? Problem, string? Summary = null)
 /// <param name="Dotfiles">Well-known dotfiles that exist here, as paths under the home directory.</param>
 /// <param name="Packages">How many packages the two files list.</param>
 /// <param name="Problem">Why the package manager couldn't say what's installed; a draft from this would be wrong.</param>
-public sealed record MachineScan(string? Brewfile, string? WingetConfiguration, IReadOnlyList<string> Dotfiles, int Packages, string? Problem = null);
+/// <param name="MiseTools">How many tools mise's config lists, when mise is here and has a config; null otherwise.
+/// The config itself is a dotfile, so it's among <paramref name="Dotfiles"/> to add, not copied.</param>
+public sealed record MachineScan(string? Brewfile, string? WingetConfiguration, IReadOnlyList<string> Dotfiles, int Packages, string? Problem = null, int? MiseTools = null);
 
 /// <summary>
 /// Gets a first-time user from nothing to a spec repo, through the tools HermitCrab already drives: clone one with
@@ -55,7 +57,7 @@ public static class RepoSetup
     [
         ".zshrc", ".zprofile", ".bashrc", ".bash_profile", ".gitconfig", ".vimrc", ".tmux.conf",
         ".config/ghostty/config", ".config/starship.toml", ".config/nvim/init.lua", ".config/wezterm/wezterm.lua",
-        ".config/fish/config.fish", ".wezterm.lua",
+        ".config/fish/config.fish", ".wezterm.lua", MiseConfigParser.TargetPath,
     ];
 
     /// <summary>Clone <paramref name="repo"/> (a GitHub username, or any repo URL) as the spec repo. When the repo has
@@ -199,6 +201,11 @@ public static class RepoSetup
         }
 
         var dotfiles = scan.Dotfiles.Count == 0 ? "" : $" Found {scan.Dotfiles.Count} dotfile(s) you can add.";
+        if (scan.MiseTools is { } tools)
+        {
+            dotfiles += $" mise's config, one of them, lists {tools} tool(s).";
+        }
+
         return new SetupResult(null, $"Drafted from this machine, as the {profile} profile: {scan.Packages} package(s).{dotfiles}{kept}");
     }
 
@@ -260,8 +267,18 @@ public static class RepoSetup
             }
         }
 
+        // mise's config is read only to count its tools: it's a dotfile, so it's named for the user to add with the rest.
+        int? miseTools = null;
+        onStep?.Invoke("Asking whether mise is here…");
+        var mise = await ToolLocator.RunAsync(transport, ToolLocator.Mise(target),
+            exe => new CommandRequest(exe, ["--version"]) { Timeout = TimeSpan.FromSeconds(20) }, ct).ConfigureAwait(false);
+        if (mise.Ok && await transport.ReadFileAsync(BackendResults.Combine(target.HomeDirectory, MiseConfigParser.TargetPath, target), ct).ConfigureAwait(false) is { } config)
+        {
+            miseTools = MiseConfigParser.Parse(config).Entries.Count;
+        }
+
         onStep?.Invoke("Looking for dotfiles…");
-        return new MachineScan(brewfile, winget, await FindDotfilesAsync(transport, target, ct).ConfigureAwait(false), packages, problem);
+        return new MachineScan(brewfile, winget, await FindDotfilesAsync(transport, target, ct).ConfigureAwait(false), packages, problem, miseTools);
     }
 
     /// <summary>The well-known dotfiles that exist here, as paths under the home directory.</summary>
@@ -304,6 +321,13 @@ public static class RepoSetup
             await WriteNewAsync(".chezmoiscripts/run_onchange_install-packages.ps1.tmpl", WingetScript).ConfigureAwait(false);
         }
 
+        // Both OSes' scripts: mise's config serves every machine. Each renders empty until the config is in the repo.
+        if (scan.MiseTools is not null)
+        {
+            await WriteNewAsync(MiseScriptName + ".sh.tmpl", MiseScript).ConfigureAwait(false);
+            await WriteNewAsync(MiseScriptName + ".ps1.tmpl", MiseWindowsScript).ConfigureAwait(false);
+        }
+
         async Task WriteNewAsync(string relative, string contents)
         {
             var path = BackendResults.Combine(sourceDirectory, relative, target);
@@ -321,6 +345,11 @@ public static class RepoSetup
         var text = new StringBuilder();
         text.Append("# What this machine should have, beyond the packages in the Brewfile and WinGet configuration.\n");
         text.Append("# Drafted by HermitCrab. Add notes, OS settings and manual steps as items below.\n");
+        if (scan.MiseTools is { } tools)
+        {
+            text.Append($"#\n# mise's config lists {tools} tool(s). Add it with the dotfiles below, and HermitCrab checks them as packages.\n");
+        }
+
         if (scan.Dotfiles.Count > 0)
         {
             text.Append("#\n# Dotfiles found here that chezmoi doesn't manage yet. Add the ones you want:\n");
@@ -439,6 +468,61 @@ public static class RepoSetup
         if ($LASTEXITCODE -ne 0) { $failed = $true }
         {{ end -}}
         if ($failed) { exit 1 }
+        {{ end -}}
+
+        """;
+
+    /// <summary>Where the mise install scripts go: after_, so in a whole apply mise reads the config chezmoi has just written.</summary>
+    internal const string MiseScriptName = ".chezmoiscripts/run_onchange_after_install-mise-tools";
+
+    // mise's config is a dotfile, so its name in the source carries chezmoi's attributes, and `include` needs that
+    // name. These are the ones `chezmoi add` gives it (private_ when ~/.config or the file isn't readable by others,
+    // .tmpl when added as a template). With none of them in the source, the script renders empty and chezmoi skips it.
+    // A template's hash is of what it renders here, so a profile's change to it runs the script again too.
+    private const string MiseConfigSource = """
+        {{- $config := "" -}}
+        {{- range $dir := list "dot_config" "private_dot_config" -}}
+        {{- range $mise := list "mise" "private_mise" -}}
+        {{- range $file := list "config.toml" "config.toml.tmpl" "private_config.toml" "private_config.toml.tmpl" -}}
+        {{- $path := joinPath $dir $mise $file -}}
+        {{- if and (not $config) (stat (joinPath $.chezmoi.sourceDir $path)) -}}{{- $config = $path -}}{{- end -}}
+        {{- end -}}{{- end -}}{{- end -}}
+        """;
+
+    private const string MiseConfigHash =
+        """{{ if hasSuffix ".tmpl" $config }}{{ includeTemplate $config $ | sha256sum }}{{ else }}{{ include $config | sha256sum }}{{ end }}""";
+
+    // mise may not be on the PATH chezmoi was started with (an SSH login's lacks ~/.local/bin), so its usual places
+    // go on it, as HermitCrab's own check looks there. The command stays `mise install`, which is what the fixer finds.
+    internal const string MiseScript = $$$"""
+        {{ if ne .chezmoi.os "windows" -}}
+        {{{MiseConfigSource}}}
+        {{ if $config -}}
+        #!/bin/sh
+        # Runs again whenever mise's config changes: {{{MiseConfigHash}}}
+        command -v mise >/dev/null 2>&1 || PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin:$PATH"
+        exec mise install
+        {{ end -}}
+        {{ end -}}
+
+        """;
+
+    // chezmoi starts a .ps1 with Windows PowerShell, so it hands itself to pwsh when that's installed, as a setting's
+    // script does (RepoActions.SetScript).
+    internal const string MiseWindowsScript = $$$"""
+        {{ if eq .chezmoi.os "windows" -}}
+        {{{MiseConfigSource}}}
+        {{ if $config -}}
+        # Runs again whenever mise's config changes: {{{MiseConfigHash}}}
+        $ErrorActionPreference = 'Stop'
+        if ($PSVersionTable.PSEdition -ne 'Core' -and (Get-Command pwsh -ErrorAction SilentlyContinue)) {
+            & pwsh -NoProfile -File $PSCommandPath
+            exit $LASTEXITCODE
+        }
+        if (-not (Get-Command mise -ErrorAction SilentlyContinue)) { $env:PATH = "$HOME\.local\bin;$env:PATH" }
+        mise install
+        exit $LASTEXITCODE
+        {{ end -}}
         {{ end -}}
 
         """;

@@ -10,12 +10,13 @@ graph LR
     C1[chezmoi status / diff] --> D[Dotfiles]
     C2[brew bundle check] --> P1[Mac packages]
     C3[winget configure test + export] --> P2[Windows packages]
+    C6[mise ls] --> P3[Dev tools in mise's config]
     C4[the item's check command] --> S[Settings]
     C5[fleet file ticks] --> M[Manual steps and wishes]
   end
   subgraph Fix["Fix: make it right"]
     A[chezmoi apply] --> F1[writes dotfiles]
-    A --> F2["runs run_onchange_ scripts → brew bundle / winget configure / setting scripts"]
+    A --> F2["runs run_onchange_ scripts → brew bundle / winget configure / mise install / setting scripts"]
   end
 ```
 
@@ -63,8 +64,11 @@ Which script fixes what:
 
 - **A setting:** the one its `apply:` names, by its path in the source repo
   (`.chezmoiscripts/run_onchange_caps-to-escape.sh`).
-- **A package:** the scripts in the source repo that mention `brew bundle` (Homebrew) or `winget configure`
-  (WinGet). If there's none, HermitCrab says so instead of guessing.
+- **A package:** the scripts in the source repo that mention `brew bundle` (Homebrew), `winget configure`
+  (WinGet) or `mise install` (mise; only this OS's script, `.ps1` on Windows and the other elsewhere). If there's
+  none, HermitCrab says so instead of guessing. A mise tool also applies `~/.config/mise/config.toml`, because
+  `mise install` installs what the config on disk lists; its install script is an `after_` one, so chezmoi writes the
+  config first, and the fix's preview shows what writing it would change.
 - **A dotfile:** `chezmoi apply ~/<path>` for that file alone.
 
 ## The item kinds
@@ -73,7 +77,7 @@ The spec (`hermitcrab.yaml`) lists five kinds of item:
 
 | Kind | Listed in | Checked by | Fixed by |
 | --- | --- | --- | --- |
-| `package` | The Brewfile or the WinGet configuration; the spec only adds a note | `brew bundle check` / `winget configure test` | `chezmoi apply`, which runs the package script |
+| `package` | The Brewfile, the WinGet configuration or mise's config; the spec only adds a note | `brew bundle check` / `winget configure test` / `mise ls` | `chezmoi apply`, which runs the package script |
 | `dotfile` | chezmoi's source; the spec only adds a note | `chezmoi status` / `diff` | `chezmoi apply` |
 | `setting` | The spec, with its own `check` and `apply` | The `check` command: exit 0 means in place | The `apply` script, run through chezmoi |
 | `manual` | The spec | A tick in this machine's fleet file | A person |
@@ -81,6 +85,12 @@ The spec (`hermitcrab.yaml`) lists five kinds of item:
 
 Packages and dotfiles stay in their own files, so there's never a second list to keep in sync. Anything the
 Brewfile lists shows up as an item even if the spec never mentions it.
+
+mise's config, `~/.config/mise/config.toml`, is different: it's itself a dotfile chezmoi manages
+(`dot_config/mise/config.toml` in the repo, or a `.tmpl`). So it's both a dotfile item, checked by chezmoi like any
+other, and the list of mise's tools: when chezmoi manages it, HermitCrab reads it as chezmoi would write it here
+(`chezmoi cat`) and every key of its `[tools]` table is a package with `backend: mise`. A tool's `os = [...]` limits
+its item to those OSes, as a spec item's `os:` does. See [HermitCrab and mise](hermitcrab-and-mise.md).
 
 A setting's `check` has to *compare*: `hidutil property --get UserKeyMapping` exits 0 whatever the mapping
 is, so it would always say ok. Something like `hidutil property --get UserKeyMapping | grep -q 0x700000029`
@@ -116,20 +126,23 @@ These came from recording real output (see `tests/HermitCrab.Engine.Tests/Fixtur
 | `brew bundle check` | Everything goes to stderr, mixed with warnings about the machine's own packages. | Reads only the `→ … needs to be installed` lines. Exit 1 with none of those means brew itself failed. |
 | `winget configure test` | Says only "in" or "not in" the described state, so it can't tell missing from wrong-version. | When something isn't in state, also runs `winget export --include-versions` to see what's actually installed. |
 | `chezmoi status` | Exits 0 even when files have drifted; `chezmoi verify` exits 1 but names no file. | Reads each line's second letter (what `chezmoi apply` would do): `A` is missing, `M` or `D` is drifted, and a file not listed is ok. Scripts are excluded. |
+| `mise ls --global --json` | Answers for the config on **disk**, which may differ from the repo's. A requested version that isn't installed is listed with `installed: false`; a tool the config doesn't ask for isn't listed at all. | Compares each tool's `requested_version` with what the repo's config asks for: same and installed is ok, not installed or not listed is missing, another version is drifted. Runs from the home directory, so a project's `mise.toml` doesn't count. |
 | A setting's `check` on Windows | Runs in PowerShell, where unquoted `echo not set` prints two lines. | Starts PowerShell with `-NonInteractive -OutputFormat Text`; quote your strings. |
 
 ## Package versions
 
-For each installed Homebrew formula or cask and each WinGet package, HermitCrab also shows the version installed
+For each installed Homebrew formula or cask, each WinGet package and each mise tool, HermitCrab also shows the version installed
 and the newest its package manager knows of, and marks it **↑** when there's an update. Other Brewfile entries
 (`mas`, `vscode`, `whalebrew`) get no versions. An available update is information, not a state: the Brewfile
 doesn't pin versions, so an outdated package stays **ok**. A WinGet resource that pins `settings.version` is
-different: installed at another version, it is **drifted**, as before. Nothing is installed or upgraded.
+different: installed at another version, it is **drifted**, as before. So is a mise tool whose config on this
+machine asks for another version than the repo's. Nothing is installed or upgraded.
 
 | Tool | Read with | Notes |
 | --- | --- | --- |
 | Homebrew | `brew info --json=v2 --installed`, beside `brew bundle check` | Its per-package `outdated` is what `brew outdated` says. Only the Brewfile's entries are shown, not their outdated dependencies. A cask that updates itself (`auto_updates`) isn't counted outdated. |
 | WinGet | `winget list`, beside `winget configure test` | Read as text (there's no structured output): columns from the header, which must be in English. |
+| mise | `mise outdated --json`, beside `mise ls` | Lists only tools with a newer version **within what the config asks for** (`node = "22"` stops at 22.x), as `mise upgrade` would install; a tool it leaves out is up to date. It asks each tool's source, through mise's cache, so offline the newest is unknown and the check stands. |
 
 "Newest" is only as fresh as the package manager's index. For Homebrew that's its last `brew update`, which the
 detail pane shows as a date (the newest of `.git/FETCH_HEAD` and the API files in its cache); HermitCrab never
@@ -155,6 +168,10 @@ machine's own config.
   `configuration.<profile>.dsc.yaml`. Each file is checked with its own `brew bundle check` (or `winget configure
   test`). A profile file's packages are only for that profile: on another machine they show as "can't check here".
   Versions are the machine's, read once, so a profile's packages show theirs like the shared file's.
+- **mise's tools** have no profile file: the config is a dotfile, so make it a template and put a profile's tools
+  inside `{{ if eq .profile "work" }}…{{ end }}`. HermitCrab reads it as rendered for this machine, so another
+  profile's tools aren't listed here at all, rather than showing as "can't check here". (mise's own
+  `config.<env>.toml` would need `MISE_ENV` set on every machine, a second place to keep the profile.)
 - **Spec items** take `profiles: [standard, …]`, which works like `os:`: an item for another profile is "can't check
   here", and no `profiles:` means every profile. A machine with no profile yet checks only what every profile shares,
   and HermitCrab warns that the repo has profiles.
@@ -216,6 +233,9 @@ the feature is on all the same.
 - `Brewfile` and `configuration.dsc.yaml`: the package lists, beside it, with `Brewfile.<profile>` and
   `configuration.<profile>.dsc.yaml` for packages only one profile has.
 - `.chezmoi.toml.tmpl`: chezmoi's config template, which asks which profile a machine is.
+- `dot_config/mise/config.toml` (or `.tmpl`): mise's config. It's a real dotfile, so it is **not** in
+  `.chezmoiignore`; `.chezmoiscripts/run_onchange_after_install-mise-tools.sh.tmpl` and `.ps1.tmpl` run
+  `mise install` when it changes.
 - `fleet/<hostname>.yaml`: where one machine stands, meaning its manual-step ticks and the last check's
   states. It's committed beside the spec, and rewritten only when a state or tick changes.
 
@@ -237,7 +257,7 @@ HermitCrab warns when they aren't ignored, and leaves them out of the item list.
 
 - **`ITransport`** is the only way the engine touches a machine. It runs everything locally today, and it's
   the seam where SSH goes in phase 2.
-- **`ItemCatalog`** merges the spec with the Brewfile, the WinGet configuration and chezmoi's file list.
+- **`ItemCatalog`** merges the spec with the Brewfile, the WinGet configuration, mise's config and chezmoi's file list.
 - **`Applicability`** decides "can't check here".
 - Each **`IBackend`** checks the items of one kind and returns one result per item. **`Checker`** runs them
   in parallel and streams the results.

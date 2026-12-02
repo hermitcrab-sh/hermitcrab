@@ -1,5 +1,6 @@
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Tests.Catalog;
 
@@ -208,5 +209,34 @@ public sealed class ItemCatalogTests
         result.Items.Should().ContainSingle().Which.Native!.File.Should().Be("Brewfile.minimal-dev");
         result.Diagnostics.Single().Message.Should().Be(
             "Item `jq` is for the minimal-dev profile in hermitcrab.yaml, but Brewfile.standard lists it too; it's checked only where hermitcrab.yaml says.");
+    }
+
+    /// <summary>mise's config can limit a tool to some OSes; elsewhere it's "can't check here", not missing.</summary>
+    [TestMethod]
+    public void A_native_entrys_os_limit_carries_to_its_item_unless_the_spec_sets_one()
+    {
+        var mise = MiseConfigParser.Parse("""
+            [tools]
+            ripgrep = { version = "15", os = ["linux"] }
+            fd = { version = "10", os = ["linux"] }
+            bat = { version = "0.25", os = ["windows"] }
+            """);
+
+        var items = ItemCatalog.Build(Spec("""
+            items:
+              - id: ripgrep
+                kind: package
+                backend: mise
+                note: Faster grep.
+              - id: fd
+                kind: package
+                backend: mise
+                os: [macos]
+            """), [mise]).Items;
+
+        items.Single(i => i.Id == "ripgrep").Item.Os.Should().Equal([TargetOs.Linux], "a spec item without os takes the config's");
+        items.Single(i => i.Id == "fd").Item.Os.Should().Equal([TargetOs.MacOS], "the spec's own os wins");
+        items.Single(i => i.Id == "bat").Item.Os.Should().Equal([TargetOs.Windows], "only the config lists it");
+        items.Should().OnlyContain(i => i.Item.Backend == PackageBackend.Mise);
     }
 }

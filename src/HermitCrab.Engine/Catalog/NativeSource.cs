@@ -1,4 +1,5 @@
 using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Catalog;
 
@@ -13,6 +14,9 @@ public enum NativeSourceKind
 
     /// <summary>The files chezmoi manages (<c>chezmoi managed</c>).</summary>
     Chezmoi,
+
+    /// <summary>mise's global config, <c>~/.config/mise/config.toml</c>, as chezmoi renders it for this machine.</summary>
+    MiseConfig,
 }
 
 /// <summary>One native file, read and parsed. A source that wasn't read on this machine (the WinGet YAML on a
@@ -27,6 +31,7 @@ public sealed record NativeSource(NativeSourceKind Kind, string Name, IReadOnlyL
     {
         NativeSourceKind.Brewfile => (ItemKind.Package, PackageBackend.Brew),
         NativeSourceKind.WingetConfiguration => (ItemKind.Package, PackageBackend.Winget),
+        NativeSourceKind.MiseConfig => (ItemKind.Package, PackageBackend.Mise),
         _ => (ItemKind.Dotfile, null),
     };
 
@@ -37,7 +42,7 @@ public sealed record NativeSource(NativeSourceKind Kind, string Name, IReadOnlyL
 }
 
 /// <summary>One thing a native file lists.</summary>
-/// <param name="Id">The package name (<c>git</c>, <c>homebrew/cask/ghostty</c>, <c>Microsoft.PowerToys</c>), or for a
+/// <param name="Id">The package name (<c>git</c>, <c>homebrew/cask/ghostty</c>, <c>Microsoft.PowerToys</c>, <c>npm:prettier</c>), or for a
 /// dotfile its path relative to the home directory with forward slashes (<c>.config/ghostty/config</c>).</param>
 public sealed record NativeEntry(string Id)
 {
@@ -55,4 +60,11 @@ public sealed record NativeEntry(string Id)
 
     /// <summary>The profile whose file lists it; null for the shared files.</summary>
     public string? Profile { get; init; }
+
+    /// <summary>The OSes the file itself limits it to (mise's <c>os = ["linux", "macos"]</c>); empty means every OS.</summary>
+    public IReadOnlyList<TargetOs> Os { get; init; } = [];
+
+    /// <summary>The versions the file asks for, as the package manager reports them back (<c>22</c>,
+    /// <c>prefix:1.21</c>); empty when the file doesn't name versions, as a Brewfile doesn't.</summary>
+    public IReadOnlyList<string> Requested { get; init; } = [];
 }

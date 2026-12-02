@@ -33,9 +33,12 @@ public static class Applicability
 
         if (item.Kind == ItemKind.Package && item.Backend is { } backend && !Runs(backend, target.Os))
         {
-            return backend == PackageBackend.Brew
-                ? $"Homebrew packages are checked on macOS and Linux; this machine runs {Name(target.Os)}."
-                : $"WinGet packages are checked on Windows; this machine runs {Name(target.Os)}.";
+            return backend switch
+            {
+                PackageBackend.Brew => $"Homebrew packages are checked on macOS and Linux; this machine runs {Name(target.Os)}.",
+                PackageBackend.Winget => $"WinGet packages are checked on Windows; this machine runs {Name(target.Os)}.",
+                _ => $"{backend} packages can't be checked on {Name(target.Os)}.",
+            };
         }
 
         if (item.Session == SessionRequirement.Local && !target.HasDesktopSession)
@@ -50,6 +53,7 @@ public static class Applicability
     {
         PackageBackend.Brew => os is TargetOs.MacOS or TargetOs.Linux,
         PackageBackend.Winget => os is TargetOs.Windows,
+        PackageBackend.Mise => os is TargetOs.MacOS or TargetOs.Linux or TargetOs.Windows,
         _ => false,
     };
 

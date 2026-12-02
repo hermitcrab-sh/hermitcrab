@@ -29,6 +29,9 @@ public enum PackageBackend
 {
     Brew,
     Winget,
+
+    /// <summary>mise's global config, <c>~/.config/mise/config.toml</c>: dev tools and their versions, on every OS.</summary>
+    Mise,
 }
 
 /// <summary>Where an item can be checked and fixed from.</summary>

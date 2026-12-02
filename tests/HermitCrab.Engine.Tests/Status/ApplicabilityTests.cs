@@ -80,4 +80,14 @@ public sealed class ApplicabilityTests
         Applicability.CantCheckHere(both, MacDesktop, "home")!.Summary.Should().Be("Only for the standard and work profiles; this machine is home.");
         Applicability.CantCheckHere(Item(new SpecItem("any", ItemKind.Manual)), MacDesktop).Should().BeNull("no profiles means every profile");
     }
+
+    [TestMethod]
+    public void A_mise_tool_is_checked_on_every_os()
+    {
+        var node = Item(new SpecItem("node", ItemKind.Package) { Backend = PackageBackend.Mise });
+
+        Applicability.CantCheckHere(node, MacDesktop).Should().BeNull();
+        Applicability.CantCheckHere(node, WindowsDesktop).Should().BeNull();
+        Applicability.CantCheckHere(node, MacDesktop with { Os = TargetOs.Linux }).Should().BeNull();
+    }
 }

@@ -51,7 +51,8 @@ public sealed record FixOutcome(bool Ok, string Summary, string Output)
 /// <list type="bullet">
 /// <item>A dotfile: <c>chezmoi apply ~/path</c> for that file.</item>
 /// <item>A setting: the chezmoi script its <c>apply</c> names, by source path.</item>
-/// <item>A package: the scripts in the source repo that mention <c>brew bundle</c> or <c>winget configure</c>.</item>
+/// <item>A package: the scripts in the source repo that mention <c>brew bundle</c>, <c>winget configure</c> or
+/// <c>mise install</c>; for mise, its config file too.</item>
 /// </list>
 /// A script whose contents haven't changed won't run again on its own, so its state entry is deleted first.
 /// Which bucket holds it depends on the script (see docs/how-it-works.md); the mechanism was tested against
@@ -68,6 +69,7 @@ public sealed class Fixer
     {
         [PackageBackend.Brew] = ("brew bundle", "Homebrew"),
         [PackageBackend.Winget] = ("winget configure", "WinGet"),
+        [PackageBackend.Mise] = ("mise install", "mise"),
     };
 
     /// <summary>Work out what fixes the drifted and missing results. Everything else is left alone.</summary>
@@ -115,11 +117,15 @@ public sealed class Fixer
     }
 
     /// <summary>What applying the plan would change in the dotfiles, without changing anything:
-    /// <c>chezmoi apply --dry-run --verbose</c> over the plan's dotfile targets. Script re-runs don't appear in a
+    /// <c>chezmoi apply --dry-run --verbose</c> over the plan's dotfile targets and mise's config. Script re-runs don't appear in a
     /// dry run (their state is only cleared when the plan is applied), so the plan's own descriptions cover those.</summary>
     public async Task<string> PreviewAsync(FixPlan plan, CheckContext context, CancellationToken ct = default)
     {
-        var files = plan.Actions.Where(a => a.ClearState.Count == 0 && a.Items.All(i => i.Kind == ItemKind.Dotfile)).Select(a => a.Target).ToList();
+        // mise's config is a file too, written to fix its tools, so what that would change in it is shown.
+        var miseConfig = BackendResults.Combine(context.Target.HomeDirectory, MiseConfigParser.TargetPath, context.Target);
+        var files = plan.Actions
+            .Where(a => a.ClearState.Count == 0 && (a.Items.All(i => i.Kind == ItemKind.Dotfile) || a.Target == miseConfig))
+            .Select(a => a.Target).ToList();
         if (files.Count == 0)
         {
             return "";
@@ -243,7 +249,11 @@ public sealed class Fixer
                 continue;
             }
 
-            var installers = scripts.Where(s => contents[s].Contains(marker.Marker, StringComparison.Ordinal)).ToList();
+            // mise's config serves every OS, so a repo has its script for each; only this OS's would run here.
+            var installers = scripts
+                .Where(s => contents[s].Contains(marker.Marker, StringComparison.Ordinal))
+                .Where(s => backend != PackageBackend.Mise || IsPowerShell(s) == (context.Target.Os == TargetOs.Windows))
+                .ToList();
             if (installers.Count == 0)
             {
                 refused.Add(Refuse(package,
@@ -252,6 +262,17 @@ public sealed class Fixer
             }
 
             actions.AddRange(installers.Select(s => Rerun(s, package.Item)));
+
+            // mise installs what the config on disk lists, so the repo's config goes there first; the script is an
+            // after_ one, which chezmoi runs once the files are written.
+            if (backend == PackageBackend.Mise)
+            {
+                actions.Add(new FixAction(
+                    $"Write ~/{MiseConfigParser.TargetPath} from the source where it differs, replacing any edits made on disk",
+                    BackendResults.Combine(context.Target.HomeDirectory, MiseConfigParser.TargetPath, context.Target),
+                    [],
+                    [package.Item]));
+            }
         }
     }
 
@@ -264,6 +285,8 @@ public sealed class Fixer
                 ClearState = [.. g.SelectMany(a => a.ClearState).Distinct()],
                 Items = [.. g.SelectMany(a => a.Items).Distinct()],
             })];
+
+    private static bool IsPowerShell(ChezmoiScript script) => script.TargetName.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase);
 
     private static ItemResult Refuse(ItemResult result, string why) => result with { Summary = $"Can't fix: {why}" };
 

@@ -53,9 +53,10 @@ public sealed partial class RepoActions(Workspace workspace)
         return [.. found.Where(f => !managed.Contains(f))];
     }
 
-    /// <summary>Take packages out of the Brewfile or WinGet configuration, so other machines don't get them. They
-    /// stay installed here. Every file is worked out before any is written, and each is read back to prove that
-    /// exactly those entries went: anything that can't be taken out cleanly is refused, not guessed at.</summary>
+    /// <summary>Take packages out of the Brewfile, WinGet configuration or mise's config, so other machines don't get
+    /// them. They stay installed here. Every file is worked out before any is written, and each is read back to prove
+    /// that exactly those entries went: anything that can't be taken out cleanly is refused, not guessed at. mise's
+    /// config is edited in its source (a template's too), which chezmoi names.</summary>
     public async Task<SetupResult> LeaveOutAsync(IReadOnlyList<CatalogItem> packages, CancellationToken ct = default)
     {
         if (packages.Count == 0)
@@ -75,16 +76,40 @@ public sealed partial class RepoActions(Workspace workspace)
         foreach (var group in packages.GroupBy(p => $"{p.Item.Backend}/{p.Native!.File}", sameFile))
         {
             var first = group.First();
-            var brew = first.Item.Backend == PackageBackend.Brew;
-            var name = first.Native!.File ?? (brew ? Workspace.BrewfileName : Workspace.WingetConfigurationName);
-            var path = BackendResults.Combine(Context.SourceDirectory, name, Context.Target);
+            var backend = first.Item.Backend;
+            string name, path;
+            if (backend == PackageBackend.Mise)
+            {
+                if (await MiseConfigSourceAsync(ct).ConfigureAwait(false) is not { } source)
+                {
+                    return new SetupResult($"chezmoi couldn't say where ~/{MiseConfigParser.TargetPath} is in the spec repo.");
+                }
+
+                if (source.Contains("encrypted_", StringComparison.Ordinal))
+                {
+                    return new SetupResult($"mise's config is encrypted in the spec repo; take {first.Id} out with chezmoi edit ~/{MiseConfigParser.TargetPath}.");
+                }
+
+                (name, path) = ("mise's config", source);
+            }
+            else
+            {
+                name = first.Native!.File ?? (backend == PackageBackend.Brew ? Workspace.BrewfileName : Workspace.WingetConfigurationName);
+                path = BackendResults.Combine(Context.SourceDirectory, name, Context.Target);
+            }
+
             if (await Context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false) is not { } text)
             {
                 return new SetupResult($"There's no {name} in the spec repo.");
             }
 
             var ids = group.Select(p => p.Native!.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var (updated, problem) = brew ? WithoutBrewEntries(text, ids, name) : WithoutWingetPackages(text, ids, name);
+            var (updated, problem) = backend switch
+            {
+                PackageBackend.Brew => WithoutBrewEntries(text, ids, name),
+                PackageBackend.Mise => WithoutMiseTools(text, ids),
+                _ => WithoutWingetPackages(text, ids, name),
+            };
             if (problem is not null)
             {
                 return new SetupResult(problem);
@@ -98,9 +123,56 @@ public sealed partial class RepoActions(Workspace workspace)
             await Context.Transport.WriteFileAsync(path, text, ct).ConfigureAwait(false);
         }
 
+        // mise's config is also this machine's: once chezmoi applies it, mise stops putting the tool on PATH here.
+        var mise = packages.Any(p => p.Item.Backend == PackageBackend.Mise)
+            ? $" chezmoi apply takes it out of ~/{MiseConfigParser.TargetPath} here too, so mise stops providing it."
+            : "";
         return new SetupResult(null, packages.Count == 1
-            ? $"Left {packages[0].Id} out of the repo. It stays installed on this machine."
-            : $"Left {packages.Count} packages out of the repo. They stay installed on this machine.");
+            ? $"Left {packages[0].Id} out of the repo. It stays installed on this machine.{mise}"
+            : $"Left {packages.Count} packages out of the repo. They stay installed on this machine.{mise}");
+    }
+
+    // The source file chezmoi writes ~/.config/mise/config.toml from: dot_config/mise/config.toml, a .tmpl, private_….
+    private async Task<string?> MiseConfigSourceAsync(CancellationToken ct)
+    {
+        var target = BackendResults.Combine(Context.Target.HomeDirectory, MiseConfigParser.TargetPath, Context.Target);
+        var run = await ToolLocator.RunAsync(Context.Transport, ToolLocator.Chezmoi(Context.Target),
+            exe => new CommandRequest(exe, ["--source", Context.SourceDirectory, "--no-tty", "source-path", target]) { Timeout = GitTimeout }, ct).ConfigureAwait(false);
+        return run.Ok && run.Stdout.Trim() is { Length: > 0 } path ? path : null;
+    }
+
+    /// <summary>mise's config without <paramref name="ids"/>: each tool's own lines, a <c>[tools.&lt;name&gt;]</c> table
+    /// with its header. In a template's source a tool must be written out as it renders, or it's refused.</summary>
+    internal static (string? Text, string? Problem) WithoutMiseTools(string config, IReadOnlySet<string> ids)
+    {
+        const string name = "mise's config";
+        var before = MiseConfigParser.ReadTools(config);
+        var found = before.Where(t => ids.Contains(t.Entry.Id)).ToList();
+        if (ids.FirstOrDefault(id => !found.Any(t => string.Equals(t.Entry.Id, id, StringComparison.OrdinalIgnoreCase))) is { } absent)
+        {
+            return (null, $"Couldn't find {absent} written out in the source of {name}; edit it by hand.");
+        }
+
+        var lines = config.Split('\n').ToList();
+        var drop = new SortedSet<int>();
+        foreach (var (_, first, end) in found)
+        {
+            for (var at = first; at < end; at++)
+            {
+                drop.Add(at);
+            }
+        }
+
+        foreach (var at in drop.Reverse())
+        {
+            lines.RemoveAt(at);
+        }
+
+        var text = string.Join('\n', lines);
+        var after = MiseConfigParser.ReadTools(text);
+        return after.Any(t => ids.Contains(t.Entry.Id)) || after.Count != before.Count - found.Count
+            ? (null, $"Couldn't take that out of {name} cleanly; edit it by hand.")
+            : (text, null);
     }
 
     internal static (string? Text, string? Problem) WithoutBrewEntries(string brewfile, IReadOnlySet<string> ids, string name = Workspace.BrewfileName)

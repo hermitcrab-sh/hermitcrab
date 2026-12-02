@@ -14,7 +14,7 @@ namespace HermitCrab.Engine.Backends;
 /// <param name="Fleet">This machine's fleet state, for manual ticks.</param>
 public sealed record CheckContext(ITransport Transport, TargetInfo Target, string SourceDirectory, FleetState Fleet)
 {
-    /// <summary>The tools turned off in Settings › Backends, by name (<c>chezmoi</c>, <c>brew</c>, <c>winget</c>).</summary>
+    /// <summary>The tools turned off in Settings › Backends, by name (<c>chezmoi</c>, <c>brew</c>, <c>winget</c>, <c>mise</c>).</summary>
     public IReadOnlySet<string> DisabledBackends { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>This machine's profile, from chezmoi's data; null when it has none (or the repo has no profiles).</summary>

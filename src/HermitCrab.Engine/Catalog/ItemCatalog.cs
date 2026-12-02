@@ -83,6 +83,11 @@ public static class ItemCatalog
             }
 
             var merged = native.Session == SessionRequirement.Local ? item with { Session = SessionRequirement.Local } : item;
+            if (merged.Os.Count == 0 && native.Os.Count > 0)
+            {
+                merged = merged with { Os = native.Os };
+            }
+
             if (merged.Profiles.Count == 0 && ProfilesOf(matching) is { Count: > 0 } listedFor)
             {
                 merged = merged with { Profiles = listedFor };
@@ -103,7 +108,7 @@ public static class ItemCatalog
             var entry = entries.OrderBy(e => Preference(e, profile)).First();
             var item = kind == ItemKind.Dotfile
                 ? new SpecItem(entry.Id, kind) { Path = "~/" + entry.Id, Session = entry.Session }
-                : new SpecItem(entry.Id, kind) { Backend = backend, Session = entry.Session, Profiles = ProfilesOf(entries) };
+                : new SpecItem(entry.Id, kind) { Backend = backend, Session = entry.Session, Profiles = ProfilesOf(entries), Os = entry.Os };
             items.Add(new CatalogItem(item, entry));
         }
 

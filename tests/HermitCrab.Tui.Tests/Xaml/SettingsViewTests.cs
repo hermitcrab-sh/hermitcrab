@@ -95,7 +95,7 @@ public sealed class SettingsViewTests
         using var rig = await Build();
         await using var window = await OpenSettings(rig, probed: false);
 
-        var screen = await window.WaitFor("Looking for chezmoi, brew and winget…");
+        var screen = await window.WaitFor("Looking for chezmoi, brew, winget and mise…");
         screen.Find("NAME").Should().BeNull();
         screen.Find("[x] Run all checks on launch").Should().NotBeNull("the general settings are there already");
 

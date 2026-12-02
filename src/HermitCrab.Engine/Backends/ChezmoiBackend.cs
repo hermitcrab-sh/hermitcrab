@@ -83,6 +83,18 @@ public sealed class ChezmoiBackend : IBackend
             : (null, run.Failure == CliFailure.ExitCode ? BackendResults.FirstLine(run.Message("chezmoi managed failed.")) : BackendResults.Why(run, "chezmoi"));
     }
 
+    /// <summary>What chezmoi would write to a managed file here: <c>chezmoi cat</c>, with a template rendered for this
+    /// machine (its OS, its profile). <paramref name="relativePath"/> is under the home directory, forward slashes.
+    /// Null, with the reason, when chezmoi can't say.</summary>
+    public static async Task<(string? Text, string? Failure)> CatAsync(CheckContext context, string relativePath, CancellationToken ct = default)
+    {
+        var path = BackendResults.Combine(context.Target.HomeDirectory, relativePath, context.Target);
+        var run = await RunAsync(context, ["cat", path], ct).ConfigureAwait(false);
+        return run.Ok
+            ? (run.Stdout, null)
+            : (null, run.Failure == CliFailure.ExitCode ? BackendResults.FirstLine(run.Message("chezmoi cat failed.")) : BackendResults.Why(run, "chezmoi"));
+    }
+
     private static ItemResult Judge(CatalogItem item, char action) => action switch
     {
         'A' => new ItemResult(item, ItemState.Missing, "Not on disk; chezmoi apply would create it."),

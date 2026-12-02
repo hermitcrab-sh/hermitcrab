@@ -449,4 +449,22 @@ public sealed class ControlBindingTests
         await shell.ShowViewAsync(ShellView.Settings);
         shell.View.Should().Be(ShellView.Status, "with no preferences to edit, Settings doesn't open");
     }
+
+    /// <summary>mise's config stands for its tools in the tree, under its home path, with their worst state.</summary>
+    [TestMethod]
+    public async Task Mises_tools_get_their_config_in_the_repo_tree()
+    {
+        var node = StatusRig.Catalog(new SpecItem("node", ItemKind.Package) { Backend = PackageBackend.Mise }, "node");
+        var go = StatusRig.Catalog(new SpecItem("go", ItemKind.Package) { Backend = PackageBackend.Mise }, "go");
+        var rig = StatusRig.Build(items: [StatusRig.Git, node, go]);
+        rig.Backend.Answers["go"] = (ItemState.Drifted, "mise's config here asks for \"1.24\"; the repo's asks for \"1.25\".", null);
+        await rig.Status.CheckAsync();
+
+        var files = RepoTree.Files(rig.Status);
+
+        files.Select(f => f.Name).Should().Equal("hermitcrab.yaml", "Brewfile", ".config/mise/config.toml", "fleet/test-mac.yaml");
+        var mise = files.Single(f => f.Name == ".config/mise/config.toml");
+        mise.Items.Select(i => i.Id).Should().Equal("node", "go");
+        mise.Worst.Should().Be(DisplayGroup.Drifted);
+    }
 }

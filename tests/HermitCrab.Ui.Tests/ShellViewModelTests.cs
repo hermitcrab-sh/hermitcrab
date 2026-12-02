@@ -326,6 +326,20 @@ public sealed class ShellViewModelTests
     }
 
     [TestMethod]
+    public async Task X_on_a_mise_tool_names_the_repos_mise_config()
+    {
+        var node = new HermitCrab.Engine.Catalog.CatalogItem(new HermitCrab.Engine.Spec.SpecItem("node", HermitCrab.Engine.Spec.ItemKind.Package) { Backend = HermitCrab.Engine.Spec.PackageBackend.Mise }, new HermitCrab.Engine.Catalog.NativeEntry("node"));
+        var rig = StatusRig.Build(items: [node]);
+        await rig.Status.CheckAsync();
+        var shell = new ShellViewModel(rig.Status, () => { }) { LeaveOut = _ => Task.CompletedTask };
+        rig.Status.Selected = rig.Status.Items.Single();
+
+        await shell.HandleKeyAsync(KeyPress.Of('x'));
+
+        rig.Status.Message.Should().Be("Press x again to take node out of the repo's mise config, so other machines don't get it. It stays installed here.");
+    }
+
+    [TestMethod]
     public async Task X_isnt_offered_for_a_package_the_spec_names()
     {
         var rig = StatusRig.Build();

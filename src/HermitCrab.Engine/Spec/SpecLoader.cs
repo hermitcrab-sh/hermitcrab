@@ -100,6 +100,7 @@ public static class SpecLoader
         {
             ["brew"] = PackageBackend.Brew,
             ["winget"] = PackageBackend.Winget,
+            ["mise"] = PackageBackend.Mise,
         };
 
         private static readonly Dictionary<string, SessionRequirement> Sessions = new()
@@ -269,7 +270,7 @@ public static class SpecLoader
                     Warning($"{label}: no `apply` script, so HermitCrab can check this setting but not fix it.", At(map));
                     break;
                 case ItemKind.Package when backend is null && !fields.ContainsKey("backend"):
-                    Error($"{label}: a package needs a `backend` (brew or winget) saying which file lists it.", At(map));
+                    Error($"{label}: a package needs a `backend` (brew, winget or mise) saying which file lists it.", At(map));
                     break;
                 case ItemKind.Dotfile when path is null:
                     Error($"{label}: a dotfile needs the `path` chezmoi manages, such as ~/.zshrc.", At(map));

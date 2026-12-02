@@ -170,6 +170,21 @@ public sealed class Workspace
             }
 
             sources.Add(managed);
+
+            // mise's config is a dotfile, and may be a template: its tools are what chezmoi would write here, so a
+            // profile's tools come from the template's own conditions rather than a file of their own.
+            if (managed.Entries.Any(e => e.Id == MiseConfigParser.TargetPath))
+            {
+                var (config, catFailure) = await ChezmoiBackend.CatAsync(context, MiseConfigParser.TargetPath, ct).ConfigureAwait(false);
+                if (config is not null)
+                {
+                    sources.Add(MiseConfigParser.Parse(config));
+                }
+                else
+                {
+                    diagnostics.Add(Warning($"mise's tools aren't listed: chezmoi couldn't render ~/{MiseConfigParser.TargetPath}: {catFailure}"));
+                }
+            }
         }
         else
         {

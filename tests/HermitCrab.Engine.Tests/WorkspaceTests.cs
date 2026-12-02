@@ -333,4 +333,37 @@ var on = new DateOnly(2026, 10, 29);
             "chezmoi manages HermitCrab's own files as dotfiles (Brewfile.standard). " +
             "Add hermitcrab.yaml, Brewfile, configuration.dsc.yaml, Brewfile.*, configuration.*.dsc.yaml and fleet/** to .chezmoiignore.");
     }
+
+    /// <summary>mise's config is a dotfile, maybe a template: its tools are what chezmoi renders for this machine.</summary>
+    [TestMethod]
+    public async Task Mises_tools_come_from_its_config_as_chezmoi_renders_it()
+    {
+        var transport = new FakeTransport()
+            .Expect(c => Chezmoi(c, "managed"), Results.Ok(".zshrc\n.config/mise/config.toml\n"))
+            .Expect(c => Chezmoi(c, "cat"), Results.Ok("[tools]\nnode = \"22\"\n\"npm:prettier\" = \"latest\"\n"));
+
+        var load = await Workspace.LoadAsync(transport, "/repo");
+
+        load.Workspace!.Items.Select(i => (i.Id, i.Item.Backend)).Should().Equal(
+            (".zshrc", null), (".config/mise/config.toml", null), ("node", PackageBackend.Mise), ("npm:prettier", PackageBackend.Mise));
+        transport.Calls.Single(c => Chezmoi(c, "cat")).Arguments.Should().Equal("--source", "/repo", "--no-tty", "cat", "/Users/tester/.config/mise/config.toml");
+    }
+
+    [TestMethod]
+    public async Task A_mise_config_chezmoi_cant_render_is_a_warning_and_one_it_doesnt_manage_isnt_read()
+    {
+        var broken = new FakeTransport()
+            .Expect(c => Chezmoi(c, "managed"), Results.Ok(".config/mise/config.toml\n"))
+            .Expect(c => Chezmoi(c, "cat"), Results.Fail("chezmoi: template: dot_config/mise/config.toml.tmpl:3: function \"nope\" not defined"));
+
+        var load = await Workspace.LoadAsync(broken, "/repo");
+
+        load.Workspace!.Items.Should().NotContain(i => i.Item.Backend == PackageBackend.Mise);
+        load.Diagnostics.Select(d => d.Message).Should().Contain(
+            "mise's tools aren't listed: chezmoi couldn't render ~/.config/mise/config.toml: chezmoi: template: dot_config/mise/config.toml.tmpl:3: function \"nope\" not defined");
+
+        var unmanaged = Repo();
+        await Workspace.LoadAsync(unmanaged);
+        unmanaged.Calls.Should().NotContain(c => Chezmoi(c, "cat"));
+    }
 }

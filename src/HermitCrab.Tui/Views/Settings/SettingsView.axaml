@@ -114,7 +114,7 @@
         <Panel DockPanel.Dock="Top" Margin="1,0">
           <StackPanel Margin="0,0,0,1" Orientation="Horizontal" IsVisible="{Binding IsProbing}">
             <TextBlock Classes="busy" Text="{Binding Frame, Source={x:Static hc:BusySpinner.Shared}}" />
-            <TextBlock Classes="muted" Text=" Looking for chezmoi, brew and winget…" />
+            <TextBlock Classes="muted" Text=" Looking for chezmoi, brew, winget and mise…" />
           </StackPanel>
           <!-- enabled (3), NAME (11), VERSION (12), PATH, after a cell of padding. -->
           <Grid ColumnDefinitions="1,3,11,12,*" IsVisible="{Binding !IsProbing}">
