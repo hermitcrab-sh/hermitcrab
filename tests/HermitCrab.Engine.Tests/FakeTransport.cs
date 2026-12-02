@@ -53,6 +53,10 @@ internal sealed class FakeTransport : ITransport
     public FakeTransport Expect(string executable, string[] argumentPrefix, CliResult result) =>
         Expect(c => c.Executable == executable && c.Arguments.Take(argumentPrefix.Length).SequenceEqual(argumentPrefix), result);
 
+    /// <inheritdoc cref="Expect(string,string[],CliResult)"/>
+    public FakeTransport Expect(string executable, string[] argumentPrefix, Func<CommandRequest, CliResult> result) =>
+        Expect(c => c.Executable == executable && c.Arguments.Take(argumentPrefix.Length).SequenceEqual(argumentPrefix), result);
+
     /// <summary>A chezmoi whose <c>init</c> keeps the profile a <c>--promptChoice</c> answers, as the real one does
     /// through its config: a profile already saved stays unless <c>--prompt</c> asks again (chezmoi 2.73.3), and
     /// <c>chezmoi data</c> gives it back with the config file's path.</summary>

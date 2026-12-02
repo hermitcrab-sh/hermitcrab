@@ -47,6 +47,9 @@ public sealed partial class WelcomeViewModel(
             "A chezmoi source folder with a hermitcrab.yaml. It's saved as the Spec repo setting.", "Path to the folder"),
     ];
 
+    /// <summary>What the status screen says after a clone: the repo is here, and setting the machine up is next.</summary>
+    public const string SetUpNext = "S sets this machine up: one chezmoi apply for everything.";
+
     /// <summary>What the help says while the repo's profiles are offered.</summary>
     public const string ProfileHelp =
         "The repo has profiles. Which kind of machine is this? It decides which packages and items apply here; chezmoi keeps the answer in this machine's config.";
@@ -186,7 +189,7 @@ public sealed partial class WelcomeViewModel(
                         break;
                     }
 
-                    await FinishAsync(cloned, guide: false);
+                    await FinishAsync(cloned with { Summary = $"{cloned.Summary} {SetUpNext}" }, guide: false);
                     break;
                 default:
                     Step = "Starting…";
@@ -215,7 +218,7 @@ public sealed partial class WelcomeViewModel(
             if (chosen.Ok)
             {
                 ProfileChoices = [];
-                chosen = chosen with { Summary = $"{_cloned} {chosen.Summary}".Trim() };
+                chosen = chosen with { Summary = $"{_cloned} {chosen.Summary} {SetUpNext}".Trim() };
             }
 
             await FinishAsync(chosen, guide: false);

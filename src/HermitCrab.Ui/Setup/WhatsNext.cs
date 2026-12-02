@@ -20,16 +20,28 @@ public static class WhatsNext
     public static async Task<IReadOnlyList<WhatsNextRow>?> LoadAsync(RepoActions actions, CancellationToken ct = default)
     {
         var found = await actions.FindDotfilesAsync(ct);
-        return For(found.Count, actions.ManagesDotfiles, await actions.StateAsync(ct));
+        return For(found.Count, actions.ManagesDotfiles, await actions.StateAsync(ct), actions.NotRightHere);
     }
 
-    public static IReadOnlyList<WhatsNextRow>? For(int dotfilesFound, bool managesDotfiles, RepoState state)
+    /// <param name="notRightHere">How many items this machine's last check left not right; null when it was never
+    /// checked here. Above 0 or null, the panel first offers to set the machine up, which a repo just cloned needs.</param>
+    public static IReadOnlyList<WhatsNextRow>? For(int dotfilesFound, bool managesDotfiles, RepoState state, int? notRightHere = 0)
     {
         var dotfilesDone = managesDotfiles || dotfilesFound == 0;
         var savedDone = state.IsRepo && state.Changed == 0 && state.Remote is not null;
-        if (dotfilesDone && savedDone)
+        var setUpDone = notRightHere == 0;
+        if (dotfilesDone && savedDone && setUpDone)
         {
             return null;
+        }
+
+        IReadOnlyList<WhatsNextRow> setUp = setUpDone ? [] :
+        [
+            new("S", "Set up this machine", notRightHere is { } n ? $"{n} item(s) not right yet" : "nothing applied here yet", false),
+        ];
+        if (dotfilesDone && savedDone)
+        {
+            return setUp;
         }
 
         var saved = !state.IsRepo ? "not in git yet"
@@ -38,6 +50,7 @@ public static class WhatsNext
             : "saved";
         return
         [
+            .. setUp,
             new("g", "Add your dotfiles", managesDotfiles ? "done" : dotfilesDone ? "none found" : $"{dotfilesFound} found on this machine", dotfilesDone),
             new("g", "Save this repo", saved, savedDone),
             new("", "Set up another machine", savedDone ? "run HermitCrab there and choose Clone" : "after you've pushed", false),

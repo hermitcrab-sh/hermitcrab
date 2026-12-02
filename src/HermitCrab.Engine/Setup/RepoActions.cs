@@ -5,6 +5,7 @@ using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Fleet;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Toolchains;
 using HermitCrab.Engine.Transport;
 
@@ -45,6 +46,11 @@ public sealed partial class RepoActions(Workspace workspace)
 
     /// <summary>The spec repo holds at least one dotfile.</summary>
     public bool ManagesDotfiles => workspace.Items.Any(i => i.Kind == ItemKind.Dotfile);
+
+    /// <summary>How many items this machine's last check found drifted, missing or unable to be checked, from its fleet
+    /// file; null when it has never been checked here, as on a machine the repo was just cloned to.</summary>
+    public int? NotRightHere => Context.Fleet.Results.Count == 0 ? null
+        : Context.Fleet.Results.Values.Count(r => r.State is ItemState.Drifted or ItemState.Missing or ItemState.CheckFailed);
 
     /// <summary>Well-known dotfiles that exist on this machine and chezmoi doesn't manage yet.</summary>
     public async Task<IReadOnlyList<string>> FindDotfilesAsync(CancellationToken ct = default)
@@ -615,7 +621,7 @@ public sealed partial class RepoActions(Workspace workspace)
             }
         }
 
-        return tool.Winget is { } package ? await AddWingetPackageAsync(package, writes, also, required: windows, ct).ConfigureAwait(false) : null;
+        return tool.Winget is { } package && !tool.WingetByScript ? await AddWingetPackageAsync(package, writes, also, required: windows, ct).ConfigureAwait(false) : null;
     }
 
     // A formula line at the end of the Brewfile; a new Brewfile, its install script and its ignore line when there's none
@@ -633,7 +639,7 @@ public sealed partial class RepoActions(Workspace workspace)
 
             writes.Add((path, $"brew \"{formula}\"\n"));
             also.Add($"a Brewfile with {formula}");
-            await AddNewAsync(".chezmoiscripts/run_onchange_install-packages.sh.tmpl", RepoSetup.BrewScript, writes, ct).ConfigureAwait(false);
+            await AddNewAsync(RepoSetup.PackageScriptName + ".sh.tmpl", RepoSetup.BrewScript, writes, ct).ConfigureAwait(false);
             await IgnoreAsync(Workspace.BrewfileName, writes, ct).ConfigureAwait(false);
             return null;
         }
@@ -670,7 +676,7 @@ public sealed partial class RepoActions(Workspace workspace)
 
             writes.Add((path, RepoSetup.WingetConfiguration([(package, "winget")])));
             also.Add($"a WinGet configuration with {package}");
-            await AddNewAsync(".chezmoiscripts/run_onchange_install-packages.ps1.tmpl", RepoSetup.WingetScript, writes, ct).ConfigureAwait(false);
+            await AddNewAsync(RepoSetup.PackageScriptName + ".ps1.tmpl", RepoSetup.WingetScript, writes, ct).ConfigureAwait(false);
             await IgnoreAsync(Workspace.WingetConfigurationName, writes, ct).ConfigureAwait(false);
             return null;
         }

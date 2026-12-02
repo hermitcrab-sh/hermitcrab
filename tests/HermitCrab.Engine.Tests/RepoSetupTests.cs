@@ -78,7 +78,7 @@ public sealed class RepoSetupTests
         transport.Files[$"{Source}/Brewfile"].Should().Be(Dump);
         BrewfileParser.Parse(transport.Files[$"{Source}/Brewfile"]).Entries.Should().HaveCount(2);
         transport.Files[$"{Source}/.chezmoiignore"].Should().Be("hermitcrab.yaml\nBrewfile\nconfiguration.dsc.yaml\nBrewfile.*\nconfiguration.*.dsc.yaml\nfleet/**\n");
-        transport.Files[$"{Source}/.chezmoiscripts/run_onchange_install-packages.sh.tmpl"].Should().Contain("brew bundle", "what the fixer looks for");
+        transport.Files[$"{Source}/.chezmoiscripts/run_onchange_before_install-packages.sh.tmpl"].Should().Contain("brew bundle", "what the fixer looks for");
         SpecLoader.Parse(transport.Files[$"{Source}/hermitcrab.yaml"]).Diagnostics.Should().BeEmpty();
     }
 
@@ -195,7 +195,7 @@ public sealed class RepoSetupTests
 
         result.Summary.Should().Be("Drafted from this machine, as the standard profile: 2 package(s).");
         transport.Files[@"C:\src\configuration.dsc.yaml"].Should().Contain("id: Git.Git");
-        transport.Files.Keys.Should().Contain(k => k.EndsWith("run_onchange_install-packages.ps1.tmpl", StringComparison.Ordinal));
+        transport.Files.Keys.Should().Contain(k => k.EndsWith("run_onchange_before_install-packages.ps1.tmpl", StringComparison.Ordinal));
         transport.Files.Keys.Should().NotContain(k => k.Contains("hermitcrab-export"), "the export is a temporary file");
     }
 
@@ -224,7 +224,7 @@ public sealed class RepoSetupTests
 
         await Draft(transport);
 
-        var script = transport.Files[$"{Source}/.chezmoiscripts/run_onchange_install-packages.sh.tmpl"];
+        var script = transport.Files[$"{Source}/.chezmoiscripts/run_onchange_before_install-packages.sh.tmpl"];
         script.Should().Contain("brew bundle --file=\"{{ .chezmoi.sourceDir }}/Brewfile\" --no-upgrade")
             .And.Contain("brew bundle --file=\"{{ .chezmoi.sourceDir }}/Brewfile.{{ .profile }}\" --no-upgrade")
             .And.Contain("{{ include (printf \"Brewfile.%s\" .profile) | sha256sum }}", "a change to the profile's file runs it again");

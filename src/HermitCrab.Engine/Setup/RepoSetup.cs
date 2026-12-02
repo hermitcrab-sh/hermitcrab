@@ -96,6 +96,19 @@ public static class RepoSetup
         return new SetupResult(Why(run, $"chezmoi couldn't clone {shown}."));
     }
 
+    /// <summary>Where chezmoi keeps its source on this machine (<c>chezmoi source-path</c>), whether or not anything is
+    /// there yet; null when chezmoi can't say.</summary>
+    public static async Task<string?> SourceDirectoryAsync(ITransport transport, TargetInfo target, CancellationToken ct = default)
+    {
+        var found = await ToolLocator.RunAsync(transport, ToolLocator.Chezmoi(target),
+            exe => new CommandRequest(exe, ["--no-tty", "source-path"]) { Timeout = TimeSpan.FromSeconds(30) }, ct).ConfigureAwait(false);
+        return found.Ok && found.Stdout.Trim() is { Length: > 0 } path ? path : null;
+    }
+
+    /// <summary>Whether <paramref name="sourceDirectory"/> is already a git repo, so there's nothing to clone into it.</summary>
+    public static async Task<bool> IsRepoAsync(ITransport transport, TargetInfo target, string sourceDirectory, CancellationToken ct = default) =>
+        await transport.ReadFileAsync(BackendResults.Combine(sourceDirectory, ".git/HEAD", target), ct).ConfigureAwait(false) is not null;
+
     /// <summary>A repo as it's safe to show: a URL's user name and password (a token pasted into it) left out.</summary>
     internal static string Shown(string repo) =>
         Uri.TryCreate(repo, UriKind.Absolute, out var uri) && uri.UserInfo.Length > 0
@@ -313,13 +326,13 @@ public static class RepoSetup
         if (scan.Brewfile is { } brewfile)
         {
             await WriteNewAsync(Workspace.BrewfileName, brewfile).ConfigureAwait(false);
-            await WriteNewAsync(".chezmoiscripts/run_onchange_install-packages.sh.tmpl", BrewScript).ConfigureAwait(false);
+            await WriteNewAsync(PackageScriptName + ".sh.tmpl", BrewScript).ConfigureAwait(false);
         }
 
         if (scan.WingetConfiguration is { } winget)
         {
             await WriteNewAsync(Workspace.WingetConfigurationName, winget).ConfigureAwait(false);
-            await WriteNewAsync(".chezmoiscripts/run_onchange_install-packages.ps1.tmpl", WingetScript).ConfigureAwait(false);
+            await WriteNewAsync(PackageScriptName + ".ps1.tmpl", WingetScript).ConfigureAwait(false);
         }
 
         // Both OSes' scripts: mise's config serves every machine. Each renders empty until the config is in the repo.
@@ -437,7 +450,13 @@ public static class RepoSetup
     private static string Why(CliResult run, string fallback) =>
         run.Failure == CliFailure.TimedOut ? $"{fallback} It didn't finish in time." : BackendResults.FirstLine(run.Message(fallback));
 
+    /// <summary>Where the package scripts go: before_, so in a whole apply Homebrew or WinGet installs mise, fnm and the apps
+    /// before chezmoi writes a file or runs any other script (<see cref="ScriptOrder"/>).</summary>
+    public const string PackageScriptName = ".chezmoiscripts/run_onchange_before_install-packages";
+
     // run_onchange_: chezmoi re-runs it when the hash in its comment changes, which is what a package fix relies on.
+    // brew may not be on the PATH chezmoi was started with (Homebrew's installer doesn't change the profile), so its
+    // places go on it, as for mise.
     // The shared file, then this machine's profile's when there is one; its hash is in the script too, so a change to
     // either runs it again. `and` stops at a machine with no profile, before `.profile` would be an error. Both run
     // even when the first fails, and either failing fails the script: chezmoi records a script that exits 0 as done,
@@ -446,6 +465,7 @@ public static class RepoSetup
         {{ if ne .chezmoi.os "windows" -}}
         #!/bin/sh
         # Runs again whenever the Brewfile changes: {{ include "Brewfile" | sha256sum }}
+        command -v brew >/dev/null 2>&1 || PATH="/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin:$PATH"
         status=0
         brew bundle --file="{{ .chezmoi.sourceDir }}/Brewfile" --no-upgrade || status=1
         {{ if and (hasKey . "profile") (stat (joinPath .chezmoi.sourceDir (printf "Brewfile.%s" .profile))) -}}
@@ -509,7 +529,8 @@ public static class RepoSetup
         """;
 
     // chezmoi starts a .ps1 with Windows PowerShell, so it hands itself to pwsh when that's installed, as a setting's
-    // script does (RepoActions.SetScript).
+    // script does (RepoActions.SetScript). mise itself isn't in the WinGet configuration (InstallTool.WingetByScript), so
+    // the script installs it with a plain winget install when it isn't here, then finds it in WinGet's Links folder.
     internal const string MiseWindowsScript = $$$"""
         {{ if eq .chezmoi.os "windows" -}}
         {{{MiseConfigSource}}}
@@ -520,7 +541,12 @@ public static class RepoSetup
             & pwsh -NoProfile -File $PSCommandPath
             exit $LASTEXITCODE
         }
-        if (-not (Get-Command mise -ErrorAction SilentlyContinue)) { $env:PATH = "$HOME\.local\bin;$env:PATH" }
+        if (-not (Get-Command mise -ErrorAction SilentlyContinue)) { $env:PATH = "$HOME\.local\bin;$env:LOCALAPPDATA\Microsoft\WinGet\Links;$env:PATH" }
+        if (-not (Get-Command mise -ErrorAction SilentlyContinue)) {
+            winget install --id jdx.mise -e --source winget --accept-package-agreements --accept-source-agreements
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $env:PATH = "$env:LOCALAPPDATA\Microsoft\WinGet\Links;$env:PATH"
+        }
         mise install
         exit $LASTEXITCODE
         {{ end -}}

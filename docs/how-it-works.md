@@ -4,6 +4,10 @@ The short version: **chezmoi does all the fixing; each tool does its own checkin
 installs a package or writes a dotfile itself. It asks each tool whether the machine is right, and when
 something isn't, it asks chezmoi to put it right.
 
+The one exception is HermitCrab's own prerequisites on a clean machine: the package manager, git and chezmoi,
+each through its official installer and only after you've said yes. See
+[Setting up a clean machine](#setting-up-a-clean-machine).
+
 ```mermaid
 graph LR
   subgraph Check["Check: is the machine right?"]
@@ -32,7 +36,7 @@ chezmoi knows two things:
 
 It has no idea whether a package is actually installed, or whether a setting is still set. For example:
 
-- Your Brewfile lists `ghostty`, and a `run_onchange_install-packages.sh` runs `brew bundle`.
+- Your Brewfile lists `ghostty`, and a `run_onchange_before_install-packages.sh` runs `brew bundle`.
 - You uninstall Ghostty by hand.
 - `chezmoi status` reports **nothing**: no managed file changed, and the script's contents are the same. A
   `chezmoi apply` would do nothing either.
@@ -198,7 +202,7 @@ the chosen one, and the other installs stay listed.
 items name and none, and refuses a spec where such a machine has none marked, or more than one; the only fnm toolchain a
 machine has is its default without the field. The fnm script installs every one, then sets the default once.
 
-**Passwords.** nodejs.org's, python.org's and Microsoft's `.pkg` installers need an administrator password. A fix from HermitCrab runs
+**Passwords.** nodejs.org's, python.org's and Microsoft's `.pkg` installers need an administrator password. A fix from the TUI runs
 `chezmoi apply` with no terminal, where a password prompt would wait for ever, so:
 
 - the Fixer doesn't run them: it refuses with the command to run in a terminal, the same state deletion and
@@ -206,6 +210,7 @@ machine has is its default without the field. The fnm script installs every one,
 - and the script itself never waits: it calls `sudo` only when it has a terminal, and `sudo -n` otherwise, which fails
   at once. So a plain `chezmoi apply` from a script or a CI job fails rather than hangs, and one in a terminal asks.
 
+"Set up this machine" (below) is different: it hands the terminal over first, so there the installers do run, and ask.
 The per-user installers need no password, which is why they're the official choice where the vendor has one.
 
 **.NET on a Mac defaults to Microsoft's `.pkg`**, system-wide in `/usr/local/share/dotnet`, where IDEs
@@ -253,9 +258,10 @@ read from python-3.14.10-macos11.pkg with `installer -showChoicesXML`.
 
 **The shell.** fnm needs `eval "$(fnm env --use-on-cd --shell zsh)"` in `~/.zshrc`, dotnet-install the two lines above,
 rustup (run with `--no-modify-path`, so it leaves the profile alone) `. "$HOME/.cargo/env"`, and the Python install
-manager `%LocalAppData%\Python\bin` on your user PATH. HermitCrab doesn't write
-your shell profile: it's your dotfile, in chezmoi. Adding the toolchain says what to add, and the detail pane keeps
-saying it (`shell`).
+manager `%LocalAppData%\Python\bin` on your user PATH. HermitCrab never writes
+your shell profile itself: it's your dotfile, in chezmoi. Adding the toolchain says what to add, and the detail pane keeps
+saying it (`shell`). Setting the machine up offers to add mise's, fnm's and Homebrew's lines to the profile's chezmoi
+source, for chezmoi to write ([The shell's lines](#the-shells-lines)); the .NET, Rust and Python lines are still only shown.
 
 **Adding one.** The Add item screen's Toolchain kind offers this OS's runtimes, who can install each here, and the
 versions to start from. Adding writes everything the choice needs, worked out and checked before anything is written:
@@ -265,9 +271,14 @@ versions to start from. Adding writes everything the choice needs, worked out an
   isn't in the repo is refused, since chezmoi would replace it;
 - or the WinGet resource, indented as the others are;
 - or the installer's scripts, never overwriting one the repo has;
-- and fnm or mise themselves in the Brewfile (`brew "fnm"`) or the WinGet configuration (`Schniz.fnm`, `jdx.mise`): this
+- and fnm or mise themselves in the Brewfile (`brew "fnm"`) or the WinGet configuration (`Schniz.fnm`): this
   OS's file, created with its install script and `.chezmoiignore` line when the repo has none, and the other OS's when
-  the repo has it.
+  the repo has it. On Windows mise isn't put in the WinGet configuration: mise's own script installs it with a plain
+  `winget install --id jdx.mise` when it isn't there. Its package depends on the Visual C++ redistributable
+  (`Microsoft.VCRedist.2015+.x64`, in winget-pkgs' `jdx.mise` 2026.12.0 manifest), and inside `winget configure` that
+  failed on two fresh Windows Server 2025 VMs with 0x8A150110, `APPINSTALLER_CLI_ERROR_INSTALL_DEPENDENCIES` ("Failed to
+  install package dependencies"), while a plain `winget install` worked. A repo that already lists `jdx.mise` in its
+  WinGet configuration keeps it; take it out with Leave out (`x`) if it fails there.
 
 Sources, read on 2026-11-10:
 
@@ -408,9 +419,13 @@ way. The status bar and Settings show the profile; it's changed with `chezmoi in
 ## Running it
 
 ```text
+hermitcrab setup [REPO] [--profile NAME] [--source DIR] [--yes] [--manage-shell-profile] [--overwrite-local-changes]
 hermitcrab status [--source DIR] [--json]
 hermitcrab fix (ID... | --all) [--source DIR] [--dry-run] [--yes]
 ```
+
+- **`setup`** takes a machine from nothing to set up, without the TUI: see
+  [Setting up a clean machine](#setting-up-a-clean-machine).
 
 - **`status`** checks every item and lists them grouped by state, with notes on anything that needs
   attention. It exits 0 when nothing needs fixing, 1 when something is drifted, missing or couldn't be
@@ -423,6 +438,9 @@ hermitcrab fix (ID... | --all) [--source DIR] [--dry-run] [--yes]
 chezmoi asks before overwriting a file that was edited by hand, and with no terminal that question fails the
 whole apply. So `fix` passes `--force` to chezmoi: you've already confirmed HermitCrab's plan, which says
 "Overwrite ~/.zshrc with the source version, replacing the edits made on disk" for exactly those files.
+
+`tests/e2e/clean-vm-setup.sh` runs `setup` on a clean macOS or Linux VM, installing for real, and checks the result:
+never run it on a machine you use.
 
 `tests/e2e/mac-smoke.sh` runs `status` and `fix` end to end against real chezmoi and Homebrew in a
 throwaway home directory, and `tests/e2e/windows-smoke.ps1` does the same on Windows against real chezmoi,
@@ -438,12 +456,165 @@ winget's own message, "Extended features are not enabled". Turn it on once per m
 minutes and may end with an "operation aborted" error (`0x80004004`) when the update closes winget itself;
 the feature is on all the same.
 
+## Setting up a clean machine
+
+Run `hermitcrab` on a machine with nothing on it, and it takes it the rest of the way: HermitCrab's own prerequisites,
+the spec repo, then everything the repo describes, in one `chezmoi apply`. `hermitcrab setup REPO` does the same with no
+TUI, for scripts and test VMs.
+
+```mermaid
+graph TD
+  P["1. Prerequisites, in the plain terminal<br/>(the package manager, git, chezmoi)"] --> R["2. The repo<br/>(clone with a profile, draft, or a folder)"]
+  R --> O["3a. The order: package scripts become before_"]
+  O --> S["3b. The shell's lines, into the profile's chezmoi source"]
+  S --> A["3c. One chezmoi apply of everything, with the terminal"]
+  A --> C["4. Every item checked again: the status screen"]
+```
+
+### The exception: HermitCrab's prerequisites
+
+HermitCrab can't do anything without chezmoi and git, or without the package manager its package scripts call. So, the one
+exception to it never installing anything, it installs those, each with its own official installer, after showing what's
+missing and the exact commands, and asking once:
+
+| OS | Package manager | git | chezmoi |
+| --- | --- | --- | --- |
+| macOS | Homebrew's `install.sh` (https://brew.sh), after `sudo -v` | The Xcode Command Line Tools, which Homebrew's installer installs; `brew install git` if Homebrew is already there without them | `brew install chezmoi` |
+| Windows | WinGet: can't be installed from here, so HermitCrab says how (App Installer from the Store; Microsoft's `Repair-WinGetPackageManager` PowerShell where there's no Store) | `winget install --id Git.Git -e --source winget …` | `winget install --id twpayne.chezmoi -e --source winget …` |
+| Linux | The distribution's own; Homebrew only when the repo's Brewfile has something for Linux (below) | The distribution's package manager, named from `/etc/os-release` (`apt-get`, `dnf`, `pacman`, `zypper`, `apk`), with `sudo` | chezmoi's installer, `sh -c "$(curl -fsLS get.chezmoi.io)" -- -b "$HOME/.local/bin"` (or wget) |
+
+How it's run:
+
+- **Where:** before the TUI starts, in the plain terminal. `hermitcrab` with nothing to install says nothing and opens the
+  TUI. When an install failed, it waits for ↵ first, so you read why before the TUI covers it.
+- **Passwords:** each command runs with the terminal (`CommandRequest.Interactive`: nothing is redirected), so `sudo` and
+  the installers ask there. On a Mac, `sudo -v` asks for the password once, and Homebrew's installer then runs with
+  `NONINTERACTIVE=1`: you've already confirmed the plan, so it doesn't ask again, and its `sudo -n` uses the password
+  `sudo -v` took (read in Homebrew's `install.sh`, 2026-11-10). It also installs the Command Line Tools headlessly,
+  through `softwareupdate`.
+- **Git on a Mac** is checked with `xcode-select -p` before `git` is run: without the Command Line Tools, `/usr/bin/git` is
+  a stub that opens Apple's install dialog.
+- **Afterwards** each is detected again, and what was installed goes on this process's PATH, so chezmoi and the scripts it
+  runs find it: Homebrew's prefix (`/opt/homebrew/bin` and `sbin`, what `brew shellenv` adds) and `~/.local/bin` first; on
+  Windows the PATH is read back from the registry, where installers write it. A command that failed is named with what
+  it said; without git and chezmoi, setup stops there.
+
+**Homebrew on Linux** is installed only when the repo's Brewfile, or this machine's profile's, has something Linux
+installs: a formula (or a `vscode` or `whalebrew` entry) that the spec doesn't keep to other OSes or profiles. Casks and
+Mac App Store apps count as macOS-only, so a Brewfile of only those installs nothing (Homebrew's Cask Cookbook does allow a
+cask marked `depends_on :linux`; HermitCrab doesn't look inside casks). Only the repo says this, so it's planned once the
+repo is here, at the start of setting the machine up, and asked about the same way:
+
+- **Its requirements first,** as https://docs.brew.sh/Homebrew-on-Linux#requirements lists them, each found by its
+  command (`gcc`, `make`, `curl`, `file`, `git`, `ps`), installed with the docs' command for the distribution:
+  `apt-get install build-essential procps curl file git` on Debian and Ubuntu, `dnf group install development-tools` and
+  `dnf install procps-ng curl file` on Fedora (`'Development Tools'` on CentOS Stream and RHEL), `pacman -S base-devel
+  procps-ng curl file git` on Arch; with `sudo`, unless HermitCrab runs as root. Another distribution is explained, and
+  Homebrew waits for it.
+- **Then Homebrew's installer**, as on a Mac (`sudo -v`, then `NONINTERACTIVE=1`): it needs sudo to create
+  `/home/linuxbrew/.linuxbrew`. As root, it runs only in a container (Docker, Kubernetes, CI); elsewhere it stops with
+  "Don't run this as root!" (read in its `install.sh`, 2026-11-10), so run setup as your own user.
+
+Without Homebrew the Brewfile's packages are left, and the check says why.
+
+Everything after this goes through chezmoi, as always.
+
+### Handing the terminal over
+
+Homebrew's casks and the `.pkg` toolchain installers ask for a password too, during the apply. A TUI can't show that
+prompt (the installer would wait for ever), and Consolonia's `PauseIO` only holds its own reads and writes: it doesn't
+leave the alternate screen or raw mode. So **Set up this machine** (`S`, `:setup`, or the What's next panel's first line on
+a machine that's never been checked or has items not right) closes the TUI, and the host runs the setup in the plain
+terminal, showing the plan and asking before it applies anything. Then it waits for ↵ and starts the TUI again. Avalonia
+starts only once per process, so that's a new process, which opens on the status screen with how the setup went.
+
+A fix from the TUI is unchanged: no terminal, so the `.pkg` installers are still refused there with the command to run.
+
+### The order
+
+chezmoi runs `run_before_` scripts first, then writes the files and runs the other scripts together, in the order of their
+target names, then runs `run_after_` scripts (https://www.chezmoi.io/reference/application-order/). So:
+
+- **Package scripts are `before_`** (`run_onchange_before_install-packages`): Homebrew and WinGet install mise, fnm and the
+  apps before any file is written or setting applied.
+- **mise's and the toolchains' scripts are `after_`**, so mise's config is on disk when `mise install` reads it, and fnm
+  is installed when its script runs.
+- Dotfiles (the shell profile with its new lines among them) and settings come in between.
+
+Repos drafted before this named the package script `run_onchange_install-packages`, among the files. Recorded with chezmoi
+v2.73.3: a setting's script that sorts before it (`caps-to-escape`) ran **before** the packages were installed. Setup
+finds every package script (one that runs `brew bundle` or `winget configure`) that isn't `before_` and offers to rename
+it; `--yes` renames. chezmoi keys a `run_onchange_` script's state by its target name, which has no `before_` in it, so
+the rename runs nothing again (also recorded with v2.73.3). A script that runs `mise install` too is left alone, since run
+first it would read mise's config before chezmoi writes it.
+
+### The shell's lines
+
+mise and fnm need a line in the shell profile, or what they install isn't on PATH there; so does Homebrew where its prefix
+isn't on PATH already (`/opt/homebrew` on Apple silicon, `/home/linuxbrew/.linuxbrew`). Setup works out which the repo
+needs here (mise's tools or a toolchain through mise, a toolchain through fnm, a Brewfile), finds the login shell's
+profile (`~/.zshrc`, `~/.bashrc`, or PowerShell's `Documents\PowerShell\Microsoft.PowerShell_profile.ps1`), and leaves out a
+line the profile already has (`mise activate`, `fnm env`, `brew shellenv`). Each line is its tool's documented one behind a
+test that the tool is there, so a profile shared with machines that lack it stays harmless:
+
+```sh
+[ -x /opt/homebrew/bin/brew ] && eval "$(/opt/homebrew/bin/brew shellenv)"
+command -v mise >/dev/null 2>&1 && eval "$(mise activate zsh)"
+command -v fnm >/dev/null 2>&1 && eval "$(fnm env --use-on-cd --shell zsh)"
+```
+
+Where they go depends on the profile:
+
+| The profile | What setup does |
+| --- | --- |
+| chezmoi manages it | Asks, then adds the lines to the end of its source file (a template's too); the apply writes them. `--yes` adds them. |
+| It's here, but chezmoi doesn't manage it | Asks whether to start managing it: `chezmoi add`, which copies it into the repo as it is (say no if it holds a token), then the lines. `--yes` alone never does that; `--manage-shell-profile` does. Otherwise the lines are shown, to add by hand. |
+| There isn't one | Asks whether to start one in the repo with just the lines; every machine applying the repo gets it. As above for `--yes`. |
+| Encrypted, `modify_`, `symlink_` or `create_` | Shows the lines: a line can't just be added to those. |
+| Another shell (fish) | Shows the lines in zsh's form and says to set it up as the tools' docs say. |
+
+The lines are added before the apply, so the same `chezmoi apply` writes the profile with everything else.
+
+### Applying everything
+
+Setup checks every item, then shows the plan: what's where, and each script it will run again (a drifted or missing item's
+script has its state cleared first, as a fix does). After one confirmation, `chezmoi apply` runs over the whole source
+with the terminal, which also runs every script chezmoi hasn't run yet: on a new machine, all of them. Then every item is
+checked again and the fleet file records it, and the status shows what's done and what's left: manual steps, and anything
+that failed, with why.
+
+**Files changed on this machine are never replaced unasked.** Setup is offered on machines that aren't clean too, so the
+apply has no `--force` (unlike `hermitcrab fix`, whose confirmation names each file it overwrites). Recorded with chezmoi
+v2.73.3, a plain apply treats two kinds of file differently:
+
+| The file | `chezmoi status` | A plain `chezmoi apply` | What setup does |
+| --- | --- | --- | --- |
+| chezmoi wrote it, and it was changed since | `MM` | Asks (diff, overwrite, skip…) in a terminal; without one, fails at the question and leaves it | In a terminal, lets chezmoi ask: the apply runs without `--no-tty` so it can |
+| It was here before chezmoi managed it (a `~/.zshrc` from before setup) | ` M`, with no `entryState` record | Replaces it **without asking** | Names it and asks first; a no applies nothing |
+
+With `--yes`, or without a terminal, either kind stops the setup before anything is applied, naming the files (exit 1),
+since nobody is there to choose. `--overwrite-local-changes` replaces them with the repo's version (`chezmoi apply
+--force`). To keep yours instead, `chezmoi add` or `chezmoi merge` them into the repo first. If `chezmoi status` itself
+fails, setup applies nothing, as it can't tell what would be lost.
+
+`hermitcrab setup` exits 0 when everything is set up apart from manual steps, items that don't apply to this machine, and
+items that wait on a person this session can't stand in for: official Python on Windows in a session that isn't elevated,
+whose install manager an administrator installs once (`NeedsPerson`; see Toolchains). The closing summary names each of the
+last kind with what that person runs, so exit 0 never hides one. One that's also drifted by another install of its runtime
+(Homebrew's Python, say) still fails setup: removing that is a different job, which setup counts as left anywhere. It exits
+1 when anything else is left, a prerequisite is missing, the apply failed, a file changed here would be replaced, or you
+said no, and 2 when the repo can't be got
+or loaded. Without a terminal and without `--yes`, it asks nothing and changes nothing.
+
 ## Where things live
 
 - `hermitcrab.yaml`: what every machine should have, at the root of the chezmoi source repo.
 - `Brewfile` and `configuration.dsc.yaml`: the package lists, beside it, with `Brewfile.<profile>` and
   `configuration.<profile>.dsc.yaml` for packages only one profile has.
 - `.chezmoi.toml.tmpl`: chezmoi's config template, which asks which profile a machine is.
+- `.chezmoiscripts/run_onchange_before_install-packages.sh.tmpl` and `.ps1.tmpl`: the package scripts, which run
+  `brew bundle` and `winget configure` when a package list changes. `before_`, so chezmoi runs them first
+  ([The order](#the-order)).
 - `dot_config/mise/config.toml` (or `.tmpl`): mise's config. It's a real dotfile, so it is **not** in
   `.chezmoiignore`; `.chezmoiscripts/run_onchange_after_install-mise-tools.sh.tmpl` and `.ps1.tmpl` run
   `mise install` when it changes.

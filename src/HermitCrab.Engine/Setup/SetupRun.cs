@@ -1,0 +1,416 @@
+using HermitCrab.Engine.Backends;
+using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Status;
+using HermitCrab.Engine.Transport;
+
+namespace HermitCrab.Engine.Setup;
+
+/// <summary>Where <see cref="SetupRun"/> talks to the user and runs its commands: a plain terminal (the CLI) or a test.</summary>
+public interface ISetupHost
+{
+    /// <summary>Show a line of progress or of the plan.</summary>
+    void Say(string text);
+
+    /// <summary>Ask a yes-or-no question; no is the default. False when there's no one to ask.</summary>
+    bool Confirm(string question);
+
+    /// <summary>Ask the user to pick one of <paramref name="choices"/>; null when they don't, or there's no one to ask.</summary>
+    string? Choose(string question, IReadOnlyList<string> choices);
+
+    /// <summary>The PATH the commands HermitCrab starts get. Setting it changes it for everything started afterwards.</summary>
+    string? Path { get; set; }
+
+    /// <summary>There's a terminal the commands HermitCrab starts can ask in: chezmoi about a file changed here, an
+    /// installer for a password.</summary>
+    bool HasTerminal { get; }
+}
+
+/// <summary>What <c>hermitcrab setup</c> was asked to do.</summary>
+/// <param name="Repo">The repo to clone (a GitHub username or a URL); null uses the repo chezmoi already has.</param>
+/// <param name="Profile">This machine's profile, for a repo that has them.</param>
+/// <param name="Source">The source directory, instead of chezmoi's.</param>
+/// <param name="Yes">Don't ask: install, rename and apply. A shell profile chezmoi doesn't manage is still left alone.</param>
+/// <param name="ManageShellProfile">Start managing an unmanaged shell profile without asking, to add its lines.</param>
+/// <param name="OverwriteLocalChanges">Let the apply replace files changed here with the repo's version without asking
+/// (<c>chezmoi apply --force</c>). Without it nothing is ever replaced unasked: see <see cref="MachineSetup.LocalChangesAsync"/>.</param>
+public sealed record SetupOptions(
+    string? Repo = null, string? Profile = null, string? Source = null, bool Yes = false, bool ManageShellProfile = false, bool OverwriteLocalChanges = false);
+
+/// <summary>
+/// A clean machine to set up, from a plain terminal: HermitCrab's prerequisites, the spec repo, the package scripts' order,
+/// the shell's lines, and one <c>chezmoi apply</c> of everything, then where every item stands. <c>hermitcrab setup</c>
+/// runs all of it; the TUI runs <see cref="PrerequisitesAsync"/> before it starts, and hands the terminal over for
+/// <see cref="MachineAsync(Workspace,SetupOptions,CancellationToken)"/>, since both run installers that ask for a password.
+///
+/// <para>Each step shows what it will do and asks once, unless <see cref="SetupOptions.Yes"/> says not to. Without a
+/// terminal and without it, nothing is installed or applied.</para>
+/// </summary>
+public sealed class SetupRun(ITransport transport, ISetupHost host)
+{
+    /// <summary>Exit codes: everything is set up, apart from manual steps.</summary>
+    public const int Done = 0;
+
+    /// <summary>Something is left: a prerequisite, an item, or the apply itself failed, or the user said no.</summary>
+    public const int Left = 1;
+
+    /// <summary>The repo couldn't be got or loaded.</summary>
+    public const int NoRepo = 2;
+
+    /// <summary>The last apply's outcome, for whoever shows the status screen next.</summary>
+    public MachineSetupOutcome? Outcome { get; private set; }
+
+    /// <summary>Every step, in order. Returns one of the exit codes.</summary>
+    public async Task<int> RunAsync(SetupOptions options, CancellationToken ct = default)
+    {
+        if (!await PrerequisitesAsync(options.Yes, ct).ConfigureAwait(false))
+        {
+            return Left;
+        }
+
+        var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
+        host.Say("");
+        host.Say("== The spec repo");
+        var source = options.Source ?? await RepoSetup.SourceDirectoryAsync(transport, target, ct).ConfigureAwait(false);
+        if (source is null)
+        {
+            host.Say("chezmoi couldn't say where its source directory is. Pass --source DIR.");
+            return NoRepo;
+        }
+
+        if (options.Repo is { } repo)
+        {
+            if (await RepoSetup.IsRepoAsync(transport, target, source, ct).ConfigureAwait(false))
+            {
+                host.Say($"{source} is already a repo, so it's used as it is; nothing was cloned.");
+            }
+            else
+            {
+                host.Say($"Cloning {RepoSetup.Shown(repo)} into {source}…");
+                var cloned = await RepoSetup.CloneAsync(transport, target, source, repo, ct).ConfigureAwait(false);
+                if (!cloned.Ok)
+                {
+                    host.Say(cloned.Problem!);
+                    return NoRepo;
+                }
+
+                host.Say(cloned.Summary ?? "Cloned.");
+                if (cloned.NeedsProfile)
+                {
+                    var profile = options.Profile ?? host.Choose("The repo has profiles. Which kind of machine is this?", cloned.ProfileChoices!);
+                    if (profile is null)
+                    {
+                        host.Say($"The repo has profiles ({string.Join(", ", cloned.ProfileChoices!)}); pass --profile to choose this machine's.");
+                        return NoRepo;
+                    }
+
+                    var chosen = await RepoSetup.ChooseProfileAsync(transport, target, source, profile, ct).ConfigureAwait(false);
+                    host.Say(chosen.Problem ?? chosen.Summary!);
+                    if (!chosen.Ok)
+                    {
+                        return NoRepo;
+                    }
+                }
+            }
+        }
+        else if (!await RepoSetup.IsRepoAsync(transport, target, source, ct).ConfigureAwait(false)
+            && await transport.ReadFileAsync(BackendResults.Combine(source, SpecLoader.FileName, target), ct).ConfigureAwait(false) is null)
+        {
+            // An empty source would load as a repo with nothing in it, and "set up" would be true of nothing.
+            host.Say($"There's no spec repo at {source}. Name one to clone: hermitcrab setup <github-user-or-repo-url>.");
+            return NoRepo;
+        }
+
+        return await MachineAsync(source, options, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Step 1: detect HermitCrab's prerequisites, show what's missing with the commands that install it, ask
+    /// once, install, detect again and put what was installed on <see cref="ISetupHost.Path"/>. True when git and
+    /// chezmoi are here, so the rest can run. Says nothing when everything is already here.</summary>
+    public async Task<bool> PrerequisitesAsync(bool yes, CancellationToken ct = default)
+    {
+        var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
+        var plan = await Prerequisites.DetectAsync(transport, target, ct).ConfigureAwait(false);
+        if (plan.IsComplete)
+        {
+            return true;
+        }
+
+        plan = await OfferAsync(plan, "== What HermitCrab needs first", yes, c => Prerequisites.DetectAsync(transport, target, c), ct).ConfigureAwait(false);
+        if (!plan.CanSetUp)
+        {
+            host.Say($"HermitCrab needs {string.Join(" and ", plan.Items.Where(i => i.Name is Prerequisites.Git or Prerequisites.Chezmoi && i.State != PrerequisiteState.Present).Select(i => i.Name))} before it can set this machine up.");
+        }
+
+        return plan.CanSetUp;
+    }
+
+    // Show what's here and what isn't, with the commands that install it; ask once; install, put what was installed on the
+    // PATH, and say what failed. What's here afterwards, detected again with detectAgain.
+    private async Task<PrerequisitePlan> OfferAsync(
+        PrerequisitePlan plan, string title, bool yes, Func<CancellationToken, Task<PrerequisitePlan>> detectAgain, CancellationToken ct)
+    {
+        var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
+        host.Say(title);
+        foreach (var item in plan.Items)
+        {
+            host.Say(item.State switch
+            {
+                PrerequisiteState.Present => $"  ok       {item.Name}: {item.Detail}",
+                PrerequisiteState.Missing => $"  install  {item.Name}: {item.Detail}",
+                _ => $"  missing  {item.Name}: {item.Detail}",
+            });
+            foreach (var command in item.State == PrerequisiteState.Missing ? item.Install : [])
+            {
+                host.Say($"             {command.Shown}");
+            }
+        }
+
+        if (plan.ToInstall.Count > 0)
+        {
+            var question = $"Install {string.Join(", ", plan.ToInstall.Select(i => i.Name))}?{(plan.NeedsPassword ? " You'll be asked for your password." : "")}";
+            if (yes || host.Confirm(question))
+            {
+                // The fresh PATH goes into effect before detecting again, and stays for the rest of the run.
+                var outcome = await Prerequisites.InstallAsync(transport, target, plan, host.Path, host.Say, ct, detectAgain, usePath: p => host.Path = p).ConfigureAwait(false);
+
+                foreach (var failure in outcome.Failures)
+                {
+                    host.Say($"Failed: {failure}");
+                }
+
+                plan = outcome.After;
+                if (outcome.Failures.Count == 0)
+                {
+                    host.Say($"Installed {string.Join(", ", plan.Items.Select(i => i.Name))}.");
+                }
+            }
+            else
+            {
+                host.Say("Nothing was installed.");
+            }
+        }
+
+        return plan;
+    }
+
+    /// <summary>Steps 3 and 4, then the status: put the package scripts first, add the shell's lines, check, show the
+    /// plan, ask once, apply everything with the terminal, and check again. Returns one of the exit codes.</summary>
+    public async Task<int> MachineAsync(string source, SetupOptions options, CancellationToken ct = default)
+    {
+        var load = await Workspace.LoadAsync(transport, source, ct).ConfigureAwait(false);
+        foreach (var diagnostic in load.Diagnostics)
+        {
+            host.Say(diagnostic.Location is null ? diagnostic.ToString() : $"{load.Source}:{diagnostic}");
+        }
+
+        return load.Workspace is { } workspace ? await MachineAsync(workspace, options, ct).ConfigureAwait(false) : NoRepo;
+    }
+
+    /// <inheritdoc cref="MachineAsync(string,SetupOptions,CancellationToken)"/>
+    public async Task<int> MachineAsync(Workspace workspace, SetupOptions options, CancellationToken ct = default)
+    {
+        var target = workspace.Context.Target;
+        var source = workspace.Context.SourceDirectory;
+
+        // Homebrew on Linux only when the Brewfile has something for it, which only the repo says. Without it the Brewfile's
+        // packages are left, and the check says why.
+        if (await Prerequisites.DetectLinuxHomebrewAsync(transport, target, workspace.Items, workspace.Profile, ct).ConfigureAwait(false) is { IsComplete: false } brew)
+        {
+            host.Say("");
+            await OfferAsync(brew, "== Homebrew, for the Brewfile's Linux packages", options.Yes,
+                async c => await Prerequisites.DetectLinuxHomebrewAsync(transport, target, workspace.Items, workspace.Profile, c).ConfigureAwait(false) ?? new PrerequisitePlan([]),
+                ct).ConfigureAwait(false);
+        }
+        var renames = await ScriptOrder.FindAsync(transport, target, source, ct).ConfigureAwait(false);
+        if (renames.Count > 0)
+        {
+            host.Say("");
+            host.Say("== Install order");
+            host.Say("chezmoi runs these package scripts among the files, so a setting can run before the app it sets is installed:");
+            foreach (var rename in renames)
+            {
+                host.Say($"  {rename.From} → {rename.To}");
+            }
+
+            if (options.Yes || host.Confirm("Rename them, so packages install first? Nothing runs again because of it."))
+            {
+                var renamed = await ScriptOrder.RenameAsync(transport, target, source, renames, ct).ConfigureAwait(false);
+                host.Say(renamed.Problem ?? renamed.Summary!);
+            }
+            else
+            {
+                host.Say("Left as they are: packages may install after a setting that needs them.");
+            }
+        }
+
+        var shellNote = await ShellAsync(workspace, source, options, ct).ConfigureAwait(false);
+
+        host.Say("");
+        host.Say("== Setting up this machine");
+        var plan = await MachineSetup.PlanAsync(workspace, ct).ConfigureAwait(false);
+        host.Say(Counts(plan.Before));
+        foreach (var action in plan.Fix.Actions)
+        {
+            host.Say($"  {action.Description}");
+        }
+
+        foreach (var refused in plan.Fix.Refused)
+        {
+            host.Say($"  {refused.Id}: {refused.Summary}");
+        }
+
+        int code;
+        if (plan.Fix.IsEmpty && plan.Before.All(r => r.State is ItemState.Ok or ItemState.Manual or ItemState.CantCheckHere))
+        {
+            host.Say("Everything is already as the repo says; there's nothing to apply.");
+            code = Done;
+        }
+        else if (!MayReplaceLocalChanges(plan, options))
+        {
+            code = Left;
+        }
+        else if (options.Yes || host.Confirm("Run chezmoi apply for all of it? It also runs every script chezmoi hasn't run yet, and installers may ask for your password."))
+        {
+            var outcome = await MachineSetup.ApplyAsync(workspace, plan, host.HasTerminal, options.OverwriteLocalChanges, host.Say, ct,
+                currentPath: host.Path, usePath: p => host.Path = p).ConfigureAwait(false);
+            Outcome = outcome;
+            host.Say("");
+            host.Say(outcome.Summary);
+            foreach (var left in outcome.Left)
+            {
+                host.Say($"  left: {left.Id} is {left.State.Label()}. {left.Summary}");
+            }
+
+            foreach (var manual in outcome.Manual)
+            {
+                host.Say($"  by hand: {manual.Id}{(manual.Item.Item.Note is { Length: > 0 } note ? $". {note}" : "")}");
+            }
+
+            // These don't fail setup, so each is named with what its person runs: the fix plan's refusal gives the
+            // commands; without one, the check's own words.
+            foreach (var waiting in outcome.WaitingOnAPerson)
+            {
+                var how = plan.Fix.Refused.FirstOrDefault(r => r.Id == waiting.Id)?.Summary ?? waiting.Summary;
+                host.Say($"  needs {Who(waiting.NeedsPerson!.Value)}: {waiting.Id}. {how}");
+            }
+
+            code = outcome.Ok ? Done : Left;
+        }
+        else
+        {
+            host.Say("Nothing was applied.");
+            code = Left;
+        }
+
+        if (shellNote is not null)
+        {
+            host.Say($"  shell: {shellNote}");
+        }
+
+        return code;
+    }
+
+    // Whether the apply can go ahead without losing an edit made here. chezmoi asks about a file it wrote that has changed
+    // since, but only in a terminal; a file that was here before it managed it, it replaces without asking. So without a
+    // terminal, or with --yes, either stops the setup, and in a terminal HermitCrab asks about the second kind itself.
+    // Only --overwrite-local-changes replaces them unasked.
+    private bool MayReplaceLocalChanges(MachineSetupPlan plan, SetupOptions options)
+    {
+        if (options.OverwriteLocalChanges)
+        {
+            if (plan.LocalChanges is { Count: > 0 } replaced)
+            {
+                host.Say($"--overwrite-local-changes: chezmoi replaces {string.Join(", ", replaced.Select(c => $"~/{c.Path}"))} with the repo's version.");
+            }
+
+            return true;
+        }
+
+        if (plan.LocalChanges is not { } changes)
+        {
+            host.Say($"Couldn't ask chezmoi which files were changed here ({plan.LocalChangesProblem}), so nothing was applied: it could replace them. Pass --overwrite-local-changes to apply anyway.");
+            return false;
+        }
+
+        if (changes.Count == 0)
+        {
+            return true;
+        }
+
+        var unattended = options.Yes || !host.HasTerminal;
+        host.Say("");
+        host.Say("== Files changed on this machine");
+        foreach (var change in changes)
+        {
+            host.Say(change.WrittenByChezmoi
+                ? $"  ~/{change.Path}: changed since chezmoi last wrote it{(unattended ? "." : "; chezmoi asks what to do with it.")}"
+                : $"  ~/{change.Path}: here before chezmoi managed it; chezmoi would replace it without asking.");
+        }
+
+        const string Keep = "`chezmoi diff` shows the difference, and `chezmoi add` or `chezmoi merge` keeps yours in the repo.";
+        if (unattended)
+        {
+            host.Say($"Nothing was applied, so they're as they were. Run setup in a terminal without --yes to choose, or pass --overwrite-local-changes to replace them with the repo's version. {Keep}");
+            return false;
+        }
+
+        var unasked = changes.Where(c => !c.WrittenByChezmoi).Select(c => $"~/{c.Path}").ToList();
+        if (unasked.Count == 0 || host.Confirm($"Replace {string.Join(", ", unasked)} with the repo's version? Say no to keep {(unasked.Count == 1 ? "it" : "them")}: {Keep}"))
+        {
+            return true;
+        }
+
+        host.Say("Nothing was applied.");
+        return false;
+    }
+
+    // Add the shell's lines to its profile's chezmoi source, before the apply, so the one apply writes it. What was done,
+    // or what to add by hand, for the summary; null when nothing needs a line.
+    private async Task<string?> ShellAsync(Workspace workspace, string source, SetupOptions options, CancellationToken ct)
+    {
+        var target = workspace.Context.Target;
+        var plan = await ShellSetup.PlanAsync(transport, target, source, workspace.Items, workspace.Profile, ct).ConfigureAwait(false);
+        if (plan.IsEmpty)
+        {
+            return null;
+        }
+
+        host.Say("");
+        host.Say("== Your shell");
+        host.Say($"{string.Join(", ", plan.Lines.Select(l => l.Tool))} need{(plan.Lines.Count == 1 ? "s" : "")} {(plan.Lines.Count == 1 ? "a line" : "lines")} in {plan.Profile}, or what they install isn't found there:");
+        foreach (var line in plan.Lines)
+        {
+            host.Say($"  {line.Line}");
+        }
+
+        var manage = plan.State switch
+        {
+            ProfileState.Managed => options.Yes || host.Confirm($"Add {(plan.Lines.Count == 1 ? "it" : "them")} to {plan.Profile} in the repo?"),
+            ProfileState.Unmanaged => options.ManageShellProfile || !options.Yes
+                && host.Confirm($"chezmoi doesn't manage {plan.Profile}. Start managing it, to add {(plan.Lines.Count == 1 ? "it" : "them")}? chezmoi add copies it into the repo as it is: say no if it holds a token or password."),
+            ProfileState.Absent => options.ManageShellProfile || !options.Yes
+                && host.Confirm($"There's no {plan.Profile}. Start one in the repo with just {(plan.Lines.Count == 1 ? "this line" : "these lines")}? Every machine that applies the repo gets it."),
+            _ => false,
+        };
+        if (plan.State == ProfileState.Managed && !manage)
+        {
+            return $"left alone. Add to {plan.Profile} by hand:\n{plan.Text}";
+        }
+
+        var result = await ShellSetup.ApplyAsync(transport, target, source, plan, manage, ct).ConfigureAwait(false);
+        host.Say(result.Problem ?? result.Summary!);
+        return result.Problem ?? result.Summary;
+    }
+
+    private static string Who(PersonNeeded person) => person switch
+    {
+        PersonNeeded.Administrator => "an administrator",
+        _ => "a person",
+    };
+
+    private static string Counts(IReadOnlyList<ItemResult> results) =>
+        $"{results.Count} items now: " + string.Join(", ", ItemStates.DisplayOrder
+            .Select(state => (state, count: results.Count(r => r.State == state)))
+            .Where(c => c.count > 0)
+            .Select(c => $"{c.count} {c.state.Label()}")) + ".";
+}

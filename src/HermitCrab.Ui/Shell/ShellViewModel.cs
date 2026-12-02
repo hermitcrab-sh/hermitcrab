@@ -111,6 +111,10 @@ public sealed partial class ShellViewModel : ObservableObject
     /// <summary>Opens the Add item screen, the same way. Null when the host has none.</summary>
     public Action? OpenAddItem { get; set; }
 
+    /// <summary>Sets the machine up: the host leaves the TUI, applies everything in the plain terminal, where installers
+    /// can ask for a password, and comes back to the status screen. Null when the host can't.</summary>
+    public Action? SetUpMachine { get; set; }
+
     /// <summary>The What's next panel's lines; null when there's nothing to suggest.</summary>
     public IReadOnlyList<WhatsNextRow>? NextSteps
     {
@@ -559,6 +563,8 @@ public sealed partial class ShellViewModel : ObservableObject
                 () => LeaveOut is not null && s.SelectedItem is { Kind: ItemKind.Package, Item: { InSpec: false, Native: not null } }, LeaveOutSelected),
             new("add-item", () => "Add a step or setting", "a",
                 () => OpenAddItem is not null, () => Do(OpenAddItem!)),
+            new("setup.machine", () => "Set up this machine · chezmoi apply for everything, in the terminal, then back here", "S",
+                () => SetUpMachine is not null && !s.Items.Any(i => i.IsBusy), () => Do(SetUpMachine!)),
             new("view.settings", () => View == ShellView.Settings ? "Back to Status" : "Settings", ",",
                 () => Settings is not null, OpenSettings) { Hint = "settings" },
             new("filter", () => Status.Filter.IsEmpty ? "Filter the list" : "Change the filter", "/",
@@ -654,8 +660,11 @@ public sealed partial class ShellViewModel : ObservableObject
             case "q" or "quit":
                 _quit();
                 break;
+            case "setup":
+                await Run(Commands.First(c => c.Id == "setup.machine"));
+                break;
             default:
-                Status.Message = $"Unknown command `{verb}`. Try fix, check, dry-run, tick, log, help or quit.";
+                Status.Message = $"Unknown command `{verb}`. Try fix, check, dry-run, tick, setup, log, help or quit.";
                 break;
         }
     }
@@ -1020,6 +1029,7 @@ public sealed partial class ShellViewModel : ObservableObject
                 "tick" => "Only manual steps and wishes can be ticked.",
                 "check.selected" or "check.all" when Status.IsChecking => "A check is already running.",
                 "view.board" => "The board needs at least 60 columns; widen the terminal.",
+                "setup.machine" when SetUpMachine is not null => "Wait for the check or fix that's running, then set up.",
                 _ => $"{command.Label()} isn't available right now.",
             };
             return Task.CompletedTask;

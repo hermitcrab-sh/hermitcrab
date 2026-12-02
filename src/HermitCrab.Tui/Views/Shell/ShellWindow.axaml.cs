@@ -94,12 +94,15 @@ public sealed partial class ShellWindow : Window
         };
     }
 
-    public ShellWindow(ITransport transport, string? source, PreferencesService<HermitCrabPreferences> prefs)
+    /// <param name="lead">What the status screen says first: how setting the machine up went, when the host started the
+    /// TUI again afterwards.</param>
+    public ShellWindow(ITransport transport, string? source, PreferencesService<HermitCrabPreferences> prefs, string? lead = null)
         : this()
     {
         _transport = transport;
         _source = source;
         _prefs = prefs;
+        _afterLoad = lead;
     }
 
     /// <summary>The shell on screen, or null while loading.</summary>
@@ -192,6 +195,13 @@ public sealed partial class ShellWindow : Window
             OpenGuide = () => OpenGuide(actions, null),
             OpenAddItem = () => OpenAddItem(actions),
             LeaveOut = item => LeaveOutAsync(actions, item),
+            // Installers ask for a password, which only a plain terminal can show: the host sets up there, then starts
+            // the TUI again on this status screen.
+            SetUpMachine = () =>
+            {
+                TuiHost.RequestSetup(workspace.Context.SourceDirectory);
+                Close();
+            },
         };
         if (_prefs.LastLoadError is { } error)
         {

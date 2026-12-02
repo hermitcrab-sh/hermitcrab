@@ -16,6 +16,7 @@
    "name": "mise",
    "brew": "mise",
    "winget": "jdx.mise",
+   "wingetByScript": true,
    "paths": ["{home}/.local/share/mise/", "{localappdata}\\mise\\"],
    "remove": "mise uninstall {tool}@{version}, and take {tool} out of mise's config if it's listed there."
   },

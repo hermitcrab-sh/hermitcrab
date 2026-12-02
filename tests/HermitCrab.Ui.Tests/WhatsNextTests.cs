@@ -51,4 +51,21 @@ public sealed class WhatsNextTests
         rows[1].IsDone.Should().BeTrue();
         rows[2].Detail.Should().Contain("Clone");
     }
+
+    /// <summary>A repo just cloned to a machine is saved and has dotfiles, so before setup there was nothing to suggest.</summary>
+    [TestMethod]
+    public void A_machine_never_checked_is_offered_setting_up_even_when_the_repo_is_done()
+    {
+        var rows = WhatsNext.For(0, true, Pushed, notRightHere: null)!;
+
+        rows.Should().ContainSingle();
+        rows[0].Should().Be(new WhatsNextRow("S", "Set up this machine", "nothing applied here yet", false));
+    }
+
+    [TestMethod]
+    public void Setting_up_comes_first_says_whats_left_and_goes_once_nothing_is()
+    {
+        WhatsNext.For(3, false, new RepoState(true, 5, null), notRightHere: 4)![0].Detail.Should().Be("4 item(s) not right yet");
+        WhatsNext.For(0, true, Pushed, notRightHere: 0).Should().BeNull();
+    }
 }

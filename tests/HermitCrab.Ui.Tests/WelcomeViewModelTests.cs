@@ -43,7 +43,7 @@ public sealed class WelcomeViewModelTests
         await welcome.ActivateAsync();
 
         rig.Transport.Calls.Single().Arguments.Should().EndWith("example-user");
-        rig.Reloads.Should().Equal("Cloned example-user. Nothing has been applied yet.");
+        rig.Reloads.Should().Equal($"Cloned example-user. Nothing has been applied yet. {WelcomeViewModel.SetUpNext}");
         rig.Guides.Should().Equal([false], "a cloned repo is already set up");
         welcome.IsEditing.Should().BeFalse();
         welcome.IsBusy.Should().BeFalse();
@@ -158,7 +158,7 @@ public sealed class WelcomeViewModelTests
         await welcome.ActivateAsync();
 
         rig.Transport.Calls.Last(c => c.Arguments.Contains("init")).Arguments.Should().EndWith(["--promptChoice", "Which profile is this machine=minimal-dev"]);
-        rig.Reloads.Should().Equal("Cloned example-user. This machine is the minimal-dev profile. Nothing has been applied yet.");
+        rig.Reloads.Should().Equal($"Cloned example-user. This machine is the minimal-dev profile. Nothing has been applied yet. {WelcomeViewModel.SetUpNext}");
         rig.Guides.Should().Equal(false);
         welcome.IsChoosingProfile.Should().BeFalse();
     }

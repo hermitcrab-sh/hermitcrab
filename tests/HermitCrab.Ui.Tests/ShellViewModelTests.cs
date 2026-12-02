@@ -307,6 +307,35 @@ public sealed class ShellViewModelTests
         rig.Shell.View.Should().Be(ShellView.Status);
     }
 
+    /// <summary>S hands the terminal over: the host leaves the TUI to apply everything where installers can ask for a
+    /// password, so it waits for a check that's still running.</summary>
+    [TestMethod]
+    public async Task S_and_setup_hand_over_to_set_the_machine_up_but_not_while_a_check_runs()
+    {
+        var rig = await Build();
+        var setUps = 0;
+        rig.Shell.SetUpMachine = () => setUps++;
+
+        await rig.Press(KeyPress.Of('S'));
+        await rig.Shell.ExecuteAsync("setup");
+        setUps.Should().Be(2);
+
+        rig.Shell.Status.Find("git")!.IsBusy = true;
+        await rig.Press(KeyPress.Of('S'));
+        setUps.Should().Be(2);
+        rig.Shell.Status.Message.Should().Be("Wait for the check or fix that's running, then set up.");
+    }
+
+    [TestMethod]
+    public async Task Without_a_host_that_can_set_up_S_does_nothing()
+    {
+        var rig = await Build();
+
+        await rig.Press(KeyPress.Of('S'));
+
+        rig.Shell.Commands.Single(c => c.Id == "setup.machine").CanRun().Should().BeFalse();
+    }
+
     [TestMethod]
     public async Task X_asks_first_and_a_second_x_leaves_the_package_out()
     {

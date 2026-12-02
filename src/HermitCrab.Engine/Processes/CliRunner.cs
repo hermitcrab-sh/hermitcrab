@@ -147,6 +147,72 @@ public static class CliRunner
         }
     }
 
+    /// <summary>Run <paramref name="exe"/> with the terminal: nothing is redirected, so it reads the user's keys (a
+    /// password prompt) and writes straight to their screen. Only the exit code comes back. Time-boxed and killed on
+    /// cancel like <see cref="RunAsync"/>. Never while a full-screen UI owns the terminal.</summary>
+    public static async Task<CliResult> RunInteractiveAsync(
+        string exe,
+        string? cwd,
+        IReadOnlyList<string> args,
+        CancellationToken ct = default,
+        TimeSpan? timeout = null,
+        IReadOnlyDictionary<string, string>? env = null)
+    {
+        var psi = new ProcessStartInfo(exe) { WorkingDirectory = cwd ?? "", UseShellExecute = false };
+        foreach (var a in args)
+        {
+            psi.ArgumentList.Add(a);
+        }
+
+        if (env is not null)
+        {
+            foreach (var (key, value) in env)
+            {
+                psi.Environment[key] = value;
+            }
+        }
+
+        var limit = timeout ?? DefaultTimeout;
+        Process? process;
+        try
+        {
+            process = Process.Start(psi);
+        }
+        catch (Exception ex)
+        {
+            return CliResult.Failed(CliFailure.NotStarted, "", ex.Message);
+        }
+
+        if (process is null)
+        {
+            return CliResult.Failed(CliFailure.NotStarted, "", $"{exe} failed to start");
+        }
+
+        try
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(limit);
+            try
+            {
+                await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+                return process.ExitCode == 0
+                    ? CliResult.Success("")
+                    : CliResult.Failed(CliFailure.ExitCode, "", $"{exe} exited with {process.ExitCode}", process.ExitCode);
+            }
+            catch (OperationCanceledException)
+            {
+                Kill(process);
+                return ct.IsCancellationRequested
+                    ? CliResult.Failed(CliFailure.Canceled, "", $"{exe} cancelled")
+                    : CliResult.Failed(CliFailure.TimedOut, "", $"{exe} timed out after {limit.TotalSeconds:0.#}s");
+            }
+        }
+        finally
+        {
+            process.Dispose();
+        }
+    }
+
     /// <summary>Whether <paramref name="exe"/> is on PATH and runnable, asked the cheapest way there is.
     /// Never throws; a missing tool is a <c>false</c>, not an exception.</summary>
     public static async Task<bool> ExistsAsync(string exe, CancellationToken ct = default) =>

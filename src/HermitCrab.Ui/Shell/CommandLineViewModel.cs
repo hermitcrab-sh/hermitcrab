@@ -27,6 +27,7 @@ public sealed partial class CommandLineViewModel(StatusViewModel status) : Obser
         ("check", "check again (all, or the ids given)", true),
         ("dry-run", "what fix would do; changes nothing", true),
         ("tick", "tick or untick a manual step", true),
+        ("setup", "set up this machine: chezmoi apply in the terminal", false),
         ("log", "show the log", false),
         ("help", "keys and commands", false),
         ("quit", "leave hermitcrab", false),

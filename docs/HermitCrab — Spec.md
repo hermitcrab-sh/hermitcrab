@@ -36,6 +36,7 @@ Known issues, none judged fatal:
 ## Principles
 
 1. **Orchestrate, don't rebuild.** chezmoi, Homebrew, WinGet and apt/dnf do the actual work. HermitCrab never installs a package or writes a dotfile itself; it asks those tools to.
+   - **The one exception: its own prerequisites** (decided by John, Nov 10, 2026). On a clean machine, HermitCrab may install the tools it can't work without: the package manager (Homebrew on macOS; WinGet on Windows, which it can only point to, since WinGet has no installer of its own to run), git, and chezmoi. Each goes through its own official installer (Homebrew's `install.sh`, `brew install`, `winget install`, get.chezmoi.io, the Linux distribution's package manager), and only after the user has seen the plan, with the exact commands, and said yes. Everything else (apps, mise, runtimes, dotfiles and settings) still goes through chezmoi.
 2. **Plain files in Git.** The spec, Brewfile, WinGet YAML and chezmoi source all live in one repo the user owns. Delete HermitCrab and everything still works.
 3. **TUI first.** The terminal UI is the main interface, so it works over SSH and on machines with no desktop. A GUI can come later on the same engine.
 4. **Intent travels with the setting.** Every item can carry a note on why it exists. Manual steps and not-yet-automated wishes are first-class items, not a separate README.

@@ -16,8 +16,9 @@ public sealed class LocalTransport : ITransport
     public Task<TargetInfo> DescribeAsync(CancellationToken ct = default) => _info.Value.WaitAsync(ct);
 
     /// <inheritdoc/>
-    public Task<CliResult> RunAsync(CommandRequest request, CancellationToken ct = default) =>
-        CliRunner.RunAsync(
+    public Task<CliResult> RunAsync(CommandRequest request, CancellationToken ct = default) => request.Interactive
+        ? CliRunner.RunInteractiveAsync(request.Executable, request.WorkingDirectory, request.Arguments, ct, request.Timeout, request.Environment)
+        : CliRunner.RunAsync(
             request.Executable,
             request.WorkingDirectory,
             request.Arguments,

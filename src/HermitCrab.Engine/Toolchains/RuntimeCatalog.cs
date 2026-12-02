@@ -125,6 +125,12 @@ public sealed record InstallTool(string Name, IReadOnlyList<string> Paths, strin
 
     /// <summary>Its own WinGet package, likewise.</summary>
     public string? Winget { get; set; }
+
+    /// <summary>Its own install script installs <see cref="Winget"/> with a plain <c>winget install</c>, so it isn't put
+    /// in the WinGet configuration. mise: its package depends on the Visual C++ redistributable, and inside <c>winget
+    /// configure</c> that failed on two fresh Windows Server 2025 VMs with 0x8A150110, "Failed to install package
+    /// dependencies", while a plain <c>winget install</c> worked.</summary>
+    public bool WingetByScript { get; set; }
 }
 
 /// <summary>A chezmoi script that installs a runtime for every toolchain the spec gives its installer on this machine.

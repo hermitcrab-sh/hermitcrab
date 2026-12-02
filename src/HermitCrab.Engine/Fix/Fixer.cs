@@ -69,6 +69,10 @@ public sealed class Fixer
 
     private static readonly TimeSpan QueryTimeout = TimeSpan.FromSeconds(60);
 
+    /// <summary>The plan is applied where the user is at a terminal (<see cref="Setup.MachineSetup"/>), so an installer that
+    /// asks for a password can be run rather than refused.</summary>
+    public bool WithTerminal { get; init; }
+
     private static readonly Dictionary<PackageBackend, (string Marker, string Tool)> PackageScripts = new()
     {
         [PackageBackend.Brew] = ("brew bundle", "Homebrew"),
@@ -150,15 +154,9 @@ public sealed class Fixer
             return new FixOutcome(true, "Nothing to apply.", "");
         }
 
-        foreach (var (bucket, key) in plan.Actions.SelectMany(a => a.ClearState).Distinct())
+        if (await ClearStateAsync(plan, context, ct).ConfigureAwait(false) is { } failed)
         {
-            var cleared = await RunAsync(context, ["state", "delete", $"--bucket={bucket}", $"--key={key}"], QueryTimeout, ct).ConfigureAwait(false);
-            if (!cleared.Ok)
-            {
-                return new FixOutcome(false,
-                    $"Couldn't clear chezmoi's record of a script ({bucket}): {BackendResults.FirstLine(cleared.Message("no output"))}",
-                    cleared.Stdout + cleared.Stderr);
-            }
+            return failed;
         }
 
         // --force: chezmoi otherwise stops to ask before overwriting a file edited by hand, and with no terminal
@@ -173,6 +171,52 @@ public sealed class Fixer
                     ? $"chezmoi apply failed: {BackendResults.FirstLine(apply.Message("no output"))}"
                     : BackendResults.Why(apply, "chezmoi"),
                 output);
+    }
+
+    /// <summary>Apply everything, with the terminal: clear the state of the plan's scripts, so the drifted and missing
+    /// items' scripts run again, then one <c>chezmoi apply</c> of the whole source, which also runs every script chezmoi
+    /// hasn't run yet (all of them, on a new machine) in chezmoi's order. Its output goes straight to the terminal, and a
+    /// script's <c>sudo</c> can ask for a password there. Only from a plain terminal, never the TUI.
+    /// <para>No <c>--force</c> unless <paramref name="overwrite"/>: with <paramref name="terminal"/>, chezmoi asks about
+    /// each file changed since it last wrote it; without one, <c>--no-tty</c> makes such a file fail the apply rather than
+    /// be overwritten. A file chezmoi never wrote it doesn't ask about at all (<see cref="Setup.MachineSetup.LocalChangesAsync"/>).</para></summary>
+    public async Task<FixOutcome> ApplyAllAsync(FixPlan plan, CheckContext context, bool terminal, bool overwrite = false, CancellationToken ct = default)
+    {
+        if (await ClearStateAsync(plan, context, ct).ConfigureAwait(false) is { } failed)
+        {
+            return failed;
+        }
+
+        string[] tty = terminal ? [] : ["--no-tty"];
+        string[] force = overwrite ? ["--force"] : [];
+        var apply = await ToolLocator.RunAsync(context.Transport, ToolLocator.Chezmoi(context.Target), exe =>
+            new CommandRequest(exe, ["--source", context.SourceDirectory, .. tty, "apply", .. force])
+            {
+                Timeout = ApplyTimeout,
+                Interactive = true,
+            }, ct).ConfigureAwait(false);
+        return apply.Ok
+            ? new FixOutcome(true, "chezmoi apply finished.", "")
+            : new FixOutcome(false,
+                apply.Failure == CliFailure.ExitCode ? $"chezmoi apply failed (exit code {apply.ExitCode}); what it said is above." : BackendResults.Why(apply, "chezmoi"),
+                "");
+    }
+
+    // Delete each script's state entry, so chezmoi runs it again. Null when that worked.
+    private static async Task<FixOutcome?> ClearStateAsync(FixPlan plan, CheckContext context, CancellationToken ct)
+    {
+        foreach (var (bucket, key) in plan.Actions.SelectMany(a => a.ClearState).Distinct())
+        {
+            var cleared = await RunAsync(context, ["state", "delete", $"--bucket={bucket}", $"--key={key}"], QueryTimeout, ct).ConfigureAwait(false);
+            if (!cleared.Ok)
+            {
+                return new FixOutcome(false,
+                    $"Couldn't clear chezmoi's record of a script ({bucket}): {BackendResults.FirstLine(cleared.Message("no output"))}",
+                    cleared.Stdout + cleared.Stderr);
+            }
+        }
+
+        return null;
     }
 
     private async Task PlanScriptsAsync(
@@ -271,7 +315,7 @@ public sealed class Fixer
                 continue;
             }
 
-            if (install.Sudo)
+            if (install.Sudo && !WithTerminal)
             {
                 refused.Add(Refuse(toolchain,
                     $"{install.Owner} needs an administrator password, which a fix from HermitCrab can't type, so it isn't run from here. In a terminal, run: {TerminalCommand(script, state, context)}"));

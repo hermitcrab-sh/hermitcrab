@@ -114,6 +114,24 @@ public sealed class RepoActionsToolchainTests
         RepoActions.WithMiseTool("", "node", "24").Should().Be(("[tools]\nnode = \"24\"\n", null));
     }
 
+    /// <summary>jdx.mise depends on the Visual C++ redistributable, which failed inside winget configure on two fresh
+    /// Windows Server VMs (0x8A150110), while a plain winget install worked: so mise's own script installs it.</summary>
+    [TestMethod]
+    public async Task Through_mise_on_windows_mise_isnt_put_in_the_winget_configuration_and_its_script_installs_it()
+    {
+        var configuration = RepoSetup.WingetConfiguration([("Git.Git", "winget")]);
+        var transport = new FakeTransport()
+            .WithFile("/repo\\hermitcrab.yaml", "items: []\n")
+            .WithFile("/repo\\configuration.dsc.yaml", configuration)
+            .Expect(c => c.Arguments.Contains("source-path"), Results.Fail("not managed"));
+
+        (await Build(transport, TargetOs.Windows).AddToolchainAsync("node", ToolchainInstaller.Mise, "24")).Problem.Should().BeNull();
+
+        transport.Files["/repo\\configuration.dsc.yaml"].Should().Be(configuration);
+        transport.Files[$"/repo\\{RepoSetup.MiseScriptName.Replace('/', '\\')}.ps1.tmpl"]
+            .Should().Contain("winget install --id jdx.mise -e --source winget --accept-package-agreements --accept-source-agreements");
+    }
+
     [TestMethod]
     public async Task Official_on_windows_is_a_winget_resource_indented_as_the_others_and_the_item_is_for_windows()
     {
@@ -218,7 +236,7 @@ public sealed class RepoActionsToolchainTests
         (await Build(transport).AddToolchainAsync("node", ToolchainInstaller.Fnm, "24")).Problem.Should().BeNull();
 
         transport.Files[Brewfile].Should().Be("brew \"fnm\"\n");
-        transport.Files.Should().ContainKey("/repo/.chezmoiscripts/run_onchange_install-packages.sh.tmpl");
+        transport.Files.Should().ContainKey("/repo/.chezmoiscripts/run_onchange_before_install-packages.sh.tmpl");
         transport.Files["/repo/.chezmoiignore"].Should().Be("Brewfile\n");
     }
 

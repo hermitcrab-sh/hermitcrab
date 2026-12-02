@@ -56,6 +56,12 @@ public sealed record CommandRequest(string Executable, IReadOnlyList<string> Arg
     /// streams a long run. The result still carries the full output. Null: just collect it.</summary>
     public Action<string>? OnOutputLine { get; init; }
 
+    /// <summary>Give the command the terminal: its input and output are the user's, not collected, so an installer can
+    /// ask for a password and the user sees its progress as it runs. The result carries only the exit code. Only for a
+    /// plain terminal, never while the TUI is on screen: it would read the keys and draw over the screen.
+    /// <see cref="Stdin"/> and <see cref="OnOutputLine"/> don't apply.</summary>
+    public bool Interactive { get; init; }
+
     /// <summary>Shorthand for the common case.</summary>
     public static CommandRequest Of(string executable, params string[] arguments) => new(executable, arguments);
 

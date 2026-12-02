@@ -1,0 +1,474 @@
+using HermitCrab.Engine.Backends;
+using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Processes;
+using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Transport;
+
+namespace HermitCrab.Engine.Setup;
+
+/// <summary>Where one prerequisite stands.</summary>
+public enum PrerequisiteState
+{
+    /// <summary>It's here and runs.</summary>
+    Present,
+
+    /// <summary>It isn't here, and the plan installs it.</summary>
+    Missing,
+
+    /// <summary>It isn't here, and HermitCrab can't install it: <see cref="Prerequisite.Detail"/> says how to get it.</summary>
+    CantInstall,
+}
+
+/// <summary>One command an install runs, with the terminal: it may ask for a password.</summary>
+/// <param name="Shown">The command as a person would type it, for the plan.</param>
+/// <param name="Executables">What to run, tried in turn until one starts: Homebrew isn't on PATH right after it's
+/// installed.</param>
+/// <param name="Arguments">Its arguments.</param>
+public sealed record InstallCommand(string Shown, IReadOnlyList<string> Executables, IReadOnlyList<string> Arguments)
+{
+    /// <summary>Extra environment for the command.</summary>
+    public IReadOnlyDictionary<string, string>? Environment { get; init; }
+}
+
+/// <summary>A tool HermitCrab needs before it can do anything else, and how it would be installed.</summary>
+/// <param name="Name">Homebrew, WinGet, git or chezmoi.</param>
+/// <param name="State">See <see cref="PrerequisiteState"/>.</param>
+/// <param name="Detail">Its version when it's here; otherwise how it's installed, or why it can't be and how to get it.</param>
+/// <param name="Install">The commands that install it, in order; empty when it's here, can't be installed, or another
+/// prerequisite's install brings it (git with Homebrew's, through the Xcode Command Line Tools).</param>
+public sealed record Prerequisite(string Name, PrerequisiteState State, string Detail, IReadOnlyList<InstallCommand> Install)
+{
+    /// <summary>Its install asks for an administrator password.</summary>
+    public bool NeedsPassword { get; init; }
+}
+
+/// <summary>What's here and what an install would do, in the order it would do it.</summary>
+public sealed record PrerequisitePlan(IReadOnlyList<Prerequisite> Items)
+{
+    public bool IsComplete => Items.All(i => i.State == PrerequisiteState.Present);
+
+    public IReadOnlyList<Prerequisite> NotPresent => [.. Items.Where(i => i.State != PrerequisiteState.Present)];
+
+    /// <summary>The ones the plan installs.</summary>
+    public IReadOnlyList<Prerequisite> ToInstall => [.. Items.Where(i => i.State == PrerequisiteState.Missing)];
+
+    public bool NeedsPassword => ToInstall.Any(i => i.NeedsPassword);
+
+    /// <summary>chezmoi and git are what everything after this needs; without them nothing else can run.</summary>
+    public bool CanSetUp => Items.Where(i => i.Name is Prerequisites.Chezmoi or Prerequisites.Git).All(i => i.State == PrerequisiteState.Present);
+}
+
+/// <summary>How an install went.</summary>
+/// <param name="After">What's here now, detected again.</param>
+/// <param name="Failures">Each command that failed, with what it said, for a person.</param>
+/// <param name="Path">The PATH this process should use from now on, so what was just installed is found by what it starts
+/// (chezmoi, and the scripts chezmoi runs); null when it needn't change.</param>
+public sealed record PrerequisiteOutcome(PrerequisitePlan After, IReadOnlyList<string> Failures, string? Path);
+
+/// <summary>
+/// HermitCrab's own prerequisites: the package manager (Homebrew on macOS, WinGet on Windows), git and chezmoi. This is
+/// the one exception to HermitCrab never installing anything (docs/HermitCrab — Spec.md, Principles): each is installed
+/// with its own official installer, only after the user has seen the plan and said yes. Everything else still goes
+/// through chezmoi.
+///
+/// <para>Each install command runs with the terminal (<see cref="CommandRequest.Interactive"/>), so it runs only in a
+/// plain terminal, before the TUI starts: Homebrew's installer and <c>sudo</c> ask for a password there.</para>
+/// </summary>
+public static class Prerequisites
+{
+    public const string Homebrew = "Homebrew";
+    public const string WinGet = "WinGet";
+    public const string Git = "git";
+    public const string Chezmoi = "chezmoi";
+    public const string BrewRequirements = "Homebrew's requirements";
+
+    /// <summary>Homebrew's official one-line installer (https://brew.sh).</summary>
+    public const string HomebrewInstaller = "/bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"";
+
+    // Homebrew's installer can download the Xcode Command Line Tools, and WinGet's installers are hundreds of megabytes.
+    private static readonly TimeSpan InstallTimeout = TimeSpan.FromMinutes(60);
+    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(20);
+
+    private static readonly string[] WingetFlags = ["-e", "--source", "winget", "--accept-package-agreements", "--accept-source-agreements"];
+
+    /// <summary>What Microsoft documents for getting WinGet where it's missing.</summary>
+    public const string WingetHelp =
+        "WinGet comes with App Installer. On Windows 10 and 11, install or update App Installer from the Microsoft Store "
+        + "(https://apps.microsoft.com/detail/9nblggh4nns1); Windows Server 2025 gets it through Windows Update. Where there's no "
+        + "Store, Microsoft documents this PowerShell for Windows Sandbox: Install-PackageProvider -Name NuGet -Force; "
+        + "Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery; Repair-WinGetPackageManager -AllUsers. "
+        + "See https://learn.microsoft.com/windows/package-manager/winget/. Then run HermitCrab again.";
+
+    /// <summary>What's here on <paramref name="target"/>, and what an install would run for what isn't.</summary>
+    public static async Task<PrerequisitePlan> DetectAsync(ITransport transport, TargetInfo target, CancellationToken ct = default) => target.Os switch
+    {
+        TargetOs.MacOS => await DetectMacAsync(transport, target, ct).ConfigureAwait(false),
+        TargetOs.Windows => await DetectWindowsAsync(transport, target, ct).ConfigureAwait(false),
+        _ => await DetectLinuxAsync(transport, target, ct).ConfigureAwait(false),
+    };
+
+    private static async Task<PrerequisitePlan> DetectMacAsync(ITransport transport, TargetInfo target, CancellationToken ct)
+    {
+        var brew = await VersionAsync(transport, ToolLocator.Brew, ct).ConfigureAwait(false);
+        var unwritable = brew is null ? null : await UnwritableBrewAsync(transport, target, ct).ConfigureAwait(false);
+        var chezmoi = await VersionAsync(transport, ToolLocator.Chezmoi(target), ct).ConfigureAwait(false);
+
+        // /usr/bin/git is a stub until the Command Line Tools are installed: run without them, it opens Apple's install
+        // dialog. So ask xcode-select whether they're there before running it, or find Homebrew's git.
+        var tools = await transport.RunAsync(new CommandRequest("xcode-select", ["-p"]) { Timeout = ProbeTimeout }, ct).ConfigureAwait(false);
+        var git = await VersionAsync(transport, tools.Ok ? ["git"] : ["/opt/homebrew/bin/git", "/usr/local/bin/git"], ct).ConfigureAwait(false);
+
+        var items = new List<Prerequisite>
+        {
+            unwritable is not null ? new Prerequisite(Homebrew, PrerequisiteState.CantInstall, unwritable, [])
+            : brew is not null
+                ? Present(Homebrew, brew)
+                : new Prerequisite(Homebrew, PrerequisiteState.Missing,
+                    "Homebrew's official installer. It asks for your password, and installs the Xcode Command Line Tools, which include git.",
+                    [
+                        new InstallCommand("sudo -v", ["sudo"], ["-v"]),
+                        // NONINTERACTIVE: the plan has already been confirmed, so the installer doesn't ask again; it uses the
+                        // password sudo -v has just taken.
+                        new InstallCommand(HomebrewInstaller, ["/bin/bash"], ["-c", HomebrewInstaller]) { Environment = new Dictionary<string, string> { ["NONINTERACTIVE"] = "1" } },
+                    ]) { NeedsPassword = true },
+        };
+
+        // A Homebrew this user can't write to installs nothing, so nothing is planned through it.
+        const string NeedsWritable = "Through Homebrew, once this user can write to it.";
+        items.Add(git is not null ? Present(Git, git)
+            : brew is null ? new Prerequisite(Git, PrerequisiteState.Missing, "Comes with the Xcode Command Line Tools, which Homebrew's installer installs.", [])
+            : unwritable is not null ? new Prerequisite(Git, PrerequisiteState.CantInstall, NeedsWritable, [])
+            : new Prerequisite(Git, PrerequisiteState.Missing, "Through Homebrew.", [BrewInstall("git")]));
+
+        items.Add(chezmoi is not null ? Present(Chezmoi, chezmoi)
+            : unwritable is not null ? new Prerequisite(Chezmoi, PrerequisiteState.CantInstall, NeedsWritable, [])
+            : new Prerequisite(Chezmoi, PrerequisiteState.Missing, "Through Homebrew.", [BrewInstall("chezmoi")]));
+        return new PrerequisitePlan(items);
+    }
+
+    private static async Task<PrerequisitePlan> DetectWindowsAsync(ITransport transport, TargetInfo target, CancellationToken ct)
+    {
+        // Also where WinGet puts them, in case the PATH this process started with predates the install.
+        var winget = await VersionAsync(transport, ["winget"], ct).ConfigureAwait(false);
+        var git = await VersionAsync(transport, ["git", @"C:\Program Files\Git\cmd\git.exe"], ct).ConfigureAwait(false);
+        var chezmoi = await VersionAsync(transport, [.. ToolLocator.Chezmoi(target), $@"{target.HomeDirectory}\AppData\Local\Microsoft\WinGet\Links\chezmoi.exe"], ct).ConfigureAwait(false);
+
+        Prerequisite ThroughWinget(string name, string? version, string id) =>
+            version is not null ? Present(name, version)
+            : winget is null ? new Prerequisite(name, PrerequisiteState.CantInstall, $"Needs WinGet first ({id}).", [])
+            : new Prerequisite(name, PrerequisiteState.Missing, $"Through WinGet, {id}. Windows may ask you to allow it.",
+                [new InstallCommand($"winget install --id {id} {string.Join(' ', WingetFlags)}", ["winget"], ["install", "--id", id, .. WingetFlags])]);
+
+        return new PrerequisitePlan(
+        [
+            winget is not null ? Present(WinGet, winget) : new Prerequisite(WinGet, PrerequisiteState.CantInstall, WingetHelp, []),
+            ThroughWinget(Git, git, "Git.Git"),
+            ThroughWinget(Chezmoi, chezmoi, "twpayne.chezmoi"),
+        ]);
+    }
+
+    private static async Task<PrerequisitePlan> DetectLinuxAsync(ITransport transport, TargetInfo target, CancellationToken ct)
+    {
+        var git = await VersionAsync(transport, ["git"], ct).ConfigureAwait(false);
+        var chezmoi = await VersionAsync(transport, ToolLocator.Chezmoi(target), ct).ConfigureAwait(false);
+
+        var items = new List<Prerequisite>();
+        if (git is not null)
+        {
+            items.Add(Present(Git, git));
+        }
+        else
+        {
+            var release = await transport.ReadFileAsync("/etc/os-release", ct).ConfigureAwait(false);
+            items.Add(DistroGit(release, root: target.User == "root"));
+        }
+
+        if (chezmoi is not null)
+        {
+            items.Add(Present(Chezmoi, chezmoi));
+        }
+        else
+        {
+            // chezmoi's own installer, into ~/.local/bin, which needs no password (https://www.chezmoi.io/install/).
+            var fetch = await VersionAsync(transport, ["curl"], ct).ConfigureAwait(false) is not null ? "curl -fsLS get.chezmoi.io"
+                : await VersionAsync(transport, ["wget"], ct).ConfigureAwait(false) is not null ? "wget -qO- get.chezmoi.io"
+                : null;
+            var line = $"sh -c \"$({fetch})\" -- -b \"$HOME/.local/bin\"";
+            items.Add(fetch is null
+                ? new Prerequisite(Chezmoi, PrerequisiteState.CantInstall,
+                    "chezmoi's installer is downloaded with curl or wget, and neither is here. Install one with your package manager, or chezmoi itself (https://www.chezmoi.io/install/).", [])
+                : new Prerequisite(Chezmoi, PrerequisiteState.Missing, "chezmoi's own installer, into ~/.local/bin.", [new InstallCommand(line, ["/bin/sh"], ["-c", line])]));
+        }
+
+        return new PrerequisitePlan(items);
+    }
+
+    /// <summary>git through the distro's package manager, named from <c>/etc/os-release</c>: it needs <c>sudo</c> unless
+    /// HermitCrab runs as root. A distro it doesn't know is left to the user.</summary>
+    internal static Prerequisite DistroGit(string? osRelease, bool root)
+    {
+        var ids = (Field(osRelease, "ID") + " " + Field(osRelease, "ID_LIKE")).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var install = ids
+            .Select(id => id switch
+            {
+                "debian" or "ubuntu" => "apt-get update && apt-get install -y git",
+                "fedora" or "rhel" or "centos" => "dnf install -y git",
+                "arch" => "pacman -S --needed --noconfirm git",
+                "opensuse" or "suse" or "sles" => "zypper --non-interactive install git",
+                "alpine" => "apk add git",
+                _ => null,
+            })
+            .FirstOrDefault(c => c is not null);
+        if (install is null)
+        {
+            return new Prerequisite(Git, PrerequisiteState.CantInstall,
+                $"HermitCrab doesn't know this distribution's package manager{(ids.Length > 0 ? $" ({string.Join(", ", ids)})" : "")}. Install git with it, then run HermitCrab again.", []);
+        }
+
+        var line = root ? install : $"sudo sh -c '{install}'";
+        return new Prerequisite(Git, PrerequisiteState.Missing,
+            root ? "Through your distribution's package manager." : "Through your distribution's package manager, with sudo: it asks for your password.",
+            [new InstallCommand(line, ["/bin/sh"], ["-c", line])]) { NeedsPassword = !root };
+    }
+
+    /// <summary>Whether this repo needs Homebrew on a Linux machine: its Brewfile, or this machine's profile's, has something
+    /// for Linux (a formula, or a <c>vscode</c> or <c>whalebrew</c> entry). Casks and Mac App Store apps count as macOS
+    /// only, so a Brewfile of only those doesn't (John's rule, 2026-11-10; Homebrew's Cask Cookbook does allow a cask
+    /// marked <c>depends_on :linux</c>, which this doesn't see). Neither does an item the spec limits to other OSes or
+    /// another profile.</summary>
+    public static bool WantsLinuxHomebrew(IEnumerable<CatalogItem> items, string? profile) =>
+        items.Any(i => i.Kind == ItemKind.Package && i.Item.Backend == PackageBackend.Brew
+            && i.Native?.Subtype is not ("cask" or "mas")
+            && i.Item.AppliesTo(TargetOs.Linux) && i.Item.AppliesToProfile(profile));
+
+    /// <summary>Homebrew on Linux, with what its installer needs first, for a repo that <see cref="WantsLinuxHomebrew"/>;
+    /// null on another OS, or when the repo has nothing for Homebrew here. It's planned once the repo is here, since only
+    /// the Brewfile says whether it's needed.</summary>
+    public static async Task<PrerequisitePlan?> DetectLinuxHomebrewAsync(
+        ITransport transport, TargetInfo target, IReadOnlyList<CatalogItem> items, string? profile, CancellationToken ct = default)
+    {
+        if (target.Os != TargetOs.Linux || !WantsLinuxHomebrew(items, profile))
+        {
+            return null;
+        }
+
+        if (await VersionAsync(transport, ToolLocator.Brew, ct).ConfigureAwait(false) is { } brew)
+        {
+            return new PrerequisitePlan([await UnwritableBrewAsync(transport, target, ct).ConfigureAwait(false) is { } unwritable
+                ? new Prerequisite(Homebrew, PrerequisiteState.CantInstall, unwritable, [])
+                : Present(Homebrew, brew)]);
+        }
+
+        var root = target.User == "root";
+        // What docs.brew.sh/Homebrew-on-Linux lists, each found by its command; procps is `ps`.
+        var missing = new List<string>();
+        foreach (var (tool, package) in LinuxBrewTools)
+        {
+            if (await VersionAsync(transport, [tool], ct).ConfigureAwait(false) is null)
+            {
+                missing.Add(package);
+            }
+        }
+
+        var planned = new List<Prerequisite>();
+        if (missing.Count > 0)
+        {
+            var release = await transport.ReadFileAsync("/etc/os-release", ct).ConfigureAwait(false);
+            planned.Add(BrewTools(release, missing, root));
+        }
+
+        planned.Add(planned.Any(i => i.State == PrerequisiteState.CantInstall)
+            ? new Prerequisite(Homebrew, PrerequisiteState.CantInstall, $"Needs {BrewRequirements} first.", [])
+            // The installer needs sudo to create /home/linuxbrew, and stops as root outside a container (read in its
+            // install.sh, 2026-11-10: check_run_command_as_root allows Docker, Kubernetes and CI runners).
+            : root
+                ? new Prerequisite(Homebrew, PrerequisiteState.Missing,
+                    "Homebrew's official installer, into /home/linuxbrew/.linuxbrew. As root it runs only in a container (Docker, CI); elsewhere it stops, and setup should run as your own user.",
+                    [LinuxInstaller])
+                : new Prerequisite(Homebrew, PrerequisiteState.Missing,
+                    "Homebrew's official installer, into /home/linuxbrew/.linuxbrew. It asks for your password to create that folder.",
+                    [new InstallCommand("sudo -v", ["sudo"], ["-v"]), LinuxInstaller]) { NeedsPassword = true });
+        return new PrerequisitePlan(planned);
+    }
+
+    private static InstallCommand LinuxInstaller { get; } =
+        new(HomebrewInstaller, ["/bin/bash"], ["-c", HomebrewInstaller]) { Environment = new Dictionary<string, string> { ["NONINTERACTIVE"] = "1" } };
+
+    // Each requirement's command, and what it's called in the plan.
+    private static readonly (string Tool, string Name)[] LinuxBrewTools =
+        [("gcc", "a C compiler"), ("make", "make"), ("curl", "curl"), ("file", "file"), ("git", "git"), ("ps", "procps")];
+
+    /// <summary>Homebrew's requirements through the distro's package manager, with the commands
+    /// https://docs.brew.sh/Homebrew-on-Linux#requirements gives for each distro family (read 2026-11-10; its Fedora and
+    /// RHEL lines leave out git, which is HermitCrab's own prerequisite anyway). A distro it doesn't list is left to the user.</summary>
+    internal static Prerequisite BrewTools(string? osRelease, IReadOnlyList<string> missing, bool root)
+    {
+        var ids = (Field(osRelease, "ID") + " " + Field(osRelease, "ID_LIKE")).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var install = ids
+            .Select(id => id switch
+            {
+                "debian" or "ubuntu" => "apt-get update && apt-get install -y build-essential procps curl file git",
+                "fedora" => "dnf group install -y development-tools && dnf install -y procps-ng curl file",
+                "rhel" or "centos" => "dnf group install -y 'Development Tools' && dnf install -y procps-ng curl file",
+                "arch" => "pacman -S --needed --noconfirm base-devel procps-ng curl file git",
+                _ => null,
+            })
+            .FirstOrDefault(c => c is not null);
+        var what = $"Missing: {string.Join(", ", missing)}.";
+        if (install is null)
+        {
+            return new Prerequisite(BrewRequirements, PrerequisiteState.CantInstall,
+                $"{what} Install them with your package manager (https://docs.brew.sh/Homebrew-on-Linux#requirements), then run setup again.", []);
+        }
+
+        var line = root ? install : $"sudo sh -c '{install}'";
+        return new Prerequisite(BrewRequirements, PrerequisiteState.Missing,
+            root ? $"{what} Through your distribution's package manager." : $"{what} Through your distribution's package manager, with sudo.",
+            [new InstallCommand(line, ["/bin/sh"], ["-c", line])]) { NeedsPassword = !root };
+    }
+
+    /// <summary>Run each missing prerequisite's commands in order, with the terminal, then detect again. A command that
+    /// fails stops its own prerequisite's install and is reported; the rest still run, since chezmoi doesn't need git to
+    /// install. <paramref name="currentPath"/> is this process's PATH, for <see cref="PrerequisiteOutcome.Path"/>.
+    /// <paramref name="detectAgain"/> detects again for a plan other than <see cref="DetectAsync"/>'s (Homebrew on Linux).
+    /// <paramref name="usePath"/> puts the refreshed PATH into effect for the commands started from here on, before detecting
+    /// again: what an installer just put on the PATH is only found through it (chezmoi in WinGet's Links folder).</summary>
+    public static async Task<PrerequisiteOutcome> InstallAsync(
+        ITransport transport, TargetInfo target, PrerequisitePlan plan, string? currentPath, Action<string>? onStep = null, CancellationToken ct = default,
+        Func<CancellationToken, Task<PrerequisitePlan>>? detectAgain = null, Action<string>? usePath = null)
+    {
+        var failures = new List<string>();
+        foreach (var item in plan.ToInstall)
+        {
+            foreach (var command in item.Install)
+            {
+                onStep?.Invoke($"Installing {item.Name}: {command.Shown}");
+                var run = await ToolLocator.RunAsync(transport, command.Executables, exe => new CommandRequest(exe, command.Arguments)
+                {
+                    Interactive = true,
+                    Timeout = InstallTimeout,
+                    Environment = command.Environment,
+                }, ct).ConfigureAwait(false);
+                if (!run.Ok)
+                {
+                    failures.Add($"{item.Name}: `{command.Shown}` {(run.Failure == CliFailure.NotStarted ? "couldn't start" : "failed")}: {BackendResults.FirstLine(run.Message("no output"))}");
+                    break;
+                }
+            }
+        }
+
+        var path = await PathAsync(transport, target, currentPath, ct).ConfigureAwait(false);
+        if (path is not null)
+        {
+            usePath?.Invoke(path);
+        }
+
+        var after = detectAgain is null
+            ? await DetectAsync(transport, target, ct).ConfigureAwait(false)
+            : await detectAgain(ct).ConfigureAwait(false);
+        foreach (var still in after.NotPresent.Where(a => plan.ToInstall.Any(p => p.Name == a.Name)))
+        {
+            if (!failures.Any(f => f.StartsWith(still.Name + ":", StringComparison.Ordinal)))
+            {
+                failures.Add($"{still.Name}: still isn't here. {still.Detail}");
+            }
+        }
+
+        return new PrerequisiteOutcome(after, failures, path);
+    }
+
+    /// <summary>The PATH that finds what was installed, or null when <paramref name="currentPath"/> already does. On
+    /// Windows, installers write the PATH to the registry, so it's read back from there as a new shell would, with its
+    /// <c>%LOCALAPPDATA%</c>-style entries expanded, then this process's own entries the registry doesn't have. On macOS,
+    /// a <c>.pkg</c> adds a folder through <c>/etc/paths.d</c> (Microsoft's .NET writes <c>/etc/paths.d/dotnet</c>), which a
+    /// new login shell's <c>path_helper</c> puts on PATH, so its folders this process lacks go at the end. Linux has no
+    /// such list to read again: a new shell's other folders come from profile scripts. Elsewhere,
+    /// Homebrew's prefix (what its <c>shellenv</c> adds) and <c>~/.local/bin</c> go first when they're there.</summary>
+    internal static async Task<string?> PathAsync(ITransport transport, TargetInfo target, string? currentPath, CancellationToken ct)
+    {
+        if (target.Os == TargetOs.Windows)
+        {
+            var read = await transport.RunAsync(new CommandRequest("powershell",
+                ["-NoProfile", "-NonInteractive", "-Command",
+                    "[Environment]::ExpandEnvironmentVariables([Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'))"]) { Timeout = ProbeTimeout }, ct).ConfigureAwait(false);
+            var fresh = (read.Ok ? read.Stdout.Trim() : "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (fresh.Length == 0)
+            {
+                return null;
+            }
+
+            var own = (currentPath ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var merged = string.Join(';', fresh.Concat(own).Distinct(StringComparer.OrdinalIgnoreCase));
+            return string.Equals(merged, currentPath, StringComparison.OrdinalIgnoreCase) ? null : merged;
+        }
+
+        var dirs = new List<string>();
+        foreach (var brew in ToolLocator.Brew.Skip(1))
+        {
+            if ((await transport.RunAsync(new CommandRequest(brew, ["--prefix"]) { Timeout = ProbeTimeout }, ct).ConfigureAwait(false)) is { Ok: true } prefix)
+            {
+                var root = prefix.Stdout.Trim();
+                dirs.AddRange([$"{root}/bin", $"{root}/sbin"]);
+                break;
+            }
+        }
+
+        if ((await transport.RunAsync(new CommandRequest($"{target.HomeDirectory}/.local/bin/chezmoi", ["--version"]) { Timeout = ProbeTimeout }, ct).ConfigureAwait(false)).Ok)
+        {
+            dirs.Add($"{target.HomeDirectory}/.local/bin");
+        }
+
+        var have = (currentPath ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries);
+        var add = dirs.Where(d => !have.Contains(d, StringComparer.Ordinal)).ToList();
+        var system = target.Os == TargetOs.MacOS ? await PathHelperAsync(transport, ct).ConfigureAwait(false) : [];
+        var after = system.Where(d => !have.Contains(d, StringComparer.Ordinal) && !add.Contains(d, StringComparer.Ordinal)).Distinct(StringComparer.Ordinal).ToList();
+        return add.Count == 0 && after.Count == 0 ? null : string.Join(':', [.. add, .. have, .. after]);
+    }
+
+    // The folders /etc/paths and /etc/paths.d give a new login shell, as path_helper -s prints them on the line
+    // PATH="…"; export PATH; (with this process's own PATH after them, which the caller already has; MANPATH follows).
+    private static async Task<IReadOnlyList<string>> PathHelperAsync(ITransport transport, CancellationToken ct)
+    {
+        const string Start = "PATH=\"";
+        var run = await transport.RunAsync(new CommandRequest("/usr/libexec/path_helper", ["-s"]) { Timeout = ProbeTimeout }, ct).ConfigureAwait(false);
+        var line = run.Ok ? run.Stdout.Split('\n').FirstOrDefault(l => l.StartsWith(Start, StringComparison.Ordinal)) : null;
+        var end = line?.IndexOf('"', Start.Length) ?? -1;
+        return end < 0 ? [] : line![Start.Length..end].Split(':', StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    /// <summary>Why this user can't install with the Homebrew that's here, or null when they can. <c>brew --version</c> works
+    /// for anyone, but installing needs write access to its Cellar (or, before anything is installed, its prefix): a Homebrew
+    /// another account installed answers <c>--version</c> and then fails with "Cellar is not writable".</summary>
+    internal static async Task<string?> UnwritableBrewAsync(ITransport transport, TargetInfo target, CancellationToken ct)
+    {
+        var prefix = await ToolLocator.RunAsync(transport, ToolLocator.Brew,
+            exe => new CommandRequest(exe, ["--prefix"]) { Timeout = ProbeTimeout }, ct).ConfigureAwait(false);
+        if (!prefix.Ok || prefix.Stdout.Trim() is not { Length: > 0 } root)
+        {
+            return null;
+        }
+
+        var writable = await transport.RunAsync(new CommandRequest("/bin/sh",
+            ["-c", "test -w \"$1/Cellar\" || { test ! -e \"$1/Cellar\" && test -w \"$1\"; }", "sh", root]) { Timeout = ProbeTimeout }, ct).ConfigureAwait(false);
+        return writable.Ok ? null
+            : $"Homebrew is in {root}, but {target.User} can't write to it, so it can't install anything: another account owns it. "
+                + $"Run setup as that account, or make it yours as Homebrew's own message suggests: sudo chown -R {target.User} {root} "
+                + "(the other account then can't install with it).";
+    }
+
+    private static Prerequisite Present(string name, string version) => new(name, PrerequisiteState.Present, version, []);
+
+    private static InstallCommand BrewInstall(string formula) => new($"brew install {formula}", ToolLocator.Brew, ["install", formula]);
+
+    // The first line of `--version`, which says the version for each of these; null when it isn't here.
+    private static async Task<string?> VersionAsync(ITransport transport, IReadOnlyList<string> candidates, CancellationToken ct)
+    {
+        var run = await ToolLocator.RunAsync(transport, candidates, exe => new CommandRequest(exe, ["--version"]) { Timeout = ProbeTimeout }, ct).ConfigureAwait(false);
+        return run.Ok ? BackendResults.FirstLine(run.Stdout.Trim() is { Length: > 0 } o ? o : "installed") : null;
+    }
+
+    private static string Field(string? osRelease, string key) =>
+        (osRelease ?? "").Split('\n')
+            .Select(l => l.Trim())
+            .FirstOrDefault(l => l.StartsWith(key + "=", StringComparison.Ordinal))?[(key.Length + 1)..].Trim('"', '\'').ToLowerInvariant() ?? "";
+}

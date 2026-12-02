@@ -13,13 +13,28 @@ namespace HermitCrab.Tui;
 /// <summary>Opens the TUI. <c>hermitcrab</c> with no command calls this.</summary>
 public static class TuiHost
 {
+    /// <summary>Where the host passes what the status screen says first, to a TUI it starts again after setting up.</summary>
+    public const string LeadVariable = "HERMITCRAB_AFTER_SETUP";
+
     /// <summary>The spec repo named by <c>--source DIR</c>, or null to ask chezmoi.</summary>
     internal static string? Source { get; private set; }
 
+    /// <summary>What the status screen says first; null for nothing.</summary>
+    internal static string? Lead { get; private set; }
+
+    /// <summary>The spec repo to set the machine up from, when the TUI closed to hand the terminal over for it
+    /// (<see cref="RequestSetup"/>); null when the user just quit.</summary>
+    public static string? SetupRequested { get; private set; }
+
+    /// <summary>Close the TUI so the host can set the machine up in the plain terminal, where installers can ask for a
+    /// password, and then start the TUI again. A TUI can't show those prompts: the installer would wait for ever.</summary>
+    internal static void RequestSetup(string sourceDirectory) => SetupRequested = sourceDirectory;
+
     /// <summary>Run the TUI in this terminal until the user quits. Returns the exit code.</summary>
-    public static int Run(string? source)
+    public static int Run(string? source, string? lead = null)
     {
         Source = source;
+        Lead = lead;
 
         // Claim the UI thread before Consolonia starts. A GUI terminal settles its size while we start, and
         // Consolonia's resize handler posts to Dispatcher.UIThread from a background thread. If that gets there
@@ -52,7 +67,7 @@ internal sealed class TuiApp : Application
             PreferencesLocation.Resolve([], HermitCrabPreferences.AppFolder, HermitCrabPreferences.DirectoryVariable),
             HermitCrabPreferences.JsonResolver);
         prefs.Initialize();
-        lifetime.MainWindow = new Views.Shell.ShellWindow(new LocalTransport(), TuiHost.Source, prefs);
+        lifetime.MainWindow = new Views.Shell.ShellWindow(new LocalTransport(), TuiHost.Source, prefs, TuiHost.Lead);
         base.OnFrameworkInitializationCompleted();
     }
 

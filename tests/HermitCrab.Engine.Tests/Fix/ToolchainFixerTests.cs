@@ -77,6 +77,17 @@ public sealed class ToolchainFixerTests
             " && chezmoi --source '/repo' apply '/Users/tester/.chezmoiscripts/install-node-official.sh'");
     }
 
+    /// <summary>Setting up the machine applies with the terminal handed over, where the installer's sudo can ask.</summary>
+    [TestMethod]
+    public async Task With_the_terminal_an_installer_that_needs_a_password_is_run()
+    {
+        var plan = await new Fixer { WithTerminal = true }.PlanAsync(
+            [Result(ToolchainInstaller.Official, "node", ItemState.Missing, ItemState.Missing)], Context(Repo(NodePkgScript)));
+
+        plan.Refused.Should().BeEmpty();
+        plan.Actions.Should().ContainSingle().Which.ClearState.Should().Equal(("entryState", "/Users/tester/.chezmoiscripts/install-node-official.sh"));
+    }
+
     /// <summary>.NET's default on a Mac is Microsoft's .pkg, which needs a password like the Node and Python ones.</summary>
     [TestMethod]
     public async Task Dotnets_pkg_is_refused_with_its_terminal_command_and_the_per_user_script_runs()
