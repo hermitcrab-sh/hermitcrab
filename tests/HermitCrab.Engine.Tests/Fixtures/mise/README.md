@@ -2,8 +2,8 @@
 
 **Constructed, not recorded.** mise isn't installed on the machine this backend was written on, and HermitCrab
 doesn't install tools to test itself, so these files follow mise's documentation and source (read on 2026-11-10)
-rather than a capture. Replace them with real output, and note the mise version here, the first time the backend
-runs against a real mise.
+rather than a capture. Real captures now sit beside them as `recorded-*` files (see [Recorded](#recorded)); the
+constructed ones stay, since they cover forms a single machine doesn't show (an `os` table, a version not installed).
 
 - `config.toml`: a global config as `chezmoi cat ~/.config/mise/config.toml` renders it, with every `[tools]`
   form mise documents: a string, an array of versions, an inline table with `os`, a backend-prefixed key, and a
@@ -34,3 +34,26 @@ Where each shape comes from:
   ending in the tool's homepage. `mise registry --json` gives the same with the backends, so that's what's read.
 - Not confirmed: whether mise keys a registry tool by its short name (`node`) or its backend's full one
   (`core:node`, `aqua:…`); HermitCrab matches either.
+
+## Recorded
+
+Recorded on 2026-12-01 on a clean vmhost macOS 26.6.2 VM (arm64) with mise 2026.9.16 (from Homebrew), the home
+directory replaced with `/Users/tester`. The modelled files above stay as they are; these sit beside them.
+
+- `recorded-ls-global.json`: `mise ls --global --json` with `[tools] node = "22"`, `python = "3.12"`, `dotnet = "9"`,
+  `shfmt = "3"`, all installed by `mise install`. `--installed` printed the same.
+- `recorded-ls-global-behind.json`: the same with `node = "20"` and only node 20.10.0 installed.
+- `recorded-outdated.json`: `mise outdated --json` for that: node 20.10.0, latest 20.20.2, `bump: null`.
+- `recorded-outdated-bump.json`: `mise outdated --json --bump` for the first config: `bump` is the next major and
+  `latest` the newest overall.
+- `recorded-outdated-none.json`: `mise outdated --json` when every tool is at its newest within its request: `{}`.
+- `recorded-registry.json`, `recorded-registry.txt`: `mise registry --json` and `mise registry`, cut down to seven
+  tools (the full output is 280 KB and 80 KB).
+
+How the model compared:
+
+- **The table has no header.** Redirected, `mise registry` prints no `Tool  Backends` line; each name is padded to 30
+  columns, then the backends joined with spaces. `ParseTable` drops the header only when it's there, so nothing is lost.
+- The JSON is an array of entries, each naming its tool in `short` (`"short": "node"`), rather than an object keyed
+  by the backend's name (`core:node`), and none of these seven has a `url`. Otherwise `short`, `backends`, `bins`, `description`, `aliases` are as modelled.
+- `ls --json` and `outdated --json` have exactly the modelled fields. mise's .NET adds `symlinked_to`.

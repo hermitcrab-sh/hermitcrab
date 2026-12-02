@@ -63,3 +63,15 @@ What the capture showed:
   one reader serves both.
 - Of 7,823 casks, 2,635 have no `desc`; their `name` (`Mozilla Firefox`) describes them instead. All 8,724 formulae have one.
 - The API's ETags are weak (`W/"…"`) and it serves `cache-control: max-age=600`.
+
+## Recorded on a clean VM
+
+Recorded on 2026-12-01 on an vmhost macOS 26.6.2 VM (arm64) with Homebrew 7.0.7, redirected to a file:
+
+- `recorded-search-ripgrep.txt`, `recorded-search-firefox.txt`: `brew search <name>` with no `--formula` or `--cask`:
+  formulae, a blank line, then casks, and no `==>` headings. HermitCrab asks per kind, so it never sees the blank line,
+  but the parser skips it either way.
+- `recorded-search-none.stderr.txt`: `brew search zzznotapackagezzz`, exit 1, the message on stderr.
+- `recorded-api-formula-ripgrep.json`: ripgrep's entry from https://formulae.brew.sh/api/formula.json as served that
+  day (8753 formulae, 33 MB; the cask index had 7867, 20 MB). It has fields the modelled `api-formula.json` doesn't
+  (`manifest_sha256`, `variations`, `executables`, `compatibility_version`); `ReadFormulaeAsync` reads it unchanged.

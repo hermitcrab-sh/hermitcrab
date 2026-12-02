@@ -11,3 +11,10 @@
 Read on 2026-11-10: https://raw.githubusercontent.com/Schniz/fnm/master/src/commands/ls_local.rs,
 https://raw.githubusercontent.com/Schniz/fnm/master/src/commands/default.rs and
 https://raw.githubusercontent.com/Schniz/fnm/master/e2e/basic.test.ts (whose empty install prints `* system`).
+
+## Recorded
+
+Recorded on 2026-12-01 on clean VMs after `hermitcrab setup` installed Node through fnm:
+
+- `recorded-list-two-versions.txt`: `fnm list` on macOS 26.6.2 with 22 (`default: true`) and 20 installed.
+- `recorded-list-windows.txt`: `fnm list` on Windows Server 2025 with 22 installed (fnm 1.39.0 from WinGet).

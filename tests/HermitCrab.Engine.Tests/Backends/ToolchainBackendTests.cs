@@ -261,6 +261,20 @@ public sealed class ToolchainBackendTests
     }
 
     [TestMethod]
+    public void The_install_managers_real_list_gives_one_tag_per_install()
+    {
+        // Recorded on Windows Server 2025 with pymanager 26.4 from its MSI: each install's record also carries a "tag" in
+        // every run-for entry (3.13.17-64, 3.13-64, 3-64), which aren't installs of their own.
+        var python = RuntimeCatalog.Find("python")!;
+        var manager = python.Installer(ToolchainInstaller.Official, TargetOs.Windows)!;
+        var probe = ProbeResult.Parse(Results.Ok(Fixture.Read("pymanager/recorded-list-only-managed.jsonl")), "pymanager", manager.Probe!.Pattern);
+
+        probe.Versions.Should().Equal("3.13-64");
+        ToolchainBackend.JudgeProbe(Toolchain("python", ToolchainInstaller.Official, "3.13"), python, manager, probe).Summary
+            .Should().Be("Installed by the Python install manager: 3.13-64.");
+    }
+
+    [TestMethod]
     public void The_install_manager_lists_its_pythons_with_their_platform_and_a_version_takes_them()
     {
         var python = RuntimeCatalog.Find("python")!;

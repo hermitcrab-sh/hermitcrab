@@ -97,6 +97,8 @@ case "$os" in
 esac
 command -v curl > /dev/null || { echo "FAIL: curl is needed"; exit 1; }
 
+# A runner's environment can lack TMPDIR, and the .NET SDK's first run then fails creating a named mutex (lstat("")).
+export TMPDIR="${TMPDIR:-/tmp}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 failures=0
@@ -156,6 +158,8 @@ status="$($hc status --json < /dev/null 2> "$work/status.err")"
 check "status --json has nothing drifted, missing or failed" \
   '! printf "%s" "$status" | grep -Eq "\"state\": \"(drifted|missing|check-failed)\""'
 check "the manual step is still manual" 'printf "%s" "$status" | grep -A2 "\"id\": \"sign-in\"" | grep -q "\"state\": \"manual\""'
+# Without this, a status that read no repo at all would pass the nothing-drifted check above.
+check "status --json read the repo (it lists the setting)" 'printf "%s" "$status" | grep -q "\"id\": \"a-setting\""'
 
 if [ "$os" = "Linux" ]; then
   check "Homebrew is installed in /home/linuxbrew, for the Brewfile's formulae" '[ -x /home/linuxbrew/.linuxbrew/bin/brew ]'

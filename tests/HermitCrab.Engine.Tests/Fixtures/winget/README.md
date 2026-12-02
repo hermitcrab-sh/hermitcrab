@@ -65,3 +65,23 @@ What the capture showed:
 - winget orders by how the query matched (moniker, then command, then tag, then name), and Match is empty for a name or
   id match.
 - 333 rows for `firefox` took a couple of seconds; `--count` caps it.
+
+## Recorded on a clean Windows Server 2025 VM
+
+Recorded on 2026-12-01 on an vmhost Windows Server 2025 Datacenter VM (24H2, x64). It had no WinGet at all: App
+Installer came from `Install-PSResource Microsoft.WinGet.Client; Repair-WinGetPackageManager -AllUsers -Latest`,
+giving winget v1.29.380.
+
+- `recorded-search-ripgrep-first-run.txt`: the first `winget search ripgrep --accept-source-agreements` on the machine.
+  **msstore's agreement notice comes first, above the table**, even with `--accept-source-agreements`; the table
+  reader finds the header row under it.
+- `recorded-search-none.txt`: `winget search zzznotapackagezzz`, exit -1978335212 (0x8A150014).
+- `recorded-list-after-setup.txt`: `winget list` after `hermitcrab setup` applied a configuration with jq, mise, fnm,
+  the .NET 9 SDK and Rustup. The source's own MSIX row has no Source.
+- `recorded-configure-test-not-installed.txt`: `winget configure test` for a ripgrep resource that isn't installed,
+  exit 1, in the shape `configure-test.txt` already has.
+
+The Python install manager (`9NQ7512CXL7T` from msstore, or `Python.PythonInstallManager` from winget) didn't
+install there: both are MSIX packages, which fail from a non-interactive session (0x80070520 "A specified logon
+session does not exist", then 0x80073d19). Its MSI from python.org did install there, as an administrator; the
+`pymanager` output recorded after that is in `../pymanager/` (see its README).
