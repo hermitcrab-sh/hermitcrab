@@ -44,3 +44,24 @@ What the capture showed:
   otherwise gives no versions rather than guessing.
 - `winget list --id No.Such.Package` prints "No installed package found matching input criteria." and exits 0
   through cmd.
+
+## `winget search`
+
+Captured on 2026-11-10 from winvm (Windows 11 Pro 25H2 arm64, winget v1.29.380, en-US), through
+`cmd /c "winget search <query> --accept-source-agreements --disable-interactivity > file 2>&1"`, so the output is
+redirected, as HermitCrab runs it. Read-only; the capture's temp folder was deleted afterwards.
+
+- `search-ripgrep.txt`: `winget search ripgrep`, byte for byte (8 rows, CRLF). Exit 0.
+- `search-firefox.txt`: 8 of the 333 rows of `winget search firefox`, copied at their captured column positions (Id at
+  48, Version at 93, Match at 109, Source at 132), CRLF as captured: a Moniker match, a Command match, Tag matches, a row
+  whose Match is empty (the name matched), the msstore package (`9NZVDKPMR9RD`, version `Unknown`) and the widest
+  version (`12.20.2@158.0.1`).
+- `search-none.txt`: `winget search hermitcrab-no-such-package`. Exit -1978335212 (0x8A150014).
+
+What the capture showed:
+
+- The columns are Name, Id, Version, Match, Source. With `--source winget` the **Source column is left out**.
+- Results from every source come in one table; the Microsoft Store's have a product id and version `Unknown`.
+- winget orders by how the query matched (moniker, then command, then tag, then name), and Match is empty for a name or
+  id match.
+- 333 rows for `firefox` took a couple of seconds; `--count` caps it.

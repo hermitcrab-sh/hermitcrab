@@ -116,14 +116,60 @@ public sealed record WingetListed(string Version, string? Available, string? Sou
 /// the packages simply show no versions.</item>
 /// </list>
 /// </summary>
-public static partial class WingetList
+public static class WingetList
 {
-    [GeneratedRegex(@"\S+")]
-    private static partial Regex Word();
-
     /// <summary>Package id → what was listed for it, the first row for an id listed twice. Null when there's no
     /// table this can read.</summary>
     public static IReadOnlyDictionary<string, WingetListed>? Parse(string output)
+    {
+        if (WingetTable.Read(output, "Id", "Version") is not { } table)
+        {
+            return null;
+        }
+
+        var listed = new Dictionary<string, WingetListed>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in table.Rows)
+        {
+            if (table.Cell(row, "Id") is not { } packageId || table.Cell(row, "Version") is not { } installed)
+            {
+                continue;
+            }
+
+            var available = table.Cell(row, "Available");
+            var source = table.Cell(row, "Source");
+            if (new[] { packageId, installed, available, source }.Any(WingetTable.IsCut))
+            {
+                continue;   // a cut-off update or source would read as a version, or as "up to date"
+            }
+
+            listed.TryAdd(packageId, new WingetListed(installed, available, source));
+        }
+
+        return listed;
+    }
+}
+
+/// <summary>
+/// One of the text tables winget prints (<c>winget list</c>, <c>winget search</c>): a header line, a line of dashes,
+/// then a row per package, each column starting where its heading does. The rules are in <see cref="WingetList"/>.
+/// </summary>
+internal sealed partial class WingetTable
+{
+    private readonly Dictionary<string, int> _columns;
+    private readonly List<int> _starts;
+
+    private WingetTable(Dictionary<string, int> columns, IReadOnlyList<string> rows)
+    {
+        _columns = columns;
+        _starts = [.. columns.Values.Order()];
+        Rows = rows;
+    }
+
+    public IReadOnlyList<string> Rows { get; }
+
+    /// <summary>The table in <paramref name="output"/>, when its header starts with Name and has every one of
+    /// <paramref name="required"/>; null otherwise (no table, or a header in another language).</summary>
+    public static WingetTable? Read(string output, params string[] required)
     {
         // A progress spinner is drawn with carriage returns; what stays on screen is what follows the last one.
         var lines = output.Split('\n').Select(l => l.TrimEnd('\r')).Select(l => l[(l.LastIndexOf('\r') + 1)..]).ToList();
@@ -134,37 +180,29 @@ public static partial class WingetList
         }
 
         var columns = Word().Matches(lines[rule - 1]).ToDictionary(m => m.Value, m => m.Index, StringComparer.Ordinal);
-        if (!columns.TryGetValue("Name", out var name) || name != 0
-            || !columns.TryGetValue("Id", out var id) || !columns.TryGetValue("Version", out var version))
+        return columns.TryGetValue("Name", out var name) && name == 0 && required.All(columns.ContainsKey)
+            ? new WingetTable(columns, [.. lines.Skip(rule + 1)])
+            : null;
+    }
+
+    /// <summary>The row's cell in <paramref name="column"/>, made printable; null when it's empty or the table has no
+    /// such column.</summary>
+    public string? Cell(string row, string column)
+    {
+        if (!_columns.TryGetValue(column, out var start))
         {
             return null;
         }
 
-        var starts = columns.Values.Order().ToList();
-        int End(int start) => starts.FirstOrDefault(s => s > start, int.MaxValue);
-        string? Cell(string row, string column) =>
-            columns.TryGetValue(column, out var start) ? Slice(row, start, End(start)).Trim() is { Length: > 0 } text ? PackageVersion.Printable(text) : null : null;
-
-        var listed = new Dictionary<string, WingetListed>(StringComparer.OrdinalIgnoreCase);
-        foreach (var row in lines.Skip(rule + 1))
-        {
-            if (Cell(row, "Id") is not { } packageId || Cell(row, "Version") is not { } installed)
-            {
-                continue;
-            }
-
-            var available = Cell(row, "Available");
-            var source = Cell(row, "Source");
-            if (new[] { packageId, installed, available, source }.Any(cell => cell?.EndsWith('…') == true))
-            {
-                continue;   // a cut-off update or source would read as a version, or as "up to date"
-            }
-
-            listed.TryAdd(packageId, new WingetListed(installed, available, source));
-        }
-
-        return listed;
+        var end = _starts.FirstOrDefault(s => s > start, int.MaxValue);
+        return Slice(row, start, end).Trim() is { Length: > 0 } text ? PackageVersion.Printable(text) : null;
     }
+
+    /// <summary>A cell a narrow console cut short with <c>…</c>, which mustn't be read as what it says.</summary>
+    public static bool IsCut(string? cell) => cell?.EndsWith('…') == true;
+
+    [GeneratedRegex(@"\S+")]
+    private static partial Regex Word();
 
     // The characters of `row` whose display columns start in [from, to).
     private static string Slice(string row, int from, int to)

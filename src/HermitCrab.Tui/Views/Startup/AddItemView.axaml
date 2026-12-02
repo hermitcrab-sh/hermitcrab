@@ -1,11 +1,14 @@
 <!-- The Add item screen (AddItemViewModel), a box of its own over the status screen: the kind as RadioButtons, then
      the fields, each TextBox in a frame lit while it has the keys. Check and Set show for a setting only; a toolchain's
-     runtime and installer are rows of RadioButtons too, then its version. The window takes the keys (ShellWindow.AddItemKey). -->
+     runtime and installer are rows of RadioButtons too, then its version. A package is picked from a search that takes
+     the form's place, as the tweak picker does; the form then says what it writes where. The window takes the keys
+     (ShellWindow.AddItemKey). -->
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
              xmlns:su="clr-namespace:HermitCrab.Ui.Setup;assembly=HermitCrab.Ui"
              xmlns:se="clr-namespace:HermitCrab.Engine.Setup;assembly=HermitCrab.Engine"
+             xmlns:ss="clr-namespace:HermitCrab.Engine.Search;assembly=HermitCrab.Engine"
              x:Class="HermitCrab.Tui.Views.Startup.AddItemView"
              x:DataType="su:AddItemViewModel"
              Focusable="True"
@@ -90,7 +93,39 @@
                  IsVisible="{Binding !Matches.Count}" />
     </Grid>
 
-    <StackPanel Margin="1,0" IsVisible="{Binding !IsBrowsing}">
+    <!-- The package search: the query, where each source stands, the results, and the highlighted one in full. -->
+    <Grid Margin="1,0" RowDefinitions="3,1,2,*,3,1" IsVisible="{Binding IsSearchingPackages}">
+      <Border Classes="field editing" BorderThickness="1">
+        <TextBox Name="PackageQueryBox" Classes="field" Margin="1,0" Text="{Binding PackageQuery, Mode=TwoWay}" PlaceholderText="search: ripgrep, firefox, json…" />
+      </Border>
+      <TextBlock Grid.Row="1" Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding SearchStatus}" />
+      <TextBlock Grid.Row="2" Classes="wrap muted" Text="{Binding SearchNote}" />
+      <ListBox Grid.Row="3" ItemsSource="{Binding PackageResults}" SelectedItem="{Binding SelectedResult, Mode=TwoWay}" Focusable="False">
+        <ListBox.ItemsPanel>
+          <ItemsPanelTemplate>
+            <StackPanel />
+          </ItemsPanelTemplate>
+        </ListBox.ItemsPanel>
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="ss:PackageHit">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Width="24" TextTrimming="CharacterEllipsis" Text="{Binding Id}" />
+              <TextBlock Classes="dim" Width="8" Text="{Binding Ref.KindLabel}" />
+              <TextBlock Width="11" TextTrimming="CharacterEllipsis" Text="{Binding Version, FallbackValue=''}" />
+              <TextBlock Width="19" Foreground="{DynamicResource Hc.Accent200}" TextTrimming="CharacterEllipsis" Text="{Binding State, FallbackValue=''}" />
+              <TextBlock Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding Description, FallbackValue=''}" />
+            </StackPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+      <StackPanel Grid.Row="4" IsVisible="{Binding HasSelectedResult}">
+        <TextBlock Foreground="{DynamicResource Hc.Accent100}" TextTrimming="CharacterEllipsis" Text="{Binding SelectedTitle}" />
+        <TextBlock Classes="wrap" Height="2" Text="{Binding SelectedDetail}" />
+      </StackPanel>
+      <TextBlock Grid.Row="5" Classes="dim" Text="↑↓ move · ↵ use this · esc back" />
+    </Grid>
+
+    <StackPanel Margin="1,0" IsVisible="{Binding ShowsForm}">
       <TextBlock Name="KindLabel" Classes="label" Text="Kind" />
       <ItemsControl ItemsSource="{Binding Kinds}">
         <ItemsControl.ItemsPanel>
@@ -158,16 +193,48 @@
           </CheckBox>
         </StackPanel>
         <TextBlock Classes="dim wrap" Height="2" Text="{Binding InstallerHelp}" />
+      </StackPanel>
+
+      <!-- The package picked, what it writes where, and which file when this machine's profile has one. -->
+      <StackPanel IsVisible="{Binding IsPackage}">
+        <TextBlock Name="PackageLabel" Classes="label" Text="Package" />
+        <Border Name="PackageFrame" Classes="field" BorderThickness="1">
+          <TextBlock Margin="1,0" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Hc.Accent100}" Text="{Binding PackageSummary}" />
+        </Border>
+        <TextBlock Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding PackageDescription}" />
+        <StackPanel Orientation="Horizontal" IsVisible="{Binding ShowsDestinations}">
+          <TextBlock Name="DestinationLabel" Classes="label" Width="5" Text="For" />
+          <ItemsControl ItemsSource="{Binding Destinations}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <StackPanel Orientation="Horizontal" />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="su:AddItemOption">
+                <RadioButton Classes="kind" Focusable="False" IsChecked="{Binding IsSelected, Mode=TwoWay}">
+                  <TextBlock Text="{Binding Label}" />
+                </RadioButton>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+        <TextBlock Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding PackageWrites}" />
+      </StackPanel>
+
+      <StackPanel IsVisible="{Binding ShowsVersion}">
         <TextBlock Name="VersionLabel" Classes="label" Text="{Binding VersionLabel}" />
         <Border Name="VersionFrame" Classes="field" BorderThickness="1">
           <TextBox Name="VersionBox" Classes="field" Margin="1,0" Text="{Binding Version, Mode=TwoWay}" />
         </Border>
       </StackPanel>
 
-      <TextBlock Name="IdLabel" Classes="label" Text="Id: a short name, unique in the spec" />
-      <Border Name="IdFrame" Classes="field" BorderThickness="1">
-        <TextBox Name="IdBox" Classes="field" Margin="1,0" Text="{Binding Id, Mode=TwoWay}" PlaceholderText="{Binding IdPlaceholder}" />
-      </Border>
+      <StackPanel IsVisible="{Binding ShowsId}">
+        <TextBlock Name="IdLabel" Classes="label" Text="Id: a short name, unique in the spec" />
+        <Border Name="IdFrame" Classes="field" BorderThickness="1">
+          <TextBox Name="IdBox" Classes="field" Margin="1,0" Text="{Binding Id, Mode=TwoWay}" PlaceholderText="{Binding IdPlaceholder}" />
+        </Border>
+      </StackPanel>
 
       <TextBlock Name="NoteLabel" Classes="label" Text="Note: optional, shown in the detail pane" />
       <Border Name="NoteFrame" Classes="field" BorderThickness="1">

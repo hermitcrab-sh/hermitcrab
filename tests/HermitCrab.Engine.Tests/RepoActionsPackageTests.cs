@@ -1,0 +1,262 @@
+using HermitCrab.Engine.Backends;
+using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Fleet;
+using HermitCrab.Engine.Search;
+using HermitCrab.Engine.Setup;
+using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Transport;
+
+namespace HermitCrab.Engine.Tests;
+
+[TestClass]
+public sealed class RepoActionsPackageTests
+{
+    private const string Spec = "/repo/hermitcrab.yaml";
+    private const string Brewfile = "/repo/Brewfile";
+    private const string Winget = "/repo/configuration.dsc.yaml";
+
+    private static RepoActions Build(FakeTransport transport, string? profile = null, TargetOs os = TargetOs.MacOS, params CatalogItem[] items)
+    {
+        transport.Target = transport.Target with { Os = os, HomeDirectory = "/Users/t" };
+        return new RepoActions(new Workspace(new CheckContext(transport, transport.Target, "/repo", new FleetState("t")) { Profile = profile }, items, []));
+    }
+
+    private static FakeTransport Repo() => new FakeTransport()
+        .WithFile(Spec, "items: []\n")
+        .WithFile(Brewfile, "brew \"git\"\n")
+        .WithFile("/repo/.chezmoiignore", "hermitcrab.yaml\nBrewfile\n")
+        .Expect(c => c.Arguments.Contains("source-path"), Results.Fail("not managed"));
+
+    private static PackageHit Hit(PackageSourceKind kind, string id, string? channel = null) =>
+        new(new PackageRef(kind, id) { Channel = channel }, id);
+
+    private static PackageDestination Shared(string file = "Brewfile") => new(file, null);
+
+    [TestMethod]
+    public async Task A_formula_is_a_brew_line_at_the_end_of_the_brewfile_and_nothing_else_is_written()
+    {
+        var transport = Repo();
+
+        var result = await Build(transport).AddPackageAsync(Hit(PackageSourceKind.BrewFormula, "ripgrep"), Shared());
+
+        result.Problem.Should().BeNull();
+        result.Summary.Should().Be("Added brew \"ripgrep\" to Brewfile. It shows as missing until f installs it.");
+        transport.Files[Brewfile].Should().Be("brew \"git\"\nbrew \"ripgrep\"\n");
+        transport.Files[Spec].Should().Be("items: []\n");
+    }
+
+    [TestMethod]
+    public async Task A_note_becomes_a_package_item_the_spec_loader_reads_back()
+    {
+        var transport = Repo();
+
+        var result = await Build(transport).AddPackageAsync(Hit(PackageSourceKind.BrewCask, "firefox"), Shared(), "For \"work\" sites");
+
+        result.Summary.Should().StartWith("Added cask \"firefox\" to Brewfile, with its note in hermitcrab.yaml.");
+        transport.Files[Brewfile].Should().EndWith("cask \"firefox\"\n");
+        SpecLoader.Parse(transport.Files[Spec]).Spec!.Items.Single().Should().BeEquivalentTo(new
+        {
+            Id = "firefox", Kind = ItemKind.Package, Backend = (PackageBackend?)PackageBackend.Brew, Note = "For \"work\" sites",
+        });
+    }
+
+    [TestMethod]
+    public async Task With_a_profile_its_brewfile_comes_first_and_is_created_with_its_ignore_pattern()
+    {
+        var transport = Repo();
+        var actions = Build(transport, "work");
+
+        var destinations = await actions.PackageDestinationsAsync(new PackageRef(PackageSourceKind.BrewFormula, "jq"));
+        var result = await actions.AddPackageAsync(Hit(PackageSourceKind.BrewFormula, "jq"), destinations[0]);
+
+        destinations.Should().Equal(new PackageDestination("Brewfile.work", "work"), new PackageDestination("Brewfile", null));
+        result.Summary.Should().StartWith("Added brew \"jq\" to Brewfile.work.");
+        transport.Files["/repo/Brewfile.work"].Should().Be("brew \"jq\"\n");
+        transport.Files[Brewfile].Should().Be("brew \"git\"\n");
+        transport.Files["/repo/.chezmoiignore"].Should().Be("hermitcrab.yaml\nBrewfile\nBrewfile.*\n");
+    }
+
+    [TestMethod]
+    public async Task A_profile_file_is_offered_only_beside_a_shared_one_and_mises_config_has_none()
+    {
+        var transport = new FakeTransport();
+        var actions = Build(transport, "work");
+
+        (await actions.PackageDestinationsAsync(new PackageRef(PackageSourceKind.BrewFormula, "jq"))).Should().Equal(new PackageDestination("Brewfile", null));
+        (await actions.PackageDestinationsAsync(new PackageRef(PackageSourceKind.Mise, "jq"))).Should().Equal(new PackageDestination("mise's config", null));
+        (await Build(Repo(), "../x").PackageDestinationsAsync(new PackageRef(PackageSourceKind.BrewFormula, "jq"))).Should().HaveCount(1);
+    }
+
+    /// <summary>The script is a before_ one, so on a clean machine packages install before anything that needs them.</summary>
+    [TestMethod]
+    public async Task A_repo_with_no_brewfile_gets_one_with_its_before_install_script_and_ignore_line()
+    {
+        var transport = new FakeTransport().WithFile(Spec, "items: []\n");
+
+        var result = await Build(transport).AddPackageAsync(Hit(PackageSourceKind.BrewFormula, "jq"), Shared());
+
+        result.Problem.Should().BeNull();
+        transport.Files[Brewfile].Should().Be("brew \"jq\"\n");
+        transport.Files["/repo/.chezmoiscripts/run_onchange_before_install-packages.sh.tmpl"].Should().Be(RepoSetup.BrewScript);
+        transport.Files.Keys.Should().NotContain(k => k.Contains("run_onchange_install-packages", StringComparison.Ordinal));
+        transport.Files["/repo/.chezmoiignore"].Should().Be("Brewfile\n");
+    }
+
+    [TestMethod]
+    public async Task A_repo_with_no_winget_configuration_gets_one_with_its_before_install_script()
+    {
+        var transport = new FakeTransport().WithFile(Spec, "items: []\n");
+
+        var result = await Build(transport).AddPackageAsync(Hit(PackageSourceKind.Winget, "Mozilla.Firefox", "winget"), Shared("configuration.dsc.yaml"));
+
+        result.Problem.Should().BeNull();
+        WingetConfigurationParser.Parse(transport.Files[Winget]).Packages.Single().PackageId.Should().Be("Mozilla.Firefox");
+        transport.Files["/repo/.chezmoiscripts/run_onchange_before_install-packages.ps1.tmpl"].Should().Be(RepoSetup.WingetScript);
+        transport.Files.Keys.Should().NotContain(k => k.Contains("run_onchange_install-packages", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public async Task A_package_any_file_lists_already_is_refused_with_where_and_nothing_is_written()
+    {
+        var transport = Repo();
+        var listed = new CatalogItem(new SpecItem("ripgrep", ItemKind.Package) { Backend = PackageBackend.Brew },
+            new NativeEntry("ripgrep") { Subtype = "brew", File = "Brewfile.work", Profile = "work" });
+
+        var result = await Build(transport, "work", items: listed).AddPackageAsync(Hit(PackageSourceKind.BrewFormula, "ripgrep"), Shared(), "note");
+
+        result.Problem.Should().Be("ripgrep is already in Brewfile.work.");
+        transport.Files[Brewfile].Should().Be("brew \"git\"\n");
+        transport.Files[Spec].Should().Be("items: []\n");
+    }
+
+    [TestMethod]
+    public async Task A_cask_with_a_listed_formulas_name_is_refused_since_one_name_is_one_item()
+    {
+        var transport = Repo().WithFile(Brewfile, "brew \"docker\"\n");
+
+        var cask = await Build(transport).AddPackageAsync(Hit(PackageSourceKind.BrewCask, "docker"), Shared());
+        var formula = await Build(transport).AddPackageAsync(Hit(PackageSourceKind.BrewFormula, "docker"), Shared());
+
+        cask.Problem.Should().Be("the Brewfile has brew \"docker\" already, and HermitCrab keeps one item per name, so cask \"docker\" can't go beside it.");
+        formula.Problem.Should().Be("docker is already in Brewfile.");
+        transport.Files[Brewfile].Should().Be("brew \"docker\"\n");
+    }
+
+    [TestMethod]
+    [DataRow(PackageSourceKind.BrewFormula, "x\" ; system \"rm")]
+    [DataRow(PackageSourceKind.BrewCask, "two words")]
+    [DataRow(PackageSourceKind.Winget, "Evil.Id\n    source: elsewhere")]
+    [DataRow(PackageSourceKind.Mise, "node\" = \"1")]
+    public async Task A_name_that_isnt_a_package_name_is_never_written(PackageSourceKind kind, string id)
+    {
+        var transport = Repo().WithFile(Winget, "properties:\n  resources:\n");
+
+        var result = await Build(transport).AddPackageAsync(Hit(kind, id), Shared(kind == PackageSourceKind.Winget ? "configuration.dsc.yaml" : "Brewfile"));
+
+        result.Problem.Should().Contain("isn't written like a package name");
+        transport.Files[Brewfile].Should().Be("brew \"git\"\n");
+    }
+
+    [TestMethod]
+    [DataRow(PackageSourceKind.BrewFormula, "homebrew/cask-fonts/font-fira-code", true)]
+    [DataRow(PackageSourceKind.BrewFormula, "python@3.14", true)]
+    [DataRow(PackageSourceKind.BrewFormula, "a/b/c/d", false)]
+    [DataRow(PackageSourceKind.Winget, "9NZVDKPMR9RD", true)]
+    [DataRow(PackageSourceKind.Winget, "ARP\\Machine\\X86\\Copilot", false)]
+    [DataRow(PackageSourceKind.Mise, "aqua:BurntSushi/ripgrep", true)]
+    [DataRow(PackageSourceKind.Mise, "-rf", false)]
+    public void Package_names_each_manager_uses_are_writable_and_nothing_else(PackageSourceKind kind, string id, bool writable) =>
+        new PackageRef(kind, id).IsWritable.Should().Be(writable);
+
+    private const string GitOnly = "properties:\n  configurationVersion: 0.2.0\n  resources:\n    - resource: Microsoft.WinGet.DSC/WinGetPackage\n      id: Git.Git\n      settings:\n        id: Git.Git\n        source: winget\n";
+
+    [TestMethod]
+    public async Task A_winget_package_goes_in_the_shared_configuration_or_a_profiles_when_asked()
+    {
+        var transport = Repo().WithFile(Winget, GitOnly);
+        // On a Mac, for its paths: the writer is the same on every OS.
+        var actions = Build(transport, "work");
+
+        var destinations = await actions.PackageDestinationsAsync(new PackageRef(PackageSourceKind.Winget, "BurntSushi.ripgrep.MSVC"));
+        var shared = await actions.AddPackageAsync(Hit(PackageSourceKind.Winget, "BurntSushi.ripgrep.MSVC", "winget"), destinations[1]);
+        var work = await actions.AddPackageAsync(Hit(PackageSourceKind.Winget, "Mozilla.Firefox", "winget"), destinations[0]);
+
+        destinations.Select(d => d.File).Should().Equal("configuration.work.dsc.yaml", "configuration.dsc.yaml");
+        shared.Summary.Should().StartWith("Added BurntSushi.ripgrep.MSVC (from winget) to configuration.dsc.yaml.");
+        WingetConfigurationParser.Parse(transport.Files[Winget]).Packages.Select(p => p.PackageId).Should().Equal("Git.Git", "BurntSushi.ripgrep.MSVC");
+        transport.Files[Winget].Should().EndWith("      id: BurntSushi.ripgrep.MSVC\n      settings:\n        id: BurntSushi.ripgrep.MSVC\n        source: winget\n");
+        work.Problem.Should().BeNull();
+        WingetConfigurationParser.Parse(transport.Files["/repo/configuration.work.dsc.yaml"]).Packages.Single().PackageId.Should().Be("Mozilla.Firefox");
+        transport.Files["/repo/.chezmoiignore"].Should().Contain("configuration.*.dsc.yaml\n");
+    }
+
+    /// <summary>One failing unit stops the whole winget configure, on every machine (see Toolchains in how-it-works).</summary>
+    [TestMethod]
+    [DataRow("jdx.mise", "winget", "its dependencies fail to install. Add a tool from mise's own results instead")]
+    [DataRow("9NQ7512CXL7T", "msstore", "is the Python install manager, an MSIX package")]
+    [DataRow("Python.PythonInstallManager", "winget", "is the Python install manager, an MSIX package")]
+    [DataRow("9NZVDKPMR9RD", "msstore", "comes from the Microsoft Store")]
+    [DataRow("Contoso.Tool", "contoso", "comes from the contoso source, but the WinGet configuration installs from winget's")]
+    public async Task What_fails_inside_winget_configure_is_refused_with_how_to_add_it_and_nothing_is_written(string id, string source, string says)
+    {
+        var transport = Repo().WithFile(Winget, GitOnly);
+
+        var result = await Build(transport).AddPackageAsync(Hit(PackageSourceKind.Winget, id, source), Shared("configuration.dsc.yaml"), "note");
+
+        result.Problem.Should().Contain(says);
+        transport.Files[Winget].Should().Be(GitOnly);
+        transport.Files[Spec].Should().Be("items: []\n");
+    }
+
+    [TestMethod]
+    public void The_preview_names_the_source_the_configuration_is_written_with() =>
+        RepoActions.PackageEntry(new PackageRef(PackageSourceKind.Winget, "Git.Git") { Channel = "contoso" }).Should().Be("Git.Git (from winget)");
+
+    [TestMethod]
+    public void Only_winget_results_are_checked_for_what_fails_inside_winget_configure()
+    {
+        RepoActions.WingetRefusal(new PackageRef(PackageSourceKind.Winget, "Mozilla.Firefox") { Channel = "winget" }).Should().BeNull();
+        RepoActions.WingetRefusal(new PackageRef(PackageSourceKind.Mise, "jdx.mise")).Should().BeNull();
+        RepoActions.WingetRefusal(new PackageRef(PackageSourceKind.BrewFormula, "mise")).Should().BeNull();
+    }
+
+    [TestMethod]
+    public async Task A_mise_tool_goes_under_tools_at_latest_with_its_scripts_and_mise_in_the_brewfile()
+    {
+        var transport = Repo().WithFile("/repo/dot_config/mise/config.toml", "[tools]\nnode = \"24\"\n");
+
+        var result = await Build(transport).AddPackageAsync(Hit(PackageSourceKind.Mise, "ripgrep"), new PackageDestination("mise's config", null));
+
+        result.Problem.Should().BeNull();
+        transport.Files["/repo/dot_config/mise/config.toml"].Should().Be("[tools]\nripgrep = \"latest\"\nnode = \"24\"\n");
+        transport.Files.Should().ContainKey("/repo/.chezmoiscripts/run_onchange_after_install-mise-tools.sh.tmpl");
+        transport.Files[Brewfile].Should().EndWith("brew \"mise\"\n");
+        result.Summary.Should().Be("Added ripgrep = \"latest\" to mise's config. Also wrote the chezmoi scripts that install it, mise in the Brewfile. It shows as missing until f installs it.");
+    }
+
+    [TestMethod]
+    [DataRow("22", true)]
+    [DataRow("prefix:1.21", true)]
+    [DataRow("\"", false)]
+    [DataRow("1 2", false)]
+    public async Task A_mise_version_is_one_mise_takes(string version, bool ok)
+    {
+        var transport = Repo().WithFile("/repo/dot_config/mise/config.toml", "[tools]\n");
+
+        var result = await Build(transport).AddPackageAsync(Hit(PackageSourceKind.Mise, "go"), new PackageDestination("mise's config", null), version: version);
+
+        (result.Problem is null).Should().Be(ok, result.Problem);
+    }
+
+    [TestMethod]
+    public async Task A_note_for_an_id_the_spec_has_already_is_left_out_and_said_so()
+    {
+        var transport = Repo().WithFile(Spec, "items:\n  - id: jq\n    kind: manual\n");
+
+        var result = await Build(transport).AddPackageAsync(Hit(PackageSourceKind.BrewFormula, "jq"), Shared(), "JSON");
+
+        result.Summary.Should().EndWith("hermitcrab.yaml already has an item called jq, so the note wasn't added.");
+        transport.Files[Spec].Should().Be("items:\n  - id: jq\n    kind: manual\n");
+        transport.Files[Brewfile].Should().EndWith("brew \"jq\"\n");
+    }
+}

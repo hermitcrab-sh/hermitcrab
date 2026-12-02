@@ -56,7 +56,7 @@ public sealed partial class AddItemView : UserControl
 
     private void OnFormChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(AddItemViewModel.Focus) or nameof(AddItemViewModel.IsBrowsing))
+        if (e.PropertyName is nameof(AddItemViewModel.Focus) or nameof(AddItemViewModel.IsBrowsing) or nameof(AddItemViewModel.IsSearchingPackages))
         {
             Light();
             Dispatcher.UIThread.Post(MoveFocus, DispatcherPriority.Loaded);
@@ -75,6 +75,8 @@ public sealed partial class AddItemView : UserControl
         InstallerLabel.Classes.Set("editing", at == AddItemField.Installer);
         FnmDefaultLabel.Classes.Set("editing", at == AddItemField.FnmDefault);
         Mark(VersionLabel, VersionFrame, at == AddItemField.Version);
+        Mark(PackageLabel, PackageFrame, at == AddItemField.Package);
+        DestinationLabel.Classes.Set("editing", at == AddItemField.Destination);
     }
 
     private static void Mark(TextBlock label, Border frame, bool on)
@@ -85,7 +87,7 @@ public sealed partial class AddItemView : UserControl
 
     private void MoveFocus()
     {
-        var box = _form is { IsBrowsing: true } ? QueryBox : _form?.Focus switch
+        var box = _form is { IsBrowsing: true } ? QueryBox : _form is { IsSearchingPackages: true } ? PackageQueryBox : _form?.Focus switch
         {
             AddItemField.Id => IdBox,
             AddItemField.Note => NoteBox,

@@ -4,6 +4,7 @@ using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Fleet;
 using HermitCrab.Engine.Processes;
+using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Toolchains;
@@ -21,6 +22,11 @@ public sealed record RepoState(bool IsRepo, int Changed, string? Remote);
 /// <param name="Installed"><c>gh</c> is on this machine.</param>
 /// <param name="Login">The account it's signed in to, or null when it isn't.</param>
 public sealed record GitHubAccount(bool Installed, string? Login);
+
+/// <summary>A file a package can be added to.</summary>
+/// <param name="File">Its name in the repo (<c>Brewfile</c>, <c>Brewfile.work</c>), or "mise's config".</param>
+/// <param name="Profile">The profile it's for; null when it's every machine's.</param>
+public sealed record PackageDestination(string File, string? Profile);
 
 /// <summary>
 /// What a new user does next with a spec repo: bring in dotfiles, save it, add what chezmoi can't see. Each is an
@@ -401,6 +407,197 @@ public sealed partial class RepoActions(Workspace workspace)
             : $"Added {id} to {SpecLoader.FileName}, with a chezmoi script that sets it.");
     }
 
+    /// <summary>A search across this machine's package managers, for <see cref="AddPackageAsync"/> to add what it finds.</summary>
+    public PackageSearch NewPackageSearch() => PackageSearch.For(workspace);
+
+    /// <summary>Where a package a search found can go, the first being where it goes unless the user says otherwise:
+    /// this machine's profile's file when it has a profile and the repo has the shared file beside it (the install
+    /// script runs both), then the shared file. mise's config has no profile files: a template's <c>if</c> does that.</summary>
+    public async Task<IReadOnlyList<PackageDestination>> PackageDestinationsAsync(PackageRef package, CancellationToken ct = default)
+    {
+        if (package.Backend == PackageBackend.Mise)
+        {
+            return [new PackageDestination(MiseConfigName, null)];
+        }
+
+        var brew = package.Backend == PackageBackend.Brew;
+        var shared = new PackageDestination(brew ? Workspace.BrewfileName : Workspace.WingetConfigurationName, null);
+        if (workspace.Profile is not { } profile || !Profiles.IsValidName(profile)
+            || await Context.Transport.ReadFileAsync(BackendResults.Combine(Context.SourceDirectory, shared.File, Context.Target), ct).ConfigureAwait(false) is null)
+        {
+            return [shared];
+        }
+
+        return [new PackageDestination(brew ? Profiles.BrewfileName(profile) : Profiles.WingetConfigurationName(profile), profile), shared];
+    }
+
+    // The Python install manager's ids in WinGet: the Store's, and winget's own. Both are its MSIX package.
+    private static readonly string[] PythonInstallManagerMsix = ["9NQ7512CXL7T", "Python.PythonInstallManager"];
+
+    /// <summary>Why a WinGet package a search found can't be a unit of the WinGet configuration, or null when it can.
+    /// One failing unit stops the whole <c>winget configure</c>, on every machine, so what's known to fail there is
+    /// refused, saying how to add it instead:
+    /// <list type="bullet">
+    /// <item>a tool whose own script installs it (<see cref="InstallTool.WingetByScript"/>: mise, whose VC++ dependency
+    /// fails inside <c>winget configure</c>);</item>
+    /// <item>Python's install manager as WinGet has it, an MSIX package, which installs only while someone is signed in
+    /// at the desktop (the Python toolchain installs it from python.org's MSI instead);</item>
+    /// <item>anything from the Microsoft Store, whose apps are mostly MSIX too;</item>
+    /// <item>anything from another source, since the configuration installs from <c>winget</c>'s.</item>
+    /// </list></summary>
+    public static string? WingetRefusal(PackageRef package)
+    {
+        if (package.Kind != PackageSourceKind.Winget)
+        {
+            return null;
+        }
+
+        var id = package.Id;
+        if (RuntimeCatalog.Tools.Values.FirstOrDefault(t => t.WingetByScript && string.Equals(t.Winget, id, StringComparison.OrdinalIgnoreCase)) is { } tool)
+        {
+            return $"{id} isn't put in the WinGet configuration: inside winget configure its dependencies fail to install. Add a tool from {tool.Name}'s own results instead, and its script installs {tool.Name} with a plain winget install.";
+        }
+
+        if (PythonInstallManagerMsix.Contains(id, StringComparer.OrdinalIgnoreCase))
+        {
+            return $"{id} is the Python install manager, an MSIX package: it installs only while someone is signed in at the desktop, and failing would stop the whole WinGet configuration. Add Python as a toolchain installed by the official installer instead, which installs the install manager from python.org's MSI.";
+        }
+
+        if (string.Equals(package.Channel, "msstore", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"{id} comes from the Microsoft Store, whose apps are mostly MSIX packages: those install only while someone is signed in at the desktop, and failing would stop the whole WinGet configuration. Install it from the Store, or add it as a manual step.";
+        }
+
+        // The configuration installs from the winget source; an id only another source has wouldn't be found there.
+        return package.Channel is null || string.Equals(package.Channel, "winget", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : $"{id} comes from the {package.Channel} source, but the WinGet configuration installs from winget's, where {id} wouldn't be found, and failing would stop the whole configuration. Install it with winget install --source {package.Channel}, or add it as a manual step.";
+    }
+
+    /// <summary>What adding <paramref name="package"/> writes, as its file has it: <c>brew "ripgrep"</c>,
+    /// <c>cask "firefox"</c>, <c>ripgrep = "latest"</c>, or a WinGet package's id and the source it's written with.</summary>
+    public static string PackageEntry(PackageRef package, string? version = null) => package.Kind switch
+    {
+        PackageSourceKind.BrewFormula or PackageSourceKind.BrewCask => $"{package.BrewfileWord} \"{package.Id}\"",
+        PackageSourceKind.Winget => $"{package.Id} (from winget)",
+        _ => $"{package.Id} = \"{(string.IsNullOrWhiteSpace(version) ? "latest" : version.Trim())}\"",
+    };
+
+    /// <summary>
+    /// Add a package a search found to the file its package manager reads, so the usual fix installs it through
+    /// chezmoi: a <c>brew</c> or <c>cask</c> line in the Brewfile or <c>Brewfile.&lt;profile&gt;</c>, a WinGetPackage
+    /// resource in the WinGet configuration or a profile's, or a <c>[tools]</c> entry in mise's config (in its source,
+    /// with the scripts that run <c>mise install</c> and mise itself in the package file, as a mise toolchain has). A
+    /// <paramref name="note"/> becomes a package item in <c>hermitcrab.yaml</c>. Every file is worked out and checked
+    /// before any is written. A package any of the repo's files lists already is refused, saying which file.
+    /// </summary>
+    /// <param name="package">What the search found.</param>
+    /// <param name="destination">One of <see cref="PackageDestinationsAsync"/>'s.</param>
+    /// <param name="note">Why it's there, for the detail pane; nothing goes in the spec without one.</param>
+    /// <param name="version">mise only: the version to ask for; <c>latest</c> when empty.</param>
+    /// <param name="ct">Cancels the reads; once writing starts it finishes.</param>
+    public async Task<SetupResult> AddPackageAsync(PackageHit package, PackageDestination destination, string? note = null, string? version = null, CancellationToken ct = default)
+    {
+        var id = package.Id;
+        if (!package.Ref.IsWritable)
+        {
+            return new SetupResult($"{id} isn't written like a package name, so it isn't added to {destination.File}.");
+        }
+
+        if (WingetRefusal(package.Ref) is { } refused)
+        {
+            return new SetupResult(refused);
+        }
+
+        if (PackageSearch.Listing(workspace.Items, package) is { } listed)
+        {
+            return new SetupResult($"{id} is already in {PackageSearch.ListedIn(listed)}.");
+        }
+
+        version = string.IsNullOrWhiteSpace(version) ? "latest" : version.Trim();
+        if (package.Ref.Backend == PackageBackend.Mise && !MiseVersion().IsMatch(version))
+        {
+            return new SetupResult($"mise doesn't take {version} as a version: use latest, a number such as 22, or one with a prefix such as lts.");
+        }
+
+        var specPath = BackendResults.Combine(Context.SourceDirectory, SpecLoader.FileName, Context.Target);
+        string? spec = null;
+        var noteLeftOut = "";
+        if (!string.IsNullOrWhiteSpace(note))
+        {
+            var yaml = await Context.Transport.ReadFileAsync(specPath, ct).ConfigureAwait(false) ?? "items: []\n";
+            if (SpecLoader.Parse(yaml, specPath).Spec?.Items.Any(i => string.Equals(i.Id, id, StringComparison.OrdinalIgnoreCase)) == true)
+            {
+                noteLeftOut = $" {SpecLoader.FileName} already has an item called {id}, so the note wasn't added.";
+            }
+            else
+            {
+                spec = WithPackage(yaml, id, package.Ref.Backend, note);
+                if (SpecLoader.Parse(spec, specPath).Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error) is { } error)
+                {
+                    return new SetupResult(error.Message);
+                }
+            }
+        }
+
+        // The package's own entry is the first thing its writer reports; anything after it, and mise itself in the
+        // package file, is what it also needed.
+        var writes = new List<(string Path, string Text)>();
+        var written = new List<string>();
+        var also = new List<string>();
+        var problem = package.Ref.Kind switch
+        {
+            PackageSourceKind.BrewFormula or PackageSourceKind.BrewCask =>
+                await AddBrewEntryAsync(package.Ref.BrewfileWord!, id, destination.File, writes, written, required: true, ct).ConfigureAwait(false),
+            PackageSourceKind.Winget =>
+                await AddWingetPackageAsync(id, writes, written, required: true, ct, destination.File).ConfigureAwait(false),
+            _ => await AddMiseToolAsync(id, version, writes, written, ct).ConfigureAwait(false)
+                ?? await AddToolPackageAsync(RuntimeCatalog.Tools["mise"], writes, also, ct).ConfigureAwait(false),
+        };
+        if (problem is not null)
+        {
+            return new SetupResult(problem);
+        }
+
+        if (written.Count == 0)
+        {
+            return new SetupResult($"{id} is already in {destination.File}.");
+        }
+
+        foreach (var (path, text) in writes)
+        {
+            await Context.Transport.WriteFileAsync(path, text, ct).ConfigureAwait(false);
+        }
+
+        if (spec is not null)
+        {
+            await Context.Transport.WriteFileAsync(specPath, spec, ct).ConfigureAwait(false);
+        }
+
+        var summary = new StringBuilder($"Added {PackageEntry(package.Ref, version)} to {destination.File}");
+        summary.Append(spec is null ? "." : $", with its note in {SpecLoader.FileName}.");
+        if (written.Skip(1).Concat(also).ToList() is { Count: > 0 } extra)
+        {
+            summary.Append($" Also wrote {string.Join(", ", extra)}.");
+        }
+
+        summary.Append(package.Installed == true ? " It's installed here already." : " It shows as missing until f installs it.");
+        return new SetupResult(null, summary.Append(noteLeftOut).ToString());
+    }
+
+    private const string MiseConfigName = "mise's config";
+
+    internal static string WithPackage(string yaml, string id, PackageBackend backend, string note)
+    {
+        var text = new StringBuilder(EmptyItems().Replace(yaml, "items:\n").TrimEnd());
+        if (!Regex.IsMatch(text.ToString(), @"^items:", RegexOptions.Multiline))
+        {
+            text.Append("\nitems:");
+        }
+
+        return text.Append($"\n  - id: {Quote(id)}\n    kind: package\n    backend: {backend.ToString().ToLowerInvariant()}\n    note: {Quote(note.Trim())}\n").ToString();
+    }
+
     /// <summary>
     /// Add a toolchain: <paramref name="runtime"/> at <paramref name="version"/>, installed by <paramref name="via"/>, with
     /// everything that choice needs in the repo. That's the spec item, and then:
@@ -626,9 +823,18 @@ public sealed partial class RepoActions(Workspace workspace)
 
     // A formula line at the end of the Brewfile; a new Brewfile, its install script and its ignore line when there's none
     // and this OS uses it (required), otherwise nothing.
-    private async Task<string?> AddBrewFormulaAsync(string formula, List<(string, string)> writes, List<string> also, bool required, CancellationToken ct)
+    private Task<string?> AddBrewFormulaAsync(string formula, List<(string, string)> writes, List<string> also, bool required, CancellationToken ct) =>
+        AddBrewEntryAsync("brew", formula, Workspace.BrewfileName, writes, also, required, ct);
+
+    // A `brew` or `cask` line at the end of the Brewfile or a profile's Brewfile.<profile>, unless that file lists it
+    // already as that kind. A file the repo hasn't got is created when it's needed (required), with what makes chezmoi
+    // run it: the install script and the ignore lines. A profile's file is only offered beside a shared one
+    // (PackageDestinationsAsync), which the install script includes.
+    private async Task<string?> AddBrewEntryAsync(string word, string name, string file, List<(string, string)> writes, List<string> also, bool required, CancellationToken ct)
     {
-        var path = BackendResults.Combine(Context.SourceDirectory, Workspace.BrewfileName, Context.Target);
+        var entry = $"{word} \"{name}\"";
+        var label = file == Workspace.BrewfileName ? "the Brewfile" : file;
+        var path = BackendResults.Combine(Context.SourceDirectory, file, Context.Target);
         var text = Pending(writes, path) ?? await Context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false);
         if (text is null)
         {
@@ -637,35 +843,47 @@ public sealed partial class RepoActions(Workspace workspace)
                 return null;
             }
 
-            writes.Add((path, $"brew \"{formula}\"\n"));
-            also.Add($"a Brewfile with {formula}");
+            writes.Add((path, entry + "\n"));
+            also.Add(file == Workspace.BrewfileName ? $"a Brewfile with {name}" : $"{file} with {name}");
             await AddNewAsync(RepoSetup.PackageScriptName + ".sh.tmpl", RepoSetup.BrewScript, writes, ct).ConfigureAwait(false);
             await IgnoreAsync(Workspace.BrewfileName, writes, ct).ConfigureAwait(false);
+            if (file != Workspace.BrewfileName)
+            {
+                await IgnoreAsync(Workspace.ProfileFilePatterns[0], writes, ct).ConfigureAwait(false);
+            }
+
             return null;
         }
 
         var entries = BrewfileParser.Parse(text).Entries;
-        if (entries.Any(e => string.Equals(e.Id, formula, StringComparison.OrdinalIgnoreCase) || e.Id.EndsWith("/" + formula, StringComparison.OrdinalIgnoreCase)))
+        var same = entries.FirstOrDefault(e => string.Equals(e.Id, name, StringComparison.OrdinalIgnoreCase) || e.Id.EndsWith("/" + name, StringComparison.OrdinalIgnoreCase));
+        if (same is not null)
         {
-            return null;
+            // One name is one item (BrewfileParser keeps the first), so a formula and a cask can't share one.
+            return (same.Subtype ?? "brew") == word
+                ? null
+                : $"{label} has {same.Subtype} \"{same.Id}\" already, and HermitCrab keeps one item per name, so {entry} can't go beside it.";
         }
 
-        var updated = (text.Length == 0 || text.EndsWith('\n') ? text : text + "\n") + $"brew \"{formula}\"\n";
-        if (BrewfileParser.Parse(updated).Entries.Count != entries.Count + 1)
+        var updated = (text.Length == 0 || text.EndsWith('\n') ? text : text + "\n") + entry + "\n";
+        var after = BrewfileParser.Parse(updated).Entries;
+        if (after.Count != entries.Count + 1 || !after.Any(e => e.Id == name && (e.Subtype ?? "brew") == word))
         {
-            return $"Couldn't add {formula} to the Brewfile cleanly; add brew \"{formula}\" by hand.";
+            return $"Couldn't add {name} to {label} cleanly; add {entry} by hand.";
         }
 
         Put(writes, path, updated);
-        also.Add($"{formula} in the Brewfile");
+        also.Add($"{name} in {label}");
         return null;
     }
 
     // A WinGetPackage resource at the end of the configuration's resources, indented as its others are; a new
-    // configuration, its install script and its ignore line when there's none and it's needed (required).
-    private async Task<string?> AddWingetPackageAsync(string package, List<(string, string)> writes, List<string> also, bool required, CancellationToken ct)
+    // configuration, its install script and its ignore line when there's none and it's needed (required). A profile's
+    // configuration.<profile>.dsc.yaml works the same way, beside the shared one.
+    private async Task<string?> AddWingetPackageAsync(
+        string package, List<(string, string)> writes, List<string> also, bool required, CancellationToken ct, string file = Workspace.WingetConfigurationName)
     {
-        var path = BackendResults.Combine(Context.SourceDirectory, Workspace.WingetConfigurationName, Context.Target);
+        var path = BackendResults.Combine(Context.SourceDirectory, file, Context.Target);
         var text = Pending(writes, path) ?? await Context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false);
         if (text is null)
         {
@@ -675,9 +893,14 @@ public sealed partial class RepoActions(Workspace workspace)
             }
 
             writes.Add((path, RepoSetup.WingetConfiguration([(package, "winget")])));
-            also.Add($"a WinGet configuration with {package}");
+            also.Add($"a WinGet configuration with {package}{(file == Workspace.WingetConfigurationName ? "" : $" ({file})")}");
             await AddNewAsync(RepoSetup.PackageScriptName + ".ps1.tmpl", RepoSetup.WingetScript, writes, ct).ConfigureAwait(false);
             await IgnoreAsync(Workspace.WingetConfigurationName, writes, ct).ConfigureAwait(false);
+            if (file != Workspace.WingetConfigurationName)
+            {
+                await IgnoreAsync(Workspace.ProfileFilePatterns[1], writes, ct).ConfigureAwait(false);
+            }
+
             return null;
         }
 
@@ -695,11 +918,11 @@ public sealed partial class RepoActions(Workspace workspace)
         if (after.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error) || after.Packages.Count != before.Packages.Count + 1
             || !after.Packages.Any(p => p.PackageId == package && p.ResourceId == package))
         {
-            return $"Couldn't add {package} to {Workspace.WingetConfigurationName} cleanly; add a WinGetPackage resource for it by hand.";
+            return $"Couldn't add {package} to {file} cleanly; add a WinGetPackage resource for it by hand.";
         }
 
         Put(writes, path, updated);
-        also.Add($"{package} in {Workspace.WingetConfigurationName}");
+        also.Add($"{package} in {file}");
         return null;
     }
 
@@ -860,6 +1083,10 @@ public sealed partial class RepoActions(Workspace workspace)
 
     [GeneratedRegex(@"^[A-Za-z0-9_.][A-Za-z0-9_.-]*$")]
     private static partial Regex RepoName();
+
+    // What mise's [tools] takes: latest, 22, 3.14.1, lts, prefix:1.2, ref:main, sub-1:latest. It goes inside quotes in TOML.
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._:+@/-]*$")]
+    private static partial Regex MiseVersion();
 
     private Task<Processes.CliResult> GhAsync(IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken ct) =>
         ToolLocator.RunAsync(Context.Transport, ToolLocator.Gh(Context.Target),

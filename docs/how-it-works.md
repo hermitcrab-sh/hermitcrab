@@ -315,6 +315,78 @@ Sources, read on 2026-11-10:
   same `latest.version` URL.
 - Homebrew: https://formulae.brew.sh and `Library/Homebrew/cmd/list.rb` in https://github.com/Homebrew/brew.
 
+## Adding a package: search, then write
+
+The Add item screen's **Package** kind finds a package and writes it into the repo's file for it, so the usual fix
+installs it through chezmoi. HermitCrab installs nothing itself: after adding, the package shows as **missing** until `f`
+(or `chezmoi apply`) runs its package script. Adding reloads the repo, as every add does, so the status screen lists it
+straight away.
+
+```mermaid
+graph LR
+  Q[query] --> B[Homebrew: its JSON index, cached]
+  Q --> W[WinGet: winget search]
+  Q --> M[mise: mise registry --json]
+  B --> R[results, each as it arrives]
+  W --> R
+  M --> R
+  R --> P[pick one: what it writes, where]
+  P --> F["Brewfile(.profile) · configuration(.profile).dsc.yaml · mise's [tools]"]
+  P --> S["hermitcrab.yaml, when it has a note"]
+```
+
+**Where it searches.** This machine's own package managers: Homebrew's formulae (and its casks on a Mac) and mise on
+macOS and Linux; WinGet and mise on Windows. A backend turned off in Settings isn't searched. The sources run at once and
+each one's results go up as it answers; one that's missing, offline or past its time limit says so beside the others' and
+holds nothing up. A query needs two letters; a leading `-` is dropped, so it never reaches a command as an option.
+
+| Source | Searched with | Notes |
+| --- | --- | --- |
+| Homebrew | https://formulae.brew.sh/api/formula.json and `cask.json`, cached | Names, descriptions, versions and homepages without running brew. Cut down to what a search needs and kept in HermitCrab's cache (`~/Library/Caches/hermitcrab/brew-index.json`, `~/.cache/hermitcrab/` on Linux): about 3 MB, from 50 MB of JSON that's 8 MB gzipped. A cache older than a day is refreshed with its ETags, so an unchanged index costs a 304. Offline, the old cache is searched and the results say how old it is; with no cache at all, `brew search --formula` / `--cask` and `brew info --json=v2` answer from Homebrew's own copy of the index. Disabled packages aren't offered; deprecated ones say so. |
+| WinGet | `winget search --query <q> --count 50` | Every source winget has, the Microsoft Store's (`msstore`) too, though a Store package can't be added (below). A text table, read as `winget list`'s is. No description: the row says what matched (`Tag: ripgrep`). |
+| mise | `mise registry --json`, read once and searched here | Every tool mise knows by a short name, with its description and backends. A mise without `--json` is read through its plain table (names and backends only). No mise: the results say it isn't installed. |
+
+Each result shows its name and id, the newest version its index knows, the source, and whether the repo lists it already
+(and in which file) or it's installed here (`brew list`, `winget list`, `mise ls --installed`). A query matches when every
+word appears in the name, another name (aliases, old names, a cask's own name, a mise tool's backends) or the description,
+and the best come first: the name itself, then another name, then names starting with it, then containing it, then
+descriptions. Homebrew's formulae and casks are ranked together, so `firefox` finds the cask before the formulae that only
+mention Firefox.
+
+**What it writes.** Picking a result shows the line and the file before anything is written:
+
+- a formula or cask: `brew "ripgrep"` or `cask "firefox"` at the end of the Brewfile;
+- a WinGet package: a `WinGetPackage` resource in `configuration.dsc.yaml`, from the `winget` source, indented
+  as the others are;
+- a mise tool: `ripgrep = "latest"` (or the version typed) under `[tools]` in mise's config, in its source as chezmoi names
+  it, with the `mise install` scripts and mise itself in the package file, as a mise toolchain has. A config on this machine
+  that isn't in the repo is refused, since chezmoi would replace it.
+- a note, when one is typed: a `kind: package` item in `hermitcrab.yaml` with its `backend:`.
+
+On a machine with a profile, the profile's file (`Brewfile.work`, `configuration.work.dsc.yaml`) is the first choice, with
+the shared file beside it; it's created with its `.chezmoiignore` pattern when the repo has none. It's offered only when the
+repo has the shared file, which the install script runs first. mise's config has no profile files. A repo with no
+Brewfile or WinGet configuration yet gets one, with its `.chezmoiignore` line and the
+`run_onchange_before_install-packages` script, so packages install before the rest of an apply.
+
+Every file is worked out and read back before any is written, as the other adds are. Refused, with nothing written:
+
+- a package any of the repo's files lists already, by its name or another of its names (a tap's `homebrew/core/git` is
+  `git`), saying which file;
+- a cask whose name a listed formula has (or the other way round): HermitCrab keeps one item per name in a Brewfile;
+- a name that isn't written like one of its package manager's (a quote, a space, a line break), since a Brewfile is Ruby
+  and the WinGet configuration YAML;
+- a mise version with anything but letters, digits and `. _ : + @ / -`;
+- a WinGet package known to fail inside `winget configure`, where one failing unit stops the whole configure on every
+  machine: `jdx.mise` (add a tool from mise's results, and mise's own script installs it with a plain `winget install`),
+  Python's install manager (an MSIX package: add Python as a toolchain instead), and anything from the Microsoft Store,
+  whose apps are mostly MSIX and install only while someone is signed in at the desktop, or from any source but
+  `winget`'s, which the configuration installs from. Each says so as soon as it's picked.
+
+A result is one package for one package manager. Adding the same app for several OSes at once (the cask `firefox` with
+WinGet's `Mozilla.Firefox`) isn't built yet; the search hands back each source's results separately so that pairing can be
+added on top.
+
 ## Item states
 
 Every item ends in one of six states, listed here in the order a status list shows them:
@@ -350,6 +422,9 @@ These came from recording real output (see `tests/HermitCrab.Engine.Tests/Fixtur
 | `pkgutil --pkg-info` | Exits 1 with "No receipt for … found" when the `.pkg` was never installed. | Not there, not a failed check. |
 | `mise ls --global --json` | Answers for the config on **disk**, which may differ from the repo's. A requested version that isn't installed is listed with `installed: false`; a tool the config doesn't ask for isn't listed at all. | Compares each tool's `requested_version` with what the repo's config asks for: same and installed is ok, not installed or not listed is missing, another version is drifted. Runs from the home directory, so a project's `mise.toml` doesn't count. |
 | A setting's `check` on Windows | Runs in PowerShell, where unquoted `echo not set` prints two lines. | Starts PowerShell with `-NonInteractive -OutputFormat Text`; quote your strings. |
+| `winget search` | No structured output. Redirected, it sizes columns to the widest cell and cuts nothing; Source is left out with `--source`. Nothing found is exit 0x8A150014 with "No package found matching input criteria." An msstore package's version is `Unknown`. | Reads the table by its header's positions, as `winget list`; a cell cut short with `…` is skipped. Nothing found is an empty answer, not a failure. |
+| `brew search` | Redirected, prints formulae, a blank line, then casks, with no headings; nothing found is exit 1 with "Error: No formulae or casks found". | Runs `--formula` and `--cask` apart, and reads a line without a space as a name. |
+| `mise registry --json` | Leaves `description`, `url` and `aliases` out when a tool has none. Constructed from mise's source; not yet recorded against a real mise. | Reads each as optional, and falls back to the plain table when `--json` is refused. |
 
 ## Package versions
 
@@ -622,6 +697,8 @@ or loaded. Without a terminal and without `--yes`, it asks nothing and changes n
   scripts, which read their versions from `hermitcrab.yaml`.
 - `fleet/<hostname>.yaml`: where one machine stands, meaning its manual-step ticks and the last check's
   states. It's committed beside the spec, and rewritten only when a state or tick changes.
+- `brew-index.json` in HermitCrab's cache directory (not the repo): the package search's copy of Homebrew's index. Deleting
+  it only means the next search downloads it again.
 
 All of these are in chezmoi's source directory, so **list them in `.chezmoiignore`**, or chezmoi copies them
 into your home directory as if they were dotfiles:
@@ -648,4 +725,6 @@ HermitCrab warns when they aren't ignored, and leaves them out of the item list.
 - Each **`IBackend`** checks the items of one kind and returns one result per item. **`Checker`** runs them
   in parallel and streams the results.
 - **`Fixer`** turns drifted and missing items into `chezmoi apply` runs.
+- **`PackageSearch`** runs each **`IPackageSource`** (`BrewSearchSource`, `WingetSearchSource`, `MiseSearchSource`) at
+  once and marks what the repo lists; **`RepoActions.AddPackageAsync`** writes what was picked.
 - **`Workspace`** loads all of it for one machine; the CLI, and later the TUI, start there.

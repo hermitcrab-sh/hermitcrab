@@ -471,7 +471,8 @@ public sealed partial class ShellWindow : Window
     }
 
     /// <summary>The Add item screen's keys: ↵ adds, esc cancels, tab and ↑↓ move through the form. On a row of choices
-    /// (the kinds, a toolchain's runtime or installer) ←→ and h/l choose and j/k move; in a field the rest is typing.</summary>
+    /// (the kinds, a toolchain's runtime or installer, a package's For) ←→ and h/l choose and j/k move; in a field the
+    /// rest is typing. / opens the tweak picker, or for a package the package search.</summary>
     private void AddItemKey(AddItemViewModel form, KeyPress key)
     {
         if (key is { Ctrl: true, Char: 'c' })
@@ -485,6 +486,10 @@ public sealed partial class ShellWindow : Window
         else if (form.IsBrowsing)
         {
             BrowseKey(form, key);
+        }
+        else if (form.IsSearchingPackages)
+        {
+            PackageSearchKey(form, key);
         }
         else if (key.Key == KeyName.Enter)
         {
@@ -513,6 +518,10 @@ public sealed partial class ShellWindow : Window
         else if (key.Char == ' ' && form.Focus == AddItemField.FnmDefault)
         {
             form.MoveChoice(1);
+        }
+        else if (key.Char == '/' && form.IsPackage && form.Focus is AddItemField.Kind or AddItemField.Package)
+        {
+            form.SearchPackages();
         }
         else if (key.Char == '/' && form.Focus == AddItemField.Kind)
         {
@@ -559,6 +568,36 @@ public sealed partial class ShellWindow : Window
                 break;
             case KeyName.PageUp:
                 form.MoveMatch(-10);
+                break;
+            default:
+                Deliver(key);
+                break;
+        }
+    }
+
+    /// <summary>The package search's keys: ↑↓ and PgUp/PgDn move through the results, ↵ puts the highlighted one on the
+    /// form, esc goes back to it, and the rest is the query.</summary>
+    private void PackageSearchKey(AddItemViewModel form, KeyPress key)
+    {
+        switch (key.Key)
+        {
+            case KeyName.Enter:
+                _ = RunGuardedAsync(form.UseResultAsync);
+                break;
+            case KeyName.Escape:
+                form.CloseSearch();
+                break;
+            case KeyName.Down:
+                form.MoveResult(1);
+                break;
+            case KeyName.Up:
+                form.MoveResult(-1);
+                break;
+            case KeyName.PageDown:
+                form.MoveResult(10);
+                break;
+            case KeyName.PageUp:
+                form.MoveResult(-10);
                 break;
             default:
                 Deliver(key);

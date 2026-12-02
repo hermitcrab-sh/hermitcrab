@@ -36,3 +36,30 @@ What the capture showed:
   `revision: 7`); `brew outdated` writes the newest as `stable_revision` (aws-c-auth's `1.0.3_1`).
 - `brew update` touches `$(brew --repository)/.git/FETCH_HEAD` and rewrites the API files under
   `$(brew --cache)/api/` (here `api/internal/packages.arm64_golden_gate.jws.json`); both had the same time.
+
+## Search
+
+Captured on 2026-11-10 on macOS with Homebrew 7.0.12, read-only, with `HOMEBREW_NO_AUTO_UPDATE=1` and output redirected,
+as the package search runs them. No home path appears in any of them.
+
+- `search-formula-ripgrep.txt`: `brew search --formula ripgrep`. Exit 0.
+- `search-cask-firefox.txt`: `brew search --cask firefox`. Exit 0.
+- `search-none.stderr.txt`: `brew search hermitcrabnosuchthing`'s stderr. Exit 1, nothing on stdout.
+- `info-search.json`: `brew info --json=v2 --formula ripgrep ripgrep-all` and `brew info --json=v2 --cask firefox
+  firefox@esr`, joined into one `{"formulae": […], "casks": […]}` (each command printed one half with the other empty).
+- `api-formula.json`, `api-cask.json`: a slice of https://formulae.brew.sh/api/formula.json and `cask.json`, downloaded
+  the same day (32 MB and 19 MB; 5 MB and 3 MB gzipped, 0.9 s and 0.2 s with `curl --compressed`). Five formulae: git,
+  ripgrep (alias `rg`), ripgrep-all (alias `rga`), aescrypt-packetizer (disabled) and aamath (deprecated); three casks:
+  firefox, firefox@esr and ghostty. Each entry is whole except its bulkiest fields (bottles, dependencies, artifacts,
+  `variations` and the like), which a search never reads.
+
+What the capture showed:
+
+- Redirected, `brew search ripgrep` prints the formulae, a blank line, then the casks, with **no headings**; the
+  `==> Formulae` headings are for a terminal only. So the search runs `--formula` and `--cask` apart.
+- Nothing found is exit 1 with `Error: No formulae or casks found for "…".` on stderr: an answer, not a failure.
+- `brew info --json=v2` entries are the same shape as the API's (`name`, `full_name`, `aliases`, `oldnames`, `desc`,
+  `homepage`, `versions.stable`, `deprecated`, `disabled`; a cask's `token`, `name[]`, `desc`, `version`, `old_tokens`), so
+  one reader serves both.
+- Of 7,823 casks, 2,635 have no `desc`; their `name` (`Mozilla Firefox`) describes them instead. All 8,724 formulae have one.
+- The API's ETags are weak (`W/"…"`) and it serves `cache-control: max-age=600`.

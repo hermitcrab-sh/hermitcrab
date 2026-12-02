@@ -225,7 +225,7 @@ public sealed class AddItemViewModelTests
 
         rig.Form.Kinds[1].IsSelected = true;
 
-        rig.Form.Kinds.Select(k => k.IsSelected).Should().Equal(false, true, false, false);
+        rig.Form.Kinds.Select(k => k.IsSelected).Should().Equal(false, true, false, false, false);
     }
 
     [TestMethod]

@@ -1,0 +1,281 @@
+using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Search;
+using HermitCrab.Engine.Setup;
+using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Tests;
+using HermitCrab.Ui.Setup;
+
+namespace HermitCrab.Ui.Tests;
+
+[TestClass]
+public sealed class AddItemPackageTests
+{
+    /// <summary>A source whose answer the test hands over when it likes.</summary>
+    private sealed class Scripted(string name) : IPackageSource
+    {
+        public TaskCompletionSource<SourceResult> Answer { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public List<string> Queries { get; } = [];
+
+        public string Name => name;
+
+        public TimeSpan Timeout => TimeSpan.FromSeconds(10);
+
+        public Task WarmAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task<SourceResult> SearchAsync(string query, CancellationToken ct = default)
+        {
+            Queries.Add(query);
+            return Answer.Task.WaitAsync(ct);
+        }
+
+        public Scripted Answers(params PackageHit[] hits)
+        {
+            Answer.TrySetResult(new SourceResult(name, SearchOutcome.Answered, hits));
+            return this;
+        }
+    }
+
+    private static readonly PackageHit Ripgrep = new(new PackageRef(PackageSourceKind.BrewFormula, "ripgrep"), "ripgrep")
+    {
+        Description = "Search tool like grep and The Silver Searcher",
+        Version = "15.2.0",
+    };
+
+    private static readonly PackageHit MiseRipgrep = new(new PackageRef(PackageSourceKind.Mise, "ripgrep"), "ripgrep");
+
+    private sealed class Rig
+    {
+        public Rig(string? profile = null, IReadOnlyList<CatalogItem>? items = null)
+        {
+            Status = StatusRig.Build(profile: profile, items: items);
+            Status.Transport.WithFile("/repo/hermitcrab.yaml", "items: []\n").WithFile("/repo/Brewfile", "brew \"git\"\n")
+                .Expect(c => c.Arguments.Contains("source-path"), Results.Ok("/repo/dot_config/mise/config.toml\n"))
+                .WithFile("/repo/dot_config/mise/config.toml", "[tools]\n");
+            Form = new AddItemViewModel(new RepoActions(Status.Workspace), Finished.Add,
+                () => new PackageSearch([Brew, Mise], Status.Workspace.Items)) { SearchDelay = TimeSpan.Zero };
+            Form.Kind = Form.Kinds.Single(k => k.Kind == ItemKind.Package);
+        }
+
+        public StatusRig.Rig Status { get; }
+
+        public Scripted Brew { get; } = new("Homebrew");
+
+        public Scripted Mise { get; } = new("mise");
+
+        public AddItemViewModel Form { get; }
+
+        public List<string?> Finished { get; } = [];
+
+        public string File(string name) => Status.Transport.Files[$"/repo/{name}"];
+
+        /// <summary>Search, with both sources answering, and pick the first result.</summary>
+        public async Task PickAsync(params PackageHit[] hits)
+        {
+            Form.SearchPackages();
+            Brew.Answers([.. hits.Where(h => h.Ref.Backend == PackageBackend.Brew)]);
+            Mise.Answers([.. hits.Where(h => h.Ref.Backend == PackageBackend.Mise)]);
+            await Form.SearchAsync("ripgrep");
+            await Form.UseResultAsync();
+        }
+    }
+
+    private static async Task Until(Func<bool> done)
+    {
+        for (var waited = 0; !done() && waited < 2000; waited += 10)
+        {
+            await Task.Delay(10);
+        }
+
+        done().Should().BeTrue();
+    }
+
+    [TestMethod]
+    public async Task Adding_with_nothing_picked_opens_the_search_and_writes_nothing()
+    {
+        var rig = new Rig();
+
+        rig.Form.Hint.Should().StartWith("↵ or / search packages");
+        await rig.Form.AddAsync();
+
+        rig.Form.IsSearchingPackages.Should().BeTrue();
+        rig.Form.Title.Should().Be("Find a package");
+        rig.Form.ShowsForm.Should().BeFalse();
+        rig.Finished.Should().BeEmpty();
+        rig.File("Brewfile").Should().Be("brew \"git\"\n");
+    }
+
+    [TestMethod]
+    public async Task Each_sources_results_go_up_as_it_answers_in_the_sources_order()
+    {
+        var rig = new Rig();
+        rig.Form.SearchPackages();
+
+        var searching = rig.Form.SearchAsync("ripgrep");
+        rig.Mise.Answers(MiseRipgrep);
+        await Until(() => rig.Form.PackageResults.Count == 1);
+
+        rig.Form.SearchStatus.Should().Be("Homebrew… · mise 1");
+        rig.Brew.Answers(Ripgrep);
+        await searching;
+
+        rig.Form.PackageResults.Should().Equal(Ripgrep, MiseRipgrep);
+        rig.Form.SelectedResult.Should().Be(MiseRipgrep, "the highlight stays where it was");
+        rig.Form.SearchStatus.Should().Be("Homebrew 1 · mise 1");
+    }
+
+    [TestMethod]
+    public async Task A_missing_source_says_why_beside_the_others_results()
+    {
+        var rig = new Rig();
+        rig.Form.SearchPackages();
+        rig.Brew.Answers(Ripgrep);
+        rig.Mise.Answer.SetResult(SourceResult.Unavailable("mise", "mise isn't installed here, so its registry wasn't searched."));
+
+        await rig.Form.SearchAsync("ripgrep");
+
+        rig.Form.PackageResults.Should().Equal(Ripgrep);
+        rig.Form.SearchStatus.Should().Be("Homebrew 1 · mise: not here");
+        rig.Form.SearchNote.Should().Be("mise isn't installed here, so its registry wasn't searched.");
+    }
+
+    [TestMethod]
+    public async Task A_query_too_short_searches_nothing()
+    {
+        var rig = new Rig();
+        rig.Form.SearchPackages();
+
+        await rig.Form.SearchAsync("r");
+
+        rig.Brew.Queries.Should().BeEmpty();
+        rig.Form.SearchStatus.Should().Be("Type at least 2 letters.");
+    }
+
+    [TestMethod]
+    public async Task Picking_a_result_says_what_it_writes_where_and_adding_writes_it_and_finishes()
+    {
+        var rig = new Rig();
+        await rig.PickAsync(Ripgrep);
+
+        rig.Form.IsSearchingPackages.Should().BeFalse();
+        rig.Form.PackageSummary.Should().Be("ripgrep · Homebrew formula · 15.2.0");
+        rig.Form.PackageWrites.Should().Be("Writes brew \"ripgrep\" to Brewfile.");
+        rig.Form.Focus.Should().Be(AddItemField.Note);
+        rig.Form.Note = "grep, faster";
+        rig.Form.PackageWrites.Should().Be("Writes brew \"ripgrep\" to Brewfile, and its note to hermitcrab.yaml.");
+        rig.File("Brewfile").Should().Be("brew \"git\"\n", "nothing is written until the form's own ↵");
+
+        await rig.Form.AddAsync();
+
+        rig.File("Brewfile").Should().Be("brew \"git\"\nbrew \"ripgrep\"\n");
+        rig.File("hermitcrab.yaml").Should().Contain("id: \"ripgrep\"").And.Contain("backend: brew").And.Contain("note: \"grep, faster\"");
+        rig.Finished.Should().ContainSingle().Which.Should().StartWith("Added brew \"ripgrep\" to Brewfile, with its note in hermitcrab.yaml.");
+    }
+
+    [TestMethod]
+    public async Task With_a_profile_its_file_is_the_first_choice_and_the_for_row_can_pick_the_shared_one()
+    {
+        var rig = new Rig("work");
+        await rig.PickAsync(Ripgrep);
+
+        rig.Form.ShowsDestinations.Should().BeTrue();
+        rig.Form.Destinations.Select(d => d.Label).Should().Equal("work machines (Brewfile.work)", "every machine (Brewfile)");
+        rig.Form.Hint.Should().StartWith("↵ add to Brewfile.work");
+        rig.Form.Move(-1);
+        rig.Form.Focus.Should().Be(AddItemField.Destination);
+        rig.Form.IsTyping.Should().BeFalse();
+        rig.Form.MoveChoice(1);
+
+        await rig.Form.AddAsync();
+
+        rig.File("Brewfile").Should().EndWith("brew \"ripgrep\"\n");
+        rig.Status.Transport.Files.Should().NotContainKey("/repo/Brewfile.work");
+    }
+
+    [TestMethod]
+    public async Task A_mise_tool_brings_a_version_box_starting_at_latest()
+    {
+        var rig = new Rig();
+        await rig.PickAsync(MiseRipgrep);
+        var visited = new List<AddItemField>();
+        for (var i = 0; i < 4; i++)
+        {
+            rig.Form.Move(1);
+            visited.Add(rig.Form.Focus);
+        }
+
+        rig.Form.ShowsVersion.Should().BeTrue();
+        rig.Form.Version.Should().Be("latest");
+        rig.Form.ShowsDestinations.Should().BeFalse();
+        visited.Should().Equal(AddItemField.Kind, AddItemField.Package, AddItemField.Version, AddItemField.Note);
+        rig.Form.Version = "15";
+        rig.Form.PackageWrites.Should().Be("Writes ripgrep = \"15\" to mise's config.");
+
+        await rig.Form.AddAsync();
+
+        rig.File("dot_config/mise/config.toml").Should().Be("[tools]\nripgrep = \"15\"\n");
+    }
+
+    [TestMethod]
+    public async Task Mise_from_winget_says_why_it_isnt_put_in_the_configuration_before_anything_is_written()
+    {
+        var rig = new Rig();
+        var mise = new PackageHit(new PackageRef(PackageSourceKind.Winget, "jdx.mise") { Channel = "winget" }, "mise");
+        rig.Form.SearchPackages();
+        rig.Brew.Answers(mise);
+        rig.Mise.Answers();
+        await rig.Form.SearchAsync("mise");
+
+        rig.Form.SelectedDetail.Should().Contain("isn't put in the WinGet configuration");
+        await rig.Form.UseResultAsync();
+
+        rig.Form.Problem.Should().StartWith("jdx.mise isn't put in the WinGet configuration");
+        await rig.Form.AddAsync();
+        rig.Finished.Should().BeEmpty();
+        rig.Status.Transport.Files.Should().NotContainKey("/repo/configuration.dsc.yaml");
+    }
+
+    [TestMethod]
+    public async Task A_result_the_repo_lists_already_says_where_and_isnt_added()
+    {
+        var listed = new CatalogItem(new SpecItem("ripgrep", ItemKind.Package) { Backend = PackageBackend.Brew }, new NativeEntry("ripgrep") { Subtype = "brew" });
+        var rig = new Rig(items: [listed]);
+        await rig.PickAsync(Ripgrep);
+
+        rig.Form.Problem.Should().Be("ripgrep is already in Brewfile.");
+        rig.Form.PackageSummary.Should().EndWith("in repo");
+        await rig.Form.AddAsync();
+
+        rig.Finished.Should().BeEmpty();
+        rig.Form.Problem.Should().Be("ripgrep is already in Brewfile.");
+    }
+
+    [TestMethod]
+    public async Task Esc_on_the_search_goes_back_to_the_form_as_it_was()
+    {
+        var rig = new Rig();
+        await rig.PickAsync(Ripgrep);
+        rig.Form.Note = "mine";
+
+        rig.Form.SearchPackages();
+        rig.Form.CloseSearch();
+
+        rig.Form.ShowsForm.Should().BeTrue();
+        (rig.Form.Package, rig.Form.Note).Should().Be((Ripgrep, "mine"));
+    }
+
+    [TestMethod]
+    public void Other_kinds_keep_their_fields_and_package_is_the_last_kind()
+    {
+        var rig = new Rig();
+
+        rig.Form.Kinds.Select(k => k.Kind).Should().EndWith(ItemKind.Package);
+        rig.Form.ShowsId.Should().BeFalse();
+        rig.Form.MoveKind(-1);
+
+        rig.Form.IsToolchain.Should().BeTrue();
+        rig.Form.ShowsId.Should().BeTrue();
+        rig.Form.ShowsVersion.Should().BeTrue();
+        rig.Form.Version.Should().Be("24");
+    }
+}
