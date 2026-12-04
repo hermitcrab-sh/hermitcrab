@@ -122,7 +122,9 @@ curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$work/dotnet-install.sh" || 
 bash "$work/dotnet-install.sh" --channel 10.0 --install-dir "$work/dotnet" > "$work/dotnet-install.log" 2>&1 \
   || { cat "$work/dotnet-install.log"; echo "FAIL: .NET SDK install"; exit 1; }
 export DOTNET_ROOT="$work/dotnet" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
-"$work/dotnet/dotnet" publish "$src/src/HermitCrab.Cli" -c Release -o "$work/bin" > "$work/build.log" 2>&1 \
+# Framework-dependent, not the Native AOT binary the release ships: AOT links with clang, which comes with the Command
+# Line Tools that setup is about to install, so a clean Mac can't build it yet.
+"$work/dotnet/dotnet" publish "$src/src/HermitCrab.Cli" -c Release -p:PublishAot=false -o "$work/bin" > "$work/build.log" 2>&1 \
   || { tail -40 "$work/build.log"; echo "FAIL: build"; exit 1; }
 hc="$work/bin/hermitcrab"
 [ -x "$hc" ] || hc="$work/dotnet/dotnet $work/bin/hermitcrab.dll"

@@ -133,7 +133,9 @@ if (-not (Get-Command dotnet -ErrorAction SilentlyContinue) -or -not ((dotnet --
     $script:dotnet = "$work\dotnet\dotnet.exe"
     $env:DOTNET_ROOT = "$work\dotnet"
 }
-& $script:dotnet publish "$src\src\HermitCrab.Cli" -c Release -o "$work\bin" *> "$work\build.log"
+# Framework-dependent, not the Native AOT binary the release ships: AOT links with the Visual C++ build tools, which a
+# clean Windows box doesn't have.
+& $script:dotnet publish "$src\src\HermitCrab.Cli" -c Release -p:PublishAot=false -o "$work\bin" *> "$work\build.log"
 if ($LASTEXITCODE -ne 0) { Get-Content "$work\build.log" -Tail 40; "FAIL: build"; exit 1 }
 $hc = "$work\bin\hermitcrab.exe"
 # This script runs under PowerShell 7, which on a clean VM may be a portable copy that isn't on PATH. Then chezmoi runs
