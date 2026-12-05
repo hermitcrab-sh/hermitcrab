@@ -3,7 +3,8 @@
 
 macOS comes from yannbertrand/macos-defaults and Windows from ChrisTitusTech/winutil (both MIT; see tweaks-NOTICE.txt).
 Whatever lands in the file ends up running on someone's machine, so nothing is copied through on trust: a macOS command
-must be exactly one plain `defaults write` of a scalar, optionally restarting an app, and Windows commands are written
+must be exactly one plain `defaults write` of a scalar, optionally restarting an app (best effort: no app to restart
+isn't a failure), and Windows commands are written
 here from the registry values, leaving out anything WinUtil runs as a script. Windows keeps to HKCU, because a chezmoi
 script isn't elevated. Skips are printed, so a change upstream shows up as a count that moved.
 
@@ -27,7 +28,7 @@ MACOS = "yannbertrand/macos-defaults"
 WINUTIL = "ChrisTitusTech/winutil"
 SAFE = r'[^"$`\\\n]'
 WRITE = re.compile(
-    rf'defaults(?P<host> -currentHost)? write (?P<domain>[\w.-]+) "(?P<key>{SAFE}+)" -(?P<type>bool|int|float|string) "(?P<value>{SAFE}*)"(?: && killall (?P<restart>[A-Za-z]+))?')
+    rf'(?P<write>defaults(?P<host> -currentHost)? write (?P<domain>[\w.-]+) "(?P<key>{SAFE}+)" -(?P<type>bool|int|float|string) "(?P<value>{SAFE}*)")(?: && killall (?P<restart>[A-Za-z]+))?')
 READ = re.compile(rf'defaults(?P<host> -currentHost)? read (?P<domain>[\w.-]+) "(?P<key>{SAFE}+)"')
 REG_SAFE = re.compile(r"^[^'`$\"\n]+$")
 
@@ -66,6 +67,12 @@ def expected(kind, value):
     return value
 
 
+def restarted(write, app):
+    """The write, then the app restarted to pick it up: best effort, since with nobody logged in at the desktop (over SSH,
+    on a headless Mac) there's no Finder or Dock to restart, and killall exits 1 although the value is written."""
+    return write if app is None else f"{write} && {{ killall {app} 2>/dev/null || true; }}"
+
+
 def macos_page(path, text, skipped):
     title = re.search(r"^title: (.+?) \| (.+)$", text, re.M)
     read = re.search(r"## Read current value\s+```bash\n(.+?)\n```", text)
@@ -97,7 +104,7 @@ def macos_page(path, text, skipped):
             "description": plain(option.group(2)),
             "tested": tested.group(1).strip() if tested else None,
             "check": f'{read.group(1).strip()} 2>/dev/null | grep -qxF "{expected(write["type"], value)}"',
-            "set": option.group(3).strip(),
+            "set": restarted(write["write"], write["restart"]),
             "undo": {
                 "slot": slot(f"{write['domain']}.{write['key']}" + (".currentHost" if write["host"] else "")),
                 "domain": write["domain"],

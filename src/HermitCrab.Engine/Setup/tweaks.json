@@ -12,7 +12,7 @@
    "description": "Hide all icons",
    "tested": "Sonoma",
    "check": "defaults read com.apple.finder \"CreateDesktop\" 2>/dev/null | grep -qxF \"0\"",
-   "set": "defaults write com.apple.finder \"CreateDesktop\" -bool \"false\" && killall Finder",
+   "set": "defaults write com.apple.finder \"CreateDesktop\" -bool \"false\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.finder.CreateDesktop",
     "domain": "com.apple.finder",
@@ -29,7 +29,7 @@
    "description": "Show connected servers",
    "tested": "Monterey",
    "check": "defaults read com.apple.finder \"ShowMountedServersOnDesktop\" 2>/dev/null | grep -qxF \"1\"",
-   "set": "defaults write com.apple.finder \"ShowMountedServersOnDesktop\" -bool \"true\" && killall Finder",
+   "set": "defaults write com.apple.finder \"ShowMountedServersOnDesktop\" -bool \"true\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.finder.ShowMountedServersOnDesktop",
     "domain": "com.apple.finder",
@@ -46,7 +46,7 @@
    "description": "Show hard disks",
    "tested": "Monterey",
    "check": "defaults read com.apple.finder \"ShowHardDrivesOnDesktop\" 2>/dev/null | grep -qxF \"1\"",
-   "set": "defaults write com.apple.finder \"ShowHardDrivesOnDesktop\" -bool \"true\" && killall Finder",
+   "set": "defaults write com.apple.finder \"ShowHardDrivesOnDesktop\" -bool \"true\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.finder.ShowHardDrivesOnDesktop",
     "domain": "com.apple.finder",
@@ -63,7 +63,7 @@
    "description": "Hide external disks",
    "tested": "Monterey",
    "check": "defaults read com.apple.finder \"ShowExternalHardDrivesOnDesktop\" 2>/dev/null | grep -qxF \"0\"",
-   "set": "defaults write com.apple.finder \"ShowExternalHardDrivesOnDesktop\" -bool \"false\" && killall Finder",
+   "set": "defaults write com.apple.finder \"ShowExternalHardDrivesOnDesktop\" -bool \"false\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.finder.ShowExternalHardDrivesOnDesktop",
     "domain": "com.apple.finder",
@@ -80,7 +80,7 @@
    "description": "Keep folders on top",
    "tested": "Ventura",
    "check": "defaults read com.apple.finder \"_FXSortFoldersFirstOnDesktop\" 2>/dev/null | grep -qxF \"1\"",
-   "set": "defaults write com.apple.finder \"_FXSortFoldersFirstOnDesktop\" -bool \"true\" && killall Finder",
+   "set": "defaults write com.apple.finder \"_FXSortFoldersFirstOnDesktop\" -bool \"true\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.finder._FXSortFoldersFirstOnDesktop",
     "domain": "com.apple.finder",
@@ -97,7 +97,7 @@
    "description": "Hide removable media",
    "tested": "Monterey",
    "check": "defaults read com.apple.finder \"ShowRemovableMediaOnDesktop\" 2>/dev/null | grep -qxF \"0\"",
-   "set": "defaults write com.apple.finder \"ShowRemovableMediaOnDesktop\" -bool \"false\" && killall Finder",
+   "set": "defaults write com.apple.finder \"ShowRemovableMediaOnDesktop\" -bool \"false\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.finder.ShowRemovableMediaOnDesktop",
     "domain": "com.apple.finder",
@@ -114,7 +114,7 @@
    "description": "Only show active apps",
    "tested": "Sequoia",
    "check": "defaults read com.apple.dock \"static-only\" 2>/dev/null | grep -qxF \"1\"",
-   "set": "defaults write com.apple.dock \"static-only\" -bool \"true\" && killall Dock",
+   "set": "defaults write com.apple.dock \"static-only\" -bool \"true\" && { killall Dock 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.dock.static-only",
     "domain": "com.apple.dock",
@@ -131,7 +131,7 @@
    "description": "Remove the Dock autohide animation",
    "tested": "Sequoia",
    "check": "defaults read com.apple.dock \"autohide-time-modifier\" 2>/dev/null | grep -qxF \"0\"",
-   "set": "defaults write com.apple.dock \"autohide-time-modifier\" -float \"0\" && killall Dock",
+   "set": "defaults write com.apple.dock \"autohide-time-modifier\" -float \"0\" && { killall Dock 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.dock.autohide-time-modifier",
     "domain": "com.apple.dock",
@@ -148,7 +148,7 @@
    "description": "Increase the Dock animation time",
    "tested": "Sequoia",
    "check": "defaults read com.apple.dock \"autohide-time-modifier\" 2>/dev/null | grep -qxF \"2\"",
-   "set": "defaults write com.apple.dock \"autohide-time-modifier\" -float \"2\" && killall Dock",
+   "set": "defaults write com.apple.dock \"autohide-time-modifier\" -float \"2\" && { killall Dock 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.dock.autohide-time-modifier",
     "domain": "com.apple.dock",
@@ -165,7 +165,7 @@
    "description": "Remove the autohide delay, the Dock appears instantly",
    "tested": "Sequoia",
    "check": "defaults read com.apple.dock \"autohide-delay\" 2>/dev/null | grep -qxF \"0\"",
-   "set": "defaults write com.apple.dock \"autohide-delay\" -float \"0\" && killall Dock",
+   "set": "defaults write com.apple.dock \"autohide-delay\" -float \"0\" && { killall Dock 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.dock.autohide-delay",
     "domain": "com.apple.dock",
@@ -182,7 +182,7 @@
    "description": "Autohide the Dock when the mouse is out",
    "tested": "Sequoia",
    "check": "defaults read com.apple.dock \"autohide\" 2>/dev/null | grep -qxF \"1\"",
-   "set": "defaults write com.apple.dock \"autohide\" -bool \"true\" && killall Dock",
+   "set": "defaults write com.apple.dock \"autohide\" -bool \"true\" && { killall Dock 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.dock.autohide",
     "domain": "com.apple.dock",
@@ -199,7 +199,7 @@
    "description": "Dock icon size of 36 pixels.",
    "tested": "Sequoia",
    "check": "defaults read com.apple.dock \"tilesize\" 2>/dev/null | grep -qxF \"36\"",
-   "set": "defaults write com.apple.dock \"tilesize\" -int \"36\" && killall Dock",
+   "set": "defaults write com.apple.dock \"tilesize\" -int \"36\" && { killall Dock 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.dock.tilesize",
     "domain": "com.apple.dock",
@@ -216,7 +216,7 @@
    "description": "",
    "tested": "Sequoia",
    "check": "defaults read com.apple.dock \"mineffect\" 2>/dev/null | grep -qxF \"scale\"",
-   "set": "defaults write com.apple.dock \"mineffect\" -string \"scale\" && killall Dock",
+   "set": "defaults write com.apple.dock \"mineffect\" -string \"scale\" && { killall Dock 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.dock.mineffect",
     "domain": "com.apple.dock",
@@ -233,7 +233,7 @@
    "description": "Suck is an secret value you can't find inside the System Preferences",
    "tested": "Sequoia",
    "check": "defaults read com.apple.dock \"mineffect\" 2>/dev/null | grep -qxF \"suck\"",
-   "set": "defaults write com.apple.dock \"mineffect\" -string \"suck\" && killall Dock",
+   "set": "defaults write com.apple.dock \"mineffect\" -string \"suck\" && { killall Dock 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.dock.mineffect",
     "domain": "com.apple.dock",
@@ -250,7 +250,7 @@
    "description": "Put the Dock on the left of the screen",
    "tested": "Sequoia",
    "check": "defaults read com.apple.dock \"orientation\" 2>/dev/null | grep -qxF \"left\"",
-   "set": "defaults write com.apple.dock \"orientation\" -string \"left\" && killall Dock",
+   "set": "defaults write com.apple.dock \"orientation\" -string \"left\" && { killall Dock 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.dock.orientation",
     "domain": "com.apple.dock",
@@ -267,7 +267,7 @@
    "description": "Put the Dock on the right of the screen",
    "tested": "Sequoia",
    "check": "defaults read com.apple.dock \"orientation\" 2>/dev/null | grep -qxF \"right\"",
-   "set": "defaults write com.apple.dock \"orientation\" -string \"right\" && killall Dock",
+   "set": "defaults write com.apple.dock \"orientation\" -string \"right\" && { killall Dock 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.dock.orientation",
     "domain": "com.apple.dock",
@@ -284,7 +284,7 @@
    "description": "Enable",
    "tested": "Sequoia",
    "check": "defaults read com.apple.dock \"scroll-to-open\" 2>/dev/null | grep -qxF \"1\"",
-   "set": "defaults write com.apple.dock \"scroll-to-open\" -bool \"true\" && killall Dock",
+   "set": "defaults write com.apple.dock \"scroll-to-open\" -bool \"true\" && { killall Dock 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.dock.scroll-to-open",
     "domain": "com.apple.dock",
@@ -301,7 +301,7 @@
    "description": "Do not display recent apps in the Dock",
    "tested": "Sequoia",
    "check": "defaults read com.apple.dock \"show-recents\" 2>/dev/null | grep -qxF \"0\"",
-   "set": "defaults write com.apple.dock \"show-recents\" -bool \"false\" && killall Dock",
+   "set": "defaults write com.apple.dock \"show-recents\" -bool \"false\" && { killall Dock 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.dock.show-recents",
     "domain": "com.apple.dock",
@@ -335,7 +335,7 @@
    "description": "Do not display the warning",
    "tested": "Sonoma",
    "check": "defaults read com.apple.finder \"FXEnableExtensionChangeWarning\" 2>/dev/null | grep -qxF \"0\"",
-   "set": "defaults write com.apple.finder \"FXEnableExtensionChangeWarning\" -bool \"false\" && killall Finder",
+   "set": "defaults write com.apple.finder \"FXEnableExtensionChangeWarning\" -bool \"false\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.finder.FXEnableExtensionChangeWarning",
     "domain": "com.apple.finder",
@@ -352,7 +352,7 @@
    "description": "Columns automatically resize to fit content",
    "tested": "Tahoe",
    "check": "defaults read com.apple.finder \"_FXEnableColumnAutoSizing\" 2>/dev/null | grep -qxF \"1\"",
-   "set": "defaults write com.apple.finder \"_FXEnableColumnAutoSizing\" -bool \"true\" && killall Finder",
+   "set": "defaults write com.apple.finder \"_FXEnableColumnAutoSizing\" -bool \"true\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.finder._FXEnableColumnAutoSizing",
     "domain": "com.apple.finder",
@@ -369,7 +369,7 @@
    "description": "Search the current folder",
    "tested": "Sonoma",
    "check": "defaults read com.apple.finder \"FXDefaultSearchScope\" 2>/dev/null | grep -qxF \"SCcf\"",
-   "set": "defaults write com.apple.finder \"FXDefaultSearchScope\" -string \"SCcf\" && killall Finder",
+   "set": "defaults write com.apple.finder \"FXDefaultSearchScope\" -string \"SCcf\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.finder.FXDefaultSearchScope",
     "domain": "com.apple.finder",
@@ -386,7 +386,7 @@
    "description": "Use the previous search scope",
    "tested": "Sonoma",
    "check": "defaults read com.apple.finder \"FXDefaultSearchScope\" 2>/dev/null | grep -qxF \"SCsp\"",
-   "set": "defaults write com.apple.finder \"FXDefaultSearchScope\" -string \"SCsp\" && killall Finder",
+   "set": "defaults write com.apple.finder \"FXDefaultSearchScope\" -string \"SCsp\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.finder.FXDefaultSearchScope",
     "domain": "com.apple.finder",
@@ -403,7 +403,7 @@
    "description": "List view",
    "tested": "Sonoma",
    "check": "defaults read com.apple.finder \"FXPreferredViewStyle\" 2>/dev/null | grep -qxF \"Nlsv\"",
-   "set": "defaults write com.apple.finder \"FXPreferredViewStyle\" -string \"Nlsv\" && killall Finder",
+   "set": "defaults write com.apple.finder \"FXPreferredViewStyle\" -string \"Nlsv\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.finder.FXPreferredViewStyle",
     "domain": "com.apple.finder",
@@ -420,7 +420,7 @@
    "description": "Column view",
    "tested": "Sonoma",
    "check": "defaults read com.apple.finder \"FXPreferredViewStyle\" 2>/dev/null | grep -qxF \"clmv\"",
-   "set": "defaults write com.apple.finder \"FXPreferredViewStyle\" -string \"clmv\" && killall Finder",
+   "set": "defaults write com.apple.finder \"FXPreferredViewStyle\" -string \"clmv\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.finder.FXPreferredViewStyle",
     "domain": "com.apple.finder",
@@ -437,7 +437,7 @@
    "description": "Gallery View",
    "tested": "Sonoma",
    "check": "defaults read com.apple.finder \"FXPreferredViewStyle\" 2>/dev/null | grep -qxF \"glyv\"",
-   "set": "defaults write com.apple.finder \"FXPreferredViewStyle\" -string \"glyv\" && killall Finder",
+   "set": "defaults write com.apple.finder \"FXPreferredViewStyle\" -string \"glyv\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.finder.FXPreferredViewStyle",
     "domain": "com.apple.finder",
@@ -454,7 +454,7 @@
    "description": "Automatically empty bin after 30 days",
    "tested": "Sonoma",
    "check": "defaults read com.apple.finder \"FXRemoveOldTrashItems\" 2>/dev/null | grep -qxF \"1\"",
-   "set": "defaults write com.apple.finder \"FXRemoveOldTrashItems\" -bool \"true\" && killall Finder",
+   "set": "defaults write com.apple.finder \"FXRemoveOldTrashItems\" -bool \"true\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.finder.FXRemoveOldTrashItems",
     "domain": "com.apple.finder",
@@ -471,7 +471,7 @@
    "description": "Keep folders on top",
    "tested": "Sonoma",
    "check": "defaults read com.apple.finder \"_FXSortFoldersFirst\" 2>/dev/null | grep -qxF \"1\"",
-   "set": "defaults write com.apple.finder \"_FXSortFoldersFirst\" -bool \"true\" && killall Finder",
+   "set": "defaults write com.apple.finder \"_FXSortFoldersFirst\" -bool \"true\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.finder._FXSortFoldersFirst",
     "domain": "com.apple.finder",
@@ -488,7 +488,7 @@
    "description": "Open folders in a new window",
    "tested": "Sonoma",
    "check": "defaults read com.apple.finder \"FinderSpawnTab\" 2>/dev/null | grep -qxF \"0\"",
-   "set": "defaults write com.apple.finder \"FinderSpawnTab\" -bool \"false\" && killall Finder",
+   "set": "defaults write com.apple.finder \"FinderSpawnTab\" -bool \"false\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.finder.FinderSpawnTab",
     "domain": "com.apple.finder",
@@ -505,7 +505,7 @@
    "description": "Show path bar",
    "tested": "Sonoma",
    "check": "defaults read com.apple.finder \"ShowPathbar\" 2>/dev/null | grep -qxF \"1\"",
-   "set": "defaults write com.apple.finder \"ShowPathbar\" -bool \"true\" && killall Finder",
+   "set": "defaults write com.apple.finder \"ShowPathbar\" -bool \"true\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.finder.ShowPathbar",
     "domain": "com.apple.finder",
@@ -522,7 +522,7 @@
    "description": "Display the Finder \"Quit\" option",
    "tested": "Sonoma",
    "check": "defaults read com.apple.finder \"QuitMenuItem\" 2>/dev/null | grep -qxF \"1\"",
-   "set": "defaults write com.apple.finder \"QuitMenuItem\" -bool \"true\" && killall Finder",
+   "set": "defaults write com.apple.finder \"QuitMenuItem\" -bool \"true\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.finder.QuitMenuItem",
     "domain": "com.apple.finder",
@@ -556,7 +556,7 @@
    "description": "Show all file extensions inside the Finder",
    "tested": "Sonoma",
    "check": "defaults read NSGlobalDomain \"AppleShowAllExtensions\" 2>/dev/null | grep -qxF \"1\"",
-   "set": "defaults write NSGlobalDomain \"AppleShowAllExtensions\" -bool \"true\" && killall Finder",
+   "set": "defaults write NSGlobalDomain \"AppleShowAllExtensions\" -bool \"true\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "NSGlobalDomain.AppleShowAllExtensions",
     "domain": "NSGlobalDomain",
@@ -573,7 +573,7 @@
    "description": "Show hidden files inside the Finder",
    "tested": "Sonoma",
    "check": "defaults read com.apple.finder \"AppleShowAllFiles\" 2>/dev/null | grep -qxF \"1\"",
-   "set": "defaults write com.apple.finder \"AppleShowAllFiles\" -bool \"true\" && killall Finder",
+   "set": "defaults write com.apple.finder \"AppleShowAllFiles\" -bool \"true\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.finder.AppleShowAllFiles",
     "domain": "com.apple.finder",
@@ -590,7 +590,7 @@
    "description": "Small",
    "tested": "Sonoma",
    "check": "defaults read NSGlobalDomain \"NSTableViewDefaultSizeMode\" 2>/dev/null | grep -qxF \"1\"",
-   "set": "defaults write NSGlobalDomain \"NSTableViewDefaultSizeMode\" -int \"1\" && killall Finder",
+   "set": "defaults write NSGlobalDomain \"NSTableViewDefaultSizeMode\" -int \"1\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "NSGlobalDomain.NSTableViewDefaultSizeMode",
     "domain": "NSGlobalDomain",
@@ -607,7 +607,7 @@
    "description": "Large",
    "tested": "Sonoma",
    "check": "defaults read NSGlobalDomain \"NSTableViewDefaultSizeMode\" 2>/dev/null | grep -qxF \"3\"",
-   "set": "defaults write NSGlobalDomain \"NSTableViewDefaultSizeMode\" -int \"3\" && killall Finder",
+   "set": "defaults write NSGlobalDomain \"NSTableViewDefaultSizeMode\" -int \"3\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "NSGlobalDomain.NSTableViewDefaultSizeMode",
     "domain": "NSGlobalDomain",
@@ -624,7 +624,7 @@
    "description": "Show path bar",
    "tested": "Sequoia",
    "check": "defaults read com.apple.finder \"ShowStatusBar\" 2>/dev/null | grep -qxF \"1\"",
-   "set": "defaults write com.apple.finder \"ShowStatusBar\" -bool \"true\" && killall Finder",
+   "set": "defaults write com.apple.finder \"ShowStatusBar\" -bool \"true\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.finder.ShowStatusBar",
     "domain": "com.apple.finder",
@@ -641,7 +641,7 @@
    "description": "Show icon in the title bar",
    "tested": "Ventura",
    "check": "defaults read com.apple.universalaccess \"showWindowTitlebarIcons\" 2>/dev/null | grep -qxF \"1\"",
-   "set": "defaults write com.apple.universalaccess \"showWindowTitlebarIcons\" -bool \"true\" && killall Finder",
+   "set": "defaults write com.apple.universalaccess \"showWindowTitlebarIcons\" -bool \"true\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.universalaccess.showWindowTitlebarIcons",
     "domain": "com.apple.universalaccess",
@@ -658,7 +658,7 @@
    "description": "Remove the delay when hovering the toolbar title",
    "tested": "Ventura",
    "check": "defaults read NSGlobalDomain \"NSToolbarTitleViewRolloverDelay\" 2>/dev/null | grep -qxF \"0\"",
-   "set": "defaults write NSGlobalDomain \"NSToolbarTitleViewRolloverDelay\" -float \"0\" && killall Finder",
+   "set": "defaults write NSGlobalDomain \"NSToolbarTitleViewRolloverDelay\" -float \"0\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "NSGlobalDomain.NSToolbarTitleViewRolloverDelay",
     "domain": "NSGlobalDomain",
@@ -675,7 +675,7 @@
    "description": "Increase the delay when hovering the toolbar title",
    "tested": "Ventura",
    "check": "defaults read NSGlobalDomain \"NSToolbarTitleViewRolloverDelay\" 2>/dev/null | grep -qxF \"1\"",
-   "set": "defaults write NSGlobalDomain \"NSToolbarTitleViewRolloverDelay\" -float \"1\" && killall Finder",
+   "set": "defaults write NSGlobalDomain \"NSToolbarTitleViewRolloverDelay\" -float \"1\" && { killall Finder 2>/dev/null || true; }",
    "undo": {
     "slot": "NSGlobalDomain.NSToolbarTitleViewRolloverDelay",
     "domain": "NSGlobalDomain",
@@ -709,7 +709,7 @@
    "description": "The time separator flashes every second.",
    "tested": "Ventura",
    "check": "defaults read com.apple.menuextra.clock \"FlashDateSeparators\" 2>/dev/null | grep -qxF \"1\"",
-   "set": "defaults write com.apple.menuextra.clock \"FlashDateSeparators\" -bool \"true\" && killall SystemUIServer",
+   "set": "defaults write com.apple.menuextra.clock \"FlashDateSeparators\" -bool \"true\" && { killall SystemUIServer 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.menuextra.clock.FlashDateSeparators",
     "domain": "com.apple.menuextra.clock",
@@ -726,7 +726,7 @@
    "description": "Show the subject field in Messages",
    "tested": "Sonoma",
    "check": "defaults read com.apple.MobileSMS \"MMSShowSubject\" 2>/dev/null | grep -qxF \"1\"",
-   "set": "defaults write com.apple.MobileSMS \"MMSShowSubject\" -bool \"true\" && killall Messages",
+   "set": "defaults write com.apple.MobileSMS \"MMSShowSubject\" -bool \"true\" && { killall Messages 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.MobileSMS.MMSShowSubject",
     "domain": "com.apple.MobileSMS",
@@ -811,7 +811,7 @@
    "description": "Notifications will not be displayed.",
    "tested": "Ventura",
    "check": "defaults read com.apple.Music \"userWantsPlaybackNotifications\" 2>/dev/null | grep -qxF \"0\"",
-   "set": "defaults write com.apple.Music \"userWantsPlaybackNotifications\" -bool \"false\" && killall Music",
+   "set": "defaults write com.apple.Music \"userWantsPlaybackNotifications\" -bool \"false\" && { killall Music 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.Music.userWantsPlaybackNotifications",
     "domain": "com.apple.Music",
@@ -828,7 +828,7 @@
    "description": "Spring loading is enabled for Dock items.",
    "tested": "Monterey",
    "check": "defaults read com.apple.dock \"enable-spring-load-actions-on-all-items\" 2>/dev/null | grep -qxF \"1\"",
-   "set": "defaults write com.apple.dock \"enable-spring-load-actions-on-all-items\" -bool \"true\" && killall Dock",
+   "set": "defaults write com.apple.dock \"enable-spring-load-actions-on-all-items\" -bool \"true\" && { killall Dock 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.dock.enable-spring-load-actions-on-all-items",
     "domain": "com.apple.dock",
@@ -862,7 +862,7 @@
    "description": "Spaces span all displays.",
    "tested": "Ventura",
    "check": "defaults read com.apple.spaces \"spans-displays\" 2>/dev/null | grep -qxF \"1\"",
-   "set": "defaults write com.apple.spaces \"spans-displays\" -bool \"true\" && killall SystemUIServer",
+   "set": "defaults write com.apple.spaces \"spans-displays\" -bool \"true\" && { killall SystemUIServer 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.spaces.spans-displays",
     "domain": "com.apple.spaces",
@@ -879,7 +879,7 @@
    "description": "Group windows by application.",
    "tested": "Sonoma",
    "check": "defaults read com.apple.dock \"expose-group-apps\" 2>/dev/null | grep -qxF \"1\"",
-   "set": "defaults write com.apple.dock \"expose-group-apps\" -bool \"true\" && killall Dock",
+   "set": "defaults write com.apple.dock \"expose-group-apps\" -bool \"true\" && { killall Dock 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.dock.expose-group-apps",
     "domain": "com.apple.dock",
@@ -896,7 +896,7 @@
    "description": "Keep the Spaces arrangement",
    "tested": "Sequoia",
    "check": "defaults read com.apple.dock \"mru-spaces\" 2>/dev/null | grep -qxF \"0\"",
-   "set": "defaults write com.apple.dock \"mru-spaces\" -bool \"false\" && killall Dock",
+   "set": "defaults write com.apple.dock \"mru-spaces\" -bool \"false\" && { killall Dock 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.dock.mru-spaces",
     "domain": "com.apple.dock",
@@ -913,7 +913,7 @@
    "description": "Do not switch to a Space with open windows for the application.",
    "tested": "Sonoma",
    "check": "defaults read NSGlobalDomain \"AppleSpacesSwitchOnActivate\" 2>/dev/null | grep -qxF \"0\"",
-   "set": "defaults write NSGlobalDomain \"AppleSpacesSwitchOnActivate\" -bool \"false\" && killall Dock",
+   "set": "defaults write NSGlobalDomain \"AppleSpacesSwitchOnActivate\" -bool \"false\" && { killall Dock 2>/dev/null || true; }",
    "undo": {
     "slot": "NSGlobalDomain.AppleSpacesSwitchOnActivate",
     "domain": "NSGlobalDomain",
@@ -930,7 +930,7 @@
    "description": "Focus follows the mouse cursor to any Terminal windows.",
    "tested": "Sonoma",
    "check": "defaults read com.apple.Terminal \"FocusFollowsMouse\" 2>/dev/null | grep -qxF \"1\"",
-   "set": "defaults write com.apple.Terminal \"FocusFollowsMouse\" -bool \"true\" && killall Terminal",
+   "set": "defaults write com.apple.Terminal \"FocusFollowsMouse\" -bool \"true\" && { killall Terminal 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.Terminal.FocusFollowsMouse",
     "domain": "com.apple.Terminal",
@@ -947,7 +947,7 @@
    "description": "Show full website URL",
    "tested": "Monterey",
    "check": "defaults read com.apple.Safari \"ShowFullURLInSmartSearchField\" 2>/dev/null | grep -qxF \"1\"",
-   "set": "defaults write com.apple.Safari \"ShowFullURLInSmartSearchField\" -bool \"true\" && killall Safari",
+   "set": "defaults write com.apple.Safari \"ShowFullURLInSmartSearchField\" -bool \"true\" && { killall Safari 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.Safari.ShowFullURLInSmartSearchField",
     "domain": "com.apple.Safari",
@@ -1049,7 +1049,7 @@
    "description": "",
    "tested": "Sonoma",
    "check": "defaults read com.apple.screencapture \"location\" 2>/dev/null | grep -qxF \"~/Pictures\"",
-   "set": "defaults write com.apple.screencapture \"location\" -string \"~/Pictures\" && killall SystemUIServer",
+   "set": "defaults write com.apple.screencapture \"location\" -string \"~/Pictures\" && { killall SystemUIServer 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.screencapture.location",
     "domain": "com.apple.screencapture",
@@ -1083,7 +1083,7 @@
    "description": "Rich text is disabled.",
    "tested": "Ventura",
    "check": "defaults read com.apple.TextEdit \"RichText\" 2>/dev/null | grep -qxF \"0\"",
-   "set": "defaults write com.apple.TextEdit \"RichText\" -bool \"false\" && killall TextEdit",
+   "set": "defaults write com.apple.TextEdit \"RichText\" -bool \"false\" && { killall TextEdit 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.TextEdit.RichText",
     "domain": "com.apple.TextEdit",
@@ -1100,7 +1100,7 @@
    "description": "Quotes will remain in the form they are typed.",
    "tested": "Sonoma",
    "check": "defaults read com.apple.TextEdit \"SmartQuotes\" 2>/dev/null | grep -qxF \"0\"",
-   "set": "defaults write com.apple.TextEdit \"SmartQuotes\" -bool \"false\" && killall TextEdit",
+   "set": "defaults write com.apple.TextEdit \"SmartQuotes\" -bool \"false\" && { killall TextEdit 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.TextEdit.SmartQuotes",
     "domain": "com.apple.TextEdit",
@@ -1219,7 +1219,7 @@
    "description": "Show the build duration in the Xcode's toolbar",
    "tested": "Catalina",
    "check": "defaults read com.apple.dt.Xcode \"ShowBuildOperationDuration\" 2>/dev/null | grep -qxF \"1\"",
-   "set": "defaults write com.apple.dt.Xcode \"ShowBuildOperationDuration\" -bool \"true\" && killall Xcode",
+   "set": "defaults write com.apple.dt.Xcode \"ShowBuildOperationDuration\" -bool \"true\" && { killall Xcode 2>/dev/null || true; }",
    "undo": {
     "slot": "com.apple.dt.Xcode.ShowBuildOperationDuration",
     "domain": "com.apple.dt.Xcode",

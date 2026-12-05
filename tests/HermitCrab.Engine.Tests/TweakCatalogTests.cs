@@ -1,4 +1,6 @@
+using System.Text;
 using System.Text.RegularExpressions;
+using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
@@ -33,7 +35,7 @@ public sealed class TweakCatalogTests
     [TestMethod]
     public void Every_macos_tweak_is_one_plain_defaults_write()
     {
-        var set = new Regex("""^defaults( -currentHost)? write [\w.-]+ "[^"$`\\]+" -(bool|int|float|string) "[^"$`\\]*"( && killall [A-Za-z]+)?$""");
+        var set = new Regex("""^defaults( -currentHost)? write [\w.-]+ "[^"$`\\]+" -(bool|int|float|string) "[^"$`\\]*"( && \{ killall [A-Za-z]+ 2>/dev/null \|\| true; })?$""");
         var check = new Regex("""^defaults( -currentHost)? read [\w.-]+ "[^"$`\\]+" 2>/dev/null \| grep -qxF "[^"$`\\]*"$""");
 
         Mac.Should().OnlyContain(t => set.IsMatch(t.Set) && check.IsMatch(t.Check));
@@ -85,7 +87,7 @@ public sealed class TweakCatalogTests
             tweak.Check.Should().StartWith($"defaults{host} read {undo.Domain} \"{undo.Key}\"", tweak.Id);
             if (undo.Restart is { } app)
             {
-                tweak.Set.Should().EndWith($" && killall {app}", tweak.Id);
+                tweak.Set.Should().EndWith($" && {{ killall {app} 2>/dev/null || true; }}", tweak.Id);
             }
             else
             {
@@ -93,6 +95,40 @@ public sealed class TweakCatalogTests
             }
 
             undo.Slot.Should().MatchRegex("^[A-Za-z0-9._-]+$", "it names a file");
+        }
+    }
+
+    /// <summary>With nobody logged in at the desktop there's no Finder or Dock, and killall exits 1: the value is written
+    /// all the same, so the setting's script must succeed. A write that fails still fails it, and restarts nothing.
+    /// Every set runs here as the setting's chezmoi script runs it (<c>set -e</c>), with <c>defaults</c> and <c>killall</c>
+    /// stood in for by shell functions, so nothing on this machine changes.</summary>
+    [TestMethod]
+    [OSCondition(OperatingSystems.Linux | OperatingSystems.OSX)]
+    public async Task No_macos_tweak_fails_because_the_app_it_restarts_isnt_running()
+    {
+        var script = new StringBuilder("""
+            defaults() { return $write; }
+            killall() { echo killall >> "$log"; echo "No matching processes belonging to you were found" >&2; return 1; }
+
+            """);
+        foreach (var tweak in Mac)
+        {
+            foreach (var write in (int[])[0, 1])
+            {
+                script.Append($"write={write}; log=$(mktemp); (set -e\n{tweak.Set}\n); echo \"{tweak.Id} {write} $? $(wc -l < \"$log\" | tr -d ' ')\"; rm -f \"$log\"\n");
+            }
+        }
+
+        var run = await CliRunner.RunAsync("/bin/sh", null, ["-s"], timeout: TimeSpan.FromSeconds(30), stdin: script.ToString());
+
+        run.Ok.Should().BeTrue(run.Stderr);
+        var results = run.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split(' ')).ToList();
+        results.Should().HaveCount(Mac.Count * 2);
+        foreach (var tweak in Mac)
+        {
+            var restarts = tweak.Undo?.Restart is null ? "0" : "1";
+            results.Should().ContainEquivalentOf((string[])[tweak.Id, "0", "0", restarts], "{0} is written, and its restart is tried", tweak.Id);
+            results.Should().Contain(r => r[0] == tweak.Id && r[1] == "1" && r[2] != "0" && r[3] == "0", "{0}'s failed write fails it, restarting nothing", tweak.Id);
         }
     }
 

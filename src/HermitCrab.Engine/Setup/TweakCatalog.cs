@@ -22,7 +22,8 @@ public sealed record Tweak(string Id, string Os, string Category, string Title, 
 /// <param name="Domain">macOS: the <c>defaults</c> domain.</param>
 /// <param name="Key">macOS: the key in it.</param>
 /// <param name="CurrentHost">macOS: written with <c>-currentHost</c>.</param>
-/// <param name="Restart">macOS: the app its <c>set</c> restarts (<c>killall Finder</c>) so the value takes effect; null for none.</param>
+/// <param name="Restart">macOS: the app its <c>set</c> restarts (<c>killall Finder</c>) so the value takes effect, best effort: with
+/// nobody logged in it isn't running, which fails neither the set nor the undo. Null for none.</param>
 /// <param name="Registry">Windows: each registry value it writes.</param>
 public sealed record TweakUndo(string Slot, string? Domain = null, string? Key = null, bool CurrentHost = false, string? Restart = null, IReadOnlyList<RegistryValue>? Registry = null);
 

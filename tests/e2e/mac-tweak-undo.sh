@@ -31,17 +31,15 @@ sleep 3
 show "before: the Mac as its person had it"
 
 for id in desktop-createdesktop dock-tilesize; do "$driver" add "$src" "$id"; done
-# A tweak's own set ends in killall, which exits 1 when no one is logged in to run a Finder or a Dock. That failure is
-# accepted only once both scripts are seen to have run: each saved what was there, and each value is the tweak's.
-# Anything else is a real failure, which an undo falling back to the OS default would otherwise hide.
-if ! chezmoi --source "$src" apply --no-tty --keep-going; then
-  [ "$(cat "$saved/com.apple.finder.CreateDesktop" 2>/dev/null)" = absent ] \
-    && [ "$(tr '\n' ' ' < "$saved/com.apple.dock.tilesize" 2>/dev/null)" = "integer 64 " ] \
-    && [ "$(defaults read com.apple.finder CreateDesktop 2>/dev/null)" = 0 ] \
-    && [ "$(defaults read com.apple.dock tilesize 2>/dev/null)" = 36 ] \
-    || { echo "chezmoi apply failed, and not only at a killall: the settings weren't saved and set" >&2; exit 1; }
-  echo "(chezmoi apply failed at a set's killall, which found no app to restart; both settings were saved and set)"
-fi
+# A tweak's set restarts its app best effort: with no one logged in there's no Finder or Dock, and the scripts still
+# succeed. Then each must have saved what was there, and each value must be the tweak's.
+chezmoi --source "$src" apply --no-tty
+echo "chezmoi apply exited 0"
+[ "$(cat "$saved/com.apple.finder.CreateDesktop" 2>/dev/null)" = absent ] \
+  && [ "$(tr '\n' ' ' < "$saved/com.apple.dock.tilesize" 2>/dev/null)" = "integer 64 " ] \
+  && [ "$(defaults read com.apple.finder CreateDesktop 2>/dev/null)" = 0 ] \
+  && [ "$(defaults read com.apple.dock tilesize 2>/dev/null)" = 36 ] \
+  || { echo "the settings weren't saved and set" >&2; exit 1; }
 sleep 3
 show "after chezmoi apply ran the settings' scripts"
 

@@ -100,6 +100,14 @@ check and set commands, from `src/HermitCrab.Engine/Setup/tweaks.json`; `/` open
 the blank form with its check and set. What either saves is an ordinary `setting`. Linux has no library yet, so there
 it's only Write your own.
 
+A macOS setting from the library that needs an app restarted to take effect ends its set in
+`&& { killall <app> 2>/dev/null || true; }`, where `<app>` is the one that setting needs, such as Finder, Dock or
+SystemUIServer: with nobody logged in at the desktop (a Mac set up over SSH, a headless VM) that app isn't running to
+restart, and the value is written all the same. A setting added before that (until 2026-12) has a plain
+`&& killall <app>`, which fails its chezmoi script on such a Mac. HermitCrab leaves the script as it is, since it's the
+person's file: its check still shows the value in place, and changing that line to the new form, keeping its own app,
+fixes the script.
+
 Packages and dotfiles stay in their own files, so there's never a second list to keep in sync. Anything the
 Brewfile lists shows up as an item even if the spec never mentions it.
 
