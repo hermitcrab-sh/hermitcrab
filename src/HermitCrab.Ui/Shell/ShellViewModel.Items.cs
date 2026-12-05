@@ -21,6 +21,14 @@ public sealed partial class ShellViewModel
     /// yes calls it.</summary>
     public Action<UninstallPlan>? Uninstall { get; set; }
 
+    /// <summary>Works out what undoing a setting from the library would run, from the value its script saved on this
+    /// machine before setting it. Null when the host can't.</summary>
+    public Func<CatalogItem, Task<UndoPlan?>>? PlanUndo { get; set; }
+
+    /// <summary>Undoes a setting in the plain terminal, handed over as <see cref="Uninstall"/> is. Null when the host
+    /// can't. Only <see cref="AskUndoAsync"/>'s yes calls it.</summary>
+    public Action<UndoPlan>? Undo { get; set; }
+
     /// <summary>The open Enter menu, or null.</summary>
     public ItemMenuViewModel? Menu { get; private set; }
 
@@ -29,7 +37,7 @@ public sealed partial class ShellViewModel
 
     /// <summary>What the Enter menu offers for <paramref name="item"/>, in its state: install or fix only when it's
     /// missing or drifted and the fix's plan has actions, check again unless a check is running, uninstall only when it's seen installed and the host
-    /// can, remove when the host can. No "update": a fix never updates (the Brewfile's script runs
+    /// can, undo only for a setting from the library (one written by hand has nothing to undo with), remove when the host can. No "update": a fix never updates (the Brewfile's script runs
     /// <c>brew bundle --no-upgrade</c>), and HermitCrab has no other way to.</summary>
     public IReadOnlyList<MenuAction> ActionsFor(ItemViewModel item)
     {
@@ -58,6 +66,17 @@ public sealed partial class ShellViewModel
         if (Uninstall is not null && Uninstalls.For(item.Item, item.Result, s.Os) is { } plan)
         {
             actions.Add(new("u", "Uninstall…", () => Do(() => AskUninstall(item, plan))));
+        }
+
+        // Under 60 columns there's no detail pane beside the list, and ↵ opens this menu: the detail is a row of it.
+        if (Layout == LayoutMode.Compact)
+        {
+            actions.Add(new("i", "Details…", () => Do(() => Open(Overlay.Detail))));
+        }
+
+        if (Undo is not null && PlanUndo is not null && TweakCatalog.ForSetting(item.Item.Item, s.Os)?.Undo is not null)
+        {
+            actions.Add(new("u", "Undo…", () => AskUndoAsync(item)));
         }
 
         if (RemoveItem is not null)
@@ -111,8 +130,8 @@ public sealed partial class ShellViewModel
     }
 
     /// <summary>Ask before taking <paramref name="item"/> out of the spec, saying plainly that nothing on this machine
-    /// changes. <paramref name="afterUninstall"/>: the person has just uninstalled it, and keeping it in the spec means
-    /// the next apply installs it again.</summary>
+    /// changes. <paramref name="afterUninstall"/>: the person has just uninstalled it (or, for a setting, undone it), and
+    /// keeping it in the spec means the next apply installs it (or sets it) again.</summary>
     public void AskRemove(ItemViewModel item, bool afterUninstall = false)
     {
         if (RemoveItem is not { } remove)
@@ -121,40 +140,76 @@ public sealed partial class ShellViewModel
         }
 
         var here = MachineName(Status.Os);
-        string stays = item.Kind switch
+        var (what, more) = item.Kind switch
         {
-            ItemKind.Package or ItemKind.Toolchain => $"It stays installed on {here}; HermitCrab just stops managing it.",
-            ItemKind.Dotfile => $"~/{item.Item.Native?.Id ?? item.Id} stays on {here} as it is; chezmoi just stops managing it (chezmoi forget).",
-            ItemKind.Setting => $"The setting stays as it is on {here}; HermitCrab just stops checking it.",
-            _ => $"Nothing on {here} changes; HermitCrab just stops listing it.",
+            ItemKind.Package or ItemKind.Toolchain => ($"It stays installed on {here}.", "HermitCrab just stops managing it."),
+            ItemKind.Dotfile => ($"~/{item.Item.Native?.Id ?? item.Id} stays on {here} as it is.", "chezmoi just stops managing it (chezmoi forget)."),
+            ItemKind.Setting => ($"The setting stays as it is on {here}.", "HermitCrab just stops checking it."),
+            _ => ($"Nothing on {here} changes.", "HermitCrab just stops listing it."),
         };
-        List<string> lines = afterUninstall
-            ? [$"You uninstalled {item.Id}, but it's still in your spec, so the next apply would install it again.", "Removing it from the spec changes nothing else."]
-            : [stays];
-        lines.Add("The change stays in the repo, uncommitted, until you save it.");
-        Ask(new Question(afterUninstall ? $"Also remove {item.Id} from the spec?" : $"Remove {item.Id} from your spec?", lines, "remove",
-            () => remove(item.Item)));
+        if (afterUninstall)
+        {
+            more = $"Removing it from the spec changes nothing else on {here}.";
+            what = item.Kind == ItemKind.Setting ? "Kept in the spec, the next apply sets it again." : "Kept in the spec, the next apply installs it again.";
+        }
+
+        Ask(new Question(afterUninstall ? $"Also remove {item.Id} from the spec?" : $"Remove {item.Id} from your spec?", what, "remove",
+            () => remove(item.Item))
+        {
+            Footer = "Only the spec changes, uncommitted until you save it.",
+            Details = [more],
+        });
     }
 
     /// <summary>Show exactly what uninstalling <paramref name="item"/> runs, and run it only on a yes. Where there's no
-    /// safe single command, show the steps and run nothing.</summary>
+    /// safe single command, say so and keep the steps behind i; nothing runs.</summary>
     private void AskUninstall(ItemViewModel item, UninstallPlan plan)
     {
         if (!plan.CanRun)
         {
-            Ask(new Question($"Uninstall {item.Id} yourself", [plan.What, "HermitCrab has no single safe command for this, so it runs nothing. The steps:", .. Steps(plan.ManualSteps)], null, null)
+            Ask(new Question($"Uninstall {item.Id} yourself", plan.What, null, null)
             {
+                Footer = "HermitCrab has no safe command for this; i shows the steps.",
+                Details = [.. Steps(plan.ManualSteps), .. plan.Notes],
                 Link = plan.Link,
             });
             return;
         }
 
         var hand = Uninstall!;
-        Ask(new Question($"Uninstall {item.Id}?",
-            [plan.What, .. plan.Notes, "HermitCrab leaves this screen, runs these in the terminal, where a password prompt can reach you, then comes back:"],
-            "uninstall", () => Do(() => hand(plan)))
+        Ask(new Question($"Uninstall {item.Id}?", plan.What, "uninstall", () => Do(() => hand(plan)))
         {
             Commands = [.. plan.Commands.Select(c => c.Display)],
+            Footer = "Runs in the terminal; it may ask for a password.",
+            Details = plan.Notes,
+        });
+    }
+
+    /// <summary>Show exactly what undoing <paramref name="item"/> runs, and run it only on a yes.</summary>
+    private async Task AskUndoAsync(ItemViewModel item)
+    {
+        var hand = Undo!;
+        if (await PlanUndo!(item.Item) is not { } plan)
+        {
+            Status.Message = $"HermitCrab has no undo for {item.Id}.";
+            return;
+        }
+
+        if (!plan.CanRun)
+        {
+            Ask(new Question($"Undo {item.Id}", plan.What, null, null)
+            {
+                Footer = "HermitCrab changes nothing; i says why.",
+                Details = plan.Notes,
+            });
+            return;
+        }
+
+        Ask(new Question($"Undo {item.Id}?", plan.What, "undo", () => Do(() => hand(plan)))
+        {
+            Commands = [.. plan.Shown.Select(c => c.Display)],
+            Footer = "Runs in the terminal, then comes back here.",
+            Details = plan.Notes,
         });
     }
 
@@ -180,12 +235,20 @@ public sealed partial class ShellViewModel
     [RelayCommand]
     private Task AnswerNoAsync() => Question is null ? Task.CompletedTask : QuestionKey(KeyPress.Of('n'));
 
-    // No is the default: only y says yes.
+    /// <summary>The question's more button: as i.</summary>
+    [RelayCommand]
+    private Task ToggleQuestionDetailsAsync() => Question is null ? Task.CompletedTask : QuestionKey(KeyPress.Of('i'));
+
+    // No is the default: only y says yes. i shows or hides the details and answers nothing.
     private Task QuestionKey(KeyPress key)
     {
         var question = Question!;
         switch (key)
         {
+            case { Char: 'i' or 'I' } when question.HasDetails:
+                Question = question with { ShowsDetails = !question.ShowsDetails };
+                OnPropertyChanged(nameof(Question));
+                return Task.CompletedTask;
             case { Char: 'y' or 'Y' } when question.OnYes is { } yes:
                 _ = Close();
                 return Guard(yes);

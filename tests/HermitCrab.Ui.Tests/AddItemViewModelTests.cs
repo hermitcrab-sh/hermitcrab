@@ -131,8 +131,22 @@ public sealed class AddItemViewModelTests
 
         await rig.Form.AddAsync();
 
-        rig.Yaml.Should().Contain($"id: \"{tweak.Id}\"").And.Contain("apply:");
-        rig.Status.Transport.Files[$"/repo/.chezmoiscripts/run_onchange_{tweak.Id}.sh.tmpl"].Should().Contain(tweak.Set);
+        rig.Yaml.Should().Contain($"id: \"{tweak.Id}\"").And.Contain("apply:").And.Contain($"tweak: \"{tweak.Id}\"", "the add screen records where it came from");
+        rig.Status.Transport.Files[$"/repo/.chezmoiscripts/run_onchange_{tweak.Id}.sh.tmpl"].Should().Contain(tweak.Set).And.Contain("HermitCrab/undo");
+    }
+
+    [TestMethod]
+    public async Task A_used_tweak_whose_check_was_edited_isnt_recorded_as_from_the_library()
+    {
+        var rig = new Rig();
+        rig.Form.Browse();
+        rig.Form.Query = "autohide";
+        rig.Form.UseSelected();
+        rig.Form.Check += " && true";
+
+        await rig.Form.AddAsync();
+
+        rig.Yaml.Should().NotContain("tweak:");
     }
 
     [TestMethod]

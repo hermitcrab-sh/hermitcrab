@@ -93,6 +93,10 @@ public sealed record SpecItem(string Id, ItemKind Kind)
     /// printed ("expected vs got"). Display only: the check's exit code still decides the state.</summary>
     public string? Expected { get; init; }
 
+    /// <summary><see cref="ItemKind.Setting"/>: the settings-library tweak it was added from, when the add screen added
+    /// it from there. Only a setting that records one, with that tweak's check, can be undone.</summary>
+    public string? Tweak { get; init; }
+
     /// <summary><see cref="ItemKind.Package"/>: which package manager's file lists it. On a
     /// <see cref="ItemKind.Toolchain"/> the catalog sets it when the choice lives in one of those files (mise's config, the
     /// WinGet configuration), so that file's backend checks it; the spec never names it there.</summary>

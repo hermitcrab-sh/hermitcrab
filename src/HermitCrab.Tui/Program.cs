@@ -47,8 +47,16 @@ public static class TuiHost
     /// picked and confirmed; nothing else ever asks for it.</summary>
     internal static void RequestUninstall(UninstallPlan plan) => UninstallRequested = plan;
 
+    /// <summary>The undo a person picked for one setting and confirmed, when the TUI closed to hand the terminal over for
+    /// it (<see cref="RequestUndo"/>); null otherwise.</summary>
+    public static UndoPlan? UndoRequested { get; private set; }
+
+    /// <summary>Close the TUI so the host can run <paramref name="plan"/> in the plain terminal, as an uninstall is, and
+    /// then start the TUI again. Only for one setting a person picked and confirmed; nothing else ever asks for it.</summary>
+    internal static void RequestUndo(UndoPlan plan) => UndoRequested = plan;
+
     /// <summary>Run the TUI in this terminal until the user quits. Returns the exit code.</summary>
-    /// <param name="offerRemove">The item just uninstalled (<see cref="OfferRemoveVariable"/>), to offer removing from the
+    /// <param name="offerRemove">The item just uninstalled or undone (<see cref="OfferRemoveVariable"/>), to offer removing from the
     /// spec; null or empty for none.</param>
     public static int Run(string? source, string? lead = null, string? offerRemove = null)
     {

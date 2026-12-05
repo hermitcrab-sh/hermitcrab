@@ -35,6 +35,13 @@ switch (args)
             return await RelaunchAsync(args, lead, uninstalled ? uninstall.ItemId : null);
         }
 
+        // The same for undoing a setting a person picked and confirmed: then the TUI offers to take it out of the spec.
+        if (TuiHost.UndoRequested is { } undo)
+        {
+            var (lead, undone) = await UndoCommand.RunForTuiAsync(transport, undo);
+            return await RelaunchAsync(args, lead, undone ? undo.ItemId : null);
+        }
+
         return code;
     }
 

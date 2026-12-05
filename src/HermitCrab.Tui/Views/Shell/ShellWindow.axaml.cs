@@ -208,6 +208,13 @@ public sealed partial class ShellWindow : Window
                 TuiHost.RequestUninstall(plan);
                 Close();
             },
+            // Undoing a setting goes the same way: the host runs it in the plain terminal, then starts the TUI again.
+            PlanUndo = item => SettingUndo.PlanAsync(transport, workspace.Context.Target, item),
+            Undo = plan =>
+            {
+                TuiHost.RequestUndo(plan);
+                Close();
+            },
             // Installers ask for a password, which only a plain terminal can show: the host sets up there, then starts
             // the TUI again on this status screen.
             SetUpMachine = () =>

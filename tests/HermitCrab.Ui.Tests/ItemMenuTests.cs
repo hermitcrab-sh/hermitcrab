@@ -9,9 +9,10 @@ using HermitCrab.Ui.Status;
 namespace HermitCrab.Ui.Tests;
 
 /// <summary>
-/// Enter on a package or toolchain opens a menu of what can be done with it in its state; on a dotfile it still goes to
-/// the diff. Delete (or Backspace) removes any item from the spec and u (from the menu) uninstalls, each only after a yes, with No the
-/// default. The host's hooks are fakes: nothing is removed or uninstalled here.
+/// Enter on a package, toolchain or setting opens a menu of what can be done with it in its state; on a dotfile it still
+/// goes to the diff. Delete (or Backspace) removes any item from the spec and u (from the menu) uninstalls a package or
+/// undoes a setting from the library, each only after a yes, with No the default. The host's hooks are fakes: nothing is
+/// removed, uninstalled or undone here.
 /// </summary>
 [TestClass]
 public sealed class ItemMenuTests
@@ -302,7 +303,8 @@ public sealed class ItemMenuTests
 
         rig.Shell.Overlay.Should().Be(Overlay.Question);
         rig.Shell.Question!.Title.Should().Be("Remove ghostty from your spec?");
-        rig.Shell.Question.Lines[0].Should().Be("It stays installed on this Mac; HermitCrab just stops managing it.");
+        rig.Shell.Question.What.Should().Be("It stays installed on this Mac.");
+        rig.Shell.Question.Footer.Should().Be("Only the spec changes, uncommitted until you save it.");
         rig.Removed.Should().BeEmpty("nothing happens before the answer");
 
         await rig.Press(Enter);
@@ -315,17 +317,17 @@ public sealed class ItemMenuTests
     }
 
     [TestMethod]
-    [DataRow(".zshrc", "~/.zshrc stays on this Mac as it is; chezmoi just stops managing it (chezmoi forget).")]
-    [DataRow("caps-to-escape", "The setting stays as it is on this Mac; HermitCrab just stops checking it.")]
-    [DataRow("1password-signin", "Nothing on this Mac changes; HermitCrab just stops listing it.")]
-    [DataRow("git", "It stays installed on this Mac; HermitCrab just stops managing it.")]
+    [DataRow(".zshrc", "~/.zshrc stays on this Mac as it is.")]
+    [DataRow("caps-to-escape", "The setting stays as it is on this Mac.")]
+    [DataRow("1password-signin", "Nothing on this Mac changes.")]
+    [DataRow("git", "It stays installed on this Mac.")]
     public async Task Delete_or_backspace_on_the_list_removes_any_kind_of_item_after_a_yes(string id, string stays)
     {
         var rig = await Build();
         rig.Select(id);
 
         await rig.Press(Delete);
-        rig.Shell.Question!.Lines[0].Should().Be(stays);
+        rig.Shell.Question!.What.Should().Be(stays);
         await rig.Press(KeyPress.Of('n'));
         rig.Removed.Should().BeEmpty();
 
@@ -365,8 +367,166 @@ public sealed class ItemMenuTests
         rig.Shell.AskRemove(git, afterUninstall: true);
 
         rig.Shell.Question!.Title.Should().Be("Also remove git from the spec?");
-        rig.Shell.Question.Lines[0].Should().Be("You uninstalled git, but it's still in your spec, so the next apply would install it again.");
+        rig.Shell.Question.What.Should().Be("Kept in the spec, the next apply installs it again.");
         await rig.Press(Enter);
+        rig.Removed.Should().BeEmpty("no is the default here too");
+    }
+
+    private static readonly Tweak DesktopTweak = TweakCatalog.For(HermitCrab.Engine.Transport.TargetOs.MacOS).Single(t => t.Id == "desktop-createdesktop");
+
+    private static readonly CatalogItem Desktop = StatusRig.Catalog(new SpecItem("desktop-createdesktop", ItemKind.Setting)
+    {
+        Check = DesktopTweak.Check,
+        Tweak = DesktopTweak.Id,
+        Apply = ".chezmoiscripts/run_onchange_desktop-createdesktop.sh.tmpl",
+    });
+
+    // Written by hand with the library tweak's check, so nothing records it as from the library.
+    private static readonly CatalogItem Copied = StatusRig.Catalog(new SpecItem("my-desktop", ItemKind.Setting) { Check = DesktopTweak.Check });
+
+    private sealed record UndoRig(ShellViewModel Shell, StatusRig.Rig Status, List<string> Removed, List<UndoPlan> Undone);
+
+    // A setting from the library beside one written by hand, with the value from before HermitCrab set it saved.
+    private static async Task<UndoRig> BuildUndo(bool hooks = true)
+    {
+        var status = StatusRig.Build(items: [Desktop, Copied, StatusRig.Caps]);
+        status.Transport.WithFile("/Users/tester/Library/Application Support/HermitCrab/undo/com.apple.finder.CreateDesktop", "boolean\n1\n");
+        await status.Status.CheckAsync();
+        List<string> removed = [];
+        List<UndoPlan> undone = [];
+        var shell = new ShellViewModel(status.Status, () => { })
+        {
+            RemoveItem = i =>
+            {
+                removed.Add(i.Id);
+                return Task.CompletedTask;
+            },
+        };
+        if (hooks)
+        {
+            shell.PlanUndo = item => SettingUndo.PlanAsync(status.Transport, status.Transport.Target, item);
+            shell.Undo = undone.Add;
+        }
+
+        return new UndoRig(shell, status, removed, undone);
+    }
+
+    [TestMethod]
+    public async Task Enter_on_a_setting_from_the_library_offers_undo_and_on_a_hand_written_one_doesnt()
+    {
+        var rig = await BuildUndo();
+
+        rig.Status.Status.Select(rig.Status.Status.Find("desktop-createdesktop")!);
+        await rig.Shell.HandleKeyAsync(Enter);
+        rig.Shell.Overlay.Should().Be(Overlay.Menu);
+        rig.Shell.Menu!.Actions.Should().Contain(a => a.Key == "u" && a.Label == "Undo…");
+
+        await rig.Shell.HandleKeyAsync(Escape);
+        rig.Status.Status.Select(rig.Status.Status.Find("caps-to-escape")!);
+        await rig.Shell.HandleKeyAsync(Enter);
+        rig.Shell.Menu!.Actions.Select(a => a.Key).Should().NotContain("u", "HermitCrab can't know how to undo a setting written by hand");
+
+        await rig.Shell.HandleKeyAsync(Escape);
+        rig.Status.Status.Select(rig.Status.Status.Find("my-desktop")!);
+        await rig.Shell.HandleKeyAsync(Enter);
+        rig.Shell.Menu!.Actions.Select(a => a.Key).Should().NotContain("u", "reusing a library check doesn't make a setting one from the library");
+    }
+
+    [TestMethod]
+    public async Task Under_60_columns_a_settings_menu_has_its_details_as_a_row()
+    {
+        var rig = await BuildUndo();
+        rig.Shell.Resize(50, 20);
+        rig.Status.Status.Select(rig.Status.Status.Find("caps-to-escape")!);
+
+        await rig.Shell.HandleKeyAsync(Enter);
+        rig.Shell.Menu!.Actions.Should().Contain(a => a.Key == "i" && a.Label == "Details…");
+        await rig.Shell.HandleKeyAsync(KeyPress.Of('i'));
+
+        rig.Shell.Overlay.Should().Be(Overlay.Detail, "the check, apply and what it got are still one key away");
+    }
+
+    [TestMethod]
+    public async Task A_wide_menu_has_no_details_row_since_the_detail_pane_is_beside_it()
+    {
+        var rig = await BuildUndo();
+        rig.Status.Status.Select(rig.Status.Status.Find("caps-to-escape")!);
+
+        await rig.Shell.HandleKeyAsync(Enter);
+
+        rig.Shell.Menu!.Actions.Select(a => a.Key).Should().NotContain("i");
+    }
+
+    [TestMethod]
+    public async Task Without_the_hosts_hooks_a_setting_offers_no_undo()
+    {
+        var rig = await BuildUndo(hooks: false);
+        rig.Status.Status.Select(rig.Status.Status.Find("desktop-createdesktop")!);
+
+        await rig.Shell.HandleKeyAsync(Enter);
+
+        rig.Shell.Menu!.Actions.Select(a => a.Key).Should().NotContain("u");
+    }
+
+    [TestMethod]
+    public async Task Undo_shows_the_exact_commands_first_and_only_a_yes_hands_it_over()
+    {
+        var rig = await BuildUndo();
+        rig.Status.Status.Select(rig.Status.Status.Find("desktop-createdesktop")!);
+        var calls = rig.Status.Transport.Calls.Count;
+
+        await rig.Shell.HandleKeyAsync(Enter);
+        await rig.Shell.HandleKeyAsync(KeyPress.Of('u'));
+
+        rig.Shell.Overlay.Should().Be(Overlay.Question);
+        rig.Shell.Question!.Title.Should().Be("Undo desktop-createdesktop?");
+        rig.Shell.Question.Yes.Should().Be("undo");
+        rig.Shell.Question.Commands.Should().Equal("defaults write com.apple.finder CreateDesktop -bool true", "killall Finder");
+        rig.Shell.Question.What.Should().Be("CreateDesktop back to 1, as before");
+        rig.Shell.Question.Footer.Should().Be("Runs in the terminal, then comes back here.");
+        rig.Shell.Question.ShowsDetails.Should().BeFalse("the details are behind i, never shown by default");
+        rig.Shell.Question.Details.Should().Contain(l => l.Contains("next apply sets it again", StringComparison.Ordinal));
+
+        await rig.Shell.HandleKeyAsync(KeyPress.Of('i'));
+        rig.Shell.Overlay.Should().Be(Overlay.Question, "i answers nothing");
+        rig.Shell.Question!.ShowsDetails.Should().BeTrue();
+        rig.Shell.Question.More.Should().ContainInOrder("Runs exactly:", "  defaults write com.apple.finder CreateDesktop -bool true", "  killall Finder");
+        rig.Undone.Should().BeEmpty();
+        await rig.Shell.HandleKeyAsync(KeyPress.Of('i'));
+        rig.Shell.Question!.ShowsDetails.Should().BeFalse("i again hides them");
+
+        await rig.Shell.HandleKeyAsync(Enter);
+        rig.Undone.Should().BeEmpty("↵ answers no");
+        rig.Status.Status.Message.Should().Be("Nothing changed.");
+        foreach (var key in new[] { Escape, KeyPress.Of('n') })
+        {
+            await rig.Shell.HandleKeyAsync(Enter);
+            await rig.Shell.HandleKeyAsync(KeyPress.Of('u'));
+            await rig.Shell.HandleKeyAsync(key);
+            rig.Undone.Should().BeEmpty($"{key} answers no");
+        }
+
+        rig.Status.Transport.Calls.Count.Should().Be(calls, "the TUI itself never runs an undo");
+
+        await rig.Shell.HandleKeyAsync(Enter);
+        await rig.Shell.HandleKeyAsync(KeyPress.Of('u'));
+        await rig.Shell.HandleKeyAsync(KeyPress.Of('y'));
+        rig.Undone.Should().ContainSingle().Which.ItemId.Should().Be("desktop-createdesktop");
+        rig.Removed.Should().BeEmpty("undoing never takes it out of the spec by itself");
+        rig.Status.Transport.Calls.Count.Should().Be(calls, "a yes hands the plan to the host's terminal; nothing runs under the TUI");
+    }
+
+    [TestMethod]
+    public async Task After_an_undo_removing_from_the_spec_is_offered_saying_the_next_apply_would_set_it_again()
+    {
+        var rig = await BuildUndo();
+        var desktop = rig.Status.Status.Find("desktop-createdesktop")!;
+
+        rig.Shell.AskRemove(desktop, afterUninstall: true);
+
+        rig.Shell.Question!.Title.Should().Be("Also remove desktop-createdesktop from the spec?");
+        rig.Shell.Question.What.Should().Be("Kept in the spec, the next apply sets it again.");
+        await rig.Shell.HandleKeyAsync(Enter);
         rig.Removed.Should().BeEmpty("no is the default here too");
     }
 }

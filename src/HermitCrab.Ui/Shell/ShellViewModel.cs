@@ -955,9 +955,9 @@ public sealed partial class ShellViewModel : ObservableObject
                 }
 
                 break;
-            // A package or toolchain has no diff to go to: what can be done with it instead, in every layout, so
-            // uninstall and remove are there under 60 columns too.
-            case ItemViewModel { Kind: ItemKind.Package or ItemKind.Toolchain } item:
+            // A package, toolchain or setting has no diff to go to: what can be done with it instead, in every layout, so
+            // uninstall, undo and remove are there under 60 columns too.
+            case ItemViewModel { Kind: ItemKind.Package or ItemKind.Toolchain or ItemKind.Setting } item:
                 OpenMenu(item);
                 break;
             case ItemViewModel when Layout == LayoutMode.Compact:

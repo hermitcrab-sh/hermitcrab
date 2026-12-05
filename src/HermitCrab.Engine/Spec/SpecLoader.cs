@@ -78,6 +78,7 @@ public static class SpecLoader
             ["check"] = ItemKind.Setting,
             ["apply"] = ItemKind.Setting,
             ["expected"] = ItemKind.Setting,
+            ["tweak"] = ItemKind.Setting,
             ["backend"] = ItemKind.Package,
             ["path"] = ItemKind.Dotfile,
             ["runtime"] = ItemKind.Toolchain,
@@ -302,6 +303,7 @@ public static class SpecLoader
             var check = OptionalScalar(fields, "check", label);
             var apply = OptionalScalar(fields, "apply", label);
             var expected = OptionalScalar(fields, "expected", label);
+            var tweak = OptionalScalar(fields, "tweak", label);
             var path = OptionalScalar(fields, "path", label);
 
             PackageBackend? backend = null;
@@ -349,6 +351,7 @@ public static class SpecLoader
                 Check = check,
                 Apply = apply,
                 Expected = expected,
+                Tweak = tweak,
                 Backend = backend,
                 Path = path,
                 Session = session,

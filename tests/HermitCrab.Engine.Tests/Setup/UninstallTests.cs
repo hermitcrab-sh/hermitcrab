@@ -35,7 +35,7 @@ public sealed class UninstallTests
     {
         var plan = Uninstalls.For(Brew("ripgrep", "brew"), Installed(Brew("ripgrep", "brew"), "14.1.1"), TargetOs.MacOS);
 
-        plan!.What.Should().Be("Homebrew's ripgrep formula, 14.1.1.");
+        plan!.What.Should().Be("Homebrew formula ripgrep 14.1.1");
         plan.Commands.Should().ContainSingle().Which.Should().BeEquivalentTo(new UninstallCommand("brew", ["uninstall", "ripgrep"]));
         plan.CanRun.Should().BeTrue();
         plan.Notes.Should().Contain(n => n.Contains("next apply would install it again"));

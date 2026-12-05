@@ -72,6 +72,85 @@ public sealed class TweakCatalogTests
         }
     }
 
+    /// <summary>Undo writes back the key the tweak's own set writes, and restarts the app it restarts.</summary>
+    [TestMethod]
+    public void Every_macos_tweak_has_undo_data_for_the_key_its_set_writes()
+    {
+        foreach (var tweak in Mac)
+        {
+            var undo = tweak.Undo;
+            undo.Should().NotBeNull(tweak.Id);
+            var host = undo!.CurrentHost ? " -currentHost" : "";
+            tweak.Set.Should().StartWith($"defaults{host} write {undo.Domain} \"{undo.Key}\" ", tweak.Id);
+            tweak.Check.Should().StartWith($"defaults{host} read {undo.Domain} \"{undo.Key}\"", tweak.Id);
+            if (undo.Restart is { } app)
+            {
+                tweak.Set.Should().EndWith($" && killall {app}", tweak.Id);
+            }
+            else
+            {
+                tweak.Set.Should().NotContain("killall", tweak.Id);
+            }
+
+            undo.Slot.Should().MatchRegex("^[A-Za-z0-9._-]+$", "it names a file");
+        }
+    }
+
+    [TestMethod]
+    public void Every_windows_tweak_has_undo_data_for_each_value_its_set_writes()
+    {
+        foreach (var tweak in Windows)
+        {
+            var registry = tweak.Undo?.Registry;
+            registry.Should().NotBeNullOrEmpty(tweak.Id);
+            foreach (var value in registry!)
+            {
+                tweak.Set.Should().Contain($"Set-ItemProperty -Path '{value.Path}' -Name '{value.Name}' ", tweak.Id);
+                value.Path.Should().StartWith("HKCU:", tweak.Id);
+            }
+
+            // And the other way: every value the set writes has its undo entry, so none is left unrestored.
+            Regex.Matches(tweak.Set, @"Set-ItemProperty -Path '([^']+)' -Name '([^']+)' ")
+                .Should().OnlyContain(m => registry.Any(value => value.Path == m.Groups[1].Value && value.Name == m.Groups[2].Value), tweak.Id);
+
+            tweak.Undo!.Slot.Should().MatchRegex("^[A-Za-z0-9._-]+$", "it names a file");
+        }
+    }
+
+    [TestMethod]
+    public void A_setting_is_from_the_library_only_when_it_records_the_tweak_and_still_has_its_check()
+    {
+        var tweak = Mac.First();
+        SpecItem Setting(string? recorded, string check) => new("x", ItemKind.Setting) { Tweak = recorded, Check = check };
+
+        TweakCatalog.ForSetting(Setting(tweak.Id, tweak.Check), TargetOs.MacOS).Should().Be(tweak);
+        TweakCatalog.ForSetting(Setting(null, tweak.Check), TargetOs.MacOS).Should().BeNull("a hand-written setting reusing a library check isn't from the library");
+        TweakCatalog.ForSetting(Setting(tweak.Id, tweak.Check + " && true"), TargetOs.MacOS).Should().BeNull("its check changed, so it may not be that setting any more");
+        TweakCatalog.ForSetting(Setting(tweak.Id, tweak.Check), TargetOs.Windows).Should().BeNull("it's a macOS tweak");
+        TweakCatalog.ForSetting(Setting("no-such-tweak", tweak.Check), TargetOs.MacOS).Should().BeNull();
+    }
+
+    /// <summary>A slot names the file the old value is saved in, inside HermitCrab's undo folder: it must stay one plain
+    /// file name there, whatever upstream calls a tweak.</summary>
+    [TestMethod]
+    public void No_slot_can_name_a_file_outside_the_undo_folder()
+    {
+        foreach (var tweak in Mac.Concat(Windows))
+        {
+            var slot = tweak.Undo!.Slot;
+            slot.Should().MatchRegex("^[A-Za-z0-9][A-Za-z0-9._-]*$", tweak.Id);
+            slot.Should().NotContain("..", tweak.Id);
+            foreach (var os in new[] { TargetOs.MacOS, TargetOs.Windows })
+            {
+                var target = new FakeTransport().Target with { Os = os, HomeDirectory = os == TargetOs.Windows ? "C:\\Users\\t" : "/Users/t" };
+                var folder = SettingUndo.Folder(target);
+                var file = SettingUndo.SavedFile(tweak.Undo, target);
+                file.Should().StartWith(folder + (os == TargetOs.Windows ? "\\" : "/"));
+                file[(folder.Length + 1)..].Should().NotContainAny("/", "\\");
+            }
+        }
+    }
+
     [TestMethod]
     public void Every_word_of_a_search_must_match_somewhere()
     {

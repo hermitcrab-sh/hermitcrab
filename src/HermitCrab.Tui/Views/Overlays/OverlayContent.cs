@@ -16,12 +16,18 @@ public sealed record ConfirmContent(
     public string LeftAloneTitle => $"Left alone ({LeftAlone.Count}):";
 }
 
-/// <summary>A yes or no: the question, and the answers the buttons run (<see cref="ShellViewModel"/>'s, the same as y
-/// and n).</summary>
-public sealed record QuestionContent(Question Question, ICommand Yes, ICommand No)
+/// <summary>A yes or no: the question, its lines as drawn (cut to the box, never wrapped), and the commands the buttons
+/// run (<see cref="ShellViewModel"/>'s, the same as y, n and i).</summary>
+public sealed record QuestionContent(Question Question, string What, IReadOnlyList<string> Commands, string? Footer, ICommand Yes, ICommand No, ICommand More)
 {
     /// <summary>No's button: <c>keep</c> when there's a yes to say no to, else just <c>close</c>.</summary>
     public string NoLabel => Question.Yes is null ? " close" : " no (default)";
+
+    /// <summary>i's button: more, or less once the details are open.</summary>
+    public string MoreLabel => Question.ShowsDetails ? " less" : " more";
+
+    /// <summary>The details, only once i has opened them.</summary>
+    public IReadOnlyList<string> Details => Question.ShowsDetails ? Question.More : [];
 }
 
 /// <summary>The <c>?</c> help's lines.</summary>
@@ -104,8 +110,13 @@ public static class OverlayContentBuilder
         return new Cells((width - w) / 2, Math.Max(1, (height - h) / 2), w, h);
     }
 
-    /// <summary>A yes or no, centred: up to 76 wide, as tall as its lines wrapped, its commands and its link, up to what
-    /// fits; its scroll viewer shows the rest.</summary>
+    /// <summary>The widest a question gets: 80 columns less a margin of two each side.</summary>
+    public const int QuestionWidth = 76;
+
+    /// <summary>A yes or no, centred, as wide as its content up to <see cref="QuestionWidth"/>: its one-line what, each
+    /// command on one line (the middle cut out of a long one), its footer and its answers, none of them wrapped. With
+    /// its details open (i) it takes the full width and is as tall as they are wrapped, up to what fits; its scroll
+    /// viewer shows the rest.</summary>
     public static (Cells At, QuestionContent Content)? Question(ShellViewModel shell, int width, int height)
     {
         if (shell.Question is not { } question)
@@ -113,14 +124,27 @@ public static class OverlayContentBuilder
             return null;
         }
 
-        var w = Math.Min(76, width - 4);
-        var inner = w - 4;
-        var lines = question.Lines.Sum(l => Words.Wrap(l, inner).Count)
-            + (question.Commands.Count > 0 ? 1 + question.Commands.Sum(c => Words.Wrap(c, inner - 2).Count) : 0)
-            + (question.Link is { } link ? 1 + Words.Wrap(link, inner).Count : 0);
+        var widest = Math.Min(QuestionWidth, width - 4);
+        // The answers' row: each button is its label padded by a cell each side, with two cells after it.
+        var answers = (question.Yes is { } yes ? 2 + yes.Length + 4 : 0) + "n no (default)".Length + 4 + (question.HasDetails ? "i more".Length + 4 : 0);
+        int[] content =
+        [
+            Words.Width(question.Title) + 4,
+            Words.Width(question.What),
+            question.Footer is { } footer ? Words.Width(footer) : 0,
+            answers,
+            .. question.Commands.Select(c => Words.Width(c) + 2),
+        ];
+        var w = question.ShowsDetails ? widest : Math.Min(widest, content.Max() + 4);
+        var inner = w - 4;   // the frame, and a cell's margin inside it each side
+
+        var details = question.ShowsDetails ? question.More.Sum(l => Words.Wrap(l, inner).Count) + 1 : 0;
+        var lines = 1 + (question.Commands.Count > 0 ? 1 + question.Commands.Count : 0) + (question.Footer is null ? 0 : 2) + details;
         var h = Math.Min(lines + 3, height - 4);   // the frame, and the buttons' row
         return (new Cells((width - w) / 2, Math.Max(1, (height - h) / 2), w, h),
-            new QuestionContent(question, shell.AnswerYesCommand, shell.AnswerNoCommand));
+            new QuestionContent(question, Words.Fit(question.What, inner), [.. question.Commands.Select(c => Words.Middle(c, inner - 2))],
+                question.Footer is { } f ? Words.Fit(f, inner) : null,
+                shell.AnswerYesCommand, shell.AnswerNoCommand, shell.ToggleQuestionDetailsCommand));
     }
 
     /// <summary>The <c>?</c> help, centred: the navigation keys, a blank row, then every command with a key.</summary>
@@ -144,7 +168,7 @@ public static class HelpTable
     [
         ("j k ↑↓", "move the selection (in the detail panes: scroll)"),
         ("h l ←→", "close or open a group"),
-        ("↵", "open a group; a package's or toolchain's actions; a dotfile's diff"),
+        ("↵", "open a group; an item's actions; a dotfile's diff"),
         ("⇥ ⇧⇥", "next or previous pane"),
         ("1–5", "go to a pane by its number"),
         ("esc", "back to the list"),

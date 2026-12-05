@@ -7,7 +7,13 @@ must be exactly one plain `defaults write` of a scalar, optionally restarting an
 here from the registry values, leaving out anything WinUtil runs as a script. Windows keeps to HKCU, because a chezmoi
 script isn't elevated. Skips are printed, so a change upstream shows up as a count that moved.
 
+Every tweak also carries `undo`, the data HermitCrab builds its save-before-set and Undo commands from: on macOS the
+domain and key the `defaults write` names and the app it restarts; on Windows each registry value with WinUtil's
+`OriginalValue` (null where WinUtil removes the value), which is what Undo falls back to when nothing was saved. `slot`
+names the file the previous value is saved in, shared by the tweaks that write the same thing.
+
 Needs: gh, signed in. Usage: python3 -I tools/update-tweaks.py   (then review the diff of tweaks.json)
+       python3 -I tools/update-tweaks.py --same-sources   regenerates from the commits tweaks.json already records
 """
 import concurrent.futures
 import json
@@ -21,7 +27,7 @@ MACOS = "yannbertrand/macos-defaults"
 WINUTIL = "ChrisTitusTech/winutil"
 SAFE = r'[^"$`\\\n]'
 WRITE = re.compile(
-    rf'defaults(?P<host> -currentHost)? write (?P<domain>[\w.-]+) "(?P<key>{SAFE}+)" -(?P<type>bool|int|float|string) "(?P<value>{SAFE}*)"(?: && killall [A-Za-z]+)?')
+    rf'defaults(?P<host> -currentHost)? write (?P<domain>[\w.-]+) "(?P<key>{SAFE}+)" -(?P<type>bool|int|float|string) "(?P<value>{SAFE}*)"(?: && killall (?P<restart>[A-Za-z]+))?')
 READ = re.compile(rf'defaults(?P<host> -currentHost)? read (?P<domain>[\w.-]+) "(?P<key>{SAFE}+)"')
 REG_SAFE = re.compile(r"^[^'`$\"\n]+$")
 
@@ -36,6 +42,15 @@ def raw(repo, path, sha):
 
 def head(repo):
     return gh(f"repos/{repo}/commits/HEAD", "--jq", ".sha").strip()
+
+
+def slot(text):
+    # One plain file name inside HermitCrab's undo folder, whatever upstream names a tweak: no separators, no "..", no
+    # leading dot, nothing but letters, digits, dot, dash and underscore.
+    name = re.sub(r"\.{2,}", ".", re.sub(r"[^A-Za-z0-9._-]+", "-", text)).strip("-.")
+    if not name:
+        sys.exit(f"no file name can be made from {text!r}")
+    return name
 
 
 def plain(text):
@@ -83,6 +98,13 @@ def macos_page(path, text, skipped):
             "tested": tested.group(1).strip() if tested else None,
             "check": f'{read.group(1).strip()} 2>/dev/null | grep -qxF "{expected(write["type"], value)}"',
             "set": option.group(3).strip(),
+            "undo": {
+                "slot": slot(f"{write['domain']}.{write['key']}" + (".currentHost" if write["host"] else "")),
+                "domain": write["domain"],
+                "key": write["key"],
+                "currentHost": bool(write["host"]),
+                "restart": write["restart"],
+            },
         })
     return result
 
@@ -132,21 +154,28 @@ def windows(sha, skipped):
             slug = re.sub(r"(?<!^)(?=[A-Z])", "-", re.sub(r"^WPF(Toggle|Tweaks)", "", name)).lower()
             base = {"os": "windows", "category": plain(tweak["category"]), "description": plain(tweak["Description"]), "tested": None}
             title = plain(tweak["Content"])
+            undo = {"slot": slot(f"windows-{slug}"), "registry": [
+                {"path": r["Path"], "name": r["Name"], "type": r["Type"], "original": None if r["OriginalValue"] == "<RemoveEntry>" else str(r["OriginalValue"])}
+                for r in registry]}
             if tweak.get("Type") != "Toggle":
-                result.append({**base, "id": f"windows-{slug}", "title": title, "check": ps_check(registry, "Value"), "set": ps_set(registry, "Value")})
+                result.append({**base, "id": f"windows-{slug}", "title": title, "check": ps_check(registry, "Value"), "set": ps_set(registry, "Value"), "undo": undo})
                 continue
 
-            result.append({**base, "id": f"windows-{slug}-on", "title": f"{title}: on", "check": ps_check(registry, "Value"), "set": ps_set(registry, "Value")})
+            result.append({**base, "id": f"windows-{slug}-on", "title": f"{title}: on", "check": ps_check(registry, "Value"), "set": ps_set(registry, "Value"), "undo": undo})
             if any(r["OriginalValue"] == "<RemoveEntry>" for r in registry):
                 skipped["Windows: no off value to set (toggle kept as on only)"] += 1
             else:
-                result.append({**base, "id": f"windows-{slug}-off", "title": f"{title}: off", "check": ps_check(registry, "OriginalValue"), "set": ps_set(registry, "OriginalValue")})
+                result.append({**base, "id": f"windows-{slug}-off", "title": f"{title}: off", "check": ps_check(registry, "OriginalValue"), "set": ps_set(registry, "OriginalValue"), "undo": undo})
     return result
 
 
 def main():
-    shas = {MACOS: head(MACOS), WINUTIL: head(WINUTIL)}
-    skipped = {}
+    if sys.argv[1:] == ["--same-sources"]:
+        shas = json.loads(OUT.read_text(encoding="utf-8"))["sources"]
+    elif sys.argv[1:]:
+        sys.exit("usage: update-tweaks.py [--same-sources]")
+    else:
+        shas = {MACOS: head(MACOS), WINUTIL: head(WINUTIL)}
 
     class Count(dict):
         def __missing__(self, key):
@@ -157,6 +186,8 @@ def main():
     ids = [t["id"] for t in tweaks]
     if len(ids) != len(set(ids)):
         sys.exit(f"duplicate ids: {sorted({i for i in ids if ids.count(i) > 1})}")
+    if missing := [t["id"] for t in tweaks if not t.get("undo")]:
+        sys.exit(f"no undo for: {missing}")
 
     OUT.write_text(json.dumps({"sources": shas, "tweaks": tweaks}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"wrote {len(tweaks)} tweaks: {sum(t['os'] == 'macos' for t in tweaks)} macOS, {sum(t['os'] == 'windows' for t in tweaks)} Windows")

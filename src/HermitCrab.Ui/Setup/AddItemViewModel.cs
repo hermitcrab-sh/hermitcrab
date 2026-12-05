@@ -98,6 +98,9 @@ public sealed partial class AddItemViewModel : ObservableObject
     private readonly RepoActions _actions;
     private readonly Action<string?> _finished;
     private readonly IReadOnlyList<Tweak> _tweaks;
+
+    // The library tweak the form was last filled from; the add records it only while the check is still that tweak's.
+    private string? _tweak;
     private readonly Func<PackageSearch> _newSearch;
     private readonly IReadOnlySet<string> _taken;
 
@@ -456,6 +459,7 @@ public sealed partial class AddItemViewModel : ObservableObject
         }
 
         Kind = Kinds.Single(k => k.Kind == ItemKind.Setting);
+        _tweak = tweak.Id;
         Id = tweak.Id;
         Note = tweak.Description;
         Check = tweak.Check;
@@ -539,7 +543,7 @@ public sealed partial class AddItemViewModel : ObservableObject
             var result = IsPackage ? await AddPackageAsync()
                 : IsToolchain && ChosenInstall is { } install
                 ? await _actions.AddToolchainAsync((string)Runtime.Value, Via(install), Version, Id, Note, install.Variant, IsFnm && FnmDefault)
-                : await _actions.AddItemAsync(Kind.Kind, Id, Note, Check, Set);
+                : await _actions.AddItemAsync(Kind.Kind, Id, Note, Check, Set, _tweak);
             if (result is null)
             {
                 return;   // nothing picked yet: the search opened instead

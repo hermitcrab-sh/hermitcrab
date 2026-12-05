@@ -58,7 +58,7 @@ public sealed class ItemMenuViewTests
         await XamlHost.Ui(() => window.Console.Press(Key.Back, '\b'));
         var screen = await window.WaitFor("Remove ghostty from your spec?");
 
-        screen.Find("It stays installed on this Mac; HermitCrab just stops managing it.").Should().NotBeNull();
+        screen.Find("It stays installed on this Mac.").Should().NotBeNull();
         screen.Find("n no (default)").Should().NotBeNull();
         screen.Find("y remove").Should().NotBeNull();
         Capture(screen, "remove-question-ghostty");

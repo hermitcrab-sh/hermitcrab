@@ -31,6 +31,40 @@ public static class Words
         return head + "…";
     }
 
+    /// <summary>Cut <paramref name="text"/> to <paramref name="width"/> cells by taking out its middle, so its start and its
+    /// end both stay visible: <c>brew uninstall --cask …/homebrew/cask/ghostty</c>.</summary>
+    public static string Middle(string text, int width)
+    {
+        if (width <= 0)
+        {
+            return "";
+        }
+
+        if (Width(text) <= width)
+        {
+            return text;
+        }
+
+        var elements = new List<string>();
+        var e = StringInfo.GetTextElementEnumerator(text);
+        while (e.MoveNext())
+        {
+            elements.Add(e.GetTextElement());
+        }
+
+        var tailCells = (width - 1) / 2;
+        var tail = "";
+        var used = 0;
+        for (var i = elements.Count - 1; i >= 0 && used + Width(elements[i]) <= tailCells; i--)
+        {
+            tail = elements[i] + tail;
+            used += Width(elements[i]);
+        }
+
+        var (head, _) = Take(text, width - 1 - used);
+        return head + "…" + tail;
+    }
+
     /// <summary>Word-wrap to <paramref name="width"/> cells; a word longer than a line is broken.</summary>
     public static IReadOnlyList<string> Wrap(string text, int width)
     {

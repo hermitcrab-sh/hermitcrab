@@ -8,7 +8,7 @@ using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Setup;
 
-/// <summary>One command an uninstall runs: a program and its arguments, never a shell line.</summary>
+/// <summary>One command an uninstall (or a setting's undo) runs: a program and its arguments, never a shell line.</summary>
 public sealed record UninstallCommand(string Program, IReadOnlyList<string> Arguments)
 {
     /// <summary>The command line as a person would type it, an argument quoted only where a shell would need it.</summary>
@@ -22,7 +22,7 @@ public sealed record UninstallCommand(string Program, IReadOnlyList<string> Argu
 
 /// <summary>What uninstalling one item would do, for a person to read before saying yes.</summary>
 /// <param name="ItemId">The item.</param>
-/// <param name="What">A sentence on what it removes: "Homebrew's ripgrep formula, 14.1.1".</param>
+/// <param name="What">What it removes, in one short line: "Homebrew formula ripgrep 14.1.1".</param>
 /// <param name="Commands">What runs, in order. Empty when there's no single safe command: then <paramref name="ManualSteps"/>
 /// says what a person does themselves.</param>
 /// <param name="Notes">More to know, in plain words: that the spec still lists it, so the next apply puts it back.</param>
@@ -92,7 +92,7 @@ public static class Uninstalls
     private static UninstallPlan? Package(CatalogItem item, ItemResult result)
     {
         var version = result.Version?.Installed is { Length: > 0 } v ? PackageVersion.Printable(v) : null;
-        var andVersion = version is null ? "" : $", {version}";
+        var andVersion = version is null ? "" : $" {version}";
         switch (item.Item.Backend)
         {
             case PackageBackend.Brew:
@@ -107,16 +107,16 @@ public static class Uninstalls
                 {
                     case "brew":
                         notes.Add($"brew refuses while other formulae depend on it; brew uses --installed {name} lists them.");
-                        return new(item.Id, $"Homebrew's {name} formula{andVersion}.", [new("brew", ["uninstall", name])], notes);
+                        return new(item.Id, $"Homebrew formula {name}{andVersion}", [new("brew", ["uninstall", name])], notes);
                     case "cask":
-                        return new(item.Id, $"Homebrew's {name} cask{andVersion}.", [new("brew", ["uninstall", "--cask", name])], notes);
+                        return new(item.Id, $"Homebrew cask {name}{andVersion}", [new("brew", ["uninstall", "--cask", name])], notes);
                     case "vscode":
-                        return new(item.Id, $"The VS Code extension {name}{andVersion}.", [new("code", ["--uninstall-extension", name])], notes);
+                        return new(item.Id, $"VS Code extension {name}{andVersion}", [new("code", ["--uninstall-extension", name])], notes);
                     case "mas":
-                        return new(item.Id, $"The Mac App Store app {name}{andVersion}.", [], notes,
+                        return new(item.Id, $"Mac App Store app {name}{andVersion}", [], notes,
                             ManualSteps: $"The App Store has no uninstall command HermitCrab trusts to run. In Finder, open Applications and move {name} to the Bin; it asks for your password if it needs it.");
                     default:
-                        return new(item.Id, $"{name}, a Brewfile {kind} entry{andVersion}.", [], notes,
+                        return new(item.Id, $"Brewfile {kind} entry {name}{andVersion}", [], notes,
                             ManualSteps: $"HermitCrab doesn't know a safe single command that uninstalls a Brewfile {kind} entry; remove it with {kind}'s own tool.");
                 }
             }
@@ -124,7 +124,7 @@ public static class Uninstalls
             case PackageBackend.Winget:
             {
                 var id = item.Native?.Id ?? item.Id;
-                return new(item.Id, $"WinGet's {id} package{andVersion}.", [Winget(id)],
+                return new(item.Id, $"WinGet package {id}{andVersion}", [Winget(id)],
                     ["Its resource in the WinGet configuration stays until you remove it from the spec; the next apply would install it again."]);
             }
 
@@ -136,7 +136,7 @@ public static class Uninstalls
                 }
 
                 var tool = item.Native?.Id ?? item.Id;
-                return new(item.Id, $"mise's {tool} {version}.", [Mise(tool, version)], [MiseNote]);
+                return new(item.Id, $"mise tool {tool} {version}", [Mise(tool, version)], [MiseNote]);
             }
 
             default:
@@ -173,33 +173,33 @@ public static class Uninstalls
 
                 var version = PackageVersion.Printable(installed);
                 var tool = item.Native?.Id ?? runtime.MiseTool ?? runtime.Id;
-                return new(item.Id, $"{runtime.Name} {version}, installed by mise.", [Mise(tool, version)], [MiseNote]);
+                return new(item.Id, $"{runtime.Name} {version}, installed by mise", [Mise(tool, version)], [MiseNote]);
             }
 
             case ToolchainInstaller.Fnm:
-                return new(item.Id, $"{runtime.Name} {wanted}, installed by fnm.", [new("fnm", ["uninstall", wanted])],
+                return new(item.Id, $"{runtime.Name} {wanted}, installed by fnm", [new("fnm", ["uninstall", wanted])],
                     [ToolchainNote, $"fnm takes off the one {runtime.Name} {wanted} it has; when it has more than one, it asks for the exact version (fnm list names them)."]);
 
             case ToolchainInstaller.Official when runtime.Id == "rust":
                 // rustup's own toolchain, whether rustup came from its script or through WinGet: rustup itself stays.
-                return new(item.Id, $"rustup's {wanted} toolchain.", [new("rustup", ["toolchain", "uninstall", wanted])],
+                return new(item.Id, $"rustup toolchain {wanted}", [new("rustup", ["toolchain", "uninstall", wanted])],
                     [ToolchainNote, "rustup itself stays; rustup self uninstall removes it and every toolchain it has."]);
 
             case ToolchainInstaller.Official when install.WingetFor(spec.Version) is { } id:
-                return new(item.Id, $"{runtime.Name} {wanted}: WinGet's {id} package.", [Winget(id)], [ToolchainNote]);
+                return new(item.Id, $"{runtime.Name} {wanted}, WinGet package {id}", [Winget(id)], [ToolchainNote]);
 
             case ToolchainInstaller.Official when install.Script == "install-python-manager":
                 // The install manager asks before it uninstalls (its `confirm` setting, true by default), so no --yes:
                 // the person answers it in the terminal. A tag without its platform matches it: 3.14 is 3.14-64.
-                return new(item.Id, $"{runtime.Name} {wanted}, installed by the Python install manager.", [new("pymanager", ["uninstall", wanted])],
+                return new(item.Id, $"{runtime.Name} {wanted}, installed by the Python install manager", [new("pymanager", ["uninstall", wanted])],
                     [ToolchainNote, "The install manager asks you to confirm before it removes anything."]);
 
             case ToolchainInstaller.Official when runtime.Id == "dotnet" && install.Variant == "system":
-                return new(item.Id, $".NET {wanted}, installed by {install.Owner}.", [], [ToolchainNote],
+                return new(item.Id, $".NET {wanted}, installed by {install.Owner}", [], [ToolchainNote],
                     ManualSteps: DotnetPkgSteps, Link: DotnetMacDoc);
 
             case ToolchainInstaller.Official:
-                return new(item.Id, $"{runtime.Name} {wanted}, installed by {install.Owner}.", [], [ToolchainNote],
+                return new(item.Id, $"{runtime.Name} {wanted}, installed by {install.Owner}", [], [ToolchainNote],
                     ManualSteps: install.Remove is { Length: > 0 } remove
                         ? $"There's no single safe command for it, so HermitCrab doesn't run anything. To do it yourself: {remove.Replace("{version}", wanted, StringComparison.Ordinal).TrimEnd('.')}."
                         : $"HermitCrab doesn't know a safe way to uninstall what {install.Owner} installed; see its own instructions.",
@@ -250,8 +250,24 @@ public static class Uninstaller
         }
 
         var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
-        foreach (var command in plan.Commands)
+        if (await RunEachAsync(transport, target, plan.Commands, ct).ConfigureAwait(false) is { } failure)
         {
+            return new UninstallOutcome(false, failure.Done == 0 ? $"{plan.ItemId} wasn't uninstalled: {failure.Why}" : $"{plan.ItemId} is only partly uninstalled: {failure.Why}");
+        }
+
+        return new UninstallOutcome(true, $"Uninstalled {plan.ItemId}.");
+    }
+
+    /// <summary>Where a person-confirmed run stopped: how many commands had finished, and why the next failed.</summary>
+    internal sealed record Failure(int Done, string Why);
+
+    /// <summary>Run each command in turn with the terminal, stopping at the first that fails; null when all of them
+    /// worked. Shared with <see cref="Undoer"/>, which is confirmed the same way.</summary>
+    internal static async Task<Failure?> RunEachAsync(ITransport transport, TargetInfo target, IReadOnlyList<UninstallCommand> commands, CancellationToken ct)
+    {
+        for (var done = 0; done < commands.Count; done++)
+        {
+            var command = commands[done];
             var run = await ToolLocator.RunAsync(transport, Candidates(command.Program, target), exe =>
                 new CommandRequest(exe, command.Arguments)
                 {
@@ -260,19 +276,17 @@ public static class Uninstaller
                 }, ct).ConfigureAwait(false);
             if (!run.Ok)
             {
-                var why = run.Failure switch
+                return new Failure(done, run.Failure switch
                 {
                     CliFailure.NotStarted => $"{command.Program} couldn't be started; it may not be installed here.",
                     CliFailure.TimedOut => $"{command.Display} didn't finish in time and was stopped.",
                     CliFailure.Canceled => $"{command.Display} was cancelled.",
                     _ => $"{command.Display} failed (exit code {run.ExitCode}); what it said is above.",
-                };
-                var done = plan.Commands.TakeWhile(c => !ReferenceEquals(c, command)).Count();
-                return new UninstallOutcome(false, done == 0 ? $"{plan.ItemId} wasn't uninstalled: {why}" : $"{plan.ItemId} is only partly uninstalled: {why}");
+                });
             }
         }
 
-        return new UninstallOutcome(true, $"Uninstalled {plan.ItemId}.");
+        return null;
     }
 
     // Where a tool may be when it isn't on PATH, as its backend finds it: the planned program is tried first.
@@ -281,6 +295,8 @@ public static class Uninstaller
         "brew" => ToolLocator.Brew,
         "mise" => ToolLocator.Mise(target),
         "fnm" => ToolLocator.Fnm(target),
+        // PowerShell 7 when it's there, as a setting's check and script prefer, else Windows PowerShell, which every Windows has.
+        "pwsh" => ["pwsh", "powershell.exe"],
         // Where the install manager's MSI and the Store put it, as its install script looks (runtimes.json's searchPathWindows).
         "pymanager" => ["pymanager", .. RuntimeCatalog.Scripts.Values.Where(s => s.Needs == "pymanager")
             .SelectMany(s => s.SearchPathWindows).Distinct().Select(dir => RuntimeCatalog.Expand(dir, target) + "\\pymanager.exe")],

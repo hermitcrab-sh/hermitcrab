@@ -25,14 +25,17 @@ internal static class StatusRig
         /// <summary>The package versions to report beside an item's answer, by id.</summary>
         public Dictionary<string, PackageVersion> Versions { get; } = [];
 
+        /// <summary>What a toolchain's check found, by id: its installer's state and the other installs.</summary>
+        public Dictionary<string, ToolchainFindings> Toolchains { get; } = [];
+
         public string Name => "scripted";
 
         public bool Handles(CatalogItem item) => item.Kind is not (ItemKind.Manual or ItemKind.Wish);
 
         public Task<IReadOnlyList<ItemResult>> CheckAsync(IReadOnlyList<CatalogItem> items, CheckContext context, CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<ItemResult>>([.. items.Select(i => Answers.TryGetValue(i.Id, out var a)
-                ? new ItemResult(i, a.State, a.Summary) { Detail = a.Detail, Version = Versions.GetValueOrDefault(i.Id) }
-                : new ItemResult(i, ItemState.Ok, "fine") { Version = Versions.GetValueOrDefault(i.Id) })]);
+                ? new ItemResult(i, a.State, a.Summary) { Detail = a.Detail, Version = Versions.GetValueOrDefault(i.Id), Toolchain = Toolchains.GetValueOrDefault(i.Id) }
+                : new ItemResult(i, ItemState.Ok, "fine") { Version = Versions.GetValueOrDefault(i.Id), Toolchain = Toolchains.GetValueOrDefault(i.Id) })]);
     }
 
     public sealed class ManualClock(DateTimeOffset now) : TimeProvider

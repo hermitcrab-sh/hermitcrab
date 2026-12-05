@@ -400,8 +400,11 @@ public sealed partial class RepoActions(Workspace workspace)
     /// <summary>Add a manual step, wish or setting to <c>hermitcrab.yaml</c>. The result is checked with the same
     /// parser that loads it, so a bad entry is refused rather than breaking the next start. A setting needs a
     /// <paramref name="check"/> command, and is limited to this OS because its commands are written for this OS's
-    /// shell; the others ignore both. <paramref name="set"/> becomes the chezmoi script that puts a setting in place.</summary>
-    public async Task<SetupResult> AddItemAsync(ItemKind kind, string id, string? note, string? check, string? set = null, CancellationToken ct = default)
+    /// shell; the others ignore both. <paramref name="set"/> becomes the chezmoi script that puts a setting in place.
+    /// <paramref name="tweak"/> is the library tweak the add screen filled the form from: while the check is still that
+    /// tweak's, the item records it (<c>tweak:</c>) and its script first saves what was there, which is what makes it
+    /// undoable. A setting written by hand, or one whose check was changed, records nothing and can't be undone.</summary>
+    public async Task<SetupResult> AddItemAsync(ItemKind kind, string id, string? note, string? check, string? set = null, string? tweak = null, CancellationToken ct = default)
     {
         id = id.Trim();
         if (id.Length == 0)
@@ -417,7 +420,10 @@ public sealed partial class RepoActions(Workspace workspace)
         var path = BackendResults.Combine(Context.SourceDirectory, SpecLoader.FileName, Context.Target);
         var yaml = await Context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false) ?? "items: []\n";
         var script = kind == ItemKind.Setting && !string.IsNullOrWhiteSpace(set) ? ScriptPath(id, Context.Target.Os) : null;
-        var updated = WithItem(yaml, kind, id, note, check, kind == ItemKind.Setting ? Context.Target.Os : null, script);
+        var fromLibrary = kind == ItemKind.Setting && tweak is not null
+            ? TweakCatalog.ForSetting(new SpecItem(id, kind) { Check = check, Tweak = tweak }, Context.Target.Os)
+            : null;
+        var updated = WithItem(yaml, kind, id, note, check, kind == ItemKind.Setting ? Context.Target.Os : null, script, fromLibrary?.Id);
         var parsed = SpecLoader.Parse(updated, path);
         if (parsed.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error) is { } error)
         {
@@ -432,7 +438,14 @@ public sealed partial class RepoActions(Workspace workspace)
                 return new SetupResult($"{script} already exists. Give it a different id.");
             }
 
-            await Context.Transport.WriteFileAsync(scriptFile, SetScript(set!.Trim(), Context.Target.Os), ct).ConfigureAwait(false);
+            // A setting from the library saves what was there before it sets it, for Undo; one written by hand can't.
+            var command = set!.Trim();
+            if (fromLibrary?.Undo is { } undo)
+            {
+                command = SettingUndo.SaveScript(undo, Context.Target.Os) + "\n" + command;
+            }
+
+            await Context.Transport.WriteFileAsync(scriptFile, SetScript(command, Context.Target.Os), ct).ConfigureAwait(false);
         }
 
         await Context.Transport.WriteFileAsync(path, updated, ct).ConfigureAwait(false);
@@ -1075,7 +1088,7 @@ public sealed partial class RepoActions(Workspace workspace)
                 """;
     }
 
-    internal static string WithItem(string yaml, ItemKind kind, string id, string? note, string? check, TargetOs? os = null, string? apply = null)
+    internal static string WithItem(string yaml, ItemKind kind, string id, string? note, string? check, TargetOs? os = null, string? apply = null, string? tweak = null)
     {
         var text = new StringBuilder(EmptyItems().Replace(yaml, "items:\n").TrimEnd());
         if (!Regex.IsMatch(text.ToString(), @"^items:", RegexOptions.Multiline))
@@ -1097,6 +1110,11 @@ public sealed partial class RepoActions(Workspace workspace)
         if (apply is not null)
         {
             text.Append($"\n    apply: {Quote(apply)}");
+        }
+
+        if (tweak is not null)
+        {
+            text.Append($"\n    tweak: {Quote(tweak)}");
         }
 
         if (!string.IsNullOrWhiteSpace(note))

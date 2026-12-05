@@ -1,7 +1,8 @@
-<!-- A yes or no before an item leaves the spec or is uninstalled (ShellViewModel.Question) as a Popup: an accent-framed
-     box in the middle of the screen titled with the question, what will and won't happen, the exact commands a yes
-     runs, and a link for steps the person takes themselves; then the answers, Buttons running the shell's AnswerYes and
-     AnswerNo, which y and n/↵/esc run too. No is the default. -->
+<!-- A yes or no before an item leaves the spec, is uninstalled or is undone (ShellViewModel.Question) as a Popup: an
+     accent-framed box in the middle of the screen, as wide as its content, titled with the question. A short fixed shape:
+     what it does in one line, each command on one line, one line on how it runs, then the answers, Buttons running the
+     shell's AnswerYes, AnswerNo and ToggleQuestionDetails, which y, n/↵/esc and i run too. Nothing here wraps but the
+     details, which only i shows: the notes, the commands in full and a link. No is the default. -->
 <ov:OverlayPopup xmlns="https://github.com/avaloniaui"
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
@@ -19,23 +20,25 @@
       <Grid Margin="1,0" RowDefinitions="*,1">
         <ScrollViewer Name="Body" Grid.Row="0" Classes="pane" Theme="{DynamicResource HcPaneScroller}">
           <StackPanel>
-            <ItemsControl ItemsSource="{Binding Question.Lines}">
+            <TextBlock Classes="value" Text="{Binding What}" />
+            <ItemsControl Margin="2,1,0,0" ItemsSource="{Binding Commands}"
+                          IsVisible="{Binding Commands.Count, Converter={x:Static hs:ValueConverters.IsNonZero}}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="x:String">
+                  <TextBlock Classes="id" Text="{Binding}" />
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock Margin="0,1,0,0" Classes="note" Text="{Binding Footer}"
+                       IsVisible="{Binding Footer, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <ItemsControl Margin="0,1,0,0" ItemsSource="{Binding Details}"
+                          IsVisible="{Binding Details.Count, Converter={x:Static hs:ValueConverters.IsNonZero}}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="x:String">
                   <TextBlock Classes="value wrap" Text="{Binding}" />
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
-            <ItemsControl Margin="2,1,0,0" ItemsSource="{Binding Question.Commands}"
-                          IsVisible="{Binding Question.Commands.Count, Converter={x:Static hs:ValueConverters.IsNonZero}}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="x:String">
-                  <TextBlock Classes="id wrap" Text="{Binding}" />
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-            <TextBlock Margin="0,1,0,0" Classes="note wrap" Text="{Binding Question.Link}"
-                       IsVisible="{Binding Question.Link, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           </StackPanel>
         </ScrollViewer>
         <StackPanel Grid.Row="1" Orientation="Horizontal">
@@ -50,6 +53,12 @@
             <StackPanel Orientation="Horizontal">
               <TextBlock Classes="hint-key" Text="n" />
               <TextBlock Classes="hint-label" Text="{Binding NoLabel}" />
+            </StackPanel>
+          </Button>
+          <Button Name="More" Classes="answer" Command="{Binding More}" IsVisible="{Binding Question.HasDetails}">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Classes="hint-key" Text="i" />
+              <TextBlock Classes="hint-label" Text="{Binding MoreLabel}" />
             </StackPanel>
           </Button>
         </StackPanel>

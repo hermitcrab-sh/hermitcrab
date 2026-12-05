@@ -26,6 +26,12 @@ internal static class UninstallCommand
         var outcome = await Uninstaller.RunAsync(transport, plan, confirmedByPerson: true);
         Console.WriteLine();
         Console.WriteLine(outcome.Summary);
+        // What the question kept behind i: other copies left in place and how to remove them, where a value came from.
+        foreach (var note in plan.Notes)
+        {
+            Console.WriteLine($"  {note}");
+        }
+
         if (!Console.IsInputRedirected)
         {
             Console.Write("Press ↵ to go back to HermitCrab.");

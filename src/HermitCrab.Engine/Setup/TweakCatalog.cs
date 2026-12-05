@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Setup;
@@ -13,7 +14,24 @@ namespace HermitCrab.Engine.Setup;
 /// <param name="Tested">The newest OS version its source says it was tested on, when it says.</param>
 /// <param name="Check">A command that exits 0 when it's in place.</param>
 /// <param name="Set">A command that puts it in place.</param>
-public sealed record Tweak(string Id, string Os, string Category, string Title, string Description, string? Tested, string Check, string Set);
+/// <param name="Undo">What it writes, as data, for saving the value before it's set and putting it back (<see cref="SettingUndo"/>).</param>
+public sealed record Tweak(string Id, string Os, string Category, string Title, string Description, string? Tested, string Check, string Set, TweakUndo? Undo = null);
+
+/// <summary>What a tweak writes, so the value before it can be saved and put back.</summary>
+/// <param name="Slot">The name the previous value is saved under: tweaks that write the same thing share it.</param>
+/// <param name="Domain">macOS: the <c>defaults</c> domain.</param>
+/// <param name="Key">macOS: the key in it.</param>
+/// <param name="CurrentHost">macOS: written with <c>-currentHost</c>.</param>
+/// <param name="Restart">macOS: the app its <c>set</c> restarts (<c>killall Finder</c>) so the value takes effect; null for none.</param>
+/// <param name="Registry">Windows: each registry value it writes.</param>
+public sealed record TweakUndo(string Slot, string? Domain = null, string? Key = null, bool CurrentHost = false, string? Restart = null, IReadOnlyList<RegistryValue>? Registry = null);
+
+/// <summary>One registry value a Windows tweak writes.</summary>
+/// <param name="Path">The key, as PowerShell names it: <c>HKCU:\Software\…</c>.</param>
+/// <param name="Name">The value's name.</param>
+/// <param name="Type"><c>DWord</c> or <c>String</c>.</param>
+/// <param name="Original">What WinUtil records as Windows' own value, or null where it removes the value.</param>
+public sealed record RegistryValue(string Path, string Name, string Type, string? Original);
 
 internal sealed record TweakFile(IReadOnlyList<Tweak> Tweaks);
 
@@ -36,6 +54,16 @@ public static class TweakCatalog
         var name = os.ToString().ToLowerInvariant();
         return [.. All.Value.Where(t => t.Os == name)];
     }
+
+    /// <summary>The tweak <paramref name="setting"/> was added from: the add screen records its id (<c>tweak:</c>) when it
+    /// adds one from the library. Null for a setting written by hand, even one that reuses a library check, and for one
+    /// whose check no longer is that tweak's, since then it may not be the same setting any more.</summary>
+    public static Tweak? ForSetting(SpecItem setting, TargetOs os) =>
+        setting.Kind == ItemKind.Setting && setting.Tweak is { Length: > 0 } id
+        && For(os).FirstOrDefault(t => t.Id == id) is { } tweak
+        && string.Equals(tweak.Check, setting.Check?.Trim(), StringComparison.Ordinal)
+            ? tweak
+            : null;
 
     /// <summary>Every word of <paramref name="query"/> appears in the tweak's category, title or description.</summary>
     public static bool Matches(Tweak tweak, string query) =>
