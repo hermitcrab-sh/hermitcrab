@@ -541,20 +541,13 @@ public sealed partial class StatusViewModel : ObservableObject
     /// <summary><c>o</c>: open the selected package's or toolchain's page in the default browser.</summary>
     public async Task OpenPageAsync()
     {
-        if (Detail.Pages.Page is not { } url || UrlOpener.For(url, Os) is not { } open)
+        if (Detail.Pages.Page is not { } url || UrlOpener.For(url, Os) is null)
         {
             return;
         }
 
-        // Over SSH the opener would run on the far machine, not where the person is: show the address instead.
-        if (_workspace.Context.Target.Session == SessionKind.Ssh)
-        {
-            _ui.Post(() => Message = $"Over SSH there's no browser here to open it; its page is {url}");
-            return;
-        }
-
-        var run = await _workspace.Context.Transport.RunAsync(open).ConfigureAwait(false);
-        _ui.Post(() => Message = run.Ok ? $"Opened {url}" : $"Couldn't open {url}: {run.Message("no output").Split('\n')[0].Trim()}");
+        var said = await UrlOpener.OpenAsync(_workspace.Context.Transport, _workspace.Context.Target, url).ConfigureAwait(false);
+        _ui.Post(() => Message = said);
     }
 
     // ── Backends ─────────────────────────────────────────────────────────────────────────────────────────

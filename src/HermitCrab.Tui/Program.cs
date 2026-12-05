@@ -70,10 +70,26 @@ public static class TuiHost
     /// then start the TUI again. Only for one setting a person picked and confirmed; nothing else ever asks for it.</summary>
     internal static void RequestUndo(UndoPlan plan) => UndoRequested = plan;
 
+    /// <summary>The spec repo to install mise from, when the TUI closed to hand the terminal over for it
+    /// (<see cref="RequestMiseInstall"/>); null otherwise. mise is in the spec by then.</summary>
+    public static string? MiseInstallRequested { get; private set; }
+
+    /// <summary>Close the TUI so the host can install mise in the plain terminal, through chezmoi apply, where an
+    /// installer's prompt can reach the person, and then start the TUI again on Settings. Only after a person said yes.</summary>
+    internal static void RequestMiseInstall(string sourceDirectory) => MiseInstallRequested = sourceDirectory;
+
+    /// <summary>Where the host asks the TUI it starts again to open on Settings (<c>1</c>), after installing mise, so the
+    /// backends are found again and mise's row shows how it went.</summary>
+    public const string OpenSettingsVariable = "HERMITCRAB_OPEN_SETTINGS";
+
+    /// <summary>Open on Settings rather than the status screen. Once.</summary>
+    internal static bool OpenSettings { get; set; }
+
     /// <summary>Run the TUI in this terminal until the user quits. Returns the exit code.</summary>
     /// <param name="offerRemove">The item just uninstalled or undone (<see cref="OfferRemoveVariable"/>), to offer removing from the
     /// spec; null or empty for none.</param>
-    public static int Run(string? source, string? lead = null, string? offerRemove = null)
+    /// <param name="openSettings">Open on Settings (<see cref="OpenSettingsVariable"/>).</param>
+    public static int Run(string? source, string? lead = null, string? offerRemove = null, bool openSettings = false)
     {
         Source = source;
         Lead = lead;
@@ -82,6 +98,7 @@ public static class TuiHost
         // doesn't open the Spec view too.
         ShowSpec = Environment.GetEnvironmentVariable(ShowSpecVariable) is { Length: > 0 } showSpec ? showSpec : null;
         Environment.SetEnvironmentVariable(ShowSpecVariable, null);
+        OpenSettings = openSettings;
 
         // Claim the UI thread before Consolonia starts. A GUI terminal settles its size while we start, and
         // Consolonia's resize handler posts to Dispatcher.UIThread from a background thread. If that gets there

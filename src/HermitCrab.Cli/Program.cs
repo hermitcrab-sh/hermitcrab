@@ -20,7 +20,9 @@ switch (args)
         // to remove the same item twice.
         var offerRemove = Environment.GetEnvironmentVariable(TuiHost.OfferRemoveVariable);
         Environment.SetEnvironmentVariable(TuiHost.OfferRemoveVariable, null);
-        var code = TuiHost.Run(args is [_, var source] ? source : null, Environment.GetEnvironmentVariable(TuiHost.LeadVariable), offerRemove);
+        var openSettings = Environment.GetEnvironmentVariable(TuiHost.OpenSettingsVariable) == "1";
+        Environment.SetEnvironmentVariable(TuiHost.OpenSettingsVariable, null);
+        var code = TuiHost.Run(args is [_, var source] ? source : null, Environment.GetEnvironmentVariable(TuiHost.LeadVariable), offerRemove, openSettings);
         if (TuiHost.SetupRequested is { } setupSource)
         {
             var lead = await SetupCommand.SetUpForTuiAsync(transport, setupSource);
@@ -47,6 +49,14 @@ switch (args)
         {
             var (lead, undone) = await UndoCommand.RunForTuiAsync(transport, undo);
             return await RelaunchAsync(args, lead, undone ? undo.ItemId : null);
+        }
+
+        // A person chose Install mise in Settings and said yes; mise is in the spec now. chezmoi installs it here, and the
+        // TUI starts again on Settings, which finds the backends afresh.
+        if (TuiHost.MiseInstallRequested is { } miseSource)
+        {
+            var lead = await MiseCommand.RunForTuiAsync(transport, miseSource);
+            return await RelaunchAsync(args, lead, openSettings: true);
         }
 
         return code;
@@ -116,7 +126,8 @@ switch (args)
 // This program again, with the terminal, and what its status screen should say first. Run as `dotnet hermitcrab.dll`,
 // the process is dotnet, which needs the assembly named again. offerRemove: the item just uninstalled, which the TUI
 // offers to remove from the spec; empty for none. showSpec: the file to open the Spec view at; empty for none.
-static async Task<int> RelaunchAsync(string[] args, string lead, string? offerRemove = null, string? showSpec = null)
+// openSettings: open on Settings, after installing mise.
+static async Task<int> RelaunchAsync(string[] args, string lead, string? offerRemove = null, string? showSpec = null, bool openSettings = false)
 {
     var self = Environment.ProcessPath ?? "hermitcrab";
     string[] prefix = Path.GetFileNameWithoutExtension(self) == "dotnet" ? [Path.Combine(AppContext.BaseDirectory, "hermitcrab.dll")] : [];
@@ -126,6 +137,7 @@ static async Task<int> RelaunchAsync(string[] args, string lead, string? offerRe
             [TuiHost.LeadVariable] = lead,
             [TuiHost.OfferRemoveVariable] = offerRemove ?? "",
             [TuiHost.ShowSpecVariable] = showSpec ?? "",
+            [TuiHost.OpenSettingsVariable] = openSettings ? "1" : "",
         });
     return run.ExitCode ?? 1;
 }

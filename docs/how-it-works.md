@@ -79,6 +79,12 @@ Which script fixes what:
   administrator password, and a toolchain whose only drift is another install, aren't run: see [Toolchains](#toolchains-who-installs-a-runtime).
 - **A dotfile:** `chezmoi apply ~/<path>` for that file alone.
 
+mise itself is installed the same way, never by HermitCrab directly. Settings › mise › **i**, offered only while mise
+isn't found, adds mise to the spec as a mise toolchain would (the Brewfile on macOS and Linux; on Windows mise's own
+install script and a config for it to render beside, since `jdx.mise` fails inside `winget configure`), then runs the
+fix of that one item in the plain terminal, as **Set up this machine** does, and starts the TUI again on Settings so the
+backends are found afresh. It asks first, showing each file it will add or change and the exact commands.
+
 ## The item kinds
 
 The spec (`hermitcrab.yaml`) lists six kinds of item:

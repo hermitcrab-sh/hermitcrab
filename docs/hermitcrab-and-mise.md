@@ -44,6 +44,17 @@ WinGet, not something HermitCrab copies. It works the way the Brewfile does:
 - **Toolchains:** a `kind: toolchain` item with `via: mise` *is* the runtime's `[tools]` entry. The catalog joins
   them, so it's one item, checked and fixed as above, and adding it from Add packages, toolchains or settings (`a`) writes the entry into the config's
   source. See [Toolchains](how-it-works.md#toolchains-who-installs-a-runtime) for fnm and the official installers.
+- **Installing mise itself:** HermitCrab installs nothing but its own prerequisites, and mise isn't one, so mise
+  comes through the spec like everything else. When mise isn't found, Settings says so on its row, and **i** there
+  installs it: HermitCrab shows what it will add to which file and the commands that will run, and asks (No is the
+  default). On a yes it puts mise in the spec exactly as adding a mise toolchain does (`brew "mise"` in the Brewfile on
+  macOS and Linux; on Windows mise's own install script, which runs a plain `winget install jdx.mise` since its Visual
+  C++ dependency fails inside `winget configure`, with an empty `[tools]` config for it to render beside when the repo
+  has no mise config; an encrypted one is refused, since the script can't render beside it), unless
+  it's there already. Then it leaves the screen and runs that one item's fix in the plain terminal, so an installer's
+  prompt reaches you, and comes back to Settings, where the backends are found again and mise's row shows whether it
+  was found. If a new shell wouldn't find mise yet, or your shell profile doesn't activate it, it says where mise is
+  and the lines the profile needs.
 - **Starting a repo from this machine:** when mise is installed and has a config, the draft names it among the
   dotfiles to `chezmoi add` (it can hold secrets in `[env]`, so it's never copied unasked) and writes the install
   scripts, which do nothing until the config is in the repo.

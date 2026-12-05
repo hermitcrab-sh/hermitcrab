@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Avalonia.Controls;
 using Avalonia.Markup.Xaml;
+using HermitCrab.Ui.Settings;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
 
@@ -26,6 +27,10 @@ public sealed partial class StatusBar : UserControl
         {
             _shell.PropertyChanged -= OnChanged;
             _shell.Status.PropertyChanged -= OnChanged;
+            if (_shell.Settings is { } before)
+            {
+                before.PropertyChanged -= OnChanged;
+            }
         }
 
         _shell = DataContext as ShellViewModel;
@@ -33,6 +38,11 @@ public sealed partial class StatusBar : UserControl
         {
             _shell.PropertyChanged += OnChanged;
             _shell.Status.PropertyChanged += OnChanged;
+            // Settings' hints depend on its selected row (i install mise on mise's row).
+            if (_shell.Settings is { } settings)
+            {
+                settings.PropertyChanged += OnChanged;
+            }
         }
 
         FitHints();
@@ -41,7 +51,7 @@ public sealed partial class StatusBar : UserControl
     private void OnChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(ShellViewModel.Layout) or nameof(ShellViewModel.View) or nameof(ShellViewModel.Board)
-            or nameof(StatusViewModel.CheckedAgo) or nameof(StatusViewModel.IsChecking))
+            or nameof(StatusViewModel.CheckedAgo) or nameof(StatusViewModel.IsChecking) or nameof(SettingsViewModel.MiseMissing))
         {
             FitHints();
         }
@@ -74,9 +84,12 @@ public sealed partial class StatusBar : UserControl
         var separator = wide && !shell.Board ? "  " : " · ";
         var width = (int)Bounds.Width;
         var all = shell.Hints(shell.Layout).ToList();
-        for (var count = all.Count; count > 0; count--)
+        // esc back is the way out of a view, so it stays: the hints before it go from the end instead ([ ] views first).
+        var kept = all.Count > 1 && all[^1].Key == "esc" ? 1 : 0;
+        for (var count = all.Count - kept; count + kept > 0; count--)
         {
-            var fitted = all.Take(count).Select((h, i) => new KeyHint(i == 0 ? "" : separator, h.Key, " " + h.Label + (i == count - 1 ? " " : ""))).ToList();
+            var shown = all.Take(count).Concat(all.TakeLast(kept)).ToList();
+            var fitted = shown.Select((h, i) => new KeyHint(i == 0 ? "" : separator, h.Key, " " + h.Label + (i == shown.Count - 1 ? " " : ""))).ToList();
             if (width == 0 || width - fitted.Sum(h => W(h.Separator) + W(h.Key) + W(h.Label)) > left + 2)
             {
                 hints.ItemsSource = fitted;

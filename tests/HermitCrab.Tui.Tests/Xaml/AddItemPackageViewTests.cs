@@ -22,7 +22,7 @@ public sealed class AddItemPackageViewTests
 
         public Task<SourceResult> SearchAsync(string query, CancellationToken ct = default) =>
             Task.FromResult(hits.Length == 0
-                ? SourceResult.Unavailable(name, "mise isn't installed here, so its registry wasn't searched.")
+                ? SourceResult.Unavailable(name, "mise isn't installed here, so its registry wasn't searched. Settings (,) installs it: i on mise's row.")
                 : new SourceResult(name, SearchOutcome.Answered, hits));
     }
 
@@ -73,9 +73,10 @@ public sealed class AddItemPackageViewTests
         screen.Find("firefox ").Should().NotBeNull();
         screen.Find("ripgrep · Homebrew formula").Should().NotBeNull("the highlighted one is shown in full");
         screen.Find("mise isn't installed here, so its registry wasn't searched.").Should().NotBeNull();
+        screen.Find("i on mise's row.").Should().NotBeNull("the note says where to install it, on its next line where it wraps");
         var row = screen.Row(screen.Find("ripgrep ")!.Value.Y);
         row.Should().Contain("formula").And.Contain("15.2.0").And.Contain("installed");
-        screen.Find("↑↓ move · ↵ use this · esc back").Should().NotBeNull("the hint is on the box's last line, not cut off");
+        screen.Find("↑↓ move · ^o page · ⇥ results · ↵ use this · esc back").Should().NotBeNull("the hint is on the box's last line, not cut off");
     }
 
     [TestMethod]

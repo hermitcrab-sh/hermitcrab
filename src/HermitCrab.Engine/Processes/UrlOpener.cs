@@ -29,6 +29,24 @@ public static class UrlOpener
         };
     }
 
+    /// <summary>Open <paramref name="url"/> in the target's browser and say how that went, in a line. Over SSH the browser
+    /// would open on the far machine, not where the person is, so the address is given instead.</summary>
+    public static async Task<string> OpenAsync(ITransport transport, TargetInfo target, string url, CancellationToken ct = default)
+    {
+        if (For(url, target.Os) is not { } open)
+        {
+            return $"{url} isn't a web address, so it wasn't opened.";
+        }
+
+        if (target.Session == SessionKind.Ssh)
+        {
+            return $"Over SSH there's no browser here to open it; its page is {url}";
+        }
+
+        var run = await transport.RunAsync(open, ct).ConfigureAwait(false);
+        return run.Ok ? $"Opened {url}" : $"Couldn't open {url}: {run.Message("no output").Split('\n')[0].Trim()}";
+    }
+
     private static string ForCmd(string text)
     {
         var escaped = new StringBuilder(text.Length + 8);

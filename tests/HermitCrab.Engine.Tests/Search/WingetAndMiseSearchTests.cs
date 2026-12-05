@@ -147,6 +147,6 @@ public sealed class MiseSearchTests
 
         var result = await new MiseSearchSource(transport, transport.Target).SearchAsync("ripgrep");
 
-        result.Should().BeEquivalentTo(new { Outcome = SearchOutcome.Unavailable, Message = "mise isn't installed here, so its registry wasn't searched." });
+        result.Should().BeEquivalentTo(new { Outcome = SearchOutcome.Unavailable, Message = "mise isn't installed here, so its registry wasn't searched. Settings (,) installs it: i on mise's row." });
     }
 }

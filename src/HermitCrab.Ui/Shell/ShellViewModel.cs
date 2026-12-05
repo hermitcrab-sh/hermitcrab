@@ -722,6 +722,11 @@ public sealed partial class ShellViewModel : ObservableObject
             yield return ("j/k", "move");
             yield return ("␣", "toggle");
             yield return ("↵", "edit");
+            if (CanInstallMise)
+            {
+                yield return ("i", "install mise");
+            }
+
             yield return ("[ ]", "views");
             yield return ("esc", "back");
             yield break;
@@ -844,6 +849,8 @@ public sealed partial class ShellViewModel : ObservableObject
             case { Key: KeyName.Escape } or { Char: ',' }:
                 View = ShellView.Status;
                 break;
+            case { Char: 'i' } when CanInstallMise:
+                return AskInstallMise();
         }
 
         return Task.CompletedTask;

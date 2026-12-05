@@ -68,7 +68,7 @@ public sealed class MiseSearchSource(ITransport transport, TargetInfo target) : 
         var json = await MiseAsync(["registry", "--json"]).ConfigureAwait(false);
         if (json.Failure == CliFailure.NotStarted)
         {
-            return (null, SourceResult.Unavailable(Name, "mise isn't installed here, so its registry wasn't searched."));
+            return (null, SourceResult.Unavailable(Name, "mise isn't installed here, so its registry wasn't searched. Settings (,) installs it: i on mise's row."));
         }
 
         if (json.Ok && MiseRegistryOutput.ParseJson(json.Stdout) is { } tools)

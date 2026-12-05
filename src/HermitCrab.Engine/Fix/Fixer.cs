@@ -180,17 +180,32 @@ public sealed class Fixer
     /// <para>No <c>--force</c> unless <paramref name="overwrite"/>: with <paramref name="terminal"/>, chezmoi asks about
     /// each file changed since it last wrote it; without one, <c>--no-tty</c> makes such a file fail the apply rather than
     /// be overwritten. A file chezmoi never wrote it doesn't ask about at all (<see cref="Setup.MachineSetup.LocalChangesAsync"/>).</para></summary>
-    public async Task<FixOutcome> ApplyAllAsync(FixPlan plan, CheckContext context, bool terminal, bool overwrite = false, CancellationToken ct = default)
+    public Task<FixOutcome> ApplyAllAsync(FixPlan plan, CheckContext context, bool terminal, bool overwrite = false, CancellationToken ct = default)
+    {
+        string[] tty = terminal ? [] : ["--no-tty"];
+        string[] force = overwrite ? ["--force"] : [];
+        return ApplyWithTerminalAsync(plan, context, [.. tty, "apply", .. force], ct);
+    }
+
+    /// <summary>Apply the plan as <see cref="ApplyAsync"/> does, with the terminal: chezmoi's and the scripts' output goes
+    /// straight to it, and an installer's question or password prompt reaches the person there. Only from a plain
+    /// terminal, never the TUI, and only for a plan the person has already said yes to.</summary>
+    public Task<FixOutcome> ApplyInTerminalAsync(FixPlan plan, CheckContext context, CancellationToken ct = default) =>
+        plan.IsEmpty
+            ? Task.FromResult(new FixOutcome(true, "Nothing to apply.", ""))
+            : ApplyWithTerminalAsync(plan, context, ApplyArguments(plan.Actions.Select(a => a.Target).Distinct()), ct);
+
+    // Clear the plan's scripts' state, then run chezmoi with the terminal: its output and any prompt are the person's, so
+    // only the exit code comes back.
+    private static async Task<FixOutcome> ApplyWithTerminalAsync(FixPlan plan, CheckContext context, string[] arguments, CancellationToken ct)
     {
         if (await ClearStateAsync(plan, context, ct).ConfigureAwait(false) is { } failed)
         {
             return failed;
         }
 
-        string[] tty = terminal ? [] : ["--no-tty"];
-        string[] force = overwrite ? ["--force"] : [];
         var apply = await ToolLocator.RunAsync(context.Transport, ToolLocator.Chezmoi(context.Target), exe =>
-            new CommandRequest(exe, ["--source", context.SourceDirectory, .. tty, "apply", .. force])
+            new CommandRequest(exe, ["--source", context.SourceDirectory, .. arguments])
             {
                 Timeout = ApplyTimeout,
                 Interactive = true,

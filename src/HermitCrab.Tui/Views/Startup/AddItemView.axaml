@@ -93,9 +93,11 @@
                  IsVisible="{Binding !Matches.Count}" />
     </Grid>
 
-    <!-- The package search: the query, where each source stands, the results, and the highlighted one in full. -->
-    <Grid Margin="1,0" RowDefinitions="3,1,2,*,3,1" IsVisible="{Binding IsSearchingPackages}">
-      <Border Classes="field editing" BorderThickness="1">
+    <!-- The package search: the query, where each source stands, the results, and the highlighted one in a footer of
+         fixed height (so the list doesn't jump as the highlight moves), one line each: name, source, version and
+         installs; the description; a note; the page with the key that opens it. Nothing in it wraps. -->
+    <Grid Margin="1,0" RowDefinitions="3,1,2,*,4,1" IsVisible="{Binding IsSearchingPackages}">
+      <Border Classes="field" Classes.editing="{Binding !ResultsFocused}" BorderThickness="1">
         <TextBox Name="PackageQueryBox" Classes="field" Margin="1,0" Text="{Binding PackageQuery, Mode=TwoWay}" PlaceholderText="search: ripgrep, firefox, json…" />
       </Border>
       <TextBlock Grid.Row="1" Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding SearchStatus}" />
@@ -119,10 +121,15 @@
         </ListBox.ItemTemplate>
       </ListBox>
       <StackPanel Grid.Row="4" IsVisible="{Binding HasSelectedResult}">
-        <TextBlock Foreground="{DynamicResource Hc.Accent100}" TextTrimming="CharacterEllipsis" Text="{Binding SelectedTitle}" />
-        <TextBlock Classes="wrap" Height="2" Text="{Binding SelectedDetail}" />
+        <TextBlock Height="1" Foreground="{DynamicResource Hc.Accent100}" TextTrimming="CharacterEllipsis" Text="{Binding SelectedTitle}" />
+        <TextBlock Height="1" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text="{Binding SelectedDescription, FallbackValue=''}" />
+        <TextBlock Height="1" Classes="muted" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text="{Binding SelectedNote, FallbackValue=''}" />
+        <StackPanel Height="1" Orientation="Horizontal" IsVisible="{Binding HasSelectedPage}">
+          <TextBlock Foreground="{DynamicResource Hc.Accent200}" Width="4" Text="{Binding PageKey}" />
+          <TextBlock Name="PageLink" Classes="dim" TextWrapping="NoWrap" />
+        </StackPanel>
       </StackPanel>
-      <TextBlock Grid.Row="5" Classes="dim" Text="↑↓ move · ↵ use this · esc back" />
+      <TextBlock Grid.Row="5" Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding SearchHint}" />
     </Grid>
 
     <StackPanel Margin="1,0" IsVisible="{Binding ShowsForm}">

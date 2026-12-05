@@ -28,6 +28,7 @@ public sealed partial class AddItemView : UserControl
             var sideBySide = Box.Width >= SideBySideWidth;
             Box.Height = Math.Max(0, Math.Min(sideBySide ? BoxHeight : StackedBoxHeight, (int)Bounds.Height - 1));
             Arrange(sideBySide);
+            ShowLink();
         };
 
         // A click puts focus in a field without going through the keys.
@@ -51,8 +52,13 @@ public sealed partial class AddItemView : UserControl
         {
             form.PropertyChanged += OnFormChanged;
             Light();
+            ShowLink();
         }
     }
+
+    // The page, cut in the middle to fit beside its key: the box's width less its frame, the search's margins and the key.
+    private void ShowLink() =>
+        PageLink.Text = _form?.SelectedLink is { } link ? AddItemViewModel.TrimMiddle(link, Math.Max(0, (int)Box.Width - 2 - 2 - 4)) : "";
 
     // The installer facts beside the list, or under it.
     private void Arrange(bool sideBySide)
@@ -73,6 +79,11 @@ public sealed partial class AddItemView : UserControl
 
     private void OnFormChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(AddItemViewModel.SelectedLink))
+        {
+            ShowLink();
+        }
+
         if (e.PropertyName is nameof(AddItemViewModel.Focus) or nameof(AddItemViewModel.IsBrowsing) or nameof(AddItemViewModel.IsSearchingPackages))
         {
             Light();

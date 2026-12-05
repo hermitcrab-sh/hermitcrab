@@ -86,7 +86,7 @@ public static class ShellSetup
             {
                 if ((await transport.RunAsync(new CommandRequest($"{prefix}/bin/brew", ["--prefix"]) { Timeout = QueryTimeout }, ct).ConfigureAwait(false)).Ok)
                 {
-                    wanted.Add(("brew shellenv", new ShellLine(Prerequisites.Homebrew, $"[ -x {prefix}/bin/brew ] && eval \"$({prefix}/bin/brew shellenv)\"")));
+                    wanted.Add(("brew shellenv", BrewLine(prefix)));
                     break;
                 }
             }
@@ -94,9 +94,7 @@ public static class ShellSetup
 
         if (here.Any(i => i.Item.Backend == PackageBackend.Mise || i.Item is { Kind: ItemKind.Toolchain, Via: ToolchainInstaller.Mise }))
         {
-            wanted.Add(("mise activate", new ShellLine("mise", shell == "pwsh"
-                ? "if (Get-Command mise -ErrorAction SilentlyContinue) { (&mise activate pwsh) | Out-String | Invoke-Expression }"
-                : $"command -v mise >/dev/null 2>&1 && eval \"$(mise activate {syntax})\"")));
+            wanted.Add(("mise activate", MiseLine(shell, syntax)));
         }
 
         if (here.Any(i => i.Item is { Kind: ItemKind.Toolchain, Via: ToolchainInstaller.Fnm }))
@@ -139,6 +137,54 @@ public static class ShellSetup
         var lines = wanted.Where(w => text is null || !text.Contains(w.Marker, StringComparison.Ordinal)).Select(w => w.Line).ToList();
         return new ShellPlan(shown, targetPath, source, state, lines);
     }
+
+    /// <summary>What a new shell needs for mise at <paramref name="misePath"/>: with <paramref name="onPath"/> false, the
+    /// line that puts its folder on PATH (Homebrew's <c>shellenv</c> for a Homebrew prefix), behind a test that mise is
+    /// there, so a profile shared with machines that lack it doesn't put a folder ahead of the system's; then mise's own
+    /// activation line, when the profile doesn't have one yet. With the profile they go in, as a person names it. For a
+    /// shell whose lines HermitCrab doesn't know (fish, nu), no lines: the caller says where mise is and points to mise's
+    /// own docs.</summary>
+    public static async Task<(string Profile, IReadOnlyList<ShellLine> Lines, bool KnownShell)> MiseLinesAsync(
+        ITransport transport, TargetInfo target, string misePath, bool onPath, CancellationToken ct = default)
+    {
+        var shell = await ShellAsync(transport, target, ct).ConfigureAwait(false);
+        if (shell is not ("zsh" or "bash" or "pwsh"))
+        {
+            return ($"{shell}'s profile", [], false);
+        }
+
+        var (profile, relative) = shell switch
+        {
+            "pwsh" => ("your PowerShell $PROFILE", "Documents/PowerShell/Microsoft.PowerShell_profile.ps1"),
+            "bash" => ("~/.bashrc", ".bashrc"),
+            _ => ("~/.zshrc", ".zshrc"),
+        };
+        var lines = new List<ShellLine>();
+        if (!onPath)
+        {
+            var folder = misePath[..Math.Max(0, misePath.LastIndexOfAny(['/', '\\']))];
+            var prefix = BrewPrefixes.FirstOrDefault(p => folder == $"{p}/bin");
+            var home = folder.StartsWith(target.HomeDirectory + "/", StringComparison.Ordinal) ? "$HOME" + folder[target.HomeDirectory.Length..] : folder;
+            lines.Add(prefix is not null && shell != "pwsh" ? BrewLine(prefix)
+                : shell == "pwsh" ? new ShellLine("mise", $"if (Test-Path '{folder}\\mise.exe') {{ $env:PATH = \"{folder};$env:PATH\" }}")
+                : new ShellLine("mise", $"[ -x \"{home}/mise\" ] && export PATH=\"{home}:$PATH\""));
+        }
+
+        var text = await transport.ReadFileAsync(BackendResults.Combine(target.HomeDirectory, relative, target), ct).ConfigureAwait(false);
+        if (text?.Contains("mise activate", StringComparison.Ordinal) != true)
+        {
+            lines.Add(MiseLine(shell, shell is "bash" ? "bash" : "zsh"));
+        }
+
+        return (profile, lines, true);
+    }
+
+    private static ShellLine BrewLine(string prefix) =>
+        new(Prerequisites.Homebrew, $"[ -x {prefix}/bin/brew ] && eval \"$({prefix}/bin/brew shellenv)\"");
+
+    private static ShellLine MiseLine(string shell, string syntax) => new("mise", shell == "pwsh"
+        ? "if (Get-Command mise -ErrorAction SilentlyContinue) { (&mise activate pwsh) | Out-String | Invoke-Expression }"
+        : $"command -v mise >/dev/null 2>&1 && eval \"$(mise activate {syntax})\"");
 
     /// <summary>Add the plan's lines to the profile's source, at the end, for chezmoi to write. An unmanaged profile is
     /// added to chezmoi first (<c>chezmoi add</c>, which copies it as it stands), and an absent one starts as a new source

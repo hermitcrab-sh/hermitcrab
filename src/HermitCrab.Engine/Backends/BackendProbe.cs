@@ -27,6 +27,11 @@ public static partial class BackendProbe
         return await Task.WhenAll(chezmoi, brew, winget, mise).ConfigureAwait(false);
     }
 
+    /// <summary>Find mise alone, as <see cref="ProbeAsync"/> does: after installing it. <paramref name="also"/>: more places
+    /// to try after the usual ones, such as the folders of a PATH read afresh.</summary>
+    public static Task<BackendStatus> ProbeMiseAsync(ITransport transport, TargetInfo target, IEnumerable<string>? also = null, CancellationToken ct = default) =>
+        ProbeOneAsync(transport, target, "mise", [.. ToolLocator.Mise(target), .. also ?? []], applies: true, ct);
+
     private static async Task<BackendStatus> ProbeOneAsync(
         ITransport transport, TargetInfo target, string name, IReadOnlyList<string> candidates, bool applies, CancellationToken ct)
     {

@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
+using HermitCrab.Ui.Shell;
 
 namespace HermitCrab.Ui.Setup;
 
@@ -30,8 +31,20 @@ public sealed partial class AddItemViewModel
     public ObservableCollection<PackageHit> PackageResults { get; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasSelectedResult), nameof(SelectedTitle), nameof(SelectedDetail))]
+    [NotifyPropertyChangedFor(nameof(HasSelectedResult), nameof(SelectedTitle), nameof(SelectedDescription), nameof(SelectedNote),
+        nameof(SelectedPage), nameof(SelectedLink), nameof(HasSelectedPage), nameof(SearchHint))]
     private PackageHit? _selectedResult;
+
+    /// <summary>The keys are on the results rather than the query box: <c>⇥</c> moves between them. Letters then don't
+    /// type, so <c>o</c> opens the highlighted result's page; any other letter goes back to the query and types.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SearchHint), nameof(PageKey))]
+    private bool _resultsFocused;
+
+    /// <summary>How opening a page went, shown on the hint line until the highlight or the query moves.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SearchHint))]
+    private string? _pageMessage;
 
     /// <summary>One line on where each source stands: searching, how many it found, or why it found nothing.</summary>
     [ObservableProperty]
@@ -79,21 +92,108 @@ public sealed partial class AddItemViewModel
         ? $"Writes {RepoActions.PackageEntry(hit.Ref, Version)} to {where.File}{(Note.Trim().Length > 0 ? $", and its note to {SpecLoader.FileName}" : "")}."
         : null;
 
+    /// <summary>The highlighted result's first footer line: its name, source, version and installs.</summary>
     public string? SelectedTitle => SelectedResult is { } hit
-        ? string.Join(" · ", new[] { Named(hit), hit.Ref.SourceLabel, Popularity(hit.Installs) }.OfType<string>())
+        ? string.Join(" · ", new[] { Named(hit), hit.Ref.SourceLabel, hit.Version, Popularity(hit.Installs) }.OfType<string>())
         : null;
 
-    /// <summary>The highlighted result's description, homepage and whatever else is worth knowing before picking it.</summary>
-    public string? SelectedDetail => SelectedResult is { } hit
+    /// <summary>Its description, on a line of its own, which the view trims to fit.</summary>
+    public string? SelectedDescription => SelectedResult?.Description;
+
+    /// <summary>What's worth knowing before picking it: deprecated, already listed, or why it can't be added.</summary>
+    public string? SelectedNote => SelectedResult is { } hit
         ? string.Join("  ", new[]
         {
-            hit.Description,
-            hit.Homepage,
             hit.Deprecated ? "Deprecated: it still installs, but may stop." : null,
             hit.ListedIn is { } file ? $"Already in {file}." : null,
             RepoActions.WingetRefusal(hit.Ref),
-        }.OfType<string>())
+        }.OfType<string>()) is { Length: > 0 } note ? note : null
         : null;
+
+    /// <summary>Its page (<see cref="RepoActions.PageFor"/>), which <c>o</c> opens; null when it has none.</summary>
+    public string? SelectedPage => SelectedResult is { } hit ? RepoActions.PageFor(hit, _actions.TargetOs) : null;
+
+    /// <summary>The page as the footer shows it, without its scheme: <c>formulae.brew.sh/formula/ripgrep</c>.</summary>
+    public string? SelectedLink => SelectedPage is { } url
+        ? url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? url["https://".Length..]
+        : url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? url["http://".Length..] : url
+        : null;
+
+    public bool HasSelectedPage => SelectedPage is not null;
+
+    /// <summary>The key that opens the page from where the keys are now.</summary>
+    public string PageKey => ResultsFocused ? "o" : "^o";
+
+    /// <summary>The search's hint line, or how opening a page went.</summary>
+    public string SearchHint => PageMessage ?? string.Join(" · ", new[]
+    {
+        "↑↓ move",
+        HasSelectedPage ? $"{PageKey} page" : null,
+        ResultsFocused ? "⇥ query" : PackageResults.Count > 0 ? "⇥ results" : null,
+        "↵ use this",
+        "esc back",
+    }.OfType<string>());
+
+    /// <summary>Whether <paramref name="key"/> opens the highlighted result's page: <c>^o</c> anywhere, and <c>o</c> only
+    /// while the results have the keys, since in the query box it's a letter to type.</summary>
+    public bool TakesPageKey(KeyPress key) =>
+        key is { Ctrl: true, Char: 'o' } || key is { Ctrl: false, Char: 'o' } && ResultsFocused;
+
+    /// <summary>A key in the search that isn't a move or ↵/esc: ⇥ moves the keys between the query and the results, the
+    /// page key opens the page, and anything that edits the query (a letter, ⌫, ⌦, ←→, Home, End) takes the keys back to
+    /// the query box. Returns what it started, or null when the key is for the query box to take.</summary>
+    public Task? SearchKey(KeyPress key)
+    {
+        if (key.Key == KeyName.Tab)
+        {
+            ToggleResultsFocus();
+            return Task.CompletedTask;
+        }
+
+        if (TakesPageKey(key))
+        {
+            return OpenSelectedPageAsync();
+        }
+
+        if (key is { Char: not null, Ctrl: false } || key.Key is KeyName.Backspace or KeyName.Delete or KeyName.Left or KeyName.Right or KeyName.Home or KeyName.End)
+        {
+            ResultsFocused = false;
+        }
+
+        return null;
+    }
+
+    /// <summary>⇥ in the search: the keys move between the query box and the results (only when there are some).</summary>
+    public void ToggleResultsFocus() => ResultsFocused = !ResultsFocused && PackageResults.Count > 0;
+
+    /// <summary>Open the highlighted result's page, or say where it is over SSH. Nothing without a page.</summary>
+    public async Task OpenSelectedPageAsync()
+    {
+        if (SelectedPage is { } url)
+        {
+            PageMessage = await _actions.OpenPageAsync(url);
+        }
+    }
+
+    /// <summary><paramref name="text"/> in <paramref name="width"/> columns, its middle cut out for an ellipsis, so a
+    /// link keeps its site and its last part.</summary>
+    public static string TrimMiddle(string text, int width)
+    {
+        if (text.Length <= width)
+        {
+            return text;
+        }
+
+        if (width <= 1)
+        {
+            return width == 1 ? "…" : "";
+        }
+
+        var tail = (width - 1) / 2;
+        return string.Concat(text.AsSpan(0, width - 1 - tail), "…", text.AsSpan(text.Length - tail));
+    }
+
+    partial void OnSelectedResultChanged(PackageHit? value) => PageMessage = null;
 
     private string SearchSourcesOrDefault => SearchSources is { Length: > 0 } names ? names : "this machine's package managers";
 
@@ -149,6 +249,7 @@ public sealed partial class AddItemViewModel
     public void CloseSearch()
     {
         _searching?.Cancel();
+        ResultsFocused = false;
         IsSearchingPackages = false;
     }
 
@@ -217,6 +318,7 @@ public sealed partial class AddItemViewModel
         PackageResults.Clear();
         SelectedResult = null;
         SearchNote = null;
+        ResultsFocused = false;
         if (_search is not { } search)
         {
             return;
@@ -260,6 +362,7 @@ public sealed partial class AddItemViewModel
         }
 
         SelectedResult = PackageResults.FirstOrDefault(h => selected is not null && h.Ref == selected.Ref) ?? PackageResults.FirstOrDefault();
+        OnPropertyChanged(nameof(SearchHint));
         ShowStatus(search);
         var notes = search.Sources.Select(s => _answers.GetValueOrDefault(s.Name)?.Message).OfType<string>().ToList();
         SearchNote = notes.Count > 0 ? string.Join(" ", notes) : null;

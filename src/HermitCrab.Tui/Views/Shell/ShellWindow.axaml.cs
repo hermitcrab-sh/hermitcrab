@@ -242,6 +242,9 @@ public sealed partial class ShellWindow : Window
                 Close();
                 return true;
             },
+            OfferMise = actions.OfferMiseAsync,
+            // mise goes into the spec here; its installer runs in the plain terminal, as setting up does.
+            InstallMise = offer => InstallMiseAsync(actions, workspace.Context.SourceDirectory, offer),
         };
         if (_prefs.LastLoadError is { } error)
         {
@@ -266,6 +269,12 @@ public sealed partial class ShellWindow : Window
         }
 
         _ = RunGuardedAsync(async () => shell.NextSteps = await WhatsNext.LoadAsync(actions));
+        if (TuiHost.OpenSettings)
+        {
+            TuiHost.OpenSettings = false;
+            _ = RunGuardedAsync(() => shell.ShowViewAsync(ShellView.Settings));
+        }
+
         if (_guideAfterLoad)
         {
             _guideAfterLoad = false;
@@ -332,6 +341,18 @@ public sealed partial class ShellWindow : Window
         }
     }
 
+    private async Task InstallMiseAsync(RepoActions actions, string source, MiseOffer offer)
+    {
+        if (!offer.InSpec && await actions.AddMiseAsync() is { Ok: false } added)
+        {
+            _shell!.Status.Message = $"Can't install mise: {added.Problem}";
+            return;
+        }
+
+        TuiHost.RequestMiseInstall(source);
+        Close();
+    }
+
     /// <summary>The list is fixed per load, so an item taken out of the spec means loading it again.</summary>
     private async Task RemoveAsync(RepoActions actions, CatalogItem item)
     {
@@ -347,9 +368,13 @@ public sealed partial class ShellWindow : Window
         }
     }
 
-    private void OpenAddItem(RepoActions actions)
+    private void OpenAddItem(RepoActions actions) => ShowAddItem(new AddItemViewModel(actions, FinishAddItem));
+
+    /// <summary>Show <paramref name="form"/> in place of the status screen; its keys come through <see cref="AddItemKey"/>.
+    /// The tests open one this way, to send it keys as a person would.</summary>
+    internal void ShowAddItem(AddItemViewModel form)
     {
-        _addItem = new AddItemViewModel(actions, FinishAddItem);
+        _addItem = form;
         this.FindControl<AddItemView>("AddItem")!.Show(_addItem);
         Redraw();
     }
@@ -671,7 +696,16 @@ public sealed partial class ShellWindow : Window
                 form.MoveResult(-10);
                 break;
             default:
-                Deliver(key);
+                // ⇥, the page key, and typing (which takes the keys back to the query box) are the form's to decide.
+                if (form.SearchKey(key) is { } work)
+                {
+                    _ = RunGuardedAsync(() => work);
+                }
+                else
+                {
+                    Deliver(key);
+                }
+
                 break;
         }
     }

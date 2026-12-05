@@ -195,6 +195,7 @@ public static class HelpTable
         "remove" => "remove the selected item from the spec (Delete or Backspace), after a yes; nothing is uninstalled or deleted",
         "save" => "save this repo: commit, then create or push to a remote",
         "open.page" => "open the selected item's page in the browser",
+        "add-item" => "add an item; package search: ⇥ query/results, o or ^o page",
         _ => command.Label().ToLowerInvariant(),
     };
 }

@@ -221,7 +221,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public string Path { get; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Selected), nameof(SelectedSection))]
+    [NotifyPropertyChangedFor(nameof(Selected), nameof(SelectedSection), nameof(MiseMissing))]
     private int _selectedIndex;
 
     /// <summary>The text being typed into a field, or null when not editing.</summary>
@@ -300,6 +300,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(Selected));
         OnPropertyChanged(nameof(IsProbing));
     }
+
+    /// <summary>The highlighted row is mise, used on this OS and not found: <c>i</c> offers to install it.</summary>
+    public bool MiseMissing => Selected.Backend is { Name: "mise", Applies: true, Found: false };
 
     public void Move(int delta) => SelectedIndex = Math.Clamp(SelectedIndex + delta, 0, Rows.Count - 1);
 
@@ -455,7 +458,11 @@ public sealed partial class SettingsViewModel : ObservableObject
     private static string BackendHelp(BackendStatus backend) => backend switch
     {
         { Applies: false } => $"{backend.Name} isn't used on this OS; its items show as can't check here.",
-        { Found: false } => $"{backend.Name} wasn't found, so its items can't be checked. Install it, or put it on PATH.",
+        { Found: false, Name: "mise" } => "mise wasn't found, so its tools can't be checked. i installs it: HermitCrab adds it to your spec if needed and installs it through chezmoi apply, after showing you what it will do.",
+        { Found: false, Name: "brew" } => "brew wasn't found, so its packages can't be checked. Homebrew is one of HermitCrab's prerequisites: quit and start HermitCrab again, and it offers to install it before it opens.",
+        { Found: false, Name: "winget" } => "winget wasn't found, so its packages can't be checked. It comes with App Installer: install or update App Installer from the Microsoft Store, then start HermitCrab again.",
+        { Found: false, Name: "chezmoi" } => "chezmoi wasn't found, so dotfiles can't be checked and nothing can be fixed. It's one of HermitCrab's prerequisites: quit and start HermitCrab again, and it offers to install it before it opens.",
+        { Found: false } => $"{backend.Name} wasn't found, so its items can't be checked.",
         { Name: "chezmoi" } => "Every fix runs through chezmoi apply. Packages install through run_onchange_ scripts when the Brewfile, WinGet YAML or mise's config changes. ␣ turns it off: dotfiles show as can't check, and nothing can be fixed.",
         { Name: "brew" } => "Checks packages with brew bundle check against the Brewfile. Never installs anything itself. ␣ turns it off: its packages show as can't check.",
         { Name: "mise" } => "Checks the tools in mise's config (~/.config/mise/config.toml, from the repo) with mise ls. Never installs anything itself. ␣ turns it off: its tools show as can't check.",

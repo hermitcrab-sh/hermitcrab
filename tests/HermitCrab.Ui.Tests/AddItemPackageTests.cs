@@ -130,13 +130,13 @@ public sealed class AddItemPackageTests
         var rig = new Rig();
         rig.Form.SearchPackages();
         rig.Brew.Answers(Ripgrep);
-        rig.Mise.Answer.SetResult(SourceResult.Unavailable("mise", "mise isn't installed here, so its registry wasn't searched."));
+        rig.Mise.Answer.SetResult(SourceResult.Unavailable("mise", "mise isn't installed here, so its registry wasn't searched. Settings (,) installs it: i on mise's row."));
 
         await rig.Form.SearchAsync("ripgrep");
 
         rig.Form.PackageResults.Should().Equal(Ripgrep);
         rig.Form.SearchStatus.Should().Be("Homebrew 1 · mise: not here");
-        rig.Form.SearchNote.Should().Be("mise isn't installed here, so its registry wasn't searched.");
+        rig.Form.SearchNote.Should().Be("mise isn't installed here, so its registry wasn't searched. Settings (,) installs it: i on mise's row.");
     }
 
     [TestMethod]
@@ -182,7 +182,7 @@ public sealed class AddItemPackageTests
 
         await rig.Form.SearchAsync("ripgrep");
 
-        rig.Form.SelectedTitle.Should().Be("ripgrep · Homebrew formula · 82k installs/30d");
+        rig.Form.SelectedTitle.Should().Be("ripgrep · Homebrew formula · 15.2.0 · 82k installs/30d");
         rig.Form.MoveResult(1);
         rig.Form.SelectedTitle.Should().Be("ripgrep · mise");
         rig.Form.MoveResult(-1);
@@ -259,7 +259,7 @@ public sealed class AddItemPackageTests
         rig.Mise.Answers();
         await rig.Form.SearchAsync("mise");
 
-        rig.Form.SelectedDetail.Should().Contain("isn't put in the WinGet configuration");
+        rig.Form.SelectedNote.Should().Contain("isn't put in the WinGet configuration");
         await rig.Form.UseResultAsync();
 
         rig.Form.Problem.Should().StartWith("jdx.mise isn't put in the WinGet configuration");

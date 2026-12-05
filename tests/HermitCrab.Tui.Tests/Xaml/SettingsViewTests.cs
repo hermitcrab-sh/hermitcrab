@@ -186,7 +186,7 @@ public sealed class SettingsViewTests
         // The help, wrapped in its pane; the status bar.
         screen.Find("How the Items pane groups the list.").Should().NotBeNull();
         screen.Row(41).Should().StartWith(" SETTINGS   saved as you go");
-        screen.Row(41).TrimEnd().Should().EndWith("j/k move · ␣ toggle · ↵ edit · esc back");
+        screen.Row(41).TrimEnd().Should().EndWith("j/k move · ␣ toggle · ↵ edit · [ ] views · esc back");
     }
 
     [TestMethod]
@@ -440,7 +440,8 @@ public sealed class SettingsViewTests
         // the help is 6 rows at the bottom of it.
         help.Y.Should().Be(22 - 6);
         screen.Row(21).Should().StartWith("└");
-        screen.Row(23).TrimEnd().Should().EndWith("j/k move · ␣ toggle · ↵ edit · esc back");
+        // esc back stays at 80 columns; [ ] views is the first hint to go when the bar is short.
+        screen.Row(23).TrimEnd().Should().EndWith("j/k move · ␣ toggle · ↵ edit · esc back").And.NotContain("[ ]");
 
         await XamlHost.Ui(() =>
         {
