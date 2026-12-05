@@ -13,9 +13,23 @@ it), so one executable covers both. It is packaged the .NET 10 way for native to
 | `HermitCrab` | The top-level package `dotnet tool install` asks for. A few KB: it names the platform packages below. |
 | `HermitCrab.<rid>` | `hermitcrab` compiled with Native AOT for one platform, with no .NET runtime to install. About 8 MB. |
 
-The platforms are `osx-arm64`, `osx-x64`, `win-x64`, `win-arm64`, `linux-x64` and `linux-arm64`
-(`ToolPackageRuntimeIdentifiers` in `src/HermitCrab.Cli/HermitCrab.Cli.csproj`). On Linux the binary needs glibc 2.35 or
-newer (Ubuntu 22.04, Debian 12), because CI builds it on Ubuntu 22.04.
+The platforms are `osx-arm64` and `osx-x64` (`ToolPackageRuntimeIdentifiers` in
+`src/HermitCrab.Cli/HermitCrab.Cli.csproj`). On any other platform `dotnet tool install` finds no package for the
+machine and fails.
+
+### macOS only, for now
+
+Releases are macOS-only until Windows builds. The first release run (v0.1.0) packed all four macOS and Linux packages,
+but `dotnet pack -r win-x64` failed in Native AOT compilation: Vanara (`Vanara.Core`, `Vanara.PInvoke.Shared`), which
+Consolonia.PlatformSupport uses for the Windows console, produces trim warnings, and `TreatWarningsAsErrors` turns
+their IL2104 summaries into errors. That is tracked separately, as the Foxcraft bug an internal issue ("Windows Native AOT
+build fails on Vanara trim warnings"). Linux packed fine in that run but is left out for now
+too.
+
+To widen again: add the RIDs back to `ToolPackageRuntimeIdentifiers` (`win-x64;win-arm64;linux-x64;linux-arm64`) and
+uncomment their entries in the `pack-native` matrix of `.github/workflows/release.yml`. Both are needed: `publish`
+checks that every RID the csproj names has a package. On Linux the binary needs glibc 2.35 or newer (Ubuntu 22.04,
+Debian 12), because CI builds it on Ubuntu 22.04.
 
 ## How a release runs
 
@@ -35,7 +49,8 @@ graph LR
   1. `version` checks that the tag matches the csproj's `<Version>`.
   2. `test` runs the whole suite on macOS.
   3. `pack-native` runs `dotnet pack -r <rid>` on a runner of each OS, because Native AOT compiles only for the OS
-     it runs on. One macOS runner builds both macOS packages. Each job runs its native binary's `--version` and
+     it runs on. One macOS runner builds both macOS packages, the only ones for now
+     ([above](#macos-only-for-now)). Each job runs its native binary's `--version` and
      `info` as a smoke test.
   4. `publish` packs the top-level `HermitCrab` package, checks that every platform package is present, and pushes
      them to feedz with `--skip-duplicate`, the top-level package last. A user who installs before the platform
@@ -178,8 +193,9 @@ Why this shape:
   even for a native tool, and fails without it.
 - **The mapping pins `HermitCrab` to feedz.** Without it, `dotnet tool install` takes the highest version from
   either source, and anyone could publish a `HermitCrab` on nuget.org.
-- **`ClearTextPassword`** is how NuGet stores a credential on macOS and Linux, which have no encrypted form. On
-  Windows the file goes at `%APPDATA%\hermitcrab\nuget.config`, and the `dotnet tool` commands are the same.
+- **`ClearTextPassword`** is how NuGet stores a credential on macOS and Linux, which have no encrypted form. Once
+  Windows is released again ([above](#macos-only-for-now)), the file goes at `%APPDATA%\hermitcrab\nuget.config`
+  there, and the `dotnet tool` commands are the same.
 
 ## Going public
 

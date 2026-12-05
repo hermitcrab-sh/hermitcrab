@@ -108,13 +108,16 @@ jobs:
         include:
           # One macOS job for both: the arm64 runner's Apple toolchain links x64 too, and macOS minutes cost the most.
           - { os: macos-latest, rids: osx-arm64 osx-x64, smoke: osx-arm64 }
+          # macOS only for now (docs/releasing.md): Windows Native AOT fails on Vanara's trim warnings, from
+          # Consolonia.PlatformSupport. To widen, uncomment these AND add their RIDs to ToolPackageRuntimeIdentifiers in
+          # the Cli csproj, which `publish` checks the package set against.
           # Native runners, same price per minute as each other, so each binary is smoke-tested where it runs.
-          - { os: windows-latest, rids: win-x64, smoke: win-x64 }
-          - { os: windows-11-arm, rids: win-arm64, smoke: win-arm64 }
+          # - { os: windows-latest, rids: win-x64, smoke: win-x64 }
+          # - { os: windows-11-arm, rids: win-arm64, smoke: win-arm64 }
           # 22.04 rather than latest: the binary links the build machine's glibc, so this sets the oldest Linux it runs
           # on (glibc 2.35: Ubuntu 22.04, Debian 12 and newer).
-          - { os: ubuntu-22.04, rids: linux-x64, smoke: linux-x64 }
-          - { os: ubuntu-22.04-arm, rids: linux-arm64, smoke: linux-arm64 }
+          # - { os: ubuntu-22.04, rids: linux-x64, smoke: linux-x64 }
+          # - { os: ubuntu-22.04-arm, rids: linux-arm64, smoke: linux-arm64 }
     steps:
       - uses: actions/checkout@v7
 
