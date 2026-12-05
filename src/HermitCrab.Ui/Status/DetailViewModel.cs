@@ -44,7 +44,8 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
     private IReadOnlyList<FixAction>? _fixActions;
 
     /// <summary>A package's or toolchain's page (its package manager's, or the runtime's download page) and its own
-    /// homepage, as far as they're known; <see cref="ItemPages.None"/> for anything else. <c>o</c> opens the page.</summary>
+    /// homepage, as far as they're known; <see cref="ItemPages.None"/> for anything else. <c>o</c> opens its site
+    /// (<see cref="ItemPages.Site"/>), <c>i</c> its package page (<see cref="ItemPages.PackagePage"/>).</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Facts), nameof(Plan))]
     private ItemPages _pages = ItemPages.None;
@@ -82,7 +83,7 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
             FixPath = null;
             FixActions = null;
             Pages = item?.Kind is ItemKind.Package or ItemKind.Toolchain
-                ? new ItemPages(PackagePages.PageFor(item.Item, workspace.Context.Target.Os), null)
+                ? PackagePages.PagesFor(item.Item, workspace.Context.Target.Os)
                 : ItemPages.None;
             IsLoadingDiff = false;
             OnPropertyChanged(nameof(Facts));

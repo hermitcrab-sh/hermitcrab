@@ -553,10 +553,11 @@ public sealed partial class StatusViewModel : ObservableObject
 
     // ── Pages ────────────────────────────────────────────────────────────────────────────────────────────
 
-    /// <summary><c>o</c>: open the selected package's or toolchain's page in the default browser.</summary>
-    public async Task OpenPageAsync()
+    /// <summary><c>o</c> and <c>i</c>: open one of the selected package's or toolchain's pages (<see cref="DetailViewModel.Pages"/>)
+    /// in the default browser; over SSH, say it instead.</summary>
+    public async Task OpenPageAsync(string? url)
     {
-        if (Detail.Pages.Page is not { } url || UrlOpener.For(url, Os) is null)
+        if (url is null || UrlOpener.For(url, Os) is null)
         {
             return;
         }

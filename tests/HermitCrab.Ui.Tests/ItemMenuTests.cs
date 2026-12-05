@@ -42,10 +42,17 @@ public sealed class ItemMenuTests
         public IReadOnlyList<string> MenuKeys => [.. Shell.Menu!.Actions.Select(a => a.Key)];
     }
 
-    // ghostty is missing; git is installed (brew, 2.47.0, with an update) and fine.
-    private static async Task<Rig> Build(bool hooks = true)
+    // ghostty is missing; git is installed (brew, 2.47.0, with an update) and fine. With brewIndex, HermitCrab's cached
+    // copy of Homebrew's index gives git its homepage.
+    private static async Task<Rig> Build(bool hooks = true, bool brewIndex = false)
     {
         var status = StatusRig.Build();
+        if (brewIndex)
+        {
+            status.Transport.WithFile("/Users/tester/Library/Caches/hermitcrab/brew-index.json",
+                """{"fetched":"1970-01-01T00:00:00+00:00","formulae":[{"name":"git","homepage":"https://git-scm.com","others":[],"deprecated":false}],"casks":[]}""");
+        }
+
         status.Backend.Versions["git"] = new PackageVersion("2.47.0", "2.48.1", true) { Index = "Homebrew" };
         status.Transport
             .Expect(c => c.Arguments.Contains("managed"), Results.Ok(".chezmoiscripts/run_onchange_install-packages.sh.tmpl\n"))
@@ -69,7 +76,7 @@ public sealed class ItemMenuTests
     }
 
     [TestMethod]
-    public async Task Enter_on_a_missing_package_offers_install_dry_run_check_and_remove_but_not_uninstall()
+    public async Task Enter_on_a_missing_package_offers_fix_install_dry_run_check_and_remove_but_not_uninstall()
     {
         var rig = await Build();
         var ghostty = rig.Select("ghostty");
@@ -79,8 +86,25 @@ public sealed class ItemMenuTests
 
         rig.Shell.Overlay.Should().Be(Overlay.Menu);
         rig.Shell.Focus.Should().Be(Pane.Items, "Enter on a package no longer jumps to the empty diff pane");
-        rig.MenuKeys.Should().Equal(["f", "d", "r", "o", "del"], "it isn't installed, so there's nothing to uninstall");
-        rig.Shell.Menu!.Actions[0].Label.Should().Be("Install · Re-run .chezmoiscripts/run_onchange_install-packages.sh.tmpl");
+        rig.MenuKeys.Should().Equal(["f", "d", "r", "i", "del"], "it isn't installed, so there's nothing to uninstall");
+        rig.Shell.Menu!.Actions[0].Label.Should().Be("Fix (install) · Re-run .chezmoiscripts/run_onchange_install-packages.sh.tmpl",
+            "f fixes it, and for a missing item the fix is an install");
+    }
+
+    [TestMethod]
+    public async Task Enter_on_a_drifted_package_offers_fix_and_says_only_fix()
+    {
+        var rig = await Build();
+        rig.Status.Backend.Answers["git"] = (ItemState.Drifted, "Not the version the spec wants.", null);
+        var git = rig.Status.Status.Find("git")!;
+        await rig.Status.Status.CheckAsync([git]);
+        rig.Select("git");
+        await rig.Status.Status.Detail.ShowAsync(git);
+
+        await rig.Press(Enter);
+
+        rig.Shell.Menu!.Actions[0].Should().Match<MenuAction>(a => a.Key == "f"
+            && a.Label == "Fix · Re-run .chezmoiscripts/run_onchange_install-packages.sh.tmpl");
     }
 
     [TestMethod]
@@ -96,7 +120,7 @@ public sealed class ItemMenuTests
 
         await shell.HandleKeyAsync(Enter);
 
-        shell.Menu!.Actions.Select(a => a.Key).Should().Equal("r", "o", "del");
+        shell.Menu!.Actions.Select(a => a.Key).Should().Equal("r", "i", "del");
     }
 
     [TestMethod]
@@ -107,7 +131,7 @@ public sealed class ItemMenuTests
 
         await rig.Press(Enter);
 
-        rig.MenuKeys.Should().Equal(["r", "o", "u", "del"], "git is fine: nothing to install or fix, and HermitCrab has no way to update it");
+        rig.MenuKeys.Should().Equal(["r", "i", "u", "del"], "git is fine: nothing to install or fix, and HermitCrab has no way to update it");
         rig.Shell.Menu!.Actions.Should().NotContain(a => a.Label.Contains("pdate", StringComparison.Ordinal));
     }
 
@@ -120,23 +144,78 @@ public sealed class ItemMenuTests
 
         await rig.Press(Enter);
 
-        rig.MenuKeys.Should().Equal(["f", "d", "o"]);
+        rig.MenuKeys.Should().Equal(["f", "d", "i"]);
     }
 
     [TestMethod]
-    public async Task O_opens_the_packages_page_with_the_platforms_opener_from_the_list_and_the_menu()
+    public async Task O_opens_the_homepage_and_i_the_package_page_from_the_list_and_the_menu()
+    {
+        var rig = await Build(brewIndex: true);
+        rig.Status.Transport.Expect(c => c.Executable == "open", Results.Ok());
+        rig.Select("git");
+
+        await rig.Press(Enter);
+        rig.MenuKeys.Should().Equal(["r", "o", "i", "u", "del"]);
+        rig.Shell.Menu!.Actions.Single(a => a.Key == "o").Label.Should().Be("Open its homepage · https://git-scm.com");
+        rig.Shell.Menu!.Actions.Single(a => a.Key == "i").Label.Should().Be("Open its package page · https://formulae.brew.sh/formula/git");
+        await rig.Press(KeyPress.Of('o'));
+        await rig.Press(Enter, KeyPress.Of('i'));
+        await rig.Press(KeyPress.Of('o'), KeyPress.Of('i'));
+
+        Opened(rig).Should().Equal("https://git-scm.com/", "https://formulae.brew.sh/formula/git", "https://git-scm.com/", "https://formulae.brew.sh/formula/git");
+        rig.Shell.Commands.Single(c => c.Id == "open.page").Label().Should().Be("Open its homepage · https://git-scm.com");
+        rig.Shell.Commands.Single(c => c.Id == "open.package-page").Label().Should().Be("Open its package page · https://formulae.brew.sh/formula/git");
+    }
+
+    /// <summary>A Homebrew package's homepage comes from HermitCrab's cached index; until it's known, o isn't offered
+    /// rather than opening formulae.brew.sh under the homepage's name, and the list's o says i has the package page.</summary>
+    [TestMethod]
+    public async Task Without_a_known_homepage_a_homebrew_package_offers_only_its_package_page()
     {
         var rig = await Build();
         rig.Status.Transport.Expect(c => c.Executable == "open", Results.Ok());
         rig.Select("git");
 
+        await rig.Press(Enter);
+        rig.MenuKeys.Should().NotContain("o");
         await rig.Press(KeyPress.Of('o'));
-        await rig.Press(Enter, KeyPress.Of('o'));
+        rig.Shell.Overlay.Should().Be(Overlay.Menu, "o is no row of this menu, so it does nothing");
+        await rig.Press(Escape, KeyPress.Of('o'));
 
-        rig.Status.Transport.Calls.Where(c => c.Executable == "open").Select(c => string.Join(' ', c.Arguments))
-            .Should().Equal("https://formulae.brew.sh/formula/git", "https://formulae.brew.sh/formula/git");
+        Opened(rig).Should().BeEmpty();
+        rig.Status.Status.Message.Should().Be("HermitCrab doesn't know its homepage yet; i opens its package page.");
+        await rig.Press(KeyPress.Of('i'));
+        Opened(rig).Should().Equal("https://formulae.brew.sh/formula/git");
         rig.Status.Status.Message.Should().Be("Opened https://formulae.brew.sh/formula/git");
     }
+
+    /// <summary>WinGet has no site of its own: the page <c>winget show</c> names is the project's homepage, so o opens it
+    /// and there's no package page for i.</summary>
+    [TestMethod]
+    public async Task O_falls_back_to_the_page_when_that_is_the_projects_own_and_then_there_is_no_i()
+    {
+        var git = StatusRig.Catalog(new SpecItem("Git.Git", ItemKind.Package) { Backend = PackageBackend.Winget }, "Git.Git");
+        var status = StatusRig.Build(items: [git]);
+        status.Transport
+            .Expect(c => c.Executable == "winget", Results.Ok("Found Git [Git.Git]\nHomepage: https://gitforwindows.org/\n"))
+            .Expect(c => c.Executable == "open", Results.Ok());
+        await status.Status.CheckAsync();
+        var shell = new ShellViewModel(status.Status, () => { });
+        status.Status.Select(status.Status.Items.Single());
+        await status.Status.Detail.ShowAsync(status.Status.Items.Single());
+
+        await shell.HandleKeyAsync(Enter);
+        shell.Menu!.Actions.Select(a => a.Key).Should().Equal("r", "o");
+        shell.Menu!.Actions[1].Label.Should().Be("Open its homepage · https://gitforwindows.org/");
+        await shell.HandleKeyAsync(KeyPress.Of('o'));
+        await shell.HandleKeyAsync(KeyPress.Of('i'));
+
+        status.Transport.Calls.Where(c => c.Executable == "open").Select(c => string.Join(' ', c.Arguments)).Should().Equal("https://gitforwindows.org/");
+        status.Status.Message.Should().Be("It has no package page; o opens its homepage.");
+    }
+
+    private static IEnumerable<string> Opened(Rig rig) =>
+        rig.Status.Transport.Calls.Where(c => c.Executable == "open").Select(c => string.Join(' ', c.Arguments));
 
     [TestMethod]
     public async Task O_is_off_for_an_item_with_no_page()
@@ -145,9 +224,11 @@ public sealed class ItemMenuTests
         rig.Select("caps-to-escape");
         var calls = rig.Status.Transport.Calls.Count;
 
+        await rig.Press(KeyPress.Of('i'));
         await rig.Press(KeyPress.Of('o'));
 
         rig.Shell.Commands.Single(c => c.Id == "open.page").CanRun().Should().BeFalse();
+        rig.Shell.Commands.Single(c => c.Id == "open.package-page").CanRun().Should().BeFalse();
         rig.Status.Transport.Calls.Count.Should().Be(calls);
         rig.Status.Status.Message.Should().Be("HermitCrab doesn't know a page for that.");
     }
@@ -160,7 +241,7 @@ public sealed class ItemMenuTests
 
         await rig.Press(Enter);
 
-        rig.MenuKeys.Should().Equal(["r", "o"]);
+        rig.MenuKeys.Should().Equal(["r", "i"]);
     }
 
     [TestMethod]
@@ -196,14 +277,14 @@ public sealed class ItemMenuTests
     }
 
     [TestMethod]
-    public async Task Over_ssh_o_shows_the_page_instead_of_opening_a_browser_on_the_far_machine()
+    public async Task Over_ssh_i_shows_the_page_instead_of_opening_a_browser_on_the_far_machine()
     {
         var status = StatusRig.Build(session: HermitCrab.Engine.Transport.SessionKind.Ssh);
         await status.Status.CheckAsync();
         var shell = new ShellViewModel(status.Status, () => { });
         status.Status.Select(status.Status.Find("git")!);
 
-        await shell.HandleKeyAsync(KeyPress.Of('o'));
+        await shell.HandleKeyAsync(KeyPress.Of('i'));
 
         status.Transport.Calls.Select(c => c.Executable).Should().NotContain(["open", "xdg-open", "cmd"]);
         status.Status.Message.Should().Be("Over SSH there's no browser here to open it; its page is https://formulae.brew.sh/formula/git");
@@ -479,8 +560,8 @@ public sealed class ItemMenuTests
         rig.Status.Status.Select(rig.Status.Status.Find("caps-to-escape")!);
 
         await rig.Shell.HandleKeyAsync(Enter);
-        rig.Shell.Menu!.Actions.Should().Contain(a => a.Key == "i" && a.Label == "Details…");
-        await rig.Shell.HandleKeyAsync(KeyPress.Of('i'));
+        rig.Shell.Menu!.Actions.Should().Contain(a => a.Key == "l" && a.Label == "Details…", "i is a package's package page");
+        await rig.Shell.HandleKeyAsync(KeyPress.Of('l'));
 
         rig.Shell.Overlay.Should().Be(Overlay.Detail, "the check, apply and what it got are still one key away");
     }
@@ -493,7 +574,7 @@ public sealed class ItemMenuTests
 
         await rig.Shell.HandleKeyAsync(Enter);
 
-        rig.Shell.Menu!.Actions.Select(a => a.Key).Should().NotContain("i");
+        rig.Shell.Menu!.Actions.Select(a => a.Key).Should().NotContain("l");
     }
 
     [TestMethod]

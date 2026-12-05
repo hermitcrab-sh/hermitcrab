@@ -79,7 +79,7 @@ public sealed class WideStatusViewTests
         var bar = screen.Row(41);
         bar.Should().StartWith(" LOCAL   test-mac · ");
         bar.Should().Contain("main@4f2a1c · checked 0s ago");
-        bar.TrimEnd().Should().EndWith("f fix  F fix all  ␣ tick  o page  v board  L log  s save  : cmd  ^p palette");
+        bar.TrimEnd().Should().EndWith("f fix  F fix all  ␣ tick  o home  v board  L log  s save  : cmd  ^p palette");
     }
 
     [TestMethod]

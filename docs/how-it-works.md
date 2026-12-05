@@ -233,7 +233,7 @@ machine has is its default without the field. The fnm script installs every one,
 - and the script itself never waits: it calls `sudo` only when it has a terminal, and `sudo -n` otherwise, which fails
   at once. So a plain `chezmoi apply` from a script or a CI job fails rather than hangs, and one in a terminal asks.
 
-The Enter menu's **Install** / **Fix**, and "Set up this machine" (below), are different: they run with a terminal, the
+The Enter menu's **Fix** (**Fix (install)** on a missing item), and "Set up this machine" (below), are different: they run with a terminal, the
 terminal pane ([Where commands run](#where-commands-run)), so there the installers do run, and ask.
 The per-user installers need no password, which is why they're the official choice where the vendor has one.
 
@@ -688,7 +688,7 @@ Everything after this goes through chezmoi, as always.
 Homebrew's casks, the `.pkg` toolchain installers and uninstallers ask for a password or a question, and a TUI's own
 screen can't take that prompt (the installer would wait for ever). So everything that can ask runs with a terminal of
 its own: **Set up this machine** (`S`, `:setup`, or the What's next panel's first line on a machine that's never been
-checked or has items not right), the Enter menu's **Install** / **Fix**, **Uninstall…**, **Undo…** and **Install mise**.
+checked or has items not right), the Enter menu's **Fix** / **Fix (install)**, **Uninstall…**, **Undo…** and **Install mise**.
 
 **In the terminal pane.** By default they run in a pseudo-terminal drawn in a pane over the body
 (`Tui/Views/Pty`: Porta.Pty for the pseudo-terminal, XTerm.NET for the screen, its 16 colours the theme's `Hc.Ansi*`

@@ -15,6 +15,18 @@ namespace HermitCrab.Engine.Catalog;
 public sealed record ItemPages(string? Page, string? Homepage)
 {
     public static ItemPages None { get; } = new(null, null);
+
+    /// <summary><see cref="Page"/> is the project's own site rather than a package manager's page about it: a WinGet
+    /// package's homepage, a toolchain's download page, a mise tool's repository.</summary>
+    public bool PageIsSite { get; init; }
+
+    /// <summary>The project's own site: its homepage, else <see cref="Page"/> when that's the project's own. Null while a
+    /// homepage isn't known (a Homebrew package's, before the lookup or without HermitCrab's cached index).</summary>
+    public string? Site => Homepage ?? (PageIsSite ? Page : null);
+
+    /// <summary>The package manager's page about the item (formulae.brew.sh, npm, mise's registry), when there is one;
+    /// null when <see cref="Page"/> is the project's own site.</summary>
+    public string? PackagePage => PageIsSite ? null : Page;
 }
 
 /// <summary>
@@ -60,30 +72,44 @@ public static class PackagePages
         };
     }
 
+    /// <summary><see cref="PageFor"/> as <see cref="ItemPages"/>, saying whether it's the project's own site: a
+    /// toolchain's download page and a mise tool's repository (or the URL its id is) are; a Homebrew page and a mise
+    /// registry's are not. No homepage: that needs <see cref="LookUpAsync"/>.</summary>
+    public static ItemPages PagesFor(CatalogItem item, TargetOs os)
+    {
+        var page = PageFor(item, os);
+        var site = item.Kind == ItemKind.Toolchain
+            || item is { Kind: ItemKind.Package, Item.Backend: PackageBackend.Mise } && page is not null && !IsMiseRegistryPage(page);
+        return new ItemPages(page, null) { PageIsSite = site };
+    }
+
     /// <summary><see cref="PageFor"/>, plus what needs asking: a WinGet package's homepage (<c>winget show</c>), which
     /// becomes its <see cref="ItemPages.Page"/>, and a Homebrew package's homepage from HermitCrab's cached copy of
     /// Homebrew's index, when there is one. Never throws for a lookup that fails: it returns what it has.</summary>
     public static async Task<ItemPages> LookUpAsync(CatalogItem item, CheckContext context, CancellationToken ct = default)
     {
-        var page = PageFor(item, context.Target.Os);
+        var pages = PagesFor(item, context.Target.Os);
+        var page = pages.Page;
         if (item.Kind != ItemKind.Package)
         {
-            return new ItemPages(page, null);
+            return pages;
         }
 
         var name = item.Native?.Id ?? item.Id;
         switch (item.Item.Backend)
         {
             case PackageBackend.Winget:
-                return new ItemPages(await WingetHomepageAsync(name, context, ct).ConfigureAwait(false), null);
+                return await WingetHomepageAsync(name, context, ct).ConfigureAwait(false) is { } site
+                    ? new ItemPages(site, null) { PageIsSite = true }
+                    : ItemPages.None;
 
             // Only a package with a page on formulae.brew.sh is in the index: a third-party tap's may share a name with one.
             case PackageBackend.Brew when page?.StartsWith(FormulaPages, StringComparison.Ordinal) == true:
                 var homepage = await BrewHomepageAsync(ShortName(name), page.StartsWith(FormulaPages + "cask/", StringComparison.Ordinal), context, ct).ConfigureAwait(false);
-                return new ItemPages(page, Same(homepage, page) ? null : homepage);
+                return pages with { Homepage = Same(homepage, page) ? null : homepage };
 
             default:
-                return new ItemPages(page, null);
+                return pages;
         }
     }
 
@@ -152,6 +178,17 @@ public static class PackagePages
             _ => null,
         } ?? (Web(name) is { } url ? url : MiseRegistry);
     }
+
+    // The pages Mise gives that are a registry's about the tool, not the tool's own: everything but a repository and a
+    // URL id.
+    private static readonly string[] MiseRegistryPages =
+    [
+        "https://mise-versions.jdx.dev/", MiseRegistry, "https://www.npmjs.com/", "https://crates.io/", "https://pypi.org/",
+        "https://rubygems.org/", "https://pkg.go.dev/",
+    ];
+
+    private static bool IsMiseRegistryPage(string page) =>
+        MiseRegistryPages.Any(registry => page.StartsWith(registry, StringComparison.Ordinal));
 
     // owner/repo, from an id that may go on into a path within it (aqua:kubernetes/kubernetes/kubectl).
     private static string? Repository(string host, string path)

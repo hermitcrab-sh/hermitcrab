@@ -34,8 +34,9 @@ public sealed partial class ShellViewModel
     /// <summary>The open yes-or-no, or null.</summary>
     public Question? Question { get; private set; }
 
-    /// <summary>What the Enter menu offers for <paramref name="item"/>, in its state: install or fix only when it's
-    /// missing or drifted and the fix's plan has actions, check again unless a check is running, uninstall only when it's seen installed and the host
+    /// <summary>What the Enter menu offers for <paramref name="item"/>, in its state: fix (an install, for a missing item)
+    /// only when it's missing or drifted and the fix's plan has actions, check again unless a check is running, its
+    /// homepage (o) and its package page (i) when each is known and they differ, uninstall only when it's seen installed and the host
     /// can, undo only for a setting from the library (one written by hand has nothing to undo with), remove when the host can. No "update": a fix never updates (the Brewfile's script runs
     /// <c>brew bundle --no-upgrade</c>), and HermitCrab has no other way to.</summary>
     public IReadOnlyList<MenuAction> ActionsFor(ItemViewModel item)
@@ -48,7 +49,7 @@ public sealed partial class ShellViewModel
         if (item.IsFixable && planned)
         {
             var how = s.Detail.Item == item && s.Detail.FixPath is { } path ? path : "through chezmoi apply";
-            actions.Add(new("f", $"{(item.Result?.State == ItemState.Missing ? "Install" : "Fix")} · {how}",
+            actions.Add(new("f", $"{(item.Result?.State == ItemState.Missing ? "Fix (install)" : "Fix")} · {how}",
                 () => FixWithTerminal is { } withTerminal ? withTerminal([item]) : s.FixItemsAsync([item])));
             actions.Add(new("d", "Dry run · what the fix would do, into the Log", () => s.DryRunItemsAsync([item])));
         }
@@ -58,9 +59,16 @@ public sealed partial class ShellViewModel
             actions.Add(new("r", "Check it again", () => s.CheckAsync([item])));
         }
 
-        if (s.Detail.Item == item && s.Detail.Pages.Page is { } page)
+        // o: the project's own site; i: its package manager's page, when that's another page. A Homebrew package's
+        // homepage comes from a lookup: until it's known there's no o, only i.
+        if (s.Detail.Item == item && s.Detail.Pages.Site is { } site)
         {
-            actions.Add(new("o", $"Open its page · {page}", s.OpenPageAsync));
+            actions.Add(new("o", $"Open its homepage · {site}", () => s.OpenPageAsync(site)));
+        }
+
+        if (s.Detail.Item == item && s.Detail.Pages.PackagePage is { } packagePage)
+        {
+            actions.Add(new("i", $"Open its package page · {packagePage}", () => s.OpenPageAsync(packagePage)));
         }
 
         if (Uninstall is not null && Uninstalls.For(item.Item, item.Result, s.Os) is { } plan)
@@ -71,7 +79,7 @@ public sealed partial class ShellViewModel
         // Under 60 columns there's no detail pane beside the list, and ↵ opens this menu: the detail is a row of it.
         if (Layout == LayoutMode.Compact)
         {
-            actions.Add(new("i", "Details…", () => Do(() => Open(Overlay.Detail))));
+            actions.Add(new("l", "Details…", () => Do(() => Open(Overlay.Detail))));
         }
 
         if (Undo is not null && PlanUndo is not null && TweakCatalog.ForSetting(item.Item.Item, s.Os)?.Undo is not null)

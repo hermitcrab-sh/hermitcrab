@@ -96,6 +96,39 @@ public sealed class PackagePagesTests
     public void A_mise_tool_has_its_backends_page_or_else_the_registry(string id, string page) =>
         PackagePages.PageFor(Package(id, PackageBackend.Mise), TargetOs.Linux).Should().Be(page);
 
+    /// <summary>o opens <see cref="ItemPages.Site"/> and i <see cref="ItemPages.PackagePage"/>: a page is one or the other,
+    /// never both, and a homepage is the site whatever the page is.</summary>
+    [TestMethod]
+    [DataRow("ubi:BurntSushi/ripgrep", "https://github.com/BurntSushi/ripgrep", null)]
+    [DataRow("gitlab:gitlab-org/cli", "https://gitlab.com/gitlab-org/cli", null)]
+    [DataRow("cargo:https://github.com/someone/crate", "https://github.com/someone/crate", null)]
+    [DataRow("npm:prettier", null, "https://www.npmjs.com/package/prettier")]
+    [DataRow("cargo:ripgrep", null, "https://crates.io/crates/ripgrep")]
+    [DataRow("pipx:black", null, "https://pypi.org/project/black/")]
+    [DataRow("gem:rubocop", null, "https://rubygems.org/gems/rubocop")]
+    [DataRow("go:github.com/x/y", null, "https://pkg.go.dev/github.com/x/y")]
+    [DataRow("jq", null, "https://mise-versions.jdx.dev/tools/jq")]
+    [DataRow("vfox:version-fox/vfox-nodejs", null, PackagePages.MiseRegistry)]
+    public void A_mise_tools_repository_is_its_site_and_a_registrys_page_its_package_page(string id, string? site, string? packagePage)
+    {
+        var pages = PackagePages.PagesFor(Package(id, PackageBackend.Mise), TargetOs.Linux);
+
+        pages.Site.Should().Be(site);
+        pages.PackagePage.Should().Be(packagePage);
+    }
+
+    [TestMethod]
+    public void A_toolchains_download_page_is_its_site_a_homebrew_page_its_package_page_and_a_homepage_is_always_the_site()
+    {
+        PackagePages.PagesFor(Toolchain("node"), TargetOs.MacOS).Should().Match<ItemPages>(p =>
+            p.Site == "https://nodejs.org/en/download" && p.PackagePage == null);
+        PackagePages.PagesFor(Brew("ripgrep", "brew"), TargetOs.MacOS).Should().Match<ItemPages>(p =>
+            p.Site == null && p.PackagePage == "https://formulae.brew.sh/formula/ripgrep");
+        new ItemPages("https://formulae.brew.sh/formula/ripgrep", "https://github.com/BurntSushi/ripgrep").Should().Match<ItemPages>(p =>
+            p.Site == "https://github.com/BurntSushi/ripgrep" && p.PackagePage == "https://formulae.brew.sh/formula/ripgrep");
+        PackagePages.PagesFor(new CatalogItem(new SpecItem("dock", ItemKind.Setting), null), TargetOs.MacOS).Should().Be(ItemPages.None);
+    }
+
     [TestMethod]
     public void A_winget_package_has_no_page_from_data_because_winget_has_no_site() =>
         PackagePages.PageFor(Package("Git.Git", PackageBackend.Winget), TargetOs.Windows).Should().BeNull();
@@ -126,7 +159,9 @@ public sealed class PackagePagesTests
 
         var pages = await PackagePages.LookUpAsync(Package("Git.Git", PackageBackend.Winget), Context(transport));
 
-        pages.Should().Be(new ItemPages("https://gitforwindows.org/", null));
+        pages.Should().Be(new ItemPages("https://gitforwindows.org/", null) { PageIsSite = true });
+        pages.Site.Should().Be("https://gitforwindows.org/", "WinGet's page is the project's homepage");
+        pages.PackagePage.Should().BeNull();
         transport.Calls.Single().Arguments.Should().Equal("show", "--id", "Git.Git", "--exact", "--accept-source-agreements", "--disable-interactivity");
     }
 
@@ -213,7 +248,7 @@ public sealed class PackagePagesTests
         var transport = new FakeTransport();
 
         (await PackagePages.LookUpAsync(Package("npm:prettier", PackageBackend.Mise), Context(transport))).Should().Be(new ItemPages("https://www.npmjs.com/package/prettier", null));
-        (await PackagePages.LookUpAsync(Toolchain("python"), Context(transport))).Should().Be(new ItemPages("https://www.python.org/downloads/", null));
+        (await PackagePages.LookUpAsync(Toolchain("python"), Context(transport))).Should().Be(new ItemPages("https://www.python.org/downloads/", null) { PageIsSite = true });
         transport.Calls.Should().BeEmpty();
     }
 }
