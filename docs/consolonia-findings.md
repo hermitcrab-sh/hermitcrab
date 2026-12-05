@@ -17,7 +17,7 @@ hand, and every workaround below is small and labelled in the code with its find
 | 2 | Unknown keys arrive as typed text; Ctrl/Alt+arrows are misdecoded | https://github.com/Consolonia/Consolonia/issues/704 | `LeakedEscapeFilter` (`src/HermitCrab.Ui/Shell/`) and `KeyTranslator` (`src/HermitCrab.Tui/Host/`), in front of every key (`Views/Shell/ShellWindow.axaml.cs`) |
 | 3 | Esc takes a second; Esc then an arrow is misread | https://github.com/Consolonia/Consolonia/issues/705 | None yet (the filter and translator keep a misread chord from acting) |
 | 4 | A border's partial thickness and corner radius are ignored | https://github.com/Consolonia/Consolonia/issues/707 | None needed: panes and cards have square corners (`Controls/Pane.cs`, `Views/Board/BoardColumnView.axaml`) |
-| 5 | A test console can't raise `Resized` | not filed | Reflection on the event's field (`tests/HermitCrab.Tui.Tests/Xaml/TestConsole.cs`) |
+| 5 | A `Resized` with no size change leaves the frame blank but for what repaints | not filed | The test console resizes only through `Size`, which raises `Resized` once and only on a change (`tests/HermitCrab.Tui.Tests/Xaml/TestConsole.cs`) |
 | 6 | `ConsoleBase`'s constructor sets `Console.TreatControlCAsInput` | not filed | None needed |
 | 7 | No theme for `TabStrip` / `TabStripItem` | not filed | Our own control themes (`Styles/HermitCrab.axaml`, "Tabs") |
 | 8 | A `ScrollViewer` theme of your own loses ↑↓ scrolling; the stock one gives a row and a column to its focus corner | not filed | `HcPaneScroller`, `BasedOn` Consolonia's theme (`Styles/HermitCrab.axaml`) |
@@ -145,14 +145,22 @@ on Consolonia's `Border` they're square (`┌─ … ─┐`), and HermitCrab ac
 The title still sits inside the top border, as the design wants, through the `Pane` control's template
 (`Controls/Pane.cs`). It's probably by design, but it's worth a sentence in Consolonia's docs.
 
-## 5. A test console can't raise `Resized`
+## 5. A `Resized` with no size change leaves the frame blank but for what repaints
 
 Consolonia's `DummyConsole` / `ConsoleBase` make a good headless test target: the tests render the real views into a
 `ConsoleBase` subclass and read each frame from `EndFrame(PixelBuffer)` (`tests/HermitCrab.Tui.Tests/Xaml/TestConsole.cs`).
-`ConsoleBase` has protected raisers for keys, text, mouse and focus, but not for `Resized`, so the test console sets
-`Size` and invokes the event's backing field by reflection. A protected `RaiseResized()` would make it supported. The
-narrow, compact and board tests rely on it (`tests/HermitCrab.Tui.Tests/Xaml/Board/`): resizing across 120 and 60
-columns in one window works through it, and Consolonia re-lays out correctly each time.
+
+`ConsoleWindowImpl` answers every `Resized` by replacing its `PixelBuffer` with a new, blank one. When the size really
+changed, Avalonia re-lays out and redraws the whole window into it. When it didn't, Avalonia sees no change, so only
+the regions that repaint later are drawn into the blank buffer, and every frame after it is blank elsewhere (a status
+bar's whole row, in the test that found it). The same goes for a second `Resized` after a real change.
+
+Setting `ConsoleBase.Size` raises `Resized` once, and only when the size changes, so a console that resizes only
+through it never gets there. The test console used to set `Size` and then raise the event again by reflection (this
+finding once read "a test console can't raise `Resized`", from before `Size` raised it); that second raise, and the one
+it made for a resize to the same size, made the TUI tests flaky on a loaded machine. It now only sets
+`Size`. A console that raises `Resized` itself without a size change would hit this in the app: `WindowsConsoleBuffer`
+raises it when the buffer, not the window, changes size. Not yet tried on Windows.
 
 ## 6. `ConsoleBase`'s constructor sets `Console.TreatControlCAsInput = true`
 

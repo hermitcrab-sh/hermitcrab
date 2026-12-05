@@ -1,4 +1,3 @@
-using System.Reflection;
 using Avalonia;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
@@ -55,17 +54,10 @@ internal sealed class TestConsole(ushort width, ushort height) : ConsoleBase(new
         }
     }
 
-    /// <summary>Resize as a terminal would: the new size, then Consolonia's resize event.</summary>
-    public void Resize(ushort columns, ushort rows)
-    {
-        Size = new PixelBufferSize(columns, rows);
-        // The event has no raiser a subclass can call (docs/consolonia-findings.md, finding 5); its backing field is
-        // the compiler's usual one.
-        var field = typeof(ConsoleBase).GetField("m_Resized", BindingFlags.Instance | BindingFlags.NonPublic)
-            ?? typeof(ConsoleBase).GetField("Resized", BindingFlags.Instance | BindingFlags.NonPublic)
-            ?? throw new InvalidOperationException("ConsoleBase's Resized event field moved.");
-        (field.GetValue(this) as Action)?.Invoke();
-    }
+    /// <summary>Resize as a terminal would. Consolonia's <c>Size</c> raises its resize event, and only when the size
+    /// changes: each one swaps in a blank buffer that only dirty regions repaint, so one more, or one for the same
+    /// size, would leave later frames partly blank (docs/consolonia-findings.md, finding 5).</summary>
+    public void Resize(ushort columns, ushort rows) => Size = new PixelBufferSize(columns, rows);
 
     /// <summary>Press and release a key. Call on the UI thread.</summary>
     public void Press(Key key, char character = '\0', RawInputModifiers modifiers = RawInputModifiers.None)

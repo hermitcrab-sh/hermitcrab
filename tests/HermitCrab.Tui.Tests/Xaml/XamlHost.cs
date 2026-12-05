@@ -1,5 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Rendering.Composition;
+using Avalonia.Rendering.Composition.Transport;
 using Avalonia.Threading;
 using Consolonia;
 using Consolonia.Core.Drawing.PixelBufferImplementation;
@@ -149,7 +151,10 @@ internal static class XamlHost
 
         public TestConsole Console { get; } = console;
 
-        /// <summary>Wait (up to 5 s) for a frame that satisfies <paramref name="ready"/>, and return it.</summary>
+        /// <summary>Wait (up to 5 s) for a frame that satisfies <paramref name="ready"/>, and return it
+        /// <see cref="Settled"/>: the first frame to show a change can predate the rest of it (a selection's shade, a
+        /// focused border), so the settled frame is returned when it still satisfies <paramref name="ready"/>, and
+        /// the matching one only when the state was passing (a spinner's frame).</summary>
         public async Task<Screen> WaitFor(Func<Screen, bool> ready, string what)
         {
             var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
@@ -159,7 +164,8 @@ internal static class XamlHost
                 last = Console.Latest;
                 if (last is not null && ready(last))
                 {
-                    return last;
+                    var settled = await Settled();
+                    return ready(settled) ? settled : last;
                 }
 
                 await Task.Delay(20);
@@ -179,15 +185,32 @@ internal static class XamlHost
         /// <summary>Wait for a frame showing <paramref name="text"/>.</summary>
         public Task<Screen> WaitFor(string text) => WaitFor(s => s.Find(text) is not null, $"`{text}`");
 
-        /// <summary>Wait for the frame after everything queued so far has rendered: the UI thread drained, then a
-        /// fresh frame.</summary>
+        /// <summary>Wait for the frame that shows everything done so far, and return it.</summary>
+        /// <remarks>Consolonia draws on its render timer's thread, not the UI thread, and Avalonia holds a new
+        /// compositor batch back until the last one is applied there, so neither a drained UI thread nor a sleep
+        /// means the frame is drawn. Below input priority, the UI thread has run the input, bindings, layout and its
+        /// own render pass queued before; the batch asked for then carries every change they made, and its
+        /// <see cref="CompositionBatch.Rendered"/> completes only after the render pass that drew it.</remarks>
         public async Task<Screen> Settled()
         {
-            await Ui(() => { });
-            var before = Console.Latest;
-            await Task.Delay(120);   // the render timer ticks every 30 ms
-            await Ui(() => { });
-            return Console.Latest ?? before ?? throw new AssertFailedException("Nothing rendered.");
+            var batch = await Dispatcher.UIThread.InvokeAsync(
+                () => ElementComposition.GetElementVisual(Window)?.Compositor.RequestCompositionBatchCommitAsync(),
+                DispatcherPriority.Background).GetTask();
+            if (batch is not null)
+            {
+                try
+                {
+                    // Continued on the thread pool: Rendered runs its continuations inline on the render thread.
+                    await batch.Rendered.ContinueWith(_ => { }, TaskScheduler.Default).WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                catch (TimeoutException)
+                {
+                    throw new AssertFailedException(
+                        $"Waited 5 s for the UI's changes to be drawn; the screen was:\n{Console.Latest?.Dump() ?? "(nothing rendered)"}");
+                }
+            }
+
+            return Console.Latest ?? throw new AssertFailedException("Nothing rendered.");
         }
 
         public async ValueTask DisposeAsync()
