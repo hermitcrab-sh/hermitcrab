@@ -126,8 +126,8 @@ public sealed class SetupRunTests
         var ready = await new SetupRun(transport, host).PrerequisitesAsync(yes: false);
 
         host.Said.Should().Contain($"             {Prerequisites.HomebrewInstaller}").And.Contain("             brew install chezmoi");
-        host.Asked.Should().Equal("Install Homebrew, chezmoi? You'll be asked for your password.");
-        transport.Calls.Should().NotContain(c => c.Interactive, "the answer was no");
+        host.Asked.Should().Equal("Install Homebrew and chezmoi now? Your Mac will ask for your password once.");
+        transport.Calls.Should().NotContain(c => c.Interactive || c.OnOutputLine != null, "the answer was no: no installer ran");
         ready.Should().BeFalse("chezmoi isn't here");
         host.Said.Should().Contain("HermitCrab needs chezmoi before it can set this machine up.");
     }
@@ -137,7 +137,7 @@ public sealed class SetupRunTests
     {
         var installed = false;
         var transport = new FakeTransport()
-            .Expect(c => c.Interactive, _ => { installed = true; return Results.Ok(); })
+            .Expect(c => c.Interactive || c.OnOutputLine != null, _ => { installed = true; return Results.Ok(); })
             .Expect(c => c.Arguments is ["-p"], Results.Ok("/Library/Developer/CommandLineTools\n"))
             .Expect("git", ["--version"], Results.Ok("git version 2.50.1\n"))
             .Expect(c => c.Executable.StartsWith("/opt/homebrew/bin/", StringComparison.Ordinal), _ => installed ? Results.Ok("/opt/homebrew\n") : Results.NotStarted())
@@ -265,7 +265,7 @@ public sealed class SetupRunTests
             Target = new Engine.Transport.TargetInfo(Engine.Transport.TargetOs.Windows, "Windows Server 2025", "x64", "winbox", "tester",
                 @"C:\Users\tester", Engine.Transport.SessionKind.Desktop, "Fake."),
         }
-            .Expect(c => c.Interactive, _ => { installed = true; return Results.Ok(); })
+            .Expect(c => c.Interactive || c.OnOutputLine != null, _ => { installed = true; return Results.Ok(); })
             .Expect("winget", ["--version"], Results.Ok("v1.12.350\n"))
             .Expect("git", ["--version"], Results.Ok("git version 2.56.0.windows.1\n"))
             .Expect("chezmoi", ["--version"], _ => installed && host.Path!.Contains(Links) ? Results.Ok("chezmoi version v2.73.1\n") : Results.NotStarted())

@@ -1,5 +1,6 @@
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Transport;
+using HermitCrab.Tui.Plain;
 
 namespace HermitCrab.Cli;
 
@@ -17,21 +18,23 @@ internal static class SetupCommand
             return 2;
         }
 
-        return await new SetupRun(transport, new ConsoleSetupHost()).RunAsync(options);
+        var target = await transport.DescribeAsync();
+        using var host = new ConsoleSetupHost(target.Os, banner: true, next: "Next, setup sets up your spec repo.");
+        host.Screen.ShowBanner();
+        return await new SetupRun(transport, host).RunAsync(options);
     }
 
     /// <summary>Before the TUI: install what's missing of HermitCrab's own prerequisites, in this terminal where their
-    /// installers can ask for a password. Says nothing when everything is there. When something failed, waits for ↵ so
-    /// what went wrong is read before the TUI covers it.</summary>
+    /// installers can ask for a password. Says nothing when everything is there. Otherwise waits for ↵ once it's done,
+    /// so how it went, and what went wrong, is read before the TUI covers it.</summary>
     public static async Task BeforeTuiAsync(ITransport transport)
     {
-        var host = new ConsoleSetupHost();
-        var said = false;
-        var counting = new CountingHost(host, () => said = true);
-        var ready = await new SetupRun(transport, counting).PrerequisitesAsync(yes: false);
-        if (said && !ready)
+        var target = await transport.DescribeAsync();
+        using var host = new ConsoleSetupHost(target.Os, banner: true, next: "Next, HermitCrab opens and walks you through your first run.");
+        var ready = await new SetupRun(transport, host).PrerequisitesAsync(yes: false);
+        if (host.Said || host.Screen.ShowedAnything)
         {
-            host.Pause("Press ↵ to open HermitCrab anyway.");
+            host.Pause(ready ? "Press ↵ to open HermitCrab." : "Press ↵ to open HermitCrab anyway.");
         }
     }
 
@@ -39,7 +42,8 @@ internal static class SetupCommand
     /// asking before applying, then wait for ↵. Returns what the status screen should say first.</summary>
     public static async Task<string> SetUpForTuiAsync(ITransport transport, string source)
     {
-        var host = new ConsoleSetupHost();
+        var target = await transport.DescribeAsync();
+        using var host = new ConsoleSetupHost(target.Os, banner: false, next: null);
         Console.WriteLine();
         var run = new SetupRun(transport, host);
         var code = await run.MachineAsync(source, new SetupOptions(Source: source));
@@ -89,10 +93,23 @@ internal static class SetupCommand
         }
     }
 
-    /// <summary>The terminal. Questions need one: piped or scripted, each is a no.</summary>
-    private sealed class ConsoleSetupHost : ISetupHost
+    /// <summary>The terminal. Questions need one: piped or scripted, each is a no. The prerequisite step is its
+    /// <see cref="PrerequisiteScreen"/>, whose installers' output goes to a <see cref="SetupLog"/>.</summary>
+    private sealed class ConsoleSetupHost(TargetOs os, bool banner, string? next) : ISetupHost, IDisposable
     {
-        public void Say(string text) => Console.WriteLine(text);
+        public PrerequisiteScreen Screen { get; } = new(Console.Out, TerminalLook.Detect(), os, AppVersion.Current,
+            () => SetupLog.Open(os, DateTimeOffset.Now), next, banner);
+
+        /// <summary>Something was said through <see cref="Say"/>.</summary>
+        public bool Said { get; private set; }
+
+        public IPrerequisiteView PrerequisiteView => Screen;
+
+        public void Say(string text)
+        {
+            Said = true;
+            Console.WriteLine(text);
+        }
 
         public bool Confirm(string question)
         {
@@ -139,27 +156,7 @@ internal static class SetupCommand
                 Console.ReadLine();
             }
         }
-    }
 
-    // Notes whether anything was said, so the TUI isn't held back when there was nothing to read.
-    private sealed class CountingHost(ISetupHost inner, Action said) : ISetupHost
-    {
-        public void Say(string text)
-        {
-            said();
-            inner.Say(text);
-        }
-
-        public bool Confirm(string question) => inner.Confirm(question);
-
-        public string? Choose(string question, IReadOnlyList<string> choices) => inner.Choose(question, choices);
-
-        public string? Path
-        {
-            get => inner.Path;
-            set => inner.Path = value;
-        }
-
-        public bool HasTerminal => inner.HasTerminal;
+        public void Dispose() => Screen.Dispose();
     }
 }

@@ -52,6 +52,9 @@ public static class Tokens
     public const string SshFg = "Hc.SshFg";
     public const string SshBg = "Hc.SshBg";
 
+    /// <summary>HermitCrab's own mark: the crab in the plain terminal's banner (Plain/Banner.cs).</summary>
+    public const string Brand = "Hc.Brand";
+
     /// <summary>Unified diff lines.</summary>
     public const string DiffHunk = "Hc.DiffHunk";
     public const string DiffAddFg = "Hc.DiffAddFg";

@@ -97,8 +97,9 @@ internal sealed class FakeTransport : ITransport
 
         var result = matched?.Invoke(request) ?? Results.Fail($"FakeTransport had no rule for `{request}`");
 
-        // Stream the scripted output line by line, the way the real runner does when asked to.
-        if (request.OnOutputLine is { } onLine)
+        // Stream the scripted output line by line, the way the real runner does when asked to. A command that never
+        // started printed nothing: its message is the runner's own.
+        if (request.OnOutputLine is { } onLine && result.Failure != CliFailure.NotStarted)
         {
             foreach (var line in (result.Stdout + result.Stderr).Split('\n', StringSplitOptions.RemoveEmptyEntries))
             {

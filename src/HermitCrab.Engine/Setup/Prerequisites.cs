@@ -19,7 +19,7 @@ public enum PrerequisiteState
     CantInstall,
 }
 
-/// <summary>One command an install runs, with the terminal: it may ask for a password.</summary>
+/// <summary>One command an install runs.</summary>
 /// <param name="Shown">The command as a person would type it, for the plan.</param>
 /// <param name="Executables">What to run, tried in turn until one starts: Homebrew isn't on PATH right after it's
 /// installed.</param>
@@ -28,6 +28,28 @@ public sealed record InstallCommand(string Shown, IReadOnlyList<string> Executab
 {
     /// <summary>Extra environment for the command.</summary>
     public IReadOnlyDictionary<string, string>? Environment { get; init; }
+
+    /// <summary>It runs with the terminal, because it asks for a password there (<c>sudo -v</c>). Every other install
+    /// command's output is collected and handed to <see cref="IInstallProgress.Output"/>, so the screen shows a tidy
+    /// line for it instead of an installer's hundreds; what it runs through <c>sudo</c> uses the password the command
+    /// before it took.</summary>
+    public bool UsesTerminal { get; init; }
+}
+
+/// <summary>How an install is going, for the screen and the log: each command as it starts, each line a collected one
+/// prints, and how each prerequisite's install ended. Called from one command at a time; <see cref="Output"/> from the
+/// command's output readers.</summary>
+public interface IInstallProgress
+{
+    /// <summary><paramref name="command"/>, one of <paramref name="item"/>'s, is about to run.</summary>
+    void Starting(Prerequisite item, InstallCommand command);
+
+    /// <summary>A line the running command printed. Never called for one that <see cref="InstallCommand.UsesTerminal"/>.</summary>
+    void Output(string line);
+
+    /// <summary><paramref name="item"/>'s commands are done: <paramref name="failure"/> is null when they all
+    /// succeeded, else what failed, for a person.</summary>
+    void Ended(Prerequisite item, string? failure);
 }
 
 /// <summary>A tool HermitCrab needs before it can do anything else, and how it would be installed.</summary>
@@ -71,8 +93,9 @@ public sealed record PrerequisiteOutcome(PrerequisitePlan After, IReadOnlyList<s
 /// with its own official installer, only after the user has seen the plan and said yes. Everything else still goes
 /// through chezmoi.
 ///
-/// <para>Each install command runs with the terminal (<see cref="CommandRequest.Interactive"/>), so it runs only in a
-/// plain terminal, before the TUI starts: Homebrew's installer and <c>sudo</c> ask for a password there.</para>
+/// <para>Installs run only in a plain terminal, before the TUI starts: <c>sudo</c> asks for the password there, with
+/// the terminal (<see cref="InstallCommand.UsesTerminal"/>), and the installers after it run with their output
+/// collected (<see cref="IInstallProgress"/>), using the password <c>sudo -v</c> took.</para>
 /// </summary>
 public static class Prerequisites
 {
@@ -126,7 +149,7 @@ public static class Prerequisites
                 : new Prerequisite(Homebrew, PrerequisiteState.Missing,
                     "Homebrew's official installer. It asks for your password, and installs the Xcode Command Line Tools, which include git.",
                     [
-                        new InstallCommand("sudo -v", ["sudo"], ["-v"]),
+                        SudoV,
                         // NONINTERACTIVE: the plan has already been confirmed, so the installer doesn't ask again; it uses the
                         // password sudo -v has just taken.
                         new InstallCommand(HomebrewInstaller, ["/bin/bash"], ["-c", HomebrewInstaller]) { Environment = new Dictionary<string, string> { ["NONINTERACTIVE"] = "1" } },
@@ -228,7 +251,7 @@ public static class Prerequisites
         var line = root ? install : $"sudo sh -c '{install}'";
         return new Prerequisite(Git, PrerequisiteState.Missing,
             root ? "Through your distribution's package manager." : "Through your distribution's package manager, with sudo: it asks for your password.",
-            [new InstallCommand(line, ["/bin/sh"], ["-c", line])]) { NeedsPassword = !root };
+            [new InstallCommand(line, ["/bin/sh"], ["-c", line]) { UsesTerminal = !root }]) { NeedsPassword = !root };
     }
 
     /// <summary>Whether this repo needs Homebrew on a Linux machine: its Brewfile, or this machine's profile's, has something
@@ -287,9 +310,12 @@ public static class Prerequisites
                     [LinuxInstaller])
                 : new Prerequisite(Homebrew, PrerequisiteState.Missing,
                     "Homebrew's official installer, into /home/linuxbrew/.linuxbrew. It asks for your password to create that folder.",
-                    [new InstallCommand("sudo -v", ["sudo"], ["-v"]), LinuxInstaller]) { NeedsPassword = true });
+                    [SudoV, LinuxInstaller]) { NeedsPassword = true });
         return new PrerequisitePlan(planned);
     }
+
+    // Asks for the password, with the terminal, once; what runs through sudo after it uses that.
+    private static InstallCommand SudoV { get; } = new("sudo -v", ["sudo"], ["-v"]) { UsesTerminal = true };
 
     private static InstallCommand LinuxInstaller { get; } =
         new(HomebrewInstaller, ["/bin/bash"], ["-c", HomebrewInstaller]) { Environment = new Dictionary<string, string> { ["NONINTERACTIVE"] = "1" } };
@@ -324,37 +350,66 @@ public static class Prerequisites
         var line = root ? install : $"sudo sh -c '{install}'";
         return new Prerequisite(BrewRequirements, PrerequisiteState.Missing,
             root ? $"{what} Through your distribution's package manager." : $"{what} Through your distribution's package manager, with sudo.",
-            [new InstallCommand(line, ["/bin/sh"], ["-c", line])]) { NeedsPassword = !root };
+            [new InstallCommand(line, ["/bin/sh"], ["-c", line]) { UsesTerminal = !root }]) { NeedsPassword = !root };
     }
 
-    /// <summary>Run each missing prerequisite's commands in order, with the terminal, then detect again. A command that
+    /// <summary>Run each missing prerequisite's commands in order, then detect again. A command that
     /// fails stops its own prerequisite's install and is reported; the rest still run, since chezmoi doesn't need git to
     /// install. <paramref name="currentPath"/> is this process's PATH, for <see cref="PrerequisiteOutcome.Path"/>.
+    /// <paramref name="progress"/> hears each command start, the lines it prints (all but <see cref="InstallCommand.UsesTerminal"/>'s,
+    /// which go to the terminal) and how each prerequisite ended.
     /// <paramref name="detectAgain"/> detects again for a plan other than <see cref="DetectAsync"/>'s (Homebrew on Linux).
     /// <paramref name="usePath"/> puts the refreshed PATH into effect for the commands started from here on, before detecting
     /// again: what an installer just put on the PATH is only found through it (chezmoi in WinGet's Links folder).</summary>
     public static async Task<PrerequisiteOutcome> InstallAsync(
-        ITransport transport, TargetInfo target, PrerequisitePlan plan, string? currentPath, Action<string>? onStep = null, CancellationToken ct = default,
+        ITransport transport, TargetInfo target, PrerequisitePlan plan, string? currentPath, IInstallProgress? progress = null, CancellationToken ct = default,
         Func<CancellationToken, Task<PrerequisitePlan>>? detectAgain = null, Action<string>? usePath = null)
     {
         var failures = new List<string>();
-        foreach (var item in plan.ToInstall)
+        // One with no commands of its own comes with another's (git with Homebrew's), and is found when detecting again.
+        foreach (var item in plan.ToInstall.Where(i => i.Install.Count > 0))
         {
+            // What installs through Homebrew can't once Homebrew's own install has failed.
+            if (item.Install.Any(c => c.Executables.SequenceEqual(ToolLocator.Brew))
+                && failures.Any(f => f.StartsWith(Homebrew + ":", StringComparison.Ordinal)))
+            {
+                failures.Add($"{item.Name}: it installs through Homebrew, which didn't install.");
+                progress?.Ended(item, failures[^1]);
+                continue;
+            }
+
+            string? failure = null;
             foreach (var command in item.Install)
             {
-                onStep?.Invoke($"Installing {item.Name}: {command.Shown}");
+                progress?.Starting(item, command);
+                // The last line it printed, in the order it printed them: stdout and stderr apart lose that order.
+                string? last = null;
                 var run = await ToolLocator.RunAsync(transport, command.Executables, exe => new CommandRequest(exe, command.Arguments)
                 {
-                    Interactive = true,
+                    Interactive = command.UsesTerminal,
+                    OnOutputLine = command.UsesTerminal ? null : line =>
+                    {
+                        if (line.Trim() is { Length: > 0 } said)
+                        {
+                            last = said;
+                        }
+
+                        progress?.Output(line);
+                    },
                     Timeout = InstallTimeout,
                     Environment = command.Environment,
                 }, ct).ConfigureAwait(false);
                 if (!run.Ok)
                 {
-                    failures.Add($"{item.Name}: `{command.Shown}` {(run.Failure == CliFailure.NotStarted ? "couldn't start" : "failed")}: {BackendResults.FirstLine(run.Message("no output"))}");
+                    // A collected installer's last words say why it stopped; its first are usually a banner.
+                    var said = command.UsesTerminal ? BackendResults.FirstLine(run.Message("no output")) : last ?? BackendResults.FirstLine(run.Message("no output"));
+                    failure = $"{item.Name}: `{command.Shown}` {(run.Failure == CliFailure.NotStarted ? "couldn't start" : "failed")}: {said}";
+                    failures.Add(failure);
                     break;
                 }
             }
+
+            progress?.Ended(item, failure);
         }
 
         var path = await PathAsync(transport, target, currentPath, ct).ConfigureAwait(false);
@@ -455,6 +510,25 @@ public static class Prerequisites
                 + $"Run setup as that account, or make it yours as Homebrew's own message suggests: sudo chown -R {target.User} {root} "
                 + "(the other account then can't install with it).";
     }
+
+    /// <summary>Why HermitCrab needs <paramref name="name"/>, in a few words, for the checklist.</summary>
+    public static string Purpose(string name) => name switch
+    {
+        Homebrew => "installs your apps and command-line tools",
+        WinGet => "installs your apps",
+        Git => "fetches your setup repo",
+        Chezmoi => "applies your dotfiles and setup scripts",
+        BrewRequirements => "what Homebrew needs to build",
+        _ => "",
+    };
+
+    /// <summary>"Homebrew, git and chezmoi".</summary>
+    public static string Listed(IEnumerable<string> names) => names.ToList() switch
+    {
+        [] => "",
+        [var one] => one,
+        var many => $"{string.Join(", ", many.Take(many.Count - 1))} and {many[^1]}",
+    };
 
     private static Prerequisite Present(string name, string version) => new(name, PrerequisiteState.Present, version, []);
 

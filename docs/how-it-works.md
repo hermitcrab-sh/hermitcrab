@@ -598,12 +598,30 @@ missing and the exact commands, and asking once:
 How it's run:
 
 - **Where:** before the TUI starts, in the plain terminal. `hermitcrab` with nothing to install says nothing and opens the
-  TUI. When an install failed, it waits for ↵ first, so you read why before the TUI covers it.
-- **Passwords:** each command runs with the terminal (`CommandRequest.Interactive`: nothing is redirected), so `sudo` and
-  the installers ask there. On a Mac, `sudo -v` asks for the password once, and Homebrew's installer then runs with
-  `NONINTERACTIVE=1`: you've already confirmed the plan, so it doesn't ask again, and its `sudo -n` uses the password
-  `sudo -v` took (read in Homebrew's `install.sh`, 2026-11-10). It also installs the Command Line Tools headlessly,
-  through `softwareupdate`.
+  TUI. Otherwise it waits for ↵ once it's done, so you read how it went, and why when an install failed, before the TUI
+  covers it.
+- **What you see** (`Tui/Plain/PrerequisiteScreen.cs`): a small banner (`Tui/Plain/Banner.cs`: a crab, the name, the
+  version `--version` gives and a welcome), then a checklist, one line per prerequisite with its mark, its state and why
+  HermitCrab needs it, then one question naming what will be installed and saying the Mac asks for the password once.
+  While they install, the checklist is drawn again in place with a live line: the latest line the current installer
+  printed, cut to the terminal's width, and the log's path. At the end it says they're all ready and what happens next.
+- **The log:** the output of every installer that runs collected (all but `sudo` and Linux's `sudo sh -c '…'`, below,
+  which have the terminal) goes to `~/Library/Logs/hermitcrab/setup-<time>.log` on macOS,
+  `%LOCALAPPDATA%\HermitCrab\Logs\` on Windows, and `$XDG_STATE_HOME/hermitcrab/logs` (`~/.local/state`) on Linux,
+  not to the screen. When one of those fails, its last 15 lines are shown, with the log's path. When the log can't be
+  written (the folder can't be made), the install goes on without one, and the failure tail is still shown.
+- **The terminal:** colour only when the output is a terminal and `NO_COLOR` isn't set (`COLORTERM=truecolor` gets
+  24-bit colour, anything else xterm's 256), every colour a theme token from `Themes/hermitcrab-nocturne.json`
+  (`Styles/ThemeColors.cs` reads the embedded preset); ASCII marks and an ASCII crab without a UTF-8 locale; and with no
+  terminal (piped, `TERM=dumb`) no escapes at all, each change a line of its own.
+- **Passwords:** `sudo -v` runs with the terminal (`InstallCommand.UsesTerminal`: nothing is redirected), so it asks for
+  the password once, there. The installers after it run with their output collected (`IInstallProgress`), but they keep
+  the terminal as their controlling terminal, so what they run through `sudo` uses the password `sudo -v` took, and a
+  prompt they write to `/dev/tty` still reaches you (`tests/e2e/collected-prompt-reaches-tty.sh` checks that, installing
+  nothing). On a Mac Homebrew's installer runs with `NONINTERACTIVE=1`: you've
+  already confirmed the plan, so it doesn't ask again, and its `sudo -n` uses that password (read in Homebrew's
+  `install.sh`, 2026-11-10). It also installs the Command Line Tools headlessly, through `softwareupdate`. On Linux the
+  distribution's `sudo sh -c '…'` keeps the terminal, since it asks for the password itself.
 - **Git on a Mac** is checked with `xcode-select -p` before `git` is run: without the Command Line Tools, `/usr/bin/git` is
   a stub that opens Apple's install dialog.
 - **Afterwards** each is detected again, and what was installed goes on this process's PATH, so chezmoi and the scripts it

@@ -23,6 +23,9 @@ public interface ISetupHost
     /// <summary>There's a terminal the commands HermitCrab starts can ask in: chezmoi about a file changed here, an
     /// installer for a password.</summary>
     bool HasTerminal { get; }
+
+    /// <summary>How the prerequisite step is shown; null says it as lines (<see cref="PrerequisiteLines"/>).</summary>
+    IPrerequisiteView? PrerequisiteView => null;
 }
 
 /// <summary>What <c>hermitcrab setup</c> was asked to do.</summary>
@@ -144,53 +147,39 @@ public sealed class SetupRun(ITransport transport, ISetupHost host)
         return plan.CanSetUp;
     }
 
-    // Show what's here and what isn't, with the commands that install it; ask once; install, put what was installed on the
-    // PATH, and say what failed. What's here afterwards, detected again with detectAgain.
+    // Show what's here and what isn't; ask once; install, put what was installed on the PATH, and say how it went.
+    // What's here afterwards, detected again with detectAgain.
     private async Task<PrerequisitePlan> OfferAsync(
         PrerequisitePlan plan, string title, bool yes, Func<CancellationToken, Task<PrerequisitePlan>> detectAgain, CancellationToken ct)
     {
         var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
-        host.Say(title);
-        foreach (var item in plan.Items)
-        {
-            host.Say(item.State switch
-            {
-                PrerequisiteState.Present => $"  ok       {item.Name}: {item.Detail}",
-                PrerequisiteState.Missing => $"  install  {item.Name}: {item.Detail}",
-                _ => $"  missing  {item.Name}: {item.Detail}",
-            });
-            foreach (var command in item.State == PrerequisiteState.Missing ? item.Install : [])
-            {
-                host.Say($"             {command.Shown}");
-            }
-        }
-
+        var view = host.PrerequisiteView ?? new PrerequisiteLines(host);
+        view.Plan(title, plan);
         if (plan.ToInstall.Count > 0)
         {
-            var question = $"Install {string.Join(", ", plan.ToInstall.Select(i => i.Name))}?{(plan.NeedsPassword ? " You'll be asked for your password." : "")}";
-            if (yes || host.Confirm(question))
+            if (yes || host.Confirm(Question(plan, target)))
             {
                 // The fresh PATH goes into effect before detecting again, and stays for the rest of the run.
-                var outcome = await Prerequisites.InstallAsync(transport, target, plan, host.Path, host.Say, ct, detectAgain, usePath: p => host.Path = p).ConfigureAwait(false);
-
-                foreach (var failure in outcome.Failures)
-                {
-                    host.Say($"Failed: {failure}");
-                }
-
+                var outcome = await Prerequisites.InstallAsync(transport, target, plan, host.Path, view, ct, detectAgain, usePath: p => host.Path = p).ConfigureAwait(false);
+                view.Finished(plan, outcome);
                 plan = outcome.After;
-                if (outcome.Failures.Count == 0)
-                {
-                    host.Say($"Installed {string.Join(", ", plan.Items.Select(i => i.Name))}.");
-                }
             }
             else
             {
-                host.Say("Nothing was installed.");
+                view.Declined();
             }
         }
 
         return plan;
+    }
+
+    // What will be installed, and whether there's a password to type, said plainly before anything is.
+    internal static string Question(PrerequisitePlan plan, TargetInfo target)
+    {
+        var password = !plan.NeedsPassword ? ""
+            : target.Os == TargetOs.MacOS ? " Your Mac will ask for your password once."
+            : " You'll be asked for your password once.";
+        return $"Install {Prerequisites.Listed(plan.ToInstall.Select(i => i.Name))} now?{password}";
     }
 
     /// <summary>Steps 3 and 4, then the status: put the package scripts first, add the shell's lines, check, show the

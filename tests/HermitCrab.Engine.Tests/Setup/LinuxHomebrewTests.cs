@@ -142,7 +142,7 @@ public sealed class LinuxHomebrewTests
         foreach (var (items, wanted) in new[] { (new[] { Ripgrep }, true), ([Ghostty], false), ([Setting], false) })
         {
             var transport = CleanDebian()
-                .Expect(c => c.Interactive, Results.Ok())
+                .Expect(c => c.Interactive || c.Arguments.Contains(Prerequisites.HomebrewInstaller), Results.Ok())
                 .Expect(c => c.Arguments.Contains("managed"), Results.Ok(""))
                 .Expect(c => c.Arguments.Contains("status"), Results.Ok(""))
                 .Expect(c => c.Arguments.Contains("dump"), Results.Ok("""{ "entryState": {}, "scriptState": {} }"""))
@@ -152,7 +152,7 @@ public sealed class LinuxHomebrewTests
 
             await new SetupRun(transport, new YesHost()).MachineAsync(workspace, new SetupOptions(Yes: true));
 
-            transport.Calls.Any(c => c.Interactive && c.Arguments.Contains(Prerequisites.HomebrewInstaller))
+            transport.Calls.Any(c => c.Arguments.Contains(Prerequisites.HomebrewInstaller))
                 .Should().Be(wanted, $"for {string.Join(", ", items.Select(i => i.Id))}");
         }
     }

@@ -62,25 +62,59 @@ public sealed class PrerequisitesTests
         transport.Calls.Should().NotContain(c => c.Executable == "git");
     }
 
+    /// <summary>sudo -v asks for the password with the terminal; the installers after it run with their output
+    /// collected for the screen and the log, using that password.</summary>
     [TestMethod]
-    public async Task Installing_runs_each_command_with_the_terminal_in_order_then_detects_again()
+    public async Task Installing_runs_each_command_in_order_with_only_sudo_on_the_terminal_then_detects_again()
     {
         var transport = CleanMac();
         var plan = await Prerequisites.DetectAsync(transport, transport.Target);
+        var progress = new Progress();
 
-        var outcome = await Prerequisites.InstallAsync(transport, transport.Target, plan, "/usr/bin:/bin");
+        var outcome = await Prerequisites.InstallAsync(transport, transport.Target, plan, "/usr/bin:/bin", progress);
 
         outcome.Failures.Should().BeEmpty();
         outcome.After.IsComplete.Should().BeTrue();
         // Bare `brew` is tried first and doesn't start: the installer doesn't put it on this process's PATH.
-        var installs = transport.Calls.Where(c => c.Interactive && c.Executable != "brew").ToList();
-        installs.Select(c => c.ToString()).Should().Equal(
-            "sudo -v", $"/bin/bash -c {Prerequisites.HomebrewInstaller}", "/opt/homebrew/bin/brew install chezmoi");
+        var installs = transport.Calls.Where(c => c.Timeout == TimeSpan.FromMinutes(60) && c.Executable != "brew").ToList();
+        installs.Select(c => (c.ToString(), c.Interactive)).Should().Equal(
+            ("sudo -v", true), ($"/bin/bash -c {Prerequisites.HomebrewInstaller}", false), ("/opt/homebrew/bin/brew install chezmoi", false));
         installs[1].Environment.Should().Contain("NONINTERACTIVE", "1", "the plan was confirmed once; the installer uses sudo -v's password");
-        transport.Calls.Where(c => !c.Interactive).Should().OnlyContain(
+        installs.Skip(1).Should().OnlyContain(c => c.OnOutputLine != null);
+        transport.Calls.Where(c => !c.Interactive && c.OnOutputLine == null).Should().OnlyContain(
             c => c.Arguments.Contains("--version") || c.Arguments.Contains("--prefix") || c.Arguments.Contains("-p") || c.Arguments.Contains("-s")
                 || c.Arguments.Any(a => a.StartsWith("test -w", StringComparison.Ordinal)),
-            "nothing but a probe (a version, a prefix, write access, path_helper's PATH) runs without the terminal");
+            "nothing but a probe (a version, a prefix, write access, path_helper's PATH) runs without the terminal or the progress");
+        progress.Said.Should().Equal("start Homebrew: sudo -v", $"start Homebrew: {Prerequisites.HomebrewInstaller}", "ended Homebrew",
+            "start chezmoi: brew install chezmoi", "ended chezmoi");
+    }
+
+    /// <summary>A collected installer's first lines are a banner; its last say why it stopped.</summary>
+    [TestMethod]
+    public async Task A_collected_installer_that_fails_is_named_with_its_last_line_and_its_lines_reach_the_progress()
+    {
+        var transport = new FakeTransport()
+            .Expect("sudo", ["-v"], Results.Ok())
+            .Expect(c => c.Executable == "/bin/bash", Results.Fail("", 1, "==> Checking for `sudo` access\n==> Downloading Command Line Tools\nFailed during: /usr/bin/sudo /usr/sbin/softwareupdate -i\n"))
+            .Expect(c => c.Arguments is ["--version"] or ["--prefix"] or ["-p"] or ["-s"], Results.NotStarted());
+        var plan = await Prerequisites.DetectAsync(transport, transport.Target);
+        var progress = new Progress();
+
+        var outcome = await Prerequisites.InstallAsync(transport, transport.Target, plan, "/usr/bin", progress);
+
+        outcome.Failures.Should().Contain($"Homebrew: `{Prerequisites.HomebrewInstaller}` failed: Failed during: /usr/bin/sudo /usr/sbin/softwareupdate -i");
+        progress.Said.Should().Contain("==> Downloading Command Line Tools").And.Contain(s => s.StartsWith("ended Homebrew: Homebrew: `", StringComparison.Ordinal));
+    }
+
+    private sealed class Progress : IInstallProgress
+    {
+        public List<string> Said { get; } = [];
+
+        public void Starting(Prerequisite item, InstallCommand command) => Said.Add($"start {item.Name}: {command.Shown}");
+
+        public void Output(string line) => Said.Add(line);
+
+        public void Ended(Prerequisite item, string? failure) => Said.Add(failure is null ? $"ended {item.Name}" : $"ended {item.Name}: {failure}");
     }
 
     /// <summary>Homebrew's installer doesn't put brew on this process's PATH, so chezmoi, and the scripts it runs, wouldn't
@@ -108,7 +142,7 @@ public sealed class PrerequisitesTests
     }
 
     [TestMethod]
-    public async Task A_failed_install_says_which_command_and_stops_that_prerequisite_but_not_the_others()
+    public async Task A_failed_install_says_which_command_and_stops_that_prerequisite_and_what_installs_through_it()
     {
         var transport = new FakeTransport()
             .Expect("sudo", ["-v"], Results.Fail("Sorry, try again.\nsudo: 3 incorrect password attempts", 1))
@@ -119,7 +153,8 @@ public sealed class PrerequisitesTests
 
         outcome.Failures.Should().Contain(f => f.StartsWith("Homebrew: `sudo -v`", StringComparison.Ordinal) && f.Contains("Sorry, try again."));
         transport.Calls.Should().NotContain(c => c.Executable == "/bin/bash", "the installer isn't run once sudo has failed");
-        outcome.Failures.Should().Contain(f => f.StartsWith("chezmoi:", StringComparison.Ordinal), "it was tried, and isn't here");
+        outcome.Failures.Should().Contain("chezmoi: it installs through Homebrew, which didn't install.");
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("chezmoi"), "there's no brew to run it");
     }
 
     [TestMethod]
@@ -152,9 +187,11 @@ public sealed class PrerequisitesTests
 
         plan.Items.Select(i => (i.Name, i.State)).Should().Equal(
             ("WinGet", PrerequisiteState.Present), ("git", PrerequisiteState.Missing), ("chezmoi", PrerequisiteState.Missing));
-        transport.Calls.Where(c => c.Interactive).Select(c => c.ToString()).Should().Equal(
+        var installs = transport.Calls.Where(c => c.Executable == "winget" && c.Arguments[0] == "install").ToList();
+        installs.Select(c => c.ToString()).Should().Equal(
             "winget install --id Git.Git -e --source winget --accept-package-agreements --accept-source-agreements",
             "winget install --id twpayne.chezmoi -e --source winget --accept-package-agreements --accept-source-agreements");
+        installs.Should().OnlyContain(c => !c.Interactive, "WinGet asks nothing in the terminal: Windows asks to allow it in a window of its own");
         outcome.After.IsComplete.Should().BeTrue();
         outcome.Path.Should().Be(@"C:\Windows;C:\Program Files\Git\cmd;C:\Users\tester\AppData\Local\Microsoft\WinGet\Links",
             "installers write PATH to the registry, which this process never sees");

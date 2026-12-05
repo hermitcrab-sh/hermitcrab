@@ -1,4 +1,3 @@
-using System.Reflection;
 using HermitCrab.Cli;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
@@ -36,13 +35,8 @@ switch (args)
         return await FixCommand.RunAsync(transport, Options.Parse(rest));
 
     case ["--version"]:
-    {
-        // The csproj's <Version>, which shiprig bumps. The SDK appends "+<commit>" to the informational version.
-        var version = typeof(Program).Assembly
-            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
-        Console.WriteLine($"hermitcrab {version.Split('+')[0]}");
+        Console.WriteLine($"hermitcrab {AppVersion.Current}");
         return 0;
-    }
 
     case ["info"]:
     {

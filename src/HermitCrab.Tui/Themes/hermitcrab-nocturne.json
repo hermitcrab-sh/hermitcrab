@@ -47,6 +47,8 @@
     "Hc.SshFg":       "#6AC5E8",
     "Hc.SshBg":       "#0A3341",
 
+    "Hc.Brand":       "#F47A81",
+
     "Hc.DiffHunk":    "#6AC5E8",
     "Hc.DiffAddFg":   "#72CF8E",
     "Hc.DiffAddBg":   "#16321F",
