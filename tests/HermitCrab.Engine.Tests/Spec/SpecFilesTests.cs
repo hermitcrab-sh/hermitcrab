@@ -100,4 +100,68 @@ public sealed class SpecFilesTests
 
         SpecFiles.ItemLines(file, text, usage).Should().Equal(6);
     }
+
+    private static readonly SpecFile Mise = new(SpecFileGroup.Mise, "dot_config/mise/config.toml.tmpl", true, "every machine");
+
+    [TestMethod]
+    public void A_templates_profile_blocks_are_their_profiles_and_the_rest_isnt_marked()
+    {
+        var lines = SpecFiles.ProfileLines(Mise, """
+            [tools]
+            node = "22"
+            {{- if eq .profile "work" }}
+            terraform = "1.9"
+            {{ if .ci }}
+            act = "latest"
+            {{ end }}
+            {{- end }}
+            {{ if or (eq .profile "work") (eq "home" .profile) -}}
+            gh = "2"
+            {{ else }}
+            jq = "1"
+            {{ end }}
+            {{ if eq .profile "work" }}aws = "2"{{ end }}
+            {{ if and (eq .profile "work") .ci }}
+            kubectl = "1"
+            {{ end }}
+            {{ if eq .os "darwin" }}
+            swift = "6"
+            {{ else if eq .profile "home" }}
+            zig = "0.13"
+            {{ end }}
+            """);
+
+        lines.Should().BeEquivalentTo(new Dictionary<int, IReadOnlyList<string>>
+        {
+            [4] = ["work"],
+            [6] = ["work"],
+            [10] = ["work", "home"],
+            [21] = ["home"],
+        });
+    }
+
+    [TestMethod]
+    public void A_spec_items_profiles_mark_its_entrys_lines()
+    {
+        var lines = SpecFiles.ProfileLines(new SpecFile(SpecFileGroup.Spec, "hermitcrab.yaml", true, "every machine"), """
+            items:
+              - id: ripgrep
+                kind: package
+                backend: brew
+
+              - id: docker
+                kind: package
+                backend: brew
+                profiles: [work, home]
+            """);
+
+        lines.Keys.Should().BeEquivalentTo([6, 7, 8, 9]);
+        lines[6].Should().Equal("work", "home");
+    }
+
+    [TestMethod]
+    public void A_file_of_any_other_kind_has_no_lines_of_its_own_profiles()
+    {
+        SpecFiles.ProfileLines(Mise with { Group = SpecFileGroup.Packages }, "{{ if eq .profile \"work\" }}\nbrew \"x\"\n{{ end }}\n").Should().BeEmpty();
+    }
 }

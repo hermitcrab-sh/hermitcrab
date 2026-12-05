@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Fix;
@@ -31,6 +32,15 @@ public enum SpecFileGroup
 /// <param name="For">Which machines it's for, in words: <c>work profile · macOS and Linux</c>.</param>
 public sealed record SpecFile(SpecFileGroup Group, string Path, bool Applies, string For)
 {
+    /// <summary>The profiles the whole file is for: a profile's Brewfile or WinGet configuration, or the script of a
+    /// setting with <c>profiles:</c>. Empty for a file every machine has.</summary>
+    public IReadOnlyList<string> Profiles { get; init; } = [];
+
+    public bool Equals(SpecFile? other) => other is not null && Group == other.Group && Path == other.Path && Applies == other.Applies
+        && For == other.For && Profiles.SequenceEqual(other.Profiles, StringComparer.Ordinal);
+
+    public override int GetHashCode() => HashCode.Combine(Group, Path, Applies, For, Profiles.Count);
+
     /// <summary>The file's name, without its folders; a script's is the name chezmoi runs it by (<c>install-packages.sh</c>),
     /// since its source names share their long <c>run_onchange_before_</c> start.</summary>
     public string Name => Group == SpecFileGroup.Scripts && ChezmoiScript.FromSourcePath(Path) is { } script
@@ -61,7 +71,7 @@ public sealed record ChangedLines(IReadOnlySet<int> Changed, IReadOnlyDictionary
 /// chezmoi names it, the scripts <see cref="RepoSetup"/>, <see cref="ToolchainScripts"/> and a setting's <c>apply:</c>
 /// name), never a guess at a path. "Changed" is the save step's: <c>git status --porcelain</c>, the fleet file left out.
 /// </summary>
-public static class SpecFiles
+public static partial class SpecFiles
 {
     private const string BrewOses = "macOS and Linux";
     private const string Everywhere = "every machine";
@@ -82,9 +92,9 @@ public static class SpecFiles
         var profiles = Workspace.ProfileFileProfiles(profile, workspace.RepoProfiles,
             workspace.Items.SelectMany(i => i.Item.Profiles).Concat(workspace.Items.Select(i => i.Native?.Profile).OfType<string>()), os).ToList();
         bool Mine(string p) => profile is not null && sameFile.Equals(p, profile);
-        candidates.AddRange(profiles.Select(p => new SpecFile(SpecFileGroup.Packages, Profiles.BrewfileName(p), os != TargetOs.Windows && Mine(p), $"{p} profile · {BrewOses}")));
+        candidates.AddRange(profiles.Select(p => new SpecFile(SpecFileGroup.Packages, Profiles.BrewfileName(p), os != TargetOs.Windows && Mine(p), $"{p} profile · {BrewOses}") { Profiles = [p] }));
         candidates.Add(new SpecFile(SpecFileGroup.Packages, Workspace.WingetConfigurationName, os == TargetOs.Windows, "Windows"));
-        candidates.AddRange(profiles.Select(p => new SpecFile(SpecFileGroup.Packages, Profiles.WingetConfigurationName(p), os == TargetOs.Windows && Mine(p), $"{p} profile · Windows")));
+        candidates.AddRange(profiles.Select(p => new SpecFile(SpecFileGroup.Packages, Profiles.WingetConfigurationName(p), os == TargetOs.Windows && Mine(p), $"{p} profile · Windows") { Profiles = [p] }));
 
         if (await new RepoActions(workspace).MiseConfigSourceAsync(ct).ConfigureAwait(false) is { } mise && Relative(context.SourceDirectory, mise) is { } miseSource)
         {
@@ -111,7 +121,7 @@ public static class SpecFiles
         {
             var forOs = setting.Apply!.Contains(".ps1", StringComparison.Ordinal) ? TargetOs.Windows : (TargetOs?)null;
             var applies = setting.AppliesTo(os) && setting.AppliesToProfile(profile) && (forOs == TargetOs.Windows) == (os == TargetOs.Windows);
-            candidates.Add(new SpecFile(SpecFileGroup.Scripts, setting.Apply, applies, $"{setting.Id} · {SettingFor(setting)}"));
+            candidates.Add(new SpecFile(SpecFileGroup.Scripts, setting.Apply, applies, $"{setting.Id} · {SettingFor(setting)}") { Profiles = setting.Profiles });
         }
 
         var found = new List<SpecFile>();
@@ -261,6 +271,93 @@ public static class SpecFiles
 
         static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>
+    /// The lines of <paramref name="file"/> (whose text is <paramref name="text"/>) that are for some profiles only, by
+    /// 1-based line, beyond what the whole file is for: in <c>hermitcrab.yaml</c> each entry with <c>profiles:</c>, its
+    /// lines; in mise's config, read as the source has it (a template, unrendered), the lines inside
+    /// <c>{{ if eq .profile "work" }}…{{ end }}</c>. Lines not listed are for whatever the file is for.
+    /// </summary>
+    public static IReadOnlyDictionary<int, IReadOnlyList<string>> ProfileLines(SpecFile file, string text)
+    {
+        var lines = text.Split('\n');
+        var found = new Dictionary<int, IReadOnlyList<string>>();
+        switch (file.Group)
+        {
+            case SpecFileGroup.Spec:
+                foreach (var item in SpecLoader.Parse(text).Spec?.Items ?? [])
+                {
+                    if (item is { Profiles.Count: > 0, Location: { } at })
+                    {
+                        foreach (var line in Block(lines, at))
+                        {
+                            found[line] = item.Profiles;
+                        }
+                    }
+                }
+
+                break;
+
+            case SpecFileGroup.Mise:
+                TemplateProfiles(lines, found);
+                break;
+        }
+
+        return found;
+    }
+
+    // A chezmoi template's lines inside an `if` that tests only .profile (eq .profile "a", or'd together): those
+    // profiles'. Any other block (if, with, range) leaves the profile it's in as it was; an `else` of a profile's `if`
+    // isn't any profile we can name, so its lines are left unmarked. A line of actions alone ({{ end }}) isn't marked,
+    // and neither is a block on one line.
+    private static void TemplateProfiles(string[] lines, Dictionary<int, IReadOnlyList<string>> found)
+    {
+        var open = new List<IReadOnlyList<string>?>();
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var actions = TemplateAction().Matches(lines[i]);
+            if (open.LastOrDefault(p => p is not null) is { } profiles && TemplateAction().Replace(lines[i], "").Trim().Length > 0)
+            {
+                found[i + 1] = profiles;
+            }
+
+            foreach (Match action in actions)
+            {
+                var body = action.Groups["body"].Value;
+                var word = body.Split([' ', '\t', '('], 2)[0];
+                switch (word)
+                {
+                    case "if":
+                        open.Add(ProfileTest(body[2..]));
+                        break;
+                    case "with" or "range" or "block" or "define":
+                        open.Add(null);
+                        break;
+                    case "else" when open.Count > 0:
+                        open[^1] = body.StartsWith("else if ", StringComparison.Ordinal) ? ProfileTest(body["else if ".Length..]) : null;
+                        break;
+                    case "end" when open.Count > 0:
+                        open.RemoveAt(open.Count - 1);
+                        break;
+                }
+            }
+        }
+    }
+
+    // The profiles a condition made only of eq .profile "a" tests (or'd together) names; null for any other condition.
+    private static IReadOnlyList<string>? ProfileTest(string condition)
+    {
+        var profiles = ProfileEquals().Matches(condition).Select(m => m.Groups["a"].Success ? m.Groups["a"].Value : m.Groups["b"].Value).Distinct().ToList();
+        var rest = ProfileEquals().Replace(condition, " ").Replace("or", " ", StringComparison.Ordinal);
+        return profiles.Count > 0 && rest.All(c => c is ' ' or '\t' or '(' or ')') ? profiles : null;
+    }
+
+    [GeneratedRegex(@"\{\{-?\s*(?<body>(?:[^}""]|""(?:[^""\\]|\\.)*""|\}(?!\}))*?)\s*-?\}\}")]
+    private static partial Regex TemplateAction();
+
+
+    [GeneratedRegex(@"eq\s+(?:\$?\.profile\s+""(?<a>[^""]*)""|""(?<b>[^""]*)""\s+\$?\.profile)")]
+    private static partial Regex ProfileEquals();
 
     // A YAML list entry's lines: from where its mapping starts, on through the lines indented at least as far as its
     // keys (and blank lines and comments between them), less the blank lines and comments that lead into what follows.

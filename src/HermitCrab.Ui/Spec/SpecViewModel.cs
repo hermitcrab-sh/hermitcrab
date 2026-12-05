@@ -12,6 +12,25 @@ public enum SpecPane
     Content = 2,
 }
 
+/// <summary>Which profile's part of the spec the Spec view shows (<c>p</c> steps through them): all of it, what every
+/// machine has, or one profile's.</summary>
+/// <param name="Profile">The profile; null for all or for every machine.</param>
+/// <param name="Shared">What every machine has: the files and lines with no profile.</param>
+public sealed record ProfileFilter(string? Profile, bool Shared)
+{
+    public static readonly ProfileFilter All = new(null, false);
+
+    public static readonly ProfileFilter EveryMachine = new(null, true);
+
+    public static ProfileFilter For(string profile) => new(profile, false);
+
+    public bool IsAll => Profile is null && !Shared;
+
+    /// <summary>Whether something for <paramref name="profiles"/> (empty: every machine) shows under this filter.</summary>
+    public bool Matches(IReadOnlyList<string> profiles) =>
+        IsAll || (Shared ? profiles.Count == 0 : profiles.Contains(Profile!, StringComparer.Ordinal));
+}
+
 /// <summary>A group of the <c>[1] Files</c> tree (Spec, Packages, mise, chezmoi scripts), or one file in it.</summary>
 public sealed partial class SpecNode : ObservableObject
 {
@@ -49,6 +68,15 @@ public sealed partial class SpecNode : ObservableObject
     [ObservableProperty]
     private string _mark = "";
 
+    /// <summary>The profiles the file is for, beside its mark: <c>work</c>, or <c>shared</c> for every machine. Blank
+    /// in a repo without profiles, and for a group.</summary>
+    [ObservableProperty]
+    private string _tag = "";
+
+    /// <summary>The file is for this machine's profile: its tag is drawn in the accent.</summary>
+    [ObservableProperty]
+    private bool _isMine;
+
     /// <summary>The group's words above the files, or a file's: what it is and who it's for.</summary>
     public static string GroupLabel(SpecFileGroup group) => group switch
     {
@@ -83,6 +111,19 @@ public sealed record SpecLine(int Number, string Text, bool IsItem, bool IsChang
 
     /// <summary>The change column shows lines taken out, not a line added.</summary>
     public bool ShowsRemoval => !IsChanged && RemovedBefore > 0;
+
+    /// <summary>The profiles the line is for: its item's, its template block's, else the file's. Empty: every machine.</summary>
+    public IReadOnlyList<string> Profiles { get; init; } = [];
+
+    /// <summary>The profiles at the right of the first line of an item or block that's for other profiles than the
+    /// file; blank on the rest.</summary>
+    public string Tag { get; init; } = "";
+
+    /// <summary>The tag names this machine's profile: drawn in the accent.</summary>
+    public bool IsMine { get; init; }
+
+    /// <summary>Not for the profile filter's choice: drawn muted.</summary>
+    public bool IsMuted { get; init; }
 }
 
 /// <summary>
@@ -95,7 +136,13 @@ public sealed record SpecLine(int Number, string Text, bool IsItem, bool IsChang
 /// </summary>
 public sealed partial class SpecViewModel(StatusViewModel status) : ObservableObject
 {
+    /// <summary>A file's tag, and the filter's name, for what every machine has: one short word, so a tag leaves the
+    /// wide tree's 40 columns to the file names.</summary>
+    public const string Shared = "shared";
+
     private readonly Dictionary<string, string> _texts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, IReadOnlyDictionary<int, IReadOnlyList<string>>> _profileLines = new(StringComparer.Ordinal);
+    private IReadOnlyList<SpecFile> _files = [];
     private IReadOnlyDictionary<string, FileChange>? _changes;
     private Task _showing = Task.CompletedTask;
     private int _version;
@@ -150,6 +197,35 @@ public sealed partial class SpecViewModel(StatusViewModel status) : ObservableOb
     [ObservableProperty]
     private bool _isLoading;
 
+    /// <summary>Which profile's part of the spec shows; <c>p</c> steps it.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FilterLabel), nameof(FilesCaption))]
+    private ProfileFilter _filter = ProfileFilter.All;
+
+    /// <summary>The repo's profiles, as <c>p</c> steps through them: the config template's, then any other a file, an
+    /// item or a template block names. Empty in a repo without profiles, where the view is as it was without them.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasProfiles), nameof(FilesCaption))]
+    private IReadOnlyList<string> _profiles = [];
+
+    public bool HasProfiles => Profiles.Count > 0;
+
+    /// <summary>This machine's profile, which its tags and the filter mark.</summary>
+    public string? MachineProfile => status.Profile;
+
+    /// <summary>The filter in words: <c>all</c>, <c>shared</c>, <c>work</c>, <c>work (this machine)</c>.</summary>
+    public string FilterLabel => Filter switch
+    {
+        { IsAll: true } => "all",
+        { Shared: true } => Shared,
+        { Profile: var p } => p == MachineProfile ? $"{Printable(p!)} (this machine)" : Printable(p!),
+    };
+
+    /// <summary>The files pane's caption: the filter, in a repo with profiles.</summary>
+    public string FilesCaption => HasProfiles ? $"p profile: {FilterLabel}" : "";
+
+    private static string Printable(string profile) => Engine.Spec.Profiles.Printable(profile);
+
     /// <summary>The repo-relative path of the file on show; null for a group.</summary>
     public string? SelectedPath => Selected?.File?.Path;
 
@@ -173,19 +249,19 @@ public sealed partial class SpecViewModel(StatusViewModel status) : ObservableOb
             var files = await SpecFiles.ListAsync(workspace, ct);
             _changes = await SpecFiles.ChangesAsync(workspace.Context, ct);
             _texts.Clear();
-            Sync(files);
+            _profileLines.Clear();
+            _files = files;
+            await ReadProfilesAsync(workspace, ct);
+            Sync(_files.Where(Shows).ToList());
 
             var choice = Prefer is { } preferred ? FindFile(preferred) : null;
             Prefer = null;
             choice ??= await HoldingSelectionAsync(ct) ?? (SelectedPath is { } path ? FindFile(path) : null) ?? FirstFile();
             if (choice is null)
             {
-                _selected = null;
-                OnPropertyChanged(nameof(Selected));
-                Lines = [];
-                ContentTitle = "[2] File";
-                Caption = "";
-                About = $"No {SpecLoader.FileName}, Brewfile, WinGet configuration or HermitCrab script in {status.SourceDisplay} yet.";
+                ShowNothing(_files.Count > 0
+                    ? NothingForFilter
+                    : $"No {SpecLoader.FileName}, Brewfile, WinGet configuration or HermitCrab script in {status.SourceDisplay} yet.");
                 return;
             }
 
@@ -237,6 +313,106 @@ public sealed partial class SpecViewModel(StatusViewModel status) : ObservableOb
         }
     }
 
+    /// <summary>Step the profile filter <paramref name="step"/> along all, every machine and each profile, round the
+    /// end: the tree keeps the files with something for it, and the file on show mutes the lines without.</summary>
+    public async Task CycleProfileAsync(int step = 1)
+    {
+        if (!HasProfiles)
+        {
+            return;
+        }
+
+        List<ProfileFilter> filters = [ProfileFilter.All, ProfileFilter.EveryMachine, .. Profiles.Select(ProfileFilter.For)];
+        var at = Math.Max(0, filters.IndexOf(Filter));
+        Filter = filters[((at + step) % filters.Count + filters.Count) % filters.Count];
+        Sync(_files.Where(Shows).ToList());
+
+        if (Selected is { File: { } file } && FindFile(file.Path) is not null)
+        {
+            Lines = [.. Lines.Select(l => l with { IsMuted = !Filter.Matches(l.Profiles) })];
+            Caption = CaptionOf(file);
+            return;
+        }
+
+        // The file on show has nothing for this filter: the first that has, else the first group, else nothing.
+        if ((Selected is { IsGroup: true } group && Nodes.Contains(group) ? group : FirstFile() ?? Nodes.FirstOrDefault()) is { } next)
+        {
+            _selected = null;
+            await SelectAsync(next);
+            return;
+        }
+
+        ShowNothing(NothingForFilter);
+    }
+
+    private string NothingForFilter => $"Nothing in the spec repo is for {FilterLabel} alone; p shows another profile's part.";
+
+    // No file or group on show: only why.
+    private void ShowNothing(string about)
+    {
+        _selected = null;
+        OnPropertyChanged(nameof(Selected));
+        Lines = [];
+        ContentTitle = "[2] File";
+        Caption = "";
+        About = about;
+    }
+
+    // A file shows under the filter when it's for its profiles, or holds lines that are.
+    private bool Shows(SpecFile file) =>
+        Filter.Matches(file.Profiles) || _profileLines.GetValueOrDefault(file.Path)?.Values.Any(Filter.Matches) == true;
+
+    // The profiles of the spec's and mise's lines (the others are a file's own), and the profiles p steps through.
+    private async Task ReadProfilesAsync(Engine.Workspace workspace, CancellationToken ct)
+    {
+        if (!workspace.HasProfiles)
+        {
+            Profiles = [];
+            Filter = ProfileFilter.All;
+            return;
+        }
+
+        foreach (var file in _files.Where(f => f.Group is SpecFileGroup.Spec or SpecFileGroup.Mise))
+        {
+            if (await TextAsync(file, ct) is { } text)
+            {
+                _profileLines[file.Path] = SpecFiles.ProfileLines(file, text);
+            }
+        }
+
+        Profiles = [.. new[] { workspace.Profile }.Concat(workspace.RepoProfiles)
+            .Concat(_files.SelectMany(f => f.Profiles))
+            .Concat(_profileLines.Values.SelectMany(l => l.Values.SelectMany(p => p)))
+            .Concat(workspace.Items.SelectMany(i => i.Item.Profiles))
+            .OfType<string>().Distinct(StringComparer.Ordinal)
+            .OrderBy(p => workspace.RepoProfiles.Contains(p, StringComparer.Ordinal) ? 0 : 1)];
+        if (Filter.Profile is { } profile && !Profiles.Contains(profile, StringComparer.Ordinal))
+        {
+            Filter = ProfileFilter.All;
+        }
+    }
+
+    private string TagOf(IReadOnlyList<string> profiles) =>
+        !HasProfiles ? "" : profiles.Count == 0 ? Shared : string.Join(", ", profiles.Select(Printable));
+
+    private bool IsMineOf(IReadOnlyList<string> profiles) =>
+        MachineProfile is { } mine && profiles.Contains(mine, StringComparer.Ordinal);
+
+    // How the file differs from the last commit; null when it doesn't, or git can't say.
+    private FileChange? ChangeOf(string path) => _changes is not null && _changes.TryGetValue(path, out var change) ? change : null;
+
+    private string CaptionOf(SpecFile file)
+    {
+        var change = ChangeOf(file.Path);
+        var changed = Lines.Count(l => l.IsChanged) + Lines.Sum(l => l.RemovedBefore);
+        return $"{(file.Applies ? "applies here" : "not for this machine")} · {file.For}" + change switch
+        {
+            FileChange.New => " · new, not committed",
+            FileChange.Modified => $" · {(changed == 1 ? "1 line" : $"{changed} lines")} changed, not committed",
+            _ => "",
+        } + (Filter.IsAll ? "" : $" · showing {FilterLabel}");
+    }
+
     // Groups in order, each with its files; nodes kept where the same file is still there, so a tree keeps its rows.
     private void Sync(IReadOnlyList<SpecFile> files)
     {
@@ -284,6 +460,8 @@ public sealed partial class SpecViewModel(StatusViewModel status) : ObservableOb
                 }
 
                 existing.Mark = Mark(groupFiles[j]);
+                existing.Tag = TagOf(groupFiles[j].Profiles);
+                existing.IsMine = IsMineOf(groupFiles[j].Profiles);
             }
         }
     }
@@ -351,7 +529,7 @@ public sealed partial class SpecViewModel(StatusViewModel status) : ObservableOb
         }
 
         var text = await TextAsync(file, ct);
-        var change = _changes?.GetValueOrDefault(file.Path) is { } c && _changes.ContainsKey(file.Path) ? c : (FileChange?)null;
+        var change = ChangeOf(file.Path);
         var rows = text is null ? [] : text.Replace("\r", "", StringComparison.Ordinal).Split('\n');
         if (rows is [.., ""])
         {
@@ -369,24 +547,30 @@ public sealed partial class SpecViewModel(StatusViewModel status) : ObservableOb
         var item = status.SelectedItem;
         var mine = item is not null && text is not null ? SpecFiles.ItemLines(file, text, item.Item).ToHashSet() : [];
         ContentTitle = $"[2] {file.Path}";
-        Caption = $"{(file.Applies ? "applies here" : "not for this machine")} · {file.For}" + change switch
-        {
-            FileChange.New => " · new, not committed",
-            FileChange.Modified => $" · {Count(changed.Changed.Count + changed.RemovedBefore.Values.Sum())} changed, not committed",
-            _ => "",
-        };
         About = text is null ? $"{file.Path} isn't there any more; r reads the repo again." : rows.Length == 0 ? "This file is empty." : null;
         MarkedItem = mine.Count > 0 ? item!.Id : null;
         FirstItemLine = mine.Count > 0 ? mine.Min() : null;
-        var lines = rows.Select((row, i) => new SpecLine(i + 1, row.Replace("\t", "    ", StringComparison.Ordinal), mine.Contains(i + 1),
-            changed.Changed.Contains(i + 1), changed.RemovedBefore.GetValueOrDefault(i + 1))).ToList();
+        var profileLines = _profileLines.GetValueOrDefault(file.Path);
+        IReadOnlyList<string> ProfilesOf(int number) => profileLines?.GetValueOrDefault(number) ?? file.Profiles;
+        var lines = rows.Select((row, i) =>
+        {
+            var profiles = ProfilesOf(i + 1);
+            var tagged = profiles.Count > 0 && !profiles.SequenceEqual(file.Profiles) && (i == 0 || !profiles.SequenceEqual(ProfilesOf(i)));
+            return new SpecLine(i + 1, row.Replace("\t", "    ", StringComparison.Ordinal), mine.Contains(i + 1),
+                changed.Changed.Contains(i + 1), changed.RemovedBefore.GetValueOrDefault(i + 1))
+            {
+                Profiles = profiles,
+                Tag = tagged ? TagOf(profiles) : "",
+                IsMine = tagged && IsMineOf(profiles),
+                IsMuted = !Filter.Matches(profiles),
+            };
+        }).ToList();
         if (changed.RemovedBefore.GetValueOrDefault(rows.Length + 1) is var removedAtEnd and > 0)
         {
             lines.Add(new SpecLine(rows.Length + 1, "", false, false, removedAtEnd) { IsEnd = true });
         }
 
         Lines = lines;
-
-        static string Count(int n) => n == 1 ? "1 line" : $"{n} lines";
+        Caption = CaptionOf(file);
     }
 }

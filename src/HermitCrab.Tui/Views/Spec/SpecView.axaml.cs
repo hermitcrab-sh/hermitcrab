@@ -79,7 +79,7 @@ public sealed partial class SpecView : UserControl
             case nameof(SpecViewModel.Lines):
                 Dispatcher.UIThread.Post(ScrollToItem, DispatcherPriority.Loaded);
                 break;
-            case nameof(SpecViewModel.ContentTitle):
+            case nameof(SpecViewModel.ContentTitle) or nameof(SpecViewModel.FilesCaption):
                 FitCaption();
                 break;
         }
@@ -172,7 +172,7 @@ public sealed partial class SpecView : UserControl
         Grid.SetRow(FilePane, 2);
     }
 
-    /// <summary>The caption gives way to the file's title: cut to what's left of the top border beside it.</summary>
+    /// <summary>The captions give way to the panes' titles: each cut to what's left of the top border beside it.</summary>
     private void FitCaption()
     {
         if (_shell is not { } shell)
@@ -180,8 +180,10 @@ public sealed partial class SpecView : UserControl
             return;
         }
 
-        var pane = shell.Layout == LayoutMode.Wide ? shell.Columns - Math.Min(FilesWidth, shell.Columns / 3) - 1 : shell.Columns;
+        var files = shell.Layout == LayoutMode.Wide ? Math.Min(FilesWidth, shell.Columns / 3) : shell.Columns;
+        var pane = shell.Layout == LayoutMode.Wide ? shell.Columns - files - 1 : shell.Columns;
         Caption.MaxWidth = Math.Max(0, pane - Words.Width(shell.Spec.ContentTitle) - 10);
+        FilesCaption.MaxWidth = Math.Max(0, files - Words.Width(FilesPane.Title ?? "") - 10);
     }
 
     /// <summary>A control in a pane got focus: that pane is the focused one.</summary>

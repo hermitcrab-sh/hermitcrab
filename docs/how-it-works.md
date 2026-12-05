@@ -532,6 +532,17 @@ machine's own config.
 - **The install script** a draft writes runs `brew bundle` on the shared Brewfile, then on this machine's profile's
   when it has one; both files' hashes are in it, so a change to either runs it again.
 
+**The Spec view** tags each file in `[1] Files` with the profiles it's for, beside its mark: `work` for
+`Brewfile.work`, `configuration.work.dsc.yaml` or the script of a setting with `profiles: [work]`, and `shared` for a
+file every machine has (one word, so the wide layout's 40-column tree keeps the file names). In the file, the first line of an entry with `profiles:` in `hermitcrab.yaml`, and of a
+`{{ if eq .profile "work" }}` block in mise's config, carries its own tag; lines of a profile's own file don't repeat
+the file's. This machine's profile is drawn in the accent. A tag rather than a column or a group: it costs a row
+nothing, so the tree keeps its groups and fits at 80 columns and in the compact layout. `p` (`P` back) steps a filter
+through all, shared (every machine's) and each profile, named on `[1]`'s top border (`p profile: work (this machine)`): the tree
+keeps the files with something for it, and the file mutes the lines that aren't. mise's config is tagged from its
+source, the template unrendered: only an `if` made of `eq .profile "…"` tests (or'd together) counts, so an `else`,
+an `and`, or a block on one line isn't tagged. A repo without profiles has no tags and no `p`.
+
 How chezmoi's questions behave, as tested with chezmoi v2.73.3 and `--no-tty`:
 
 | What | What chezmoi does |
@@ -604,7 +615,8 @@ status --porcelain`, the fleet file left out). `[2]` is the file with its lines 
 the accent band (its Brewfile line, its WinGet resource, its `[tools]` lines, its entry in `hermitcrab.yaml`), found with
 the parser that reads that file, and the uncommitted lines marked `+` (`-` where lines were taken out). Opening the view
 shows the file holding the selection. `e` opens the file in your editor ([Where commands run](#where-commands-run)),
-and `r` reads the repo again.
+and `r` reads the repo again. In a repo with profiles, `p` filters by profile
+([Profiles](#profiles-one-repo-different-kinds-of-machine)).
 
 ## Setting up a clean machine
 

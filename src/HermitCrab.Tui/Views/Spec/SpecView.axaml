@@ -3,7 +3,11 @@
      ←→, a file for another OS or profile is muted, and its mark says ✓ applies here, + new or ~ changed since the last
      commit. [2] is the chosen file: a focusable scroll viewer of its lines, numbered, the Status selection's lines on
      the accent band and the uncommitted ones marked + (or - where lines were taken out). Wide: the two side by side;
-     narrow: the files over the file; compact: the focused pane alone (SpecView.axaml.cs places them). -->
+     narrow: the files over the file; compact: the focused pane alone (SpecView.axaml.cs places them).
+     In a repo with profiles each file is tagged with the profiles it's for (shared for every machine's), this
+     machine's in the accent, and so is the first line of an item or template block for other profiles than its file;
+     p steps the filter (all, shared, each profile), named on [1]'s top border, and the file mutes what's not for
+     it. Without profiles there are no tags and no caption: the view is as it was. -->
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
@@ -53,11 +57,24 @@
     <Style Selector="TextBlock.change.removed">
       <Setter Property="Foreground" Value="{DynamicResource Hc.DiffDelFg}" />
     </Style>
+    <!-- The profiles a file or an item is for; this machine's in the accent. A line not for the filter is muted. -->
+    <Style Selector="TextBlock.tag">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral600}" />
+    </Style>
+    <Style Selector="TextBlock.tag.mine">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Accent300}" />
+    </Style>
+    <Style Selector="Border.muted TextBlock.line">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Neutral600}" />
+    </Style>
   </UserControl.Styles>
 
   <Grid Name="Columns" Margin="0,1,0,0" ColumnDefinitions="40,1,*" RowDefinitions="*,0,0">
     <hc:Pane Name="FilesPane" Title="[1] Files"
              IsActive="{Binding Spec.Focus, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Files}">
+      <hc:Pane.Caption>
+        <TextBlock Name="FilesCaption" Classes="muted" TextTrimming="CharacterEllipsis" Text="{Binding Spec.FilesCaption}" />
+      </hc:Pane.Caption>
       <DockPanel>
         <TextBlock DockPanel.Dock="Top" Margin="1,0" Classes="muted" TextTrimming="CharacterEllipsis"
                    Text="{Binding Status.SourceDisplay}" />
@@ -76,6 +93,8 @@
                            Classes.new="{Binding Mark, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=+}"
                            Classes.changed="{Binding Mark, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=~}"
                            Text="{Binding Mark}" />
+                <TextBlock DockPanel.Dock="Right" Margin="1,0,0,0" Classes="tag" Classes.mine="{Binding IsMine}"
+                           IsVisible="{Binding Tag, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Text="{Binding Tag}" />
                 <TextBlock Classes="file" Classes.group="{Binding IsGroup}" Classes.muted="{Binding IsMuted}"
                            Classes.selected="{Binding $parent[TreeViewItem].IsSelected}"
                            TextTrimming="CharacterEllipsis" Text="{Binding Label}" />
@@ -103,11 +122,13 @@
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="sp:SpecLine">
-                <Border Classes.item="{Binding IsItem}">
+                <Border Classes.item="{Binding IsItem}" Classes.muted="{Binding IsMuted}">
                   <DockPanel>
                     <TextBlock DockPanel.Dock="Left" Width="5" Classes="number" Text="{Binding NumberText}" />
                     <TextBlock DockPanel.Dock="Left" Width="3" Padding="1,0" Classes="change"
                                Classes.removed="{Binding ShowsRemoval}" Text="{Binding Change}" />
+                    <TextBlock DockPanel.Dock="Right" Margin="1,0,1,0" Classes="tag" Classes.mine="{Binding IsMine}"
+                               IsVisible="{Binding Tag, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Text="{Binding Tag}" />
                     <TextBlock Classes="line" TextTrimming="CharacterEllipsis" Text="{Binding Text}" />
                   </DockPanel>
                 </Border>

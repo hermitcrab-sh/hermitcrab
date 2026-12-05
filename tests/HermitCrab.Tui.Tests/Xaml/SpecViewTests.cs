@@ -14,9 +14,9 @@ namespace HermitCrab.Tui.Tests.Xaml;
 [TestClass]
 public sealed class SpecViewTests
 {
-    private static async Task<(ShellViewModel Shell, XamlHost.OpenWindow Window)> OpenSpec(ushort columns, ushort rows)
+    private static async Task<(ShellViewModel Shell, XamlHost.OpenWindow Window)> OpenSpec(ushort columns, ushort rows, StatusRig.Rig? rig = null)
     {
-        var rig = SpecRig.Build();
+        rig ??= SpecRig.Build();
         var shell = await SpecRig.Shell(rig);
         rig.Status.Select(rig.Status.Items.Single(i => i.Id == "ripgrep"));
         var window = await XamlHost.Open(shell, columns, rows);
@@ -61,6 +61,9 @@ public sealed class SpecViewTests
             screen.Find(text).Should().NotBeNull($"`{text}` is in the files pane:\n{screen.Dump()}");
         }
 
+        RowOf(screen, "configuration.dsc.yaml").Should().MatchRegex(@"configuration\.dsc\.yaml\s+shared\s", "the 40-column tree keeps the name whole beside its tag");
+        RowOf(screen, "install-packages.ps1").Should().MatchRegex(@"install-packages\.ps1\s+shared\s");
+        RowOf(screen, "Brewfile.work").Should().MatchRegex(@"Brewfile\.work\s+work ✓");
         screen.Find("3 + brew \"ripgrep\"").Should().NotBeNull($"line 3 is numbered and marked uncommitted:\n{screen.Dump()}");
         screen.Find("1   tap \"homebrew/bundle\"").Should().NotBeNull();
         screen.Find("1 line changed, not committed").Should().NotBeNull();
@@ -124,5 +127,64 @@ public sealed class SpecViewTests
         await XamlHost.Ui(() => window.Console.Type('['));
         await window.WaitFor(_ => shell.View == ShellView.Status, "[ to go back to Status, once the escape filter lets it through");
         await window.WaitFor("[3] Items");
+    }
+
+    // The row of the files pane that names `label`, as drawn.
+    private static string RowOf(Screen screen, string label) =>
+        screen.Rows.Single(r => System.Text.RegularExpressions.Regex.IsMatch(r, $@"\s{System.Text.RegularExpressions.Regex.Escape(label)}\s"));
+
+    [TestMethod]
+    public async Task At_80_columns_each_file_has_its_profile_tag_whole_beside_its_mark_and_the_filter_on_the_border()
+    {
+        var (shell, window) = await OpenSpec(80, 36, SpecRig.BuildProfiles());
+        await using var open = window;
+
+        var screen = await window.WaitFor("p profile: all");
+        Capture("spec-profiles-80", screen);
+
+        shell.Layout.Should().Be(LayoutMode.Narrow);
+        RowOf(screen, "Brewfile.work").Should().MatchRegex(@"Brewfile\.work\s+work ✓", $"the tag and the mark, whole:\n{screen.Dump()}");
+        RowOf(screen, "Brewfile.home").Should().MatchRegex(@"Brewfile\.home\s+home\s");
+        RowOf(screen, "hermitcrab.yaml").Should().MatchRegex(@"hermitcrab\.yaml\s+shared ✓");
+        screen.Find("[1] Files")!.Value.Y.Should().Be(screen.Find("p profile: all")!.Value.Y, "the filter is on the files pane's top border");
+
+        await XamlHost.Ui(() => window.Console.Type('p'));
+        await XamlHost.Ui(() => window.Console.Type('p'));
+        screen = await window.WaitFor("p profile: work (this machine)");
+        screen.Find("Brewfile.home").Should().BeNull($"home's Brewfile isn't work's:\n{screen.Dump()}");
+        screen.Find("Brewfile.work").Should().NotBeNull();
+    }
+
+    [TestMethod]
+    public async Task Compact_keeps_the_tags_and_the_filter_and_tags_an_items_first_line()
+    {
+        var (shell, window) = await OpenSpec(50, 24, SpecRig.BuildProfiles());
+        await using var open = window;
+
+        var screen = await window.WaitFor("p profile: all");
+        Capture("spec-profiles-compact", screen);
+        shell.Layout.Should().Be(LayoutMode.Compact);
+        RowOf(screen, "Brewfile.work").Should().MatchRegex(@"Brewfile\.work\s+work ✓", $"{screen.Dump()}");
+        RowOf(screen, "caps-to-escape.sh").Should().MatchRegex(@"caps-to-escape\.sh\s+home\s");
+
+        await XamlHost.Ui(() => shell.Spec.SelectAsync(shell.Spec.Nodes.SelectMany(n => n.Children).Single(n => n.Label == "hermitcrab.yaml")));
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter, '\r'));
+        screen = await window.WaitFor("[2] hermitcrab.yaml");
+        Capture("spec-profiles-compact-file", screen);
+        screen.Rows.Single(r => r.Contains("- id: docker", StringComparison.Ordinal)).Should().MatchRegex(@"- id: docker\s+work\s", $"{screen.Dump()}");
+        screen.Rows.Single(r => r.Contains("- id: ripgrep", StringComparison.Ordinal)).Should().NotContain("shared", "a line is tagged only for other profiles than its file");
+    }
+
+    [TestMethod]
+    public async Task Without_profiles_the_files_have_no_tags_and_the_pane_no_filter()
+    {
+        var (_, window) = await OpenSpec(80, 36, SpecRig.BuildWithoutProfiles());
+        await using var open = window;
+
+        var screen = await window.WaitFor("[2] Brewfile");
+
+        screen.Find("shared").Should().BeNull($"no tags:\n{screen.Dump()}");
+        screen.Find("profile:").Should().BeNull();
+        screen.Rows.Should().Contain(r => System.Text.RegularExpressions.Regex.IsMatch(r, @"\sBrewfile\s+~"), "the mark alone beside the name");
     }
 }

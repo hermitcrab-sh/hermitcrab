@@ -748,6 +748,11 @@ public sealed partial class ShellViewModel : ObservableObject
         {
             yield return ("j/k", "move");
             yield return ("⇥", "pane");
+            if (Spec.HasProfiles)
+            {
+                yield return ("p", "profile");
+            }
+
             yield return ("e", "edit");
             yield return ("r", "reread");
             if (layout == LayoutMode.Wide)

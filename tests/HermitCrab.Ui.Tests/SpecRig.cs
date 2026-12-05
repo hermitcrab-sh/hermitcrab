@@ -81,6 +81,65 @@ internal static class SpecRig
         return rig;
     }
 
+    /// <summary><c>hermitcrab.yaml</c> for <see cref="BuildProfiles"/>: ripgrep for every machine (lines 2–4), docker for
+    /// work (6–9) and caps-to-escape for home (11–16).</summary>
+    public const string ProfileSpec = """
+        items:
+          - id: ripgrep
+            kind: package
+            backend: brew
+
+          - id: docker
+            kind: package
+            backend: brew
+            profiles: [work]
+
+          - id: caps-to-escape
+            kind: setting
+            os: macos
+            profiles: [home]
+            check: hidutil property --get UserKeyMapping
+            apply: .chezmoiscripts/run_onchange_caps-to-escape.sh.tmpl
+
+        """;
+
+    /// <summary>mise's config as a template, unrendered: terraform (line 4) is work's.</summary>
+    public const string MiseTemplate = """
+        [tools]
+        node = "22"
+        {{ if eq .profile "work" }}
+        terraform = "1.9"
+        {{ end }}
+
+        """;
+
+    public static readonly CatalogItem CapsHome = new(Caps.Item with { Profiles = ["home"], Location = new(11, 5) }, null) { InSpec = true };
+
+    /// <summary>
+    /// A repo with profiles, for the Spec view's tags and filter: the config template's work and home, an item for each
+    /// in <c>hermitcrab.yaml</c>, their Brewfiles, mise's config as a template with a block for work, and home's
+    /// setting script. The machine is a Mac of the work profile; nothing is uncommitted.
+    /// </summary>
+    public static StatusRig.Rig BuildProfiles()
+    {
+        var rig = StatusRig.Build(items: [Ripgrep, Git, Awscli, CapsHome], profile: "work", repoProfiles: ["work", "home"]);
+        rig.Transport
+            .WithFile("/repo/hermitcrab.yaml", ProfileSpec)
+            .WithFile("/repo/Brewfile", Brewfile)
+            .WithFile("/repo/Brewfile.work", "brew \"awscli\"\n")
+            .WithFile("/repo/Brewfile.home", "cask \"steam\"\n")
+            .WithFile("/repo/dot_config/mise/config.toml.tmpl", MiseTemplate)
+            .WithFile("/repo/.chezmoiscripts/run_onchange_before_install-packages.sh.tmpl", "brew bundle\n")
+            .WithFile("/repo/.chezmoiscripts/run_onchange_caps-to-escape.sh.tmpl", "#!/bin/sh\nhidutil property --set '{}'\n")
+            .Expect(c => c.Arguments.Contains("source-path"), Results.Ok("/repo/dot_config/mise/config.toml.tmpl\n"))
+            .Expect(c => c.Executable == "git" && c.Arguments.Contains("status"), Results.Ok(""));
+        return rig;
+    }
+
+    /// <summary>The first rig's repo on a machine with no profile, of a repo without any: no tags, no filter.</summary>
+    public static StatusRig.Rig BuildWithoutProfiles() =>
+        Build(StatusRig.Build(items: [Ripgrep, Git, Caps, Zshrc], profile: null, repoProfiles: []));
+
     /// <summary>A shell over the rig, checked, with Settings when <paramref name="settings"/>.</summary>
     public static async Task<ShellViewModel> Shell(StatusRig.Rig rig, bool settings = false)
     {

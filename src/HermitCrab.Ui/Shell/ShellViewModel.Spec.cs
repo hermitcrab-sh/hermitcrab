@@ -61,8 +61,9 @@ public sealed partial class ShellViewModel
     }
 
     /// <summary>The Spec view's keys: ⇥ and 1–2 between the panes, j/k and PgUp/PgDn through the files (the tree takes
-    /// ↑↓ j/k h/l itself), ↵ into the file, e to edit it, r to read the repo again, L and , to the Log and Settings,
-    /// and esc back: from the file to the files, from the files to Status.</summary>
+    /// ↑↓ j/k h/l itself), ↵ into the file, e to edit it, r to read the repo again, p and P through the profiles (in a
+    /// repo with them), L and , to the Log and Settings, and esc back: from the file to the files, from the files to
+    /// Status.</summary>
     private Task SpecKey(KeyPress key)
     {
         if (Global(key) is { } global)
@@ -110,6 +111,8 @@ public sealed partial class ShellViewModel
                 return EditSpecFile();
             case { Char: 'r' }:
                 return Guard(() => spec.LoadAsync());
+            case { Char: 'p' or 'P' } when spec.HasProfiles:
+                return Guard(() => spec.CycleProfileAsync(key.Char == 'P' ? -1 : 1));
             case { Char: 'L' }:
                 View = ShellView.Log;
                 break;
