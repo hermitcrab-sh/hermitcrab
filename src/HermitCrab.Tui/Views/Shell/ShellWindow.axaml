@@ -10,6 +10,7 @@
         xmlns:vset="clr-namespace:HermitCrab.Tui.Views.Settings"
         xmlns:vsp="clr-namespace:HermitCrab.Tui.Views.Spec"
         xmlns:vst="clr-namespace:HermitCrab.Tui.Views.Startup"
+        xmlns:vp="clr-namespace:HermitCrab.Tui.Views.Pty"
         xmlns:hs="clr-namespace:HermitCrab.Tui.Styles"
         x:Class="HermitCrab.Tui.Views.Shell.ShellWindow"
         x:DataType="sh:ShellViewModel"
@@ -25,6 +26,8 @@
                   IsVisible="{Binding View, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Log}" />
       <vset:SettingsView Grid.Row="1"
                          IsVisible="{Binding View, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Settings}" />
+      <!-- Spike, developer-only: a command in a pseudo-terminal, over the body (Views/Pty). -->
+      <vp:DevTerminalPane Name="DevTerminal" Grid.Row="1" IsVisible="False" />
       <v:CommandRow Name="CommandRow" Grid.Row="2" />
       <v:StatusBar Grid.Row="3" />
       <vo:OverlayLayer Grid.Row="0" Grid.RowSpan="4" />

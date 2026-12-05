@@ -62,6 +62,28 @@ public static class Tokens
     public const string DiffDelFg = "Hc.DiffDelFg";
     public const string DiffDelBg = "Hc.DiffDelBg";
 
+    /// <summary>The 16 ANSI colours a command's output is drawn in, in the dev-only terminal pane (Views/Pty).</summary>
+    public const string Ansi0 = "Hc.Ansi0";
+    public const string Ansi1 = "Hc.Ansi1";
+    public const string Ansi2 = "Hc.Ansi2";
+    public const string Ansi3 = "Hc.Ansi3";
+    public const string Ansi4 = "Hc.Ansi4";
+    public const string Ansi5 = "Hc.Ansi5";
+    public const string Ansi6 = "Hc.Ansi6";
+    public const string Ansi7 = "Hc.Ansi7";
+    public const string Ansi8 = "Hc.Ansi8";
+    public const string Ansi9 = "Hc.Ansi9";
+    public const string Ansi10 = "Hc.Ansi10";
+    public const string Ansi11 = "Hc.Ansi11";
+    public const string Ansi12 = "Hc.Ansi12";
+    public const string Ansi13 = "Hc.Ansi13";
+    public const string Ansi14 = "Hc.Ansi14";
+    public const string Ansi15 = "Hc.Ansi15";
+
+    /// <summary>The ANSI tokens by colour number.</summary>
+    public static IReadOnlyList<string> Ansi { get; } =
+        [Ansi0, Ansi1, Ansi2, Ansi3, Ansi4, Ansi5, Ansi6, Ansi7, Ansi8, Ansi9, Ansi10, Ansi11, Ansi12, Ansi13, Ansi14, Ansi15];
+
     /// <summary>Every token, for the test that holds the theme to it.</summary>
     public static IReadOnlyList<string> All { get; } =
         [.. typeof(Tokens).GetFields().Where(f => f.IsLiteral).Select(f => (string)f.GetRawConstantValue()!)];

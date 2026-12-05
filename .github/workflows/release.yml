@@ -150,6 +150,17 @@ jobs:
           echo "$out"
           [ "$out" = "hermitcrab $VERSION" ] || { echo "::error::expected 'hermitcrab $VERSION'"; exit 1; }
           "$exe" info
+          # One file: Porta.Pty's shim is linked in (src/HermitCrab.Cli/Native/PortaPty), so nothing else is published
+          # beside the binary and it loads no porta library at run time.
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            for rid in ${{ matrix.rids }}; do
+              dir="src/HermitCrab.Cli/bin/Release/net10.0/$rid/publish"
+              extra="$(ls "$dir" | grep -vx hermitcrab || true)"
+              [ -z "$extra" ] || { echo "::error::$rid publishes more than hermitcrab: $extra"; exit 1; }
+              libs="$(otool -L "$dir/hermitcrab")" || { echo "::error::$rid's hermitcrab could not be inspected"; exit 1; }
+              ! grep -qi porta <<<"$libs" || { echo "::error::$rid's hermitcrab links a porta library"; exit 1; }
+            done
+          fi
 
       - uses: actions/upload-artifact@v7
         with:

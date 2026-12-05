@@ -30,4 +30,7 @@
     <ProjectReference Include="..\..\src\HermitCrab.Tui\HermitCrab.Tui.csproj" />
   </ItemGroup>
 
+  <!-- The pty tests run HermitCrab's copy of Porta.Pty's shim, as the AOT binary does, not the package's dylib. -->
+  <Import Project="..\..\src\HermitCrab.Cli\Native\PortaPty\PortaPty.targets" />
+
 </Project>

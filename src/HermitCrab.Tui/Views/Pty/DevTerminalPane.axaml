@@ -1,0 +1,15 @@
+<!-- Spike, developer-only: one command running in a pseudo-terminal, over the whole body. The pane's
+     title is the command and its caption says whether it is running or how it exited. -->
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
+             xmlns:vp="clr-namespace:HermitCrab.Tui.Views.Pty"
+             x:Class="HermitCrab.Tui.Views.Pty.DevTerminalPane"
+             Background="{DynamicResource Hc.Bg}">
+  <hc:Pane Name="Frame" Margin="0,1,0,0" IsActive="True">
+    <hc:Pane.Caption>
+      <TextBlock Name="State" Classes="muted" />
+    </hc:Pane.Caption>
+    <vp:TerminalSurface Name="Surface" Margin="1,0" />
+  </hc:Pane>
+</UserControl>

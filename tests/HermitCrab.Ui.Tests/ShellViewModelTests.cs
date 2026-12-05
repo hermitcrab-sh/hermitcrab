@@ -116,6 +116,34 @@ public sealed class ShellViewModelTests
         rig.Shell.Status.Find("1password-signin")!.Group.Should().Be(DisplayGroup.Ok, "Enter ran the tick and waited for it");
     }
 
+    /// <summary>Spike: the "Run in pane" entries exist only when the host turned the developer terminal on,
+    /// and brew info names the selected formula or cask as brew wants it.</summary>
+    [TestMethod]
+    public async Task The_palette_offers_run_in_pane_only_with_the_developer_terminal_on()
+    {
+        var rig = await Build();
+        rig.Shell.Status.Selected = rig.Shell.Status.Find("ghostty");
+
+        await rig.Press(KeyPress.CtrlOf('p'));
+        rig.Shell.Palette!.Results.Should().NotContain(r => r.Label.StartsWith("Run in pane", StringComparison.Ordinal));
+        await rig.Press(Escape);
+
+        var ran = new List<(string Title, string App, IReadOnlyList<string> Args)>();
+        rig.Shell.RunInPane = (title, app, args) => ran.Add((title, app, args));
+        await rig.Press(KeyPress.CtrlOf('p'));
+        await rig.Type("run in pane brew");
+        rig.Shell.Palette!.Results.Select(r => r.Label).Should().Equal("Run in pane · brew info ghostty");
+        await rig.Press(Enter);
+
+        ran.Should().ContainSingle();
+        ran[0].App.Should().Be("/usr/bin/env");
+        ran[0].Args.Should().Equal("brew", "info", "--cask", "ghostty");
+
+        rig.Shell.Status.Selected = rig.Shell.Status.Find("1password-signin");
+        await rig.Press(KeyPress.CtrlOf('p'));
+        rig.Shell.Palette!.Results.Select(r => r.Label).Should().NotContain(l => l.Contains("brew info"), "a manual step has no formula");
+    }
+
     [TestMethod]
     public async Task The_command_line_completes_ids_with_what_needs_fixing_first_and_runs()
     {

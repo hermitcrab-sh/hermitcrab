@@ -49,6 +49,27 @@
 
     "Hc.Brand":       "#F47A81",
 
+    // A command's output in the dev-only terminal pane (spike, an internal issue): the 16 ANSI colours, tuned to sit with
+    // Nocturne: muted on its ground, the normal eight near the state colours' hues without being them (a program's red
+    // isn't "missing"), a blue and a magenta of their own rather than the accent, and the bright eight lighter. A
+    // program's 256-colour and RGB colours are drawn as the nearest of these.
+    "Hc.Ansi0":       "#2A2D3D",
+    "Hc.Ansi1":       "#E8737B",
+    "Hc.Ansi2":       "#6CC38A",
+    "Hc.Ansi3":       "#E9B45C",
+    "Hc.Ansi4":       "#6E9BEA",
+    "Hc.Ansi5":       "#C78AD9",
+    "Hc.Ansi6":       "#5EBCCF",
+    "Hc.Ansi7":       "#C9CDDC",
+    "Hc.Ansi8":       "#5E6378",
+    "Hc.Ansi9":       "#F7959B",
+    "Hc.Ansi10":      "#8FDCA6",
+    "Hc.Ansi11":      "#F6CD80",
+    "Hc.Ansi12":      "#93B6F5",
+    "Hc.Ansi13":      "#DCA8EA",
+    "Hc.Ansi14":      "#84D4E3",
+    "Hc.Ansi15":      "#F3F5FE",
+
     "Hc.DiffHunk":    "#6AC5E8",
     "Hc.DiffAddFg":   "#72CF8E",
     "Hc.DiffAddBg":   "#16321F",

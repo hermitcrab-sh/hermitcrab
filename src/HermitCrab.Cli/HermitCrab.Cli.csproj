@@ -50,6 +50,10 @@
     <RuntimeFrameworkVersion>10.0.14</RuntimeFrameworkVersion>
   </PropertyGroup>
 
+  <!-- Porta.Pty's native shim (the terminal pane's pty) compiled and linked into the AOT binary, so the tool stays one
+       file: Native/PortaPty/README.md. -->
+  <Import Project="Native\PortaPty\PortaPty.targets" />
+
   <ItemGroup>
     <ProjectReference Include="..\HermitCrab.Engine\HermitCrab.Engine.csproj" />
     <ProjectReference Include="..\HermitCrab.Tui\HermitCrab.Tui.csproj" />

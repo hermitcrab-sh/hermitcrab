@@ -147,6 +147,10 @@ public sealed partial class ShellViewModel : ObservableObject
     /// editor to open; null when the host can't (as in most tests).</summary>
     public Func<string, bool>? EditFile { get; set; }
 
+    /// <summary>Spike, developer-only: runs a command (title, program, arguments) in a pseudo-terminal in a
+    /// pane of the TUI. Null unless the host turned the developer terminal on, so the palette has no such entries.</summary>
+    public Action<string, string, IReadOnlyList<string>>? RunInPane { get; set; }
+
     public CommandLineViewModel CommandLine { get; }
 
     /// <summary>The open <c>^p</c> palette, or null.</summary>
@@ -618,7 +622,19 @@ public sealed partial class ShellViewModel : ObservableObject
             new("palette", () => "Command palette", "^p", () => true, () => Do(OpenPalette)) { Hint = "palette" },
             new("help", () => "Keys and commands", "?", () => true, () => Do(() => Open(Overlay.Help))) { Hint = "keys" },
             new("quit", () => "Quit", "q", () => true, () => Do(_quit)),
+            // Spike: palette-only, and only with the developer terminal on (RunInPane).
+            new("dev.pane.brew-info", () => $"Run in pane · brew info {BrewInfoArgs()?.Last()}", "",
+                () => RunInPane is not null && BrewInfoArgs() is not null,
+                () => Do(() => RunInPane!($"brew {string.Join(' ', BrewInfoArgs()!)}", "/usr/bin/env", ["brew", .. BrewInfoArgs()!]))),
+            new("dev.pane.sudo", () => "Run in pane · sudo -k, then sudo -v (asks for the password)", "",
+                () => RunInPane is not null,
+                () => Do(() => RunInPane!("sudo -v", "/bin/sh", ["-c", "sudo -k && sudo -v && echo 'sudo: password accepted'"]))),
         ];
+
+        // `brew info [--cask] NAME` for the selected Homebrew formula or cask; null for anything else.
+        string[]? BrewInfoArgs() => s.SelectedItem?.Item.Native is { Subtype: "brew" or "cask" } native
+            ? native.Subtype == "cask" ? ["info", "--cask", native.Id] : ["info", native.Id]
+            : null;
 
         static string Items(int n) => n == 1 ? "1 item" : $"{n} items";
     }

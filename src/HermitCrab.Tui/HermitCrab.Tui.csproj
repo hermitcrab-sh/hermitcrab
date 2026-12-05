@@ -20,6 +20,8 @@
     <!-- From the private Avalloy feed (docs/avalloy-components.md). Base, not Desktop: Avalonia's base package
          only, so the AOT publish carries no Skia, HarfBuzz or AvaloniaNative libraries. -->
     <PackageReference Include="Avalloy.Base" Version="0.23.0" />
+    <PackageReference Include="Porta.Pty" Version="2.2.4" />
+    <PackageReference Include="XTerm.NET" Version="3.0.3" />
   </ItemGroup>
 
   <ItemGroup>

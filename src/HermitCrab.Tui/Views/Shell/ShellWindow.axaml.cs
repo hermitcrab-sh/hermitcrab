@@ -19,6 +19,7 @@ using HermitCrab.Tui.Views.Log;
 using HermitCrab.Tui.Views.Settings;
 using HermitCrab.Tui.Views.Spec;
 using HermitCrab.Tui.Views.Overlays;
+using HermitCrab.Tui.Views.Pty;
 using HermitCrab.Tui.Views.Startup;
 using HermitCrab.Tui.Views.Status;
 using HermitCrab.Ui.Settings;
@@ -78,8 +79,19 @@ public sealed partial class ShellWindow : Window
         AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Tunnel);
         // A paste, or anything typed very fast, arrives as one text input with no keys behind it, so a text box being
         // edited takes those as they come. Single characters come as keys too, and Deliver hands those on.
-        AddHandler(TextInputEvent, (_, e) => e.Handled |= !_delivering
-            && !(e.Text is { Length: > 1 } && FocusManager?.GetFocusedElement() is TextBox { IsReadOnly: false }), RoutingStrategies.Tunnel);
+        AddHandler(TextInputEvent, (_, e) =>
+        {
+            // Spike: a paste goes to the developer terminal pane's command while it has the keys.
+            if (!_delivering && e.Text is { Length: > 1 } pasted && DevPane is { WantsKeys: true } pane)
+            {
+                pane.Paste(pasted);
+                e.Handled = true;
+                return;
+            }
+
+            e.Handled |= !_delivering
+                && !(e.Text is { Length: > 1 } && FocusManager?.GetFocusedElement() is TextBox { IsReadOnly: false });
+        }, RoutingStrategies.Tunnel);
         SizeChanged += (_, _) => Redraw();
 
         _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(100), DispatcherPriority.Background, (_, _) => OnTimer());
@@ -128,6 +140,10 @@ public sealed partial class ShellWindow : Window
         _shell = shell;
         _failed = null;
         shell.PropertyChanged += OnShellChanged;
+        if (Pty.DevTerminal.IsOn)
+        {
+            shell.RunInPane = (title, app, args) => _ = RunInPaneAsync(title, app, args);
+        }
         this.FindControl<Grid>("Screen")!.DataContext = shell;
         Redraw();
         FollowFocus();
@@ -411,6 +427,15 @@ public sealed partial class ShellWindow : Window
         e.Handled = true;
         if (KeyTranslator.Translate(e.Key, e.KeyModifiers, e.KeySymbol) is { } key)
         {
+            // Spike: the developer terminal pane's command gets every key as typed. The filter would drop
+            // `[` and a letter typed together as a leaked escape sequence, losing real typing (a password, a shell's
+            // `[a-z]`); a leaked sequence that reaches the command instead is only text it can show.
+            if (DevPane is { WantsKeys: true })
+            {
+                Dispatch(key);
+                return;
+            }
+
             foreach (var press in _escapes.Accept(key, Environment.TickCount64))
             {
                 Dispatch(press);
@@ -418,8 +443,38 @@ public sealed partial class ShellWindow : Window
         }
     }
 
+    /// <summary>Spike: run a command in the developer-only terminal pane, which has every key until it's
+    /// closed. The tests call it directly.</summary>
+    internal Task RunInPaneAsync(string title, string app, IReadOnlyList<string> args)
+    {
+        var pane = DevPane!;
+        if (!_devTerminalWired)
+        {
+            _devTerminalWired = true;
+            pane.Closed += () =>
+            {
+                Redraw();
+                FollowFocus();
+            };
+        }
+
+        return RunGuardedAsync(() => pane.RunAsync(title, app, args));
+    }
+
+    private bool _devTerminalWired;
+
+    /// <summary>The developer terminal pane. Looked up by name: this window loads its XAML with AvaloniaXamlLoader, which
+    /// doesn't set the generated fields.</summary>
+    private DevTerminalPane? DevPane => this.FindControl<DevTerminalPane>("DevTerminal");
+
     private void Dispatch(KeyPress key)
     {
+        if (DevPane is { WantsKeys: true } devTerminal)
+        {
+            devTerminal.Key(key);
+            return;
+        }
+
         if (_guide is { } guide)
         {
             GuideKey(guide, key);
