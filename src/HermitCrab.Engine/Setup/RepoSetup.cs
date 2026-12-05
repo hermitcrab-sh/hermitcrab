@@ -154,7 +154,15 @@ public static class RepoSetup
         var saved = await Profiles.ReadMachineProfileAsync(transport, target, sourceDirectory, ct).ConfigureAwait(false);
         if (saved.Problem is null && saved.Profile != profile)
         {
-            run = await ChezmoiInitAsync(transport, target, sourceDirectory, ["--prompt", "--promptChoice", answer], ct).ConfigureAwait(false);
+            // --prompt asks the template's other questions again too: each is answered with what this machine has, as
+            // the profile's is, or it's refused before anything changes.
+            var others = await OtherAnswersAsync(transport, target, sourceDirectory, ct).ConfigureAwait(false);
+            if (others.Problem is { } cantAnswer)
+            {
+                return new SetupResult(cantAnswer);
+            }
+
+            run = await ChezmoiInitAsync(transport, target, sourceDirectory, ["--prompt", "--promptChoice", answer, .. others.Arguments], ct).ConfigureAwait(false);
             if (!run.Ok)
             {
                 return new SetupResult(Why(run, "chezmoi couldn't change the profile."));
@@ -171,6 +179,19 @@ public static class RepoSetup
         return saved.Profile == profile
             ? new SetupResult(null, $"This machine is the {profile} profile. Nothing has been applied yet.")
             : new SetupResult($"chezmoi kept this machine's profile as {(saved.Profile is { } kept ? Profiles.Printable(kept) : "none")}, not {profile}. Run chezmoi init --prompt in a terminal to change it.");
+    }
+
+    private static async Task<(IReadOnlyList<string> Arguments, string? Problem)> OtherAnswersAsync(ITransport transport, TargetInfo target, string sourceDirectory, CancellationToken ct)
+    {
+        var template = await Profiles.ReadTemplateAsync(transport, target, sourceDirectory, ct).ConfigureAwait(false);
+        var questions = template is { } t ? Profiles.OtherQuestions(t.Text) : [];
+        if (questions.Count == 0)
+        {
+            return ([], null);
+        }
+
+        var (json, problem) = await Profiles.ReadDataAsync(transport, target, sourceDirectory, ct).ConfigureAwait(false);
+        return json is null ? ([], $"chezmoi couldn't say what this machine's other answers are: {problem}") : Profiles.AnswersFor(questions, json);
     }
 
     /// <summary>Start a spec repo and draft it from this machine, as <paramref name="profile"/>: the repo's first

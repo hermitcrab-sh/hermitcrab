@@ -505,4 +505,42 @@ public sealed class RepoActionsTests
         var encrypted = MiseSource("/repo/dot_config/mise/encrypted_config.toml.age", "age…");
         (await Build(encrypted).LeaveOutAsync([Listed("node", PackageBackend.Mise)])).Problem.Should().StartWith("mise's config is encrypted");
     }
+
+    [TestMethod]
+    public async Task Adding_a_profile_edits_only_the_config_template_and_makes_no_brewfile()
+    {
+        var transport = new FakeTransport().WithFile("/repo/.chezmoi.toml.tmpl", Profiles.Template(["standard"]));
+
+        var result = await Build(transport).AddProfileAsync(" work ");
+
+        result.Summary.Should().Be("Added the work profile to .chezmoi.toml.tmpl. Save the repo to keep it; Brewfile.work is made when you add a package for it.");
+        transport.Files["/repo/.chezmoi.toml.tmpl"].Should().Be(Profiles.Template(["standard", "work"]));
+        transport.Files.Keys.Should().Equal("/repo/.chezmoi.toml.tmpl");
+        transport.Calls.Should().BeEmpty("nothing is committed, and chezmoi isn't asked");
+    }
+
+    /// <summary>The first profile: writing a config template would have the next chezmoi init replace a config file
+    /// written by hand, so it's refused, and nothing is written.</summary>
+    [TestMethod]
+    public async Task Adding_the_first_profile_to_a_repo_without_a_config_template_is_refused()
+    {
+        var transport = new FakeTransport();
+
+        var result = await Build(transport).AddProfileAsync("work");
+
+        result.Problem.Should().StartWith("The repo has no chezmoi config template asking which profile a machine is");
+        transport.Files.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Adding_a_profile_the_template_cant_take_changes_nothing()
+    {
+        const string template = "[data]\n    email = \"me@example.com\"\n";
+        var transport = new FakeTransport().WithFile("/repo/.chezmoi.yaml.tmpl", template);
+
+        var result = await Build(transport).AddProfileAsync("work");
+
+        result.Problem.Should().Be(".chezmoi.yaml.tmpl doesn't ask which profile a machine is, so there's no list to add work to.");
+        transport.Files["/repo/.chezmoi.yaml.tmpl"].Should().Be(template);
+    }
 }

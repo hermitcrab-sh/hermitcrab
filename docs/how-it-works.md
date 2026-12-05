@@ -557,7 +557,25 @@ How chezmoi's questions behave, as tested with chezmoi v2.73.3 and `--no-tty`:
 So the welcome screen clones, and when chezmoi stops at the profile question, offers the repo's profiles and answers
 with `--promptChoice` keyed by the question it read from the template. "Start a new repo from this machine" names
 this machine's profile (`standard` unless changed), writes the template with that one profile, and answers it the same
-way. The status bar and Settings show the profile; it's changed with `chezmoi init --prompt`, not from HermitCrab.
+way. The status bar and Settings show the profile.
+
+**Changing this machine's profile:** ↵ on Settings' "This machine's profile" picks one of the question's profiles. After
+a yes (no is the default), which names the profile-only packages and items that stop and start being checked,
+HermitCrab answers the question again the same way, with `--prompt` too when chezmoi kept the old value, and reads the
+repo again. `--prompt` asks the template's other `prompt*Once` questions again too, so HermitCrab answers each with
+this machine's value from `chezmoi data`, keyed by its text (`--promptString "Email address=me@example.com"`), and
+refuses the switch when one can't be (no value, a multiple choice, a comma or `=`). It installs nothing: what the new
+profile has that this machine doesn't shows as missing, to fix as usual. A name the list doesn't have, or one that
+can't name a file, is refused. A repo whose template doesn't ask the question
+has nothing to answer, so Settings says to set `profile` with `chezmoi edit-config` instead.
+
+**Adding a profile to the repo:** Settings' "Add a profile" takes a short name (letters, digits, dots, dashes and
+underscores, starting with a letter or digit, and not a name the list has in any case, since it names a file) and adds
+it to the end of the question's `list`, inline or in the variable the question passes, leaving the rest of the template
+byte for byte and uncommitted until it's saved. Its `Brewfile.<profile>` is made when a package is first added for it.
+A template HermitCrab can't edit safely (the question asked twice, its list built some other way, its variable set
+twice) is left alone and it says so. A repo with no profile question isn't given one: the next `chezmoi init` would
+write chezmoi's config from it, replacing a config written by hand, so starting profiles is left to the person.
 
 ## Running it
 

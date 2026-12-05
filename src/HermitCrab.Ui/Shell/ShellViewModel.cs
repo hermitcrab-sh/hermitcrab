@@ -732,8 +732,16 @@ public sealed partial class ShellViewModel : ObservableObject
         if (View == ShellView.Settings)
         {
             yield return ("j/k", "move");
-            yield return ("␣", "toggle");
-            yield return ("↵", "edit");
+            if (Settings is { OnProfile: true } && SwitchProfile is not null && Status.RepoProfiles.Count > 0)
+            {
+                yield return ("↵", "switch");
+            }
+            else
+            {
+                yield return ("␣", "toggle");
+                yield return ("↵", "edit");
+            }
+
             if (CanInstallMise)
             {
                 yield return ("i", "install mise");
@@ -860,6 +868,9 @@ public sealed partial class ShellViewModel : ObservableObject
 
         switch (key)
         {
+            case { Char: ' ' } or { Key: KeyName.Enter } when settings.OnProfile:
+                OpenProfilePicker();
+                break;
             case { Char: ' ' } or { Key: KeyName.Enter }:
                 settings.Activate();
                 break;

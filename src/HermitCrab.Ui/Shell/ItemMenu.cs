@@ -7,10 +7,14 @@ namespace HermitCrab.Ui.Shell;
 public sealed record MenuAction(string Key, string Label, Func<Task> Run);
 
 /// <summary>The Enter menu on a package, toolchain or setting: what can be done with it in its state, each with a key. ↑↓ and
-/// j/k choose, ↵ or an action's key runs it, esc closes it (<see cref="ShellViewModel"/>).</summary>
-public sealed partial class ItemMenuViewModel(ItemViewModel item, IReadOnlyList<MenuAction> actions) : ObservableObject
+/// j/k choose, ↵ or an action's key runs it, esc closes it (<see cref="ShellViewModel"/>). Settings' profile picker is one
+/// too, with a title and no item.</summary>
+public sealed partial class ItemMenuViewModel(ItemViewModel? item, IReadOnlyList<MenuAction> actions, string? title = null) : ObservableObject
 {
-    public ItemViewModel Item { get; } = item;
+    public ItemViewModel? Item { get; } = item;
+
+    /// <summary>What its frame says: the item's id, or the title it was given.</summary>
+    public string Title { get; } = title ?? item?.Id ?? "";
 
     public IReadOnlyList<MenuAction> Actions { get; } = actions;
 

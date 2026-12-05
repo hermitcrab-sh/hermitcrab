@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using HermitCrab.Engine.Backends;
+using HermitCrab.Engine.Spec;
 using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Ui.Settings;
@@ -428,17 +429,72 @@ public sealed partial class SettingsViewModel : ObservableObject
         };
         if (_status.HasProfiles)
         {
-            var profile = _status.Profile is { } p ? HermitCrab.Engine.Spec.Profiles.Printable(p) : "none yet";
-            // Shown, not set here: chezmoi keeps it, and its question decides what's on offer.
-            // Only a repo whose template asks the question can ask it again; otherwise the value is chezmoi's config.
+            var profile = _status.Profile is { } p ? Profiles.Printable(p) : "none yet";
+            // chezmoi keeps it; only a repo whose template asks the question can have it answered again, and ↵ does
+            // that (ShellViewModel's profile picker). Otherwise the value is chezmoi's config, to change there.
             var change = _status.RepoProfiles.Count > 0
-                ? $" The repo's profiles: {string.Join(", ", _status.RepoProfiles)}. To change it, run chezmoi init --prompt in a terminal and start HermitCrab again."
+                ? $" ↵ picks another of the repo's profiles ({string.Join(", ", _status.RepoProfiles)}) and saves it with chezmoi init, after asking. It installs nothing: what the new profile has that this machine doesn't shows as missing."
                 : " The repo's chezmoi config template doesn't ask for one, so set profile under [data] in chezmoi's config (chezmoi edit-config) and start HermitCrab again.";
-            yield return new SettingRow(SettingKind.Text, "General", "This machine's profile",
+            yield return new SettingRow(SettingKind.Text, "General", ProfileLabel,
                 $"Which kind of machine this is, from chezmoi's config: it decides which Brewfile.<profile> and which items with profiles: apply here.{change}")
             {
                 GetText = () => profile,
             };
+        }
+
+        // Only a list the template has can take another name.
+        if (_status.RepoProfiles.Count > 0)
+        {
+            yield return new SettingRow(SettingKind.Text, "General", "Add a profile",
+                "Another kind of machine for this repo: ↵, type a short name, ↵. It's added to the list in the repo's chezmoi config template, and left for you to save; nothing else changes. Its Brewfile.<profile> is made when you first add a package for it.")
+            {
+                GetText = () => null,
+                SetText = AddProfileNamed,
+                Placeholder = "a short name, such as work",
+            };
+        }
+    }
+
+    /// <summary>The profile row's label: ↵ on it opens the profile picker rather than editing it.</summary>
+    public const string ProfileLabel = "This machine's profile";
+
+    /// <summary>The highlighted row is this machine's profile.</summary>
+    public bool OnProfile => Selected.Label == ProfileLabel;
+
+    /// <summary>Adds a profile to the repo's config template and loads the repo again. Null when the host can't.</summary>
+    public Func<string, Task>? AddProfile { get; set; }
+
+    /// <summary>The add the last name typed into "Add a profile" started, for whoever needs to wait for it.</summary>
+    public Task ProfileAdded { get; private set; } = Task.CompletedTask;
+
+    // The name is checked here too, so a typo is answered at once; the engine checks it again against the template itself.
+    private void AddProfileNamed(string? typed)
+    {
+        var name = (typed ?? "").Trim();
+        if (name.Length == 0)
+        {
+            return;
+        }
+
+        if (Profiles.NameProblem(name, _status.RepoProfiles) is { } problem)
+        {
+            _status.Message = $"{problem} Nothing changed.";
+        }
+        else if (AddProfile is { } add)
+        {
+            ProfileAdded = AddProfileAsync(add, name);
+        }
+    }
+
+    private async Task AddProfileAsync(Func<string, Task> add, string name)
+    {
+        try
+        {
+            await add(name);
+        }
+        catch (Exception ex)
+        {
+            _status.Message = $"Couldn't add the {name} profile: {ex.Message}";
         }
     }
 

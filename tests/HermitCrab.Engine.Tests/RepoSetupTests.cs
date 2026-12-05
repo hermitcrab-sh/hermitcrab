@@ -481,4 +481,55 @@ public sealed class RepoSetupTests
 
         transport.Files.Keys.Should().NotContain(k => k.Contains("mise-tools"), "mise --version didn't answer");
     }
+
+    /// <summary>Riley: --prompt asks every *Once question again, and with no terminal one left unanswered fails with EOF,
+    /// so switching answers the template's other questions with what this machine has.</summary>
+    [TestMethod]
+    public async Task Switching_answers_the_templates_other_questions_with_this_machines_values()
+    {
+        var transport = new FakeTransport()
+            .WithFile($"{Source}/.chezmoi.toml.tmpl", """
+                {{- $email := promptStringOnce . "email" "Email address" -}}
+                {{- $p := promptChoiceOnce . "profile" "Which profile" (list "standard" "minimal-dev") -}}
+                """);
+        var profile = "standard";
+        transport.Expect(c => c.Arguments.Contains("init"), c =>
+        {
+            if (!c.Arguments.Contains("--prompt"))
+            {
+                return Results.Ok();   // promptChoiceOnce keeps the saved profile
+            }
+
+            if (!c.Arguments.Contains("Email address=me@example.com"))
+            {
+                return Results.Fail("chezmoi: template: chezmoi.toml:1:12: executing \"chezmoi.toml\" at <promptStringOnce . \"email\" \"Email address\">: error calling promptStringOnce: EOF");
+            }
+
+            profile = c.Arguments[c.Arguments.ToList().IndexOf("--promptChoice") + 1].Split('=')[1];
+            return Results.Ok();
+        });
+        transport.Expect(c => c.Arguments.Contains("data"), _ => Results.Ok($$"""{"email":"me@example.com","profile":"{{profile}}"}"""));
+
+        var result = await RepoSetup.ChooseProfileAsync(transport, transport.Target, Source, "minimal-dev");
+
+        result.Summary.Should().Be("This machine is the minimal-dev profile. Nothing has been applied yet.");
+        transport.Calls.Last(c => c.Arguments.Contains("init")).Arguments.Should().Equal("--source", Source, "--no-tty", "init",
+            "--prompt", "--promptChoice", "Which profile=minimal-dev", "--promptString", "Email address=me@example.com");
+    }
+
+    [TestMethod]
+    public async Task Switching_is_refused_before_anything_changes_when_another_question_cant_be_answered()
+    {
+        var transport = new FakeTransport()
+            .WithFile($"{Source}/.chezmoi.toml.tmpl", """
+                {{- $email := promptStringOnce . "email" "Email address" -}}
+                {{- $p := promptChoiceOnce . "profile" "Which profile" (list "standard" "minimal-dev") -}}
+                """)
+            .WithChezmoiProfiles(saved: "standard");
+
+        var result = await RepoSetup.ChooseProfileAsync(transport, transport.Target, Source, "minimal-dev");
+
+        result.Problem.Should().Contain("can't answer \"Email address\"").And.Contain("chezmoi init --prompt in a terminal");
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("--prompt"), "nothing is asked again");
+    }
 }

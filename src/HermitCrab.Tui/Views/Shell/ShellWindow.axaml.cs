@@ -256,7 +256,10 @@ public sealed partial class ShellWindow : Window
             OfferMise = actions.OfferMiseAsync,
             // mise goes into the spec here; its installer runs in the plain terminal, as setting up does.
             InstallMise = offer => InstallMiseAsync(actions, workspace.Context.SourceDirectory, offer),
+            // chezmoi's question answered again, as the welcome screen answers it; the items are fixed per load.
+            SwitchProfile = profile => SwitchProfileAsync(transport, workspace, profile),
         };
+        shell.Settings!.AddProfile = profile => AddProfileAsync(actions, profile);
         if (_prefs.LastLoadError is { } error)
         {
             status.Message = $"Settings didn't load ({error.Message}); using the defaults.";
@@ -370,6 +373,38 @@ public sealed partial class ShellWindow : Window
         if (result.Ok)
         {
             _afterLoad = result.Summary;
+            await LoadAsync();
+        }
+        else if (_shell is { } shell)
+        {
+            shell.Status.Message = result.Problem;
+        }
+    }
+
+    /// <summary>A new profile means new Brewfile.&lt;profile&gt; files and items, and the items are fixed per load. Back to
+    /// the status screen, where what the profile has and this machine doesn't shows as missing; nothing is installed.</summary>
+    private async Task SwitchProfileAsync(ITransport transport, Workspace workspace, string profile)
+    {
+        var result = await RepoSetup.ChooseProfileAsync(transport, workspace.Context.Target, workspace.Context.SourceDirectory, profile);
+        if (result.Ok)
+        {
+            _afterLoad = $"This machine is the {profile} profile now. Nothing was installed: what it adds shows as missing.";
+            await LoadAsync();
+        }
+        else if (_shell is { } shell)
+        {
+            shell.Status.Message = result.Problem;
+        }
+    }
+
+    /// <summary>The repo's profiles are read per load: loading it again offers the new one, back on Settings.</summary>
+    private async Task AddProfileAsync(RepoActions actions, string profile)
+    {
+        var result = await actions.AddProfileAsync(profile);
+        if (result.Ok)
+        {
+            _afterLoad = result.Summary;
+            TuiHost.OpenSettings = true;
             await LoadAsync();
         }
         else if (_shell is { } shell)

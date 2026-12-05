@@ -1,6 +1,7 @@
-<!-- The Enter menu on a package or toolchain (ShellViewModel.Menu) as a Popup: an accent-framed box titled with the
-     item, a ListBox of what can be done with it in its state, each with its key, and the footer. ↑↓ j/k, ↵, the keys
-     and esc are the shell's (ShellViewModel); the list follows the menu's SelectedIndex, and a click on a row runs it. -->
+<!-- The Enter menu on a package or toolchain (ShellViewModel.Menu), or Settings' profile picker, as a Popup: an
+     accent-framed box titled with the item (or the picker's title), a ListBox of what can be done with it in its state,
+     each with its key, and the footer. ↑↓ j/k, ↵, the keys and esc are the shell's (ShellViewModel); the list follows
+     the menu's SelectedIndex, and a click on a row runs it. -->
 <ov:OverlayPopup xmlns="https://github.com/avaloniaui"
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
@@ -14,7 +15,7 @@
 
   <Popup Name="Popup" Placement="AnchorAndGravity" PlacementAnchor="TopLeft" PlacementGravity="BottomRight"
          IsLightDismissEnabled="False">
-    <hc:Pane IsActive="True" Title="{Binding Item.Id}" Background="{DynamicResource Hc.Surface}">
+    <hc:Pane IsActive="True" Title="{Binding Title}" Background="{DynamicResource Hc.Surface}">
       <Grid RowDefinitions="*,1">
         <ListBox Name="List" Grid.Row="0" Classes="popup" ItemsSource="{Binding Actions}"
                  SelectedIndex="{Binding SelectedIndex, Mode=TwoWay}">
