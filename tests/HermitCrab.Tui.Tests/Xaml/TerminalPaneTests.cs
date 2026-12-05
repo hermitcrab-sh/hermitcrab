@@ -257,10 +257,18 @@ public sealed class TerminalPaneTests
             var before = await XamlHost.Ui(() => surface.Renders);
             var started = DateTime.UtcNow;
 
-            await window.WaitFor("exited 0");
+            // The session's exit, not the drawn "exited 0": a loaded runner can take longer than WaitFor's 5 s to run
+            // the 400 sleeps, and the bound below scales with however long it took.
+            var deadline = started + TimeSpan.FromSeconds(15);
+            int? code;
+            while ((code = await XamlHost.Ui(() => Pane(window).ExitCode)) is null && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(20);
+            }
 
             var elapsed = DateTime.UtcNow - started;
             var renders = await XamlHost.Ui(() => surface.Renders) - before;
+            code.Should().Be(0, $"the command finishes within 15 s (it took {elapsed.TotalMilliseconds:F0} ms)");
             renders.Should().BeLessThanOrEqualTo((int)(elapsed / TerminalSurface.FrameInterval) + 4,
                 $"400 lines over {elapsed.TotalMilliseconds:F0} ms are drawn at most once a frame");
         }
