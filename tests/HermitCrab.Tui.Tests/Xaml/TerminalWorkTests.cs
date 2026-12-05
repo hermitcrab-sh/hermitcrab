@@ -3,10 +3,14 @@ using Avalonia.Input;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Tui.Host;
+using HermitCrab.Tui.Styles;
 using HermitCrab.Tui.Views.Pty;
 using HermitCrab.Tui.Views.Shell;
 using HermitCrab.Ui.Shell;
+using HermitCrab.Ui.Status;
 using HermitCrab.Ui.Tests;
+
+using static HermitCrab.Tui.Tests.Xaml.WideStatusViewTests;
 
 namespace HermitCrab.Tui.Tests.Xaml;
 
@@ -237,5 +241,82 @@ public sealed class TerminalWorkTests
         HandoffLoop.PaneDidntStartNote.Length.Should().BeLessThan(80, "the note fits the status line at 80 columns");
         editor.Lead.Should().Be("Back from the editor.");
         turnedOff.Lead.Should().Be("Uninstalled ripgrep.");
+    }
+
+    /// <summary>A fix run through the window's own <see cref="ShellWindow.Work"/>, its stand-in command running
+    /// <paramref name="script"/> with the result file as $1, the status line saying <paramref name="before"/> until then.</summary>
+    private static async Task<(XamlHost.OpenWindow Window, ShellWindow Shell)> FixInPane(string script, ushort columns = 100, ushort rows = 24,
+        string? before = null)
+    {
+        var window = await XamlHost.Open(new ShellViewModel(StatusRig.Build().Status, () => { }), columns, rows);
+        var shell = (ShellWindow)window.Window;
+        await XamlHost.Ui(() =>
+        {
+            shell.Work.Command = (_, result) => ("/bin/sh", ["-c", script, "stand-in", result]);
+            shell.Shell!.Status.Message = before;
+        });
+        await XamlHost.Ui(() => shell.Work.RunAsync(new HandoffRequest(Fix: new HandoffFix("/repo", ["git"])), "Install git", "Installing git")).Unwrap();
+        return (window, shell);
+    }
+
+    /// <summary>The status line keeps with the pane: what's running, then how it went in ok's green, then, once the pane
+    /// is closed, what the command came back with, in the plain colour. Never the message from before it ran.</summary>
+    [TestMethod]
+    [Timeout(20_000, CooperativeCancellation = true)]
+    public async Task The_status_line_says_what_runs_then_that_it_worked_then_what_it_came_back_with()
+    {
+        var (window, shell) = await FixInPane("""
+            echo working; read -r go
+            printf '{"Source":null,"Lead":"Installed git.","OfferRemove":null,"ShowSpec":null,"OpenSettings":false}' > "$1"
+            """, before: "Checked 12 items.");   // what the status line said before it ran
+        await using var _ = window;
+
+        var screen = await window.WaitFor("Installing git in the pane. ^] stops it.");
+        screen.Find("Checked 12 items.").Should().BeNull("the status line says what's running now");
+        var colors = await Colors();
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter));   // let the stand-in finish
+
+        screen = await window.WaitFor("Done, exit 0. ↵ or esc closes the pane.");
+        var done = screen.Find("Done, exit 0.")!.Value;
+        screen.Fg(done.X, done.Y).Should().Be(colors[Tokens.OkFg], "a command that worked is said in ok's green, as the caption is");
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter));   // close the pane
+        screen = await window.WaitFor("Installed git.");
+        var lead = screen.Find("Installed git.")!.Value;
+        screen.Fg(lead.X, lead.Y).Should().Be(colors[Tokens.Neutral400], "what it came back with is plain again");
+        screen.Find("Done, exit 0.").Should().BeNull("the pane's line went with the pane");
+    }
+
+    [TestMethod]
+    [Timeout(20_000, CooperativeCancellation = true)]
+    public async Task A_command_that_failed_is_said_in_red_with_its_exit_code_and_the_close_says_it_left_no_result()
+    {
+        var (window, _) = await FixInPane("echo 'brew: no such formula'; exit 4");
+        await using var _w = window;
+        var colors = await Colors();
+
+        var screen = await window.WaitFor("Failed, exit 4. ↵ or esc closes the pane.");
+        var failed = screen.Find("Failed, exit 4.")!.Value;
+        screen.Fg(failed.X, failed.Y).Should().Be(colors[Tokens.MissingFg], "a failure is said in missing's red, as the caption is");
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Escape));
+        screen = await window.WaitFor("It stopped with exit code 4 before saying how it went.");
+        screen.Find("Failed, exit 4.").Should().BeNull();
+    }
+
+    /// <summary>The running and exit lines fit the status line whole at 80 columns and in the compact layout.</summary>
+    [TestMethod]
+    [DataRow((ushort)80, (ushort)24)]
+    [DataRow((ushort)56, (ushort)20)]
+    [Timeout(20_000, CooperativeCancellation = true)]
+    public async Task The_status_lines_fit_at_80_columns_and_in_the_compact_layout(ushort columns, ushort rows)
+    {
+        var (window, _) = await FixInPane("read -r go; exit 127", columns, rows);
+        await using var _w = window;
+
+        await window.WaitFor(TerminalWork.Running("Installing git"));
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter));
+        await window.WaitFor(TerminalWork.Exited(127).Text);
+        TerminalWork.Exited(0).Text.Length.Should().BeLessThan(columns - 2);
     }
 }

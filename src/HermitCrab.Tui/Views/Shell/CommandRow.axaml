@@ -28,7 +28,8 @@
                    IsVisible="{Binding FilterText, Converter={x:Static StringConverters.IsNullOrEmpty}}" />
       </Panel>
     </DockPanel>
-    <TextBlock Margin="1,0" Foreground="{DynamicResource Hc.Neutral400}" TextTrimming="CharacterEllipsis"
+    <TextBlock Margin="1,0" TextTrimming="CharacterEllipsis"
+               Foreground="{Binding Status.MessageTone, Converter={x:Static v:CommandRow.ToneBrush}}"
                Text="{Binding Status.Message}">
       <TextBlock.IsVisible>
         <MultiBinding Converter="{x:Static BoolConverters.And}">

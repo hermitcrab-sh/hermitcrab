@@ -224,17 +224,21 @@ public sealed partial class ShellWindow : Window
             RemoveItem = item => RemoveAsync(actions, item),
             // An uninstall can ask for a password: it runs in the terminal pane, where the person answers it, and then
             // the screen offers to take the item out of the spec too (or, without the pane, in the plain terminal).
-            Uninstall = plan => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(Uninstall: plan, ConfirmedByPerson: true), $"Uninstall {plan.ItemId}")),
+            Uninstall = plan => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(Uninstall: plan, ConfirmedByPerson: true), $"Uninstall {plan.ItemId}", $"Uninstalling {plan.ItemId}")),
             // Undoing a setting goes the same way.
             PlanUndo = item => SettingUndo.PlanAsync(transport, workspace.Context.Target, item),
-            Undo = plan => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(Undo: plan, ConfirmedByPerson: true), $"Undo {plan.ItemId}")),
+            Undo = plan => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(Undo: plan, ConfirmedByPerson: true), $"Undo {plan.ItemId}", $"Undoing {plan.ItemId}")),
             // Installers ask for a password, so setting up runs in the terminal pane too.
-            SetUpMachine = () => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(SetupSource: workspace.Context.SourceDirectory), "Set up this machine")),
+            SetUpMachine = () => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(SetupSource: workspace.Context.SourceDirectory), "Set up this machine", "Setting up this machine")),
             // The Enter menu's install or fix, with a terminal: an installer that needs a password runs rather than
             // being refused.
-            FixWithTerminal = items => Work.RunAsync(
-                new HandoffRequest(Fix: new HandoffFix(workspace.Context.SourceDirectory, [.. items.Select(i => i.Id)])),
-                $"{(items.All(i => i.Result?.State == ItemState.Missing) ? "Install" : "Fix")} {string.Join(", ", items.Select(i => i.Id))}"),
+            FixWithTerminal = items =>
+            {
+                var install = items.All(i => i.Result?.State == ItemState.Missing);
+                var ids = string.Join(", ", items.Select(i => i.Id));
+                return Work.RunAsync(new HandoffRequest(Fix: new HandoffFix(workspace.Context.SourceDirectory, [.. items.Select(i => i.Id)])),
+                    $"{(install ? "Install" : "Fix")} {ids}", $"{(install ? "Installing" : "Fixing")} {ids}");
+            },
             // An editor in a terminal needs the terminal: the host opens it there, then starts the TUI again on the Spec
             // view at the file, which reads the spec again.
             EditFile = path =>
@@ -356,7 +360,7 @@ public sealed partial class ShellWindow : Window
             return;
         }
 
-        await Work.RunAsync(new HandoffRequest(MiseInstallSource: source), "Install mise");
+        await Work.RunAsync(new HandoffRequest(MiseInstallSource: source), "Install mise", "Installing mise");
     }
 
     /// <summary>The list is fixed per load, so an item taken out of the spec means loading it again.</summary>
@@ -446,7 +450,8 @@ public sealed partial class ShellWindow : Window
 
     /// <summary>Runs what needs a terminal: in the pane, or handed over to the host.</summary>
     internal TerminalWork Work => _work ??= new TerminalWork(Terminal!, HandOver,
-        (request, start, code) => RunGuardedAsync(() => FinishedAsync(request, start, code)));
+        (request, start, code) => RunGuardedAsync(() => FinishedAsync(request, start, code)),
+        (text, tone) => _shell?.Status.Say(text, tone));
 
     /// <summary>Close the TUI so the host runs <paramref name="request"/> in the plain terminal and starts the TUI again.</summary>
     private void HandOver(HandoffRequest request)
@@ -467,16 +472,20 @@ public sealed partial class ShellWindow : Window
     private async Task FinishedAsync(HandoffRequest request, TuiStart? start, int? code)
     {
         AfterPane();
-        var stopped = code is null ? "It was stopped before it finished." : $"It stopped with exit code {code} before saying how it went.";
+        // What the command came back with; it left no result only when it stopped first. Never the pane's own "done"
+        // or "failed" line, which was about the pane.
+        var lead = start is null
+            ? code is null ? "It was stopped before it finished." : $"It stopped with exit code {code} before saying how it went."
+            : start.Lead ?? "Done.";
         if (request.Fix is { } fix && _shell is { } shell)
         {
-            shell.Status.Message = start?.Lead ?? stopped;
+            shell.Status.Message = lead;
             var items = shell.Status.Items.Where(i => fix.Items.Contains(i.Id)).ToList();
             await RunGuardedAsync(() => shell.Status.CheckAsync(items));
             return;
         }
 
-        _afterLoad = start?.Lead ?? stopped;
+        _afterLoad = lead;
         _offerRemove = start?.OfferRemove;
         _showSpec = start?.ShowSpec;
         if (start?.OpenSettings == true)

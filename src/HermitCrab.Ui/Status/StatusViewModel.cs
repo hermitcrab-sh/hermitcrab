@@ -172,6 +172,21 @@ public sealed partial class StatusViewModel : ObservableObject
     [ObservableProperty]
     private string? _message;
 
+    /// <summary>How <see cref="Message"/> reads: plain, unless <see cref="Say"/> said it went well or failed. Setting the
+    /// message any other way makes it plain again, so a tone never outlives the message it was for.</summary>
+    [ObservableProperty]
+    private MessageTone _messageTone;
+
+    partial void OnMessageChanged(string? value) => MessageTone = MessageTone.Plain;
+
+    /// <summary>Say <paramref name="message"/> in <paramref name="tone"/>: the terminal pane's command running, done or
+    /// failed.</summary>
+    public void Say(string message, MessageTone tone)
+    {
+        Message = message;
+        MessageTone = tone;
+    }
+
     /// <summary>A fix waiting for a yes (<see cref="ConfirmFixAsync"/>) or a no (<see cref="CancelFix"/>).</summary>
     [ObservableProperty]
     private FixConfirmation? _pendingFix;
@@ -899,4 +914,13 @@ public sealed partial class StatusViewModel : ObservableObject
             : span.TotalHours < 24 ? $"{(int)span.TotalHours}h ago"
             : $"{(int)span.TotalDays}d ago";
     }
+}
+
+/// <summary>How the status line's message reads: plain, or the outcome of a command (the terminal pane's) that went well
+/// or failed.</summary>
+public enum MessageTone
+{
+    Plain,
+    Ok,
+    Failed,
 }

@@ -1,4 +1,5 @@
 using HermitCrab.Tui.Host;
+using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Tui.Views.Pty;
 
@@ -38,8 +39,21 @@ public static class TerminalRoute
 /// <param name="handOver">Hand the terminal over for a request: the TUI closes and the host runs it.</param>
 /// <param name="finished">What the pane's command found, once the person has closed the pane, with the request it ran:
 /// the TUI applies it as it would after a handoff. Null when the command left no result (stopped, or failed first).</param>
-internal sealed class TerminalWork(TerminalPane pane, Action<HandoffRequest> handOver, Func<HandoffRequest, TuiStart?, int?, Task> finished)
+/// <param name="say">The status line, kept with the pane: what's running, then how it went (<see cref="Running"/>,
+/// <see cref="Exited"/>).</param>
+internal sealed class TerminalWork(TerminalPane pane, Action<HandoffRequest> handOver, Func<HandoffRequest, TuiStart?, int?, Task> finished,
+    Action<string, MessageTone>? say = null)
 {
+    /// <summary>What the status line says while the command runs: <paramref name="doing"/> (<c>Uninstalling ripgrep</c>)
+    /// and the stop key.</summary>
+    internal static string Running(string doing) => $"{doing} in the pane. ^] stops it.";
+
+    /// <summary>What the status line says once the command has exited, its output still in the pane, and its tone: done or
+    /// failed, with the exit code, and how to close the pane.</summary>
+    internal static (string Text, MessageTone Tone) Exited(int code) => code == 0
+        ? ("Done, exit 0. ↵ or esc closes the pane.", MessageTone.Ok)
+        : ($"Failed, exit {code}. ↵ or esc closes the pane.", MessageTone.Failed);
+
     /// <summary>Whether the pane is turned off; the tests set it rather than the process's environment.</summary>
     internal Func<bool> PaneTurnedOff { get; set; } = () => TerminalRoute.PaneTurnedOff;
 
@@ -47,8 +61,9 @@ internal sealed class TerminalWork(TerminalPane pane, Action<HandoffRequest> han
     /// tests put in one of their own, since a test host isn't hermitcrab.</summary>
     internal Func<string, string, (string App, IReadOnlyList<string> Args)> Command { get; set; } = SelfCommand;
 
-    /// <summary>Run <paramref name="request"/> where it goes, titled <paramref name="title"/> in the pane.</summary>
-    public async Task<TerminalPlace> RunAsync(HandoffRequest request, string title)
+    /// <summary>Run <paramref name="request"/> where it goes, titled <paramref name="title"/> in the pane, the status line
+    /// saying <paramref name="doing"/> while it runs (the title when none is given).</summary>
+    public async Task<TerminalPlace> RunAsync(HandoffRequest request, string title, string? doing = null)
     {
         if (TerminalRoute.For(request, PaneTurnedOff()) == TerminalPlace.Handoff)
         {
@@ -66,9 +81,14 @@ internal sealed class TerminalWork(TerminalPane pane, Action<HandoffRequest> han
             var result = PaneResultFile.Read(resultFile);
             Remove(folder);
             _ = finished(request, result, code);
+        }, code =>
+        {
+            var (text, tone) = Exited(code);
+            say?.Invoke(text, tone);
         });
         if (started)
         {
+            say?.Invoke(Running(doing ?? title), MessageTone.Plain);
             return TerminalPlace.Pane;
         }
 

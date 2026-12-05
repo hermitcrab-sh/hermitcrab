@@ -19,6 +19,7 @@ public sealed partial class TerminalPane : UserControl
 {
     private PtySession? _session;
     private Action<int?>? _closed;
+    private Action<int>? _exited;
     private bool _askingToStop;
     private bool _stopping;
     private bool _starting;
@@ -41,9 +42,10 @@ public sealed partial class TerminalPane : UserControl
 
     /// <summary>Start <paramref name="app"/> with <paramref name="args"/>, titled <paramref name="title"/>. False when the
     /// pseudo-terminal couldn't start (the pane is hidden again and nothing is kept, so the caller can hand the terminal
-    /// over instead). <paramref name="closed"/> runs when the person closes the pane, with the exit code, or null when
-    /// the command never exited.</summary>
-    public async Task<bool> RunAsync(string title, string app, IReadOnlyList<string> args, Action<int?>? closed = null)
+    /// over instead). <paramref name="exited"/> runs when the command exits, with its exit code, while its output is still
+    /// on screen; <paramref name="closed"/> runs when the person closes the pane, with the exit code, or null when the
+    /// command never exited.</summary>
+    public async Task<bool> RunAsync(string title, string app, IReadOnlyList<string> args, Action<int?>? closed = null, Action<int>? exited = null)
     {
         Close(notify: false);
         var run = _runs;
@@ -77,6 +79,7 @@ public sealed partial class TerminalPane : UserControl
 
         _session = session;
         _closed = closed;
+        _exited = exited;
         session.Exited += code =>
         {
             // An earlier run's exit, posted after a new one started, isn't this run's to report.
@@ -88,6 +91,7 @@ public sealed partial class TerminalPane : UserControl
             _askingToStop = false;
             _stopping = false;
             ShowState($"exited {code} · ↵ closes", code == 0 ? Tokens.OkFg : Tokens.MissingFg);
+            _exited?.Invoke(code);
         };
         ShowRunning();
         Surface.Session = session;
@@ -225,6 +229,7 @@ public sealed partial class TerminalPane : UserControl
         }
 
         _closed = null;
+        _exited = null;
         _runs++;
         _askingToStop = false;
         _stopping = false;

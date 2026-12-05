@@ -6,6 +6,7 @@ using Avalonia.Data.Converters;
 using Avalonia.Threading;
 using HermitCrab.Tui.Styles;
 using HermitCrab.Ui.Shell;
+using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Tui.Views.Shell;
 
@@ -26,6 +27,18 @@ public sealed partial class CommandRow : UserControl
     /// <summary>The typed text's width in cells as a left margin, to lay the ghost over the cells after it (a wide
     /// character takes two).</summary>
     public static IValueConverter Indent { get; } = new IndentConverter();
+
+    /// <summary>The message's colour for its tone: neutral-400 as ever, ok's green for a command that went well, missing's
+    /// red for one that failed (the terminal pane's caption uses the same two).</summary>
+    public static IValueConverter ToneBrush { get; } = new ToneConverter();
+
+    /// <summary>The token for <paramref name="tone"/>.</summary>
+    internal static string TokenFor(MessageTone tone) => tone switch
+    {
+        MessageTone.Ok => Tokens.OkFg,
+        MessageTone.Failed => Tokens.MissingFg,
+        _ => Tokens.Neutral400,
+    };
 
     /// <summary>The text box for the open line, or null when neither is open.</summary>
     public TextBox? BoxFor(Overlay overlay) => overlay switch
@@ -66,6 +79,12 @@ public sealed partial class CommandRow : UserControl
         {
             Dispatcher.UIThread.Post(() => box.CaretIndex = box.Text?.Length ?? 0);
         }
+    }
+
+    private sealed class ToneConverter : OneWayConverter
+    {
+        public override object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+            HermitCrab.Tui.Styles.Theme.Brush(TokenFor(value is MessageTone tone ? tone : MessageTone.Plain));
     }
 
     private sealed class IndentConverter : OneWayConverter
