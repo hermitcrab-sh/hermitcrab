@@ -5,6 +5,7 @@ using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Ui.Settings;
 using HermitCrab.Ui.Setup;
+using HermitCrab.Ui.Spec;
 using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Ui.Shell;
@@ -32,10 +33,11 @@ public enum Pane
     Diff = 5,
 }
 
-/// <summary>The views along the tab bar's right side. Spec and Settings come later.</summary>
+/// <summary>The views along the tab bar's right side, in its order, which <c>]</c> and <c>[</c> step through.</summary>
 public enum ShellView
 {
     Status,
+    Spec,
     Log,
     Settings,
 }
@@ -94,6 +96,7 @@ public sealed partial class ShellViewModel : ObservableObject
         Status = status;
         _quit = quit;
         CommandLine = new CommandLineViewModel(status);
+        Spec = new SpecViewModel(status);
         Commands = BuildCommands();
         Status.PropertyChanged += (_, e) =>
         {
@@ -135,6 +138,14 @@ public sealed partial class ShellViewModel : ObservableObject
 
     /// <summary>The Settings screen; null when the host has no preferences to edit (as in most tests).</summary>
     public SettingsViewModel? Settings { get; set; }
+
+    /// <summary>The Spec view: the spec repo's files as HermitCrab reads them.</summary>
+    public SpecViewModel Spec { get; }
+
+    /// <summary>Opens a spec repo file (its full path) in the person's editor: the host hands the terminal over, as it
+    /// does to set the machine up, and comes back to the Spec view with the spec read again. False when there's no
+    /// editor to open; null when the host can't (as in most tests).</summary>
+    public Func<string, bool>? EditFile { get; set; }
 
     public CommandLineViewModel CommandLine { get; }
 
@@ -214,6 +225,7 @@ public sealed partial class ShellViewModel : ObservableObject
             _ => View switch
             {
                 ShellView.Log => LogKey(key),
+                ShellView.Spec => SpecKey(key),
                 ShellView.Settings => SettingsKey(key),
                 _ => StatusKey(key),
             },
@@ -264,6 +276,14 @@ public sealed partial class ShellViewModel : ObservableObject
                 settings.Editing is { } editing ? (Types(editing) ? KeyOwner.Control : KeyOwner.Shell)
                 : key.Ctrl || key.Key is KeyName.PageUp or KeyName.PageDown ? KeyOwner.Shell
                 : Step(key) != 0 || key.Key is KeyName.Home or KeyName.End ? KeyOwner.Control
+                : KeyOwner.Shell,
+            // The Spec view: the Files tree moves and folds; the file's scroll viewer scrolls, pages, and goes to the
+            // top and the end (g and G, Home and End), as the Log's does.
+            Overlay.None when View == ShellView.Spec =>
+                key.Ctrl ? KeyOwner.Shell
+                : Spec.Focus == SpecPane.Content
+                    ? Step(key) != 0 || key.Key is KeyName.Home or KeyName.End || key.Char is 'g' or 'G' ? KeyOwner.Control : KeyOwner.Shell
+                : Moves() || key is { Char: 'h' or 'l' } or { Key: KeyName.Left or KeyName.Right } ? KeyOwner.Control
                 : KeyOwner.Shell,
             // The Log: its scroll viewer scrolls, pages, and goes to the top (g, Home) and the end (G, End).
             Overlay.None when View == ShellView.Log =>
@@ -372,6 +392,10 @@ public sealed partial class ShellViewModel : ObservableObject
             case { Ctrl: false, Char: '?' }:
                 Open(Overlay.Help);
                 return Task.CompletedTask;
+            case { Ctrl: false, Char: ']' }:
+                return CycleView(1);
+            case { Ctrl: false, Char: '[' }:
+                return CycleView(-1);
             default:
                 return null;
         }
@@ -570,6 +594,8 @@ public sealed partial class ShellViewModel : ObservableObject
                 () => !s.IsChecking, () => s.CheckAsync()),
             new("view.log", () => View == ShellView.Log ? "Back to Status" : "Show the Log", "L",
                 () => true, () => Toggle(ShellView.Log)) { Hint = "log" },
+            new("view.next", () => $"Next view · {NextView(1)}", "]", () => true, () => CycleView(1)) { Hint = "views" },
+            new("view.prev", () => $"Previous view · {NextView(-1)}", "[", () => true, () => CycleView(-1)),
             new("view.board", () => Board ? "List view" : "Board view", "v",
                 () => Layout != LayoutMode.Compact, () => Do(ToggleBoard)) { Hint = "board" },
             new("guide", () => "Get started · dotfiles", "g",
@@ -696,6 +722,22 @@ public sealed partial class ShellViewModel : ObservableObject
             yield return ("j/k", "move");
             yield return ("␣", "toggle");
             yield return ("↵", "edit");
+            yield return ("[ ]", "views");
+            yield return ("esc", "back");
+            yield break;
+        }
+
+        if (View == ShellView.Spec)
+        {
+            yield return ("j/k", "move");
+            yield return ("⇥", "pane");
+            yield return ("e", "edit");
+            yield return ("r", "reread");
+            if (layout == LayoutMode.Wide)
+            {
+                yield return ("[ ]", "views");
+            }
+
             yield return ("esc", "back");
             yield break;
         }
@@ -712,12 +754,13 @@ public sealed partial class ShellViewModel : ObservableObject
         }
 
         string[] ids = layout == LayoutMode.Wide
-            ? ["fix.selected", "fix.group", "tick", "open.page", "view.board", "view.log", "save", "command-line", "palette"]
+            // [ ] last: the bar drops hints from the end when they don't fit, and the design's come first.
+            ? ["fix.selected", "fix.group", "tick", "open.page", "view.board", "view.log", "save", "command-line", "palette", "view.next"]
             : ["fix.selected", "command-line", "help"];
         foreach (var id in ids)
         {
             var command = Commands.First(c => c.Id == id);
-            yield return (command.Key, command.Hint ?? command.Id);
+            yield return (id == "view.next" ? "[ ]" : command.Key, command.Hint ?? command.Id);
         }
     }
 
@@ -1029,7 +1072,12 @@ public sealed partial class ShellViewModel : ObservableObject
         }
 
         // Through Guard, as the `,` command is: the tab bar can't await it, and a probe that throws must still say so.
-        return view == ShellView.Settings ? Guard(OpenSettings) : Toggle(view);
+        return view switch
+        {
+            ShellView.Settings => Guard(OpenSettings),
+            ShellView.Spec => Guard(OpenSpec),
+            _ => Toggle(view),
+        };
     }
 
     private Task Toggle(ShellView view)

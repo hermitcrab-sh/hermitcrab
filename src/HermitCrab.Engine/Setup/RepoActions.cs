@@ -174,7 +174,7 @@ public sealed partial class RepoActions(Workspace workspace)
     }
 
     // The source file chezmoi writes ~/.config/mise/config.toml from: dot_config/mise/config.toml, a .tmpl, private_….
-    private async Task<string?> MiseConfigSourceAsync(CancellationToken ct)
+    internal async Task<string?> MiseConfigSourceAsync(CancellationToken ct)
     {
         var target = BackendResults.Combine(Context.Target.HomeDirectory, MiseConfigParser.TargetPath, Context.Target);
         var run = await ToolLocator.RunAsync(Context.Transport, ToolLocator.Chezmoi(Context.Target),
@@ -321,7 +321,7 @@ public sealed partial class RepoActions(Workspace workspace)
     }
 
     // A porcelain line is "XY path", with the path in quotes if it has spaces.
-    private static bool IsFleetFile(string line) =>
+    internal static bool IsFleetFile(string line) =>
         line.Contains($" {FleetFile.DirectoryName}/", StringComparison.Ordinal) || line.Contains($" \"{FleetFile.DirectoryName}/", StringComparison.Ordinal);
 
     /// <summary>Commit everything changed in the spec repo. Never pushes.</summary>

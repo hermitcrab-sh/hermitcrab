@@ -8,6 +8,7 @@
         xmlns:vo="clr-namespace:HermitCrab.Tui.Views.Overlays"
         xmlns:vl="clr-namespace:HermitCrab.Tui.Views.Log"
         xmlns:vset="clr-namespace:HermitCrab.Tui.Views.Settings"
+        xmlns:vsp="clr-namespace:HermitCrab.Tui.Views.Spec"
         xmlns:vst="clr-namespace:HermitCrab.Tui.Views.Startup"
         xmlns:hs="clr-namespace:HermitCrab.Tui.Styles"
         x:Class="HermitCrab.Tui.Views.Shell.ShellWindow"
@@ -18,6 +19,8 @@
     <Grid Name="Screen" RowDefinitions="1,*,1,1" IsVisible="False">
       <vb:StatusHeader Grid.Row="0" />
       <vb:StatusLayouts Grid.Row="1" />
+      <vsp:SpecView Grid.Row="1"
+                    IsVisible="{Binding View, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Spec}" />
       <vl:LogView Grid.Row="1"
                   IsVisible="{Binding View, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Log}" />
       <vset:SettingsView Grid.Row="1"

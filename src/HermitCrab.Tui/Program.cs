@@ -5,6 +5,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using Consolonia;
 using Consolonia.Themes;
+using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Transport;
 using HermitCrab.Ui.Settings;
@@ -47,6 +48,20 @@ public static class TuiHost
     /// picked and confirmed; nothing else ever asks for it.</summary>
     internal static void RequestUninstall(UninstallPlan plan) => UninstallRequested = plan;
 
+    /// <summary>The spec repo file a person chose to edit in the Spec view, when the TUI closed to hand the terminal
+    /// over to their editor (<see cref="RequestEdit"/>); null otherwise.</summary>
+    public static EditRequest? EditRequested { get; private set; }
+
+    /// <summary>Close the TUI so the host can open a file in the person's editor with the terminal, and then start the
+    /// TUI again on the Spec view at that file, with the spec read again.</summary>
+    internal static void RequestEdit(EditRequest edit) => EditRequested = edit;
+
+    /// <summary>Where the host passes the spec repo file (repo-relative) the TUI it starts again opens the Spec view at.</summary>
+    public const string ShowSpecVariable = "HERMITCRAB_SHOW_SPEC";
+
+    /// <summary>The file to open the Spec view at; null to start on Status.</summary>
+    internal static string? ShowSpec { get; private set; }
+
     /// <summary>The undo a person picked for one setting and confirmed, when the TUI closed to hand the terminal over for
     /// it (<see cref="RequestUndo"/>); null otherwise.</summary>
     public static UndoPlan? UndoRequested { get; private set; }
@@ -63,6 +78,10 @@ public static class TuiHost
         Source = source;
         Lead = lead;
         OfferRemove = string.IsNullOrWhiteSpace(offerRemove) ? null : offerRemove;
+        // Read once and taken out of the environment, as the item to offer removing is, so a TUI started from this one
+        // doesn't open the Spec view too.
+        ShowSpec = Environment.GetEnvironmentVariable(ShowSpecVariable) is { Length: > 0 } showSpec ? showSpec : null;
+        Environment.SetEnvironmentVariable(ShowSpecVariable, null);
 
         // Claim the UI thread before Consolonia starts. A GUI terminal settles its size while we start, and
         // Consolonia's resize handler posts to Dispatcher.UIThread from a background thread. If that gets there
@@ -99,6 +118,10 @@ public static class TuiHost
         }
     }
 }
+
+/// <summary>A spec repo file to open in the person's editor: where it is, its path in the repo (where the Spec view
+/// opens again), and the editor.</summary>
+public sealed record EditRequest(string Path, string RepoPath, EditorChoice Editor);
 
 internal sealed class TuiApp : Application
 {

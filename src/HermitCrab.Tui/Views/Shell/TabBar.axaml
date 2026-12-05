@@ -56,7 +56,7 @@
                     IsVisible="{Binding Layout, Converter={x:Static vb:LayoutConverters.IsWide}}" />
     </TabStrip>
 
-    <!-- Spec isn't built yet, and Settings needs preferences: disabled, drawn dimmer than a tab you can open.
+    <!-- Settings needs preferences: without them it's disabled, drawn dimmer than a tab you can open.
          Narrow and compact show the current view's tab alone; the panel's spacing skips the hidden ones. -->
     <TabStrip Name="Views" Grid.Column="2" Margin="0,0,1,0"
               SelectedIndex="{Binding View, Converter={x:Static v:ViewTabs.Index}}">
@@ -73,8 +73,14 @@
           </MultiBinding>
         </TabStripItem.IsVisible>
       </TabStripItem>
-      <TabStripItem IsEnabled="False" Content="Spec"
-                    IsVisible="{Binding Layout, Converter={x:Static vb:LayoutConverters.IsWide}}" />
+      <TabStripItem Content="Spec">
+        <TabStripItem.IsVisible>
+          <MultiBinding Converter="{x:Static BoolConverters.Or}">
+            <Binding Path="Layout" Converter="{x:Static vb:LayoutConverters.IsWide}" />
+            <Binding Path="View" Converter="{x:Static hs:ValueConverters.IsEqual}" ConverterParameter="Spec" />
+          </MultiBinding>
+        </TabStripItem.IsVisible>
+      </TabStripItem>
       <TabStripItem Content="Log">
         <TabStripItem.IsVisible>
           <MultiBinding Converter="{x:Static BoolConverters.Or}">

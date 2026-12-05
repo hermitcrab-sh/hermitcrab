@@ -40,6 +40,7 @@ public sealed class EveryScreenTests
                     var marker = view switch
                     {
                         ShellView.Log => "Log · ",
+                        ShellView.Spec => "[1] Files",
                         ShellView.Settings => "Run all checks on launch",
                         _ when shell.Board => "~ Drifted 2",
                         _ => "~ .zshrc",

@@ -120,7 +120,8 @@ public sealed class WideStatusViewTests
         screen.Fg(0, 41).Should().Be(colors[Tokens.LocalFg], "the mode badge");
         var tab = At(screen, "Status  Spec");
         screen.Fg(tab.X, tab.Y).Should().Be(colors[Tokens.Accent200], "the current view's tab");
-        screen.Fg(tab.X + 8, tab.Y).Should().Be(colors[Tokens.Neutral700], "Spec isn't built: a disabled tab");
+        var log = At(screen, "Log  Settings");
+        screen.Fg(tab.X + 8, tab.Y).Should().Be(screen.Fg(log.X, log.Y), "Spec is a tab you can open, drawn as Log is");
         screen.Bg(1, 0).Should().Be(colors[Tokens.Accent900], "the active machine's tab");
     }
 
@@ -290,8 +291,7 @@ public sealed class WideStatusViewTests
 
         var spec = At(screen, "Spec  Log");
         await XamlHost.Ui(() => window.Console.Click(spec.X + 1, spec.Y));
-        await window.Settled();
-        shell.View.Should().Be(ShellView.Log, "Spec is disabled");
+        await window.WaitFor(_ => shell.View == ShellView.Spec, "a click on the Spec tab");
     }
 
     [TestMethod]

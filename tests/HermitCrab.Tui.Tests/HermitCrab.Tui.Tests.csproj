@@ -23,6 +23,7 @@
          tests draw the same machine the view-model tests check. -->
     <Compile Include="..\HermitCrab.Engine.Tests\FakeTransport.cs" Link="FakeTransport.cs" />
     <Compile Include="..\HermitCrab.Ui.Tests\StatusRig.cs" Link="StatusRig.cs" />
+    <Compile Include="..\HermitCrab.Ui.Tests\SpecRig.cs" Link="SpecRig.cs" />
   </ItemGroup>
 
   <ItemGroup>

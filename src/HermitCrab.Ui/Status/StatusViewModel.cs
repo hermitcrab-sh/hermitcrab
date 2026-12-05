@@ -176,6 +176,9 @@ public sealed partial class StatusViewModel : ObservableObject
     [ObservableProperty]
     private FixConfirmation? _pendingFix;
 
+    /// <summary>The machine and spec repo this screen shows, for the views that read the repo's files themselves (Spec).</summary>
+    public Workspace Workspace => _workspace;
+
     // ── Status bar ───────────────────────────────────────────────────────────────────────────────────────
 
     public string Host => _workspace.Context.Target.Hostname;

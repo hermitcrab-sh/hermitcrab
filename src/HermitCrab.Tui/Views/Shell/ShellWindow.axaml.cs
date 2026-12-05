@@ -9,6 +9,7 @@ using Avalonia.VisualTree;
 using HermitCrab.Engine;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Transport;
 using HermitCrab.Tui.Controls;
@@ -16,6 +17,7 @@ using HermitCrab.Tui.Host;
 using HermitCrab.Tui.Styles;
 using HermitCrab.Tui.Views.Log;
 using HermitCrab.Tui.Views.Settings;
+using HermitCrab.Tui.Views.Spec;
 using HermitCrab.Tui.Views.Overlays;
 using HermitCrab.Tui.Views.Startup;
 using HermitCrab.Tui.Views.Status;
@@ -58,6 +60,9 @@ public sealed partial class ShellWindow : Window
     // The item the person just uninstalled in the plain terminal: the first status screen offers to take it out of the
     // spec too (TuiHost.OfferRemove). Once.
     private string? _offerRemove = TuiHost.OfferRemove;
+
+    // The file the person just edited in the plain terminal: the first status screen opens the Spec view at it. Once.
+    private string? _showSpec = TuiHost.ShowSpec;
     private ShellViewModel? _shell;
     private int _tick;
 
@@ -192,7 +197,8 @@ public sealed partial class ShellWindow : Window
 
         var transport = _transport!;
         var actions = new RepoActions(workspace);
-        var shell = new ShellViewModel(status, Close)
+        ShellViewModel? created = null;
+        var shell = created = new ShellViewModel(status, Close)
         {
             Settings = new SettingsViewModel(_prefs.Current, _prefs.PreferencesPath, status,
                 ct => BackendProbe.ProbeAsync(transport, workspace.Context.Target, ct)),
@@ -222,6 +228,20 @@ public sealed partial class ShellWindow : Window
                 TuiHost.RequestSetup(workspace.Context.SourceDirectory);
                 Close();
             },
+            // An editor in a terminal needs the terminal: the host opens it there, then starts the TUI again on the Spec
+            // view at the file, which reads the spec again.
+            EditFile = path =>
+            {
+                if (Editor.Find(Environment.GetEnvironmentVariable, workspace.Context.Target.Os,
+                        command => Editor.OnPath(command, Environment.GetEnvironmentVariable("PATH"))) is not { } editor)
+                {
+                    return false;
+                }
+
+                TuiHost.RequestEdit(new EditRequest(path, created!.Spec.SelectedPath ?? path, editor));
+                Close();
+                return true;
+            },
         };
         if (_prefs.LastLoadError is { } error)
         {
@@ -237,6 +257,12 @@ public sealed partial class ShellWindow : Window
                 status.Select(item);
                 shell.AskRemove(item, afterUninstall: true);
             }
+        }
+
+        if (_showSpec is { } edited)
+        {
+            _showSpec = null;
+            await RunGuardedAsync(() => shell.ShowSpecAsync(edited));
         }
 
         _ = RunGuardedAsync(async () => shell.NextSteps = await WhatsNext.LoadAsync(actions));
@@ -744,6 +770,7 @@ public sealed partial class ShellWindow : Window
             this.FindDescendantOfType<WideStatusView>()?.Follow();
             this.FindDescendantOfType<SettingsView>()?.Follow();
             this.FindDescendantOfType<LogView>()?.Follow();
+            this.FindDescendantOfType<SpecView>()?.Follow();
         }
     }
 

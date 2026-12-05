@@ -569,6 +569,24 @@ winget's own message, "Extended features are not enabled". Turn it on once per m
 minutes and may end with an "operation aborted" error (`0x80004004`) when the update closes winget itself;
 the feature is on all the same.
 
+## The views
+
+The TUI's views are along the tab bar's right: **Status**, **Spec**, **Log** and **Settings**. `]` goes to the next and
+`[` to the previous, round the end, past Settings when there are no preferences to edit; `L` and `,` still go straight to
+the Log and Settings, and `esc` back.
+
+**Spec** shows the spec repo as HermitCrab reads it, without leaving HermitCrab (`SpecFiles`). `[1] Files` lists the files
+HermitCrab uses, found by the names the engine reads and writes rather than by looking around: `hermitcrab.yaml`; the
+Brewfile and WinGet configuration and each profile's (`Brewfile.<profile>`, `configuration.<profile>.dsc.yaml`, for the
+profiles the loader reads); mise's config as chezmoi names its source; and the chezmoi scripts HermitCrab writes (the
+package and mise scripts, the toolchains' and each setting's `apply:` script). A file for another OS or profile is muted;
+✓ marks one that applies here, `+` one not in the last commit and `~` one changed since, by the save step's rule (`git
+status --porcelain`, the fleet file left out). `[2]` is the file with its lines numbered: the Status selection's lines on
+the accent band (its Brewfile line, its WinGet resource, its `[tools]` lines, its entry in `hermitcrab.yaml`), found with
+the parser that reads that file, and the uncommitted lines marked `+` (`-` where lines were taken out). Opening the view
+shows the file holding the selection. `e` opens the file in your editor ([Handing the terminal over](#handing-the-terminal-over)),
+and `r` reads the repo again.
+
 ## Setting up a clean machine
 
 Run `hermitcrab` on a machine with nothing on it, and it takes it the rest of the way: HermitCrab's own prerequisites,
@@ -660,6 +678,10 @@ terminal, showing the plan and asking before it applies anything. Then it waits 
 starts only once per process, so that's a new process, which opens on the status screen with how the setup went.
 
 A fix from the TUI is unchanged: no terminal, so the `.pkg` installers are still refused there with the command to run.
+
+The Spec view's `e` hands the terminal over the same way: the TUI closes, the host opens the file in `$VISUAL`, else
+`$EDITOR`, else `vi` or `nano` (Notepad on Windows), and when the editor exits it starts the TUI again on the Spec view at
+that file, with the spec read again. With no editor at all the TUI stays put and says where the file is.
 
 ### The order
 

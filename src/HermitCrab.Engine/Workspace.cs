@@ -195,11 +195,7 @@ public sealed class Workspace
         // OS's packages then show as "can't check here" rather than vanishing.
         // So are every profile's: another profile's packages show as "can't check here" too.
         await ReadPackagesAsync(BrewfileName, WingetConfigurationName, null).ConfigureAwait(false);
-        // Once per file: on a Mac's or Windows' disk Brewfile.Work and Brewfile.work are one file, read once as this
-        // machine's spelling when it's one of them.
-        var sameFile = target.Os == TargetOs.Linux ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
-        foreach (var name in new[] { profile }.Concat(repoProfiles).Concat(spec.Items.SelectMany(i => i.Profiles)).OfType<string>()
-                     .Where(Profiles.IsValidName).Distinct(sameFile))
+        foreach (var name in ProfileFileProfiles(profile, repoProfiles, spec.Items.SelectMany(i => i.Profiles), target.Os))
         {
             await ReadPackagesAsync(Profiles.BrewfileName(name), Profiles.WingetConfigurationName(name), name).ConfigureAwait(false);
         }
@@ -229,6 +225,13 @@ public sealed class Workspace
         WorkspaceLoad Failed(string message) =>
             new(null, [new SpecDiagnostic(DiagnosticSeverity.Error, message, null)], sourceDirectory ?? "");
     }
+
+    /// <summary>The profiles whose package files (<c>Brewfile.&lt;profile&gt;</c>) are read: this machine's, the repo's and
+    /// the spec's, each once. On a Mac's or Windows' disk Brewfile.Work and Brewfile.work are one file, read once as this
+    /// machine's spelling when it's one of them.</summary>
+    internal static IEnumerable<string> ProfileFileProfiles(string? profile, IEnumerable<string> repoProfiles, IEnumerable<string> specProfiles, TargetOs os) =>
+        new[] { profile }.Concat(repoProfiles).Concat(specProfiles).OfType<string>()
+            .Where(Profiles.IsValidName).Distinct(os == TargetOs.Linux ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Record a check's results in this machine's fleet file, unless only the timestamp would change —
     /// so checking repeatedly doesn't leave a commit's worth of noise each time. Returns whether it wrote.</summary>

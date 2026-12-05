@@ -172,6 +172,7 @@ public static class HelpTable
         ("⇥ ⇧⇥", "next or previous pane"),
         ("1–5", "go to a pane by its number"),
         ("esc", "back to the list"),
+        ("e", "in the Spec view: open the file in your editor ($VISUAL, $EDITOR, else vi, nano or Notepad)"),
     ];
 
     /// <summary>The palette labels name the selected item ("Fix selected · .zshrc"); the help describes the key in
@@ -186,6 +187,8 @@ public static class HelpTable
         "check.selected" => "check the selected item again",
         "check.all" => "check everything again",
         "view.log" => "show the Log, or go back",
+        "view.next" => "next view: Status, Spec, Log, Settings (when there are preferences), and round again",
+        "view.prev" => "previous view",
         "filter" => "filter the list: text, state:, kind:, backend:, -word",
         "view.settings" => "settings",
         "view.board" => "board view, or back to the list",

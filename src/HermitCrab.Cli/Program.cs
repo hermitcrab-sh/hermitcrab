@@ -27,6 +27,13 @@ switch (args)
             return await RelaunchAsync(args, lead);
         }
 
+        // A person pressed e on a file in the Spec view: their editor gets the terminal, then the TUI opens on that file.
+        if (TuiHost.EditRequested is { } edit)
+        {
+            var lead = await EditCommand.RunForTuiAsync(transport, edit);
+            return await RelaunchAsync(args, lead, showSpec: edit.RepoPath);
+        }
+
         // A person picked Uninstall for one item in the TUI and said yes: it runs here, where a password prompt reaches
         // them. Once it's off the machine, the TUI offers to take it out of the spec too.
         if (TuiHost.UninstallRequested is { } uninstall)
@@ -108,12 +115,17 @@ switch (args)
 
 // This program again, with the terminal, and what its status screen should say first. Run as `dotnet hermitcrab.dll`,
 // the process is dotnet, which needs the assembly named again. offerRemove: the item just uninstalled, which the TUI
-// offers to remove from the spec; empty for none.
-static async Task<int> RelaunchAsync(string[] args, string lead, string? offerRemove = null)
+// offers to remove from the spec; empty for none. showSpec: the file to open the Spec view at; empty for none.
+static async Task<int> RelaunchAsync(string[] args, string lead, string? offerRemove = null, string? showSpec = null)
 {
     var self = Environment.ProcessPath ?? "hermitcrab";
     string[] prefix = Path.GetFileNameWithoutExtension(self) == "dotnet" ? [Path.Combine(AppContext.BaseDirectory, "hermitcrab.dll")] : [];
     var run = await CliRunner.RunInteractiveAsync(self, null, [.. prefix, .. args], timeout: Timeout.InfiniteTimeSpan,
-        env: new Dictionary<string, string> { [TuiHost.LeadVariable] = lead, [TuiHost.OfferRemoveVariable] = offerRemove ?? "" });
+        env: new Dictionary<string, string>
+        {
+            [TuiHost.LeadVariable] = lead,
+            [TuiHost.OfferRemoveVariable] = offerRemove ?? "",
+            [TuiHost.ShowSpecVariable] = showSpec ?? "",
+        });
     return run.ExitCode ?? 1;
 }

@@ -112,6 +112,9 @@ graph LR
   shows the spinner over Consolonia's indeterminate `ProgressBar`, and the welcome and load error have Try again and
   Quit `Button`s beside r, ↵ and q; their words are `StartupContent`'s. The Status views, Settings and the Log each
   have a `Follow()` that puts keyboard focus in their control, and `ShellWindow.FollowFocus` asks the one showing.
+  The Spec view is a `TreeView` of the repo's files (as `[2] Repo` is) beside a focusable `HcPaneScroller` over the chosen
+  file's lines; `SpecViewModel.Focus` follows keyboard focus both ways, as the Status panes' does, and `OwnerOf` gives the
+  tree ↑↓ j/k Home/End and ←→ h/l, and the file's scroller ↑↓ j/k PgUp/PgDn Home/End g/G.
   The startup screens take no focus: their buttons aren't focusable (a click still presses them), and the window
   handles r, ↵ and q itself.
 - **Narrow, compact and board:** the narrow and compact list is `ItemsList` with `ShowKind="False"`; the
@@ -144,6 +147,7 @@ with `TestConsole.Click`, and streams checks into bound controls with `StatusRig
 | `Views/Overlays/` | Palette, `:` completions, confirm, help (`HelpTable`); the `/` filter line is `CommandRow`'s |
 | `Views/Settings/` | Settings (`,`), wide and narrow: the Sections `ListBox`, the form `ListBox` (backends table, `CheckBox`es, the Spec repo `TextBox`), help |
 | `Views/Log/` | The Log (`L`): a focusable scroll viewer that follows the end |
+| `Views/Spec/` | The Spec view (`]`): `[1] Files` as a `TreeView`, `[2]` the file's numbered lines in a focusable scroll viewer; wide side by side, narrow stacked, compact one pane at a time |
 | `Views/Startup/` | Loading (spinner and `ProgressBar`), the first-run welcome and the load error with their `Button`s, before there's a shell; their words are `StartupContent`'s |
 
 A shared style or converter goes in `Styles/` (small and named by role) and a shared control in `Controls/`: add,

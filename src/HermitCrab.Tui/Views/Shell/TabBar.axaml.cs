@@ -13,7 +13,7 @@ public sealed partial class TabBar : UserControl
     public TabBar()
     {
         AvaloniaXamlLoader.Load(this);
-        // A view tab clicked switches to that view, as its key would (L, ","). The strip's selection is bound from
+        // A view tab clicked switches to that view, as its key would (], L, ","). The strip's selection is bound from
         // the view model's View, so a switch made by a key shows here too.
         var views = this.FindControl<TabStrip>("Views")!;
         views.SelectionChanged += (_, _) =>
@@ -26,7 +26,7 @@ public sealed partial class TabBar : UserControl
     }
 }
 
-/// <summary>The view tabs, left to right: Status, Spec (not built), Log, Settings.</summary>
+/// <summary>The view tabs, left to right: Status, Spec, Log, Settings.</summary>
 public static class ViewTabs
 {
     public static IValueConverter Index { get; } = new IndexConverter();
@@ -34,6 +34,7 @@ public static class ViewTabs
     public static ShellView? ViewAt(int index) => index switch
     {
         0 => ShellView.Status,
+        1 => ShellView.Spec,
         2 => ShellView.Log,
         3 => ShellView.Settings,
         _ => null,
@@ -43,6 +44,7 @@ public static class ViewTabs
     {
         public override object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) => value switch
         {
+            ShellView.Spec => 1,
             ShellView.Log => 2,
             ShellView.Settings => 3,
             _ => 0,

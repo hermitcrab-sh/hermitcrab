@@ -78,7 +78,7 @@
     <!-- The view tabs, as the tab bar's (Views/Shell/TabBar): a click switches view (BoardHeader.axaml.cs). -->
     <TabStrip Name="Views" Grid.Column="2" SelectedIndex="{Binding View, Converter={x:Static v:ViewTabs.Index}}">
       <TabStripItem Content="Status" />
-      <TabStripItem Margin="2,0,0,0" IsEnabled="False" Content="Spec" />
+      <TabStripItem Margin="2,0,0,0" Content="Spec" />
       <TabStripItem Margin="2,0,0,0" Content="Log" />
       <TabStripItem Margin="2,0,1,0" Content="Settings"
                     IsEnabled="{Binding Settings, Converter={x:Static ObjectConverters.IsNotNull}}" />
