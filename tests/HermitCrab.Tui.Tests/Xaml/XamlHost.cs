@@ -5,6 +5,7 @@ using Avalonia.Rendering.Composition.Transport;
 using Avalonia.Threading;
 using Consolonia;
 using Consolonia.Core.Drawing.PixelBufferImplementation;
+using HermitCrab.Tui.Host;
 using HermitCrab.Tui.Styles;
 using HermitCrab.Tui.Views.Shell;
 using HermitCrab.Ui.Shell;
@@ -120,6 +121,7 @@ internal static class XamlHost
                 AppBuilder.Configure<TestApp>()
                     .UseConsole(console)
                     .UseConsolonia()
+                    .UseOwnedGlyphRuns()
                     .UseConsoleColorMode(new RgbConsoleColorMode())
                     .LogToException()
                     .SetupWithoutStarting();

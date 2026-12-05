@@ -51,6 +51,7 @@ def main(app):
     resizes = 0
     seen = bytearray()
     answered = set()
+    prompts = set()
     status = None
     quit_at = time.time() + 6
     deadline = quit_at + 6
@@ -78,6 +79,17 @@ def main(app):
                 for match in KITTY_GRAPHICS_QUERY.finditer(data):
                     answered.add(b"kitty-graphics")
                     os.write(fd, b"\x1b_Gi=" + match.group(1) + b";OK\x1b\\")
+                # On a machine without HermitCrab's prerequisites (a clean Mac) the host offers to install them first:
+                # no, then Enter to open the TUI anyway. The TUI starts only then, so the resizes and the quit start
+                # again from there.
+                text = seen.decode("utf-8", "replace")
+                for prompt, answer in (("[y/N]", b"n\r"), ("Press ↵ to open HermitCrab", b"\r")):
+                    if prompt in text and prompt not in prompts:
+                        prompts.add(prompt)
+                        os.write(fd, answer)
+                        started = time.time()
+                        quit_at = started + 6
+                        deadline = quit_at + 6
             done, code = os.waitpid(pid, os.WNOHANG)
             if done:
                 status = code

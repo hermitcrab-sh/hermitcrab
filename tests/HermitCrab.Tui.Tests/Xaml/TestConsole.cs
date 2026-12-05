@@ -44,9 +44,10 @@ internal sealed class TestConsole(ushort width, ushort height) : ConsoleBase(new
     {
     }
 
-    public override void EndFrame(PixelBuffer screen)
+    /// <summary>Consolonia ends each frame here with every cell as the terminal should now show it.</summary>
+    public override void EndUpdate(PixelBuffer screen)
     {
-        base.EndFrame(screen);
+        base.EndUpdate(screen);
         var grab = Screen.From(screen);
         lock (_gate)
         {
@@ -186,7 +187,7 @@ internal sealed class Screen
                 }
 
                 var symbol = pixel.Foreground.Symbol;
-                var glyph = symbol.NothingToDraw() ? " " : symbol.GetText();
+                var glyph = symbol.IsEmpty ? " " : symbol.GetText();
                 // A glyph with a presentation selector (☑ + U+FE0E for text, 🐚 + U+FE0F for emoji, which Consolonia
                 // appends) reads as the glyph alone.
                 glyph = glyph.Replace("\uFE0E", "", StringComparison.Ordinal).Replace("\uFE0F", "", StringComparison.Ordinal);

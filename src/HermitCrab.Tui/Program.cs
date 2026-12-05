@@ -2,7 +2,6 @@ using System.Reflection;
 using Avalloy.Preferences;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Threading;
 using Consolonia;
 using Consolonia.Themes;
 using HermitCrab.Tui.Host;
@@ -79,11 +78,10 @@ public static class TuiHost
     /// Set, this process runs the TUI and nothing else (<see cref="RunChild"/>).</summary>
     public const string RequestVariable = "HERMITCRAB_TUI_REQUEST";
 
-    /// <summary>What the host adds to its own environment to start the TUI child with: how to start it, where to write
-    /// what it closed for, and ncurses' Esc delay unless the person set <c>ESCDELAY</c> (<paramref name="ownEscDelay"/>).</summary>
-    public static Dictionary<string, string> ChildEnvironment(TuiStart start, string requestFile, string? ownEscDelay)
-    {
-        var env = new Dictionary<string, string>
+    /// <summary>What the host adds to its own environment to start the TUI child with: how to start it, and where to write
+    /// what it closed for.</summary>
+    public static Dictionary<string, string> ChildEnvironment(TuiStart start, string requestFile) =>
+        new()
         {
             [RequestVariable] = requestFile,
             [LeadVariable] = start.Lead ?? "",
@@ -91,11 +89,6 @@ public static class TuiHost
             [ShowSpecVariable] = start.ShowSpec ?? "",
             [OpenSettingsVariable] = start.OpenSettings ? "1" : "",
         };
-        // A lone Esc reaches the TUI in 25 ms rather than a second: Consolonia issue 705 (finding 3). This can go once
-        // Consolonia sets ncurses' delay itself.
-        EscDelay.AddTo(env, ownEscDelay);
-        return env;
-    }
 
     /// <summary>The TUI as the host's child: run it with how the host said to start it (<see cref="LeadVariable"/>,
     /// <see cref="OfferRemoveVariable"/>, <see cref="ShowSpecVariable"/>, <see cref="OpenSettingsVariable"/>), then write
@@ -108,7 +101,6 @@ public static class TuiHost
         var offerRemove = Take(OfferRemoveVariable);
         var openSettings = Take(OpenSettingsVariable) == "1";
         Take(RequestVariable);
-        EscDelay.KeepFromCommands();
         var code = Run(source, lead, offerRemove, openSettings);
         if (Requested is { } request)
         {
@@ -141,17 +133,11 @@ public static class TuiHost
         Environment.SetEnvironmentVariable(ShowSpecVariable, null);
         OpenSettings = openSettings;
 
-        // Claim the UI thread before Consolonia starts. A GUI terminal settles its size while we start, and
-        // Consolonia's resize handler posts to Dispatcher.UIThread from a background thread. If that gets there
-        // first, the background thread owns the dispatcher, and creating the window on this one throws.
-        // Seen in Ghostty, 2026-11-01; tests/e2e/tui-answering-terminal.py reproduces it (docs/consolonia-findings.md,
-        // finding 0).
         KeepingContext(() =>
         {
-            _ = Dispatcher.UIThread;
-
             AppBuilder.Configure<TuiApp>()
                 .UseConsolonia()
+                .UseOwnedGlyphRuns()
                 .UseAutoDetectedConsole()
                 .LogToException()
                 .StartWithConsoleLifetime([]);

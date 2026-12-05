@@ -107,11 +107,12 @@ check "palette: opens with the fix commands" 'screen | grep -qF "Fix selected ·
 key Escape
 sleep 1
 
-# Under tmux these reach the app as loose keys ending in F (fix the group) and A (fix all). Nothing may happen.
+# Under tmux these reach the app as loose keys: [1;2F, ending in F (fix the group), and [15;2~. Nothing may happen.
+# (Shift+Up leaked as [1;2A, A being fix all, until Consolonia 12.1.4.21; it's Up now, and would move the selection.)
 key S-End
-key S-Up
+key S-F5
 sleep 3
-check "Shift+End and Shift+Up don't act as F and A" '! grep -qF "eza -la --git" "$home/.zshrc" && ! screen | grep -qF "Fix all ·"'
+check "Shift+End and Shift+F5 don't act as keys" '! grep -qF "eza -la --git" "$home/.zshrc" && ! screen | grep -qF "Fix all ·"'
 
 key F
 check "F: asks first, since the group would overwrite edits" 'wait_for "Fix drifted ·" && ! grep -qF "eza -la --git" "$home/.zshrc"'

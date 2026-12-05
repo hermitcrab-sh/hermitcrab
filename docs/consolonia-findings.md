@@ -4,32 +4,38 @@ What building HermitCrab's TUI on Consolonia `12.1.4.14-alpha.2913` (Avalonia 12
 each with HermitCrab's workaround and where it lives, and notes on things that weren't Consolonia's. Measured on
 macOS 27; Windows Terminal and SSH are still to try.
 
+HermitCrab moved to Consolonia `12.1.4.21` (still Avalonia 12.1.4) on 2026-12-05. The table's last column says what
+that build does for each finding, from its source (commit b47a39d, the one the package names) and, where it says
+so, from a run: a raw pty here and on a clean macOS 26.6.2 VM, or the tests. "Not re-checked" means neither.
+
 The TUI is built entirely from Consolonia's controls (`src/HermitCrab.Tui/Views/README.md`). The hand-drawn cell
 renderer it started with was deleted at the cut-over (2026-11-06), so nothing here is worked around by drawing by
 hand, and every workaround below is small and labelled in the code with its finding's number.
 
 ## The findings at a glance
 
-| # | Finding | Upstream | Workaround in HermitCrab |
-| --- | --- | --- | --- |
-| 0 | A resize during startup crashes the app | https://github.com/Consolonia/Consolonia/issues/703 | `_ = Dispatcher.UIThread;` before `AppBuilder.Configure` (`src/HermitCrab.Tui/Program.cs`; the tests' `XamlHost` too) |
-| 1 | ☑ is measured and drawn as a two-cell emoji (a question) | https://github.com/Consolonia/Consolonia/issues/706 | ☑ + U+FE0E for the state glyph (`Theme.TextPresentation`, `Styles/Converters.cs`); `[ ]`/`[x]` check boxes (`Views/Settings/SettingsView.axaml`) |
-| 2 | Unknown keys arrive as typed text; Ctrl/Alt+arrows are misdecoded | https://github.com/Consolonia/Consolonia/issues/704 | `LeakedEscapeFilter` (`src/HermitCrab.Ui/Shell/`) and `KeyTranslator` (`src/HermitCrab.Tui/Host/`), in front of every key (`Views/Shell/ShellWindow.axaml.cs`) |
-| 3 | Esc takes a second; Esc then an arrow is misread | https://github.com/Consolonia/Consolonia/issues/705 | The host starts the TUI child with `ESCDELAY=25` unless the person set their own, and the child keeps it from the commands it runs (`src/HermitCrab.Tui/Host/EscDelay.cs`); the filter and translator keep a misread chord from acting |
-| 4 | A border's partial thickness and corner radius are ignored | https://github.com/Consolonia/Consolonia/issues/707 | None needed: panes and cards have square corners (`Controls/Pane.cs`, `Views/Board/BoardColumnView.axaml`) |
-| 5 | A `Resized` with no size change leaves the frame blank but for what repaints | not filed | The test console resizes only through `Size`, which raises `Resized` once and only on a change (`tests/HermitCrab.Tui.Tests/Xaml/TestConsole.cs`) |
-| 6 | `ConsoleBase`'s constructor sets `Console.TreatControlCAsInput` | not filed | None needed |
-| 7 | No theme for `TabStrip` / `TabStripItem` | not filed | Our own control themes (`Styles/HermitCrab.axaml`, "Tabs") |
-| 8 | A `ScrollViewer` theme of your own loses ↑↓ scrolling; the stock one gives a row and a column to its focus corner | not filed | `HcPaneScroller`, `BasedOn` Consolonia's theme (`Styles/HermitCrab.axaml`) |
-| 9 | `ThemeTransparentBrush` is used by Modern but defined only by TurboVision | not filed | `Transparent` backgrounds in our list, tab and scroller themes (`Styles/HermitCrab.axaml`) |
-| 10 | No dashed line style for a border | not filed | A can't-check card's border is solid and dimmer (`Views/Board/BoardColumnView.axaml`) |
-| 11 | `LineSeparator` doesn't redraw when its `Brush` changes | not filed | `Rule.InvalidateVisual()` (`Views/Board/NarrowDetail.axaml.cs`) |
-| 12 | `TextBox` draws its placeholder in `BorderBrush`, not `PlaceholderForeground` | not filed | `BorderBrush` set to the placeholder's colour (`Views/Settings/SettingsView.axaml`, `Views/Overlays/OverlayStyles.axaml`) |
-| 13 | A combining mark is dropped: e + U+0301 renders as a plain e | not filed | None; `TestConsoleTests` asserts what Consolonia draws |
-| 14 | The TUI's thread keeps Avalonia's synchronization context after the TUI closes | not filed | `TuiHost.KeepingContext` (`src/HermitCrab.Tui/Program.cs`) |
-| 15 | After the TUI closes, the curses reader takes the next key and goes back into curses mode | not filed; draft for John in `docs/consolonia-issue-draft-reader-thread.md` | The TUI runs as a child process that exits before any handoff (`src/HermitCrab.Tui/Host/HandoffLoop.cs`, `src/HermitCrab.Cli/TuiCommand.cs`) |
+| # | Finding | Upstream | Workaround in HermitCrab | In 12.1.4.21 |
+| --- | --- | --- | --- | --- |
+| 0 | A resize during startup crashes the app | https://github.com/Consolonia/Consolonia/issues/703 | None now; the `_ = Dispatcher.UIThread;` claim before `AppBuilder.Configure` is gone from `src/HermitCrab.Tui/Program.cs` (the tests' `XamlHost` keeps its own, for a test thread) | **Fixed** (#717): SIGWINCH is handled only once the window exists. `tui-answering-terminal.py` passed 5 of 5 without the claim on a clean macOS VM; the old build without it crashed 5 of 5 |
+| 1 | ☑ is measured and drawn as a two-cell emoji (a question) | https://github.com/Consolonia/Consolonia/issues/706 | ☑ + U+FE0E for the state glyph (`Theme.TextPresentation`, `Styles/Converters.cs`); `[ ]`/`[x]` check boxes (`Views/Settings/SettingsView.axaml`) | Not re-checked; the workaround is right either way |
+| 2 | Unknown keys arrive as typed text; Ctrl/Alt+arrows are misdecoded | https://github.com/Consolonia/Consolonia/issues/704 | `LeakedEscapeFilter` (`src/HermitCrab.Ui/Shell/`) and `KeyTranslator` (`src/HermitCrab.Tui/Host/`), in front of every key (`Views/Shell/ShellWindow.axaml.cs`) | **Partly.** Shift/Ctrl/Alt+arrows decode under `tmux-256color` now; Shift+End, Shift+Home and Shift+F5 still leak there, `[` included. Ctrl+Up and Alt+Up are still misdecoded under `xterm-256color`. Keep both guards |
+| 3 | Esc takes a second; Esc then an arrow is misread | https://github.com/Consolonia/Consolonia/issues/705 | None now: the host no longer sets `ESCDELAY=25` (`EscDelay.cs` is gone); a person's own `ESCDELAY` still wins. The filter and translator keep a misread chord from acting | **Fixed** (#714): Consolonia sets 50 ms unless `ESCDELAY` is set. Esc then a key within 50 ms is still Alt+key |
+| 4 | A border's partial thickness and corner radius are ignored | https://github.com/Consolonia/Consolonia/issues/707 | None needed: panes and cards have square corners (`Controls/Pane.cs`, `Views/Board/BoardColumnView.axaml`) | Not re-checked |
+| 5 | A `Resized` with no size change leaves the frame blank but for what repaints | not filed | The test console resizes only through `Size`, which raises `Resized` once and only on a change (`tests/HermitCrab.Tui.Tests/Xaml/TestConsole.cs`) | Unchanged in the source: every `Resized` still swaps in a blank buffer |
+| 6 | `ConsoleBase`'s constructor sets `Console.TreatControlCAsInput` | not filed | None needed | Unchanged |
+| 7 | No theme for `TabStrip` / `TabStripItem` | not filed | Our own control themes (`Styles/HermitCrab.axaml`, "Tabs") | Unchanged: still no theme for either |
+| 8 | A `ScrollViewer` theme of your own loses ↑↓ scrolling; the stock one gives a row and a column to its focus corner | not filed | `HcPaneScroller`, `BasedOn` Consolonia's theme (`Styles/HermitCrab.axaml`) | Unchanged: `ScrollViewerExtensions` is still internal, and the corner still shows when focusable |
+| 9 | `ThemeTransparentBrush` is used by Modern but defined only by TurboVision | not filed | `Transparent` backgrounds in our list, tab and scroller themes (`Styles/HermitCrab.axaml`) | Unchanged |
+| 10 | No dashed line style for a border | not filed | A can't-check card's border is solid and dimmer (`Views/Board/BoardColumnView.axaml`) | Unchanged: the same five `LineStyle`s |
+| 11 | `LineSeparator` doesn't redraw when its `Brush` changes | not filed | `Rule.InvalidateVisual()` (`Views/Board/NarrowDetail.axaml.cs`) | Unchanged: only `Orientation` affects render |
+| 12 | `TextBox` draws its placeholder in `BorderBrush`, not `PlaceholderForeground` | not filed | `BorderBrush` set to the placeholder's colour (`Views/Settings/SettingsView.axaml`, `Views/Overlays/OverlayStyles.axaml`) | Unchanged |
+| 13 | A combining mark is dropped: e + U+0301 renders as a plain e | not filed | None; `TestConsoleTests` asserts what Consolonia draws | Unchanged: `TestConsoleTests` still passes |
+| 14 | The TUI's thread keeps Avalonia's synchronization context after the TUI closes | not filed | `TuiHost.KeepingContext` (`src/HermitCrab.Tui/Program.cs`) | Not re-checked (it may be Avalonia's) |
+| 15 | After the TUI closes, the curses reader takes the next key and goes back into curses mode | not filed; draft for John in `docs/consolonia-issue-draft-reader-thread.md` | The TUI runs as a child process that exits before any handoff (`src/HermitCrab.Tui/Host/HandoffLoop.cs`, `src/HermitCrab.Cli/TuiCommand.cs`) | Unchanged in the source: the reader still checks `Disposed` only after `get_wch` returns, and `RestoreConsole` still turns echo on before `endwin` |
+| 16 | Text drawn before its glyphs were freed draws as nothing on a repaint: a virtualized list blanks while scrolling fast | not filed (an internal issue; John's call) | `OwnedGlyphRenderInterface` copies each glyph run's glyphs (`src/HermitCrab.Tui/Host/`) | **Not fixed**: `GlyphRunImpl` still keeps the list it's given. `GlyphRunLifetimeTests` fails without the workaround |
+| 17 | ESC + Space in one read (Alt+Space) crashes the app | https://github.com/Consolonia/Consolonia/issues/718 | None possible: it threw inside Consolonia's input loop | **Fixed**: it's Alt+Space now. Shown in a raw pty, together and 20 ms apart |
 
-Findings 0 to 4 were approved and posted upstream on 2026-11-01; PRs for them are for later. Findings 5 to 15 are
+Findings 0 to 4 were approved and posted upstream on 2026-11-01; PRs for them are for later. Findings 5 to 16 are
 for John first, not filed. The issues carry the measurements and what the source shows (`main` at 6e5ed61); the
 sections below are the same evidence with what it meant for HermitCrab. Findings 7 to 12 were read against
 Consolonia `main` at 00c26a3 and bbd2a09 (2026-11-06).
@@ -60,6 +66,14 @@ Ghostty on macOS (2 of 2). tmux never showed it, because a tmux session is alrea
 
 **Repro, no desktop needed:** `tests/e2e/tui-answering-terminal.py` runs the app in a pty and resizes it during
 startup. Without the workaround it crashed 3 of 3 runs; with it, it passed 5 of 5. It runs the Native AOT binary too.
+
+**In 12.1.4.21 (#717):** `CursesConsole` registers its SIGWINCH handler in `StartInputLoop`, which
+`ConsoloniaLifetime` calls after `MainWindow.Show()` on the main thread, so the main thread owns the dispatcher before
+any resize can post to it. The workaround is gone from `Program.cs`. On a clean macOS 26.6.2 VM
+(2026-12-05), `tui-answering-terminal.py` passed 5 of 5 with the Native AOT build on 12.1.4.21, while `main` on
+12.1.4.14-alpha.2913 with the claim taken out crashed 5 of 5 with the exception above. (The script now answers a clean
+Mac's prerequisites prompt first and resizes once the TUI starts; before, its resizes landed on the prompt and proved
+nothing there.)
 
 ## 1. ☑ is treated as a two-cell emoji (a question for Tom, probably not a bug)
 
@@ -118,8 +132,32 @@ only through tmux and blamed Shift+arrows in general; that was too broad.)
 only the keys it releases reach a control, as events the window raises itself. So a leaked `[1;2F` can no more type
 into a text box (the `:` line, the palette's query, the Spec repo field) than fix a group. Covered by
 `KeyTranslatorTests`, `LeakedEscapeFilterTests`, the `A_leaked_escape_sequence_…` view tests and
-`tests/e2e/tui-smoke.sh` (Shift+End and Shift+Up in tmux). These are guards on our side; a fix in Consolonia would
+`tests/e2e/tui-smoke.sh` (Shift+End and Shift+F5 in tmux). These are guards on our side; a fix in Consolonia would
 protect every app, and it's the reason this one is worth sending.
+
+**On Consolonia `main` in November** the `[` was lost too, and Shift+End arrived as `1` `;` `2` `F`, which
+the filter passes through. A rule for that shape (hold a digit like a `[`, drop `digits;digits` and a final byte) was
+written and tested, then **deferred** (John, 2026-12-05): it made every digit typed on its own, pane switches
+included, arrive up to 200 ms late, and 12.1.4.21 keeps the `[` (below). Its design and mutants are in an internal issue's
+log, to bring back if a later Consolonia loses the `[` again. `LeakedEscapeFilterTests.Digits_come_out_at_once` pins
+that digits aren't held today.
+
+**In 12.1.4.21** (2026-12-05, raw pty with a minimal Consolonia app logging `KeyDown`, here and on a clean macOS 26.6.2
+VM through HermitCrab itself, `tests/e2e/tui-leaked-keys.py`):
+
+| Key (bytes) | `TERM=xterm-256color` | `TERM=tmux-256color` |
+| --- | --- | --- |
+| Shift+Up (`ESC [ 1 ; 2 A`) | Up + Shift | Up + Shift (**fixed**) |
+| Ctrl+Up (`ESC [ 1 ; 5 A`) | **Right + Alt, Shift** (unchanged) | Up + Control (**fixed**) |
+| Alt+Up (`ESC [ 1 ; 3 A`) | **PageUp + Alt, Control** (unchanged) | Up + Alt (**fixed**) |
+| Ctrl+Right (`ESC [ 1 ; 5 C`) | **PageUp + Alt** | Right + Control |
+| Shift+End (`ESC [ 1 ; 2 F`) | End + Shift | **`[` `1` `;` `2` `F`** (still leaks, with its `[`) |
+| Shift+Home (`ESC [ 1 ; 2 H`) | Home + Shift | **`[` `1` `;` `2` `H`** |
+| Shift+F5 (`ESC [ 15 ; 2 ~`) | F5 + Shift | **`[` `1` `5` `;` `2` `~`** |
+
+So the leaks keep the `[` in this build, and the filter's `[` rule catches them. Shift+Up under tmux is a real Up now, so `tui-smoke.sh` sends Shift+F5 in its place. Through
+HermitCrab on the VM, Shift+End and Shift+F5 typed nothing into the palette's query under either `TERM` (four runs
+each, and again with the `[` rule alone), while a typed letter did.
 
 ## 3. Esc takes a second, and Esc then an arrow is misread
 
@@ -147,6 +185,23 @@ reads (confirmed on the issue). The child then takes the host's value out of .NE
 this can go once Consolonia sets the delay itself. `tests/e2e/tui-esc-delay.py` times a lone Esc closing the palette in
 the real binary.
 
+**In 12.1.4.21 (#714):** `ConsoloniaPlatformSettings.EscDelay` is 50 ms, applied with `set_escdelay` when the input
+loop starts, unless `ESCDELAY` is set. Consolonia checks .NET's copy of the environment, which the TUI child had
+already taken the host's 25 out of, so on this build HermitCrab's workaround was silently overridden to 50 anyway.
+Measured on a clean macOS 26.6.2 VM with the Native AOT binary, 20 lone Escs each (`tui-esc-delay.py`, which now takes
+an `ESCDELAY` to start with):
+
+| Delay | Median | Mean | Range |
+| --- | --- | --- | --- |
+| 50 ms, Consolonia's (no `ESCDELAY`) | 112 ms | 113 ms | 77 to 185 ms |
+| 25 ms (`ESCDELAY=25`) | 94.5 ms | 93 ms | 65 to 119 ms |
+| ^p, no ESC (the redraw alone) | | | 34 to 95 ms |
+
+About 20 ms apart, which no one will notice beside the redraw, and 50 ms is kinder to an SSH link that splits a
+sequence. So HermitCrab dropped its workaround (`EscDelay.cs` and the host's environment) and uses Consolonia's 50; a
+person's own `ESCDELAY` still reaches ncurses and Consolonia leaves it alone. Esc then a key inside the 50 ms is still
+read as Alt+key (Esc then Space 20 ms apart arrives as Alt+Space).
+
 ## 4. Borders: partial thickness and corner radius are ignored
 
 **What happens:** a `Border` with `BorderThickness = new Thickness(1, 0, 1, 1)` draws no border at all, not three
@@ -160,7 +215,8 @@ The title still sits inside the top border, as the design wants, through the `Pa
 ## 5. A `Resized` with no size change leaves the frame blank but for what repaints
 
 Consolonia's `DummyConsole` / `ConsoleBase` make a good headless test target: the tests render the real views into a
-`ConsoleBase` subclass and read each frame from `EndFrame(PixelBuffer)` (`tests/HermitCrab.Tui.Tests/Xaml/TestConsole.cs`).
+`ConsoleBase` subclass and read each frame from `EndUpdate(PixelBuffer)` (`EndFrame` before 12.1.4.21; it is now handed
+the cells as the terminal shows them, not the buffer drawn into) (`tests/HermitCrab.Tui.Tests/Xaml/TestConsole.cs`).
 
 `ConsoleWindowImpl` answers every `Resized` by replacing its `PixelBuffer` with a new, blank one. When the size really
 changed, Avalonia re-lays out and redraws the whole window into it. When it didn't, Avalonia sees no change, so only
@@ -307,7 +363,7 @@ round each is ours), so nothing else changes.
 Found 2026-11-06, answering a review of the test harness.
 
 **What happens:** a `TextBlock` whose text is `e` + U+0301 (a decomposed é, as macOS file names often are) renders as
-a plain `e`. Read straight off the `PixelBuffer` Consolonia hands the console in `EndFrame`: the cell holds `e`
+a plain `e`. Read straight off the `PixelBuffer` Consolonia hands the console at the end of a frame: the cell holds `e`
 (U+0065) at width 1, the next cell the following text, and the U+0301 is in no pixel at all. The width is right
 (the letter and its mark take one cell); the accent is lost. For comparison, the same frame showed 中 as one pixel
 of width 2 with a width-0 pixel after it, and 🐚 as `🐚` + U+FE0F (emoji presentation appended, as with ☑ in
@@ -376,6 +432,40 @@ read it can cancel), and `RestoreConsole` leaving echo off while a `wgetch` may 
 filed: the draft is `docs/consolonia-issue-draft-reader-thread.md`. an internal issue (`PauseIO` can't hand the terminal to a
 child process) is related.
 
+## 16. Text drawn before its glyphs were freed draws as nothing on a repaint
+
+Found 2026-11-09 when holding ↓ in the Items pane blanked the list until it settled.
+
+**What happens:** Consolonia's `GlyphRunImpl` keeps the `glyphInfos` list it's given. For shaped text that's Avalonia's
+pooled `ShapedBuffer`, which `Dispose` empties. A `TextBlock` frees its shaped runs when its text changes, but the
+compositor still holds the old draw commands and replays them when something behind the text repaints, and
+`DrawGlyphRun` skips a run with no glyphs. A virtualized list's recycled rows change their text all the time, so a
+fast scroll drew frames with the rows gone. Avalonia's Skia run copies its glyphs at construction. Reproduced on
+upstream `main` (c8290f5) in a minimal app, where `GlyphInfos = glyphInfos.ToArray()` cures it (the track's log has
+the source).
+
+**In 12.1.4.21:** not fixed; `GlyphRunImpl` is unchanged. `GlyphRunLifetimeTests` (free a text's shaped buffer, repaint
+behind it) fails on it without the workaround.
+
+**Workaround in HermitCrab:** `OwnedGlyphRenderInterface` (`src/HermitCrab.Tui/Host/`) wraps Consolonia's render
+interface and copies each run's glyphs; `UseOwnedGlyphRuns()` installs it after `UseConsolonia()` in the app and the
+tests. Implementing `IPlatformRenderInterface` needs `AvaloniaAccessUnstablePrivateApis` on HermitCrab.Tui. Covered by
+`GlyphRunLifetimeTests` and `ItemsListScrollTests`; a mutation run removing the copy is killed. Filing upstream is
+John's call.
+
+## 17. ESC + Space crashes the app
+
+Found 2026-11-06, https://github.com/Consolonia/Consolonia/issues/718.
+
+**What happened:** ESC + Space in one read (Alt+Space from a terminal that sends Alt as an ESC prefix, or Esc then
+Space inside the escape delay) became a bare `Key.AltMask`, which `RaiseKeyPressInternal` stripped to `Key.Null` and
+then threw `NotImplementedException: We could not recognize the key: Null` from the input loop. HermitCrab couldn't
+guard against it: it threw before any key reached the app.
+
+**In 12.1.4.21:** fixed; it maps to Alt+Space (`CursesConsole.cs`). Shown in a raw pty with a minimal Consolonia app
+under `xterm-256color` and `tmux-256color`, and through HermitCrab on a clean macOS VM (`tests/e2e/tui-leaked-keys.py`:
+together and 20 ms apart, the TUI stays up), four runs per `TERM`.
+
 ## Notes on Consolonia's controls
 
 Not gaps; things worth knowing, gathered while building each screen.
@@ -405,8 +495,7 @@ Not gaps; things worth knowing, gathered while building each screen.
   cells, as `☑` does in finding 1, wasn't measured.)
 - **No `ToggleSwitch` theme in the package we use.** `main` has `Templates/Controls/ToggleSwitch.axaml`; the
   `12.1.4.14-alpha.2913` package doesn't, so a `ToggleSwitch` there draws nothing (Avalonia finds a theme by
-  exact type, as with `TabStrip` in finding 7). Not needed: the design's settings are check boxes. It arrives with
-  the next package.
+  exact type, as with `TabStrip` in finding 7). Not needed: the design's settings are check boxes. 12.1.4.21 has it.
 - **`DataGrid` is a separate package** (`Consolonia.Controls.DataGrid` on `main`). Not used: the backends table is
   rows of a `ListBox` (a `Grid` of columns in each), because one selection runs through the backends, the toggles
   and the field below them, and `j`/`k` move through all of them.

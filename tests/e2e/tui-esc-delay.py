@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """A lone Esc closes the ^p palette well under a second (docs/consolonia-findings.md, finding 3).
 
-ncurses waits ESCDELAY ms after an ESC byte to see whether a sequence follows, 1000 by default, and Consolonia doesn't
-set it; the host starts the TUI child with ESCDELAY=25 (src/HermitCrab.Tui/Host/EscDelay.cs). This runs hermitcrab in a
-pty here against a one-item spec folder it makes in a temp folder, with no ESCDELAY of its own, opens the palette with ^p,
-sends a lone ESC and times how long the palette takes to leave the screen, several times. It passes when the slowest is
-under LIMIT_MS. With the default delay ncurses alone holds the Esc for 1000 ms, so that can't pass; the limit is well
-above ^p's own time to open the palette, which it prints too: on a clean macOS 26.6.2 VM the TUI took 70 to 450 ms to
-redraw, with or without an ESC.
+ncurses waits ESCDELAY ms after an ESC byte to see whether a sequence follows, 1000 by default. Consolonia sets 50 since
+12.1.4.21, unless ESCDELAY is set. This runs hermitcrab in a pty here against a one-item spec folder it makes in a temp
+folder, with no ESCDELAY of its own, opens the palette with ^p, sends a lone ESC and times how long the palette takes to
+leave the screen, several times. It passes when the slowest is under LIMIT_MS. With ncurses' default delay that can't
+pass; the limit is well above ^p's own time to open the palette, which it prints too. On a clean macOS 26.6.2 VM
+(2026-12-05, 20 Escs each) a lone Esc took a median 112 ms at Consolonia's 50 and 94.5 ms with ESCDELAY=25, against
+34 to 95 ms for ^p.
 
 Needs: pyte (`pip install pyte`). macOS or Linux.
-Usage: tests/e2e/tui-esc-delay.py path/to/hermitcrab   (exit 0 pass, 1 fail)
+Usage: tests/e2e/tui-esc-delay.py path/to/hermitcrab [ESCDELAY]   (exit 0 pass, 1 fail)
+With ESCDELAY, hermitcrab starts with it set, as a person's own would be, to compare delays.
 """
 import fcntl
 import os
@@ -50,11 +51,13 @@ def fixture(folder):
     return spec
 
 
-def main(hermitcrab):
+def main(hermitcrab, escdelay=None):
     folder = tempfile.mkdtemp(prefix="hc-esc-")
     spec = fixture(folder)
     env = dict(os.environ, TERM="xterm-256color", HERMITCRAB_PREFS_DIR=os.path.join(folder, "prefs"))
     env.pop("ESCDELAY", None)
+    if escdelay is not None:
+        env["ESCDELAY"] = escdelay
     pid, fd = pty.fork()
     if pid == 0:
         os.execvpe(hermitcrab, [hermitcrab, "--source", spec], env)
@@ -141,6 +144,7 @@ def main(hermitcrab):
     shutil.rmtree(folder, ignore_errors=True)
 
     # ^p involves no ESC: how long the TUI takes to answer a key and redraw, the floor under the Esc timings.
+    print(f"ESCDELAY: {escdelay or 'not set'}")
     print("^p to palette shown (ms):          " + ", ".join(f"{t:.0f}" for t in opens))
     print("lone Esc to palette closed (ms):   " + ", ".join(f"{t:.0f}" for t in timings))
     passed = ok and len(timings) == TRIES and max(timings) < LIMIT_MS
@@ -151,6 +155,6 @@ def main(hermitcrab):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
-    sys.exit(main(os.path.abspath(sys.argv[1])))
+    sys.exit(main(os.path.abspath(sys.argv[1]), sys.argv[2] if len(sys.argv) == 3 else None))

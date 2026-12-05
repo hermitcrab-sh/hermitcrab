@@ -29,6 +29,22 @@ public sealed class LeakedEscapeFilterTests
         Feed(new LeakedEscapeFilter(), keys).Should().BeEmpty(why);
     }
 
+    /// <summary>A digit is never held, so a pane switch (1 to 5) or a count acts at once. A leak that arrives without
+    /// its [ (1;2F) gets through too: the rule that caught it is deferred while Consolonia keeps the [.</summary>
+    [TestMethod]
+    [DataRow("3")]
+    [DataRow("12A")]
+    [DataRow("1;2F")]
+    [DataRow("15;2~")]
+    public void Digits_come_out_at_once(string keys)
+    {
+        var filter = new LeakedEscapeFilter();
+        foreach (var c in keys)
+        {
+            filter.Accept(KeyPress.Of(c), 1000).Select(k => k.Char).Should().Equal([c], $"{c} in {keys} isn't held");
+        }
+    }
+
     [TestMethod]
     public void Ordinary_keys_pass_straight_through_including_those_a_sequence_would_end_with()
     {

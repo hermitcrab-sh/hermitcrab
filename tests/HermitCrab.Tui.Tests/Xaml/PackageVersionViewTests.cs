@@ -29,6 +29,9 @@ public sealed class PackageVersionViewTests
         return new ShellViewModel(rig.Status, () => { });
     }
 
+    private static string DetailRow(Screen screen, string containing) =>
+        screen.Rows.First(r => r.Contains(containing, StringComparison.Ordinal));
+
     private static Task Select(ShellViewModel shell, string id) =>
         XamlHost.Ui(() => shell.Status.Select(shell.Status.Items.Single(i => i.Id == id)));
 
@@ -48,11 +51,12 @@ public sealed class PackageVersionViewTests
         screen.Fg(mark.X, mark.Y).Should().Be(colors[Tokens.UpdateFg]);
         screen.Fg(At(screen, "✓ ghostty").X, mark.Y).Should().Be(colors[Tokens.OkFg], "it stays an ok item");
 
-        Row(screen, "installed ").Should().Contain("installed 1.2.0");
-        Row(screen, "newest ").Should().Contain("newest    ↑ 1.3.0 · update available");
+        // The plan pane below the detail repeats installed and newest, so these read the detail's, the first.
+        DetailRow(screen, "installed ").Should().Contain("installed 1.2.0");
+        DetailRow(screen, "newest ").Should().Contain("newest    ↑ 1.3.0 · update available");
         var newest = At(screen, "↑ 1.3.0");
         screen.Fg(newest.X, newest.Y).Should().Be(colors[Tokens.UpdateFg], "the newest version is in the update colour");
-        Row(screen, "as of ").Should().Contain("as of     Homebrew's index as of its", "the rest wraps onto the next line");
+        DetailRow(screen, "as of ").Should().Contain("as of     Homebrew's index as of its", "the rest wraps onto the next line");
     }
 
     [TestMethod]

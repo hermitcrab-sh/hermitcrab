@@ -53,8 +53,8 @@ graph LR
 
 - **Every key is caught first**, in the window's tunnel handler, and marked handled, so Consolonia raises no text
   input of its own (it only does for an unhandled `KeyDown`). The workarounds stay in front: `KeyTranslator` and
-  `LeakedEscapeFilter` (findings 2, 3), and the `Dispatcher.UIThread` claim at startup (finding 0). Those, and every
-  other workaround, are listed with where they live in `docs/consolonia-findings.md`.
+  `LeakedEscapeFilter` (findings 2, 3). Those, and every other workaround, are listed with where they live in
+  `docs/consolonia-findings.md`.
 - **`ShellViewModel.OwnerOf` decides who has each key.** On the Status list in every layout: ↑↓ j/k Home/End are
   the focused control's, plus ←→ h/l in the Repo tree and PgUp/PgDn in the detail and diff (and the narrow split);
   everything else is the shell's, PgUp/PgDn on a list included (Avalonia's lists don't page;

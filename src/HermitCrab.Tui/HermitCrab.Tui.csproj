@@ -8,6 +8,11 @@
     <IsAotCompatible>true</IsAotCompatible>
     <!-- Compiled into the hermitcrab tool, never released on its own (docs/releasing.md). -->
     <IsPackable>false</IsPackable>
+    <!-- Host/OwnedGlyphRenderInterface.cs wraps Avalonia's IPlatformRenderInterface, which only code opted in to its
+         unstable APIs may implement. Nothing else here uses them. AVA3001 is the warning that says so,
+         acknowledged here; Avalonia is pinned at 12.1.4 through Consolonia. -->
+    <AvaloniaAccessUnstablePrivateApis>true</AvaloniaAccessUnstablePrivateApis>
+    <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);AVA3001</MSBuildWarningsAsMessages>
   </PropertyGroup>
 
   <ItemGroup>
@@ -16,7 +21,7 @@
 
   <ItemGroup>
     <!-- Consolonia's 12.1 line is on Avalonia 12.1.4, the same as Avalloy 0.23.0. -->
-    <PackageReference Include="Consolonia" Version="12.1.4.14-alpha.2913" />
+    <PackageReference Include="Consolonia" Version="12.1.4.21" />
     <!-- From the private Avalloy feed (docs/avalloy-components.md). Base, not Desktop: Avalonia's base package
          only, so the AOT publish carries no Skia, HarfBuzz or AvaloniaNative libraries. -->
     <PackageReference Include="Avalloy.Base" Version="0.23.0" />
