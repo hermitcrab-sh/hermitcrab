@@ -135,7 +135,9 @@ shiprig add -p HermitCrab --bump patch -m "What changed, for the person reading 
 
 ### Packing locally
 
-The same packages as CI, for the Mac you're on:
+The same packages as CI, for the Mac you're on. `global.json` pins the SDK to the newest installed .NET 10 (never 11,
+which fails the pack with NETSDK1047); if `dotnet --version` says no 10.0 SDK is found, install the latest .NET 10
+SDK, as CI's `setup-dotnet` does from the same file.
 
 ```bash
 rid="osx-$(uname -m | sed 's/x86_64/x64/')"   # osx-arm64 on Apple silicon, osx-x64 on Intel
