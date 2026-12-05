@@ -26,8 +26,10 @@ hand, and every workaround below is small and labelled in the code with its find
 | 11 | `LineSeparator` doesn't redraw when its `Brush` changes | not filed | `Rule.InvalidateVisual()` (`Views/Board/NarrowDetail.axaml.cs`) |
 | 12 | `TextBox` draws its placeholder in `BorderBrush`, not `PlaceholderForeground` | not filed | `BorderBrush` set to the placeholder's colour (`Views/Settings/SettingsView.axaml`, `Views/Overlays/OverlayStyles.axaml`) |
 | 13 | A combining mark is dropped: e + U+0301 renders as a plain e | not filed | None; `TestConsoleTests` asserts what Consolonia draws |
+| 14 | The TUI's thread keeps Avalonia's synchronization context after the TUI closes | not filed | `TuiHost.KeepingContext` (`src/HermitCrab.Tui/Program.cs`) |
+| 15 | After the TUI closes, the curses reader takes the next key and goes back into curses mode | not filed | None yet |
 
-Findings 0 to 4 were approved and posted upstream on 2026-11-01; PRs for them are for later. Findings 5 to 13 are
+Findings 0 to 4 were approved and posted upstream on 2026-11-01; PRs for them are for later. Findings 5 to 15 are
 for John first, not filed. The issues carry the measurements and what the source shows (`main` at 6e5ed61); the
 sections below are the same evidence with what it meant for HermitCrab. Findings 7 to 12 were read against
 Consolonia `main` at 00c26a3 and bbd2a09 (2026-11-06).
@@ -313,6 +315,44 @@ the likely places.
 cell's whole text, so it will show the mark once Consolonia sends it
 (`TestConsoleTests.A_frame_keeps_a_combining_mark_with_its_letter`), and
 `A_combining_mark_takes_no_cell_of_its_own` asserts what Consolonia draws today.
+
+## 14. The TUI's thread keeps Avalonia's synchronization context after the TUI closes
+
+Found 2026-12-05, on a clean macOS 26.6.2 VM with a Release AOT build, through a pty.
+
+**What happens:** `StartWithConsoleLifetime` returns with `SynchronizationContext.Current` still Avalonia's
+(`Avalonia.Threading.AvaloniaSynchronizationContext`, read by a probe build right after it returns), though the
+dispatcher's loop has ended. An `await` on that thread afterwards posts its continuation there, and it never runs.
+
+**Impact on HermitCrab:** after the TUI closed to hand the terminal over, `brew uninstall` finished and nothing came
+back: no summary, no "Press ↵", the process idle in `pthread_cond_wait` until Ctrl+C. "Set up this machine" stopped
+the same way once setup was done. It's arguably Avalonia's as much as Consolonia's; Avalonia apps rarely go on after
+their lifetime ends.
+
+**Workaround in HermitCrab:** `TuiHost.KeepingContext` gives the thread back the context it had
+(`src/HermitCrab.Tui/Program.cs`), covered by `TuiHostTests`.
+
+## 15. After the TUI closes, the curses reader takes the next key and goes back into curses mode
+
+Found 2026-12-05 with finding 14, same VM; read against the 12.1.4.14-alpha.2913 package, decompiled. Not fixed:
+an internal issue.
+
+**What happens:** `CursesConsole` reads keys on a thread pool thread (`FastBuffer.StartReading` →
+`ReadInputFunction` → `Curses.get_wch` with `timeout(-1)`), blocked in `read()` on the terminal. Disposing the console
+when the TUI closes doesn't stop it: the loop checks `Disposed` only after `get_wch` returns, and `PauseIO`'s
+`unget_wch` doesn't interrupt a blocked `read()`. `RestoreConsole` turns ncurses' `echo()` on before `endwin()`, so
+when that read gets the next key, ncurses echoes it, refreshes, and so goes back into program mode after `endwin`:
+`ESC[?1049h ESC[1;42r … ESC[H ESC[2J` in the raw output, the alternate screen, cleared, with raw and `nonl` termios.
+`sample` shows the thread in `wget_wch` → `_nc_wgetch` → `read` (libncurses.5.4).
+
+**Impact on HermitCrab:** every terminal handoff after the TUI loses the first key or line typed to it. After an
+uninstall, the first ↵ blanks the screen and only a second one goes back. In "Set up this machine", a `y` typed at a
+question went to the reader, the question got only ↵ and setup went ahead as No, and the lines after it were
+stair-stepped. A password typed to sudo there would be split the same way.
+
+**What would fix it upstream:** a reader that can stop when the console is disposed (polling with a timeout, or a
+read it can cancel), and `RestoreConsole` leaving echo off while a `wgetch` may still be pending. For John first, not
+filed. an internal issue (`PauseIO` can't hand the terminal to a child process) is related.
 
 ## Notes on Consolonia's controls
 

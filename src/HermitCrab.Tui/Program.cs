@@ -69,14 +69,34 @@ public static class TuiHost
         // first, the background thread owns the dispatcher, and creating the window on this one throws.
         // Seen in Ghostty, 2026-11-01; tests/e2e/tui-answering-terminal.py reproduces it (docs/consolonia-findings.md,
         // finding 0).
-        _ = Dispatcher.UIThread;
+        KeepingContext(() =>
+        {
+            _ = Dispatcher.UIThread;
 
-        AppBuilder.Configure<TuiApp>()
-            .UseConsolonia()
-            .UseAutoDetectedConsole()
-            .LogToException()
-            .StartWithConsoleLifetime([]);
+            AppBuilder.Configure<TuiApp>()
+                .UseConsolonia()
+                .UseAutoDetectedConsole()
+                .LogToException()
+                .StartWithConsoleLifetime([]);
+        });
         return 0;
+    }
+
+    /// <summary>Run <paramref name="tui"/>, then give this thread back the synchronization context it had. Avalonia
+    /// installs its own on the thread it runs on and leaves it there when the TUI closes. The host goes on, on that same
+    /// thread, to hand the terminal over (set up, uninstall, undo, start the TUI again), and every await there would post its
+    /// continuation to a dispatcher that no longer runs: the command finishes and nothing comes back.</summary>
+    internal static void KeepingContext(Action tui)
+    {
+        var context = SynchronizationContext.Current;
+        try
+        {
+            tui();
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(context);
+        }
     }
 }
 
