@@ -15,7 +15,7 @@ hand, and every workaround below is small and labelled in the code with its find
 | 0 | A resize during startup crashes the app | https://github.com/Consolonia/Consolonia/issues/703 | `_ = Dispatcher.UIThread;` before `AppBuilder.Configure` (`src/HermitCrab.Tui/Program.cs`; the tests' `XamlHost` too) |
 | 1 | ☑ is measured and drawn as a two-cell emoji (a question) | https://github.com/Consolonia/Consolonia/issues/706 | ☑ + U+FE0E for the state glyph (`Theme.TextPresentation`, `Styles/Converters.cs`); `[ ]`/`[x]` check boxes (`Views/Settings/SettingsView.axaml`) |
 | 2 | Unknown keys arrive as typed text; Ctrl/Alt+arrows are misdecoded | https://github.com/Consolonia/Consolonia/issues/704 | `LeakedEscapeFilter` (`src/HermitCrab.Ui/Shell/`) and `KeyTranslator` (`src/HermitCrab.Tui/Host/`), in front of every key (`Views/Shell/ShellWindow.axaml.cs`) |
-| 3 | Esc takes a second; Esc then an arrow is misread | https://github.com/Consolonia/Consolonia/issues/705 | None yet (the filter and translator keep a misread chord from acting) |
+| 3 | Esc takes a second; Esc then an arrow is misread | https://github.com/Consolonia/Consolonia/issues/705 | The host starts the TUI child with `ESCDELAY=25` unless the person set their own, and the child keeps it from the commands it runs (`src/HermitCrab.Tui/Host/EscDelay.cs`); the filter and translator keep a misread chord from acting |
 | 4 | A border's partial thickness and corner radius are ignored | https://github.com/Consolonia/Consolonia/issues/707 | None needed: panes and cards have square corners (`Controls/Pane.cs`, `Views/Board/BoardColumnView.axaml`) |
 | 5 | A `Resized` with no size change leaves the frame blank but for what repaints | not filed | The test console resizes only through `Size`, which raises `Resized` once and only on a change (`tests/HermitCrab.Tui.Tests/Xaml/TestConsole.cs`) |
 | 6 | `ConsoleBase`'s constructor sets `Console.TreatControlCAsInput` | not filed | None needed |
@@ -131,11 +131,21 @@ Tested 2026-11-01 in a raw pty, `TERM=xterm-256color`:
 | `ESC`, then Up 50 to 1000 ms later | Space + Alt, Control; the Up is lost | when Up arrives |
 | `ESC`, then `j` up to 500 ms later | J + Alt | when `j` arrives |
 
-The second matches ncurses' default `ESCDELAY` of 1000 ms, and the repo never sets it (my guess at the cause; not
-tried).
+The second matches ncurses' default `ESCDELAY` of 1000 ms, which Consolonia doesn't set. Confirmed 2026-12-05 on a
+clean macOS 26.6.2 VM (`tests/e2e/tui-esc-delay.py`, the Native AOT binary): a lone Esc closed the palette in 1192 to
+1392 ms without `ESCDELAY` and 114 to 394 ms with it at 25, against 71 to 278 ms for ^p, which has no ESC, to open it.
 
 **Impact on HermitCrab:** closing the palette, the command line or the board with Esc takes a second. Pressing Esc
 and then another key within that second loses both, because HermitCrab ignores Alt chords (finding 2).
+
+**Workaround in HermitCrab:** `ESCDELAY=25`, set by the host in the TUI child's start environment
+(`TuiHost.ChildEnvironment` in `src/HermitCrab.Tui/Program.cs`, through `src/HermitCrab.Tui/Host/EscDelay.cs`), where
+ncurses reads it at initialisation; a person's own `ESCDELAY` is kept. .NET's `Environment.SetEnvironmentVariable`
+can't do it from inside the process, since it changes only .NET's copy of the environment, not the native one ncurses
+reads (confirmed on the issue). The child then takes the host's value out of .NET's copy, which is what its commands
+(installers, the terminal pane's) start from, so it doesn't reach them. The maintainer suggested apps set it for now;
+this can go once Consolonia sets the delay itself. `tests/e2e/tui-esc-delay.py` times a lone Esc closing the palette in
+the real binary.
 
 ## 4. Borders: partial thickness and corner radius are ignored
 

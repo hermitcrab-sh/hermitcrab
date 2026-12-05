@@ -79,6 +79,24 @@ public static class TuiHost
     /// Set, this process runs the TUI and nothing else (<see cref="RunChild"/>).</summary>
     public const string RequestVariable = "HERMITCRAB_TUI_REQUEST";
 
+    /// <summary>What the host adds to its own environment to start the TUI child with: how to start it, where to write
+    /// what it closed for, and ncurses' Esc delay unless the person set <c>ESCDELAY</c> (<paramref name="ownEscDelay"/>).</summary>
+    public static Dictionary<string, string> ChildEnvironment(TuiStart start, string requestFile, string? ownEscDelay)
+    {
+        var env = new Dictionary<string, string>
+        {
+            [RequestVariable] = requestFile,
+            [LeadVariable] = start.Lead ?? "",
+            [OfferRemoveVariable] = start.OfferRemove ?? "",
+            [ShowSpecVariable] = start.ShowSpec ?? "",
+            [OpenSettingsVariable] = start.OpenSettings ? "1" : "",
+        };
+        // A lone Esc reaches the TUI in 25 ms rather than a second: Consolonia issue 705 (finding 3). This can go once
+        // Consolonia sets ncurses' delay itself.
+        EscDelay.AddTo(env, ownEscDelay);
+        return env;
+    }
+
     /// <summary>The TUI as the host's child: run it with how the host said to start it (<see cref="LeadVariable"/>,
     /// <see cref="OfferRemoveVariable"/>, <see cref="ShowSpecVariable"/>, <see cref="OpenSettingsVariable"/>), then write
     /// what it closed for, if anything, to <paramref name="requestFile"/> and exit, taking Consolonia's threads with it.
@@ -90,6 +108,7 @@ public static class TuiHost
         var offerRemove = Take(OfferRemoveVariable);
         var openSettings = Take(OpenSettingsVariable) == "1";
         Take(RequestVariable);
+        EscDelay.KeepFromCommands();
         var code = Run(source, lead, offerRemove, openSettings);
         if (Requested is { } request)
         {

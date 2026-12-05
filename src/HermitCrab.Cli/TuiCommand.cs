@@ -34,14 +34,7 @@ internal static class TuiCommand
         string[] prefix = Path.GetFileNameWithoutExtension(self) == "dotnet" ? [Path.Combine(AppContext.BaseDirectory, "hermitcrab.dll")] : [];
         string[] source = start.Source is { } dir ? ["--source", dir] : [];
         var run = await CliRunner.RunInteractiveAsync(self, null, [.. prefix, .. source], timeout: Timeout.InfiniteTimeSpan,
-            env: new Dictionary<string, string>
-            {
-                [TuiHost.RequestVariable] = requestFile,
-                [TuiHost.LeadVariable] = start.Lead ?? "",
-                [TuiHost.OfferRemoveVariable] = start.OfferRemove ?? "",
-                [TuiHost.ShowSpecVariable] = start.ShowSpec ?? "",
-                [TuiHost.OpenSettingsVariable] = start.OpenSettings ? "1" : "",
-            });
+            env: TuiHost.ChildEnvironment(start, requestFile, Environment.GetEnvironmentVariable(EscDelay.Variable)));
         var code = run.ExitCode ?? 1;
         terminal.Restore(crashed: code != 0);
         return code;
