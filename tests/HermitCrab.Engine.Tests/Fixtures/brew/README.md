@@ -75,3 +75,24 @@ Recorded on 2026-12-01 on an vmhost macOS 26.6.2 VM (arm64) with Homebrew 7.0.7,
 - `recorded-api-formula-ripgrep.json`: ripgrep's entry from https://formulae.brew.sh/api/formula.json as served that
   day (8753 formulae, 33 MB; the cask index had 7867, 20 MB). It has fields the modelled `api-formula.json` doesn't
   (`manifest_sha256`, `variations`, `executables`, `compatibility_version`); `ReadFormulaeAsync` reads it unchanged.
+
+## Install analytics
+
+Downloaded on 2026-12-04 from https://formulae.brew.sh/api/analytics/install/30d.json and
+https://formulae.brew.sh/api/analytics/cask-install/30d.json (public, no login; 1.7 MB and 1.1 MB, 300 KB and 220 KB
+gzipped; weak ETags and `cache-control: max-age=600`, as the index has), then cut down to a few items each, every item
+and the header fields kept as served:
+
+- `analytics-formula-30d.json`: 13 of 22,199 items: the most installed (ca-certificates), git, ripgrep, ripgrep-all,
+  lazygit, git-lfs, firefoxpwa, the formulae that start with "chrome", two tap formulae (`aeroxy/tap/chrome-devtools`, the least
+  installed `krizpoon/tap/copybara`) and `homebrew/cask/codex`, a cask's name that turns up in the formula file.
+- `analytics-cask-30d.json`: 10 of 14,761 items: codex (the most installed), google-chrome and its @canary and @beta,
+  chrome-remote-desktop-host, firefox, firefox@esr, ghostty, github and the tap cask `caligraltd/tap/google-chrome-linux`.
+
+What the download showed:
+
+- Both files are `{category, total_items, start_date, end_date, total_count, items}`; each item is
+  `{number, formula | cask, count, percent}`. The formula file's key is `formula`, the cask file's `cask`.
+- `count` is a string with thousands separators (`"65,007"`); the smallest is `"1"`.
+- A tap's package is named in full (`user/tap/name`); a core one by its short name. No name has a space, and none
+  appears twice.

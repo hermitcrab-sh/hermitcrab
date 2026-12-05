@@ -13,7 +13,9 @@ public sealed class BrewSearchTests
 
     private static FakeDownloader Online() => new FakeDownloader()
         .Serve(BrewSearchSource.FormulaUrl, Fixture.Read("brew/api-formula.json"), "W/\"f1\"")
-        .Serve(BrewSearchSource.CaskUrl, Fixture.Read("brew/api-cask.json"), "W/\"c1\"");
+        .Serve(BrewSearchSource.CaskUrl, Fixture.Read("brew/api-cask.json"), "W/\"c1\"")
+        .Serve(BrewSearchSource.FormulaAnalyticsUrl, Fixture.Read("brew/analytics-formula-30d.json"), "W/\"fa1\"")
+        .Serve(BrewSearchSource.CaskAnalyticsUrl, Fixture.Read("brew/analytics-cask-30d.json"), "W/\"ca1\"");
 
     /// <summary>A Mac with brew, whose list commands say what's installed.</summary>
     private static FakeTransport Mac() => new FakeTransport()
@@ -128,12 +130,16 @@ public sealed class BrewSearchTests
     {
         var transport = Mac();
         await Source(transport, Online()).SearchAsync("git");
-        var unchanged = new FakeDownloader().Unchanged(BrewSearchSource.FormulaUrl, "W/\"f1\"").Unchanged(BrewSearchSource.CaskUrl, "W/\"c1\"");
+        var unchanged = new FakeDownloader().Unchanged(BrewSearchSource.FormulaUrl, "W/\"f1\"").Unchanged(BrewSearchSource.CaskUrl, "W/\"c1\"")
+            .Unchanged(BrewSearchSource.FormulaAnalyticsUrl, "W/\"fa1\"").Unchanged(BrewSearchSource.CaskAnalyticsUrl, "W/\"ca1\"");
 
         var result = await new BrewSearchSource(transport, transport.Target, unchanged, new FixedClock(Now.AddDays(2))).SearchAsync("git");
 
-        unchanged.Requests.Should().Equal((BrewSearchSource.FormulaUrl, "W/\"f1\""), (BrewSearchSource.CaskUrl, "W/\"c1\""));
+        unchanged.Requests.Should().BeEquivalentTo([
+            (BrewSearchSource.FormulaUrl, "W/\"f1\""), (BrewSearchSource.CaskUrl, "W/\"c1\""),
+            (BrewSearchSource.FormulaAnalyticsUrl, "W/\"fa1\""), (BrewSearchSource.CaskAnalyticsUrl, "W/\"ca1\"")]);
         result.Hits.Select(h => h.Id).Should().Contain("git");
+        result.Hits.Single(h => h.Id == "git").Installs.Should().Be(116_970, "unchanged analytics keep their counts");
         result.Message.Should().BeNull();
         JsonSerializer.Deserialize(transport.Files[Cache], BrewIndexJsonContext.Default.BrewIndexFile)!.Fetched.Should().Be(Now.AddDays(2));
     }
@@ -189,7 +195,7 @@ public sealed class BrewSearchTests
 
         var result = await Source(transport, downloader, TargetOs.Linux).SearchAsync("fire");
 
-        downloader.Requests.Select(r => r.Url).Should().Equal(BrewSearchSource.FormulaUrl);
+        downloader.Requests.Select(r => r.Url).Should().BeEquivalentTo([BrewSearchSource.FormulaUrl, BrewSearchSource.FormulaAnalyticsUrl]);
         result.Hits.Should().NotContain(h => h.Ref.Kind == PackageSourceKind.BrewCask);
         transport.Calls.Should().NotContain(c => c.Arguments.Contains("--cask"));
     }

@@ -25,9 +25,23 @@ internal sealed class FakeDownloader : IIndexDownloader
         return this;
     }
 
+    /// <summary>Never answer <paramref name="url"/>: a server that's slow past any wait.</summary>
+    public FakeDownloader Hang(Uri url)
+    {
+        _hanging.Add(url);
+        return this;
+    }
+
+    private readonly HashSet<Uri> _hanging = [];
+
     public async Task<IndexFetch> GetAsync(Uri url, string? etag, Func<Stream, CancellationToken, Task> read, CancellationToken ct = default)
     {
         Requests.Add((url, etag));
+        if (_hanging.Contains(url))
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+        }
+
         if (_answers.TryGetValue(url, out var answer) && answer(etag) is { } fetch)
         {
             if (fetch.Status == IndexFetchStatus.Downloaded)

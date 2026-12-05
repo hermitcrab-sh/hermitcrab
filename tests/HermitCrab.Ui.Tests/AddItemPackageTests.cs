@@ -173,6 +173,39 @@ public sealed class AddItemPackageTests
     }
 
     [TestMethod]
+    public async Task A_homebrew_result_says_how_often_it_is_installed_and_one_without_a_count_says_nothing()
+    {
+        var rig = new Rig();
+        rig.Form.SearchPackages();
+        rig.Brew.Answers(Ripgrep with { Installs = 81_564 });
+        rig.Mise.Answers(MiseRipgrep);
+
+        await rig.Form.SearchAsync("ripgrep");
+
+        rig.Form.SelectedTitle.Should().Be("ripgrep · Homebrew formula · 82k installs/30d");
+        rig.Form.MoveResult(1);
+        rig.Form.SelectedTitle.Should().Be("ripgrep · mise");
+        rig.Form.MoveResult(-1);
+        await rig.Form.UseResultAsync();
+        rig.Form.PackageSummary.Should().Be("ripgrep · Homebrew formula · 15.2.0 · 82k installs/30d");
+    }
+
+    [TestMethod]
+    [DataRow(null, null)]
+    [DataRow(0L, null)]
+    [DataRow(1L, "1 install/30d")]
+    [DataRow(777L, "777 installs/30d")]
+    [DataRow(1_526L, "1.5k installs/30d")]
+    [DataRow(2_000L, "2k installs/30d")]
+    [DataRow(9_990L, "10k installs/30d")]
+    [DataRow(65_007L, "65k installs/30d")]
+    [DataRow(999_700L, "1M installs/30d")]
+    [DataRow(1_234_567L, "1.2M installs/30d")]
+    [DataRow(24_776_966L, "25M installs/30d")]
+    public void Installs_are_shown_compactly(long? installs, string? expected) =>
+        AddItemViewModel.Popularity(installs).Should().Be(expected);
+
+    [TestMethod]
     public async Task With_a_profile_its_file_is_the_first_choice_and_the_for_row_can_pick_the_shared_one()
     {
         var rig = new Rig("work");

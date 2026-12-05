@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Setup;
@@ -68,7 +69,7 @@ public sealed partial class AddItemViewModel
     public string SearchSources => _search is null ? "" : string.Join(", ", _search.Sources.Select(s => s.Name));
 
     public string PackageSummary => Package is { } hit
-        ? string.Join(" · ", new[] { Named(hit), hit.Ref.SourceLabel, hit.Version, hit.State }.OfType<string>())
+        ? string.Join(" · ", new[] { Named(hit), hit.Ref.SourceLabel, hit.Version, Popularity(hit.Installs), hit.State }.OfType<string>())
         : $"none yet: ↵ or / searches {SearchSourcesOrDefault}";
 
     public string? PackageDescription => Package?.Description;
@@ -78,7 +79,9 @@ public sealed partial class AddItemViewModel
         ? $"Writes {RepoActions.PackageEntry(hit.Ref, Version)} to {where.File}{(Note.Trim().Length > 0 ? $", and its note to {SpecLoader.FileName}" : "")}."
         : null;
 
-    public string? SelectedTitle => SelectedResult is { } hit ? $"{Named(hit)} · {hit.Ref.SourceLabel}" : null;
+    public string? SelectedTitle => SelectedResult is { } hit
+        ? string.Join(" · ", new[] { Named(hit), hit.Ref.SourceLabel, Popularity(hit.Installs) }.OfType<string>())
+        : null;
 
     /// <summary>The highlighted result's description, homepage and whatever else is worth knowing before picking it.</summary>
     public string? SelectedDetail => SelectedResult is { } hit
@@ -95,6 +98,22 @@ public sealed partial class AddItemViewModel
     private string SearchSourcesOrDefault => SearchSources is { Length: > 0 } names ? names : "this machine's package managers";
 
     private static string Named(PackageHit hit) => hit.Name.Equals(hit.Id, StringComparison.OrdinalIgnoreCase) ? hit.Id : $"{hit.Name} ({hit.Id})";
+
+    /// <summary>Homebrew's installs in the last 30 days, compactly: "777 installs/30d", "1.5k", "65k", "1.2M"; null
+    /// when the source has no count or nobody installed it.</summary>
+    internal static string? Popularity(long? installs) => installs switch
+    {
+        null or <= 0 => null,
+        1 => "1 install/30d",
+        < 1_000 => $"{installs} installs/30d",
+        < 10_000 => $"{Shorten(installs.Value / 1_000d)}k installs/30d",
+        < 999_500 => $"{Math.Round(installs.Value / 1_000d, MidpointRounding.AwayFromZero):0}k installs/30d",
+        < 9_950_000 => $"{Shorten(installs.Value / 1_000_000d)}M installs/30d",
+        _ => $"{Math.Round(installs.Value / 1_000_000d, MidpointRounding.AwayFromZero):0}M installs/30d",
+    };
+
+    // One decimal, dropped when it's 0: 1.5, 2.
+    private static string Shorten(double value) => Math.Round(value, 1, MidpointRounding.AwayFromZero).ToString("0.#", CultureInfo.InvariantCulture);
 
     partial void OnPackageQueryChanged(string value) => _ = SearchAsync(value);
 

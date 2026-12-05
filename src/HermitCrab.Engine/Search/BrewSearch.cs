@@ -21,6 +21,12 @@ internal sealed record BrewApiCask(
 
 internal sealed record BrewApiInfo(IReadOnlyList<BrewApiFormula>? Formulae, IReadOnlyList<BrewApiCask>? Casks);
 
+// formulae.brew.sh's install analytics: each item names a formula or a cask (a tap's in full, user/tap/name) and how many
+// installs it had, as a string with thousands separators ("65,007").
+internal sealed record BrewApiAnalyticsItem(string? Formula, string? Cask, string? Count);
+
+internal sealed record BrewApiAnalytics(IReadOnlyList<BrewApiAnalyticsItem>? Items);
+
 /// <summary>One formula or cask, as HermitCrab's cache keeps it.</summary>
 /// <param name="Name">The formula's name or the cask's token: what the Brewfile says.</param>
 /// <param name="Title">A cask's own name ("Mozilla Firefox"); null for a formula.</param>
@@ -36,14 +42,27 @@ internal sealed record BrewIndexEntry(string Name, string? Title, string? Descri
 internal sealed record BrewIndexFile(
     DateTimeOffset Fetched, string? FormulaETag, string? CaskETag, IReadOnlyList<BrewIndexEntry> Formulae, IReadOnlyList<BrewIndexEntry>? Casks);
 
+/// <summary>The analytics cache file: each formula's and cask's installs in the last 30 days, by name, with when they
+/// were fetched and their ETags. A file of its own, so analytics that don't download never cost the index. A kind whose
+/// file didn't download (or casks, off a Mac) is null, so its packages have no count rather than a count of 0.</summary>
+internal sealed record BrewAnalyticsFile(
+    DateTimeOffset Fetched, string? FormulaETag, string? CaskETag, IReadOnlyDictionary<string, long>? Formulae, IReadOnlyDictionary<string, long>? Casks)
+{
+    /// <summary>The hit's installs: 0 when its kind's analytics don't list it, null when there are none for its kind.</summary>
+    public long? Installs(PackageHit hit) =>
+        (hit.Ref.Kind == PackageSourceKind.BrewCask ? Casks : Formulae) is { } installs ? installs.GetValueOrDefault(hit.Id) : null;
+}
+
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]
 [JsonSerializable(typeof(BrewApiFormula))]
 [JsonSerializable(typeof(BrewApiCask))]
 [JsonSerializable(typeof(BrewApiInfo))]
+[JsonSerializable(typeof(BrewApiAnalytics))]
 internal sealed partial class BrewApiJsonContext : JsonSerializerContext;
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(BrewIndexFile))]
+[JsonSerializable(typeof(BrewAnalyticsFile))]
 internal sealed partial class BrewIndexJsonContext : JsonSerializerContext;
 
 /// <summary>
@@ -52,22 +71,31 @@ internal sealed partial class BrewIndexJsonContext : JsonSerializerContext;
 /// older than <see cref="MaxAge"/> is refreshed with its ETags, so an unchanged index costs a 304; when that fails
 /// (offline) the old one is searched and the results say how old. With no cache at all, <c>brew search</c> and
 /// <c>brew info --json=v2</c> answer instead, from Homebrew's own copy of the index. Casks only on a Mac.
+/// Homebrew's public install analytics are cached the same way beside it, to put the packages people install first
+/// (<see cref="SearchText.Score"/>); when they can't be had, results keep the order the names alone give them.
 /// </summary>
 public sealed class BrewSearchSource(ITransport transport, TargetInfo target, IIndexDownloader downloader, TimeProvider clock) : IPackageSource
 {
     public static readonly Uri FormulaUrl = new("https://formulae.brew.sh/api/formula.json");
     public static readonly Uri CaskUrl = new("https://formulae.brew.sh/api/cask.json");
+    public static readonly Uri FormulaAnalyticsUrl = new("https://formulae.brew.sh/api/analytics/install/30d.json");
+    public static readonly Uri CaskAnalyticsUrl = new("https://formulae.brew.sh/api/analytics/cask-install/30d.json");
 
     /// <summary>How old the cache may be before it's refreshed. Homebrew's own is refreshed every few minutes, but a
     /// day is fresh enough to find a package by: the version it shows may be a day behind.</summary>
     public static readonly TimeSpan MaxAge = TimeSpan.FromDays(1);
 
     internal const string CacheName = "brew-index.json";
+    internal const string AnalyticsCacheName = "brew-analytics.json";
 
     /// <summary>Results per kind: enough to scroll through, few enough to read.</summary>
     internal const int Limit = 30;
 
     private static readonly TimeSpan BrewTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>How long results wait, once the index is in, for analytics still downloading (half a megabyte, under a
+    /// second as a rule) before they're ranked without them.</summary>
+    internal TimeSpan AnalyticsWait { get; init; } = TimeSpan.FromSeconds(3);
 
     private static readonly Dictionary<string, string> QuietEnvironment = new()
     {
@@ -78,6 +106,7 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
 
     private readonly Lock _gate = new();
     private Task<(BrewIndexFile? File, string? Message)>? _index;
+    private Task<BrewAnalyticsFile?>? _analytics;
     private Task<(IReadOnlySet<string>? Formulae, IReadOnlySet<string>? Casks)>? _installed;
 
     public string Name => "Homebrew";
@@ -89,22 +118,29 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
 
     public string CachePath => BackendResults.Combine(HermitCrabCache.Directory(target), CacheName, target);
 
-    public Task WarmAsync(CancellationToken ct = default) => Task.WhenAll(Index(), Installed()).WaitAsync(ct);
+    public string AnalyticsCachePath => BackendResults.Combine(HermitCrabCache.Directory(target), AnalyticsCacheName, target);
+
+    public Task WarmAsync(CancellationToken ct = default) => Task.WhenAll(Index(), Analytics(), Installed()).WaitAsync(ct);
 
     public async Task<SourceResult> SearchAsync(string query, CancellationToken ct = default)
     {
-        // Shared work isn't tied to one query: a newer query cancels only its own wait.
-        var (file, message) = await Index().WaitAsync(ct).ConfigureAwait(false);
-        var (formulae, casks) = await Installed().WaitAsync(ct).ConfigureAwait(false);
+        // Shared work isn't tied to one query: a newer query cancels only its own wait. All three start at once.
+        var (index, loadingAnalytics, installed) = (Index(), Analytics(), Installed());
+        var (file, message) = await index.WaitAsync(ct).ConfigureAwait(false);
+        // Popularity only orders the results, so a slow analytics download doesn't hold them up: rank by name meanwhile.
+        await Task.WhenAny(loadingAnalytics, Task.Delay(AnalyticsWait, ct)).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        var analytics = loadingAnalytics.IsCompletedSuccessfully ? loadingAnalytics.Result : null;
+        var (formulae, casks) = await installed.WaitAsync(ct).ConfigureAwait(false);
 
         IReadOnlyList<PackageHit> hits;
         if (file is not null)
         {
-            hits = Find(file, query);
+            hits = Find(file, query, analytics);
         }
         else
         {
-            var (found, problem) = await SearchWithBrewAsync(query, ct).ConfigureAwait(false);
+            var (found, problem) = await SearchWithBrewAsync(query, analytics, ct).ConfigureAwait(false);
             if (found is null)
             {
                 return problem!.Value.Missing
@@ -120,17 +156,20 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
             Installed = (hit.Ref.Kind == PackageSourceKind.BrewCask ? casks : formulae) is { } installed
                 ? new[] { hit.Id }.Concat(hit.OtherIds).Any(installed.Contains)
                 : null,
+            Installs = analytics?.Installs(hit),
         })], message);
     }
 
     /// <summary>The cache's best matches, formulae and casks ranked together, so the cask a query names comes before a
-    /// formula that only mentions it: up to <see cref="Limit"/> of each.</summary>
-    internal static IReadOnlyList<PackageHit> Find(BrewIndexFile file, string query) =>
-        [.. SearchText.Ranked(file.Formulae, query, e => (e.Name, e.Others, e.Description)).Take(Limit)
-            .Select(x => (Hit: Hit(x.Entry, PackageSourceKind.BrewFormula), x.Name, x.Rank))
-            .Concat(SearchText.Ranked(file.Casks ?? [], query, e => (e.Name, e.Title is null ? e.Others : e.Others.Append(e.Title), e.Description)).Take(Limit)
-                .Select(x => (Hit: Hit(x.Entry, PackageSourceKind.BrewCask), x.Name, x.Rank)))
-            .OrderBy(x => x.Rank)
+    /// formula that only mentions it: up to <see cref="Limit"/> of each. With <paramref name="analytics"/>, how often
+    /// each is installed counts too (<see cref="SearchText.Score"/>); without, the names alone decide.</summary>
+    internal static IReadOnlyList<PackageHit> Find(BrewIndexFile file, string query, BrewAnalyticsFile? analytics = null) =>
+        [.. SearchText.Ranked(file.Formulae, query, e => (e.Name, e.Others, e.Description), e => analytics?.Formulae?.GetValueOrDefault(e.Name) ?? 0).Take(Limit)
+            .Select(x => (Hit: Hit(x.Entry, PackageSourceKind.BrewFormula), x.Name, x.Score))
+            .Concat(SearchText.Ranked(file.Casks ?? [], query, e => (e.Name, e.Title is null ? e.Others : e.Others.Append(e.Title), e.Description),
+                    e => analytics?.Casks?.GetValueOrDefault(e.Name) ?? 0).Take(Limit)
+                .Select(x => (Hit: Hit(x.Entry, PackageSourceKind.BrewCask), x.Name, x.Score)))
+            .OrderBy(x => x.Score)
             .ThenBy(x => x.Name.Length)
             .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
             .Select(x => x.Hit)];
@@ -149,6 +188,27 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
         lock (_gate)
         {
             return _index ??= LoadIndexAsync(CancellationToken.None);
+        }
+    }
+
+    private Task<BrewAnalyticsFile?> Analytics()
+    {
+        lock (_gate)
+        {
+            return _analytics ??= QuietlyAsync();
+        }
+
+        // Ranking is a nicety: whatever goes wrong loading the analytics, the search goes on without them.
+        async Task<BrewAnalyticsFile?> QuietlyAsync()
+        {
+            try
+            {
+                return await LoadAnalyticsAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
         }
     }
 
@@ -204,11 +264,50 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
         return (null, $"Couldn't download Homebrew's index ({problem}).");
     }
 
-    // The entries downloaded, or the cached ones when the server says they're current; null with why when neither.
-    private async Task<(IReadOnlyList<BrewIndexEntry>? Entries, string? ETag, string? Problem)> FetchAsync(
-        Uri url, string? etag, IReadOnlyList<BrewIndexEntry>? cached, Func<Stream, CancellationToken, Task<List<BrewIndexEntry>>> read, CancellationToken ct)
+    /// <summary>The install analytics, cached and refreshed as the index is; the old ones when a refresh fails, and what
+    /// did download when only one file did; null when there are none. Nothing here is ever shown as a problem: without
+    /// analytics, the results are ranked by their names alone.</summary>
+    internal async Task<BrewAnalyticsFile?> LoadAnalyticsAsync(CancellationToken ct)
     {
-        List<BrewIndexEntry>? entries = null;
+        var cached = await ReadAnalyticsCacheAsync(ct).ConfigureAwait(false);
+        var now = clock.GetUtcNow();
+        if (cached is not null && now - cached.Fetched < MaxAge && (cached.Casks is not null || !WithCasks))
+        {
+            return cached;
+        }
+
+        var (formulae, formulaETag, formulaProblem) = await FetchAsync(FormulaAnalyticsUrl, cached?.FormulaETag, cached?.Formulae, ReadAnalyticsAsync, ct).ConfigureAwait(false);
+        var (casks, caskETag, caskProblem) = WithCasks
+            ? await FetchAsync(CaskAnalyticsUrl, cached?.CaskETag, cached?.Casks, ReadAnalyticsAsync, ct).ConfigureAwait(false)
+            : (null, null, null);
+
+        if (formulaProblem is null && caskProblem is null)
+        {
+            var fresh = new BrewAnalyticsFile(now, formulaETag, caskETag, formulae!, WithCasks ? casks : null);
+            try
+            {
+                await transport.WriteFileAsync(AnalyticsCachePath, JsonSerializer.Serialize(fresh, BrewIndexJsonContext.Default.BrewAnalyticsFile), ct).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Downloaded again next time.
+            }
+
+            return fresh;
+        }
+
+        // Not saved, so the next search box tries again.
+        return formulae is null && casks is null
+            ? null
+            : new BrewAnalyticsFile(cached?.Fetched ?? now, null, null, formulae, WithCasks ? casks : null);
+    }
+
+    // The entries downloaded, or the cached ones when the server says they're current; null with why when neither.
+    private async Task<(T? Entries, string? ETag, string? Problem)> FetchAsync<T>(
+        Uri url, string? etag, T? cached, Func<Stream, CancellationToken, Task<T>> read, CancellationToken ct)
+        where T : class
+    {
+        T? entries = null;
         IndexFetch fetch;
         try
         {
@@ -227,7 +326,7 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
         };
     }
 
-    internal static async Task<List<BrewIndexEntry>> ReadFormulaeAsync(Stream body, CancellationToken ct)
+    internal static async Task<IReadOnlyList<BrewIndexEntry>> ReadFormulaeAsync(Stream body, CancellationToken ct)
     {
         var entries = new List<BrewIndexEntry>();
         await foreach (var formula in JsonSerializer.DeserializeAsyncEnumerable(body, BrewApiJsonContext.Default.BrewApiFormula, ct).ConfigureAwait(false))
@@ -241,7 +340,25 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
         return entries;
     }
 
-    internal static async Task<List<BrewIndexEntry>> ReadCasksAsync(Stream body, CancellationToken ct)
+    /// <summary>Installs by name, from either analytics file: a tap's package under its full name, as Homebrew counts
+    /// it. An item with no name or a count that isn't a number is skipped.</summary>
+    internal static async Task<IReadOnlyDictionary<string, long>> ReadAnalyticsAsync(Stream body, CancellationToken ct)
+    {
+        var analytics = await JsonSerializer.DeserializeAsync(body, BrewApiJsonContext.Default.BrewApiAnalytics, ct).ConfigureAwait(false);
+        var installs = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in analytics?.Items ?? [])
+        {
+            if ((item.Formula ?? item.Cask) is { Length: > 0 } name
+                && long.TryParse(item.Count?.Replace(",", "", StringComparison.Ordinal), NumberStyles.None, CultureInfo.InvariantCulture, out var count))
+            {
+                installs[name] = installs.GetValueOrDefault(name) + count;
+            }
+        }
+
+        return installs;
+    }
+
+    internal static async Task<IReadOnlyList<BrewIndexEntry>> ReadCasksAsync(Stream body, CancellationToken ct)
     {
         var entries = new List<BrewIndexEntry>();
         await foreach (var cask in JsonSerializer.DeserializeAsyncEnumerable(body, BrewApiJsonContext.Default.BrewApiCask, ct).ConfigureAwait(false))
@@ -297,9 +414,32 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
         }
     }
 
+    private async Task<BrewAnalyticsFile?> ReadAnalyticsCacheAsync(CancellationToken ct)
+    {
+        try
+        {
+            return await transport.ReadFileAsync(AnalyticsCachePath, ct).ConfigureAwait(false) is { } json
+                && JsonSerializer.Deserialize(json, BrewIndexJsonContext.Default.BrewAnalyticsFile) is { Formulae: not null } file
+                ? file with
+                {
+                    Formulae = IgnoringCase(file.Formulae),
+                    Casks = IgnoringCase(file.Casks),
+                }
+                : null;
+        }
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+
+        static IReadOnlyDictionary<string, long>? IgnoringCase(IReadOnlyDictionary<string, long>? installs) =>
+            installs is null ? null : new Dictionary<string, long>(installs, StringComparer.OrdinalIgnoreCase);
+    }
+
     /// <summary>No cache to search: <c>brew search</c> for the names, then <c>brew info --json=v2</c> for what they
     /// are. Both read Homebrew's own copy of the index, so this works offline once brew has fetched it.</summary>
-    private async Task<(IReadOnlyList<PackageHit>? Hits, (bool Missing, string Message)? Problem)> SearchWithBrewAsync(string query, CancellationToken ct)
+    private async Task<(IReadOnlyList<PackageHit>? Hits, (bool Missing, string Message)? Problem)> SearchWithBrewAsync(
+        string query, BrewAnalyticsFile? analytics, CancellationToken ct)
     {
         if (CommandQuery(query) is not { } text)
         {
@@ -323,7 +463,8 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
             }
 
             var names = BrewSearchOutput.Parse(search.Stdout);
-            var best = SearchText.Best(names, query, n => (n, [], null), Limit);
+            var installs = kind == PackageSourceKind.BrewCask ? analytics?.Casks : analytics?.Formulae;
+            var best = SearchText.Best(names, query, n => (n, [], null), Limit, n => installs?.GetValueOrDefault(n) ?? 0);
             if (best.Count == 0)
             {
                 continue;

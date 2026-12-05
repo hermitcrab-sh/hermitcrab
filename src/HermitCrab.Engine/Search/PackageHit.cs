@@ -110,6 +110,11 @@ public sealed record PackageHit(PackageRef Ref, string Name)
     /// <summary>It's installed on this machine; null when that couldn't be found out.</summary>
     public bool? Installed { get; init; }
 
+    /// <summary>How many times it was installed in the last 30 days, by Homebrew's public analytics: 0 when they don't
+    /// list it (new, or rarely installed); null when its source publishes none (WinGet, mise) or they couldn't be
+    /// downloaded.</summary>
+    public long? Installs { get; init; }
+
     public string Id => Ref.Id;
 
     /// <summary>Where it stands, for the results' last column: in the repo, installed, both or neither.</summary>
@@ -184,21 +189,53 @@ internal static class SearchText
             : 5;
     }
 
+    /// <summary>
+    /// Where a match goes, lowest first: its <see cref="Rank"/> blended with how often it's installed, so that "chrome"
+    /// finds the <c>google-chrome</c> cask (65,000 installs a month, but only containing the query) before
+    /// <c>chrome-cli</c> (56, starting with it).
+    /// <list type="bullet">
+    /// <item>The name being the query (rank 0), or another name being it (rank 1), wins outright, however popular
+    /// the rest: "git" is <c>git</c> first.</item>
+    /// <item>Below that the score is <c>5 × rank − 3 × orders of magnitude of installs</c>, the orders of magnitude
+    /// being ⌊log₁₀ installs⌋ (0 for 0 to 9, 4 for 10,000 to 99,999). So one step of match is worth just under two
+    /// orders of magnitude: a package a hundred times as popular passes a slightly better name match, ten times as
+    /// popular doesn't, and packages with the same order of magnitude keep the match order, then the shorter name,
+    /// then the name.</item>
+    /// </list>
+    /// With no installs known (no analytics, or a source that has none) the score follows the rank alone, as it did
+    /// before popularity counted.
+    /// </summary>
+    public static int Score(int rank, long installs) => rank <= 1 ? int.MinValue + rank : 5 * rank - 3 * Magnitude(installs);
+
+    /// <summary>⌊log₁₀ <paramref name="installs"/>⌋, counted in whole numbers so 1,000 is exactly 3; 0 below 10.</summary>
+    internal static int Magnitude(long installs)
+    {
+        var magnitude = 0;
+        for (; installs >= 10; installs /= 10)
+        {
+            magnitude++;
+        }
+
+        return magnitude;
+    }
+
     /// <summary>The best <paramref name="limit"/> of <paramref name="entries"/> for <paramref name="query"/>, in
     /// <see cref="Ranked"/>'s order.</summary>
-    public static IReadOnlyList<T> Best<T>(IEnumerable<T> entries, string query, Func<T, (string Name, IEnumerable<string> Others, string? Description)> fields, int limit) =>
-        [.. Ranked(entries, query, fields).Take(limit).Select(x => x.Entry)];
+    public static IReadOnlyList<T> Best<T>(
+        IEnumerable<T> entries, string query, Func<T, (string Name, IEnumerable<string> Others, string? Description)> fields, int limit, Func<T, long>? installs = null) =>
+        [.. Ranked(entries, query, fields, installs).Take(limit).Select(x => x.Entry)];
 
-    /// <summary>The <paramref name="entries"/> that match <paramref name="query"/>, each with its <see cref="Rank"/>, by
-    /// rank, then shorter names first (<c>git</c> before <c>git-lfs</c>), then by name.</summary>
-    public static IEnumerable<(T Entry, string Name, int Rank)> Ranked<T>(
-        IEnumerable<T> entries, string query, Func<T, (string Name, IEnumerable<string> Others, string? Description)> fields) =>
+    /// <summary>The <paramref name="entries"/> that match <paramref name="query"/>, each with its <see cref="Score"/>,
+    /// by score, then shorter names first (<c>git</c> before <c>git-lfs</c>), then by name. Without
+    /// <paramref name="installs"/>, every entry counts as never installed, which orders them by <see cref="Rank"/>.</summary>
+    public static IEnumerable<(T Entry, string Name, int Score)> Ranked<T>(
+        IEnumerable<T> entries, string query, Func<T, (string Name, IEnumerable<string> Others, string? Description)> fields, Func<T, long>? installs = null) =>
         entries
             .Select(e => (Entry: e, Fields: fields(e)))
             .Select(x => (x.Entry, x.Fields.Name, Rank: Rank(query, x.Fields.Name, x.Fields.Others, x.Fields.Description)))
             .Where(x => x.Rank is not null)
-            .Select(x => (x.Entry, x.Name, Rank: x.Rank!.Value))
-            .OrderBy(x => x.Rank)
+            .Select(x => (x.Entry, x.Name, Score: Score(x.Rank!.Value, installs?.Invoke(x.Entry) ?? 0)))
+            .OrderBy(x => x.Score)
             .ThenBy(x => x.Name.Length)
             .ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase);
 }
