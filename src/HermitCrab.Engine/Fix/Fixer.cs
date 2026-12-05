@@ -162,7 +162,7 @@ public sealed class Fixer
         // --force: chezmoi otherwise stops to ask before overwriting a file edited by hand, and with no terminal
         // the question hits end-of-input and the whole apply fails. The user has already confirmed this plan,
         // whose descriptions say which files get overwritten, so HermitCrab's confirmation stands in for chezmoi's.
-        var apply = await RunAsync(context, ["apply", "--force", .. plan.Actions.Select(a => a.Target).Distinct()], ApplyTimeout, ct, onOutputLine).ConfigureAwait(false);
+        var apply = await RunAsync(context, ApplyArguments(plan.Actions.Select(a => a.Target).Distinct()), ApplyTimeout, ct, onOutputLine).ConfigureAwait(false);
         var output = string.Join('\n', new[] { apply.Stdout.Trim(), apply.Stderr.Trim() }.Where(s => s.Length > 0));
         return apply.Ok
             ? new FixOutcome(true, "chezmoi apply finished.", output)
@@ -202,12 +202,30 @@ public sealed class Fixer
                 "");
     }
 
+    /// <summary>The chezmoi commands applying <paramref name="action"/> alone runs, as a person would type them: the state
+    /// deletions, then the apply. Built from the same arguments <see cref="ApplyAsync"/> passes.</summary>
+    public static IReadOnlyList<string> Commands(FixAction action, CheckContext context)
+    {
+        string Line(string[] args) => string.Join(' ', new[] { "chezmoi", "--source", context.SourceDirectory, "--no-tty" }.Concat(args).Select(w => ShellWord(w, context.Target.Os)));
+        return [.. action.ClearState.Select(c => Line(ClearArguments(c.Bucket, c.Key))), Line(ApplyArguments([action.Target]))];
+    }
+
+    private static string[] ApplyArguments(IEnumerable<string> targets) => ["apply", "--force", .. targets];
+
+    private static string[] ClearArguments(string bucket, string key) => ["state", "delete", $"--bucket={bucket}", $"--key={key}"];
+
+    // Quoted only when it has to be, so the common case reads as typed; on Windows for PowerShell, as TerminalCommand is.
+    private static string ShellWord(string word, TargetOs os) =>
+        word.Length > 0 && word.All(c => char.IsAsciiLetterOrDigit(c) || (os == TargetOs.Windows ? "-_./=:\\" : "-_./=:@~+,").Contains(c)) ? word
+        : os == TargetOs.Windows ? $"'{word.Replace("'", "''", StringComparison.Ordinal)}'"
+        : ShellQuote(word);
+
     // Delete each script's state entry, so chezmoi runs it again. Null when that worked.
     private static async Task<FixOutcome?> ClearStateAsync(FixPlan plan, CheckContext context, CancellationToken ct)
     {
         foreach (var (bucket, key) in plan.Actions.SelectMany(a => a.ClearState).Distinct())
         {
-            var cleared = await RunAsync(context, ["state", "delete", $"--bucket={bucket}", $"--key={key}"], QueryTimeout, ct).ConfigureAwait(false);
+            var cleared = await RunAsync(context, ClearArguments(bucket, key), QueryTimeout, ct).ConfigureAwait(false);
             if (!cleared.Ok)
             {
                 return new FixOutcome(false,

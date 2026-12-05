@@ -20,7 +20,7 @@ namespace HermitCrab.Engine.Backends;
 /// catalog's other installs' probes, and copies on PATH (<c>which -a</c> or <c>where.exe</c>, by where they live).</item>
 /// </list>
 /// Another install makes an otherwise ok toolchain <b>drifted</b>, and each one is named with how to remove it. Nothing is
-/// ever removed: only a person knows whether something else needs it.
+/// removed automatically: only a person knows whether something else needs it.
 /// </summary>
 public sealed class ToolchainBackend : IBackend
 {

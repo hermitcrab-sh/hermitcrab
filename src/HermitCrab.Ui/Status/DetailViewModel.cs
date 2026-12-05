@@ -2,6 +2,7 @@ using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using HermitCrab.Engine;
 using HermitCrab.Engine.Backends;
+using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Fix;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
@@ -33,7 +34,28 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
     /// <summary>What fixing the item would do (<c>fix: chezmoi apply → …</c> in the narrow layout), or why it
     /// can't be fixed; null for an item that isn't drifted or missing.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Plan))]
     private string? _fixPath;
+
+    /// <summary>What fixing the item runs, once worked out; null while it loads, and for an item that isn't drifted or
+    /// missing or can't be fixed.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Plan))]
+    private IReadOnlyList<FixAction>? _fixActions;
+
+    /// <summary>A package's or toolchain's page (its package manager's, or the runtime's download page) and its own
+    /// homepage, as far as they're known; <see cref="ItemPages.None"/> for anything else. <c>o</c> opens the page.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Facts), nameof(Plan))]
+    private ItemPages _pages = ItemPages.None;
+
+    /// <summary>Pane [5] shows the item's plan (<see cref="Plan"/>) rather than a chezmoi diff: packages and toolchains,
+    /// which chezmoi installs through a script, so it has no diff of them to show.</summary>
+    public bool ShowsPlan => Item?.Kind is ItemKind.Package or ItemKind.Toolchain;
+
+    /// <summary>Pane [5]'s plan for a package or toolchain, as key/value lines: where it comes from, installed, wanted
+    /// and newest, then what a fix does and the exact commands it runs. Empty for anything else.</summary>
+    public IReadOnlyList<(string Key, string Value)> Plan => Item is { } item && ShowsPlan ? BuildPlan(item) : [];
 
     /// <summary>The check's own output for a setting ("got"), else null.</summary>
     public string? CheckOutput => Item is { Kind: ItemKind.Setting } item ? Got(item.Result?.Detail, item.Item.Item.Check) : null;
@@ -58,10 +80,21 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
             Item = item;
             Diff = null;
             FixPath = null;
+            FixActions = null;
+            Pages = item?.Kind is ItemKind.Package or ItemKind.Toolchain
+                ? new ItemPages(PackagePages.PageFor(item.Item, workspace.Context.Target.Os), null)
+                : ItemPages.None;
             IsLoadingDiff = false;
             OnPropertyChanged(nameof(Facts));
             OnPropertyChanged(nameof(CheckOutput));
+            OnPropertyChanged(nameof(ShowsPlan));
+            OnPropertyChanged(nameof(Plan));
         });
+
+        if (item?.Kind is ItemKind.Package or ItemKind.Toolchain)
+        {
+            _ = LoadPagesAsync(item, loading.Token);
+        }
 
         if (item is not { IsFixable: true, Result: { } result })
         {
@@ -92,18 +125,49 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
 
         ui.Post(() =>
         {
+            if (loading.IsCancellationRequested)
+            {
+                return;   // posted, then the selection moved on before it ran
+            }
+
             Diff = diff;
             IsLoadingDiff = false;
         });
+    }
+
+    // What only asking tells: a WinGet package's homepage (winget show), a formula's own homepage.
+    private async Task LoadPagesAsync(ItemViewModel item, CancellationToken ct)
+    {
+        ItemPages pages;
+        try
+        {
+            pages = await PackagePages.LookUpAsync(item.Item, workspace.Context, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (!ct.IsCancellationRequested)
+        {
+            ui.Post(() =>
+            {
+                if (!ct.IsCancellationRequested)
+                {
+                    Pages = pages;   // not a lookup for the item before, posted before the selection moved
+                }
+            });
+        }
     }
 
     // What `f` would do, worked out the same way the fix itself is: "Re-run .chezmoiscripts/run_onchange_…".
     private async Task LoadFixPathAsync(ItemResult result, CancellationToken ct)
     {
         string? path;
+        FixPlan plan;
         try
         {
-            var plan = await new Fixer().PlanAsync([result], workspace.Context, ct).ConfigureAwait(false);
+            plan = await new Fixer().PlanAsync([result], workspace.Context, ct).ConfigureAwait(false);
             path = plan.Actions.FirstOrDefault()?.Description ?? plan.Refused.FirstOrDefault()?.Summary;
         }
         catch (OperationCanceledException)
@@ -113,7 +177,14 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
 
         if (!ct.IsCancellationRequested)
         {
-            ui.Post(() => FixPath = path);
+            ui.Post(() =>
+            {
+                if (!ct.IsCancellationRequested)
+                {
+                    FixPath = path;
+                    FixActions = plan.Actions;
+                }
+            });
         }
     }
 
@@ -142,6 +213,8 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
             AddToolchain(facts, spec, item.Result?.Toolchain);
         }
 
+        AddPages(facts);
+
         if (spec.Kind == ItemKind.Setting)
         {
             AddIf(facts, "check", spec.Check);
@@ -156,6 +229,89 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
         }
 
         return facts;
+    }
+
+    // source · installed · wanted · newest, then the fix: what it does, and the commands it runs, as a person would type them.
+    private IReadOnlyList<(string, string)> BuildPlan(ItemViewModel item)
+    {
+        var spec = item.Item.Item;
+        var native = item.Item.Native;
+        var version = item.Result?.Version;
+        var plan = new List<(string, string)> { ("source", Source(item.Item)) };
+        AddPages(plan);
+        if (spec.Kind == ItemKind.Toolchain && RuntimeCatalog.Find(spec.Runtime)?.Installer(spec, workspace.Context.Target.Os) is { } install)
+        {
+            plan.Add(("installed by", install.Owner));
+        }
+
+        plan.Add(("installed", item.Result switch
+        {
+            null => "not checked yet",
+            { Version: { } v } => v.Installed,
+            { State: ItemState.Missing } => "no",
+            { State: ItemState.Ok } => "yes",
+            _ => item.Group?.Label() ?? "not checked",
+        }));
+        plan.Add(("wanted", spec.Kind == ItemKind.Toolchain ? spec.Version ?? "any version"
+            : native?.Requested is { Count: > 0 } requested ? string.Join(", ", requested)
+            : $"any version: {spec.Backend switch
+            {
+                PackageBackend.Winget => "the WinGet configuration",
+                PackageBackend.Mise => "mise's config",
+                _ => "the Brewfile",
+            }} doesn't pin one"));
+        if (version is not null)
+        {
+            plan.Add(("newest", version switch
+            {
+                { Newest: null } => "unknown",
+                { UpdateAvailable: true } when spec.Backend == PackageBackend.Brew =>
+                    $"{version.Newest} · update available; HermitCrab doesn't update packages (the install script it writes runs brew bundle --no-upgrade)",
+                { UpdateAvailable: true } => $"{version.Newest} · update available",
+                _ => $"{version.Newest} · up to date",
+            }));
+        }
+
+        if (!item.IsFixable)
+        {
+            plan.Add(("fix", item.Group == DisplayGroup.Ok ? "nothing to do: it's in place" : $"nothing to do here: {item.Summary}"));
+            return plan;
+        }
+
+        if (FixActions is not { Count: > 0 } actions)
+        {
+            plan.Add(("fix", FixPath ?? "working it out…"));   // still loading, or refused: FixPath says why
+            return plan;
+        }
+
+        foreach (var action in actions)
+        {
+            plan.Add(("fix", action.Description));
+            foreach (var command in Fixer.Commands(action, workspace.Context))
+            {
+                plan.Add(("runs", command));
+            }
+        }
+
+        return plan;
+    }
+
+    // The file that lists it, and the line it's written as there.
+    private static string Source(CatalogItem item)
+    {
+        var spec = item.Item;
+        if (spec.Kind == ItemKind.Toolchain && RuntimeCatalog.Find(spec.Runtime) is { } runtime && spec.Via is { } via)
+        {
+            return $"{SpecLoader.FileName} · {runtime.Name} {spec.Version} through {RuntimeCatalog.ViaName(via)}";
+        }
+
+        return (spec.Backend, item.Native) switch
+        {
+            (PackageBackend.Brew, { } entry) => $"{entry.File ?? Workspace.BrewfileName} · {entry.Subtype ?? "brew"} \"{entry.Id}\"",
+            (PackageBackend.Winget, { } entry) => $"{entry.File ?? Workspace.WingetConfigurationName} · {entry.Id}",
+            (PackageBackend.Mise, { } entry) => $"mise's config · {entry.Id}",
+            _ => $"{SpecLoader.FileName} only; no package file lists it",
+        };
     }
 
     // runtime · installed by · shell, then each other install with how it goes: HermitCrab only ever says so.
@@ -220,6 +376,12 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
 
     private string Format(DateTimeOffset at) =>
         TimeZoneInfo.ConvertTime(at, clock.LocalTimeZone).ToString("MMM d HH:mm", CultureInfo.InvariantCulture);
+
+    private void AddPages(List<(string, string)> lines)
+    {
+        AddIf(lines, "page", Pages.Page);
+        AddIf(lines, "homepage", Pages.Homepage);
+    }
 
     private static void AddIf(List<(string, string)> facts, string key, string? value)
     {

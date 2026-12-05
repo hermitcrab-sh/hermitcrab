@@ -200,8 +200,9 @@ nor `mise settings` names that root, so the check follows those links; whatever 
 `DOTNET_ROOT=~/.dotnet`) is mise's, and isn't counted again as dotnet-install's.
 
 Any other install makes a toolchain whose own installer is fine **drifted**, and each is named with who owns it and how
-to remove it, in the summary and the detail pane (`also` and `remove`). **Nothing is ever removed**: only a person knows
-whether something else depends on it (`brew` refuses to uninstall a Python other formulae need). A fix of a toolchain
+to remove it, in the summary and the detail pane (`also` and `remove`). **Nothing is removed automatically**: only a
+person knows whether something else depends on it (`brew` refuses to uninstall a Python other formulae need), and only a
+person uninstalls anything (see [Removing and uninstalling](#removing-and-uninstalling)). A fix of a toolchain
 drifted only by other installs is refused for that reason; one that's missing or at the wrong version still installs
 the chosen one, and the other installs stay listed.
 
@@ -736,6 +737,49 @@ last kind with what that person runs, so exit 0 never hides one. One that's also
 said no, and 2 when the repo can't be got
 or loaded. Without a terminal and without `--yes`, it asks nothing and changes nothing.
 
+## Removing and uninstalling
+
+**Nothing is removed automatically.** Taking an item out of the spec and taking it off the machine are two different
+things, and HermitCrab keeps them apart:
+
+- **Removing from the spec** stops HermitCrab managing it: its line goes from `hermitcrab.yaml` and its native file (the
+  Brewfile, the WinGet configuration, mise's config). That never uninstalls software or deletes a file from the machine:
+  the package stays installed and the dotfile stays on disk; HermitCrab just stops checking them. In the repo, removing
+  the last toolchain a chezmoi install script serves also deletes that script, since nothing uses it any more; a script
+  another item still needs stays, and so does a package a remaining toolchain installs with (fnm or mise in the
+  Brewfile), whose removal is refused, naming the toolchain. An item disappearing from the spec, by this or by an edit to
+  the repo, never leads to an uninstall.
+- **Uninstalling** is a person's explicit choice, for one item at a time, from the TUI's Enter menu on a package or
+  toolchain HermitCrab has seen installed. Nothing else does it: apply, fix, setup and sync never uninstall, there's no
+  bulk uninstall, and there's no `hermitcrab` verb or flag for it.
+
+Before anything runs, the TUI shows exactly what will: the command for each place the item came from, as the package
+manager's own documentation gives it. For a toolchain that's its chosen installer's command only: other copies of the
+runtime (another installer's, one on PATH) stay where they are, and the confirmation names each HermitCrab found, with
+how to remove it, as the detail pane does.
+
+| Installed by | What runs |
+| --- | --- |
+| Homebrew, a formula / a cask | `brew uninstall <formula>` / `brew uninstall --cask <cask>` |
+| WinGet (a package, or .NET or a toolchain the official installer put there through WinGet) | `winget uninstall --id <id> --exact` |
+| mise (a tool, or a toolchain through mise) | `mise uninstall <tool>@<version>`, the version its check saw installed |
+| fnm | `fnm uninstall <version>` |
+| rustup | `rustup toolchain uninstall <name>` (rustup itself stays) |
+| The Python install manager | `pymanager uninstall <tag>`, which asks you to confirm itself (https://docs.python.org/3/using/windows.html: "The `--yes` option bypasses the confirmation prompt", so it isn't passed) |
+
+Where there's no single safe command, nothing runs, and the TUI says so and shows the steps instead: Microsoft's `.pkg`
+for .NET on a Mac (Microsoft's documented `sudo rm -rf /usr/local/share/dotnet/…/<version>` per version and `sudo pkgutil
+--forget` for its receipts, linked to https://learn.microsoft.com/dotnet/core/install/remove-runtime-sdk-versions?pivots=os-macos),
+nodejs.org's and python.org's `.pkg`s, the dotnet-install script's `~/.dotnet`, and Mac App Store apps. Dotfiles,
+settings, manual steps and wishes have no uninstall at all.
+
+The confirmation defaults to **No**. A yes closes the TUI and hands the terminal over, as [Set up this
+machine](#handing-the-terminal-over) does, because an uninstaller can ask a question or for a password (`sudo` in a cask's
+uninstall), and a TUI can't show that prompt. The host prints the commands and runs them in the plain terminal, stopping
+at the first that fails, and says how it went. Then it waits for ↵ and starts the TUI again, which opens with the outcome
+and, when the uninstall worked, offers to remove the item from the spec too: kept there, the next apply would install it
+again.
+
 ## Where things live
 
 - `hermitcrab.yaml`: what every machine should have, at the root of the chezmoi source repo.
@@ -780,6 +824,8 @@ HermitCrab warns when they aren't ignored, and leaves them out of the item list.
 - Each **`IBackend`** checks the items of one kind and returns one result per item. **`Checker`** runs them
   in parallel and streams the results.
 - **`Fixer`** turns drifted and missing items into `chezmoi apply` runs.
+- **`Uninstalls.For`** says how one installed package or toolchain comes off the machine; **`Uninstaller`** runs that,
+  with the terminal, only when a person has confirmed it. Nothing else calls them.
 - **`PackageSearch`** runs each **`IPackageSource`** (`BrewSearchSource`, `WingetSearchSource`, `MiseSearchSource`) at
   once and marks what the repo lists; **`RepoActions.AddPackageAsync`** writes what was picked.
 - **`Workspace`** loads all of it for one machine; the CLI, and later the TUI, start there.

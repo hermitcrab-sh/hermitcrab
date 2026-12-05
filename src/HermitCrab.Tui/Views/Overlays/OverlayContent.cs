@@ -16,6 +16,14 @@ public sealed record ConfirmContent(
     public string LeftAloneTitle => $"Left alone ({LeftAlone.Count}):";
 }
 
+/// <summary>A yes or no: the question, and the answers the buttons run (<see cref="ShellViewModel"/>'s, the same as y
+/// and n).</summary>
+public sealed record QuestionContent(Question Question, ICommand Yes, ICommand No)
+{
+    /// <summary>No's button: <c>keep</c> when there's a yes to say no to, else just <c>close</c>.</summary>
+    public string NoLabel => Question.Yes is null ? " close" : " no (default)";
+}
+
 /// <summary>The <c>?</c> help's lines.</summary>
 public sealed record HelpContent(IReadOnlyList<HelpRow> Rows);
 
@@ -83,6 +91,38 @@ public static class OverlayContentBuilder
             new ConfirmContent($"{pending.Title} · {items}", actions, leftAlone, dryRun, shell.ConfirmFixCommand, shell.CancelFixCommand));
     }
 
+    /// <summary>The Enter menu, centred: up to 56 wide, a row per action, the frame and the footer.</summary>
+    public static Cells? Menu(ShellViewModel shell, int width, int height)
+    {
+        if (shell.Menu is not { } menu)
+        {
+            return null;
+        }
+
+        var w = Math.Min(56, width - 4);
+        var h = Math.Min(Math.Max(1, menu.Actions.Count) + 3, height - 2);
+        return new Cells((width - w) / 2, Math.Max(1, (height - h) / 2), w, h);
+    }
+
+    /// <summary>A yes or no, centred: up to 76 wide, as tall as its lines wrapped, its commands and its link, up to what
+    /// fits; its scroll viewer shows the rest.</summary>
+    public static (Cells At, QuestionContent Content)? Question(ShellViewModel shell, int width, int height)
+    {
+        if (shell.Question is not { } question)
+        {
+            return null;
+        }
+
+        var w = Math.Min(76, width - 4);
+        var inner = w - 4;
+        var lines = question.Lines.Sum(l => Words.Wrap(l, inner).Count)
+            + (question.Commands.Count > 0 ? 1 + question.Commands.Sum(c => Words.Wrap(c, inner - 2).Count) : 0)
+            + (question.Link is { } link ? 1 + Words.Wrap(link, inner).Count : 0);
+        var h = Math.Min(lines + 3, height - 4);   // the frame, and the buttons' row
+        return (new Cells((width - w) / 2, Math.Max(1, (height - h) / 2), w, h),
+            new QuestionContent(question, shell.AnswerYesCommand, shell.AnswerNoCommand));
+    }
+
     /// <summary>The <c>?</c> help, centred: the navigation keys, a blank row, then every command with a key.</summary>
     public static (Cells At, HelpContent Content) Help(ShellViewModel shell, int width, int height)
     {
@@ -104,7 +144,7 @@ public static class HelpTable
     [
         ("j k ↑↓", "move the selection (in the detail panes: scroll)"),
         ("h l ←→", "close or open a group"),
-        ("↵", "open a group, or go to the item's detail"),
+        ("↵", "open a group; a package's or toolchain's actions; a dotfile's diff"),
         ("⇥ ⇧⇥", "next or previous pane"),
         ("1–5", "go to a pane by its number"),
         ("esc", "back to the list"),
@@ -125,6 +165,9 @@ public static class HelpTable
         "filter" => "filter the list: text, state:, kind:, backend:, -word",
         "view.settings" => "settings",
         "view.board" => "board view, or back to the list",
+        "remove" => "remove the selected item from the spec (Delete or Backspace), after a yes; nothing is uninstalled or deleted",
+        "save" => "save this repo: commit, then create or push to a remote",
+        "open.page" => "open the selected item's page in the browser",
         _ => command.Label().ToLowerInvariant(),
     };
 }

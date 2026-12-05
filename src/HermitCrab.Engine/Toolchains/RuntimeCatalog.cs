@@ -204,6 +204,9 @@ public sealed record Runtime
     /// <summary>How a person names it: "Node.js".</summary>
     public string Name { get; set; } = "";
 
+    /// <summary>Its official download page: where a person goes to get it by hand.</summary>
+    public string? Page { get; set; }
+
     /// <summary>The command looked up on PATH (<c>which -a</c>, <c>where.exe</c>).</summary>
     public string Command { get; set; } = "";
 

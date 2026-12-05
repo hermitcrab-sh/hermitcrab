@@ -1,5 +1,5 @@
-<!-- Everything ShellViewModel.Overlay can show over the screen: the completions, the palette, the help and the fix
-     confirmation, each a view whose content is a Popup (OverlayPopup), anchored on this window-sized canvas. Only the
+<!-- Everything ShellViewModel.Overlay can show over the screen: the completions, the palette, the help, the fix
+     confirmation, the Enter menu and the yes-or-no before a removal or uninstall, each a view whose content is a Popup (OverlayPopup), anchored on this window-sized canvas. Only the
      open one shows; OverlayLayer.axaml.cs places it where the design puts it and gives it what it shows. An open
      overlay takes keyboard focus (the palette's query box, the help's or the confirmation's scroll viewer; the
      completions leave it in the `:` line's text box) and gives it back when it closes. Every key still reaches the
@@ -14,5 +14,7 @@
     <ov:PalettePopup Name="Palette" IsVisible="False" />
     <ov:HelpDialog Name="Help" IsVisible="False" />
     <ov:ConfirmDialog Name="Confirm" IsVisible="False" />
+    <ov:ItemMenuPopup Name="Menu" IsVisible="False" />
+    <ov:QuestionDialog Name="Question" IsVisible="False" />
   </Canvas>
 </UserControl>

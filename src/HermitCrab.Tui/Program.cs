@@ -5,6 +5,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using Consolonia;
 using Consolonia.Themes;
+using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Transport;
 using HermitCrab.Ui.Settings;
 
@@ -30,11 +31,30 @@ public static class TuiHost
     /// password, and then start the TUI again. A TUI can't show those prompts: the installer would wait for ever.</summary>
     internal static void RequestSetup(string sourceDirectory) => SetupRequested = sourceDirectory;
 
+    /// <summary>Where the host passes the id of an item it has just uninstalled, so the TUI it starts again offers to remove
+    /// it from the spec too: kept there, the next apply installs it again.</summary>
+    public const string OfferRemoveVariable = "HERMITCRAB_OFFER_REMOVE";
+
+    /// <summary>The item just uninstalled, to offer removing from the spec; null for none.</summary>
+    internal static string? OfferRemove { get; private set; }
+
+    /// <summary>The uninstall a person picked for one item and confirmed, when the TUI closed to hand the terminal over
+    /// for it (<see cref="RequestUninstall"/>); null otherwise.</summary>
+    public static UninstallPlan? UninstallRequested { get; private set; }
+
+    /// <summary>Close the TUI so the host can run <paramref name="plan"/> in the plain terminal, where an uninstaller's
+    /// question or a password prompt can reach the person, and then start the TUI again. Only for one item a person
+    /// picked and confirmed; nothing else ever asks for it.</summary>
+    internal static void RequestUninstall(UninstallPlan plan) => UninstallRequested = plan;
+
     /// <summary>Run the TUI in this terminal until the user quits. Returns the exit code.</summary>
-    public static int Run(string? source, string? lead = null)
+    /// <param name="offerRemove">The item just uninstalled (<see cref="OfferRemoveVariable"/>), to offer removing from the
+    /// spec; null or empty for none.</param>
+    public static int Run(string? source, string? lead = null, string? offerRemove = null)
     {
         Source = source;
         Lead = lead;
+        OfferRemove = string.IsNullOrWhiteSpace(offerRemove) ? null : offerRemove;
 
         // Claim the UI thread before Consolonia starts. A GUI terminal settles its size while we start, and
         // Consolonia's resize handler posts to Dispatcher.UIThread from a background thread. If that gets there

@@ -90,6 +90,9 @@ public sealed class ValueConverters : OneWayConverter
         _ => "",
     });
 
+    /// <summary>Pane [5]'s title: <c>[5] Plan</c> while it shows a package's or toolchain's plan, else <c>[5] chezmoi diff</c>.</summary>
+    public static ValueConverters DiffTitle { get; } = new((v, _) => v is true ? "[5] Plan" : "[5] chezmoi diff");
+
     /// <summary>A unified diff as coloured lines (<see cref="DiffLine"/>).</summary>
     public static ValueConverters DiffLines { get; } = new((v, _) => v is string { Length: > 0 } diff
         ? diff.TrimEnd('\n').Split('\n').Select(DiffLine.Parse).ToList()

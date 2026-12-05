@@ -16,6 +16,7 @@ public enum KeyName
     Escape,
     Tab,
     Backspace,
+    Delete,
 }
 
 /// <summary>

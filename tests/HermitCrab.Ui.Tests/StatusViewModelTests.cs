@@ -205,7 +205,8 @@ public sealed class StatusViewModelTests
             ("source", "git"),
             ("installed", "2.51.0"),
             ("newest", "2.52.0 · update available"),
-            ("as of", "Homebrew's index from Oct 28 21:38; brew update refreshes it"));
+            ("as of", "Homebrew's index from Oct 28 21:38; brew update refreshes it"),
+            ("page", "https://formulae.brew.sh/formula/git"));
     }
 
     [TestMethod]

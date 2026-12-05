@@ -54,6 +54,10 @@ public sealed partial class ShellWindow : Window
     private AddItemViewModel? _addItem;
     private string? _afterLoad;
     private bool _guideAfterLoad;
+
+    // The item the person just uninstalled in the plain terminal: the first status screen offers to take it out of the
+    // spec too (TuiHost.OfferRemove). Once.
+    private string? _offerRemove = TuiHost.OfferRemove;
     private ShellViewModel? _shell;
     private int _tick;
 
@@ -193,8 +197,17 @@ public sealed partial class ShellWindow : Window
             Settings = new SettingsViewModel(_prefs.Current, _prefs.PreferencesPath, status,
                 ct => BackendProbe.ProbeAsync(transport, workspace.Context.Target, ct)),
             OpenGuide = () => OpenGuide(actions, null),
-            OpenAddItem = () => OpenAddItem(actions),
+            OpenSave = () => OpenGuide(actions, null, save: true),
             LeaveOut = item => LeaveOutAsync(actions, item),
+            OpenAddItem = () => OpenAddItem(actions),
+            RemoveItem = item => RemoveAsync(actions, item),
+            // An uninstall can ask for a password, which only a plain terminal can show: the host runs it there, then
+            // starts the TUI again, which offers to take the item out of the spec too.
+            Uninstall = plan =>
+            {
+                TuiHost.RequestUninstall(plan);
+                Close();
+            },
             // Installers ask for a password, which only a plain terminal can show: the host sets up there, then starts
             // the TUI again on this status screen.
             SetUpMachine = () =>
@@ -209,6 +222,16 @@ public sealed partial class ShellWindow : Window
         }
 
         Present(shell);
+        if (_offerRemove is { } uninstalled)
+        {
+            _offerRemove = null;
+            if (status.Find(uninstalled) is { } item)
+            {
+                status.Select(item);
+                shell.AskRemove(item, afterUninstall: true);
+            }
+        }
+
         _ = RunGuardedAsync(async () => shell.NextSteps = await WhatsNext.LoadAsync(actions));
         if (_guideAfterLoad)
         {
@@ -224,13 +247,13 @@ public sealed partial class ShellWindow : Window
         }
     }
 
-    private void OpenGuide(RepoActions actions, string? lead)
+    private void OpenGuide(RepoActions actions, string? lead, bool save = false)
     {
         var guide = new GuideViewModel(actions, lead, (message, reload) => FinishGuide(actions, message, reload));
         _guide = guide;
         this.FindControl<GuideView>("Guide")!.Show(guide);
         Redraw();
-        _ = RunGuardedAsync(guide.LoadAsync);
+        _ = RunGuardedAsync(save ? guide.LoadSaveAsync : guide.LoadAsync);
     }
 
     private void CloseGuide()
@@ -265,6 +288,21 @@ public sealed partial class ShellWindow : Window
     private async Task LeaveOutAsync(RepoActions actions, CatalogItem item)
     {
         var result = await actions.LeaveOutAsync([item]);
+        if (result.Ok)
+        {
+            _afterLoad = result.Summary;
+            await LoadAsync();
+        }
+        else if (_shell is { } shell)
+        {
+            shell.Status.Message = result.Problem;
+        }
+    }
+
+    /// <summary>The list is fixed per load, so an item taken out of the spec means loading it again.</summary>
+    private async Task RemoveAsync(RepoActions actions, CatalogItem item)
+    {
+        var result = await actions.RemoveAsync(item);
         if (result.Ok)
         {
             _afterLoad = result.Summary;

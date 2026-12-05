@@ -52,7 +52,7 @@ public static class WhatsNext
         [
             .. setUp,
             new("g", "Add your dotfiles", managesDotfiles ? "done" : dotfilesDone ? "none found" : $"{dotfilesFound} found on this machine", dotfilesDone),
-            new("g", "Save this repo", saved, savedDone),
+            new("s", "Save this repo", saved, savedDone),
             new("", "Set up another machine", savedDone ? "run HermitCrab there and choose Clone" : "after you've pushed", false),
             new("a", AddItemViewModel.EntryName, "search your package managers, or add a step by hand", false),
         ];

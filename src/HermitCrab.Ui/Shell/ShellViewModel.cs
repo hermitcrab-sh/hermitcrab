@@ -64,6 +64,12 @@ public enum Overlay
 
     /// <summary>The <c>/</c> filter line.</summary>
     Filter,
+
+    /// <summary>The Enter menu on a package or toolchain.</summary>
+    Menu,
+
+    /// <summary>A yes or no before removing or uninstalling an item.</summary>
+    Question,
 }
 
 /// <summary>
@@ -107,6 +113,9 @@ public sealed partial class ShellViewModel : ObservableObject
     public Func<CatalogItem, Task>? LeaveOut { get; set; }
 
     private ItemViewModel? _leaveOutArmed;
+
+    /// <summary>Opens the guide at its save step: commit, then create or push to a remote. Null when the host has none.</summary>
+    public Action? OpenSave { get; set; }
 
     /// <summary>Opens the Add item screen, the same way. Null when the host has none.</summary>
     public Action? OpenAddItem { get; set; }
@@ -200,6 +209,8 @@ public sealed partial class ShellViewModel : ObservableObject
             Overlay.Help => Close(),
             Overlay.Detail => DetailOverlayKey(key),
             Overlay.Filter => FilterKey(key),
+            Overlay.Menu => MenuKey(key),
+            Overlay.Question => QuestionKey(key),
             _ => View switch
             {
                 ShellView.Log => LogKey(key),
@@ -238,6 +249,8 @@ public sealed partial class ShellViewModel : ObservableObject
             Overlay.Filter => Types(FilterText) ? KeyOwner.Control : KeyOwner.Shell,
             Overlay.Palette => Types(Palette?.Query ?? "") ? KeyOwner.Control : KeyOwner.Shell,
             Overlay.Confirm => Moves() || key.Key is KeyName.PageUp or KeyName.PageDown ? KeyOwner.Control : KeyOwner.Shell,
+            // A long question (an uninstall's commands and the installs it leaves) scrolls in its own scroll viewer.
+            Overlay.Question => Moves() || key.Key is KeyName.PageUp or KeyName.PageDown ? KeyOwner.Control : KeyOwner.Shell,
             Overlay.Detail => Moves() || key.Key is KeyName.PageUp or KeyName.PageDown ? KeyOwner.Control : KeyOwner.Shell,
             Overlay.None when View == ShellView.Status && Board => Moves() ? KeyOwner.Control : KeyOwner.Shell,
             Overlay.None when View == ShellView.Status =>
@@ -549,6 +562,8 @@ public sealed partial class ShellViewModel : ObservableObject
                 () => s.SelectedItem is { IsFixable: true } || Fixable(Bulk()?.Items ?? []) > 0, s.DryRunAsync),
             new("tick", () => $"Tick or untick · {s.SelectedItem?.Id}", "␣",
                 () => s.SelectedItem is { IsTickable: true }, s.ToggleTickAsync) { Hint = "tick" },
+            new("open.page", () => $"Open its page · {s.Detail.Pages.Page}", "o",
+                () => s.SelectedItem is not null && s.Detail.Item == s.SelectedItem && s.Detail.Pages.Page is not null, s.OpenPageAsync) { Hint = "page" },
             new("check.selected", () => $"Check again · {s.SelectedItem?.Id}", "r",
                 () => s.SelectedItem is not null && !s.IsChecking, s.RecheckSelectedAsync),
             new("check.all", () => "Check everything again", "R",
@@ -557,10 +572,14 @@ public sealed partial class ShellViewModel : ObservableObject
                 () => true, () => Toggle(ShellView.Log)) { Hint = "log" },
             new("view.board", () => Board ? "List view" : "Board view", "v",
                 () => Layout != LayoutMode.Compact, () => Do(ToggleBoard)) { Hint = "board" },
-            new("guide", () => "Get started · dotfiles and saving this repo", "g",
+            new("guide", () => "Get started · dotfiles", "g",
                 () => OpenGuide is not null, () => Do(OpenGuide!)),
+            new("save", () => "Save this repo · commit, then create or push to a remote", "s",
+                () => OpenSave is not null, () => Do(OpenSave!)) { Hint = "save" },
             new("leave-out", () => $"Leave out of the repo · {s.SelectedItem?.Id}", "x",
                 () => LeaveOut is not null && s.SelectedItem is { Kind: ItemKind.Package, Item: { InSpec: false, Native: not null } }, LeaveOutSelected),
+            new("remove", () => $"Remove from the spec · {s.SelectedItem?.Id}, asks first", "del",
+                () => RemoveItem is not null && s.SelectedItem is not null, () => Do(() => AskRemove(s.SelectedItem!))) { Hint = "remove" },
             new("add-item", () => AddItemViewModel.EntryName, "a",
                 () => OpenAddItem is not null, () => Do(OpenAddItem!)),
             new("setup.machine", () => "Set up this machine · chezmoi apply for everything, in the terminal, then back here", "S",
@@ -693,7 +712,7 @@ public sealed partial class ShellViewModel : ObservableObject
         }
 
         string[] ids = layout == LayoutMode.Wide
-            ? ["fix.selected", "fix.group", "tick", "view.board", "view.log", "command-line", "palette"]
+            ? ["fix.selected", "fix.group", "tick", "open.page", "view.board", "view.log", "save", "command-line", "palette"]
             : ["fix.selected", "command-line", "help"];
         foreach (var id in ids)
         {
@@ -936,6 +955,11 @@ public sealed partial class ShellViewModel : ObservableObject
                 }
 
                 break;
+            // A package or toolchain has no diff to go to: what can be done with it instead, in every layout, so
+            // uninstall and remove are there under 60 columns too.
+            case ItemViewModel { Kind: ItemKind.Package or ItemKind.Toolchain } item:
+                OpenMenu(item);
+                break;
             case ItemViewModel when Layout == LayoutMode.Compact:
                 Open(Overlay.Detail);
                 break;
@@ -978,6 +1002,18 @@ public sealed partial class ShellViewModel : ObservableObject
         {
             Palette = null;
             OnPropertyChanged(nameof(Palette));
+        }
+
+        if (Menu is not null)
+        {
+            Menu = null;
+            OnPropertyChanged(nameof(Menu));
+        }
+
+        if (Question is not null)
+        {
+            Question = null;
+            OnPropertyChanged(nameof(Question));
         }
 
         OnPropertyChanged(nameof(Overlay));
@@ -1027,6 +1063,8 @@ public sealed partial class ShellViewModel : ObservableObject
             {
                 "fix.selected" or "fix.group" or "fix.dry-run" => "Nothing to fix there: only drifted and missing items can be fixed.",
                 "tick" => "Only manual steps and wishes can be ticked.",
+                "open.page" => "HermitCrab doesn't know a page for that.",
+                "remove" when RemoveItem is not null => "Select an item to remove first.",
                 "check.selected" or "check.all" when Status.IsChecking => "A check is already running.",
                 "view.board" => "The board needs at least 60 columns; widen the terminal.",
                 "setup.machine" when SetUpMachine is not null => "Wait for the check or fix that's running, then set up.",
@@ -1067,6 +1105,7 @@ public sealed partial class ShellViewModel : ObservableObject
         "␣" => key.Char == ' ',
         "⇧A" => key.Char == 'A',
         "^p" => key is { Ctrl: true, Char: 'p' },
+        "del" => key.Key is KeyName.Delete or KeyName.Backspace,
         _ => keyText.Length == 1 && key.Char == keyText[0] && !key.Ctrl,
     };
 }

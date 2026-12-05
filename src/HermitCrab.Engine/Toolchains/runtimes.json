@@ -116,6 +116,7 @@
   {
    "id": "node",
    "name": "Node.js",
+   "page": "https://nodejs.org/en/download",
    "command": "node",
    "versions": ["24", "22"],
    "brew": ["node", "node@*"],
@@ -162,6 +163,7 @@
   {
    "id": "python",
    "name": "Python",
+   "page": "https://www.python.org/downloads/",
    "command": "python3",
    "commandWindows": "python",
    "versions": ["3.14", "3.13"],
@@ -206,6 +208,7 @@
   {
    "id": "dotnet",
    "name": ".NET SDK",
+   "page": "https://dotnet.microsoft.com/en-us/download",
    "command": "dotnet",
    "versions": ["10", "9", "8"],
    "brew": ["dotnet", "dotnet@*"],
@@ -260,6 +263,7 @@
   {
    "id": "rust",
    "name": "Rust",
+   "page": "https://www.rust-lang.org/tools/install",
    "command": "rustc",
    "versions": ["stable"],
    "idParts": 2,

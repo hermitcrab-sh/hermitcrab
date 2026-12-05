@@ -182,6 +182,9 @@ public sealed partial class StatusViewModel : ObservableObject
 
     public string OsName => _workspace.Context.Target.OsName;
 
+    /// <summary>This machine's OS, which decides how a package or toolchain is uninstalled and what the questions call it.</summary>
+    public TargetOs Os => _workspace.Context.Target.Os;
+
     /// <summary>This machine's profile, from chezmoi's data: <c>standard profile</c>, <c>no profile</c> when the repo has
     /// profiles and this machine hasn't chosen one, or null when the repo has none.</summary>
     public string? ProfileLabel => !_workspace.HasProfiles ? null : _workspace.Profile is { } profile ? $"{Profiles.Printable(profile)} profile" : "no profile";
@@ -528,6 +531,27 @@ public sealed partial class StatusViewModel : ObservableObject
                 }
             });
         }
+    }
+
+    // ── Pages ────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary><c>o</c>: open the selected package's or toolchain's page in the default browser.</summary>
+    public async Task OpenPageAsync()
+    {
+        if (Detail.Pages.Page is not { } url || UrlOpener.For(url, Os) is not { } open)
+        {
+            return;
+        }
+
+        // Over SSH the opener would run on the far machine, not where the person is: show the address instead.
+        if (_workspace.Context.Target.Session == SessionKind.Ssh)
+        {
+            _ui.Post(() => Message = $"Over SSH there's no browser here to open it; its page is {url}");
+            return;
+        }
+
+        var run = await _workspace.Context.Transport.RunAsync(open).ConfigureAwait(false);
+        _ui.Post(() => Message = run.Ok ? $"Opened {url}" : $"Couldn't open {url}: {run.Message("no output").Split('\n')[0].Trim()}");
     }
 
     // ── Backends ─────────────────────────────────────────────────────────────────────────────────────────

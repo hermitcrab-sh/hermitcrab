@@ -37,6 +37,7 @@ internal static class KeyTranslator
             Key.Escape => KeyName.Escape,
             Key.Tab => KeyName.Tab,
             Key.Back => KeyName.Backspace,
+            Key.Delete => KeyName.Delete,
             _ => null,
         };
         if (named is { } name)

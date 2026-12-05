@@ -208,6 +208,14 @@ public sealed partial class GuideViewModel(RepoActions actions, string? lead, Ac
         OnPropertyChanged(nameof(Lead));
     }
 
+    /// <summary>Open straight at the save step (<c>s</c> on the status screen): commit, then create or push to a remote.</summary>
+    public async Task LoadSaveAsync()
+    {
+        await OpenSaveAsync();
+        _firstPage = Page;
+        OnPropertyChanged(nameof(Lead));
+    }
+
     public void Move(int delta)
     {
         if (IsBusy)

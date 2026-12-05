@@ -378,4 +378,29 @@ public sealed class ShellViewModelTests
 
         shell.Commands.Single(c => c.Id == "leave-out").CanRun().Should().BeFalse("ghostty is in the spec, with its note");
     }
+
+    /// <summary>Every main-screen command has its own key: one key, one thing.</summary>
+    [TestMethod]
+    public async Task No_two_main_screen_commands_share_a_key()
+    {
+        var rig = await Build();
+
+        rig.Shell.Commands.Where(c => c.Key.Length > 0).GroupBy(c => c.Key).Where(g => g.Count() > 1).Select(g => g.Key)
+            .Should().BeEmpty();
+        rig.Shell.Commands.Select(c => c.Key).Should().Contain(["x", "del", "g", "s"]);
+    }
+
+    [TestMethod]
+    public async Task S_opens_the_guide_at_saving_and_g_at_its_start()
+    {
+        var rig = await Build();
+        var opened = new List<string>();
+        rig.Shell.OpenSave = () => opened.Add("save");
+        rig.Shell.OpenGuide = () => opened.Add("guide");
+
+        await rig.Press(KeyPress.Of('s'), KeyPress.Of('g'));
+
+        opened.Should().Equal("save", "guide");
+        rig.Shell.Hints(LayoutMode.Wide).Should().Contain(("s", "save"));
+    }
 }

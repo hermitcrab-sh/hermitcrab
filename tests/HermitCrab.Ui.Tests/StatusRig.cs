@@ -53,10 +53,10 @@ internal static class StatusRig
         Apply = ".chezmoiscripts/run_onchange_caps-to-escape.sh",
         Expected = "{ Src: 0x700000039 → Dst: 0x700000029 }",
     });
-    public static readonly CatalogItem Ghostty = Catalog(new SpecItem("ghostty", ItemKind.Package) { Backend = PackageBackend.Brew }, "ghostty");
+    public static readonly CatalogItem Ghostty = Catalog(new SpecItem("ghostty", ItemKind.Package) { Backend = PackageBackend.Brew }) with { Native = new NativeEntry("ghostty") { Subtype = "cask" } };
     public static readonly CatalogItem Dock = Catalog(new SpecItem("dock-autohide", ItemKind.Setting) { Check = "defaults read com.apple.dock autohide", Session = SessionRequirement.Local });
     public static readonly CatalogItem Signin = Catalog(new SpecItem("1password-signin", ItemKind.Manual));
-    public static readonly CatalogItem Git = Catalog(new SpecItem("git", ItemKind.Package) { Backend = PackageBackend.Brew }, "git");
+    public static readonly CatalogItem Git = Catalog(new SpecItem("git", ItemKind.Package) { Backend = PackageBackend.Brew }) with { Native = new NativeEntry("git") { Subtype = "brew" } };
 
     public static CatalogItem Catalog(SpecItem item, string? native = null) =>
         new(item, native is null ? null : new NativeEntry(native)) { InSpec = true };

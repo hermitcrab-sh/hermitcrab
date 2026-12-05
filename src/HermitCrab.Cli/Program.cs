@@ -15,14 +15,27 @@ switch (args)
     case [] or ["--source", _] when !Console.IsInputRedirected && !Console.IsOutputRedirected:
     {
         await SetupCommand.BeforeTuiAsync(transport);
-        var code = TuiHost.Run(args is [_, var source] ? source : null, Environment.GetEnvironmentVariable(TuiHost.LeadVariable));
-        if (TuiHost.SetupRequested is not { } setupSource)
+
+        // Read once and taken out of this process's environment, so nothing it starts (a TUI started again later) offers
+        // to remove the same item twice.
+        var offerRemove = Environment.GetEnvironmentVariable(TuiHost.OfferRemoveVariable);
+        Environment.SetEnvironmentVariable(TuiHost.OfferRemoveVariable, null);
+        var code = TuiHost.Run(args is [_, var source] ? source : null, Environment.GetEnvironmentVariable(TuiHost.LeadVariable), offerRemove);
+        if (TuiHost.SetupRequested is { } setupSource)
         {
-            return code;
+            var lead = await SetupCommand.SetUpForTuiAsync(transport, setupSource);
+            return await RelaunchAsync(args, lead);
         }
 
-        var lead = await SetupCommand.SetUpForTuiAsync(transport, setupSource);
-        return await RelaunchAsync(args, lead);
+        // A person picked Uninstall for one item in the TUI and said yes: it runs here, where a password prompt reaches
+        // them. Once it's off the machine, the TUI offers to take it out of the spec too.
+        if (TuiHost.UninstallRequested is { } uninstall)
+        {
+            var (lead, uninstalled) = await UninstallCommand.RunForTuiAsync(transport, uninstall);
+            return await RelaunchAsync(args, lead, uninstalled ? uninstall.ItemId : null);
+        }
+
+        return code;
     }
 
     case ["setup", .. var rest]:
@@ -87,12 +100,13 @@ switch (args)
 }
 
 // This program again, with the terminal, and what its status screen should say first. Run as `dotnet hermitcrab.dll`,
-// the process is dotnet, which needs the assembly named again.
-static async Task<int> RelaunchAsync(string[] args, string lead)
+// the process is dotnet, which needs the assembly named again. offerRemove: the item just uninstalled, which the TUI
+// offers to remove from the spec; empty for none.
+static async Task<int> RelaunchAsync(string[] args, string lead, string? offerRemove = null)
 {
     var self = Environment.ProcessPath ?? "hermitcrab";
     string[] prefix = Path.GetFileNameWithoutExtension(self) == "dotnet" ? [Path.Combine(AppContext.BaseDirectory, "hermitcrab.dll")] : [];
     var run = await CliRunner.RunInteractiveAsync(self, null, [.. prefix, .. args], timeout: Timeout.InfiniteTimeSpan,
-        env: new Dictionary<string, string> { [TuiHost.LeadVariable] = lead });
+        env: new Dictionary<string, string> { [TuiHost.LeadVariable] = lead, [TuiHost.OfferRemoveVariable] = offerRemove ?? "" });
     return run.ExitCode ?? 1;
 }

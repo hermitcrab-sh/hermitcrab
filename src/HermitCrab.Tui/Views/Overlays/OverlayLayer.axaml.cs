@@ -24,9 +24,12 @@ public sealed partial class OverlayLayer : UserControl
     private readonly PalettePopup _palette;
     private readonly HelpDialog _help;
     private readonly ConfirmDialog _confirm;
+    private readonly ItemMenuPopup _menu;
+    private readonly QuestionDialog _question;
     private ShellViewModel? _shell;
     private CommandPaletteViewModel? _following;
     private FixConfirmation? _confirmFor;
+    private Question? _questionFor;
 
     public OverlayLayer()
     {
@@ -35,6 +38,9 @@ public sealed partial class OverlayLayer : UserControl
         _palette = this.FindControl<PalettePopup>("Palette")!;
         _help = this.FindControl<HelpDialog>("Help")!;
         _confirm = this.FindControl<ConfirmDialog>("Confirm")!;
+        _menu = this.FindControl<ItemMenuPopup>("Menu")!;
+        _question = this.FindControl<QuestionDialog>("Question")!;
+        _menu.RowTapped += () => _shell?.RunMenuRowCommand.Execute(null);
     }
 
     protected override void OnDataContextChanged(EventArgs e)
@@ -84,6 +90,7 @@ public sealed partial class OverlayLayer : UserControl
         Overlay.Palette => _palette.FocusTarget,
         Overlay.Confirm => _confirm.FocusTarget,
         Overlay.Help => _help.FocusTarget,
+        Overlay.Question => _question.FocusTarget,
         _ => null,
     };
 
@@ -107,6 +114,14 @@ public sealed partial class OverlayLayer : UserControl
         var confirm = overlay == Overlay.Confirm ? OverlayContentBuilder.Confirm(shell!, width, height) : null;
         Show(_confirm, confirm?.At, ReferenceEquals(_confirmFor, shell?.Status.PendingFix) ? _confirm.DataContext : confirm?.Content);
         _confirmFor = shell?.Status.PendingFix;
+
+        Show(_menu, overlay == Overlay.Menu ? OverlayContentBuilder.Menu(shell!, width, height) : null, shell?.Menu);
+
+        var question = overlay == Overlay.Question ? OverlayContentBuilder.Question(shell!, width, height) : null;
+        Show(_question, question?.At, ReferenceEquals(_questionFor, shell?.Question) ? _question.DataContext : question?.Content);
+        // Only once it's on screen: the question is set before its overlay opens, and remembering it then would keep
+        // the dialog empty when it does.
+        _questionFor = question is null ? null : shell?.Question;
     }
 
     private static void Show(OverlayPopup popup, Cells? at, object? content) => popup.Show(at, content);

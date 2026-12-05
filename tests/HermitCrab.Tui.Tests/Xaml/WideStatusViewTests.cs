@@ -79,7 +79,7 @@ public sealed class WideStatusViewTests
         var bar = screen.Row(41);
         bar.Should().StartWith(" LOCAL   test-mac · ");
         bar.Should().Contain("main@4f2a1c · checked 0s ago");
-        bar.TrimEnd().Should().EndWith("f fix  F fix all  ␣ tick  v board  L log  : cmd  ^p palette");
+        bar.TrimEnd().Should().EndWith("f fix  F fix all  ␣ tick  o page  v board  L log  s save  : cmd  ^p palette");
     }
 
     [TestMethod]
@@ -163,7 +163,7 @@ public sealed class WideStatusViewTests
             ("Shift+Tab", c => c.Press(Key.Tab, '\0', RawInputModifiers.Shift), Pane.Diff, "[5] chezmoi diff"),
             ("2", c => c.Type('2'), Pane.Repo, "[2] Repo"),
             ("3", c => c.Type('3'), Pane.Items, "[3] Items"),
-            ("Enter on an item", c => c.Press(Key.Enter, '\r'), Pane.Diff, "[5] chezmoi diff"),
+            ("Enter on a dotfile", c => c.Press(Key.Enter, '\r'), Pane.Diff, "[5] chezmoi diff"),
             ("Escape", c => c.Press(Key.Escape, '\u001b'), Pane.Items, "[3] Items"),
         ];
 
@@ -266,7 +266,7 @@ public sealed class WideStatusViewTests
         await window.WaitFor(_ => shell.Status.SelectedItem?.Id == "ghostty", "a click on ghostty's row");
         shell.Focus.Should().Be(Pane.Items);
 
-        var diff = At(await window.WaitFor("Only dotfiles have a chezmoi diff."), "Only dotfiles have a chezmoi diff.");
+        var diff = At(await window.WaitFor("[5] Plan"), "[5] Plan");
         await XamlHost.Ui(() => window.Console.Click(diff.X + 2, diff.Y + 3));
         await window.WaitFor(_ => shell.Focus == Pane.Diff, "a click in the diff pane");
         (await XamlHost.Ui(() => InPane(window, Pane.Diff, Focused(window)))).Should().BeTrue();

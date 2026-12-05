@@ -119,8 +119,16 @@ internal sealed class FakeTransport : ITransport
     /// writes complete synchronously and a race between them can't happen in a test.</summary>
     public TimeSpan WriteDelay { get; set; }
 
+    /// <summary>A write to a path this matches throws, as a full disk or a read-only file would.</summary>
+    public Func<string, bool>? FailWrite { get; set; }
+
     public async Task WriteFileAsync(string path, string contents, CancellationToken ct = default)
     {
+        if (FailWrite?.Invoke(path) == true)
+        {
+            throw new IOException($"Can't write {path}.");
+        }
+
         if (WriteDelay > TimeSpan.Zero)
         {
             await Task.Delay(WriteDelay, ct);

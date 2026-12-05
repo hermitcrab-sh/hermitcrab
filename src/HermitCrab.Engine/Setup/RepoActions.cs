@@ -85,6 +85,15 @@ public sealed partial class RepoActions(Workspace workspace)
             return new SetupResult($"{SpecLoader.FileName} names {named.Id} itself; take it out there first.");
         }
 
+        IReadOnlyList<SpecItem> spec = [.. workspace.Items.Where(i => i.InSpec).Select(i => i.Item)];
+        foreach (var package in packages)
+        {
+            if (NeededBy(package, spec) is { Count: > 0 } dependents)
+            {
+                return new SetupResult(NeededProblem(package, dependents));
+            }
+        }
+
         var writes = new List<(string Path, string Text)>();
         // Each from the file that lists it: the shared one, or a profile's. Brewfile.Work and Brewfile.work are one
         // file on a Mac's or Windows' disk, so they're one group there: two writes would put back what the first took out.
@@ -92,46 +101,14 @@ public sealed partial class RepoActions(Workspace workspace)
         foreach (var group in packages.GroupBy(p => $"{p.Item.Backend}/{p.Native!.File}", sameFile))
         {
             var first = group.First();
-            var backend = first.Item.Backend;
-            string name, path;
-            if (backend == PackageBackend.Mise)
-            {
-                if (await MiseConfigSourceAsync(ct).ConfigureAwait(false) is not { } source)
-                {
-                    return new SetupResult($"chezmoi couldn't say where ~/{MiseConfigParser.TargetPath} is in the spec repo.");
-                }
-
-                if (source.Contains("encrypted_", StringComparison.Ordinal))
-                {
-                    return new SetupResult($"mise's config is encrypted in the spec repo; take {first.Id} out with chezmoi edit ~/{MiseConfigParser.TargetPath}.");
-                }
-
-                (name, path) = ("mise's config", source);
-            }
-            else
-            {
-                name = first.Native!.File ?? (backend == PackageBackend.Brew ? Workspace.BrewfileName : Workspace.WingetConfigurationName);
-                path = BackendResults.Combine(Context.SourceDirectory, name, Context.Target);
-            }
-
-            if (await Context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false) is not { } text)
-            {
-                return new SetupResult($"There's no {name} in the spec repo.");
-            }
-
-            var ids = group.Select(p => p.Native!.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var (updated, problem) = backend switch
-            {
-                PackageBackend.Brew => WithoutBrewEntries(text, ids, name),
-                PackageBackend.Mise => WithoutMiseTools(text, ids),
-                _ => WithoutWingetPackages(text, ids, name),
-            };
+            var (path, updated, problem) = await WithoutNativeEntriesAsync(
+                first.Item.Backend, first.Native!.File, [.. group.Select(p => p.Native!.Id)], first.Id, ct).ConfigureAwait(false);
             if (problem is not null)
             {
                 return new SetupResult(problem);
             }
 
-            writes.Add((path, updated!));
+            writes.Add((path!, updated!));
         }
 
         foreach (var (path, text) in writes)
@@ -146,6 +123,54 @@ public sealed partial class RepoActions(Workspace workspace)
         return new SetupResult(null, packages.Count == 1
             ? $"Left {packages[0].Id} out of the repo. It stays installed on this machine.{mise}"
             : $"Left {packages.Count} packages out of the repo. They stay installed on this machine.{mise}");
+    }
+
+    // One native file without the entries ids names, read and checked but not written: the Brewfile or a profile's
+    // (file), the WinGet configuration or a profile's, or mise's config in the source chezmoi names, which is refused
+    // when it's encrypted. who names the package in what's refused.
+    private async Task<(string? Path, string? Text, string? Problem)> WithoutNativeEntriesAsync(
+        PackageBackend? backend, string? file, IReadOnlyList<string> ids, string who, CancellationToken ct)
+    {
+        string name, path;
+        if (backend == PackageBackend.Mise)
+        {
+            if (await MiseConfigSourceAsync(ct).ConfigureAwait(false) is not { } source)
+            {
+                return (null, null, $"chezmoi couldn't say where ~/{MiseConfigParser.TargetPath} is in the spec repo.");
+            }
+
+            if (source.Contains("encrypted_", StringComparison.Ordinal))
+            {
+                return (null, null, $"mise's config is encrypted in the spec repo; take {who} out with chezmoi edit ~/{MiseConfigParser.TargetPath}.");
+            }
+
+            (name, path) = (MiseConfigName, source);
+        }
+        else
+        {
+            name = file ?? (backend == PackageBackend.Brew ? Workspace.BrewfileName : Workspace.WingetConfigurationName);
+            path = BackendResults.Combine(Context.SourceDirectory, name, Context.Target);
+        }
+
+        if (await Context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false) is not { } text)
+        {
+            return (null, null, $"There's no {name} in the spec repo.");
+        }
+
+        var set = ids.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var (updated, problem) = backend switch
+        {
+            PackageBackend.Brew => WithoutBrewEntries(text, set, name),
+            PackageBackend.Mise => WithoutMiseTools(text, set),
+            _ => WithoutWingetPackages(text, set, name),
+        };
+        // The Brewfile's and WinGet's writers take out what they find, which may be nothing.
+        if (problem is null && updated == text)
+        {
+            problem = $"Couldn't find {string.Join(", ", ids)} in {(name == Workspace.BrewfileName ? "the Brewfile" : name)}; edit it by hand.";
+        }
+
+        return problem is null ? (path, updated, null) : (null, null, problem);
     }
 
     // The source file chezmoi writes ~/.config/mise/config.toml from: dot_config/mise/config.toml, a .tmpl, private_….
@@ -238,6 +263,12 @@ public sealed partial class RepoActions(Workspace workspace)
             while (end < lines.Count && (lines[end].Trim().Length == 0 || lines[end].TakeWhile(c => c == ' ').Count() > dash))
             {
                 end++;
+            }
+
+            // Blank lines after it belong to what follows: the gap before the next resource, the file's last newline.
+            while (end > start + 1 && lines[end - 1].Trim().Length == 0)
+            {
+                end--;
             }
 
             for (var at = start; at < end; at++)

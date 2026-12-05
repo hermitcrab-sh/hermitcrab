@@ -190,6 +190,26 @@ public sealed class FixerTests
         transport.Calls.Should().NotContain(c => Chezmoi(c, "state", "delete"));
     }
 
+    /// <summary>Pane [5] shows these to be typed: a path with an apostrophe has to survive the target's own shell.</summary>
+    [TestMethod]
+    public void A_fixs_commands_are_quoted_for_the_targets_shell()
+    {
+        FixAction Action(string target) => new("Re-run it", target, [("entryState", target)], []);
+
+        var mac = Target();
+        Fixer.Commands(Action("/home/o'neil/.chezmoiscripts/install.sh"), Context(mac)).Should().Equal(
+            "chezmoi --source /repo --no-tty state delete --bucket=entryState '--key=/home/o'\\''neil/.chezmoiscripts/install.sh'",
+            "chezmoi --source /repo --no-tty apply --force '/home/o'\\''neil/.chezmoiscripts/install.sh'");
+
+        var windows = Target();
+        windows.Target = windows.Target with { Os = TargetOs.Windows };
+        Fixer.Commands(Action(@"C:\Users\o'neil\.chezmoiscripts\install.ps1"), Context(windows)).Should().Equal(
+            @"chezmoi --source /repo --no-tty state delete --bucket=entryState '--key=C:\Users\o''neil\.chezmoiscripts\install.ps1'",
+            @"chezmoi --source /repo --no-tty apply --force 'C:\Users\o''neil\.chezmoiscripts\install.ps1'");
+        Fixer.Commands(Action(@"C:\Users\t\.chezmoiscripts\install.ps1"), Context(windows))[1].Should().Be(
+            @"chezmoi --source /repo --no-tty apply --force C:\Users\t\.chezmoiscripts\install.ps1", "a plain path isn't quoted");
+    }
+
     private static FakeTransport WithMiseScripts(FakeTransport transport) => transport
         .Expect(c => Chezmoi(c, "managed"), Results.Ok(
             ".chezmoiscripts/run_onchange_after_install-mise-tools.ps1.tmpl\n.chezmoiscripts/run_onchange_after_install-mise-tools.sh.tmpl\n"))

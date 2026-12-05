@@ -68,4 +68,14 @@ public sealed class WhatsNextTests
         WhatsNext.For(3, false, new RepoState(true, 5, null), notRightHere: 4)![0].Detail.Should().Be("4 item(s) not right yet");
         WhatsNext.For(0, true, Pushed, notRightHere: 0).Should().BeNull();
     }
+
+    [TestMethod]
+    public void Save_is_s_dotfiles_are_g_and_no_two_rows_share_a_letter()
+    {
+        var rows = WhatsNext.For(3, false, new RepoState(true, 5, null), notRightHere: 2)!;
+
+        rows.Single(r => r.Text == "Save this repo").Key.Should().Be("s");
+        rows.Single(r => r.Text == "Add your dotfiles").Key.Should().Be("g");
+        rows.Where(r => r.Key.Length > 0).Select(r => r.Key).Should().OnlyHaveUniqueItems();
+    }
 }
