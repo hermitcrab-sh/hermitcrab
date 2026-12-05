@@ -56,8 +56,18 @@ public sealed record RuntimeInstall
     /// <summary>Who put it there, as a person would say it: "Microsoft's dotnet-install script".</summary>
     public string Owner { get; set; } = "";
 
-    /// <summary>The picker's line for it.</summary>
+    /// <summary>What it does, in a sentence.</summary>
     public string? Description { get; set; }
+
+    /// <summary>The OSes this is the one HermitCrab recommends on, for the runtime: first in the picker, and chosen
+    /// until the user picks another.</summary>
+    public IReadOnlyList<string> RecommendedOn { get; set; } = [];
+
+    /// <summary>The picker's one line on why to choose it, or not.</summary>
+    public string? Why { get; set; }
+
+    /// <summary>How it compares with the runtime's other installers, the same facts for each.</summary>
+    public InstallFacts? Facts { get; set; }
 
     /// <summary>Via mise: the tool's name under mise's <c>[tools]</c>.</summary>
     public string? Mise { get; set; }
@@ -105,6 +115,8 @@ public sealed record RuntimeInstall
 
     public bool RunsOn(TargetOs os) => Os.Contains(RuntimeCatalog.OsName(os), StringComparer.Ordinal);
 
+    public bool IsRecommendedOn(TargetOs os) => RecommendedOn.Contains(RuntimeCatalog.OsName(os), StringComparer.Ordinal);
+
     /// <summary>The WinGet package for <paramref name="version"/>, or null when this isn't a WinGet install.</summary>
     public string? WingetFor(string? version) =>
         version is not null && WingetIds.TryGetValue(version, out var id) ? id
@@ -112,6 +124,28 @@ public sealed record RuntimeInstall
 
     /// <summary>Whether it can be given <paramref name="version"/>.</summary>
     public bool Takes(string version) => Versions.Count == 0 || Versions.Contains(version, StringComparer.Ordinal);
+}
+
+/// <summary>The facts the picker shows for one installer, a short phrase each, so the choices can be compared.</summary>
+public sealed record InstallFacts
+{
+    /// <summary>Where the runtime goes, and whether it's per user or for everyone.</summary>
+    public string Where { get; set; } = "";
+
+    /// <summary>How versions are switched: per project, one global, or one version only.</summary>
+    public string Versions { get; set; } = "";
+
+    /// <summary>How a newer version gets there.</summary>
+    public string Updates { get; set; } = "";
+
+    /// <summary>Whether it needs an administrator password.</summary>
+    public string Admin { get; set; } = "";
+
+    /// <summary>How well IDEs and the runtime's own tools find it.</summary>
+    public string Tools { get; set; } = "";
+
+    /// <summary>What the shell profile needs.</summary>
+    public string Shell { get; set; } = "";
 }
 
 /// <summary>A tool that installs many runtimes (Homebrew, mise, fnm): where its copies live and how one goes.</summary>
@@ -178,6 +212,10 @@ public sealed record Runtime
     /// <summary>The versions the picker offers, newest first; the first is its default.</summary>
     public IReadOnlyList<string> Versions { get; set; } = [];
 
+    /// <summary>How many of a version's dot-separated numbers make its major, for the id the picker suggests: 1 for
+    /// .NET's 10 and Node's 22, 2 for Python's 3.13.</summary>
+    public int IdParts { get; set; } = 1;
+
     /// <summary>Homebrew formulae that install it; <c>*</c> matches any text (<c>node@*</c>).</summary>
     public IReadOnlyList<string> Brew { get; set; } = [];
 
@@ -212,11 +250,35 @@ public sealed record Runtime
     /// <summary>The installers offered on <paramref name="os"/>, in <see cref="ToolchainInstaller"/> order.</summary>
     public IReadOnlyList<ToolchainInstaller> Offered(TargetOs os) => [.. Enum.GetValues<ToolchainInstaller>().Where(v => Installer(v, os) is not null)];
 
-    /// <summary>Every choice on <paramref name="os"/>, the picker's row: by installer, the OS's default first.</summary>
-    public IReadOnlyList<RuntimeInstall> Choices(TargetOs os) =>
-        [.. Offered(os).SelectMany(via => Installs
-            .Where(i => i.Via == RuntimeCatalog.ViaName(via) && i.RunsOn(os))
-            .OrderBy(i => ReferenceEquals(i, Installer(via, os)) ? 0 : 1))];
+    /// <summary>Every choice on <paramref name="os"/>, the picker's list: the recommended one first, then the rest of
+    /// its installer's, then the others by installer, each installer's OS default before its other variants.</summary>
+    public IReadOnlyList<RuntimeInstall> Choices(TargetOs os)
+    {
+        var recommended = Recommended(os);
+        return [.. Offered(os)
+            .OrderBy(via => recommended?.Via == RuntimeCatalog.ViaName(via) ? 0 : 1)
+            .SelectMany(via => Installs
+                .Where(i => i.Via == RuntimeCatalog.ViaName(via) && i.RunsOn(os))
+                .OrderBy(i => ReferenceEquals(i, recommended) ? 0 : ReferenceEquals(i, Installer(via, os)) ? 1 : 2))];
+    }
+
+    /// <summary>The choice HermitCrab recommends on <paramref name="os"/>, when the catalog names one.</summary>
+    public RuntimeInstall? Recommended(TargetOs os) => Installs.FirstOrDefault(i => i.Via is not null && i.RunsOn(os) && i.IsRecommendedOn(os));
+
+    /// <summary>The id the picker suggests for a toolchain at <paramref name="version"/>: the runtime's id with the
+    /// version's major (<c>dotnet-10</c> for 10.0.100, <c>python-3.13</c> for 3.13.1), or the bare id when no version
+    /// is pinned (<c>latest</c>, <c>lts</c>, <c>stable</c>).</summary>
+    public string SuggestedId(string? version)
+    {
+        var trimmed = version?.Trim() ?? "";
+        if (trimmed.Length == 0 || !char.IsAsciiDigit(trimmed[0]))
+        {
+            return Id;
+        }
+
+        var parts = trimmed.Split('.');
+        return $"{Id}-{string.Join('.', parts.Take(Math.Max(1, IdParts)))}";
+    }
 
     /// <summary>The OSes <paramref name="via"/> (that <paramref name="variant"/> of it) is offered on.</summary>
     public IReadOnlyList<TargetOs> OsesFor(ToolchainInstaller via, string? variant = null) =>

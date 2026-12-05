@@ -121,7 +121,12 @@ check "status: back, and what's next has gone" 'wait_for "[3] Items" && ! screen
 check "status: the status bar names the profile" 'screen | grep -qF "minimal-dev profile"'
 
 key a
-check "add item: a opens its own screen" 'wait_for "Add a step or setting" && ! screen | grep -qF "Group status by"'
+check "add item: a opens its own screen, on packages" 'wait_for "Add a package" && ! screen | grep -qF "Group status by"'
+# Package, Toolchain, Setting, Manual, Wish: three to the right is a manual step.
+key l
+key l
+key l
+wait_for "(•) Manual" > /dev/null
 key Tab
 type_in "signin"
 key Enter
@@ -130,10 +135,13 @@ check "add item: it's on the status screen" 'wait_for "☐ manual               
 
 # A setting with a set command: real chezmoi renders the script, and f runs it through the fixer.
 key a
-wait_for "Add a step or setting" > /dev/null
+wait_for "Add a package" > /dev/null
 key l
 key l
+wait_for "Add a setting" > /dev/null
+# To Write your own's Id: past Pick from the library first where this OS has one (Linux has none).
 key Tab
+if screen | grep -qF "Pick from the library"; then key Tab; fi
 type_in "marker"
 key Tab
 key Tab
@@ -148,19 +156,26 @@ check "setting: chezmoi renders the script" 'HOME="$home" chezmoi --source "$sou
 key f
 check "setting: f runs the set command" 'for _ in $(seq 1 80); do [ -f "$home/marker" ] && break; sleep 0.25; done; [ -f "$home/marker" ]'
 
-# The tweak picker. Added but never fixed from here: f would really change this Mac's Dock.
-key a
-check "picker: offered on the form" 'wait_for "/ browse tweaks"'
-key /
-check "picker: lists the catalog" 'wait_for "Browse tweaks" && wait_for "Finder"'
-type_in "autohide"
-check "picker: search narrows it and shows the command" 'wait_for "defaults write com.apple.dock"'
-key Enter
-check "picker: fills in the form" 'wait_for "(•) Setting" && wait_for "dock-autohide"'
-check "picker: nothing written yet" '! grep -qF "dock-autohide" "$source_repo/hermitcrab.yaml"'
-key Enter
-check "picker: added with its script" 'wait_for "with a chezmoi script" && grep -qF "dock-autohide" "$source_repo/hermitcrab.yaml" && ls "$source_repo"/.chezmoiscripts/run_onchange_dock-autohide*.sh.tmpl > /dev/null'
-sleep 1
+# The settings library, macOS only: Linux has none yet.
+if [ "$(uname)" = Darwin ]; then
+  # The settings library. Added but never fixed from here: f would really change this Mac's Dock.
+  key a
+  wait_for "Add a package" > /dev/null
+  key l
+  key l
+  check "library: offered first on a setting" 'wait_for "Pick from the library" && wait_for "ready-made macOS settings" && wait_for "Write your own"'
+  key Tab
+  key Enter
+  check "library: lists the catalog" 'wait_for "Settings library" && wait_for "Finder"'
+  type_in "autohide"
+  check "picker: search narrows it and shows the command" 'wait_for "defaults write com.apple.dock"'
+  key Enter
+  check "picker: fills in the form" 'wait_for "(•) Setting" && wait_for "dock-autohide"'
+  check "picker: nothing written yet" '! grep -qF "dock-autohide" "$source_repo/hermitcrab.yaml"'
+  key Enter
+  check "picker: added with its script" 'wait_for "with a chezmoi script" && grep -qF "dock-autohide" "$source_repo/hermitcrab.yaml" && ls "$source_repo"/.chezmoiscripts/run_onchange_dock-autohide*.sh.tmpl > /dev/null'
+  sleep 1
+fi
 
 key q
 sleep 0.5

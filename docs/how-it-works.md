@@ -92,6 +92,14 @@ The spec (`hermitcrab.yaml`) lists six kinds of item:
 | `wish` | The spec | A tick in this machine's fleet file | A person, until it's automated and becomes a `setting` |
 | `toolchain` | The spec, plus mise's config or the WinGet configuration when that's who installs it | The installer's own tool, then a search for other installs | `chezmoi apply`, which runs the installer's script |
 
+`a` on the status screen, **Add packages, toolchains or settings** (also in What's next and the command palette), adds
+any of them but dotfiles without editing a file by hand. Its kinds are in the order a new machine usually needs them:
+Package, Toolchain, Setting, Manual, Wish, and it opens on Package. A setting has two paths, as a package's search
+does: first **Pick from the library**, which opens the settings library (ready-made settings for this OS, with their
+check and set commands, from `src/HermitCrab.Engine/Setup/tweaks.json`; `/` opens it too), and then **Write your own**,
+the blank form with its check and set. What either saves is an ordinary `setting`. Linux has no library yet, so there
+it's only Write your own.
+
 Packages and dotfiles stay in their own files, so there's never a second list to keep in sync. Anything the
 Brewfile lists shows up as an item even if the spec never mentions it.
 
@@ -128,7 +136,7 @@ A toolchain says which tool owns a dev runtime on every machine:
 
 `os:` and `profiles:` work as on any item; an `os:` the choice isn't offered on is an error that says what is
 (`Node.js through the official installer isn't offered on Windows; there it's mise or fnm`). Which installers a runtime has, and what each means on each OS, is data:
-`src/HermitCrab.Engine/Toolchains/runtimes.json`, embedded like the tweaks. A runtime mise or WinGet installs is a new
+`src/HermitCrab.Engine/Toolchains/runtimes.json`, embedded like the settings library. A runtime mise or WinGet installs is a new
 entry there; one with its own installer also gets its script's lines there. The loader refuses a runtime or installer
 the catalog doesn't have, an installer the runtime isn't offered with (`fnm doesn't install Python; choose mise or
 official`), and a version written with anything but letters, digits, dots, dashes and underscores, since it ends up in a
@@ -263,8 +271,37 @@ your shell profile itself: it's your dotfile, in chezmoi. Adding the toolchain s
 saying it (`shell`). Setting the machine up offers to add mise's, fnm's and Homebrew's lines to the profile's chezmoi
 source, for chezmoi to write ([The shell's lines](#the-shells-lines)); the .NET, Rust and Python lines are still only shown.
 
-**Adding one.** The Add item screen's Toolchain kind offers this OS's runtimes, who can install each here, and the
-versions to start from. Adding writes everything the choice needs, worked out and checked before anything is written:
+**Adding one.** Add packages, toolchains or settings (`a`): its Toolchain kind offers this OS's runtimes, who can install each here, and the
+versions to start from. The installers are a list with the recommended one first, marked *(recommended)* and chosen
+until you pick another; beside the highlighted one (under it, in a narrow terminal) are the same six facts for each, so
+they can be compared, and below them one line on why you'd pick it:
+
+| Fact | Says |
+| --- | --- |
+| Where | where the runtime goes, and whether it's per user or for everyone |
+| Versions | how you switch: per project, one global, or one version only |
+| Updates | how a newer version gets there |
+| Password | whether it needs an administrator password |
+| Found by | how well IDEs and the runtime's own tools find it |
+| Shell | what your shell profile needs |
+
+The recommendation, the line and the facts are data in `runtimes.json` (`recommendedOn`, `why`, `facts`), beside the
+installer they describe:
+
+| Runtime | Recommended | Why |
+| --- | --- | --- |
+| .NET | official: Microsoft's `.pkg` on macOS, WinGet's SDK on Windows, `dotnet-install.sh` on Linux | On macOS and Windows, IDEs, `dotnet workload` and most docs expect the SDK in the system location, where these put it. Linux has no system-wide choice here, so it's Microsoft's own script, per user into `~/.dotnet`. mise's .NET lives in mise's own directory with `DOTNET_ROOT` to manage; it's fine for switching versions per project. |
+| Node | fnm | Built for Node and fast; each project's `.nvmrc` or `.node-version` picks its version, with no password. mise suits a machine where mise already runs everything else; nodejs.org's `.pkg` is one version for everyone, and `npm -g` then needs `sudo`. |
+| Python | mise on macOS and Linux; official (the install manager) on Windows | mise gives a prebuilt CPython per user, no password, and a version per project. On Windows python.org's install manager is its own recommended way, per user, with `py` to pick a version. python.org's macOS `.pkg` needs a password for every update. |
+| Rust | official (rustup) | The Rust project's own installer, for toolchains, components and targets; mise runs rustup underneath anyway. |
+
+The id it suggests is the runtime's with the version's major: `dotnet-10` for 10 or 10.0.100, `node-22`, `python-3.13`
+for 3.13.1 (`idParts` in the catalog says how many numbers make the major: two for Python and Rust). A version that
+isn't a number, such as `latest`, `lts` or `stable`, suggests the bare runtime, `dotnet`. When the spec has that id
+already the suggestion gets `-2`, `-3` and so on, since two items can't share one. It follows the runtime and version
+until you type an id of your own.
+
+Adding writes everything the choice needs, worked out and checked before anything is written:
 
 - the spec item (official is for this OS only, since it means something different on each);
 - mise's `[tools]` entry in its source (a template's too) and the `mise install` scripts; a config on this machine that
@@ -317,7 +354,7 @@ Sources, read on 2026-11-10:
 
 ## Adding a package: search, then write
 
-The Add item screen's **Package** kind finds a package and writes it into the repo's file for it, so the usual fix
+The **Package** kind of Add packages, toolchains or settings (`a`), the one it opens on, finds a package and writes it into the repo's file for it, so the usual fix
 installs it through chezmoi. HermitCrab installs nothing itself: after adding, the package shows as **missing** until `f`
 (or `chezmoi apply`) runs its package script. Adding reloads the repo, as every add does, so the status screen lists it
 straight away.

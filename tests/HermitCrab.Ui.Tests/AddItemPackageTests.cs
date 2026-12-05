@@ -265,13 +265,13 @@ public sealed class AddItemPackageTests
     }
 
     [TestMethod]
-    public void Other_kinds_keep_their_fields_and_package_is_the_last_kind()
+    public void Other_kinds_keep_their_fields_and_package_is_the_first_kind()
     {
         var rig = new Rig();
 
-        rig.Form.Kinds.Select(k => k.Kind).Should().EndWith(ItemKind.Package);
+        rig.Form.Kinds.Select(k => k.Kind).Should().StartWith(ItemKind.Package);
         rig.Form.ShowsId.Should().BeFalse();
-        rig.Form.MoveKind(-1);
+        rig.Form.MoveKind(1);
 
         rig.Form.IsToolchain.Should().BeTrue();
         rig.Form.ShowsId.Should().BeTrue();

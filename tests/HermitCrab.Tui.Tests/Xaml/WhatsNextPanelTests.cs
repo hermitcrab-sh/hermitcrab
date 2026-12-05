@@ -24,6 +24,7 @@ public sealed class WhatsNextPanelTests
 
         screen.Find("3 found on this machine").Should().NotBeNull();
         screen.Find("2 file(s) not committed").Should().NotBeNull();
+        screen.Find("a  Add packages, toolchains or settings  ").Should().NotBeNull("the whole name, before its detail");
         screen.Find("What's next")!.Value.Y.Should().BeLessThan(screen.Find("▸ Ok (1)")!.Value.Y);
 
         await XamlHost.Ui(() => window.Console.Type('g'));

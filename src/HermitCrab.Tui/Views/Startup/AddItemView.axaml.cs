@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Threading;
 using HermitCrab.Ui.Setup;
@@ -9,7 +10,12 @@ namespace HermitCrab.Tui.Views.Startup;
 public sealed partial class AddItemView : UserControl
 {
     private const int BoxWidth = 84;
-    private const int BoxHeight = 24;
+    private const int BoxHeight = 28;
+
+    /// <summary>Below this width the installer facts go under the installer list rather than beside it, and the box
+    /// is that much taller.</summary>
+    private const int SideBySideWidth = 76;
+    private const int StackedBoxHeight = 33;
 
     private AddItemViewModel? _form;
 
@@ -19,7 +25,9 @@ public sealed partial class AddItemView : UserControl
         SizeChanged += (_, _) =>
         {
             Box.Width = Math.Max(0, Math.Min(BoxWidth, (int)Bounds.Width - 2));
-            Box.Height = Math.Max(0, Math.Min(BoxHeight, (int)Bounds.Height - 1));
+            var sideBySide = Box.Width >= SideBySideWidth;
+            Box.Height = Math.Max(0, Math.Min(sideBySide ? BoxHeight : StackedBoxHeight, (int)Bounds.Height - 1));
+            Arrange(sideBySide);
         };
 
         // A click puts focus in a field without going through the keys.
@@ -44,6 +52,15 @@ public sealed partial class AddItemView : UserControl
             form.PropertyChanged += OnFormChanged;
             Light();
         }
+    }
+
+    // The installer facts beside the list, or under it.
+    private void Arrange(bool sideBySide)
+    {
+        Grid.SetColumn(FactsPanel, sideBySide ? 1 : 0);
+        Grid.SetRow(FactsPanel, sideBySide ? 0 : 1);
+        Grid.SetColumnSpan(FactsPanel, sideBySide ? 1 : 2);
+        FactsPanel.Margin = sideBySide ? new Thickness(3, 0, 0, 0) : new Thickness(0);
     }
 
     private void Follow(AddItemField field)
@@ -77,6 +94,7 @@ public sealed partial class AddItemView : UserControl
         Mark(VersionLabel, VersionFrame, at == AddItemField.Version);
         Mark(PackageLabel, PackageFrame, at == AddItemField.Package);
         DestinationLabel.Classes.Set("editing", at == AddItemField.Destination);
+        Mark(LibraryLabel, LibraryFrame, at == AddItemField.Library);
     }
 
     private static void Mark(TextBlock label, Border frame, bool on)

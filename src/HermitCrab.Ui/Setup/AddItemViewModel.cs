@@ -26,6 +26,9 @@ public enum AddItemField
 
     /// <summary>A package's For row: this machine's profile's file or the shared one.</summary>
     Destination,
+
+    /// <summary>A setting's first path: where ↵ opens the settings library.</summary>
+    Library,
 }
 
 /// <summary>One radio button of the form's kinds. A radio button writes false to the one it replaces, which only
@@ -59,6 +62,9 @@ public sealed partial class AddItemOption(Func<AddItemOption, bool> isSelected, 
 {
     public string Label { get; } = label;
 
+    /// <summary>The installer HermitCrab recommends for the runtime on this OS.</summary>
+    public bool IsRecommended { get; init; }
+
     /// <summary>The runtime's id, the <see cref="RuntimeInstall"/> chosen, or the <see cref="PackageDestination"/>.</summary>
     public object Value { get; } = value;
 
@@ -79,14 +85,25 @@ public sealed partial class AddItemOption(Func<AddItemOption, bool> isSelected, 
     internal void Refresh() => OnPropertyChanged(nameof(IsSelected));
 }
 
-/// <summary>The Add item screen: a manual step, wish, setting, toolchain or package, without editing <c>hermitcrab.yaml</c>
+/// <summary>One line of the installer comparison: a fact's name and what the highlighted installer says to it.</summary>
+public sealed record InstallerFact(string Label, string Value);
+
+/// <summary>The Add item screen: a package, toolchain, setting, manual step or wish, without editing <c>hermitcrab.yaml</c>
 /// or a package file by hand.</summary>
 public sealed partial class AddItemViewModel : ObservableObject
 {
+    /// <summary>What opens it, wherever it's offered: named for what a new user comes to add.</summary>
+    public const string EntryName = "Add packages, toolchains or settings";
+
     private readonly RepoActions _actions;
     private readonly Action<string?> _finished;
     private readonly IReadOnlyList<Tweak> _tweaks;
     private readonly Func<PackageSearch> _newSearch;
+    private readonly IReadOnlySet<string> _taken;
+
+    /// <summary>The id last suggested for a toolchain: while the Id box still holds it, a new runtime or version
+    /// suggests again.</summary>
+    private string? _suggestedId;
 
     /// <param name="actions">What writes the item.</param>
     /// <param name="finished">The form is over; takes what to tell the user, or null when it was cancelled.</param>
@@ -97,13 +114,16 @@ public sealed partial class AddItemViewModel : ObservableObject
         _finished = finished;
         _newSearch = search ?? actions.NewPackageSearch;
         _tweaks = TweakCatalog.For(actions.TargetOs);
+        _taken = actions.SpecIds;
+
+        // What a new user most often comes here for first: John's order.
         Kinds =
         [
+            new(this, ItemKind.Package, "Found by searching, then written to the repo's package list; f installs it."),
+            new(this, ItemKind.Toolchain, "A runtime and who installs it. The rest of the repo is written to match; f installs it."),
+            new(this, ItemKind.Setting, $"{OsName} only. Set becomes a chezmoi script: f runs it, and so does chezmoi apply."),
             new(this, ItemKind.Manual, "A step only you can do, ticked off per machine."),
             new(this, ItemKind.Wish, "Something you'd like set up some day."),
-            new(this, ItemKind.Setting, $"{OsName} only. Set becomes a chezmoi script: f runs it, and so does chezmoi apply."),
-            new(this, ItemKind.Toolchain, "A runtime and who installs it. The rest of the repo is written to match; f installs it."),
-            new(this, ItemKind.Package, "Found by searching, then written to the repo's package list; f installs it."),
         ];
         _kind = Kinds[0];
         Runtimes = [.. RuntimeCatalog.All
@@ -125,7 +145,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     public ObservableCollection<Tweak> Matches { get; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsSetting), nameof(IsToolchain), nameof(IsPackage), nameof(ShowsId), nameof(ShowsVersion), nameof(ShowsDestinations),
+    [NotifyPropertyChangedFor(nameof(IsSetting), nameof(ShowsLibrary), nameof(IsToolchain), nameof(IsPackage), nameof(ShowsId), nameof(ShowsVersion), nameof(ShowsDestinations),
         nameof(VersionLabel), nameof(Title), nameof(IdPlaceholder), nameof(Hint))]
     private AddItemKind _kind;
 
@@ -133,7 +153,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     private AddItemOption _runtime;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(InstallerHelp), nameof(VersionLabel), nameof(IsFnm))]
+    [NotifyPropertyChangedFor(nameof(InstallerHelp), nameof(InstallerFacts), nameof(VersionLabel), nameof(IsFnm))]
     private AddItemOption? _installer;
 
     /// <summary>Through fnm: this toolchain is the one fnm defaults to, where a machine has several.</summary>
@@ -181,15 +201,32 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     public bool IsSetting => Kind.Kind == ItemKind.Setting;
 
+    /// <summary>A setting can be picked from this OS's settings library, the first of its two paths.</summary>
+    public bool ShowsLibrary => IsSetting && HasCatalog;
+
+    /// <summary>The library's line: how many ready-made settings it has for this OS.</summary>
+    public string LibraryText => $"Browse {_tweaks.Count} ready-made {OsName} settings…";
+
     public bool IsToolchain => Kind.Kind == ItemKind.Toolchain;
 
     /// <summary>A package's id is its name in its file, so there's none to type.</summary>
     public bool ShowsId => !IsPackage;
 
-    /// <summary>What the chosen installer does here, and what the shell needs for it.</summary>
-    public string? InstallerHelp => ChosenInstall is { } install
-        ? install.Shell is { } shell ? $"{install.Description} Shell: {shell}" : install.Description
-        : null;
+    /// <summary>Why to choose the highlighted installer, or not.</summary>
+    public string? InstallerHelp => ChosenInstall?.Why;
+
+    /// <summary>The highlighted installer's facts, the same ones for each, so the choices can be compared.</summary>
+    public IReadOnlyList<InstallerFact> InstallerFacts => ChosenInstall?.Facts is { } f
+        ?
+        [
+            new("Where", f.Where),
+            new("Versions", f.Versions),
+            new("Updates", f.Updates),
+            new("Password", f.Admin),
+            new("Found by", f.Tools),
+            new("Shell", f.Shell),
+        ]
+        : [];
 
     public string VersionLabel => IsPackage
         ? "Version: latest, or one mise takes (22, lts, prefix:1.2)"
@@ -211,7 +248,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     public bool ShowsForm => !IsBrowsing && !IsSearchingPackages;
 
     public bool IsTyping => Focus is not (AddItemField.Kind or AddItemField.Runtime or AddItemField.Installer or AddItemField.FnmDefault
-        or AddItemField.Package or AddItemField.Destination);
+        or AddItemField.Package or AddItemField.Destination or AddItemField.Library);
 
     public bool HasCatalog => _tweaks.Count > 0;
 
@@ -219,18 +256,24 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     public string? SelectedTested => SelectedTweak?.Tested is { } tested ? $"Last tested on {tested}" : null;
 
-    public string Title => IsBrowsing ? "Browse tweaks"
+    public string Title => IsBrowsing ? "Settings library"
         : IsSearchingPackages ? "Find a package"
-        : IsToolchain ? "Add a toolchain"
-        : IsPackage ? "Add a package"
-        : "Add a step or setting";
+        : Kind.Kind switch
+        {
+            ItemKind.Toolchain => "Add a toolchain",
+            ItemKind.Package => "Add a package",
+            ItemKind.Setting => "Add a setting",
+            ItemKind.Manual => "Add a manual step",
+            _ => "Add a wish",
+        };
 
     public string Hint => Focus switch
     {
         _ when IsPackage && Package is null => "↵ or / search packages · tab move · ←→ kind · esc cancel",
         AddItemField.Destination => "←→ choose · tab move · ↵ add · esc cancel",
         _ when IsPackage => $"↵ add to {(Destination?.Value as PackageDestination)?.File} · / search again · tab move · esc cancel",
-        AddItemField.Kind when HasCatalog => "/ browse tweaks · tab move · ←→ kind · ↵ add · esc cancel",
+        AddItemField.Library => "↵ or / open the settings library · tab move · esc cancel",
+        AddItemField.Kind when ShowsLibrary => "/ settings library · tab move · ←→ kind · ↵ add · esc cancel",
         AddItemField.Runtime or AddItemField.Installer => "←→ choose · tab move · ↵ add to hermitcrab.yaml · esc cancel",
         AddItemField.FnmDefault => "space or ←→ tick · tab move · ↵ add to hermitcrab.yaml · esc cancel",
         _ => "tab move · ←→ kind · ↵ add to hermitcrab.yaml · esc cancel",
@@ -266,18 +309,13 @@ public sealed partial class AddItemViewModel : ObservableObject
             kind.Refresh();
         }
 
-        if (Focus is AddItemField.Check or AddItemField.Set && !IsSetting
+        if (Focus is AddItemField.Check or AddItemField.Set or AddItemField.Library && !IsSetting
             || Focus is AddItemField.Runtime or AddItemField.Installer or AddItemField.FnmDefault && !IsToolchain
             || Focus == AddItemField.Version && !ShowsVersion
             || Focus is AddItemField.Package or AddItemField.Destination && !IsPackage
             || Focus == AddItemField.Id && IsPackage)
         {
             Focus = AddItemField.Note;
-        }
-
-        if (IsToolchain && Id.Length == 0)
-        {
-            Id = (string)Runtime.Value;
         }
 
         // The version box is the toolchain's and a mise package's; each starts it from its own.
@@ -289,24 +327,58 @@ public sealed partial class AddItemViewModel : ObservableObject
         {
             Version = Package?.Ref.Kind == PackageSourceKind.Mise ? "latest" : "";
         }
+
+        if (IsToolchain)
+        {
+            Suggest();
+        }
+        else if (_suggestedId is not null && Id == _suggestedId)
+        {
+            // A toolchain's suggestion isn't another kind's id.
+            _suggestedId = null;
+            Id = "";
+        }
     }
 
-    // A new runtime: its installers here, the same installer as before when it has one, and its id when the id was the
-    // last runtime's.
-    partial void OnRuntimeChanged(AddItemOption? oldValue, AddItemOption newValue)
+    // A new runtime: its installers here, the recommended one chosen, and its id when the id was the one suggested.
+    partial void OnRuntimeChanged(AddItemOption value)
     {
         foreach (var runtime in Runtimes)
         {
             runtime.Refresh();
         }
 
-        if (oldValue is not null && Id == (string)oldValue.Value)
+        Offer();
+        Suggest();
+        OnPropertyChanged(nameof(IdPlaceholder));
+    }
+
+    partial void OnVersionChanged(string? oldValue, string newValue)
+    {
+        if (IsToolchain)
         {
-            Id = (string)newValue.Value;
+            Suggest();
+        }
+    }
+
+    /// <summary>The id the runtime and version suggest (<c>dotnet-10</c>), with <c>-2</c>, <c>-3</c>... when the spec
+    /// has it already, put in the Id box while that's empty or still holds the last suggestion.</summary>
+    private void Suggest()
+    {
+        if (Id.Length > 0 && Id != _suggestedId)
+        {
+            return;   // the user's own
         }
 
-        Offer();
-        OnPropertyChanged(nameof(IdPlaceholder));
+        var id = ChosenRuntime.SuggestedId(Version);
+        var unique = id;
+        for (var n = 2; _taken.Contains(unique); n++)
+        {
+            unique = $"{id}-{n}";
+        }
+
+        _suggestedId = unique;
+        Id = unique;
     }
 
     // A new installer: its first version, unless the one typed is one it takes.
@@ -330,22 +402,23 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     private static ToolchainInstaller Via(RuntimeInstall install) => Enum.Parse<ToolchainInstaller>(install.Via!, ignoreCase: true);
 
+    // The runtime's installers here, the recommended one first and chosen. An OS's default for an installer is named
+    // for it; another of its installers carries its own name too.
     private void Offer()
     {
-        // An OS's default for an installer is named for it; another of its installers carries its own name too.
-        var before = ChosenInstall;
         var os = _actions.TargetOs;
         Installers.Clear();
         foreach (var install in ChosenRuntime.Choices(os))
         {
             var isDefault = ReferenceEquals(install, ChosenRuntime.Installer(Via(install), os));
             Installers.Add(new AddItemOption(o => ReferenceEquals(o, Installer), o => Installer = o,
-                isDefault ? install.Via! : $"{install.Via} · {install.Variant}", install, install.Description));
+                isDefault ? install.Via! : $"{install.Via} · {install.Variant}", install, install.Why)
+            {
+                IsRecommended = install.IsRecommendedOn(os),
+            });
         }
 
-        Installer = Installers.FirstOrDefault(i => i.Value is RuntimeInstall r && r.Via == before?.Via && r.Variant == before?.Variant)
-            ?? Installers.FirstOrDefault(i => i.Value is RuntimeInstall r && r.Via == before?.Via)
-            ?? Installers.FirstOrDefault();
+        Installer = Installers.FirstOrDefault(i => i.IsRecommended) ?? Installers.FirstOrDefault();
     }
 
     partial void OnQueryChanged(string value) => Filter();
@@ -406,7 +479,8 @@ public sealed partial class AddItemViewModel : ObservableObject
     /// <summary>Tab and ↑↓: to the next part of the form, wrapping round.</summary>
     public void Move(int delta)
     {
-        AddItemField[] fields = IsSetting ? [AddItemField.Kind, AddItemField.Id, AddItemField.Note, AddItemField.Check, AddItemField.Set]
+        AddItemField[] fields = IsSetting ? [AddItemField.Kind, .. ShowsLibrary ? [AddItemField.Library] : Array.Empty<AddItemField>(),
+                AddItemField.Id, AddItemField.Note, AddItemField.Check, AddItemField.Set]
             : IsToolchain && IsFnm ? [AddItemField.Kind, AddItemField.Runtime, AddItemField.Installer, AddItemField.FnmDefault, AddItemField.Version, AddItemField.Id, AddItemField.Note]
             : IsToolchain ? [AddItemField.Kind, AddItemField.Runtime, AddItemField.Installer, AddItemField.Version, AddItemField.Id, AddItemField.Note]
             : IsPackage ? [AddItemField.Kind, AddItemField.Package, .. ShowsDestinations ? [AddItemField.Destination] : Array.Empty<AddItemField>(),
@@ -449,6 +523,12 @@ public sealed partial class AddItemViewModel : ObservableObject
     {
         if (IsBusy)
         {
+            return;
+        }
+
+        if (Focus == AddItemField.Library)
+        {
+            Browse();   // the library's path: nothing to add until a setting is picked
             return;
         }
 

@@ -546,9 +546,16 @@ public sealed class StartupViewTests
 
         await Press(window, 'a');
         var screen = await window.WaitFor("( ) Wish");
-        screen.Find("Add a step or setting").Should().NotBeNull();
+        screen.Find("Add a package").Should().NotBeNull();
         screen.Find("Backends").Should().BeNull("this isn't Settings");
+        screen.Find("(•) Package").Should().NotBeNull("packages come first");
+        screen.Find("(•) Package")!.Value.X.Should().BeLessThan(screen.Find("( ) Toolchain")!.Value.X);
+        screen.Find("( ) Toolchain")!.Value.X.Should().BeLessThan(screen.Find("( ) Setting")!.Value.X);
+        screen.Find("( ) Setting")!.Value.X.Should().BeLessThan(screen.Find("( ) Manual")!.Value.X);
+        screen.Find("( ) Manual")!.Value.X.Should().BeLessThan(screen.Find("( ) Wish")!.Value.X);
 
+        await Press(window, 'l', 'l', 'l');
+        await window.WaitFor("(•) Manual");
         await XamlHost.Ui(() => window.Console.Press(Key.Tab));
         await window.WaitFor(_ => XamlHost.Ui(() => TopLevel.GetTopLevel(window.Window)?.FocusManager?.GetFocusedElement() is TextBox).Result, "focus in the Id field");
         await Press(window, 's', 'k');
@@ -588,7 +595,7 @@ public sealed class StartupViewTests
 
         var after = await window.WaitFor("(•) Setting");
         after = await window.WaitFor("Check:");
-        after.Find("esc cancel").Should().Be(before.Find("esc cancel"));
+        after.Find("esc cancel")!.Value.Y.Should().Be(before.Find("esc cancel")!.Value.Y);
     }
 
     [TestMethod]
@@ -600,11 +607,13 @@ public sealed class StartupViewTests
         await Press(window, 'a');
         await window.WaitFor("esc cancel");
 
-        await Press(window, 'l', 'l', 'l');
+        await Press(window, 'l');
         var form = await window.WaitFor("(•) Toolchain");
         form = await window.WaitFor("(•) Node.js");
         form.Find("Add a toolchain").Should().NotBeNull();
-        form.Find("( ) fnm").Should().NotBeNull();
+        form = await window.WaitFor("(•) fnm (recommended)");
+        form.Find("( ) mise").Should().NotBeNull();
+        form.Find("fnm env in your profile").Should().NotBeNull("the recommended one's facts show beside the list");
 
         await XamlHost.Ui(() => window.Console.Press(Key.Tab));
         await window.WaitFor("←→ choose");
@@ -614,11 +623,11 @@ public sealed class StartupViewTests
         await XamlHost.Ui(() => window.Console.Press(Key.Tab));
         await Press(window, 'l');
         await window.WaitFor("(•) official");
-        await window.WaitFor("python.org's .pkg");
+        await window.WaitFor("/Library/Frameworks, for every user");
 
         await Press(window, '\r');
 
-        await window.WaitFor("Added python to hermitcrab.yaml");
+        await window.WaitFor("Added python-3.14 to hermitcrab.yaml");
         fake.Files["/repo/hermitcrab.yaml"].Should().Contain("via: official").And.Contain("version: \"3.14\"").And.Contain("os: macos");
         fake.Files.Should().ContainKey("/repo/.chezmoiscripts/run_onchange_after_install-python-official.sh.tmpl");
     }
@@ -630,10 +639,12 @@ public sealed class StartupViewTests
         await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/repo", Prefs()), columns: 100, rows: 30);
         await window.WaitFor("? keys");
         await Press(window, 'a');
-        await window.WaitFor("/ browse tweaks");
+        await window.WaitFor("esc cancel");
+        await Press(window, 'l', 'l');
+        await window.WaitFor("/ settings library");
 
         await Press(window, '/');
-        await window.WaitFor("↑↓ move");
+        (await window.WaitFor("↑↓ move")).Find("Settings library").Should().NotBeNull("the picker's title");
         await window.WaitFor(_ => XamlHost.Ui(() => TopLevel.GetTopLevel(window.Window)?.FocusManager?.GetFocusedElement() is TextBox).Result, "focus in the search");
         await Press(window, 'a', 'u', 't', 'o', 'h', 'i', 'd', 'e');
 
@@ -644,8 +655,34 @@ public sealed class StartupViewTests
 
         var form = await window.WaitFor("(•) Setting");
         form = await window.WaitFor("dock-autohide");
-        form.Find("Add a step or setting").Should().NotBeNull();
+        form.Find("Add a setting").Should().NotBeNull();
         fake.Files["/repo/hermitcrab.yaml"].Should().Be(GoodSpec, "nothing is written until the form's own enter");
+    }
+
+    /// <summary>John: the library hid behind /, and said tweaks where the items are settings. Setting offers it first,
+    /// as the package search is, then the form to write your own.</summary>
+    [TestMethod]
+    public async Task Setting_offers_the_library_first_then_writing_your_own_and_enter_opens_the_library()
+    {
+        var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", GoodSpec);
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/repo", Prefs()), columns: 100, rows: 30);
+        await window.WaitFor("? keys");
+        await Press(window, 'a');
+        await window.WaitFor("esc cancel");
+        await Press(window, 'l', 'l');
+
+        var form = await window.WaitFor("Pick from the library");
+        form = await window.WaitFor("ready-made macOS settings…");
+        form.Find("Pick from the library")!.Value.Y.Should().BeLessThan(form.Find("Write your own")!.Value.Y);
+        form.Find("Write your own")!.Value.Y.Should().BeLessThan(form.Find("Id: a short name")!.Value.Y);
+        form.Find("Check:").Should().NotBeNull();
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Tab));
+        await window.WaitFor("↵ or / open the settings library");
+        await Press(window, '\r');
+
+        (await window.WaitFor("↑↓ move")).Find("Settings library").Should().NotBeNull();
+        fake.Files["/repo/hermitcrab.yaml"].Should().Be(GoodSpec);
     }
 
     [TestMethod]
@@ -655,14 +692,16 @@ public sealed class StartupViewTests
         await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/repo", Prefs()), columns: 100, rows: 30);
         await window.WaitFor("? keys");
         await Press(window, 'a');
-        await window.WaitFor("/ browse tweaks");
+        await window.WaitFor("esc cancel");
+        await Press(window, 'l', 'l');
+        await window.WaitFor("/ settings library");
         await Press(window, '/');
         await window.WaitFor("↑↓ move");
 
         await XamlHost.Ui(() => window.Console.Press(Key.Escape));
 
-        await window.WaitFor("/ browse tweaks");
-        (await window.Settled()).Find("Add a step or setting").Should().NotBeNull();
+        await window.WaitFor("/ settings library");
+        (await window.Settled()).Find("Add a setting").Should().NotBeNull();
     }
 
     [TestMethod]

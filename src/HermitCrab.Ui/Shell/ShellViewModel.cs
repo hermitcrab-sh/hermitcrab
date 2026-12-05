@@ -561,7 +561,7 @@ public sealed partial class ShellViewModel : ObservableObject
                 () => OpenGuide is not null, () => Do(OpenGuide!)),
             new("leave-out", () => $"Leave out of the repo · {s.SelectedItem?.Id}", "x",
                 () => LeaveOut is not null && s.SelectedItem is { Kind: ItemKind.Package, Item: { InSpec: false, Native: not null } }, LeaveOutSelected),
-            new("add-item", () => "Add a step or setting", "a",
+            new("add-item", () => AddItemViewModel.EntryName, "a",
                 () => OpenAddItem is not null, () => Do(OpenAddItem!)),
             new("setup.machine", () => "Set up this machine · chezmoi apply for everything, in the terminal, then back here", "S",
                 () => SetUpMachine is not null && !s.Items.Any(i => i.IsBusy), () => Do(SetUpMachine!)),

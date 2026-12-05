@@ -13,7 +13,7 @@ public sealed class WhatsNextTests
     {
         var rows = WhatsNext.For(3, false, new RepoState(true, 5, null))!;
 
-        rows.Select(r => r.Text).Should().Equal("Add your dotfiles", "Save this repo", "Set up another machine", "Add a step or setting");
+        rows.Select(r => r.Text).Should().Equal("Add your dotfiles", "Save this repo", "Set up another machine", "Add packages, toolchains or settings");
         rows[0].Detail.Should().Be("3 found on this machine");
         rows[0].Mark.Should().Be("g");
         rows[1].Detail.Should().Be("5 file(s) not committed");

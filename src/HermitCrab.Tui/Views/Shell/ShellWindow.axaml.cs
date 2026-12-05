@@ -472,7 +472,7 @@ public sealed partial class ShellWindow : Window
 
     /// <summary>The Add item screen's keys: ↵ adds, esc cancels, tab and ↑↓ move through the form. On a row of choices
     /// (the kinds, a toolchain's runtime or installer, a package's For) ←→ and h/l choose and j/k move; in a field the
-    /// rest is typing. / opens the tweak picker, or for a package the package search.</summary>
+    /// rest is typing. / opens the settings library, or for a package the package search.</summary>
     private void AddItemKey(AddItemViewModel form, KeyPress key)
     {
         if (key is { Ctrl: true, Char: 'c' })
@@ -523,7 +523,7 @@ public sealed partial class ShellWindow : Window
         {
             form.SearchPackages();
         }
-        else if (key.Char == '/' && form.Focus == AddItemField.Kind)
+        else if (key.Char == '/' && form.Focus is AddItemField.Kind or AddItemField.Library)
         {
             form.Browse();
         }
@@ -545,7 +545,7 @@ public sealed partial class ShellWindow : Window
         }
     }
 
-    /// <summary>The tweak picker's keys: ↑↓ and PgUp/PgDn move, ↵ fills in the form, esc goes back to it, and the rest
+    /// <summary>The settings library's keys: ↑↓ and PgUp/PgDn move, ↵ fills in the form, esc goes back to it, and the rest
     /// is the search.</summary>
     private void BrowseKey(AddItemViewModel form, KeyPress key)
     {

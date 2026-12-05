@@ -35,7 +35,7 @@
       <ItemsControl ItemsSource="{Binding NextSteps}">
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="su:WhatsNextRow">
-            <Grid ColumnDefinitions="3,26,*" Classes.done="{Binding IsDone}">
+            <Grid ColumnDefinitions="3,38,*" Classes.done="{Binding IsDone}">
               <TextBlock Classes="nextkey" Text="{Binding Mark}" />
               <TextBlock Grid.Column="1" TextTrimming="CharacterEllipsis" Text="{Binding Text}" />
               <TextBlock Grid.Column="2" Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding Detail}" />

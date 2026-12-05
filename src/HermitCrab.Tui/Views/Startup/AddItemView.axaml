@@ -1,7 +1,7 @@
 <!-- The Add item screen (AddItemViewModel), a box of its own over the status screen: the kind as RadioButtons, then
      the fields, each TextBox in a frame lit while it has the keys. Check and Set show for a setting only; a toolchain's
-     runtime and installer are rows of RadioButtons too, then its version. A package is picked from a search that takes
-     the form's place, as the tweak picker does; the form then says what it writes where. The window takes the keys
+     runtime is a row of RadioButtons too, its installer a list of them beside what tells them apart, then its version. A package is picked from a search that takes
+     the form's place, as the settings library's picker does; the form then says what it writes where. The window takes the keys
      (ShellWindow.AddItemKey). -->
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -64,7 +64,7 @@
     <!-- The picker: the search, the matches, and what the highlighted one will run. -->
     <Grid Margin="1,0" RowDefinitions="3,1,*,9" IsVisible="{Binding IsBrowsing}">
       <Border Classes="field editing" BorderThickness="1">
-        <TextBox Name="QueryBox" Classes="field" Margin="1,0" Text="{Binding Query, Mode=TwoWay}" PlaceholderText="search: dock, finder, screenshots…" />
+        <TextBox Name="QueryBox" Classes="field" Margin="1,0" Text="{Binding Query, Mode=TwoWay}" PlaceholderText="search the settings library: dock, finder, screenshots…" />
       </Border>
       <TextBlock Grid.Row="1" Classes="dim" Text="↑↓ move · ↵ use this · esc back" />
       <ListBox Grid.Row="2" ItemsSource="{Binding Matches}" SelectedItem="{Binding SelectedTweak, Mode=TwoWay}" Focusable="False">
@@ -150,7 +150,8 @@
                    IsVisible="{Binding Problem, Converter={x:Static ObjectConverters.IsNotNull}}" />
       </Panel>
 
-      <!-- One line each for the runtime and installer rows, so a toolchain's form fits the box. -->
+      <!-- The runtime on one line; then who installs it, a list with the recommended one first, beside the facts that
+           tell the choices apart (below it when the box is narrow: AddItemView.Arrange), and why to choose it. -->
       <StackPanel IsVisible="{Binding IsToolchain}">
         <StackPanel Orientation="Horizontal">
           <TextBlock Name="RuntimeLabel" Classes="label" Width="11" Text="Runtime" />
@@ -169,30 +170,40 @@
             </ItemsControl.ItemTemplate>
           </ItemsControl>
         </StackPanel>
-        <StackPanel Orientation="Horizontal">
-          <TextBlock Name="InstallerLabel" Classes="label" Width="11" Text="Installed by" />
-          <ItemsControl ItemsSource="{Binding Installers}">
-            <ItemsControl.ItemsPanel>
-              <ItemsPanelTemplate>
-                <StackPanel Orientation="Horizontal" />
-              </ItemsPanelTemplate>
-            </ItemsControl.ItemsPanel>
+        <Grid Name="InstallerGrid" ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto">
+          <StackPanel>
+            <TextBlock Name="InstallerLabel" Classes="label" Text="Installed by" />
+            <ItemsControl ItemsSource="{Binding Installers}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="su:AddItemOption">
+                  <RadioButton Classes="kind" Focusable="False" IsChecked="{Binding IsSelected, Mode=TwoWay}">
+                    <StackPanel Orientation="Horizontal">
+                      <TextBlock Text="{Binding Label}" />
+                      <TextBlock Foreground="{DynamicResource Hc.OkFg}" Text=" (recommended)" IsVisible="{Binding IsRecommended}" />
+                    </StackPanel>
+                  </RadioButton>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+          <ItemsControl Name="FactsPanel" Grid.Column="1" Margin="3,0,0,0" ItemsSource="{Binding InstallerFacts}">
             <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="su:AddItemOption">
-                <RadioButton Classes="kind" Focusable="False" IsChecked="{Binding IsSelected, Mode=TwoWay}">
-                  <TextBlock Text="{Binding Label}" />
-                </RadioButton>
+              <DataTemplate x:DataType="su:InstallerFact">
+                <Grid ColumnDefinitions="10,*">
+                  <TextBlock Classes="dim" Text="{Binding Label}" />
+                  <TextBlock Grid.Column="1" TextTrimming="CharacterEllipsis" Text="{Binding Value}" />
+                </Grid>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
-        </StackPanel>
+        </Grid>
+        <TextBlock Foreground="{DynamicResource Hc.Accent100}" TextTrimming="CharacterEllipsis" Text="{Binding InstallerHelp}" />
         <StackPanel Orientation="Horizontal" IsVisible="{Binding IsFnm}">
           <TextBlock Name="FnmDefaultLabel" Classes="label" Width="11" Text="Default" />
           <CheckBox Classes="kind" Focusable="False" IsChecked="{Binding FnmDefault, Mode=TwoWay}">
             <TextBlock Text="fnm's default Node, where a machine has several" />
           </CheckBox>
         </StackPanel>
-        <TextBlock Classes="dim wrap" Height="2" Text="{Binding InstallerHelp}" />
       </StackPanel>
 
       <!-- The package picked, what it writes where, and which file when this machine's profile has one. -->
@@ -228,6 +239,15 @@
           <TextBox Name="VersionBox" Classes="field" Margin="1,0" Text="{Binding Version, Mode=TwoWay}" />
         </Border>
       </StackPanel>
+
+      <!-- A setting's two paths: one picked from this OS's settings library, or one written here. -->
+      <StackPanel IsVisible="{Binding ShowsLibrary}">
+        <TextBlock Name="LibraryLabel" Classes="label" Text="Pick from the library" />
+        <Border Name="LibraryFrame" Classes="field" BorderThickness="1">
+          <TextBlock Margin="1,0" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Hc.Accent100}" Text="{Binding LibraryText}" />
+        </Border>
+      </StackPanel>
+      <TextBlock Classes="value" Text="Write your own" IsVisible="{Binding IsSetting}" />
 
       <StackPanel IsVisible="{Binding ShowsId}">
         <TextBlock Name="IdLabel" Classes="label" Text="Id: a short name, unique in the spec" />

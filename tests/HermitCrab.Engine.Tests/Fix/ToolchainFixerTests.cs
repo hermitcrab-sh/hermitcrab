@@ -154,6 +154,6 @@ public sealed class ToolchainFixerTests
         var plan = await new Fixer().PlanAsync([Result(ToolchainInstaller.Fnm, "node", ItemState.Missing, ItemState.Missing)], Context(Repo(MiseScript)));
 
         plan.Refused.Should().ContainSingle().Which.Summary.Should().Be(
-            "Can't fix: No chezmoi script in the source repo installs it: .chezmoiscripts/run_onchange_after_install-node-fnm.sh.tmpl isn't there. Adding the toolchain from Add item writes it.");
+            "Can't fix: No chezmoi script in the source repo installs it: .chezmoiscripts/run_onchange_after_install-node-fnm.sh.tmpl isn't there. Adding the toolchain from Add packages, toolchains or settings (a) writes it.");
     }
 }

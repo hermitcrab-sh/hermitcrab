@@ -42,7 +42,7 @@ WinGet, not something HermitCrab copies. It works the way the Brewfile does:
   `MISE_ENV` set, a second place to keep the profile. A tool another profile's machines get isn't listed here at
   all, where a `Brewfile.<profile>` package shows as "can't check here".
 - **Toolchains:** a `kind: toolchain` item with `via: mise` *is* the runtime's `[tools]` entry. The catalog joins
-  them, so it's one item, checked and fixed as above, and adding it from Add item writes the entry into the config's
+  them, so it's one item, checked and fixed as above, and adding it from Add packages, toolchains or settings (`a`) writes the entry into the config's
   source. See [Toolchains](how-it-works.md#toolchains-who-installs-a-runtime) for fnm and the official installers.
 - **Starting a repo from this machine:** when mise is installed and has a config, the draft names it among the
   dotfiles to `chezmoi add` (it can hold secrets in `[env]`, so it's never copied unasked) and writes the install

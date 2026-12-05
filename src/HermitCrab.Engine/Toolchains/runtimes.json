@@ -4,7 +4,9 @@
   "via: mise | fnm | official is a choice the spec can make; an install with no via is only ever found, as another install.",
   "Placeholders: {home}, {localappdata}, {appdata}, {programfiles} in paths and probes; {version} and {channel} (a bare major gets .0) in script lines; {name}, {tool} and {version} in a tool's remove.",
   "A path ending in a separator is a directory prefix; any other path is one file, matched after following links.",
-  "Sources for every installer are in docs/how-it-works.md, under Toolchains."
+  "Sources for every installer are in docs/how-it-works.md, under Toolchains.",
+  "recommendedOn names the OSes a choice is the one HermitCrab recommends on: one per runtime and OS. why is the picker's line on it; facts are what the picker compares, the same six for every choice.",
+  "idParts: how many of a version's numbers make the major in the id the picker suggests (python-3.13 for 3.13.1); 1 when left out."
  ],
  "tools": {
   "homebrew": {
@@ -120,15 +122,23 @@
    "installs": [
     {
      "via": "mise", "os": ["macos", "linux", "windows"], "owner": "mise", "mise": "node", "needsTool": "mise",
+     "why": "Fine if mise already runs your other tools: one config for every runtime.",
+     "facts": {"where": "mise's own directory, per user", "versions": "per project (mise.toml) or global", "updates": "mise upgrade", "admin": "no", "tools": "on PATH where mise is activated", "shell": "mise activate in your profile"},
      "description": "A [tools] entry in mise's config; mise installs it and puts it on PATH where mise is activated."
     },
     {
      "via": "fnm", "os": ["macos", "linux"], "owner": "fnm", "script": "install-node-fnm", "needsTool": "fnm",
+     "recommendedOn": ["macos", "linux"],
+     "why": "Built for Node: fast, and each project's .nvmrc or .node-version picks its own.",
+     "facts": {"where": "fnm's own directory, per user", "versions": "per project (.nvmrc) or fnm's default", "updates": "fnm install a newer version", "admin": "no", "tools": "on PATH through fnm env; IDEs may need it", "shell": "fnm env in your profile"},
      "description": "fnm install and fnm default; each project's .nvmrc or .node-version can pick its own.",
      "shell": "eval \"$(fnm env --use-on-cd --shell zsh)\" in ~/.zshrc (bash: --shell bash, in ~/.bashrc), so the shell finds fnm's Node."
     },
     {
      "via": "fnm", "os": ["windows"], "owner": "fnm", "script": "install-node-fnm", "needsTool": "fnm",
+     "recommendedOn": ["windows"],
+     "why": "Built for Node: fast, and each project's .nvmrc or .node-version picks its own.",
+     "facts": {"where": "fnm's own directory, per user", "versions": "per project (.nvmrc) or fnm's default", "updates": "fnm install a newer version", "admin": "no", "tools": "on PATH through fnm env; IDEs may need it", "shell": "fnm env in your $PROFILE"},
      "description": "fnm install and fnm default; each project's .nvmrc or .node-version can pick its own.",
      "shell": "fnm env --use-on-cd --shell powershell | Out-String | Invoke-Expression in your PowerShell $PROFILE."
     },
@@ -140,6 +150,8 @@
     },
     {
      "via": "official", "os": ["macos"], "owner": "nodejs.org's .pkg installer", "script": "install-node-official", "sudo": true,
+     "why": "One Node for everyone on the Mac: no switching, and npm -g needs sudo.",
+     "facts": {"where": "/usr/local, for every user", "versions": "one version only", "updates": "a newer .pkg from nodejs.org", "admin": "yes, and again for npm -g", "tools": "everything finds /usr/local/bin/node", "shell": "nothing: /usr/local/bin is on PATH"},
      "description": "nodejs.org's .pkg, into /usr/local. It needs your password, so its fix is run in a terminal.",
      "probe": { "command": ["pkgutil", "--pkg-info", "org.nodejs.node.pkg"], "pattern": "^version: (\\S+)" },
      "paths": ["/usr/local/bin/node"],
@@ -153,15 +165,22 @@
    "command": "python3",
    "commandWindows": "python",
    "versions": ["3.14", "3.13"],
+   "idParts": 2,
    "brew": ["python@*"],
    "ignorePaths": ["/usr/bin/python3", "{localappdata}\\Microsoft\\WindowsApps\\"],
    "installs": [
     {
      "via": "mise", "os": ["macos", "linux", "windows"], "owner": "mise", "mise": "python", "needsTool": "mise",
+     "recommendedOn": ["macos", "linux"],
+     "why": "Prebuilt CPython per user: no password, and a version per project if needed.",
+     "facts": {"where": "mise's own directory, per user", "versions": "per project (mise.toml) or global", "updates": "mise upgrade", "admin": "no", "tools": "on PATH where mise is activated", "shell": "mise activate in your profile"},
      "description": "A [tools] entry in mise's config; mise installs a prebuilt CPython and puts it on PATH where mise is activated."
     },
     {
      "via": "official", "os": ["windows"], "owner": "the Python install manager", "script": "install-python-manager",
+     "recommendedOn": ["windows"],
+     "why": "python.org's own way on Windows: per user, several versions, py to pick one.",
+     "facts": {"where": "%LocalAppData%\\Python, per user", "versions": "side by side; py -3.13 picks one", "updates": "pymanager install --update", "admin": "once, for the install manager", "tools": "py and IDEs find it", "shell": "its bin folder on your user PATH"},
      "description": "python.org's Python install manager, from its MSI (an administrator installs it once), then pymanager install, per user into %LocalAppData%\\Python.",
      "shell": "%LocalAppData%\\Python\\bin on your user PATH, where pymanager puts python3 and python3.<minor>: [Environment]::SetEnvironmentVariable('Path', \"$env:LOCALAPPDATA\\Python\\bin;\" + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User'). py works without it.",
      "probe": { "command": ["pymanager", "list", "--only-managed", "--format=jsonl"], "pattern": "\"tag\": \"([^\"]+)\"", "alternatives": ["{programfiles}\\PyManager\\pymanager.exe"] },
@@ -175,6 +194,8 @@
     },
     {
      "via": "official", "os": ["macos"], "owner": "python.org's .pkg installer", "script": "install-python-official", "sudo": true,
+     "why": "python.org's framework build for every user; needs your password each update.",
+     "facts": {"where": "/Library/Frameworks, for every user", "versions": "one per minor, side by side", "updates": "a newer .pkg from python.org", "admin": "yes", "tools": "IDEs find the framework build", "shell": "nothing: links in /usr/local/bin"},
      "description": "python.org's .pkg, into /Library/Frameworks, leaving your shell profile alone. Needs your password: its fix runs in a terminal.",
      "probe": { "command": ["pkgutil", "--pkgs"], "pattern": "^org\\.python\\.Python\\.PythonFramework-(\\S+)$" },
      "paths": ["/Library/Frameworks/Python.framework/"],
@@ -192,10 +213,15 @@
    "installs": [
     {
      "via": "mise", "os": ["macos", "linux", "windows"], "owner": "mise", "mise": "dotnet", "needsTool": "mise",
+     "why": "Fine for versions per project; IDEs need DOTNET_ROOT pointing at mise's copy.",
+     "facts": {"where": "mise's own directory, per user", "versions": "per project (mise.toml) or global", "updates": "mise upgrade", "admin": "no", "tools": "IDEs and workloads need DOTNET_ROOT set", "shell": "mise activate; DOTNET_ROOT to manage"},
      "description": "A [tools] entry in mise's config; mise installs the SDK and puts it on PATH where mise is activated."
     },
     {
      "via": "official", "os": ["windows"], "owner": "Microsoft's installer, through WinGet", "winget": "Microsoft.DotNet.SDK.{version}",
+     "recommendedOn": ["windows"],
+     "why": "Microsoft's own SDK, where Visual Studio, Rider and dotnet workload look.",
+     "facts": {"where": "C:\\Program Files\\dotnet, for every user", "versions": "SDKs side by side; global.json picks", "updates": "winget upgrade, or Microsoft Update", "admin": "yes, through WinGet", "tools": "where IDEs and dotnet workload look", "shell": "nothing: it's on PATH"},
      "description": "WinGet's Microsoft.DotNet.SDK.<major>, Microsoft's installer, in the WinGet configuration.",
      "probe": { "command": ["{programfiles}\\dotnet\\dotnet.exe", "--list-sdks"], "pattern": "^(\\S+) \\[" },
      "paths": ["{programfiles}\\dotnet\\"],
@@ -204,6 +230,9 @@
     {
      "via": "official", "variant": "system", "default": true, "os": ["macos"], "owner": "Microsoft's .pkg installer", "script": "install-dotnet-pkg", "sudo": true,
      "receipt": "com.microsoft.dotnet",
+     "recommendedOn": ["macos"],
+     "why": "Where IDEs, dotnet workload and docs expect the SDK; mise suits per-project use.",
+     "facts": {"where": "/usr/local/share/dotnet, for every user", "versions": "SDKs side by side; global.json picks", "updates": "a newer .pkg from Microsoft", "admin": "yes", "tools": "where IDEs and dotnet workload look", "shell": "nothing: /etc/paths.d puts it on PATH"},
      "description": "Microsoft's .pkg, system-wide into /usr/local/share/dotnet, where IDEs like Rider look. Needs your password: its fix runs in a terminal.",
      "probe": { "command": ["/usr/local/share/dotnet/dotnet", "--list-sdks"], "pattern": "^(\\S+) \\[" },
      "paths": ["/usr/local/share/dotnet/"],
@@ -211,6 +240,9 @@
     },
     {
      "via": "official", "variant": "user", "os": ["macos", "linux"], "owner": "Microsoft's dotnet-install script", "script": "install-dotnet-official",
+     "recommendedOn": ["linux"],
+     "why": "Microsoft's script, no password; IDEs and workloads need pointing at ~/.dotnet.",
+     "facts": {"where": "~/.dotnet, per user", "versions": "SDKs side by side; global.json picks", "updates": "run dotnet-install again", "admin": "no", "tools": "IDEs and workloads need pointing at it", "shell": "DOTNET_ROOT and PATH in your profile"},
      "description": "Microsoft's dotnet-install.sh, per user into ~/.dotnet: no password. IDEs may need pointing at ~/.dotnet.",
      "shell": "export DOTNET_ROOT=$HOME/.dotnet and export PATH=$PATH:$DOTNET_ROOT:$DOTNET_ROOT/tools in ~/.zshrc or ~/.zprofile, as Microsoft's docs give them.",
      "probe": { "command": ["{home}/.dotnet/dotnet", "--list-sdks"], "pattern": "^(\\S+) \\[" },
@@ -230,15 +262,21 @@
    "name": "Rust",
    "command": "rustc",
    "versions": ["stable"],
+   "idParts": 2,
    "brew": ["rust"],
    "installs": [
     {
      "via": "mise", "os": ["macos", "linux", "windows"], "owner": "mise", "mise": "rust", "needsTool": "mise",
+     "why": "Works, but it runs rustup underneath, into the same ~/.cargo.",
+     "facts": {"where": "mise's own directory, per user", "versions": "per project (mise.toml) or global", "updates": "mise upgrade", "admin": "no", "tools": "cargo and IDEs find ~/.cargo", "shell": "mise activate in your profile"},
      "description": "A [tools] entry in mise's config; mise installs the toolchain through rustup, in rustup's own ~/.cargo."
     },
     {
      "via": "official", "os": ["windows"], "owner": "rustup, through WinGet", "winget": "Rustlang.Rustup", "versions": ["stable"],
      "sharedWith": ["mise"],
+     "recommendedOn": ["windows"],
+     "why": "rustup is the Rust project's own installer: toolchains, components and targets.",
+     "facts": {"where": "~\\.cargo and ~\\.rustup, per user", "versions": "rust-toolchain.toml per project", "updates": "rustup update", "admin": "no", "tools": "where cargo, IDEs and rust-analyzer look", "shell": "nothing: rustup puts it on PATH"},
      "description": "WinGet's Rustlang.Rustup, which runs rustup-init -y: rustup and the stable toolchain.",
      "probe": { "command": ["{home}\\.cargo\\bin\\rustup.exe", "toolchain", "list"], "pattern": "^(\\S+)" },
      "paths": ["{home}\\.cargo\\bin\\"],
@@ -246,6 +284,9 @@
     },
     {
      "via": "official", "os": ["macos", "linux"], "owner": "rustup", "script": "install-rust-official", "sharedWith": ["mise"],
+     "recommendedOn": ["macos", "linux"],
+     "why": "rustup is the Rust project's own installer: toolchains, components and targets.",
+     "facts": {"where": "~/.cargo and ~/.rustup, per user", "versions": "rust-toolchain.toml per project", "updates": "rustup update", "admin": "no", "tools": "where cargo, IDEs and rust-analyzer look", "shell": ". ~/.cargo/env in your profile"},
      "description": "rustup-init from sh.rustup.rs, per user into ~/.cargo and ~/.rustup: no password.",
      "shell": ". \"$HOME/.cargo/env\" in your shell profile (the script leaves your profile alone).",
      "probe": { "command": ["{home}/.cargo/bin/rustup", "toolchain", "list"], "pattern": "^(\\S+)" },
