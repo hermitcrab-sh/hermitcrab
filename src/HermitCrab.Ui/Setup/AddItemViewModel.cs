@@ -24,7 +24,7 @@ public enum AddItemField
     /// <summary>A package's row: the one picked, or where ↵ starts the search.</summary>
     Package,
 
-    /// <summary>A package's For row: this machine's profile's file or the shared one.</summary>
+    /// <summary>A package's For row: the shared file, or a profile's (this machine's or another's).</summary>
     Destination,
 
     /// <summary>A setting's first path: where ↵ opens the settings library.</summary>

@@ -60,7 +60,8 @@ public sealed partial class AddItemViewModel
         nameof(VersionLabel), nameof(Hint))]
     private PackageHit? _package;
 
-    /// <summary>Where <see cref="Package"/> can go: this machine's profile's file and the shared one, or just one.</summary>
+    /// <summary>Where <see cref="Package"/> can go: the shared file, then this machine's profile's and the repo's other
+    /// profiles', or just the one.</summary>
     public ObservableCollection<AddItemOption> Destinations { get; } = [];
 
     [ObservableProperty]
@@ -90,6 +91,7 @@ public sealed partial class AddItemViewModel
     /// <summary>What ↵ will write, and where.</summary>
     public string? PackageWrites => Package is { } hit && Destination?.Value is PackageDestination where
         ? $"Writes {RepoActions.PackageEntry(hit.Ref, Version)} to {where.File}{(Note.Trim().Length > 0 ? $", and its note to {SpecLoader.FileName}" : "")}."
+            + (where.ThisMachine ? "" : $" Nothing is installed here: it's for {where.Profile} machines.")
         : null;
 
     /// <summary>The highlighted result's first footer line: its name, source, version and installs.</summary>
@@ -276,24 +278,41 @@ public sealed partial class AddItemViewModel
         Destinations.Clear();
         foreach (var where in destinations)
         {
-            Destinations.Add(new AddItemOption(o => ReferenceEquals(o, Destination), o => Destination = o,
-                where.Profile is { } profile ? $"{profile} machines ({where.File})" : destinations.Count > 1 ? $"every machine ({where.File})" : where.File, where));
+            Destinations.Add(new AddItemOption(o => ReferenceEquals(o, Destination), o => Destination = o, DestinationLabel(where, destinations.Count), where));
         }
 
-        Destination = Destinations[0];
+        // This machine's profile's file is where it goes unless the user says otherwise, as before other profiles were offered.
+        Destination = Destinations.FirstOrDefault(d => d.Value is PackageDestination { Profile: not null, ThisMachine: true }) ?? Destinations[0];
         Version = hit.Ref.Kind == PackageSourceKind.Mise ? "latest" : "";
         Package = hit;
-        Problem = hit.ListedIn is { } file ? $"{hit.Id} is already in {file}." : RepoActions.WingetRefusal(hit.Ref);
+        Problem = PackageProblem();
         IsSearchingPackages = false;
         OnPropertyChanged(nameof(ShowsDestinations));
         Focus = AddItemField.Note;
     }
+
+    // "every machine (Brewfile)", "standard machines, like this one (Brewfile.standard)", "minimal-dev machines
+    // (Brewfile.minimal-dev)"; just the file when it's the only choice.
+    private static string DestinationLabel(PackageDestination where, int count) => where.Profile is { } profile
+        ? $"{profile} machines{(where.ThisMachine ? ", like this one" : "")} ({where.File})"
+        : count > 1 ? $"every machine ({where.File})" : where.File;
+
+    // What stops the package going where the For row says: listed there already (another profile's listing doesn't),
+    // or a WinGet package the configuration can't take.
+    private string? PackageProblem() => Package is { } hit && Destination?.Value is PackageDestination where
+        ? _actions.AlreadyListed(hit, where) ?? RepoActions.WingetRefusal(hit.Ref)
+        : null;
 
     partial void OnDestinationChanged(AddItemOption? value)
     {
         foreach (var destination in Destinations)
         {
             destination.Refresh();
+        }
+
+        if (Package is not null)
+        {
+            Problem = PackageProblem();
         }
     }
 

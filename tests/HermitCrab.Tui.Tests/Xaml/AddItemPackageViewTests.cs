@@ -96,8 +96,11 @@ public sealed class AddItemPackageViewTests
 
         screen.Find("Add a package").Should().NotBeNull();
         screen.Find("ripgrep · Homebrew formula · 15.2.0 · installed").Should().NotBeNull();
-        screen.Find("work machines (Brewfile.work)").Should().NotBeNull();
-        screen.Find("every machine (Brewfile)").Should().NotBeNull();
+        var shared = screen.Find("every machine (Brewfile)");
+        var work = screen.Find("work machines, like this one (Brewfile.work)");
+        shared.Should().NotBeNull();
+        work.Should().NotBeNull();
+        work!.Value.Y.Should().Be(shared!.Value.Y + 1, "the For row lists one file a line, the shared one first, as a repo can have several profiles");
         screen.Find("Note: optional").Should().NotBeNull("the note fits in the box below the package's rows");
         screen.Find("Id: a short name").Should().BeNull("a package's id is its name");
     }

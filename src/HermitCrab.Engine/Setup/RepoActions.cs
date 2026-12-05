@@ -26,7 +26,9 @@ public sealed record GitHubAccount(bool Installed, string? Login);
 /// <summary>A file a package can be added to.</summary>
 /// <param name="File">Its name in the repo (<c>Brewfile</c>, <c>Brewfile.work</c>), or "mise's config".</param>
 /// <param name="Profile">The profile it's for; null when it's every machine's.</param>
-public sealed record PackageDestination(string File, string? Profile);
+/// <param name="ThisMachine">It applies to this machine: the shared file, or this machine's profile's. Another profile's
+/// installs nothing here, and its packages show as "can't check here".</param>
+public sealed record PackageDestination(string File, string? Profile, bool ThisMachine = true);
 
 /// <summary>
 /// What a new user does next with a spec repo: bring in dotfiles, save it, add what chezmoi can't see. Each is an
@@ -457,9 +459,9 @@ public sealed partial class RepoActions(Workspace workspace)
     /// <summary>A search across this machine's package managers, for <see cref="AddPackageAsync"/> to add what it finds.</summary>
     public PackageSearch NewPackageSearch() => PackageSearch.For(workspace);
 
-    /// <summary>Where a package a search found can go, the first being where it goes unless the user says otherwise:
-    /// this machine's profile's file when it has a profile and the repo has the shared file beside it (the install
-    /// script runs both), then the shared file. mise's config has no profile files: a template's <c>if</c> does that.</summary>
+    /// <summary>Where a package a search found can go: the shared file first, then, when the repo has the shared file
+    /// beside them (the install script runs both), this machine's profile's file and each of the repo's other profiles'.
+    /// A repo with no profiles has only the shared file. mise's config has no profile files: a template's <c>if</c> does that.</summary>
     public async Task<IReadOnlyList<PackageDestination>> PackageDestinationsAsync(PackageRef package, CancellationToken ct = default)
     {
         if (package.Backend == PackageBackend.Mise)
@@ -469,13 +471,35 @@ public sealed partial class RepoActions(Workspace workspace)
 
         var brew = package.Backend == PackageBackend.Brew;
         var shared = new PackageDestination(brew ? Workspace.BrewfileName : Workspace.WingetConfigurationName, null);
-        if (workspace.Profile is not { } profile || !Profiles.IsValidName(profile)
+        var here = workspace.Profile is { } own && Profiles.IsValidName(own) ? own : null;
+        var profiles = Workspace.ProfileFileProfiles(here, workspace.RepoProfiles, [], Context.Target.Os).ToList();
+        if (profiles.Count == 0
             || await Context.Transport.ReadFileAsync(BackendResults.Combine(Context.SourceDirectory, shared.File, Context.Target), ct).ConfigureAwait(false) is null)
         {
             return [shared];
         }
 
-        return [new PackageDestination(brew ? Profiles.BrewfileName(profile) : Profiles.WingetConfigurationName(profile), profile), shared];
+        return [shared, .. profiles.Select(p => new PackageDestination(brew ? Profiles.BrewfileName(p) : Profiles.WingetConfigurationName(p), p, ThisMachine: p == here))];
+    }
+
+    /// <summary>Why <paramref name="package"/> can't go in <paramref name="destination"/> because the repo lists it
+    /// already, or null when it can: the shared file is every machine's, so a package there is refused everywhere, and
+    /// one in profiles' files is refused for those profiles and the shared file, but can go in another profile's too
+    /// (the catalog makes it one item for each profile that lists it).</summary>
+    public string? AlreadyListed(PackageHit package, PackageDestination destination)
+    {
+        if (PackageSearch.Listing(workspace.Items, package) is not { } listed)
+        {
+            return null;
+        }
+
+        // No profiles means the shared file lists it (with or without a profile's file too): it's every machine's already.
+        if (destination.Profile is { } profile && listed.Item.Profiles.Count > 0)
+        {
+            return listed.Item.Profiles.Contains(profile, StringComparer.Ordinal) ? $"{package.Id} is already in {destination.File}." : null;
+        }
+
+        return $"{package.Id} is already in {PackageSearch.ListedIn(listed)}.";
     }
 
     // The Python install manager's ids in WinGet: the Store's, and winget's own. Both are its MSIX package.
@@ -556,9 +580,9 @@ public sealed partial class RepoActions(Workspace workspace)
             return new SetupResult(refused);
         }
 
-        if (PackageSearch.Listing(workspace.Items, package) is { } listed)
+        if (AlreadyListed(package, destination) is { } listed)
         {
-            return new SetupResult($"{id} is already in {PackageSearch.ListedIn(listed)}.");
+            return new SetupResult(listed);
         }
 
         version = string.IsNullOrWhiteSpace(version) ? "latest" : version.Trim();
@@ -628,7 +652,9 @@ public sealed partial class RepoActions(Workspace workspace)
             summary.Append($" Also wrote {string.Join(", ", extra)}.");
         }
 
-        summary.Append(package.Installed == true ? " It's installed here already." : " It shows as missing until f installs it.");
+        summary.Append(!destination.ThisMachine
+            ? $" Nothing is installed here: it's for {destination.Profile} machines, so here it shows as \"can't check here\"."
+            : package.Installed == true ? " It's installed here already." : " It shows as missing until f installs it.");
         return new SetupResult(null, summary.Append(noteLeftOut).ToString());
     }
 

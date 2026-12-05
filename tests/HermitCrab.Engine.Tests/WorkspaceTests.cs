@@ -1,3 +1,5 @@
+using HermitCrab.Engine.Search;
+using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Tests.Fixtures;
@@ -246,6 +248,32 @@ var on = new DateOnly(2026, 10, 29);
         results["docker-signin"].Should().Be((ItemState.CantCheckHere, "Only for the standard profile; this machine is minimal-dev."));
         results["slack"].Should().Be((ItemState.CantCheckHere, "Only for the standard profile; this machine is minimal-dev."));
         results["shared-step"].State.Should().Be(ItemState.Manual);
+    }
+
+    [TestMethod]
+    public async Task A_package_added_for_another_profile_creates_its_brewfile_and_is_cant_check_here()
+    {
+        var transport = Repo(ProfileSpec)
+            .WithFile("/repo/.chezmoi.toml.tmpl", Profiles.Template(["standard", "minimal-dev"]))
+            .Expect(c => Chezmoi(c, "data"), Results.Ok("""{"profile":"standard"}"""));
+        var actions = new RepoActions((await Workspace.LoadAsync(transport)).Workspace!);
+        var jq = new PackageRef(PackageSourceKind.BrewFormula, "jq");
+
+        var destinations = await actions.PackageDestinationsAsync(jq);
+        var result = await actions.AddPackageAsync(new PackageHit(jq, "jq"), destinations[^1]);
+
+        destinations[^1].Should().Be(new PackageDestination("Brewfile.minimal-dev", "minimal-dev", ThisMachine: false));
+        result.Problem.Should().BeNull();
+        result.Summary.Should().StartWith("Added brew \"jq\" to Brewfile.minimal-dev.")
+            .And.EndWith("Nothing is installed here: it's for minimal-dev machines, so here it shows as \"can't check here\".");
+        transport.Files["/repo/Brewfile.minimal-dev"].Should().Be("brew \"jq\"\n");
+        transport.Files.Should().NotContainKey("/repo/Brewfile.standard");
+        var reloaded = (await Workspace.LoadAsync(transport)).Workspace!;
+        var item = reloaded.Items.Single(i => i.Id == "jq");
+        (await reloaded.CheckAsync([item]).ToListAsync()).Single().Should().BeEquivalentTo(new
+        {
+            State = ItemState.CantCheckHere, Summary = "Only for the minimal-dev profile; this machine is standard.",
+        });
     }
 
     [TestMethod]

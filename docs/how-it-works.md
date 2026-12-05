@@ -416,9 +416,11 @@ mention Firefox.
   that isn't in the repo is refused, since chezmoi would replace it.
 - a note, when one is typed: a `kind: package` item in `hermitcrab.yaml` with its `backend:`.
 
-On a machine with a profile, the profile's file (`Brewfile.work`, `configuration.work.dsc.yaml`) is the first choice, with
-the shared file beside it; it's created with its `.chezmoiignore` pattern when the repo has none. It's offered only when the
-repo has the shared file, which the install script runs first. mise's config has no profile files. A repo with no
+In a repo with profiles, the For row lists every machine (the shared file), then this machine's profile's file
+(`Brewfile.work`, `configuration.work.dsc.yaml`), marked as this one and chosen, then each of the repo's other profiles'. A
+profile's file is created with its `.chezmoiignore` pattern when the repo has none, and is offered only when the repo has the
+shared file, which the install script runs first. Another profile's file installs nothing here: its package shows as "can't
+check here", and the confirmation says so. mise's config has no profile files. A repo with no
 Brewfile or WinGet configuration yet gets one, with its `.chezmoiignore` line and the
 `run_onchange_before_install-packages` script, so packages install before the rest of an apply.
 
@@ -518,6 +520,8 @@ machine's own config.
   `configuration.<profile>.dsc.yaml`. Each file is checked with its own `brew bundle check` (or `winget configure
   test`). A profile file's packages are only for that profile: on another machine they show as "can't check here".
   Versions are the machine's, read once, so a profile's packages show theirs like the shared file's.
+- **Adding a package** offers every machine's file, this machine's profile's, and each other profile's, so a `minimal-dev`
+  package can be added from a `standard` Mac. Nothing is installed for another profile; it shows here as "can't check here".
 - **mise's tools** have no profile file: the config is a dotfile, so make it a template and put a profile's tools
   inside `{{ if eq .profile "work" }}…{{ end }}`. HermitCrab reads it as rendered for this machine, so another
   profile's tools aren't listed here at all, rather than showing as "can't check here". (mise's own

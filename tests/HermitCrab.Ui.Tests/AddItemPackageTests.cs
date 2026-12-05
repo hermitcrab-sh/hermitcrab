@@ -46,9 +46,9 @@ public sealed class AddItemPackageTests
 
     private sealed class Rig
     {
-        public Rig(string? profile = null, IReadOnlyList<CatalogItem>? items = null)
+        public Rig(string? profile = null, IReadOnlyList<CatalogItem>? items = null, IReadOnlyList<string>? repoProfiles = null)
         {
-            Status = StatusRig.Build(profile: profile, items: items);
+            Status = StatusRig.Build(profile: profile, items: items, repoProfiles: repoProfiles);
             Status.Transport.WithFile("/repo/hermitcrab.yaml", "items: []\n").WithFile("/repo/Brewfile", "brew \"git\"\n")
                 .Expect(c => c.Arguments.Contains("source-path"), Results.Ok("/repo/dot_config/mise/config.toml\n"))
                 .WithFile("/repo/dot_config/mise/config.toml", "[tools]\n");
@@ -206,23 +206,78 @@ public sealed class AddItemPackageTests
         AddItemViewModel.Popularity(installs).Should().Be(expected);
 
     [TestMethod]
-    public async Task With_a_profile_its_file_is_the_first_choice_and_the_for_row_can_pick_the_shared_one()
+    public async Task With_a_profile_its_file_is_the_one_chosen_and_the_for_row_can_pick_the_shared_one()
     {
         var rig = new Rig("work");
         await rig.PickAsync(Ripgrep);
 
         rig.Form.ShowsDestinations.Should().BeTrue();
-        rig.Form.Destinations.Select(d => d.Label).Should().Equal("work machines (Brewfile.work)", "every machine (Brewfile)");
+        rig.Form.Destinations.Select(d => d.Label).Should().Equal("every machine (Brewfile)", "work machines, like this one (Brewfile.work)");
+        rig.Form.Destination.Should().BeSameAs(rig.Form.Destinations[1]);
         rig.Form.Hint.Should().StartWith("↵ add to Brewfile.work");
         rig.Form.Move(-1);
         rig.Form.Focus.Should().Be(AddItemField.Destination);
         rig.Form.IsTyping.Should().BeFalse();
-        rig.Form.MoveChoice(1);
+        rig.Form.MoveChoice(-1);
 
         await rig.Form.AddAsync();
 
         rig.File("Brewfile").Should().EndWith("brew \"ripgrep\"\n");
         rig.Status.Transport.Files.Should().NotContainKey("/repo/Brewfile.work");
+    }
+
+    [TestMethod]
+    public async Task The_for_row_offers_every_machine_then_this_machines_profile_then_the_repos_others()
+    {
+        var rig = new Rig("standard", repoProfiles: ["minimal-dev", "standard", "travel"]);
+        await rig.PickAsync(Ripgrep);
+
+        rig.Form.Destinations.Select(d => d.Label).Should().Equal(
+            "every machine (Brewfile)",
+            "standard machines, like this one (Brewfile.standard)",
+            "minimal-dev machines (Brewfile.minimal-dev)",
+            "travel machines (Brewfile.travel)");
+        rig.Form.Destination!.Label.Should().Be("standard machines, like this one (Brewfile.standard)");
+        rig.Form.PackageWrites.Should().Be("Writes brew \"ripgrep\" to Brewfile.standard.");
+    }
+
+    [TestMethod]
+    public async Task A_package_for_another_profile_goes_in_its_new_file_and_says_its_cant_check_here()
+    {
+        var rig = new Rig("standard", repoProfiles: ["standard", "minimal-dev"]);
+        await rig.PickAsync(Ripgrep);
+        rig.Form.Focus = AddItemField.Destination;
+
+        rig.Form.MoveChoice(1);
+
+        rig.Form.Destination!.Label.Should().Be("minimal-dev machines (Brewfile.minimal-dev)");
+        rig.Form.Focus = AddItemField.Note;
+        rig.Form.Hint.Should().StartWith("↵ add to Brewfile.minimal-dev");
+        rig.Form.PackageWrites.Should().Be("Writes brew \"ripgrep\" to Brewfile.minimal-dev. Nothing is installed here: it's for minimal-dev machines.");
+
+        await rig.Form.AddAsync();
+
+        rig.Form.Problem.Should().BeNull();
+        rig.Finished.Single().Should().StartWith("Added brew \"ripgrep\" to Brewfile.minimal-dev.")
+            .And.EndWith("Nothing is installed here: it's for minimal-dev machines, so here it shows as \"can't check here\".");
+        rig.File("Brewfile.minimal-dev").Should().Be("brew \"ripgrep\"\n");
+        rig.File("Brewfile").Should().Be("brew \"git\"\n");
+        rig.Status.Transport.Files.Should().NotContainKey("/repo/Brewfile.standard");
+    }
+
+    [TestMethod]
+    public async Task A_repo_with_no_profiles_has_no_for_row_and_adds_to_the_shared_file()
+    {
+        var rig = new Rig();
+        await rig.PickAsync(Ripgrep);
+
+        rig.Form.ShowsDestinations.Should().BeFalse();
+        rig.Form.Destinations.Select(d => d.Label).Should().Equal("Brewfile");
+
+        await rig.Form.AddAsync();
+
+        rig.File("Brewfile").Should().Be("brew \"git\"\nbrew \"ripgrep\"\n");
+        rig.Finished.Single().Should().EndWith("It shows as missing until f installs it.");
     }
 
     [TestMethod]
@@ -281,6 +336,25 @@ public sealed class AddItemPackageTests
 
         rig.Finished.Should().BeEmpty();
         rig.Form.Problem.Should().Be("ripgrep is already in Brewfile.");
+    }
+
+    [TestMethod]
+    public async Task A_result_in_this_profiles_file_is_refused_there_but_can_go_in_another_profiles()
+    {
+        var listed = new CatalogItem(new SpecItem("ripgrep", ItemKind.Package) { Backend = PackageBackend.Brew, Profiles = ["standard"] },
+            new NativeEntry("ripgrep") { Subtype = "brew", File = "Brewfile.standard", Profile = "standard" });
+        var rig = new Rig("standard", [listed], ["standard", "minimal-dev"]);
+        await rig.PickAsync(Ripgrep);
+
+        rig.Form.Problem.Should().Be("ripgrep is already in Brewfile.standard.");
+        rig.Form.Focus = AddItemField.Destination;
+        rig.Form.MoveChoice(1);
+        rig.Form.Problem.Should().BeNull();
+
+        await rig.Form.AddAsync();
+
+        rig.Finished.Single().Should().StartWith("Added brew \"ripgrep\" to Brewfile.minimal-dev.");
+        rig.File("Brewfile.minimal-dev").Should().Be("brew \"ripgrep\"\n");
     }
 
     [TestMethod]

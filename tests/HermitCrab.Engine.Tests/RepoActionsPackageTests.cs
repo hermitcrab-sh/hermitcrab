@@ -61,15 +61,15 @@ public sealed class RepoActionsPackageTests
     }
 
     [TestMethod]
-    public async Task With_a_profile_its_brewfile_comes_first_and_is_created_with_its_ignore_pattern()
+    public async Task With_a_profile_its_brewfile_follows_the_shared_one_and_is_created_with_its_ignore_pattern()
     {
         var transport = Repo();
         var actions = Build(transport, "work");
 
         var destinations = await actions.PackageDestinationsAsync(new PackageRef(PackageSourceKind.BrewFormula, "jq"));
-        var result = await actions.AddPackageAsync(Hit(PackageSourceKind.BrewFormula, "jq"), destinations[0]);
+        var result = await actions.AddPackageAsync(Hit(PackageSourceKind.BrewFormula, "jq"), destinations[1]);
 
-        destinations.Should().Equal(new PackageDestination("Brewfile.work", "work"), new PackageDestination("Brewfile", null));
+        destinations.Should().Equal(new PackageDestination("Brewfile", null), new PackageDestination("Brewfile.work", "work"));
         result.Summary.Should().StartWith("Added brew \"jq\" to Brewfile.work.");
         transport.Files["/repo/Brewfile.work"].Should().Be("brew \"jq\"\n");
         transport.Files[Brewfile].Should().Be("brew \"git\"\n");
@@ -85,6 +85,60 @@ public sealed class RepoActionsPackageTests
         (await actions.PackageDestinationsAsync(new PackageRef(PackageSourceKind.BrewFormula, "jq"))).Should().Equal(new PackageDestination("Brewfile", null));
         (await actions.PackageDestinationsAsync(new PackageRef(PackageSourceKind.Mise, "jq"))).Should().Equal(new PackageDestination("mise's config", null));
         (await Build(Repo(), "../x").PackageDestinationsAsync(new PackageRef(PackageSourceKind.BrewFormula, "jq"))).Should().HaveCount(1);
+    }
+
+    [TestMethod]
+    public async Task A_repo_with_no_profiles_offers_only_the_shared_file()
+    {
+        var actions = Build(Repo());
+
+        (await actions.PackageDestinationsAsync(new PackageRef(PackageSourceKind.BrewFormula, "jq"))).Should().Equal(new PackageDestination("Brewfile", null));
+        (await actions.PackageDestinationsAsync(new PackageRef(PackageSourceKind.Winget, "jqlang.jq"))).Should().Equal(new PackageDestination("configuration.dsc.yaml", null));
+    }
+
+    [TestMethod]
+    public async Task Every_profile_follows_the_shared_file_this_machines_first_and_the_others_dont_apply_here()
+    {
+        var transport = Repo().WithFile(Winget, GitOnly);
+        transport.Target = transport.Target with { Os = TargetOs.MacOS, HomeDirectory = "/Users/t" };
+        var context = new CheckContext(transport, transport.Target, "/repo", new FleetState("t")) { Profile = "standard" };
+        var actions = new RepoActions(new Workspace(context, [], []) { RepoProfiles = ["minimal-dev", "Standard", "travel"] });
+
+        var brew = await actions.PackageDestinationsAsync(new PackageRef(PackageSourceKind.BrewFormula, "jq"));
+        var winget = await actions.PackageDestinationsAsync(new PackageRef(PackageSourceKind.Winget, "jqlang.jq"));
+
+        // Standard is this machine's on a Mac's disk, where Brewfile.Standard and Brewfile.standard are one file.
+        brew.Should().Equal(
+            new PackageDestination("Brewfile", null),
+            new PackageDestination("Brewfile.standard", "standard"),
+            new PackageDestination("Brewfile.minimal-dev", "minimal-dev", ThisMachine: false),
+            new PackageDestination("Brewfile.travel", "travel", ThisMachine: false));
+        winget.Select(d => d.File).Should().Equal("configuration.dsc.yaml", "configuration.standard.dsc.yaml", "configuration.minimal-dev.dsc.yaml", "configuration.travel.dsc.yaml");
+    }
+
+    [TestMethod]
+    public async Task A_machine_with_no_profile_yet_is_offered_the_repos_profiles_none_of_them_its_own()
+    {
+        var transport = Repo();
+        transport.Target = transport.Target with { Os = TargetOs.MacOS, HomeDirectory = "/Users/t" };
+        var context = new CheckContext(transport, transport.Target, "/repo", new FleetState("t"));
+        var actions = new RepoActions(new Workspace(context, [], []) { RepoProfiles = ["standard"] });
+
+        (await actions.PackageDestinationsAsync(new PackageRef(PackageSourceKind.BrewFormula, "jq"))).Should().Equal(
+            new PackageDestination("Brewfile", null), new PackageDestination("Brewfile.standard", "standard", ThisMachine: false));
+    }
+
+    [TestMethod]
+    public async Task A_package_for_another_profile_is_written_to_its_file_and_says_nothing_is_installed_here()
+    {
+        var transport = Repo().WithFile("/repo/Brewfile.minimal-dev", "brew \"neovim\"\n");
+        var hit = Hit(PackageSourceKind.BrewFormula, "jq") with { Installed = false };
+
+        var result = await Build(transport, "standard").AddPackageAsync(hit, new PackageDestination("Brewfile.minimal-dev", "minimal-dev", ThisMachine: false));
+
+        result.Summary.Should().Be("Added brew \"jq\" to Brewfile.minimal-dev. Nothing is installed here: it's for minimal-dev machines, so here it shows as \"can't check here\".");
+        transport.Files["/repo/Brewfile.minimal-dev"].Should().Be("brew \"neovim\"\nbrew \"jq\"\n");
+        transport.Files[Brewfile].Should().Be("brew \"git\"\n");
     }
 
     /// <summary>The script is a before_ one, so on a clean machine packages install before anything that needs them.</summary>
@@ -127,6 +181,55 @@ public sealed class RepoActionsPackageTests
         result.Problem.Should().Be("ripgrep is already in Brewfile.work.");
         transport.Files[Brewfile].Should().Be("brew \"git\"\n");
         transport.Files[Spec].Should().Be("items: []\n");
+    }
+
+    [TestMethod]
+    public async Task A_package_in_one_profiles_file_can_go_in_anothers_but_not_its_own_or_the_shared_one()
+    {
+        var transport = Repo().WithFile("/repo/Brewfile.standard", "brew \"neovim\"\n");
+        var listed = new CatalogItem(new SpecItem("neovim", ItemKind.Package) { Backend = PackageBackend.Brew, Profiles = ["standard"] },
+            new NativeEntry("neovim") { Subtype = "brew", File = "Brewfile.standard", Profile = "standard" });
+        var actions = Build(transport, "standard", items: listed);
+        var neovim = Hit(PackageSourceKind.BrewFormula, "neovim");
+
+        var shared = await actions.AddPackageAsync(neovim, Shared());
+        var own = await actions.AddPackageAsync(neovim, new PackageDestination("Brewfile.standard", "standard"));
+        var other = await actions.AddPackageAsync(neovim, new PackageDestination("Brewfile.minimal-dev", "minimal-dev", ThisMachine: false));
+
+        shared.Problem.Should().Be("neovim is already in Brewfile.standard.");
+        own.Problem.Should().Be("neovim is already in Brewfile.standard.");
+        other.Problem.Should().BeNull();
+        transport.Files["/repo/Brewfile.minimal-dev"].Should().Be("brew \"neovim\"\n");
+        transport.Files[Brewfile].Should().Be("brew \"git\"\n");
+    }
+
+    [TestMethod]
+    public async Task A_package_in_the_shared_file_is_refused_for_every_profile()
+    {
+        var transport = Repo();
+        var listed = new CatalogItem(new SpecItem("git", ItemKind.Package) { Backend = PackageBackend.Brew }, new NativeEntry("git") { Subtype = "brew", File = "Brewfile" });
+
+        var result = await Build(transport, "standard", items: listed).AddPackageAsync(
+            Hit(PackageSourceKind.BrewFormula, "git"), new PackageDestination("Brewfile.minimal-dev", "minimal-dev", ThisMachine: false));
+
+        result.Problem.Should().Be("git is already in Brewfile.");
+        transport.Files.Should().NotContainKey("/repo/Brewfile.minimal-dev");
+    }
+
+    /// <summary>The catalog keeps this machine's profile's entry as the item's own, with no profiles since the shared
+    /// file lists it too.</summary>
+    [TestMethod]
+    public async Task A_package_in_the_shared_file_and_this_profiles_is_refused_for_another_profile()
+    {
+        var transport = Repo().WithFile("/repo/Brewfile.standard", "brew \"git\"\n");
+        var listed = new CatalogItem(new SpecItem("git", ItemKind.Package) { Backend = PackageBackend.Brew },
+            new NativeEntry("git") { Subtype = "brew", File = "Brewfile.standard", Profile = "standard" });
+
+        var result = await Build(transport, "standard", items: listed).AddPackageAsync(
+            Hit(PackageSourceKind.BrewFormula, "git"), new PackageDestination("Brewfile.minimal-dev", "minimal-dev", ThisMachine: false));
+
+        result.Problem.Should().Be("git is already in Brewfile.standard.");
+        transport.Files.Should().NotContainKey("/repo/Brewfile.minimal-dev");
     }
 
     [TestMethod]
@@ -178,10 +281,10 @@ public sealed class RepoActionsPackageTests
         var actions = Build(transport, "work");
 
         var destinations = await actions.PackageDestinationsAsync(new PackageRef(PackageSourceKind.Winget, "BurntSushi.ripgrep.MSVC"));
-        var shared = await actions.AddPackageAsync(Hit(PackageSourceKind.Winget, "BurntSushi.ripgrep.MSVC", "winget"), destinations[1]);
-        var work = await actions.AddPackageAsync(Hit(PackageSourceKind.Winget, "Mozilla.Firefox", "winget"), destinations[0]);
+        var shared = await actions.AddPackageAsync(Hit(PackageSourceKind.Winget, "BurntSushi.ripgrep.MSVC", "winget"), destinations[0]);
+        var work = await actions.AddPackageAsync(Hit(PackageSourceKind.Winget, "Mozilla.Firefox", "winget"), destinations[1]);
 
-        destinations.Select(d => d.File).Should().Equal("configuration.work.dsc.yaml", "configuration.dsc.yaml");
+        destinations.Select(d => d.File).Should().Equal("configuration.dsc.yaml", "configuration.work.dsc.yaml");
         shared.Summary.Should().StartWith("Added BurntSushi.ripgrep.MSVC (from winget) to configuration.dsc.yaml.");
         WingetConfigurationParser.Parse(transport.Files[Winget]).Packages.Select(p => p.PackageId).Should().Equal("Git.Git", "BurntSushi.ripgrep.MSVC");
         transport.Files[Winget].Should().EndWith("      id: BurntSushi.ripgrep.MSVC\n      settings:\n        id: BurntSushi.ripgrep.MSVC\n        source: winget\n");

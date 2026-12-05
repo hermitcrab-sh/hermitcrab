@@ -213,7 +213,8 @@
         </StackPanel>
       </StackPanel>
 
-      <!-- The package picked, what it writes where, and which file when this machine's profile has one. -->
+      <!-- The package picked, what it writes where, and which file when the repo has profiles: one a line, as there can be
+           several. -->
       <StackPanel IsVisible="{Binding IsPackage}">
         <TextBlock Name="PackageLabel" Classes="label" Text="Package" />
         <Border Name="PackageFrame" Classes="field" BorderThickness="1">
@@ -225,7 +226,7 @@
           <ItemsControl ItemsSource="{Binding Destinations}">
             <ItemsControl.ItemsPanel>
               <ItemsPanelTemplate>
-                <StackPanel Orientation="Horizontal" />
+                <StackPanel Orientation="Vertical" />
               </ItemsPanelTemplate>
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
