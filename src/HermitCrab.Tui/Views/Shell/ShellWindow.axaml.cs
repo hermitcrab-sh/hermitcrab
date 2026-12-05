@@ -258,8 +258,11 @@ public sealed partial class ShellWindow : Window
             InstallMise = offer => InstallMiseAsync(actions, workspace.Context.SourceDirectory, offer),
             // chezmoi's question answered again, as the welcome screen answers it; the items are fixed per load.
             SwitchProfile = profile => SwitchProfileAsync(transport, workspace, profile),
+            PlanEnableProfiles = profile => actions.PlanEnableProfilesAsync(profile),
+            EnableProfiles = plan => EnableProfilesAsync(actions, plan),
         };
         shell.Settings!.AddProfile = profile => AddProfileAsync(actions, profile);
+        shell.Settings.EnableProfiles = shell.AskEnableProfilesAsync;
         if (_prefs.LastLoadError is { } error)
         {
             status.Message = $"Settings didn't load ({error.Message}); using the defaults.";
@@ -398,9 +401,17 @@ public sealed partial class ShellWindow : Window
     }
 
     /// <summary>The repo's profiles are read per load: loading it again offers the new one, back on Settings.</summary>
-    private async Task AddProfileAsync(RepoActions actions, string profile)
+    private Task AddProfileAsync(RepoActions actions, string profile) => ReloadOnSettingsAsync(() => actions.AddProfileAsync(profile));
+
+    /// <summary>Profiles are read per load: loading again shows the profile row, Add a profile and the Spec view's p, back
+    /// on Settings. Nothing is installed.</summary>
+    private Task EnableProfilesAsync(RepoActions actions, EnableProfilesPlan plan) => ReloadOnSettingsAsync(() => actions.EnableProfilesAsync(plan));
+
+    /// <summary>Run a change to the repo's profiles and, when it worked, load the repo again and open Settings with its
+    /// summary; otherwise say why.</summary>
+    private async Task ReloadOnSettingsAsync(Func<Task<SetupResult>> change)
     {
-        var result = await actions.AddProfileAsync(profile);
+        var result = await change();
         if (result.Ok)
         {
             _afterLoad = result.Summary;

@@ -116,8 +116,10 @@ public static class RepoSetup
             : repo;
 
     /// <summary>Answer the repo's profile question with <paramref name="profile"/>, through <c>chezmoi init</c>, which
-    /// keeps it in this machine's chezmoi config. Only one of the profiles the question offers: chezmoi takes any answer.</summary>
-    public static async Task<SetupResult> ChooseProfileAsync(ITransport transport, TargetInfo target, string sourceDirectory, string profile, CancellationToken ct = default)
+    /// keeps it in this machine's chezmoi config. Only one of the profiles the question offers: chezmoi takes any answer.
+    /// <paramref name="answers"/>, when given, answer the template's other questions on every init (see
+    /// <see cref="Profiles.AnswersFor"/>); without them they're worked out only when --prompt needs them.</summary>
+    public static async Task<SetupResult> ChooseProfileAsync(ITransport transport, TargetInfo target, string sourceDirectory, string profile, CancellationToken ct = default, IReadOnlyList<string>? answers = null)
     {
         if (await Profiles.ReadPromptAsync(transport, target, sourceDirectory, ct).ConfigureAwait(false) is not { } prompt)
         {
@@ -145,7 +147,7 @@ public static class RepoSetup
         // answer is read back. If chezmoi kept the old one, --prompt asks again; it asks every *Once question again,
         // so it's only for that case.
         var answer = $"{prompt.Prompt}={profile}";
-        var run = await ChezmoiInitAsync(transport, target, sourceDirectory, ["--promptChoice", answer], ct).ConfigureAwait(false);
+        var run = await ChezmoiInitAsync(transport, target, sourceDirectory, ["--promptChoice", answer, .. answers ?? []], ct).ConfigureAwait(false);
         if (!run.Ok)
         {
             return new SetupResult(Why(run, "chezmoi couldn't save the profile."));
@@ -156,7 +158,7 @@ public static class RepoSetup
         {
             // --prompt asks the template's other questions again too: each is answered with what this machine has, as
             // the profile's is, or it's refused before anything changes.
-            var others = await OtherAnswersAsync(transport, target, sourceDirectory, ct).ConfigureAwait(false);
+            var others = answers is null ? await OtherAnswersAsync(transport, target, sourceDirectory, ct).ConfigureAwait(false) : (answers, null);
             if (others.Problem is { } cantAnswer)
             {
                 return new SetupResult(cantAnswer);
@@ -249,7 +251,20 @@ public static class RepoSetup
     private static async Task<string?> SetConfigAsideAsync(ITransport transport, TargetInfo target, string sourceDirectory, CancellationToken ct)
     {
         var machine = await Profiles.ReadMachineProfileAsync(transport, target, sourceDirectory, ct).ConfigureAwait(false);
-        if (machine.ConfigFile is not { } config || await transport.ReadFileAsync(config, ct).ConfigureAwait(false) is not { } text)
+        if (machine.ConfigFile is not { } config || await BackUpConfigAsync(transport, config, ct).ConfigureAwait(false) is not { } backup)
+        {
+            return null;
+        }
+
+        await transport.DeleteFileAsync(config, ct).ConfigureAwait(false);
+        return backup;
+    }
+
+    /// <summary>Copy chezmoi's config file <paramref name="config"/>, if there is one, to a backup beside it, and say
+    /// where; null when there was none. A backup already there is never overwritten.</summary>
+    internal static async Task<string?> BackUpConfigAsync(ITransport transport, string config, CancellationToken ct)
+    {
+        if (await transport.ReadFileAsync(config, ct).ConfigureAwait(false) is not { } text)
         {
             return null;
         }
@@ -261,7 +276,6 @@ public static class RepoSetup
         }
 
         await transport.WriteFileAsync(backup, text, ct).ConfigureAwait(false);
-        await transport.DeleteFileAsync(config, ct).ConfigureAwait(false);
         return backup;
     }
 

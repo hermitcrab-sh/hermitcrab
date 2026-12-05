@@ -121,8 +121,8 @@ public sealed class SettingsViewTests
             var view = View(window);
             view.GetVisualDescendants().OfType<CheckBox>().Count(c => c.IsEffectivelyVisible).Should().Be(7, "three backends and four toggles");
             view.GetVisualDescendants().OfType<RadioButton>().Count(c => c.IsEffectivelyVisible).Should().Be(3);
-            view.GetVisualDescendants().OfType<TextBox>().Count(t => t.IsEffectivelyVisible).Should().Be(1);
-            FormList(window).ItemCount.Should().Be(9, "three backends, the radios, four toggles and the field");
+            view.GetVisualDescendants().OfType<TextBox>().Count(t => t.IsEffectivelyVisible).Should().Be(2, "the spec repo, and Enable profiles: the rig's repo has none");
+            FormList(window).ItemCount.Should().Be(10, "three backends, the radios, four toggles and the two fields");
         });
 
         // Three columns: Sections, the form (focused), help.

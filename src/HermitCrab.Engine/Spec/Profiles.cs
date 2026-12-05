@@ -192,7 +192,10 @@ public static partial class Profiles
     /// <c>chezmoi data --format=json</c>), so <c>chezmoi init --prompt</c> can ask the profile again with no terminal and
     /// change nothing else. A problem, and no flags, when one can't be answered that way: chezmoi has no value for it, it's a
     /// multiple choice, or its text or value has a comma or <c>=</c>, which chezmoi reads as the next answer.</summary>
-    public static (IReadOnlyList<string> Arguments, string? Problem) AnswersFor(IReadOnlyList<OnceQuestion> questions, string data)
+    /// <param name="questions">The questions to answer.</param>
+    /// <param name="data">This machine's <c>chezmoi data --format=json</c>.</param>
+    /// <param name="enabling">For turning profiles on, which the problem then names, rather than changing the profile.</param>
+    public static (IReadOnlyList<string> Arguments, string? Problem) AnswersFor(IReadOnlyList<OnceQuestion> questions, string data, bool enabling = false)
     {
         JsonElement root;
         try
@@ -217,7 +220,9 @@ public static partial class Profiles
             };
             if (value is null || question.Prompt.Contains(',') || question.Prompt.Contains('=') || value.Contains(','))
             {
-                return ([], $"Changing the profile has chezmoi ask its questions again, and HermitCrab can't answer \"{Printable(question.Prompt)}\" for it with this machine's {Printable(question.Key)}. Run chezmoi init --prompt in a terminal to change the profile.");
+                return ([], enabling
+                    ? $"Turning profiles on has chezmoi init run the template, and HermitCrab can't answer \"{Printable(question.Prompt)}\" for it with this machine's {Printable(question.Key)}. Nothing changed; add the profile question by hand, as the docs show."
+                    : $"Changing the profile has chezmoi ask its questions again, and HermitCrab can't answer \"{Printable(question.Prompt)}\" for it with this machine's {Printable(question.Key)}. Run chezmoi init --prompt in a terminal to change the profile.");
             }
 
             arguments.Add($"--prompt{question.Kind}");

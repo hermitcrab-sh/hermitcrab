@@ -567,15 +567,42 @@ this machine's value from `chezmoi data`, keyed by its text (`--promptString "Em
 refuses the switch when one can't be (no value, a multiple choice, a comma or `=`). It installs nothing: what the new
 profile has that this machine doesn't shows as missing, to fix as usual. A name the list doesn't have, or one that
 can't name a file, is refused. A repo whose template doesn't ask the question
-has nothing to answer, so Settings says to set `profile` with `chezmoi edit-config` instead.
+has nothing to answer, so Settings offers "Enable profiles" instead (below), or `profile` set with `chezmoi edit-config`.
 
 **Adding a profile to the repo:** Settings' "Add a profile" takes a short name (letters, digits, dots, dashes and
 underscores, starting with a letter or digit, and not a name the list has in any case, since it names a file) and adds
 it to the end of the question's `list`, inline or in the variable the question passes, leaving the rest of the template
 byte for byte and uncommitted until it's saved. Its `Brewfile.<profile>` is made when a package is first added for it.
 A template HermitCrab can't edit safely (the question asked twice, its list built some other way, its variable set
-twice) is left alone and it says so. A repo with no profile question isn't given one: the next `chezmoi init` would
-write chezmoi's config from it, replacing a config written by hand, so starting profiles is left to the person.
+twice) is left alone and it says so. A repo with no profile question has no list to add to: turn profiles on first.
+
+**Turning profiles on:** a repo with no profile question (or no `.chezmoi.*.tmpl` at all) has Settings' "Enable
+profiles" in place of the two rows above. It takes this machine's profile (↵ alone for `standard`, or the profile
+chezmoi's config already has; the same naming rules as "Add a profile"), works out what it would write, and asks, no
+being the default; i shows every line added or replaced. A yes:
+
+- **With a config template** (TOML or YAML), adds two lines and keeps the rest byte for byte: the question at the top,
+  offering only this machine's profile, and `profile = {{ $profile | quote }}` first under `[data]` (`data:` in YAML),
+  at the indent of what's there. With no `[data]`, a new table goes at the end (or just before a `[data.…]` table); a
+  `profile` already set to a plain string is replaced by the answer. A template it can't edit safely is refused, with
+  why: `[data]` inside an `if`, `range` or `with`, data written inline or as dotted keys, `[data]` twice, `$profile`
+  already used, `profile` set some other way, YAML that isn't one block-style document, or a JSON template.
+- **With no config template**, makes one from this machine's chezmoi config (the file `chezmoi data` names as
+  `.chezmoi.configFile`), so the next `chezmoi init` writes every setting in it back: its text as it is, each `{{` and
+  `}}` in it written to print as itself (a merge command's arguments are templates of chezmoi's own), plus the same two
+  lines. TOML and YAML configs only; a JSON one is refused. A config with no file yet gets HermitCrab's own template.
+  The template is the repo's, so whatever the config holds goes to every machine that runs `chezmoi init` with it, and
+  into git when it's saved: a key that looks like a secret (a token, a password) holding text is refused (`[age] passphrase
+  = true` is a setting, not a secret), and values that are this
+  machine's (an email address, its host name, a path in its home folder) are listed in the question's details to edit
+  by hand, not changed.
+
+Either way chezmoi's config file is first copied to `<config>.before-hermitcrab` (`-2`, `-3`… when that's taken), since
+`chezmoi init` writes it again, and the summary says where. Then HermitCrab answers the question with `--promptChoice`
+as the welcome screen does, answering the template's other `prompt*Once` questions with this machine's values as a
+switch does, refused before anything is written when one can't be. If chezmoi fails, the template and the config are
+put back. It installs nothing, and the template is left uncommitted for "save" to commit. The repo is read again, back
+on Settings, where the profile row, "Add a profile" and the Spec view's `p` now work.
 
 ## Running it
 

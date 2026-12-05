@@ -102,7 +102,7 @@ public sealed class SettingsViewModelTests
     {
         var (shell, prefs) = await Build();
         await shell.HandleKeyAsync(KeyPress.Of(','));
-        shell.Settings!.SelectedIndex = shell.Settings.Rows.Count - 1;
+        shell.Settings!.Selected = shell.Settings.Rows.Single(r => r.Label == "Spec repo");
 
         await shell.HandleKeyAsync(KeyPress.Named(KeyName.Enter));
         foreach (var c in "~/dotfiles")

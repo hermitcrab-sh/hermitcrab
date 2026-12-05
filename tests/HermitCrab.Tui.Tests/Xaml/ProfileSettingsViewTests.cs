@@ -119,4 +119,46 @@ public sealed class ProfileSettingsViewTests
         await Press(window, "pppp");
         await window.WaitFor("Nothing in the spec repo is for kiosk alone");
     }
+
+    /// <summary>A repo whose template asks no question: "Enable profiles" asks, writes it, answers it with chezmoi init,
+    /// and loads the repo again, after which the profile row, Add a profile and the Spec view's p are there.</summary>
+    [TestMethod]
+    public async Task Enabling_profiles_writes_the_question_answers_it_and_loads_the_repo_again()
+    {
+        const string template = "[data]\n    email = \"me@example.com\"\n";
+        var fake = new FakeTransport()
+            .WithFile($"/repo/{Template}", template)
+            .WithFile("/repo/hermitcrab.yaml", "items: []\n")
+            .WithFile("/repo/Brewfile", "brew \"git\"\n")
+            .WithFile("/Users/tester/.config/chezmoi/chezmoi.toml", "[data]\n    email = \"me@example.com\"\n")
+            .WithChezmoiProfiles();
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/repo", Prefs()), columns: 140, rows: 40);
+        await window.WaitFor("test-mac");
+        await XamlHost.Ui(() => window.Console.Type(','));
+        await window.WaitFor("Enable profiles");
+        await XamlHost.Ui(() => window.Console.Press(Key.End));
+
+        await Press(window, "\r");
+        await window.WaitFor(_ => XamlHost.Ui(() => Avalonia.Controls.TopLevel.GetTopLevel(window.Window)?.FocusManager?.GetFocusedElement() is Avalonia.Controls.TextBox).Result,
+            "focus in the field");
+        await Press(window, "\r");
+        var screen = await window.WaitFor("Enable profiles, with this machine as standard?");
+        screen.Find("Adds the profile question to .chezmoi.toml.tmpl.").Should().NotBeNull();
+        fake.Files[$"/repo/{Template}"].Should().Be(template, "nothing is written before the yes");
+        await Press(window, "y");
+
+        screen = await window.WaitFor("Profiles are on: this machine is the standard profile");
+        screen.Find("This machine's profile").Should().NotBeNull("the repo was loaded again, back on Settings");
+        screen.Find("Add a profile").Should().NotBeNull("the question's list is there to add to");
+        screen.Find("Enable profiles").Should().BeNull();
+        fake.Files[$"/repo/{Template}"].Should().Be(Profiles.QuestionLine("standard") + "[data]\n    profile = {{ $profile | quote }}\n    email = \"me@example.com\"\n");
+        fake.Calls.Should().NotContain(c => c.Arguments.Contains("commit") || c.Arguments.Contains("apply"), "left to save, and nothing installed");
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Escape));
+        await window.WaitFor("test-mac · standard profile");
+        await Press(window, "]");
+        await window.WaitFor("r reread");
+        await Press(window, "pp");
+        await window.WaitFor("Nothing in the spec repo is for standard (this machine) alone");
+    }
 }

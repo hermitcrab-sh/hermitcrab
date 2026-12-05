@@ -434,7 +434,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             // that (ShellViewModel's profile picker). Otherwise the value is chezmoi's config, to change there.
             var change = _status.RepoProfiles.Count > 0
                 ? $" ↵ picks another of the repo's profiles ({string.Join(", ", _status.RepoProfiles)}) and saves it with chezmoi init, after asking. It installs nothing: what the new profile has that this machine doesn't shows as missing."
-                : " The repo's chezmoi config template doesn't ask for one, so set profile under [data] in chezmoi's config (chezmoi edit-config) and start HermitCrab again.";
+                : " The repo's chezmoi config template doesn't ask for one, so it was set by hand in chezmoi's config (chezmoi edit-config changes it). \"Enable profiles\" below adds the question, so the repo's profiles can be picked here.";
             yield return new SettingRow(SettingKind.Text, "General", ProfileLabel,
                 $"Which kind of machine this is, from chezmoi's config: it decides which Brewfile.<profile> and which items with profiles: apply here.{change}")
             {
@@ -452,6 +452,55 @@ public sealed partial class SettingsViewModel : ObservableObject
                 SetText = AddProfileNamed,
                 Placeholder = "a short name, such as work",
             };
+        }
+        else
+        {
+            // No question to answer or add to: turning profiles on writes one, after asking (ShellViewModel).
+            yield return new SettingRow(SettingKind.Text, "General", EnableProfilesLabel,
+                "Let this repo serve different kinds of machine: ↵, name this machine's profile (↵ alone for " + DefaultProfile + "), ↵. HermitCrab shows exactly what it will write and asks first. It adds the profile question to the repo's chezmoi config template, or makes one from your chezmoi config, backed up first, so every setting in it is kept; then answers it for this machine. Nothing is installed, and the template is left for you to save.")
+            {
+                GetText = () => null,
+                SetText = EnableProfilesNamed,
+                Placeholder = $"{DefaultProfile}, or type another name",
+            };
+        }
+    }
+
+    public const string EnableProfilesLabel = "Enable profiles";
+
+    /// <summary>The name "Enable profiles" offers: this machine's profile if chezmoi's config has one already, else
+    /// <see cref="Profiles.DefaultProfile"/>.</summary>
+    public string DefaultProfile => _status.Profile is { } p && Profiles.IsValidName(p) ? p : Profiles.DefaultProfile;
+
+    /// <summary>Asks before turning profiles on with this machine as the profile named. Null when the host can't.</summary>
+    public Func<string, Task>? EnableProfiles { get; set; }
+
+    /// <summary>What the last name typed into "Enable profiles" started, for whoever needs to wait for it.</summary>
+    public Task ProfilesEnabling { get; private set; } = Task.CompletedTask;
+
+    // The name is checked here, so a typo is answered at once; the engine checks it again.
+    private void EnableProfilesNamed(string? typed)
+    {
+        var name = (typed ?? "").Trim() is { Length: > 0 } given ? given : DefaultProfile;
+        if (Profiles.NameProblem(name, []) is { } problem)
+        {
+            _status.Message = $"{problem} Nothing changed.";
+        }
+        else if (EnableProfiles is { } enable)
+        {
+            ProfilesEnabling = RunAsync(() => enable(name), "Couldn't turn profiles on");
+        }
+    }
+
+    private async Task RunAsync(Func<Task> work, string failed)
+    {
+        try
+        {
+            await work();
+        }
+        catch (Exception ex)
+        {
+            _status.Message = $"{failed}: {ex.Message}";
         }
     }
 
@@ -482,19 +531,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         else if (AddProfile is { } add)
         {
-            ProfileAdded = AddProfileAsync(add, name);
-        }
-    }
-
-    private async Task AddProfileAsync(Func<string, Task> add, string name)
-    {
-        try
-        {
-            await add(name);
-        }
-        catch (Exception ex)
-        {
-            _status.Message = $"Couldn't add the {name} profile: {ex.Message}";
+            ProfileAdded = RunAsync(() => add(name), $"Couldn't add the {name} profile");
         }
     }
 
