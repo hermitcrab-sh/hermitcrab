@@ -27,7 +27,7 @@ hand, and every workaround below is small and labelled in the code with its find
 | 12 | `TextBox` draws its placeholder in `BorderBrush`, not `PlaceholderForeground` | not filed | `BorderBrush` set to the placeholder's colour (`Views/Settings/SettingsView.axaml`, `Views/Overlays/OverlayStyles.axaml`) |
 | 13 | A combining mark is dropped: e + U+0301 renders as a plain e | not filed | None; `TestConsoleTests` asserts what Consolonia draws |
 | 14 | The TUI's thread keeps Avalonia's synchronization context after the TUI closes | not filed | `TuiHost.KeepingContext` (`src/HermitCrab.Tui/Program.cs`) |
-| 15 | After the TUI closes, the curses reader takes the next key and goes back into curses mode | not filed | None yet |
+| 15 | After the TUI closes, the curses reader takes the next key and goes back into curses mode | not filed; draft for John in `docs/consolonia-issue-draft-reader-thread.md` | The TUI runs as a child process that exits before any handoff (`src/HermitCrab.Tui/Host/HandoffLoop.cs`, `src/HermitCrab.Cli/TuiCommand.cs`) |
 
 Findings 0 to 4 were approved and posted upstream on 2026-11-01; PRs for them are for later. Findings 5 to 15 are
 for John first, not filed. The issues carry the measurements and what the source shows (`main` at 6e5ed61); the
@@ -330,12 +330,14 @@ the same way once setup was done. It's arguably Avalonia's as much as Consolonia
 their lifetime ends.
 
 **Workaround in HermitCrab:** `TuiHost.KeepingContext` gives the thread back the context it had
-(`src/HermitCrab.Tui/Program.cs`), covered by `TuiHostTests`.
+(`src/HermitCrab.Tui/Program.cs`), covered by `TuiHostTests`. Since an internal issue the handoffs run in a host process that
+never runs the TUI (finding 15), so nothing awaits on the TUI's thread any more; `KeepingContext` stays as a guard for
+what the TUI child does after it closes.
 
 ## 15. After the TUI closes, the curses reader takes the next key and goes back into curses mode
 
-Found 2026-12-05 with finding 14, same VM; read against the 12.1.4.14-alpha.2913 package, decompiled. Not fixed:
-an internal issue.
+Found 2026-12-05 with finding 14, same VM; read against the 12.1.4.14-alpha.2913 package, decompiled. Worked around
+in HermitCrab by an internal issue.
 
 **What happens:** `CursesConsole` reads keys on a thread pool thread (`FastBuffer.StartReading` →
 `ReadInputFunction` → `Curses.get_wch` with `timeout(-1)`), blocked in `read()` on the terminal. Disposing the console
@@ -350,9 +352,19 @@ uninstall, the first ↵ blanks the screen and only a second one goes back. In "
 question went to the reader, the question got only ↵ and setup went ahead as No, and the lines after it were
 stair-stepped. A password typed to sudo there would be split the same way.
 
+On Linux (Ubuntu 26.04, sudo-rs) the same: in a `sudo -v` run from the editor handoff, sudo got all but the first
+character of the password, and the reader echoed that one in clear on the screen.
+
+**Workaround in HermitCrab:** the process that hands the terminal over never runs the TUI. The host starts the TUI as a
+child process; the child writes what it closed for (a setup, an uninstall or undo plan, a file to edit, installing mise)
+to a file the host named and exits, taking the reader thread with it, and the host runs the handoff and starts the child
+again (`HandoffLoop`, `HandoffFile`, `TuiCommand`). Covered by `HandoffTests`; shown before and after through a pty on
+clean macOS and Linux VMs.
+
 **What would fix it upstream:** a reader that can stop when the console is disposed (polling with a timeout, or a
 read it can cancel), and `RestoreConsole` leaving echo off while a `wgetch` may still be pending. For John first, not
-filed. an internal issue (`PauseIO` can't hand the terminal to a child process) is related.
+filed: the draft is `docs/consolonia-issue-draft-reader-thread.md`. an internal issue (`PauseIO` can't hand the terminal to a
+child process) is related.
 
 ## Notes on Consolonia's controls
 

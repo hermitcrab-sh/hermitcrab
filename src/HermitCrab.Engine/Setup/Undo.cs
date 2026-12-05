@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Spec;
@@ -23,9 +24,11 @@ public sealed record UndoPlan(
     string ItemId, string What, IReadOnlyList<UninstallCommand> Commands, IReadOnlyList<string> Notes, UninstallCommand? Restart, string? SavedFile)
 {
     /// <summary>Everything that runs, the restart last, for showing.</summary>
+    [JsonIgnore]
     public IReadOnlyList<UninstallCommand> Shown => Restart is { } restart && CanRun ? [.. Commands, restart] : Commands;
 
     /// <summary>There's something to run; otherwise the undo is refused and the saved value kept.</summary>
+    [JsonIgnore]
     public bool CanRun => Commands.Count > 0;
 }
 

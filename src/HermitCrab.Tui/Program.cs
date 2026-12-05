@@ -5,6 +5,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using Consolonia;
 using Consolonia.Themes;
+using HermitCrab.Tui.Host;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Transport;
@@ -15,7 +16,7 @@ namespace HermitCrab.Tui;
 /// <summary>Opens the TUI. <c>hermitcrab</c> with no command calls this.</summary>
 public static class TuiHost
 {
-    /// <summary>Where the host passes what the status screen says first, to a TUI it starts again after setting up.</summary>
+    /// <summary>Where the host passes what the status screen says first, to a TUI it starts again after a handoff.</summary>
     public const string LeadVariable = "HERMITCRAB_AFTER_SETUP";
 
     /// <summary>The spec repo named by <c>--source DIR</c>, or null to ask chezmoi.</summary>
@@ -24,13 +25,13 @@ public static class TuiHost
     /// <summary>What the status screen says first; null for nothing.</summary>
     internal static string? Lead { get; private set; }
 
-    /// <summary>The spec repo to set the machine up from, when the TUI closed to hand the terminal over for it
-    /// (<see cref="RequestSetup"/>); null when the user just quit.</summary>
-    public static string? SetupRequested { get; private set; }
+    /// <summary>What the TUI closed to hand the terminal over for, once a person asked for it; null when they just
+    /// quit. Only ever one: the TUI closes as soon as it's asked.</summary>
+    internal static HandoffRequest? Requested { get; private set; }
 
     /// <summary>Close the TUI so the host can set the machine up in the plain terminal, where installers can ask for a
     /// password, and then start the TUI again. A TUI can't show those prompts: the installer would wait for ever.</summary>
-    internal static void RequestSetup(string sourceDirectory) => SetupRequested = sourceDirectory;
+    internal static void RequestSetup(string sourceDirectory) => Requested = new HandoffRequest(SetupSource: sourceDirectory);
 
     /// <summary>Where the host passes the id of an item it has just uninstalled, so the TUI it starts again offers to remove
     /// it from the spec too: kept there, the next apply installs it again.</summary>
@@ -39,22 +40,14 @@ public static class TuiHost
     /// <summary>The item just uninstalled, to offer removing from the spec; null for none.</summary>
     internal static string? OfferRemove { get; private set; }
 
-    /// <summary>The uninstall a person picked for one item and confirmed, when the TUI closed to hand the terminal over
-    /// for it (<see cref="RequestUninstall"/>); null otherwise.</summary>
-    public static UninstallPlan? UninstallRequested { get; private set; }
-
     /// <summary>Close the TUI so the host can run <paramref name="plan"/> in the plain terminal, where an uninstaller's
     /// question or a password prompt can reach the person, and then start the TUI again. Only for one item a person
     /// picked and confirmed; nothing else ever asks for it.</summary>
-    internal static void RequestUninstall(UninstallPlan plan) => UninstallRequested = plan;
-
-    /// <summary>The spec repo file a person chose to edit in the Spec view, when the TUI closed to hand the terminal
-    /// over to their editor (<see cref="RequestEdit"/>); null otherwise.</summary>
-    public static EditRequest? EditRequested { get; private set; }
+    internal static void RequestUninstall(UninstallPlan plan) => Requested = new HandoffRequest(Uninstall: plan, ConfirmedByPerson: true);
 
     /// <summary>Close the TUI so the host can open a file in the person's editor with the terminal, and then start the
     /// TUI again on the Spec view at that file, with the spec read again.</summary>
-    internal static void RequestEdit(EditRequest edit) => EditRequested = edit;
+    internal static void RequestEdit(EditRequest edit) => Requested = new HandoffRequest(Edit: edit);
 
     /// <summary>Where the host passes the spec repo file (repo-relative) the TUI it starts again opens the Spec view at.</summary>
     public const string ShowSpecVariable = "HERMITCRAB_SHOW_SPEC";
@@ -62,21 +55,14 @@ public static class TuiHost
     /// <summary>The file to open the Spec view at; null to start on Status.</summary>
     internal static string? ShowSpec { get; private set; }
 
-    /// <summary>The undo a person picked for one setting and confirmed, when the TUI closed to hand the terminal over for
-    /// it (<see cref="RequestUndo"/>); null otherwise.</summary>
-    public static UndoPlan? UndoRequested { get; private set; }
-
     /// <summary>Close the TUI so the host can run <paramref name="plan"/> in the plain terminal, as an uninstall is, and
     /// then start the TUI again. Only for one setting a person picked and confirmed; nothing else ever asks for it.</summary>
-    internal static void RequestUndo(UndoPlan plan) => UndoRequested = plan;
-
-    /// <summary>The spec repo to install mise from, when the TUI closed to hand the terminal over for it
-    /// (<see cref="RequestMiseInstall"/>); null otherwise. mise is in the spec by then.</summary>
-    public static string? MiseInstallRequested { get; private set; }
+    internal static void RequestUndo(UndoPlan plan) => Requested = new HandoffRequest(Undo: plan, ConfirmedByPerson: true);
 
     /// <summary>Close the TUI so the host can install mise in the plain terminal, through chezmoi apply, where an
-    /// installer's prompt can reach the person, and then start the TUI again on Settings. Only after a person said yes.</summary>
-    internal static void RequestMiseInstall(string sourceDirectory) => MiseInstallRequested = sourceDirectory;
+    /// installer's prompt can reach the person, and then start the TUI again on Settings. Only after a person said yes;
+    /// mise is in the spec by then.</summary>
+    internal static void RequestMiseInstall(string sourceDirectory) => Requested = new HandoffRequest(MiseInstallSource: sourceDirectory);
 
     /// <summary>Where the host asks the TUI it starts again to open on Settings (<c>1</c>), after installing mise, so the
     /// backends are found again and mise's row shows how it went.</summary>
@@ -85,11 +71,43 @@ public static class TuiHost
     /// <summary>Open on Settings rather than the status screen. Once.</summary>
     internal static bool OpenSettings { get; set; }
 
-    /// <summary>Run the TUI in this terminal until the user quits. Returns the exit code.</summary>
+    /// <summary>Where the host names the file this process, the TUI child, writes its <see cref="HandoffRequest"/> to.
+    /// Set, this process runs the TUI and nothing else (<see cref="RunChild"/>).</summary>
+    public const string RequestVariable = "HERMITCRAB_TUI_REQUEST";
+
+    /// <summary>The TUI as the host's child: run it with how the host said to start it (<see cref="LeadVariable"/>,
+    /// <see cref="OfferRemoveVariable"/>, <see cref="ShowSpecVariable"/>, <see cref="OpenSettingsVariable"/>), then write
+    /// what it closed for, if anything, to <paramref name="requestFile"/> and exit, taking Consolonia's threads with it.
+    /// Returns the exit code.</summary>
+    public static int RunChild(string? source, string requestFile)
+    {
+        // Read once and taken out of the environment, so nothing the TUI starts sees them.
+        var lead = Take(LeadVariable);
+        var offerRemove = Take(OfferRemoveVariable);
+        var openSettings = Take(OpenSettingsVariable) == "1";
+        Take(RequestVariable);
+        var code = Run(source, lead, offerRemove, openSettings);
+        if (Requested is { } request)
+        {
+            HandoffFile.Write(requestFile, request);
+        }
+
+        return code;
+
+        static string? Take(string name)
+        {
+            var value = Environment.GetEnvironmentVariable(name);
+            Environment.SetEnvironmentVariable(name, null);
+            return string.IsNullOrEmpty(value) ? null : value;
+        }
+    }
+
+    /// <summary>Run the TUI in this terminal until the user quits. Returns the exit code. Only ever in the TUI child
+    /// (<see cref="RunChild"/>): once Consolonia has run, this process can't hand the terminal to anything else.</summary>
     /// <param name="offerRemove">The item just uninstalled or undone (<see cref="OfferRemoveVariable"/>), to offer removing from the
     /// spec; null or empty for none.</param>
     /// <param name="openSettings">Open on Settings (<see cref="OpenSettingsVariable"/>).</param>
-    public static int Run(string? source, string? lead = null, string? offerRemove = null, bool openSettings = false)
+    internal static int Run(string? source, string? lead = null, string? offerRemove = null, bool openSettings = false)
     {
         Source = source;
         Lead = lead;
@@ -119,9 +137,9 @@ public static class TuiHost
     }
 
     /// <summary>Run <paramref name="tui"/>, then give this thread back the synchronization context it had. Avalonia
-    /// installs its own on the thread it runs on and leaves it there when the TUI closes. The host goes on, on that same
-    /// thread, to hand the terminal over (set up, uninstall, undo, start the TUI again), and every await there would post its
-    /// continuation to a dispatcher that no longer runs: the command finishes and nothing comes back.</summary>
+    /// installs its own on the thread it runs on and leaves it there when the TUI closes, and any await on that thread
+    /// afterwards would post its continuation to a dispatcher that no longer runs. Handoffs now run in the
+    /// host, which never runs the TUI; this keeps whatever the TUI child does after it closes safe.</summary>
     internal static void KeepingContext(Action tui)
     {
         var context = SynchronizationContext.Current;

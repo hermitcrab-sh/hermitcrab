@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Processes;
@@ -12,6 +13,7 @@ namespace HermitCrab.Engine.Setup;
 public sealed record UninstallCommand(string Program, IReadOnlyList<string> Arguments)
 {
     /// <summary>The command line as a person would type it, an argument quoted only where a shell would need it.</summary>
+    [JsonIgnore]
     public string Display => string.Join(' ', new[] { Program }.Concat(Arguments).Select(Quote));
 
     private static string Quote(string word) =>
@@ -32,6 +34,7 @@ public sealed record UninstallPlan(
     string ItemId, string What, IReadOnlyList<UninstallCommand> Commands, IReadOnlyList<string> Notes, string? ManualSteps = null, string? Link = null)
 {
     /// <summary>There's something to run; otherwise the plan is only <see cref="ManualSteps"/>.</summary>
+    [JsonIgnore]
     public bool CanRun => Commands.Count > 0;
 }
 

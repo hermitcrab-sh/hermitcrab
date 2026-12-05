@@ -1,0 +1,109 @@
+using HermitCrab.Engine.Setup;
+
+namespace HermitCrab.Tui.Host;
+
+/// <summary>How the TUI child starts: the spec repo named by <c>--source</c>, what its status screen says first, the item
+/// just uninstalled or undone to offer removing from the spec, the spec repo file to open the Spec view at, and whether to
+/// open on Settings.</summary>
+public sealed record TuiStart(string? Source, string? Lead = null, string? OfferRemove = null, string? ShowSpec = null, bool OpenSettings = false);
+
+/// <summary>What the host runs in the plain terminal once the TUI child has exited, each returning what the TUI it starts
+/// again says first (HermitCrab.Cli's SetupCommand, UninstallCommand, UndoCommand, EditCommand and MiseCommand).</summary>
+public interface IHandoffs
+{
+    Task<string> SetUpAsync(string source);
+
+    Task<(string Lead, bool Uninstalled)> UninstallAsync(UninstallPlan plan);
+
+    Task<(string Lead, bool Undone)> UndoAsync(UndoPlan plan);
+
+    Task<string> EditAsync(EditRequest edit);
+
+    Task<string> InstallMiseAsync(string source);
+}
+
+/// <summary>
+/// The host side of the TUI: it never runs the TUI itself. It starts it as a child process, and when the child exits
+/// having asked for the terminal (<see cref="HandoffRequest"/>), runs that here, on a terminal nothing of the TUI's is
+/// still reading, and starts the child again. When the child exits with nothing asked, the host exits with its code.
+/// </summary>
+/// <param name="runTui">Start the TUI child and wait for it: how it starts, and the file it writes its request to. Returns
+/// its exit code.</param>
+public sealed class HandoffLoop(Func<TuiStart, string, Task<int>> runTui, IHandoffs handoffs, TextWriter error)
+{
+    public async Task<int> RunAsync(string? source)
+    {
+        var folder = HandoffFile.CreateFolder();
+        try
+        {
+            var start = new TuiStart(source);
+            var path = Path.Combine(folder, HandoffFile.Name);
+            while (true)
+            {
+                var code = await runTui(start, path);
+                var (request, problem) = HandoffFile.Take(path);
+                if (problem is not null)
+                {
+                    await error.WriteLineAsync($"HermitCrab's TUI left a request the host couldn't read ({problem}); nothing was run.");
+                }
+
+                // A TUI that failed or was killed didn't finish asking for anything, whatever it left behind.
+                if (code != 0 || request is null)
+                {
+                    return code;
+                }
+
+                start = await HandOverAsync(source, request);
+            }
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
+    /// <summary>Run what <paramref name="request"/> asks for. An uninstall or undo runs only when a person confirmed it in
+    /// the TUI: nothing else ever asks for one, and a request without that is refused with nothing run.</summary>
+    internal async Task<TuiStart> HandOverAsync(string? source, HandoffRequest request)
+    {
+        switch (request)
+        {
+            case { SetupSource: { } setup }:
+                return new TuiStart(source, await handoffs.SetUpAsync(setup));
+
+            case { Edit: { } edit }:
+                return new TuiStart(source, await handoffs.EditAsync(edit), ShowSpec: edit.RepoPath);
+
+            // mise is in the spec by then; Settings, opened again, finds the backends afresh and shows how it went.
+            case { MiseInstallSource: { } mise }:
+                return new TuiStart(source, await handoffs.InstallMiseAsync(mise), OpenSettings: true);
+
+            case { Uninstall: { } plan, ConfirmedByPerson: true }:
+            {
+                var (lead, uninstalled) = await handoffs.UninstallAsync(plan);
+                return new TuiStart(source, lead, uninstalled ? plan.ItemId : null);
+            }
+
+            case { Uninstall: { } plan }:
+                return new TuiStart(source, $"Nothing was uninstalled: {plan.ItemId} is uninstalled only when a person picks it and says yes.");
+
+            case { Undo: { } plan, ConfirmedByPerson: true }:
+            {
+                var (lead, undone) = await handoffs.UndoAsync(plan);
+                return new TuiStart(source, lead, undone ? plan.ItemId : null);
+            }
+
+            case { Undo: { } plan }:
+                return new TuiStart(source, $"Nothing was undone: {plan.ItemId} is undone only when a person picks it and says yes.");
+
+            default:
+                return new TuiStart(source);
+        }
+    }
+}
