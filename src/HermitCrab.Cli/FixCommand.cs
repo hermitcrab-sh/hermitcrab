@@ -2,6 +2,7 @@ using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Fix;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Transport;
+using HermitCrab.Tui.Host;
 
 namespace HermitCrab.Cli;
 
@@ -100,6 +101,83 @@ internal static class FixCommand
         await workspace.RecordAsync([.. results.Where(r => !recheckedIds.Contains(r.Id)), .. after], DateTimeOffset.UtcNow);
 
         return outcome.Ok && after.All(r => r.State == ItemState.Ok) ? 0 : 1;
+    }
+
+    /// <summary>The Enter menu's install or fix for <paramref name="fix"/>'s items, with a terminal (the TUI's terminal pane,
+    /// or the plain terminal it handed over): check them, show what chezmoi will do, apply it with the terminal, so an
+    /// installer's password prompt reaches the person rather than the fix being refused, and check them again. The menu's
+    /// <c>f</c> is the person's go-ahead, as it is in the TUI. Then wait for ↵ unless <paramref name="waitForEnter"/> is
+    /// off (the pane waits itself). Returns what the status screen says first, and whether every item is now right.</summary>
+    public static async Task<(string Lead, bool Fixed)> RunForTuiAsync(ITransport transport, HandoffFix fix, bool waitForEnter = true)
+    {
+        var workspace = await StatusCommand.LoadAsync(transport, fix.Source, quiet: true);
+        if (workspace is null)
+        {
+            return ("Nothing was fixed: the spec repo couldn't be loaded.", false);
+        }
+
+        var items = workspace.Items.Where(i => fix.Items.Contains(i.Id)).ToList();
+        if (items.Count == 0)
+        {
+            return ($"Nothing was fixed: no item named {string.Join(", ", fix.Items)}.", false);
+        }
+
+        Console.WriteLine();
+        Console.WriteLine($"== Fixing {string.Join(", ", items.Select(i => i.Id))}");
+        var checker = Checker.Default();
+        var results = await checker.CheckAllAsync(items, workspace.Context);
+        var fixer = new Fixer { WithTerminal = true };
+        var plan = await fixer.PlanAsync([.. results.Where(r => r.State.IsFixable())], workspace.Context);
+        foreach (var refused in plan.Refused)
+        {
+            Console.WriteLine($"{refused.Id}: {refused.Summary}");
+        }
+
+        string lead;
+        var ok = false;
+        if (plan.IsEmpty)
+        {
+            // Nothing to apply: say what the fresh check found, and call it fixed only when every item is right (an item
+            // that couldn't be checked isn't).
+            var notOk = results.Where(r => r.State != ItemState.Ok).ToList();
+            lead = plan.Refused.FirstOrDefault()?.Summary ?? (notOk.Count == 0
+                ? "Nothing to fix: it's already right."
+                : string.Join(" ", notOk.Select(r => $"{r.Id}: {r.State.Label()}. {r.Summary}")));
+            ok = plan.Refused.Count == 0 && notOk.Count == 0;
+            Console.WriteLine(lead);
+        }
+        else
+        {
+            Console.WriteLine("chezmoi apply will:");
+            foreach (var action in plan.Actions)
+            {
+                Console.WriteLine($"  {action.Description}");
+            }
+
+            Console.WriteLine();
+            var outcome = await fixer.ApplyInTerminalAsync(plan, workspace.Context);
+            Console.WriteLine();
+            Console.WriteLine(outcome.Summary);
+
+            // chezmoi succeeding isn't the machine matching: check the fixed items again. Not recorded here: the fleet file
+            // takes a whole check's results at once, and the TUI checks these items again when it's back, and records that.
+            var after = await checker.CheckAllAsync(items, workspace.Context);
+            foreach (var result in after)
+            {
+                Console.WriteLine($"  {result.Id}: {result.State.Label()}. {result.Summary}");
+            }
+
+            ok = outcome.Ok && after.All(r => r.State == ItemState.Ok);
+            lead = outcome.Ok ? $"{outcome.Summary} {string.Join(" ", after.Select(r => $"{r.Id}: {r.State.Label()}."))}" : outcome.Summary;
+        }
+
+        if (waitForEnter && !Console.IsInputRedirected)
+        {
+            Console.Write("Press ↵ to go back to HermitCrab.");
+            Console.ReadLine();
+        }
+
+        return (lead, ok);
     }
 
     private static bool Confirm()

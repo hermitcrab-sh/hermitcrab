@@ -29,6 +29,10 @@ public static class TuiHost
     /// quit. Only ever one: the TUI closes as soon as it's asked.</summary>
     internal static HandoffRequest? Requested { get; private set; }
 
+    /// <summary>Close the TUI so the host can run <paramref name="request"/> in the plain terminal, then start the TUI
+    /// again: what the terminal pane falls back to when it can't be used (Views/Pty/TerminalWork.cs).</summary>
+    internal static void Request(HandoffRequest request) => Requested = request;
+
     /// <summary>Close the TUI so the host can set the machine up in the plain terminal, where installers can ask for a
     /// password, and then start the TUI again. A TUI can't show those prompts: the installer would wait for ever.</summary>
     internal static void RequestSetup(string sourceDirectory) => Requested = new HandoffRequest(SetupSource: sourceDirectory);

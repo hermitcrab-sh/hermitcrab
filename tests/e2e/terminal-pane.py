@@ -1,23 +1,28 @@
 #!/usr/bin/env python3
-r"""The developer-only terminal pane (spike, an internal issue) driven through a real pty, its screen read back with pyte.
+r"""HermitCrab's terminal pane driven through a real pty, its screen read back with pyte.
 
 It runs COMMAND under zsh in a pty here at 156x42, answers DA and DSR as a terminal does, and takes steps:
 wait:TEXT:SECS (exit 1, dumping the screen, if TEXT isn't on screen in time), gone:TEXT:SECS, key:ESCAPED (\r, \x10
 for ^p, \x1b), type:TEXT (one key at a time), sleep:S and dump:LABEL. The raw output goes to ~/hc/last-raw.bin.
-First used on a clean macOS 26.6.2 VM (mac-vm) on 2026-12-05, with Homebrew, `brew install hello
-chezmoi`, `pip install --user pyte`, and an internal issue's one-package fixture in ~/hc/spec.
+Used on a clean macOS 26.6.2 VM (mac-vm) on 2026-12-05, with Homebrew, `brew install
+chezmoi`, `pip install --user pyte`, and a spec repo in ~/hc/spec: `brew "hello"` (not installed) in the Brewfile and
+hermitcrab.yaml, a .chezmoiscripts/run_onchange_before_install-packages.sh that runs `brew bundle`, and the library
+setting desktop-createdesktop added with `dotnet run tests/e2e/tweak-undo.cs add ~/hc/spec desktop-createdesktop`.
 
-Needs: pyte. Usage: tests/e2e/dev-terminal-pane.py 'COMMAND' STEP...   (exit 0 pass, 1 fail)
+Needs: pyte. Usage: tests/e2e/terminal-pane.py 'COMMAND' STEP...   (exit 0 pass, 1 fail)
+COMMAND is 'eval "$(/opt/homebrew/bin/brew shellenv)"; HERMITCRAB_PREFS_DIR=~/hc/prefs ~/hc/bin/hermitcrab --source ~/hc/spec'.
 
-brew info in the pane, with `hello` selected:
-  dev-terminal-pane.py 'eval "$(/opt/homebrew/bin/brew shellenv)"; HERMITCRAB_DEV_TERMINAL=1 HERMITCRAB_PREFS_DIR=~/hc/prefs
-    ~/hc/thin/hermitcrab --source ~/hc/spec' 'wait:[3] Items:60' 'sleep:6' 'key:3' 'key:G' 'key:\r' 'key:j' 'key:\x10'
-    'wait:Search commands:10' 'type:brew info' 'wait:Run in pane · brew info hello:10' 'key:\r' 'wait:exited 0:60'
-    'dump:exited' 'key:\r' 'gone:exited 0:10'
-sudo -v answered in the pane, as a standard user whose sudo asks for a password (the lease account's doesn't):
-  dev-terminal-pane.py "sudo -u hctest -H /bin/zsh -c '...hermitcrab --source /Users/hctest/spec'" (↵ past the
-    prerequisites) 'key:\x10' 'type:sudo' 'wait:Run in pane · sudo -k:10' 'key:\r' 'wait:Password:20' 'type:wrong-one'
-    'key:\r' 'wait:Sorry, try again.:20' 'type:PASSWORD' 'key:\r' 'wait:sudo: password accepted:20' 'wait:exited 0:10'
+Install hello from the Enter menu, in the pane (hello is the third row; ↵ opens its menu, f installs):
+  'wait:[3] Items:60' 'sleep:8' 'key:3' 'key:j' 'key:j' 'wait:[4] hello:10' 'key:\r' 'wait:Install ·:10' 'key:f'
+  'wait:Install hello:10' 'dump:during' 'wait:exited:300' 'dump:exited' 'key:\r' 'gone:exited:10'
+Uninstall it, in the pane (Ok is collapsed: ↵ opens it): ... 'key:u' 'wait:Uninstall hello?:15' 'key:y'
+  'wait:exited:120' 'key:\r' 'wait:Also remove hello from the spec?:60' 'key:n'
+The same install handed over instead: HERMITCRAB_NO_PANE=1 before the command, then 'key:f'
+  'wait:Press ↵ to go back to HermitCrab:300' 'key:\r' 'wait:[3] Items:60'
+Install mise: 'key:,' 'sleep:3' 'key:k' 'key:i' 'wait:install:15' 'key:y' 'wait:exited:400' 'key:\r'
+A sudo password in the pane, as a standard user whose sudo asks for one (the lease account's doesn't), on a setting
+whose apply script runs sudo: "sudo -u hctest -H /bin/zsh -c '...hermitcrab --source /Users/hctest/spec'" (↵ past the
+prerequisites) 'key:3' 'key:\r' 'key:f' 'wait:Password:30' 'type:PASSWORD' 'key:\r' 'wait:exited:60'
 """
 import fcntl, os, pty, select, struct, sys, termios, time
 import pyte

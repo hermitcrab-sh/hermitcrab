@@ -1,3 +1,5 @@
+using System.Collections;
+using System.Runtime.InteropServices;
 using System.Text;
 using Avalonia.Threading;
 using Porta.Pty;
@@ -7,8 +9,8 @@ using XTerm.Options;
 namespace HermitCrab.Tui.Views.Pty;
 
 /// <summary>
-/// One command in a pseudo-terminal (Porta.Pty) with a headless emulator (XTerm.NET) reading its output. Spike
-///, behind <see cref="DevTerminal.Variable"/>.
+/// One command in a pseudo-terminal (Porta.Pty) with a headless emulator (XTerm.NET) reading its output: what the
+/// terminal pane shows (<see cref="TerminalPane"/>).
 ///
 /// <para>The pty is read on a thread of its own; every byte is handed to the UI thread and written to the emulator
 /// there, so the emulator is only ever touched on one thread and the view reads it without a lock. The emulator's
@@ -28,13 +30,17 @@ internal sealed class PtySession : IDisposable
         Terminal = terminal;
         terminal.DataReceived += (_, e) => Send(Encoding.UTF8.GetBytes(e.Data));
         _reader = Task.Run(ReadAsync);
-        pty.ProcessExited += (_, e) => Finish(e.ExitCode);
+        pty.ProcessExited += (_, e) => Finish(Code(e.ExitCode, e.ExitSignal));
         // A command that exited before that line raised its event to nobody; Finish runs once either way.
         if (pty.HasExited)
         {
-            Finish(pty.ExitCode);
+            Finish(Code(pty.ExitCode, pty.ExitSignal));
         }
     }
+
+    /// <summary>The exit code a shell would report: a command killed by a signal is 128 + the signal (137 for SIGKILL), not
+    /// the 0 Porta.Pty gives it as its exit code.</summary>
+    internal static int Code(int exitCode, int exitSignal) => exitSignal > 0 ? 128 + exitSignal : exitCode;
 
     /// <summary>How long an exit waits for the pty's output to end. The reader ends when the last process holding the
     /// pty closes it, which is normally the command itself; a background process it left behind can hold it open for
@@ -54,11 +60,23 @@ internal sealed class PtySession : IDisposable
     public event Action<int>? Exited;
 
     /// <summary>Start <paramref name="app"/> with <paramref name="args"/> in a <paramref name="cols"/> ×
-    /// <paramref name="rows"/> pseudo-terminal, with this process's environment and working directory.</summary>
+    /// <paramref name="rows"/> pseudo-terminal, in this process's working directory, with this process's environment as
+    /// .NET has it, given whole: the TUI child takes its handoff variables out of .NET's copy, and the process's native
+    /// environment, which the pty would otherwise start from, still has them.</summary>
     public static async Task<PtySession> StartAsync(string app, IReadOnlyList<string> args, int cols, int rows)
     {
         cols = Math.Max(2, cols);
         rows = Math.Max(1, rows);
+        var environment = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (DictionaryEntry variable in Environment.GetEnvironmentVariables())
+        {
+            if (variable.Key is string name && variable.Value is string value)
+            {
+                environment[name] = value;
+            }
+        }
+
+        environment["TERM"] = "xterm-256color";
         var terminal = new XTerm.Terminal(new TerminalOptions { Cols = cols, Rows = rows, Scrollback = 2000 });
         var pty = await PtyProvider.SpawnAsync(new PtyOptions
         {
@@ -68,9 +86,79 @@ internal sealed class PtySession : IDisposable
             Cols = cols,
             Rows = rows,
             Cwd = Environment.CurrentDirectory,
+            Environment = environment,
+            InheritEnvironment = false,
         }, CancellationToken.None);
         return new PtySession(pty, terminal);
     }
+
+    /// <summary>How long a stop waits after SIGTERM before SIGKILL.</summary>
+    internal static TimeSpan StopGrace { get; set; } = TimeSpan.FromSeconds(3);
+
+    /// <summary>Stop the command the person asked to stop: SIGTERM to its process group (the pty made it a session leader,
+    /// so whatever it started in the foreground goes too), then SIGKILL to the group if anything in it is still running
+    /// after <see cref="StopGrace"/>. Returns once the group is gone, or once SIGKILL is sent. On Windows the pty is
+    /// killed at once, both times.</summary>
+    public async Task StopAsync()
+    {
+        if (ExitCode is not null || Volatile.Read(ref _exited) == 1)
+        {
+            return;
+        }
+
+        Signal(SigTerm);
+        var deadline = DateTime.UtcNow + StopGrace;
+        while (DateTime.UtcNow < deadline)
+        {
+            // Done when the command and everything it started are gone, not the command alone: a child that ignored
+            // SIGTERM, still in its group after the command exited, gets SIGKILL with the rest.
+            if (!AnyLeft())
+            {
+                return;
+            }
+
+            await Task.Delay(50).ConfigureAwait(true);
+        }
+
+        Signal(SigKill);
+    }
+
+    private const int EPerm = 1;
+
+    /// <summary>Whether the command, or anything left in its process group, is still running.</summary>
+    private bool AnyLeft()
+    {
+        var commandLeft = Volatile.Read(ref _exited) == 0 && !_pty.HasExited;
+        if (OperatingSystem.IsWindows())
+        {
+            return commandLeft;
+        }
+
+        // Signal 0 only asks: 0 when a member is there, EPERM when one is there but isn't ours to signal (a sudo'd child).
+        return commandLeft || Kill(-_pty.Pid, 0) == 0 || Marshal.GetLastPInvokeError() == EPerm;
+    }
+
+    private const int SigTerm = 15;
+    private const int SigKill = 9;
+
+    private void Signal(int signal)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            _pty.Kill();
+            return;
+        }
+
+        // The group first; if it's already gone, the process alone.
+        if (Kill(-_pty.Pid, signal) != 0)
+        {
+            Kill(_pty.Pid, signal);
+        }
+    }
+
+    // Blittable, so nothing to marshal and safe under Native AOT.
+    [DllImport("libc", EntryPoint = "kill", SetLastError = true)]
+    private static extern int Kill(int pid, int signal);
 
     /// <summary>Send what the person typed (already encoded as the terminal would send it).</summary>
     public void Send(string text) => Send(Encoding.UTF8.GetBytes(text));

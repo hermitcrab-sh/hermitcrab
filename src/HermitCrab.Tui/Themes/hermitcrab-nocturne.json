@@ -49,7 +49,7 @@
 
     "Hc.Brand":       "#F47A81",
 
-    // A command's output in the dev-only terminal pane (spike, an internal issue): the 16 ANSI colours, tuned to sit with
+    // A command's output in the terminal pane (Views/Pty): the 16 ANSI colours, tuned to sit with
     // Nocturne: muted on its ground, the normal eight near the state colours' hues without being them (a program's red
     // isn't "missing"), a blue and a magenta of their own rather than the accent, and the bright eight lighter. A
     // program's 256-colour and RGB colours are drawn as the nearest of these.

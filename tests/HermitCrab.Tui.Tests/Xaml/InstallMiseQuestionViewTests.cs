@@ -60,7 +60,7 @@ public sealed class InstallMiseQuestionViewTests
 
         var (x, top) = screen.Find("┌─ Add mise to your spec and install it? ─")!.Value;
         screen.Find("Adds Brewfile: brew \"mise\"")!.Value.Y.Should().Be(top + 1, "the file and its line come first, on one line");
-        screen.Find("Runs in the terminal; save the repo to keep it.").Should().NotBeNull("the footer is one line");
+        screen.Find(HermitCrab.Tui.Views.Pty.TerminalRoute.PaneTurnedOff ? "Runs in the terminal; save the repo to keep it." : "Runs in a pane here; save the repo to keep it.").Should().NotBeNull("the footer is one line");
         screen.Find("n no (default)").Should().NotBeNull();
         screen.FindIn(top, "┐", x).Should().NotBeNull();
         if (Environment.GetEnvironmentVariable("HERMITCRAB_CAPTURE_DIR") is { Length: > 0 } dir)

@@ -9,8 +9,9 @@ public sealed partial class ShellViewModel
     /// <summary>Works out what installing mise would add to the spec and run. Null when the host can't install it.</summary>
     public Func<CancellationToken, Task<MiseOffer>>? OfferMise { get; set; }
 
-    /// <summary>Puts mise in the spec (unless the offer says it's there) and installs it in the plain terminal, where a
-    /// prompt can reach the person, then comes back to Settings. Only <see cref="AskInstallMise"/>'s yes calls it.</summary>
+    /// <summary>Puts mise in the spec (unless the offer says it's there) and installs it with a terminal (the host's
+    /// terminal pane, or the plain terminal it hands over), where a prompt can reach the person, then comes back to
+    /// Settings. Only <see cref="AskInstallMise"/>'s yes calls it.</summary>
     public Func<MiseOffer, Task>? InstallMise { get; set; }
 
     /// <summary>Whether <c>i</c> does anything here: Settings, on mise's row, mise not found, and a host that can.</summary>
@@ -37,9 +38,13 @@ public sealed partial class ShellViewModel
             offer.InSpec ? "mise is in your spec already; nothing is added." : $"Adds {adds[0]}", "install", () => install(offer))
         {
             Commands = offer.Commands,
-            Footer = offer.InSpec
-                ? "Runs in the terminal, then back to Settings."
-                : "Runs in the terminal; save the repo to keep it.",
+            Footer = (RunsInPane, offer.InSpec) switch
+            {
+                (true, true) => "Runs in a pane here, then back to Settings.",
+                (true, false) => "Runs in a pane here; save the repo to keep it.",
+                (false, true) => "Runs in the terminal, then back to Settings.",
+                (false, false) => "Runs in the terminal; save the repo to keep it.",
+            },
             Details = [.. adds.Skip(1).Select(a => $"Also adds {a}")],
         });
     }

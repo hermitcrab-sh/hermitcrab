@@ -1,0 +1,241 @@
+using Avalonia.Controls;
+using Avalonia.Input;
+using HermitCrab.Engine.Processes;
+using HermitCrab.Engine.Setup;
+using HermitCrab.Tui.Host;
+using HermitCrab.Tui.Views.Pty;
+using HermitCrab.Tui.Views.Shell;
+using HermitCrab.Ui.Shell;
+using HermitCrab.Ui.Tests;
+
+namespace HermitCrab.Tui.Tests.Xaml;
+
+/// <summary>
+/// Where installs, uninstalls, undos and setup run (<see cref="TerminalWork"/>): in the terminal pane, which runs the
+/// request through a command and reads back what it found once the person closes the pane; or handed over to the plain
+/// terminal, for the editor, when the pane is turned off, and when the pseudo-terminal won't start. The command is a stand-in
+/// here (a test host isn't hermitcrab): it shows the request it was given and writes a result as
+/// <c>hermitcrab --run-in-pane</c> does.
+/// </summary>
+[TestClass]
+public sealed class TerminalWorkTests
+{
+    private static readonly UninstallPlan Plan = new("ripgrep", "Homebrew formula ripgrep 14.1.1",
+        [new UninstallCommand("brew", ["uninstall", "--formula", "ripgrep"])], []);
+
+    private static readonly EditRequest Edit = new("/repo/hermitcrab.yaml", "hermitcrab.yaml", new EditorChoice("vi", "$EDITOR"));
+
+    [TestMethod]
+    [DataRow("uninstall", false, TerminalPlace.Pane)]
+    [DataRow("setup", false, TerminalPlace.Pane)]
+    [DataRow("fix", false, TerminalPlace.Pane)]
+    [DataRow("edit", false, TerminalPlace.Handoff)]
+    [DataRow("uninstall", true, TerminalPlace.Handoff)]
+    [DataRow("fix", true, TerminalPlace.Handoff)]
+    public void Everything_runs_in_the_pane_but_the_editor_and_anything_when_the_pane_is_turned_off(string kind, bool off, TerminalPlace place)
+    {
+        TerminalRoute.For(Request(kind), off).Should().Be(place);
+    }
+
+    private static HandoffRequest Request(string kind) => kind switch
+    {
+        "uninstall" => new HandoffRequest(Uninstall: Plan, ConfirmedByPerson: true),
+        "setup" => new HandoffRequest(SetupSource: "/repo"),
+        "fix" => new HandoffRequest(Fix: new HandoffFix("/repo", ["ripgrep"])),
+        "edit" => new HandoffRequest(Edit: Edit),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+    };
+
+    private static Task<XamlHost.OpenWindow> Open() => XamlHost.Open(new ShellViewModel(StatusRig.Build().Status, () => { }), 100, 24);
+
+    private sealed class Recorded
+    {
+        public List<HandoffRequest> HandedOver { get; } = [];
+
+        public TaskCompletionSource<(HandoffRequest Request, TuiStart? Start, int? Code)> Finished { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public List<(string Request, string Result)> Commands { get; } = [];
+    }
+
+    /// <summary>A TerminalWork on the window's own pane, with a stand-in command running <paramref name="script"/>, given
+    /// the request file as $1 and the result file as $2.</summary>
+    private static Task<(TerminalWork Work, Recorded Recorded)> Work(XamlHost.OpenWindow window, string script, bool paneOff = false) =>
+        XamlHost.Ui(() =>
+        {
+            var recorded = new Recorded();
+            var pane = window.Window.FindControl<TerminalPane>("TerminalPane")!;
+            var work = new TerminalWork(pane, recorded.HandedOver.Add, (request, start, code) =>
+            {
+                recorded.Finished.SetResult((request, start, code));
+                return Task.CompletedTask;
+            })
+            {
+                PaneTurnedOff = () => paneOff,
+                Command = (request, result) =>
+                {
+                    recorded.Commands.Add((request, result));
+                    return ("/bin/sh", ["-c", script, "stand-in", request, result]);
+                },
+            };
+            return (work, recorded);
+        });
+
+    private static Task<TerminalPlace> Run(TerminalWork work, HandoffRequest request, string title) =>
+        XamlHost.Ui(() => work.RunAsync(request, title)).Unwrap();
+
+    [TestMethod]
+    [Timeout(20_000, CooperativeCancellation = true)]
+    public async Task A_request_runs_in_the_pane_and_what_it_found_comes_back_once_the_person_closes_it()
+    {
+        await using var window = await Open();
+        var (work, recorded) = await Work(window, """
+            printf 'mode %s · ' "$(stat -f %Lp "$1")"
+            grep -o '"ConfirmedByPerson":true' "$1"
+            printf '{"Source":null,"Lead":"Uninstalled ripgrep.","OfferRemove":"ripgrep","ShowSpec":null,"OpenSettings":false}' > "$2"
+            """);
+
+        (await Run(work, new HandoffRequest(Uninstall: Plan, ConfirmedByPerson: true), "Uninstall ripgrep")).Should().Be(TerminalPlace.Pane);
+
+        var screen = await window.WaitFor("exited 0");
+        screen.Find("Uninstall ripgrep").Should().NotBeNull("the pane is titled with what runs");
+        screen.Find("mode 600 · \"ConfirmedByPerson\":true").Should().NotBeNull(screen.Dump());
+        recorded.Finished.Task.IsCompleted.Should().BeFalse("the output stays until the person closes the pane");
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter));
+        var (request, start, code) = await recorded.Finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        request.Uninstall.Should().Be(Plan);
+        start.Should().Be(new TuiStart(null, "Uninstalled ripgrep.", OfferRemove: "ripgrep"));
+        code.Should().Be(0);
+        recorded.HandedOver.Should().BeEmpty();
+        Directory.Exists(Path.GetDirectoryName(recorded.Commands.Single().Request)).Should().BeFalse("the request's folder is removed");
+    }
+
+    [TestMethod]
+    [Timeout(20_000, CooperativeCancellation = true)]
+    public async Task A_command_that_fails_shows_its_exit_code_and_the_TUI_gets_it_with_no_result()
+    {
+        await using var window = await Open();
+        var (work, recorded) = await Work(window, "echo 'brew: no such formula'; exit 4");
+
+        await Run(work, new HandoffRequest(SetupSource: "/repo"), "Set up this machine");
+
+        var screen = await window.WaitFor("exited 4");
+        screen.Find("brew: no such formula").Should().NotBeNull("the output stays on screen");
+        await XamlHost.Ui(() => window.Console.Press(Key.Escape));
+        var (_, start, code) = await recorded.Finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        start.Should().BeNull();
+        code.Should().Be(4);
+    }
+
+    [TestMethod]
+    [Timeout(20_000, CooperativeCancellation = true)]
+    public async Task When_the_pseudo_terminal_wont_start_the_request_is_handed_over()
+    {
+        await using var window = await Open();
+        var (work, recorded) = await Work(window, "exit 0");
+        var start = TerminalPane.Start;
+        TerminalPane.Start = (_, _, _, _) => throw new DllNotFoundException("Unable to load shared library 'libporta_pty'");
+        try
+        {
+            var request = new HandoffRequest(Uninstall: Plan, ConfirmedByPerson: true);
+
+            (await Run(work, request, "Uninstall ripgrep")).Should().Be(TerminalPlace.Handoff);
+
+            recorded.HandedOver.Should().Equal(request with { PaneDidntStart = true });
+            (await XamlHost.Ui(() => window.Window.FindControl<TerminalPane>("TerminalPane")!.IsVisible)).Should().BeFalse();
+            Directory.Exists(Path.GetDirectoryName(recorded.Commands.Single().Request)).Should().BeFalse();
+        }
+        finally
+        {
+            TerminalPane.Start = start;
+        }
+    }
+
+    [TestMethod]
+    [Timeout(20_000, CooperativeCancellation = true)]
+    public async Task The_editor_and_a_turned_off_pane_hand_over_without_starting_anything()
+    {
+        await using var window = await Open();
+        var (on, onRecorded) = await Work(window, "exit 0");
+        var (off, offRecorded) = await Work(window, "exit 0", paneOff: true);
+        var uninstall = new HandoffRequest(Uninstall: Plan, ConfirmedByPerson: true);
+
+        (await Run(on, new HandoffRequest(Edit: Edit), "Edit")).Should().Be(TerminalPlace.Handoff);
+        (await Run(off, uninstall, "Uninstall ripgrep")).Should().Be(TerminalPlace.Handoff);
+
+        onRecorded.HandedOver.Should().ContainSingle(r => r.Edit != null);
+        offRecorded.HandedOver.Should().Equal(uninstall);
+        onRecorded.Commands.Should().BeEmpty();
+        offRecorded.Commands.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    [Timeout(20_000, CooperativeCancellation = true)]
+    public async Task After_a_fix_in_the_pane_the_status_line_says_how_it_went()
+    {
+        await using var window = await Open();
+        var shell = (ShellWindow)window.Window;
+        await XamlHost.Ui(() => shell.Work.Command = (_, result) =>
+            ("/bin/sh", ["-c", """printf '{"Source":null,"Lead":"Installed ripgrep.","OfferRemove":null,"ShowSpec":null,"OpenSettings":false}' > "$1"; echo installing""", "stand-in", result]));
+
+        await Run(shell.Work, new HandoffRequest(Fix: new HandoffFix("/repo", ["git"])), "Install git");
+        await window.WaitFor("exited 0");
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter));
+
+        await window.WaitFor("Installed ripgrep.");
+    }
+
+    /// <summary>The host's answers to a handoff, for reading the lead the TUI comes back with.</summary>
+    private sealed class Leads : IHandoffs
+    {
+        public Task<string> SetUpAsync(string source) => Task.FromResult("Set up.");
+
+        public Task<(string Lead, bool Uninstalled)> UninstallAsync(UninstallPlan plan) => Task.FromResult(($"Uninstalled {plan.ItemId}.", true));
+
+        public Task<(string Lead, bool Undone)> UndoAsync(UndoPlan plan) => Task.FromResult(($"Undid {plan.ItemId}.", true));
+
+        public Task<string> EditAsync(EditRequest edit) => Task.FromResult("Back from the editor.");
+
+        public Task<string> InstallMiseAsync(string source) => Task.FromResult("mise is installed.");
+
+        public Task<string> FixAsync(HandoffFix fix) => Task.FromResult("Fixed.");
+    }
+
+    /// <summary>When the pane can't start, the work runs in the plain terminal, and the status line says so first when the
+    /// TUI is back. The editor and the off switch hand over on purpose, and say nothing of the kind.</summary>
+    [TestMethod]
+    [Timeout(20_000, CooperativeCancellation = true)]
+    public async Task Only_a_pane_that_couldnt_start_says_so_when_the_TUI_is_back()
+    {
+        await using var window = await Open();
+        var (on, onRecorded) = await Work(window, "exit 0");
+        var (off, offRecorded) = await Work(window, "exit 0", paneOff: true);
+        var uninstall = new HandoffRequest(Uninstall: Plan, ConfirmedByPerson: true);
+        var start = TerminalPane.Start;
+        TerminalPane.Start = (_, _, _, _) => throw new DllNotFoundException("Unable to load shared library 'libporta_pty'");
+        try
+        {
+            await Run(on, uninstall, "Uninstall ripgrep");
+        }
+        finally
+        {
+            TerminalPane.Start = start;
+        }
+
+        await Run(on, new HandoffRequest(Edit: Edit), "Edit");
+        await Run(off, uninstall, "Uninstall ripgrep");
+
+        var host = new HandoffLoop((_, _) => Task.FromResult(0), new Leads(), TextWriter.Null);
+        var failed = await host.HandOverAsync(null, onRecorded.HandedOver[0]);
+        var editor = await host.HandOverAsync(null, onRecorded.HandedOver[1]);
+        var turnedOff = await host.HandOverAsync(null, offRecorded.HandedOver.Single());
+
+        failed.Lead.Should().Be("The pane couldn't start, so this ran in the terminal. Uninstalled ripgrep.");
+        failed.OfferRemove.Should().Be("ripgrep", "the rest of what the TUI comes back with is unchanged");
+        HandoffLoop.PaneDidntStartNote.Length.Should().BeLessThan(80, "the note fits the status line at 80 columns");
+        editor.Lead.Should().Be("Back from the editor.");
+        turnedOff.Lead.Should().Be("Uninstalled ripgrep.");
+    }
+}

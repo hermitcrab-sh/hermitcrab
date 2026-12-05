@@ -11,8 +11,9 @@ namespace HermitCrab.Cli;
 internal static class UninstallCommand
 {
     /// <summary>Show what runs, run it (the person said yes in the TUI, where No was the default, before it closed), then
-    /// wait for ↵. Returns what the status screen should say first, and whether it was uninstalled.</summary>
-    public static async Task<(string Lead, bool Uninstalled)> RunForTuiAsync(ITransport transport, UninstallPlan plan)
+    /// wait for ↵ (<paramref name="waitForEnter"/>: in the TUI's terminal pane, the pane itself waits). Returns what the
+    /// status screen should say first, and whether it was uninstalled.</summary>
+    public static async Task<(string Lead, bool Uninstalled)> RunForTuiAsync(ITransport transport, UninstallPlan plan, bool waitForEnter = true)
     {
         Console.WriteLine();
         Console.WriteLine($"== Uninstalling {plan.ItemId}");
@@ -32,7 +33,7 @@ internal static class UninstallCommand
             Console.WriteLine($"  {note}");
         }
 
-        if (!Console.IsInputRedirected)
+        if (waitForEnter && !Console.IsInputRedirected)
         {
             Console.Write("Press ↵ to go back to HermitCrab.");
             Console.ReadLine();

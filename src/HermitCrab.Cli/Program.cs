@@ -16,6 +16,11 @@ switch (args)
     case [] or ["--source", _] when !Console.IsInputRedirected && !Console.IsOutputRedirected:
         return await TuiCommand.RunAsync(transport, args is [_, var source] ? source : null);
 
+    // What the TUI runs in its terminal pane: one handoff request, run as the host would run it (PaneCommand). Not for
+    // people, so not in the usage.
+    case ["--run-in-pane", var request, var result]:
+        return await PaneCommand.RunAsync(transport, request, result);
+
     case ["setup", .. var rest]:
         return await SetupCommand.RunAsync(transport, rest);
 

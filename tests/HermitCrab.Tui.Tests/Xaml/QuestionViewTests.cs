@@ -1,3 +1,4 @@
+using HermitCrab.Tui.Views.Pty;
 using Avalonia.Input;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Setup;
@@ -63,6 +64,11 @@ public sealed class QuestionViewTests
         };
     }
 
+    // Where the window runs an uninstall or undo: the pane, unless HERMITCRAB_NO_PANE=1 turns it off in this process.
+    private static string AskFooter => TerminalRoute.PaneTurnedOff ? "Runs in the terminal; it may ask for a password." : "Runs in a pane here; it may ask for a password.";
+
+    private static string UndoFooter => TerminalRoute.PaneTurnedOff ? "Runs in the terminal, then comes back here." : "Runs in a pane here; it may ask for a password.";
+
     private static async Task<Screen> Ask(ShellViewModel shell, XamlHost.OpenWindow window, string id, string title)
     {
         await XamlHost.Ui(() => shell.Status.Select(shell.Status.Find(id)!));
@@ -109,7 +115,7 @@ public sealed class QuestionViewTests
         var wide = columns >= 80;
 
         var screen = await Ask(shell, window, "node-22", "Uninstall node-22?");
-        ShortShape(screen, columns, "Uninstall node-22?", "Node.js 22, installed by fnm", "Runs in the terminal; it may ask for a password.", "fnm uninstall 22");
+        ShortShape(screen, columns, "Uninstall node-22?", "Node.js 22, installed by fnm", AskFooter, "fnm uninstall 22");
         screen.Find("Homebrew's node").Should().BeNull("the other install is a detail");
         Capture(screen, $"question-uninstall-node-{name}");
 
@@ -123,13 +129,13 @@ public sealed class QuestionViewTests
         await window.WaitFor(_ => shell.Overlay == Overlay.None, "esc");
 
         screen = await Ask(shell, window, "git", "Uninstall git?");
-        ShortShape(screen, columns, "Uninstall git?", "Homebrew formula git 2.47.0", "Runs in the terminal; it may ask for a password.", "brew uninstall git");
+        ShortShape(screen, columns, "Uninstall git?", "Homebrew formula git 2.47.0", AskFooter, "brew uninstall git");
         Capture(screen, $"question-uninstall-git-{name}");
         await XamlHost.Ui(() => window.Console.Press(Key.Escape, '\u001b'));
         await window.WaitFor(_ => shell.Overlay == Overlay.None, "esc");
 
         screen = await Ask(shell, window, "desktop-createdesktop", "Undo desktop-createdesktop?");
-        ShortShape(screen, columns, "Undo desktop-createdesktop?", "CreateDesktop back to 1, as before", "Runs in the terminal, then comes back here.",
+        ShortShape(screen, columns, "Undo desktop-createdesktop?", "CreateDesktop back to 1, as before", UndoFooter,
             wide ? "defaults write com.apple.finder CreateDesktop -bool true" : "defaults write com.appl…eateDesktop -bool true", "killall Finder");
         Capture(screen, $"question-undo-desktop-{name}");
 

@@ -20,6 +20,8 @@ public interface IHandoffs
     Task<string> EditAsync(EditRequest edit);
 
     Task<string> InstallMiseAsync(string source);
+
+    Task<string> FixAsync(HandoffFix fix);
 }
 
 /// <summary>
@@ -69,8 +71,23 @@ public sealed class HandoffLoop(Func<TuiStart, string, Task<int>> runTui, IHando
     }
 
     /// <summary>Run what <paramref name="request"/> asks for. An uninstall or undo runs only when a person confirmed it in
-    /// the TUI: nothing else ever asks for one, and a request without that is refused with nothing run.</summary>
-    internal async Task<TuiStart> HandOverAsync(string? source, HandoffRequest request)
+    /// the TUI: nothing else ever asks for one, and a request without that is refused with nothing run. The host runs it
+    /// here after the TUI child exits; <c>hermitcrab --run-in-pane</c> runs it in the TUI's terminal pane.</summary>
+    public async Task<TuiStart> HandOverAsync(string? source, HandoffRequest request) =>
+        Noted(request, await RunAsync(source, request));
+
+    /// <summary>What the status line says first when the work was handed over because the terminal pane couldn't start:
+    /// it ran in the plain terminal instead of in HermitCrab. Short enough for 80 columns with room to spare.</summary>
+    public const string PaneDidntStartNote = "The pane couldn't start, so this ran in the terminal.";
+
+    /// <summary><paramref name="start"/>, with <see cref="PaneDidntStartNote"/> before its lead when the pane couldn't
+    /// start. Not for the editor or <c>HERMITCRAB_NO_PANE=1</c>, which hand over on purpose.</summary>
+    internal static TuiStart Noted(HandoffRequest request, TuiStart start) =>
+        request.PaneDidntStart
+            ? start with { Lead = start.Lead is { Length: > 0 } lead ? $"{PaneDidntStartNote} {lead}" : PaneDidntStartNote }
+            : start;
+
+    private async Task<TuiStart> RunAsync(string? source, HandoffRequest request)
     {
         switch (request)
         {
@@ -83,6 +100,9 @@ public sealed class HandoffLoop(Func<TuiStart, string, Task<int>> runTui, IHando
             // mise is in the spec by then; Settings, opened again, finds the backends afresh and shows how it went.
             case { MiseInstallSource: { } mise }:
                 return new TuiStart(source, await handoffs.InstallMiseAsync(mise), OpenSettings: true);
+
+            case { Fix: { } fix }:
+                return new TuiStart(source, await handoffs.FixAsync(fix));
 
             case { Uninstall: { } plan, ConfirmedByPerson: true }:
             {

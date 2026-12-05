@@ -82,8 +82,8 @@ Which script fixes what:
 mise itself is installed the same way, never by HermitCrab directly. Settings › mise › **i**, offered only while mise
 isn't found, adds mise to the spec as a mise toolchain would (the Brewfile on macOS and Linux; on Windows mise's own
 install script and a config for it to render beside, since `jdx.mise` fails inside `winget configure`), then runs the
-fix of that one item in the plain terminal, as **Set up this machine** does, and starts the TUI again on Settings so the
-backends are found afresh. It asks first, showing each file it will add or change and the exact commands.
+fix of that one item in the terminal pane, as **Set up this machine** does ([Where commands run](#where-commands-run)),
+and comes back to Settings so the backends are found afresh. It asks first, showing each file it will add or change and the exact commands.
 
 ## The item kinds
 
@@ -225,15 +225,16 @@ the chosen one, and the other installs stay listed.
 items name and none, and refuses a spec where such a machine has none marked, or more than one; the only fnm toolchain a
 machine has is its default without the field. The fnm script installs every one, then sets the default once.
 
-**Passwords.** nodejs.org's, python.org's and Microsoft's `.pkg` installers need an administrator password. A fix from the TUI runs
-`chezmoi apply` with no terminal, where a password prompt would wait for ever, so:
+**Passwords.** nodejs.org's, python.org's and Microsoft's `.pkg` installers need an administrator password. A fix with
+`f`, `F` or `⇧A` runs `chezmoi apply` with no terminal, where a password prompt would wait for ever, so:
 
 - the Fixer doesn't run them: it refuses with the command to run in a terminal, the same state deletion and
   `chezmoi apply` a fix would have run (`chezmoi --source … state delete --bucket=entryState --key=… && chezmoi --source … apply …`);
 - and the script itself never waits: it calls `sudo` only when it has a terminal, and `sudo -n` otherwise, which fails
   at once. So a plain `chezmoi apply` from a script or a CI job fails rather than hangs, and one in a terminal asks.
 
-"Set up this machine" (below) is different: it hands the terminal over first, so there the installers do run, and ask.
+The Enter menu's **Install** / **Fix**, and "Set up this machine" (below), are different: they run with a terminal, the
+terminal pane ([Where commands run](#where-commands-run)), so there the installers do run, and ask.
 The per-user installers need no password, which is why they're the official choice where the vendor has one.
 
 **.NET on a Mac defaults to Microsoft's `.pkg`**, system-wide in `/usr/local/share/dotnet`, where IDEs
@@ -598,7 +599,7 @@ package and mise scripts, the toolchains' and each setting's `apply:` script). A
 status --porcelain`, the fleet file left out). `[2]` is the file with its lines numbered: the Status selection's lines on
 the accent band (its Brewfile line, its WinGet resource, its `[tools]` lines, its entry in `hermitcrab.yaml`), found with
 the parser that reads that file, and the uncommitted lines marked `+` (`-` where lines were taken out). Opening the view
-shows the file holding the selection. `e` opens the file in your editor ([Handing the terminal over](#handing-the-terminal-over)),
+shows the file holding the selection. `e` opens the file in your editor ([Where commands run](#where-commands-run)),
 and `r` reads the repo again.
 
 ## Setting up a clean machine
@@ -682,20 +683,41 @@ Without Homebrew the Brewfile's packages are left, and the check says why.
 
 Everything after this goes through chezmoi, as always.
 
-### Handing the terminal over
+### Where commands run
 
-Homebrew's casks and the `.pkg` toolchain installers ask for a password too, during the apply. A TUI can't show that
-prompt (the installer would wait for ever), and Consolonia's `PauseIO` only holds its own reads and writes: it doesn't
-leave the alternate screen or raw mode. So **Set up this machine** (`S`, `:setup`, or the What's next panel's first line on
-a machine that's never been checked or has items not right) closes the TUI, and the host runs the setup in the plain
-terminal, showing the plan and asking before it applies anything. Then it waits for ↵ and starts the TUI again. Avalonia
-starts only once per process, so that's a new process, which opens on the status screen with how the setup went.
+Homebrew's casks, the `.pkg` toolchain installers and uninstallers ask for a password or a question, and a TUI's own
+screen can't take that prompt (the installer would wait for ever). So everything that can ask runs with a terminal of
+its own: **Set up this machine** (`S`, `:setup`, or the What's next panel's first line on a machine that's never been
+checked or has items not right), the Enter menu's **Install** / **Fix**, **Uninstall…**, **Undo…** and **Install mise**.
 
-A fix from the TUI is unchanged: no terminal, so the `.pkg` installers are still refused there with the command to run.
+**In the terminal pane.** By default they run in a pseudo-terminal drawn in a pane over the body
+(`Tui/Views/Pty`: Porta.Pty for the pseudo-terminal, XTerm.NET for the screen, its 16 colours the theme's `Hc.Ansi*`
+tokens). The TUI writes the request to a file, as a handoff's is (`Tui/Host/Handoff.cs`: 0600 in a folder of the user's
+own), and the pane runs `hermitcrab --run-in-pane REQUEST RESULT` on it (`Cli/PaneCommand.cs`). That runs it exactly as
+the host runs a handoff (`HandoffLoop.HandOverAsync`), so the plans, their output, `stopping at the first that fails`
+and the never-automatic gates are the same: an uninstall or undo runs only with the person's yes. While it runs:
 
-The Spec view's `e` hands the terminal over the same way: the TUI closes, the host opens the file in `$VISUAL`, else
-`$EDITOR`, else `vi` or `nano` (Notepad on Windows), and when the editor exits it starts the TUI again on the Spec view at
-that file, with the spec read again. With no editor at all the TUI stays put and says where the file is.
+- **Every key goes to it**, raw: Alt, the function keys and Esc at once, a paste as a paste, and a password typed into
+  `sudo`'s prompt (nothing is drawn; `sudo` turns echo off). ⇧PgUp/⇧PgDn and the mouse wheel scroll back through its
+  output.
+- **`^]` stops it** (the caption's `^] stop` too). It asks first. On macOS and Linux `y` sends SIGTERM to the command and
+  everything it started, then SIGKILL to whatever of them is still running after three seconds; on Windows it stops the
+  command at once. Any other key keeps it running and isn't passed on.
+- **When it exits** the caption shows its exit code (green for 0), and the output stays until ↵ or esc closes the pane.
+  Then HermitCrab carries on as it did after a handoff: a fix checks its items again and the status line says how it went;
+  the rest read the spec again and open on the outcome, an uninstall or undo then offering to take the item out of the
+  spec, and Install mise on Settings.
+
+**Handing the terminal over** is the fallback: for the Spec view's `e`, which needs the whole terminal; when the
+pseudo-terminal can't start (an OS Porta.Pty doesn't support, its shim not loading); and for everything when
+`HERMITCRAB_NO_PANE=1` is set, for troubleshooting. The TUI, which runs as a child of the host (`Cli/TuiCommand.cs`,
+`Tui/Host/HandoffLoop.cs`), writes its request and exits; the host runs it in the plain terminal, showing the plan and
+asking where it asks, waits for ↵ and starts the TUI again. Its keys can't be stolen by the TUI's reader: the process that
+ran the TUI has exited.
+
+The Spec view's `e` opens the file in `$VISUAL`, else `$EDITOR`, else `vi` or `nano` (Notepad on Windows), and when the
+editor exits the TUI starts again on the Spec view at that file, with the spec read again. With no editor at all the TUI
+stays put and says where the file is.
 
 ### The order
 
@@ -815,12 +837,11 @@ how it runs, and the answers. Everything else is behind `i` (more), never shown 
 place and how to remove each, the notes, the commands in full, a link. The box is as wide as that needs, up to 76
 columns. After the uninstall runs, the terminal prints those notes again under the outcome.
 
-The confirmation defaults to **No**. A yes closes the TUI and hands the terminal over, as [Set up this
-machine](#handing-the-terminal-over) does, because an uninstaller can ask a question or for a password (`sudo` in a cask's
-uninstall), and a TUI can't show that prompt. The host prints the commands and runs them in the plain terminal, stopping
-at the first that fails, and says how it went. Then it waits for ↵ and starts the TUI again, which opens with the outcome
-and, when the uninstall worked, offers to remove the item from the spec too: kept there, the next apply would install it
-again.
+The confirmation defaults to **No**. A yes runs it with a terminal, as [Set up this machine](#where-commands-run)
+does, because an uninstaller can ask a question or for a password (`sudo` in a cask's uninstall): in the terminal pane,
+or handed over to the plain terminal when the pane can't be used. The commands are printed and run, stopping at the first
+that fails, with how it went. When the pane is closed (or the TUI starts again) the screen opens with the outcome and,
+when the uninstall worked, offers to remove the item from the spec too: kept there, the next apply would install it again.
 
 ### Undoing a setting
 
@@ -863,9 +884,9 @@ so it can be tried again. Then the app the `set` restarted is restarted the same
 that isn't running doesn't make the undo fail, it picks the value up when it starts. Once the value is back, the saved
 file is deleted, so a later set saves afresh.
 
-The question shows the exact commands and defaults to **No**. A yes hands the terminal over, as an uninstall does: the
-TUI closes, the host prints and runs the commands, waits for ↵ and starts the TUI again, which then offers to take the
-setting out of the spec as a separate question: kept there, the next apply sets it again.
+The question shows the exact commands and defaults to **No**. A yes runs them with a terminal, as an uninstall does (the
+terminal pane, or the plain terminal as the fallback); afterwards the screen offers to take the setting out of the spec as
+a separate question: kept there, the next apply sets it again.
 
 ## Where things live
 

@@ -11,8 +11,9 @@ namespace HermitCrab.Cli;
 internal static class UndoCommand
 {
     /// <summary>Show what runs, run it (the person said yes in the TUI, where No was the default, before it closed), then
-    /// wait for ↵. Returns what the status screen should say first, and whether it was undone.</summary>
-    public static async Task<(string Lead, bool Undone)> RunForTuiAsync(ITransport transport, UndoPlan plan)
+    /// wait for ↵ (<paramref name="waitForEnter"/>: in the TUI's terminal pane, the pane itself waits). Returns what the
+    /// status screen should say first, and whether it was undone.</summary>
+    public static async Task<(string Lead, bool Undone)> RunForTuiAsync(ITransport transport, UndoPlan plan, bool waitForEnter = true)
     {
         Console.WriteLine();
         Console.WriteLine($"== Undoing {plan.ItemId}");
@@ -32,7 +33,7 @@ internal static class UndoCommand
             Console.WriteLine($"  {note}");
         }
 
-        if (!Console.IsInputRedirected)
+        if (waitForEnter && !Console.IsInputRedirected)
         {
             Console.Write("Press ↵ to go back to HermitCrab.");
             Console.ReadLine();

@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Threading;
 using HermitCrab.Tui.Styles;
 
 namespace HermitCrab.Tui.Views.Pty;
@@ -36,19 +37,44 @@ internal sealed class TerminalSurface : Control
         {
             if (_session is { } old)
             {
-                old.Changed -= InvalidateVisual;
+                old.Changed -= RequestRedraw;
             }
 
             _session = value;
             if (value is not null)
             {
-                value.Changed += InvalidateVisual;
+                value.Changed += RequestRedraw;
                 FitSession();
             }
 
             InvalidateVisual();
         }
     }
+
+    /// <summary>The longest a change waits to be drawn. A chatty command (brew install) writes many small chunks a
+    /// second, and each would otherwise redraw the whole pane; this draws them a frame at a time.</summary>
+    internal static TimeSpan FrameInterval { get; set; } = TimeSpan.FromMilliseconds(33);
+
+    private bool _redrawPending;
+
+    /// <summary>Draw again within <see cref="FrameInterval"/>, once however many changes arrive meanwhile.</summary>
+    private void RequestRedraw()
+    {
+        if (_redrawPending)
+        {
+            return;
+        }
+
+        _redrawPending = true;
+        DispatcherTimer.RunOnce(() =>
+        {
+            _redrawPending = false;
+            InvalidateVisual();
+        }, FrameInterval);
+    }
+
+    /// <summary>How many times the surface has been drawn; the tests read it.</summary>
+    internal int Renders { get; private set; }
 
     /// <summary>The size the pty should be: the cells this control has.</summary>
     public (int Cols, int Rows) Cells => ((int)Bounds.Width, (int)Bounds.Height);
@@ -68,6 +94,27 @@ internal sealed class TerminalSurface : Control
         InvalidateVisual();
     }
 
+    // A theme applied while the pane is up sets every token again: draw with the new colours (TerminalColors reads them).
+    private void OnResourcesChanged(object? sender, ResourcesChangedEventArgs e) => InvalidateVisual();
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (Application.Current is { } app)
+        {
+            app.ResourcesChanged += OnResourcesChanged;
+        }
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        if (Application.Current is { } app)
+        {
+            app.ResourcesChanged -= OnResourcesChanged;
+        }
+    }
+
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
         Scroll(e.Delta.Y > 0 ? -3 : 3);
@@ -76,6 +123,7 @@ internal sealed class TerminalSurface : Control
 
     public override void Render(DrawingContext context)
     {
+        Renders++;
         context.FillRectangle(TerminalColors.Brush(Tokens.Bg), new Rect(Bounds.Size));
         if (_session is not { } session)
         {

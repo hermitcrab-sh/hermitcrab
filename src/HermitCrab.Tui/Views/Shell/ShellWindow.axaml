@@ -26,8 +26,9 @@
                   IsVisible="{Binding View, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Log}" />
       <vset:SettingsView Grid.Row="1"
                          IsVisible="{Binding View, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Settings}" />
-      <!-- Spike, developer-only: a command in a pseudo-terminal, over the body (Views/Pty). -->
-      <vp:DevTerminalPane Name="DevTerminal" Grid.Row="1" IsVisible="False" />
+      <!-- The terminal pane: installs, uninstalls, undos and setup run here, in a pseudo-terminal over the body
+           (Views/Pty/TerminalWork.cs). -->
+      <vp:TerminalPane Name="TerminalPane" Grid.Row="1" IsVisible="False" />
       <v:CommandRow Name="CommandRow" Grid.Row="2" />
       <v:StatusBar Grid.Row="3" />
       <vo:OverlayLayer Grid.Row="0" Grid.RowSpan="4" />

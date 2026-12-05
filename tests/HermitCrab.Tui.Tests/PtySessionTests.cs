@@ -8,7 +8,7 @@ using Porta.Pty;
 namespace HermitCrab.Tui.Tests;
 
 /// <summary>
-/// Spike: when <see cref="PtySession"/> says its command exited, against a fake pty that controls the order
+/// When <see cref="PtySession"/> says its command exited, against a fake pty that controls the order
 /// of events. A command that exited before the session subscribed is still reported; the exit is reported only once the
 /// command's last output is on screen, however late it comes after the exit; and output that never ends (a process left
 /// holding the pty) holds the exit back only for <see cref="PtySession.DrainLimit"/>.

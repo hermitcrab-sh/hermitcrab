@@ -16,17 +16,16 @@ public sealed partial class ShellViewModel
     /// <summary>Takes an item out of the spec repo and loads it again; nothing on the machine changes. Null when the host can't.</summary>
     public Func<CatalogItem, Task>? RemoveItem { get; set; }
 
-    /// <summary>Uninstalls in the plain terminal: the host closes the TUI, runs the plan's commands there, where a
-    /// password prompt can reach the person, and comes back. Null when the host can't. Only <see cref="AskUninstall"/>'s
-    /// yes calls it.</summary>
+    /// <summary>Uninstalls with a terminal, where a password prompt can reach the person: the host's terminal pane, or the
+    /// plain terminal it hands over. Null when the host can't. Only <see cref="AskUninstall"/>'s yes calls it.</summary>
     public Action<UninstallPlan>? Uninstall { get; set; }
 
     /// <summary>Works out what undoing a setting from the library would run, from the value its script saved on this
     /// machine before setting it. Null when the host can't.</summary>
     public Func<CatalogItem, Task<UndoPlan?>>? PlanUndo { get; set; }
 
-    /// <summary>Undoes a setting in the plain terminal, handed over as <see cref="Uninstall"/> is. Null when the host
-    /// can't. Only <see cref="AskUndoAsync"/>'s yes calls it.</summary>
+    /// <summary>Undoes a setting with a terminal, as <see cref="Uninstall"/> does. Null when the host can't. Only
+    /// <see cref="AskUndoAsync"/>'s yes calls it.</summary>
     public Action<UndoPlan>? Undo { get; set; }
 
     /// <summary>The open Enter menu, or null.</summary>
@@ -49,7 +48,8 @@ public sealed partial class ShellViewModel
         if (item.IsFixable && planned)
         {
             var how = s.Detail.Item == item && s.Detail.FixPath is { } path ? path : "through chezmoi apply";
-            actions.Add(new("f", $"{(item.Result?.State == ItemState.Missing ? "Install" : "Fix")} · {how}", () => s.FixItemsAsync([item])));
+            actions.Add(new("f", $"{(item.Result?.State == ItemState.Missing ? "Install" : "Fix")} · {how}",
+                () => FixWithTerminal is { } withTerminal ? withTerminal([item]) : s.FixItemsAsync([item])));
             actions.Add(new("d", "Dry run · what the fix would do, into the Log", () => s.DryRunItemsAsync([item])));
         }
 
@@ -180,7 +180,7 @@ public sealed partial class ShellViewModel
         Ask(new Question($"Uninstall {item.Id}?", plan.What, "uninstall", () => Do(() => hand(plan)))
         {
             Commands = [.. plan.Commands.Select(c => c.Display)],
-            Footer = "Runs in the terminal; it may ask for a password.",
+            Footer = RunsInPane ? "Runs in a pane here; it may ask for a password." : "Runs in the terminal; it may ask for a password.",
             Details = plan.Notes,
         });
     }
@@ -208,7 +208,7 @@ public sealed partial class ShellViewModel
         Ask(new Question($"Undo {item.Id}?", plan.What, "undo", () => Do(() => hand(plan)))
         {
             Commands = [.. plan.Shown.Select(c => c.Display)],
-            Footer = "Runs in the terminal, then comes back here.",
+            Footer = RunsInPane ? "Runs in a pane here; it may ask for a password." : "Runs in the terminal, then comes back here.",
             Details = plan.Notes,
         });
     }

@@ -11,6 +11,7 @@ using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
+using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Transport;
 using HermitCrab.Tui.Controls;
 using HermitCrab.Tui.Host;
@@ -81,8 +82,8 @@ public sealed partial class ShellWindow : Window
         // edited takes those as they come. Single characters come as keys too, and Deliver hands those on.
         AddHandler(TextInputEvent, (_, e) =>
         {
-            // Spike: a paste goes to the developer terminal pane's command while it has the keys.
-            if (!_delivering && e.Text is { Length: > 1 } pasted && DevPane is { WantsKeys: true } pane)
+            // A paste goes to the terminal pane's command while it has the keys.
+            if (!_delivering && e.Text is { Length: > 1 } pasted && Terminal is { WantsKeys: true } pane)
             {
                 pane.Paste(pasted);
                 e.Handled = true;
@@ -110,6 +111,7 @@ public sealed partial class ShellWindow : Window
         Closed += (_, _) =>
         {
             _timer.Stop();
+            Terminal?.Close();   // a command still running in the pane goes with the TUI
             _prefs?.SaveNow();   // a change made in the last moment would otherwise wait on the debounce
             _prefs?.Dispose();
         };
@@ -140,10 +142,7 @@ public sealed partial class ShellWindow : Window
         _shell = shell;
         _failed = null;
         shell.PropertyChanged += OnShellChanged;
-        if (Pty.DevTerminal.IsOn)
-        {
-            shell.RunInPane = (title, app, args) => _ = RunInPaneAsync(title, app, args);
-        }
+        shell.RunsInPane = !TerminalRoute.PaneTurnedOff;
         this.FindControl<Grid>("Screen")!.DataContext = shell;
         Redraw();
         FollowFocus();
@@ -223,27 +222,19 @@ public sealed partial class ShellWindow : Window
             LeaveOut = item => LeaveOutAsync(actions, item),
             OpenAddItem = () => OpenAddItem(actions),
             RemoveItem = item => RemoveAsync(actions, item),
-            // An uninstall can ask for a password, which only a plain terminal can show: the host runs it there, then
-            // starts the TUI again, which offers to take the item out of the spec too.
-            Uninstall = plan =>
-            {
-                TuiHost.RequestUninstall(plan);
-                Close();
-            },
-            // Undoing a setting goes the same way: the host runs it in the plain terminal, then starts the TUI again.
+            // An uninstall can ask for a password: it runs in the terminal pane, where the person answers it, and then
+            // the screen offers to take the item out of the spec too (or, without the pane, in the plain terminal).
+            Uninstall = plan => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(Uninstall: plan, ConfirmedByPerson: true), $"Uninstall {plan.ItemId}")),
+            // Undoing a setting goes the same way.
             PlanUndo = item => SettingUndo.PlanAsync(transport, workspace.Context.Target, item),
-            Undo = plan =>
-            {
-                TuiHost.RequestUndo(plan);
-                Close();
-            },
-            // Installers ask for a password, which only a plain terminal can show: the host sets up there, then starts
-            // the TUI again on this status screen.
-            SetUpMachine = () =>
-            {
-                TuiHost.RequestSetup(workspace.Context.SourceDirectory);
-                Close();
-            },
+            Undo = plan => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(Undo: plan, ConfirmedByPerson: true), $"Undo {plan.ItemId}")),
+            // Installers ask for a password, so setting up runs in the terminal pane too.
+            SetUpMachine = () => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(SetupSource: workspace.Context.SourceDirectory), "Set up this machine")),
+            // The Enter menu's install or fix, with a terminal: an installer that needs a password runs rather than
+            // being refused.
+            FixWithTerminal = items => Work.RunAsync(
+                new HandoffRequest(Fix: new HandoffFix(workspace.Context.SourceDirectory, [.. items.Select(i => i.Id)])),
+                $"{(items.All(i => i.Result?.State == ItemState.Missing) ? "Install" : "Fix")} {string.Join(", ", items.Select(i => i.Id))}"),
             // An editor in a terminal needs the terminal: the host opens it there, then starts the TUI again on the Spec
             // view at the file, which reads the spec again.
             EditFile = path =>
@@ -365,8 +356,7 @@ public sealed partial class ShellWindow : Window
             return;
         }
 
-        TuiHost.RequestMiseInstall(source);
-        Close();
+        await Work.RunAsync(new HandoffRequest(MiseInstallSource: source), "Install mise");
     }
 
     /// <summary>The list is fixed per load, so an item taken out of the spec means loading it again.</summary>
@@ -425,17 +415,17 @@ public sealed partial class ShellWindow : Window
 
         // Handled, so Consolonia doesn't also raise it as text input; Deliver does that when it should.
         e.Handled = true;
+        // The terminal pane's command gets every key raw, before the translator and the leaked-escape filter: Alt, the
+        // function keys and Esc reach it at once, and nothing typed (a password, a shell's `[a-z]`) is held back or
+        // dropped as a leaked sequence; one that reaches the command instead is only text it can show.
+        if (Terminal is { WantsKeys: true } pane)
+        {
+            pane.Key(e.Key, e.KeyModifiers, e.KeySymbol);
+            return;
+        }
+
         if (KeyTranslator.Translate(e.Key, e.KeyModifiers, e.KeySymbol) is { } key)
         {
-            // Spike: the developer terminal pane's command gets every key as typed. The filter would drop
-            // `[` and a letter typed together as a leaked escape sequence, losing real typing (a password, a shell's
-            // `[a-z]`); a leaked sequence that reaches the command instead is only text it can show.
-            if (DevPane is { WantsKeys: true })
-            {
-                Dispatch(key);
-                return;
-            }
-
             foreach (var press in _escapes.Accept(key, Environment.TickCount64))
             {
                 Dispatch(press);
@@ -443,36 +433,65 @@ public sealed partial class ShellWindow : Window
         }
     }
 
-    /// <summary>Spike: run a command in the developer-only terminal pane, which has every key until it's
-    /// closed. The tests call it directly.</summary>
-    internal Task RunInPaneAsync(string title, string app, IReadOnlyList<string> args)
-    {
-        var pane = DevPane!;
-        if (!_devTerminalWired)
-        {
-            _devTerminalWired = true;
-            pane.Closed += () =>
-            {
-                Redraw();
-                FollowFocus();
-            };
-        }
+    /// <summary>Run any command in the terminal pane, which has every key until it's closed. Only the tests do this
+    /// directly; the TUI runs its requests through <see cref="Work"/>.</summary>
+    internal Task RunInPaneAsync(string title, string app, IReadOnlyList<string> args) =>
+        RunGuardedAsync(() => Terminal!.RunAsync(title, app, args, _ => AfterPane()));
 
-        return RunGuardedAsync(() => pane.RunAsync(title, app, args));
+    /// <summary>The terminal pane. Looked up by name: this window loads its XAML with AvaloniaXamlLoader, which doesn't set
+    /// the generated fields.</summary>
+    private TerminalPane? Terminal => this.FindControl<TerminalPane>("TerminalPane");
+
+    private TerminalWork? _work;
+
+    /// <summary>Runs what needs a terminal: in the pane, or handed over to the host.</summary>
+    internal TerminalWork Work => _work ??= new TerminalWork(Terminal!, HandOver,
+        (request, start, code) => RunGuardedAsync(() => FinishedAsync(request, start, code)));
+
+    /// <summary>Close the TUI so the host runs <paramref name="request"/> in the plain terminal and starts the TUI again.</summary>
+    private void HandOver(HandoffRequest request)
+    {
+        TuiHost.Request(request);
+        Close();
     }
 
-    private bool _devTerminalWired;
+    private void AfterPane()
+    {
+        Redraw();
+        FollowFocus();
+    }
 
-    /// <summary>The developer terminal pane. Looked up by name: this window loads its XAML with AvaloniaXamlLoader, which
-    /// doesn't set the generated fields.</summary>
-    private DevTerminalPane? DevPane => this.FindControl<DevTerminalPane>("DevTerminal");
+    /// <summary>The person closed the pane after <paramref name="request"/> ran: carry on as the TUI does after a handoff.
+    /// A fix checks its items again and says how it went; the rest load the spec again, with what the host would have
+    /// started the TUI with (what to say first, the item to offer removing from the spec, opening Settings).</summary>
+    private async Task FinishedAsync(HandoffRequest request, TuiStart? start, int? code)
+    {
+        AfterPane();
+        var stopped = code is null ? "It was stopped before it finished." : $"It stopped with exit code {code} before saying how it went.";
+        if (request.Fix is { } fix && _shell is { } shell)
+        {
+            shell.Status.Message = start?.Lead ?? stopped;
+            var items = shell.Status.Items.Where(i => fix.Items.Contains(i.Id)).ToList();
+            await RunGuardedAsync(() => shell.Status.CheckAsync(items));
+            return;
+        }
+
+        _afterLoad = start?.Lead ?? stopped;
+        _offerRemove = start?.OfferRemove;
+        _showSpec = start?.ShowSpec;
+        if (start?.OpenSettings == true)
+        {
+            TuiHost.OpenSettings = true;
+        }
+
+        await LoadAsync();
+    }
 
     private void Dispatch(KeyPress key)
     {
-        if (DevPane is { WantsKeys: true } devTerminal)
+        if (Terminal is { WantsKeys: true })
         {
-            devTerminal.Key(key);
-            return;
+            return;   // a key the escape filter held back before the pane opened: the pane takes its keys raw
         }
 
         if (_guide is { } guide)

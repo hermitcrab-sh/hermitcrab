@@ -39,16 +39,21 @@ internal static class SetupCommand
     }
 
     /// <summary>What the TUI handed the terminal over for: set the machine up from the repo at <paramref name="source"/>,
-    /// asking before applying, then wait for ↵. Returns what the status screen should say first.</summary>
-    public static async Task<string> SetUpForTuiAsync(ITransport transport, string source)
+    /// asking before applying, then wait for ↵ (<paramref name="waitForEnter"/>: in the TUI's terminal pane, the pane itself
+    /// waits). Returns what the status screen should say first, and whether everything was set up.</summary>
+    public static async Task<(string Lead, bool Done)> SetUpForTuiAsync(ITransport transport, string source, bool waitForEnter = true)
     {
         var target = await transport.DescribeAsync();
         using var host = new ConsoleSetupHost(target.Os, banner: false, next: null);
         Console.WriteLine();
         var run = new SetupRun(transport, host);
         var code = await run.MachineAsync(source, new SetupOptions(Source: source));
-        host.Pause("Press ↵ to go back to HermitCrab.");
-        return run.Outcome?.Summary ?? (code == SetupRun.Done ? "Nothing to set up." : "Setup stopped before applying anything.");
+        if (waitForEnter)
+        {
+            host.Pause("Press ↵ to go back to HermitCrab.");
+        }
+
+        return (run.Outcome?.Summary ?? (code == SetupRun.Done ? "Nothing to set up." : "Setup stopped before applying anything."), code == SetupRun.Done);
     }
 
     private static SetupOptions? Parse(IReadOnlyList<string> args)

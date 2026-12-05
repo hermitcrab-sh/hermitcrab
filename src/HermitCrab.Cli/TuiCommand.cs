@@ -9,10 +9,12 @@ namespace HermitCrab.Cli;
 
 /// <summary>
 /// <c>hermitcrab</c> with no command: HermitCrab's own prerequisites first, here, where their installers can ask for a
-/// password, then the TUI, always as a child process (<see cref="HandoffLoop"/>). Consolonia's reader thread stays blocked
-/// on the terminal after its TUI closes and would take the first key of anything that ran after it in the same process
-///, so this process never runs the TUI: setting up, uninstalling, undoing, editing and installing mise run
-/// here once the child has exited, and then the child starts again.
+/// password, then the TUI, always as a child process (<see cref="HandoffLoop"/>). Setting up, installing and fixing from the
+/// Enter menu, uninstalling, undoing and installing mise normally run in the TUI's own terminal pane (Tui/Views/Pty,
+/// <see cref="PaneCommand"/>). What it hands the terminal over for instead (the editor, everything when the pane can't
+/// start or <c>HERMITCRAB_NO_PANE=1</c>) runs here, once the child has exited, and then the child starts again:
+/// Consolonia's reader thread stays blocked on the terminal after its TUI closes and would take the first key of anything
+/// that ran after it in the same process, so this process never runs the TUI.
 /// </summary>
 internal static class TuiCommand
 {
@@ -20,7 +22,7 @@ internal static class TuiCommand
     {
         await SetupCommand.BeforeTuiAsync(transport);
         var terminal = TerminalModes.Save();
-        return await new HandoffLoop((start, requestFile) => RunChildAsync(start, requestFile, terminal), new Handoffs(transport), Console.Error)
+        return await new HandoffLoop((start, requestFile) => RunChildAsync(start, requestFile, terminal), new Handoffs(transport, waitForEnter: true), Console.Error)
             .RunAsync(source);
     }
 
@@ -43,19 +45,6 @@ internal static class TuiCommand
         var code = run.ExitCode ?? 1;
         terminal.Restore(crashed: code != 0);
         return code;
-    }
-
-    private sealed class Handoffs(ITransport transport) : IHandoffs
-    {
-        public Task<string> SetUpAsync(string source) => SetupCommand.SetUpForTuiAsync(transport, source);
-
-        public Task<(string Lead, bool Uninstalled)> UninstallAsync(UninstallPlan plan) => UninstallCommand.RunForTuiAsync(transport, plan);
-
-        public Task<(string Lead, bool Undone)> UndoAsync(UndoPlan plan) => UndoCommand.RunForTuiAsync(transport, plan);
-
-        public Task<string> EditAsync(EditRequest edit) => EditCommand.RunForTuiAsync(transport, edit);
-
-        public Task<string> InstallMiseAsync(string source) => MiseCommand.RunForTuiAsync(transport, source);
     }
 }
 

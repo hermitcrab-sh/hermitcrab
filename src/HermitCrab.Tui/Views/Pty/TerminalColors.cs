@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Media;
 using HermitCrab.Tui.Styles;
 using XTerm.Buffer;
@@ -9,7 +10,8 @@ namespace HermitCrab.Tui.Views.Pty;
 /// A cell's colours as theme tokens: the default foreground and background are <c>Hc.Text</c> and <c>Hc.Bg</c>, the
 /// 16 ANSI colours are <c>Hc.Ansi0</c>–<c>Hc.Ansi15</c>, and a program's 256-colour or RGB colour is drawn as the
 /// nearest of those 16, by the theme's own values. So no colour on screen is one the theme didn't name, whatever the
-/// program asked for.
+/// program asked for. The tokens are read from the application's resources, and read again whenever those change, so a
+/// theme switched while a command runs reaches its output too.
 /// </summary>
 internal static class TerminalColors
 {
@@ -56,11 +58,12 @@ internal static class TerminalColors
             return token;
         }
 
+        Watch();
         var best = Tokens.Text;
         var bestDistance = int.MaxValue;
         foreach (var candidate in Tokens.Ansi)
         {
-            if (ThemeColors.Of(candidate) is not { } c)
+            if (Brush(candidate) is not ISolidColorBrush { Color: var c })
             {
                 continue;
             }
@@ -78,7 +81,33 @@ internal static class TerminalColors
 
     private static readonly Dictionary<string, IBrush> Brushes = [];
 
-    /// <summary>The token's brush, from the application's resources (<see cref="Theme.Brush"/>), cached.</summary>
-    public static IBrush Brush(string token) =>
-        Brushes.TryGetValue(token, out var brush) ? brush : Brushes[token] = Theme.Brush(token);
+    /// <summary>The token's brush, from the application's resources (<see cref="Theme.Brush"/>), cached until they change.</summary>
+    public static IBrush Brush(string token)
+    {
+        Watch();
+        return Brushes.TryGetValue(token, out var brush) ? brush : Brushes[token] = Theme.Brush(token);
+    }
+
+    private static Application? _watched;
+
+    /// <summary>Forget the cached brushes and nearest colours whenever the application's resources change: a theme
+    /// applied anew sets every token again.</summary>
+    private static void Watch()
+    {
+        if (Application.Current is not { } app || ReferenceEquals(app, _watched))
+        {
+            return;
+        }
+
+        _watched = app;
+        Forget();
+        app.ResourcesChanged += (_, _) => Forget();
+    }
+
+    /// <summary>Drop the caches, so the next draw reads the tokens afresh.</summary>
+    internal static void Forget()
+    {
+        Brushes.Clear();
+        NearestCache.Clear();
+    }
 }

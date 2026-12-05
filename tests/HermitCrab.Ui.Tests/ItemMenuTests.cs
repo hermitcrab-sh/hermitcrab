@@ -335,6 +335,45 @@ public sealed class ItemMenuTests
         rig.Removed.Should().Equal(id);
     }
 
+    /// <summary>With a host that runs it with a terminal (the TUI's terminal pane), the menu's install goes there, where an
+    /// installer that needs a password can ask, and nothing is applied here.</summary>
+    [TestMethod]
+    public async Task F_from_the_menu_goes_to_the_terminal_when_the_host_has_one()
+    {
+        var rig = await Build();
+        List<string> withTerminal = [];
+        rig.Shell.FixWithTerminal = items =>
+        {
+            withTerminal.AddRange(items.Select(i => i.Id));
+            return Task.CompletedTask;
+        };
+        rig.Select("ghostty");
+        var calls = rig.Status.Transport.Calls.Count;
+
+        await rig.Press(Enter, KeyPress.Of('f'));
+
+        withTerminal.Should().Equal("ghostty");
+        rig.Status.Transport.Calls.Skip(calls).Should().NotContain(c => c.Arguments.Contains("apply"), "nothing is applied in the TUI itself");
+    }
+
+    [TestMethod]
+    public async Task In_the_pane_an_uninstall_still_asks_first_says_where_it_runs_and_runs_only_on_a_yes()
+    {
+        var rig = await Build();
+        rig.Shell.RunsInPane = true;
+        rig.Select("git");
+
+        await rig.Press(Enter, KeyPress.Of('u'));
+
+        rig.Shell.Question!.Footer.Should().Be("Runs in a pane here; it may ask for a password.");
+        await rig.Press(KeyPress.Of('n'));
+        rig.Uninstalled.Should().BeEmpty("n answers no");
+        await rig.Press(Enter, KeyPress.Of('u'), Enter);
+        rig.Uninstalled.Should().BeEmpty("↵ answers no");
+        await rig.Press(Enter, KeyPress.Of('u'), KeyPress.Of('y'));
+        rig.Uninstalled.Should().ContainSingle().Which.ItemId.Should().Be("git");
+    }
+
     [TestMethod]
     public async Task Uninstall_shows_the_exact_command_first_and_only_a_yes_hands_it_over()
     {

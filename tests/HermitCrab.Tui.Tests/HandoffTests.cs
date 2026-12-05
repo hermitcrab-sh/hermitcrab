@@ -33,6 +33,7 @@ public sealed class HandoffTests
         [new HandoffRequest(Undo: Undo with { Restart = null, SavedFile = null, Commands = [] }, ConfirmedByPerson: true)],
         [new HandoffRequest(Edit: Edit)],
         [new HandoffRequest(MiseInstallSource: "/Users/x/.local/share/chezmoi")],
+        [new HandoffRequest(Fix: new HandoffFix("/Users/x/.local/share/chezmoi", ["ripgrep", "fd"]))],
     ];
 
     private string _folder = null!;
@@ -228,6 +229,12 @@ public sealed class HandoffTests
             Ran.Add($"mise {source}");
             return Task.FromResult("mise is installed.");
         }
+
+        public Task<string> FixAsync(HandoffFix fix)
+        {
+            Ran.Add($"fix {string.Join(",", fix.Items)} from {fix.Source}");
+            return Task.FromResult("Fixed.");
+        }
     }
 
     private static async Task<(int Code, ScriptedTui Tui, RecordingHandoffs Handoffs, string Error)> RunLoopAsync(params (int, HandoffRequest?)[] runs)
@@ -258,17 +265,61 @@ public sealed class HandoffTests
             (0, new HandoffRequest(Edit: Edit)),
             (0, new HandoffRequest(Undo: Undo, ConfirmedByPerson: true)),
             (0, new HandoffRequest(MiseInstallSource: "/repo")),
+            (0, new HandoffRequest(Fix: new HandoffFix("/repo", ["ripgrep"]))),
             (3, null));
 
         code.Should().Be(3);
-        handoffs.Ran.Should().Equal("uninstall ripgrep", "setup /repo", "edit /repo/hermitcrab.yaml", "undo desktop-createdesktop", "mise /repo");
+        handoffs.Ran.Should().Equal("uninstall ripgrep", "setup /repo", "edit /repo/hermitcrab.yaml", "undo desktop-createdesktop", "mise /repo",
+            "fix ripgrep from /repo");
         tui.Starts.Should().Equal(
             new TuiStart("/src"),
             new TuiStart("/src", "Uninstalled ripgrep.", OfferRemove: "ripgrep"),
             new TuiStart("/src", "Set up."),
             new TuiStart("/src", "Back from the editor.", ShowSpec: "hermitcrab.yaml"),
             new TuiStart("/src", "Undid desktop-createdesktop.", OfferRemove: null),
-            new TuiStart("/src", "mise is installed.", OpenSettings: true));
+            new TuiStart("/src", "mise is installed.", OpenSettings: true),
+            new TuiStart("/src", "Fixed."));
+    }
+
+    [TestMethod]
+    public void A_fix_naming_no_item_isnt_a_request()
+    {
+        HandoffFile.Parse("""{"Fix":{"Source":"/repo","Items":[]}}"""u8).Should().BeNull();
+        HandoffFile.Parse("""{"Fix":{"Source":"/repo","Items":[""]}}"""u8).Should().BeNull();
+        HandoffFile.Parse("""{"Fix":{"Source":"/repo","Items":["ripgrep"]}}"""u8).Should().NotBeNull();
+    }
+
+    [TestMethod]
+    public void The_pane_s_result_comes_back_whole_and_only_from_a_file_of_its_own()
+    {
+        var path = Path.Combine(_folder, PaneResultFile.Name);
+        var start = new TuiStart(null, "Uninstalled ripgrep.", OfferRemove: "ripgrep", OpenSettings: true);
+
+        PaneResultFile.Write(path, start);
+
+        PaneResultFile.Read(path).Should().Be(start);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.GetUnixFileMode(path).Should().Be(UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        var action = () => PaneResultFile.Write(path, start);
+        action.Should().Throw<IOException>("a result is written once, never through a file already there");
+
+        PaneResultFile.Read(Path.Combine(_folder, "none.json")).Should().BeNull();
+        var link = Path.Combine(_folder, "link.json");
+        try
+        {
+            File.CreateSymbolicLink(link, path);
+        }
+        // Windows without the symlink privilege: ERROR_PRIVILEGE_NOT_HELD arrives as an IOException.
+        catch (Exception ex) when (ex is UnauthorizedAccessException || (ex is IOException && OperatingSystem.IsWindows()))
+        {
+            Assert.Inconclusive("This user can't create symbolic links.");
+            return;
+        }
+
+        PaneResultFile.Read(link).Should().BeNull("a link isn't read");
     }
 
     [TestMethod]

@@ -62,7 +62,7 @@ public static class Tokens
     public const string DiffDelFg = "Hc.DiffDelFg";
     public const string DiffDelBg = "Hc.DiffDelBg";
 
-    /// <summary>The 16 ANSI colours a command's output is drawn in, in the dev-only terminal pane (Views/Pty).</summary>
+    /// <summary>The 16 ANSI colours a command's output is drawn in, in the terminal pane (Views/Pty).</summary>
     public const string Ansi0 = "Hc.Ansi0";
     public const string Ansi1 = "Hc.Ansi1";
     public const string Ansi2 = "Hc.Ansi2";
