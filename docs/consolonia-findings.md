@@ -34,9 +34,10 @@ hand, and every workaround below is small and labelled in the code with its find
 | 15 | After the TUI closes, the curses reader takes the next key and goes back into curses mode | not filed; draft for John in `docs/consolonia-issue-draft-reader-thread.md` | The TUI runs as a child process that exits before any handoff (`src/HermitCrab.Tui/Host/HandoffLoop.cs`, `src/HermitCrab.Cli/TuiCommand.cs`) | Unchanged in the source: the reader still checks `Disposed` only after `get_wch` returns, and `RestoreConsole` still turns echo on before `endwin` |
 | 16 | Text drawn before its glyphs were freed draws as nothing on a repaint: a virtualized list blanks while scrolling fast | not filed (an internal issue; John's call) | `OwnedGlyphRenderInterface` copies each glyph run's glyphs (`src/HermitCrab.Tui/Host/`) | **Not fixed**: `GlyphRunImpl` still keeps the list it's given. `GlyphRunLifetimeTests` fails without the workaround |
 | 17 | ESC + Space in one read (Alt+Space) crashes the app | https://github.com/Consolonia/Consolonia/issues/718 | None possible: it threw inside Consolonia's input loop | **Fixed**: it's Alt+Space now. Shown in a raw pty, together and 20 ms apart |
+| 18 | Ctrl+\, Ctrl+], Ctrl+^ and Ctrl+_ arrive as a key with no name, modifiers or symbol | not filed (an internal issue; for John first) | `TerminalKeys.IsStop` takes that key as the terminal pane's `^]` (`src/HermitCrab.Tui/Views/Pty/`) | Found in 12.1.4.21; 12.1.4.14-alpha.2913 is the same |
 
-Findings 0 to 4 were approved and posted upstream on 2026-11-01; PRs for them are for later. Findings 5 to 16 are
-for John first, not filed. The issues carry the measurements and what the source shows (`main` at 6e5ed61); the
+Findings 0 to 4 were approved and posted upstream on 2026-11-01; PRs for them are for later. Findings 5 to 16, and 18,
+are for John first, not filed. The issues carry the measurements and what the source shows (`main` at 6e5ed61); the
 sections below are the same evidence with what it meant for HermitCrab. Findings 7 to 12 were read against
 Consolonia `main` at 00c26a3 and bbd2a09 (2026-11-06).
 
@@ -465,6 +466,29 @@ guard against it: it threw before any key reached the app.
 **In 12.1.4.21:** fixed; it maps to Alt+Space (`CursesConsole.cs`). Shown in a raw pty with a minimal Consolonia app
 under `xterm-256color` and `tmux-256color`, and through HermitCrab on a clean macOS VM (`tests/e2e/tui-leaked-keys.py`:
 together and 20 ms apart, the TUI stays up), four runs per `TERM`.
+
+## 18. Ctrl+\, Ctrl+], Ctrl+^ and Ctrl+_ arrive with no name
+
+Found 2026-12-05, proving "Set up this machine" in the terminal pane on a clean macOS 26.6.2 VM: `^]` at a
+`sudo` password prompt never asked to stop the command.
+
+**What happens:** a minimal Consolonia app logging `KeyDown`, in a raw pty, sent the bytes `a`, `0x01`, `0x1c`, `0x1d`,
+`0x1e`, `0x1f` and `]`. Under `xterm-256color` and `tmux-256color` alike, and in 12.1.4.21 and 12.1.4.14-alpha.2913
+alike:
+
+| Bytes | `KeyDown` |
+| --- | --- |
+| `a` | A, no modifiers, symbol `a` |
+| `0x01` (Ctrl+A) | A + Control, symbol `A` |
+| `0x1c` `0x1d` `0x1e` `0x1f` (Ctrl+\ ] ^ _) | **None, no modifiers, no symbol**, all four |
+| `]` | OemCloseBrackets, symbol `]` |
+
+So the four can't be told apart, and an app can't bind any of them.
+
+**In HermitCrab:** the terminal pane's stop key is `^]`. `TerminalKeys.IsStop` takes the nameless key as it, besides
+the decoded chord it was written for, and loses nothing by it: the pane had nothing to send the command for that key.
+`TerminalKeysTests` pins it, `TerminalPaneTests` presses the key as Consolonia reports it, and
+`tests/e2e/setup-in-pane.py` stops "Set up this machine" with the real byte.
 
 ## Notes on Consolonia's controls
 

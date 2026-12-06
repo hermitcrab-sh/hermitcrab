@@ -163,8 +163,9 @@ public sealed class TerminalPaneTests
 
     private static TerminalPane Pane(XamlHost.OpenWindow window) => window.Window.FindControl<TerminalPane>("TerminalPane")!;
 
-    /// <summary>Ctrl+], as a terminal sends it.</summary>
-    private static void Stop(TestConsole console) => console.Press(Key.OemCloseBrackets, '\u001d', RawInputModifiers.Control);
+    /// <summary>Ctrl+], as Consolonia reports the 0x1d a terminal sends for it: a key with no name, modifiers or symbol
+    /// (<see cref="TerminalKeys.IsStop"/>).</summary>
+    private static void Stop(TestConsole console) => console.Press(Key.None);
 
     [TestMethod]
     [Timeout(20_000, CooperativeCancellation = true)]

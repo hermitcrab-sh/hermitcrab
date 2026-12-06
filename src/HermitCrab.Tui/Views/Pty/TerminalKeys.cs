@@ -12,12 +12,18 @@ namespace HermitCrab.Tui.Views.Pty;
 internal static class TerminalKeys
 {
     /// <summary>Ctrl+], the pane's own key: stop the command (after asking). Telnet's escape key, for the same reason:
-    /// installers, shells and password prompts don't use it. Only the bare chord: Ctrl+Alt+] is the command's.</summary>
+    /// installers, shells and password prompts don't use it. Only the bare chord: Ctrl+Alt+] is the command's.
+    ///
+    /// <para>Consolonia 12.1.4.21 (and 12.1.4.14-alpha before it) can't name the byte a terminal sends for it, 0x1d: it
+    /// arrives as a key with no name, no modifiers and no symbol, as Ctrl+\, Ctrl+^ and Ctrl+_ do too (measured in a raw
+    /// pty on macOS 26, an internal issue). So that key stops it as well. Nothing is lost: <see cref="Encode"/> has nothing to
+    /// send the command for it.</para></summary>
     public static bool IsStop(Avalonia.Input.Key key, Avalonia.Input.KeyModifiers modifiers, string? symbol) =>
         !modifiers.HasFlag(Avalonia.Input.KeyModifiers.Alt)
         && !modifiers.HasFlag(Avalonia.Input.KeyModifiers.Meta)
         && (symbol == "\u001d"
-            || (modifiers.HasFlag(Avalonia.Input.KeyModifiers.Control) && (key == Avalonia.Input.Key.OemCloseBrackets || symbol == "]")));
+            || (modifiers.HasFlag(Avalonia.Input.KeyModifiers.Control) && (key == Avalonia.Input.Key.OemCloseBrackets || symbol == "]"))
+            || (key == Avalonia.Input.Key.None && modifiers == Avalonia.Input.KeyModifiers.None && string.IsNullOrEmpty(symbol)));
 
     public static string Encode(XTerm.Terminal terminal, Avalonia.Input.Key key, Avalonia.Input.KeyModifiers modifiers, string? symbol)
     {
