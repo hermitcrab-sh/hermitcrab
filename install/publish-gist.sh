@@ -62,7 +62,8 @@ if [ -n "$gist_id" ]; then
     gh gist edit "$gist_id" --filename install.sh "$work/install.sh"
     echo "Updated gist $gist_id."
 else
-    url=$(gh gist create --secret --desc "HermitCrab installer (macOS)" "$work/install.sh")
+    # gh makes gists secret unless given --public (recent gh has no --secret flag).
+    url=$(gh gist create --desc "HermitCrab installer (macOS)" "$work/install.sh")
     gist_id=${url##*/}
     printf '%s\n' "$gist_id" >"$id_file"
     echo "Created secret gist $gist_id; its id is in $id_file. Commit that file."
