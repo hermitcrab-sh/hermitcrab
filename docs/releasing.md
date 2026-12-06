@@ -149,7 +149,9 @@ dotnet tool install --tool-path /tmp/hc HermitCrab --add-source artifacts
 
 ## Installing from feedz
 
-Installing needs the **.NET 10 SDK** or later, since RID-specific tool packages are a .NET 10 feature. Once installed,
+On a new Mac, with no .NET, use the one-line installer instead: [Installing on a new machine](installing.md).
+
+Installing with `dotnet tool` needs the **.NET 10 SDK** or later, since RID-specific tool packages are a .NET 10 feature. Once installed,
 `hermitcrab` is a native binary and needs no .NET runtime.
 
 The feed is private, so the installer needs a feedz **read** token. Create one in feedz.io (example-user → Settings → API
