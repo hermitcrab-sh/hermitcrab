@@ -7,15 +7,19 @@
 # `winget configure` only inside a Write-Output string, so the fixer finds it but nothing is installed.
 # `winget configure test` and `winget export` do run for real; they only read.
 #
-# Needs: Windows with PowerShell 7, chezmoi, winget, Git.Git installed through winget, and the .NET 10 SDK.
+# Needs: Windows with PowerShell 7, chezmoi, winget, Git.Git installed through winget, and the .NET 10 SDK (not with
+# -Exe).
 # The first run can take several minutes while winget downloads its configuration module.
-# Usage: pwsh tests/e2e/windows-smoke.ps1
+# Usage: pwsh tests/e2e/windows-smoke.ps1 [-Exe <path to hermitcrab.exe>]
+# With -Exe it runs that binary (a Native AOT publish, docs/windows.md) instead of building and running the Debug dll.
 #Requires -Version 7
+param([string] $Exe)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-foreach ($tool in 'chezmoi', 'winget', 'dotnet') {
+$tools = @('chezmoi', 'winget') + $(if ($Exe) { @() } else { @('dotnet') })
+foreach ($tool in $tools) {
     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { "SKIP: $tool isn't installed"; exit 0 }
 }
 
@@ -69,12 +73,18 @@ try {
     & chezmoi --no-tty apply | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'initial chezmoi apply failed' }
 
-    & dotnet build (Join-Path $repo 'src\HermitCrab.Cli') -c Debug -nologo -v q | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'build failed' }
-    $hc = Join-Path $repo 'src\HermitCrab.Cli\bin\Debug\net10.0\hermitcrab.dll'
+    if ($Exe) {
+        $hc = @((Resolve-Path $Exe).Path)
+    }
+    else {
+        & dotnet build (Join-Path $repo 'src\HermitCrab.Cli') -c Debug -nologo -v q | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'build failed' }
+        $hc = @('dotnet', (Join-Path $repo 'src\HermitCrab.Cli\bin\Debug\net10.0\hermitcrab.dll'))
+    }
+    $hcArgs = @($hc | Select-Object -Skip 1)
 
     # Every run gets an empty, redirected stdin: like a script, never a terminal.
-    function Run { $script:out = ($null | & dotnet $hc @args 2>&1 | Out-String); $script:code = $LASTEXITCODE }
+    function Run { $script:out = ($null | & $hc[0] @hcArgs @args 2>&1 | Out-String); $script:code = $LASTEXITCODE }
     function Check($description, [scriptblock] $condition) {
         if (& $condition) { "ok    $description" }
         else { "FAIL  $description"; ($script:out -split "`n" | ForEach-Object { "      | $_" }); $script:failures++ }

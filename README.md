@@ -15,7 +15,8 @@ manual, ok), and when something isn't right, it asks chezmoi to put it right.
 
 Early: version 0.1. Released builds are macOS only for now (Apple silicon and Intel, as single native executables
 with no .NET runtime to install). Much of the engine also handles Windows (WinGet) and Linux, and the test suite
-covers them, but those platforms aren't released yet: Windows doesn't yet build with Native AOT.
+covers them, but those platforms aren't released yet. Windows builds with Native AOT
+([docs/windows.md](docs/windows.md)).
 
 Expect the spec format and the screens to change before 1.0.
 

@@ -24,8 +24,8 @@
        HermitCrab.osx-arm64, compiled ahead of time. Native AOT builds only for the OS it runs on, so each OS packs its
        own (.github/workflows/release.yml). No `any` entry: a platform not listed gets no package rather than a
        framework-dependent one.
-       macOS only for now (docs/releasing.md): win-x64 and win-arm64 fail Native AOT on Vanara's trim warnings, from
-       Consolonia.PlatformSupport. Widening again means adding the RIDs here and their jobs in release.yml:
+       macOS only for now (docs/releasing.md). win-x64 and win-arm64 build with Native AOT (docs/windows.md,
+       WindowsAot.targets) but aren't released yet. Widening means adding the RIDs here and their jobs in release.yml:
        win-x64;win-arm64;linux-x64;linux-arm64. -->
   <PropertyGroup>
     <ToolPackageRuntimeIdentifiers>osx-arm64;osx-x64</ToolPackageRuntimeIdentifiers>
@@ -54,6 +54,9 @@
   <!-- Porta.Pty's native shim (the terminal pane's pty) compiled and linked into the AOT binary, so the tool stays one
        file: Native/PortaPty/README.md. -->
   <Import Project="Native\PortaPty\PortaPty.targets" />
+
+  <!-- The two Vanara trim warnings a Windows AOT publish lets through, and why each is safe. -->
+  <Import Project="WindowsAot.targets" />
 
   <ItemGroup>
     <ProjectReference Include="..\HermitCrab.Engine\HermitCrab.Engine.csproj" />
