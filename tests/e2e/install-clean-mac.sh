@@ -1,6 +1,6 @@
 #!/bin/bash
 # End-to-end test of the one-line installer (install/install.sh) on a CLEAN Mac: nothing but the OS. It installs into
-# ~/.local/bin and adds a line to ~/.zshrc, so run it only on a throwaway VM (mac-vm), never on a
+# ~/.local/bin and adds a line to ~/.zshrc, so run it only on a throwaway VM, never on a
 # machine you use.
 #
 # What it does, against the real feed, piping the installer into sh as `curl ... | sh` would:

@@ -25,7 +25,7 @@ public sealed class RuntimeCatalogTests
         Find("rust").Installer(ToolchainInstaller.Official, TargetOs.MacOS)!.Sudo.Should().BeFalse();
     }
 
-    /// <summary>John's call: system-wide, where IDEs like Rider look, by default; per user when the spec says so.</summary>
+    /// <summary>A design choice: system-wide, where IDEs like Rider look, by default; per user when the spec says so.</summary>
     [TestMethod]
     public void Official_dotnet_on_a_mac_is_microsofts_pkg_unless_the_spec_asks_for_the_per_user_script()
     {
@@ -120,7 +120,7 @@ public sealed class RuntimeCatalogTests
     public void The_suggested_id_is_the_runtime_and_its_versions_major(string runtime, string version, string id) =>
         Find(runtime).SuggestedId(version).Should().Be(id);
 
-    /// <summary>John's call: python.org deprecated its full installer in 3.14; the install manager replaces it, from
+    /// <summary>A design choice: python.org deprecated its full installer in 3.14; the install manager replaces it, from
     /// python.org's MSI (the docs' advanced install), which an administrator installs once into Program Files.</summary>
     [TestMethod]
     public void Official_python_on_windows_is_the_install_manager_from_its_msi()

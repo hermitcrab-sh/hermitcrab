@@ -96,7 +96,7 @@ graph LR
   is a `Popup` that `OverlayLayer` opens where the design puts it (`OverlayContentBuilder` gives the cells, and
   `HelpTable` the `?` help's lines).
   Consolonia's window has no native popups, so Avalonia hosts them in the window's overlay layer and every key still
-  goes through the window's filter. The palette is a query `TextBox` and a `ListBox` over Avalloy's palette; the
+  goes through the window's filter. The palette is a query `TextBox` and a `ListBox` over the palette view model (`HermitCrab.Ui/Palette`, copied from Avalloy); the
   completions are a `ListBox` placed on the `:` line's `TextBox`; the fix confirmation is a focusable
   `ScrollViewer` and two `Button`s bound to `ShellViewModel.ConfirmFixCommand` and `CancelFixCommand`; the help is a
   focusable `ScrollViewer`. The lists in popups never take focus: typing stays in the text box, and ↑↓ move the

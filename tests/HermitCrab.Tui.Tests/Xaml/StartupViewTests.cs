@@ -1,4 +1,3 @@
-using Avalloy.Preferences;
 using HermitCrab.Engine;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Tests;
@@ -94,7 +93,7 @@ public sealed class StartupViewTests
         return prefs;
     }
 
-    // A frame can come out with the spinner's cell blank (about 1 in 100, an internal issue), so wait for one that has it.
+    // A frame can come out with the spinner's cell blank (about 1 in 100), so wait for one that has it.
     private static bool ShowsLoadingLine(Screen s) =>
         s.Find("Loading /repo…") is { X: >= 2 } at
         && BusySpinner.Frames.Contains(s.Row(at.Y)[at.X - 2])

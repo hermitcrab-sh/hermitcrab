@@ -39,11 +39,11 @@ public sealed class WelcomeViewModelTests
         welcome.IsEditing.Should().BeTrue();
         rig.Transport.Calls.Should().BeEmpty("nothing runs until there's a repo to clone");
 
-        welcome.Field = "example-user";
+        welcome.Field = "octocat";
         await welcome.ActivateAsync();
 
-        rig.Transport.Calls.Single().Arguments.Should().EndWith("example-user");
-        rig.Reloads.Should().Equal($"Cloned example-user. Nothing has been applied yet. {WelcomeViewModel.SetUpNext}");
+        rig.Transport.Calls.Single().Arguments.Should().EndWith("octocat");
+        rig.Reloads.Should().Equal($"Cloned octocat. Nothing has been applied yet. {WelcomeViewModel.SetUpNext}");
         rig.Guides.Should().Equal([false], "a cloned repo is already set up");
         welcome.IsEditing.Should().BeFalse();
         welcome.IsBusy.Should().BeFalse();
@@ -141,7 +141,7 @@ public sealed class WelcomeViewModelTests
         var rig = CloneWithProfiles();
         var welcome = rig.Build();
         await welcome.ActivateAsync();
-        welcome.Field = "example-user";
+        welcome.Field = "octocat";
 
         await welcome.ActivateAsync();
 
@@ -158,7 +158,7 @@ public sealed class WelcomeViewModelTests
         await welcome.ActivateAsync();
 
         rig.Transport.Calls.Last(c => c.Arguments.Contains("init")).Arguments.Should().EndWith(["--promptChoice", "Which profile is this machine=minimal-dev"]);
-        rig.Reloads.Should().Equal($"Cloned example-user. This machine is the minimal-dev profile. Nothing has been applied yet. {WelcomeViewModel.SetUpNext}");
+        rig.Reloads.Should().Equal($"Cloned octocat. This machine is the minimal-dev profile. Nothing has been applied yet. {WelcomeViewModel.SetUpNext}");
         rig.Guides.Should().Equal(false);
         welcome.IsChoosingProfile.Should().BeFalse();
     }
@@ -169,7 +169,7 @@ public sealed class WelcomeViewModelTests
         var rig = CloneWithProfiles();
         var welcome = rig.Build();
         await welcome.ActivateAsync();
-        welcome.Field = "example-user";
+        welcome.Field = "octocat";
         await welcome.ActivateAsync();
 
         welcome.CancelEdit();

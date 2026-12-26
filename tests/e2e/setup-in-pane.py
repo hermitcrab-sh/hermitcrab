@@ -17,7 +17,7 @@ script runs `sudo -k` and then sudo, so a real password prompt comes up in the p
 Throughout, the password is never on screen, and never in anything written to the pty.
 
 Run it as a standard user whose sudo asks for a password (the lease account's doesn't), with its password in
-HC_E2E_PASSWORD; first used on a clean macOS 26.6.2 VM (mac-vm) on 2026-12-05 as `hctest`,
+HC_E2E_PASSWORD; first used on a clean macOS 26.6.2 VM on 2026-12-05 as `hctest`,
 made with `sysadminctl -addUser hctest -password ...`, `hctest ALL=(ALL) ALL` in /etc/sudoers.d/hctest, and
 /opt/homebrew chowned to it so its brew bundle can install.
 

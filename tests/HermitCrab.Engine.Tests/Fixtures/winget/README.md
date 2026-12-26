@@ -23,7 +23,7 @@ What the capture showed:
 
 ## `winget list`
 
-Captured on 2026-11-09 from winvm (Windows 11 Pro 25H2 arm64, winget v1.29.380, en-US), through
+Captured on 2026-11-09 from a Windows 11 Pro 25H2 arm64 machine (winget v1.29.380, en-US), through
 `cmd /c "winget list --accept-source-agreements --disable-interactivity > file 2>&1"` so the output is
 redirected, as HermitCrab runs it. 0.5 seconds for 94 packages. The `Microsoft.WinGet.Client` PowerShell module
 isn't installed there, and winget 1.29 has no structured output for `list`.
@@ -47,7 +47,7 @@ What the capture showed:
 
 ## `winget search`
 
-Captured on 2026-11-10 from winvm (Windows 11 Pro 25H2 arm64, winget v1.29.380, en-US), through
+Captured on 2026-11-10 from a Windows 11 Pro 25H2 arm64 machine (winget v1.29.380, en-US), through
 `cmd /c "winget search <query> --accept-source-agreements --disable-interactivity > file 2>&1"`, so the output is
 redirected, as HermitCrab runs it. Read-only; the capture's temp folder was deleted afterwards.
 
@@ -68,7 +68,7 @@ What the capture showed:
 
 ## Recorded on a clean Windows Server 2025 VM
 
-Recorded on 2026-12-01 on an vmhost Windows Server 2025 Datacenter VM (24H2, x64). It had no WinGet at all: App
+Recorded on 2026-12-01 on a Windows Server 2025 Datacenter VM (24H2, x64). It had no WinGet at all: App
 Installer came from `Install-PSResource Microsoft.WinGet.Client; Repair-WinGetPackageManager -AllUsers -Latest`,
 giving winget v1.29.380.
 

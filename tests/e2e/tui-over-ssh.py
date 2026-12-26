@@ -4,8 +4,8 @@
 It runs the remote command under `ssh -tt` in a pty here, rebuilds the screen with pyte, and checks that the TUI
 draws and shows the SSH badge, follows window-size changes both ways, opens and closes Help, and quits on q. The
 remote command must start `hermitcrab` against a fixture (tests/e2e/tui-fixture.ps1 or tui-fixture.sh), with
-HOME (and USERPROFILE on Windows) and HERMITCRAB_PREFS_DIR pointing into it. First used against winvm
-(Windows 11 arm64) on 2026-11-07.
+HOME (and USERPROFILE on Windows) and HERMITCRAB_PREFS_DIR pointing into it. First used against a Windows 11
+arm64 machine on 2026-11-07.
 
 Needs: key-based ssh to the target (BatchMode), and pyte (`pip install pyte`).
 Usage: tests/e2e/tui-over-ssh.py user@host 'remote command'   (exit 0 pass, 1 fail)

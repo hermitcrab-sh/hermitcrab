@@ -1,8 +1,8 @@
-using Avalloy.Commands;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Spec;
+using HermitCrab.Ui.Palette;
 using HermitCrab.Ui.Settings;
 using HermitCrab.Ui.Setup;
 using HermitCrab.Ui.Spec;

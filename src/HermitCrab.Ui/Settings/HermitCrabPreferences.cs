@@ -1,15 +1,15 @@
 using System.ComponentModel;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
-using Avalloy.Preferences;
 using CommunityToolkit.Mvvm.ComponentModel;
 using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Ui.Settings;
 
 /// <summary>
-/// HermitCrab's settings, kept by Avalloy's <see cref="PreferencesService{T}"/> in its <c>preferences.json</c>,
-/// in Avalloy's place for the app (decided 2026-10-29), not the design's <c>~/.config/hermitcrab/config.yaml</c>.
+/// HermitCrab's settings, kept by <see cref="PreferencesService{T}"/> (copied from Avalloy) in its
+/// <c>preferences.json</c>, in Avalloy's place for the app (decided 2026-10-29), not the design's
+/// <c>~/.config/hermitcrab/config.yaml</c>.
 /// Every setting here does something.
 /// </summary>
 public sealed class HermitCrabPreferences : IPreferencesModel
@@ -20,7 +20,7 @@ public sealed class HermitCrabPreferences : IPreferencesModel
     public const string DirectoryVariable = "HERMITCRAB_PREFS_DIR";
 
     /// <summary>Metadata for <see cref="PreferencesService{T}"/>, generated at build time: no reflection, so the
-    /// settings survive trimming and Native AOT. The file format is Avalloy's either way.</summary>
+    /// settings survive trimming and Native AOT. The file format is the one Avalloy's service wrote either way.</summary>
     public static IJsonTypeInfoResolver JsonResolver => HermitCrabPreferencesJsonContext.Default;
 
     public StatusPreferences Status { get; set; } = new();

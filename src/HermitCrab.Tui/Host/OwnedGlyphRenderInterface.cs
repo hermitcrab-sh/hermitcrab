@@ -11,7 +11,7 @@ namespace HermitCrab.Tui.Host;
 /// keeps the list it's given, which for shaped text is Avalonia's pooled <c>ShapedBuffer</c>. A <c>TextBlock</c> frees
 /// that buffer when its text changes, but the compositor still holds the old draw commands and replays them when
 /// something behind the text repaints, and a run whose glyphs are gone draws nothing. A virtualized list's recycled
-/// rows change their text all the time, so holding ↓ drew blank frames (an internal issue; docs/consolonia-findings.md,
+/// rows change their text all the time, so holding ↓ drew blank frames (docs/consolonia-findings.md,
 /// finding 16). Avalonia's own Skia run copies its glyphs the same way. Still needed on Consolonia 12.1.4.21.
 /// </summary>
 internal sealed class OwnedGlyphRenderInterface(IPlatformRenderInterface inner) : IPlatformRenderInterface

@@ -2,8 +2,8 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using Avalonia.Controls;
 using Avalonia.Markup.Xaml;
-using Avalloy.Commands;
 using HermitCrab.Tui.Views.Shell;
+using HermitCrab.Ui.Palette;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
 

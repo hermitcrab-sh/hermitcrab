@@ -4,7 +4,7 @@ using HermitCrab.Ui.Status;
 namespace HermitCrab.Tui.Views.Pty;
 
 /// <summary>Where a <see cref="HandoffRequest"/> runs: in the TUI's terminal pane, or handed over to the plain terminal
-/// (the TUI closes, the host runs it, and starts the TUI again; an internal issue).</summary>
+/// (the TUI closes, the host runs it, and starts the TUI again).</summary>
 public enum TerminalPlace
 {
     Pane,

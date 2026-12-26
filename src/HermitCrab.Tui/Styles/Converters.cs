@@ -10,7 +10,7 @@ using HermitCrab.Ui.Status;
 namespace HermitCrab.Tui.Styles;
 
 /// <summary>
-/// A theme token's brush, looked up in the application's resources where Avalloy's <c>ResourceCascade</c> put the
+/// A theme token's brush, looked up in the application's resources where <c>Theming.ResourceCascade</c> put the
 /// preset. For colours a view can't name in XAML because they depend on data (a state's colour); everything
 /// else is a <c>DynamicResource</c>. A token missing from the theme throws rather than drawing a colour nobody chose.
 /// </summary>

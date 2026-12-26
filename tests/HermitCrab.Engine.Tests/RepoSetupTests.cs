@@ -29,10 +29,10 @@ public sealed class RepoSetupTests
     {
         var transport = Machine();
 
-        var result = await RepoSetup.CloneAsync(transport, transport.Target, Source, "  example-user ");
+        var result = await RepoSetup.CloneAsync(transport, transport.Target, Source, "  octocat ");
 
         result.Ok.Should().BeTrue();
-        transport.Calls.Single().Arguments.Should().Equal("--source", Source, "--no-tty", "init", "--", "example-user");
+        transport.Calls.Single().Arguments.Should().Equal("--source", Source, "--no-tty", "init", "--", "octocat");
     }
 
     /// <summary>The <c>--</c> matters: without it, what's typed here could be taken as one of chezmoi's own flags.</summary>
@@ -252,7 +252,7 @@ public sealed class RepoSetupTests
             return Results.Fail($"{Prompt} (standard/minimal-dev)? chezmoi: template: chezmoi.toml:4:16: executing \"chezmoi.toml\" at <promptChoiceOnce . \"profile\" \"{Prompt}\" (list \"standard\" \"minimal-dev\")>: error calling promptChoiceOnce: EOF");
         });
 
-        var result = await RepoSetup.CloneAsync(transport, transport.Target, Source, "example-user");
+        var result = await RepoSetup.CloneAsync(transport, transport.Target, Source, "octocat");
 
         result.Ok.Should().BeTrue();
         result.NeedsProfile.Should().BeTrue();
@@ -269,7 +269,7 @@ public sealed class RepoSetupTests
             return Results.Fail("chezmoi: template: chezmoi.toml:2:9: error calling promptStringOnce: EOF");
         });
 
-        var result = await RepoSetup.CloneAsync(transport, transport.Target, Source, "example-user");
+        var result = await RepoSetup.CloneAsync(transport, transport.Target, Source, "octocat");
 
         result.NeedsProfile.Should().BeFalse();
         result.Problem.Should().Be("chezmoi: template: chezmoi.toml:2:9: error calling promptStringOnce: EOF");
@@ -328,7 +328,7 @@ public sealed class RepoSetupTests
             return Results.Fail("Which shell (zsh/fish)? chezmoi: template: chezmoi.toml:2:9: executing \"chezmoi.toml\" at <promptChoiceOnce . \"shell\" \"Which shell\" (list \"zsh\" \"fish\")>: error calling promptChoiceOnce: EOF");
         });
 
-        var result = await RepoSetup.CloneAsync(transport, transport.Target, Source, "example-user");
+        var result = await RepoSetup.CloneAsync(transport, transport.Target, Source, "octocat");
 
         result.NeedsProfile.Should().BeFalse();
         result.Problem.Should().Contain("<promptChoiceOnce . \"shell\"");
@@ -433,7 +433,7 @@ public sealed class RepoSetupTests
         cloned.Summary.Should().Be("Cloned https://github.com/me/dots.git. Nothing has been applied yet.");
         failed.Problem.Should().NotContain("ghp_secret").And.NotContain("me:");
         transport.Calls.Single().Arguments.Should().EndWith("https://me:ghp_secret@github.com/me/dots.git", "chezmoi still gets the URL as typed");
-        RepoSetup.Shown("example-user").Should().Be("example-user");
+        RepoSetup.Shown("octocat").Should().Be("octocat");
     }
 
     /// <summary>Baz on #13: only choices HermitCrab can save are offered, so nothing else in the template reaches the screen.</summary>
@@ -447,7 +447,7 @@ public sealed class RepoSetupTests
             return Results.Fail("at <promptChoiceOnce . \"profile\" \"P\" (list …)>: error calling promptChoiceOnce: EOF");
         });
 
-        var result = await RepoSetup.CloneAsync(transport, transport.Target, Source, "example-user");
+        var result = await RepoSetup.CloneAsync(transport, transport.Target, Source, "octocat");
 
         result.ProfileChoices.Should().Equal("standard");
     }

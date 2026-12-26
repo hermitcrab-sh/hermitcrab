@@ -1032,3 +1032,28 @@ PTY_EXPORT int pty_get_errno(void)
 {
     return errno;
 }
+
+/*
+ * HermitCrab change: Porta.Pty 2.2.6's gated spawn (pty_spawn_gated_ready and the four calls on its gate) exists upstream on
+ * Linux only, and its macOS code never calls it. The managed declarations are still compiled into a macOS Native AOT
+ * binary, and with libporta_pty linked statically (DirectPInvoke) the link needs every symbol, so these stand in for
+ * them: same signatures, failing with ENOSYS rather than doing anything.
+ */
+#if !defined(__linux__)
+PTY_EXPORT pty_spawn_result_t pty_spawn_gated_ready(
+    const char* file, char* const argv[], char* const envp[], const char* working_dir,
+    const pty_termios_t* termios_settings, const pty_winsize_t* winsize_settings, int flags,
+    int* gate_fd)
+{
+    (void)file; (void)argv; (void)envp; (void)working_dir;
+    (void)termios_settings; (void)winsize_settings; (void)flags;
+    if (gate_fd != NULL) *gate_fd = -1;
+    errno = ENOSYS;
+    return (pty_spawn_result_t){ -1, -1, ENOSYS };
+}
+
+PTY_EXPORT int pty_request_ready(int gate_fd) { (void)gate_fd; errno = ENOSYS; return -1; }
+PTY_EXPORT int pty_check_ready(int gate_fd) { (void)gate_fd; errno = ENOSYS; return -1; }
+PTY_EXPORT int pty_release_exec(int gate_fd) { (void)gate_fd; errno = ENOSYS; return -1; }
+PTY_EXPORT int pty_deny_exec(int gate_fd) { (void)gate_fd; errno = ENOSYS; return -1; }
+#endif

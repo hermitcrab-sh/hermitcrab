@@ -16,7 +16,7 @@ internal static class TerminalKeys
     ///
     /// <para>Consolonia 12.1.4.21 (and 12.1.4.14-alpha before it) can't name the byte a terminal sends for it, 0x1d: it
     /// arrives as a key with no name, no modifiers and no symbol, as Ctrl+\, Ctrl+^ and Ctrl+_ do too (measured in a raw
-    /// pty on macOS 26, an internal issue). So that key stops it as well. Nothing is lost: <see cref="Encode"/> has nothing to
+    /// pty on macOS 26). So that key stops it as well. Nothing is lost: <see cref="Encode"/> has nothing to
     /// send the command for it.</para></summary>
     public static bool IsStop(Avalonia.Input.Key key, Avalonia.Input.KeyModifiers modifiers, string? symbol) =>
         !modifiers.HasFlag(Avalonia.Input.KeyModifiers.Alt)

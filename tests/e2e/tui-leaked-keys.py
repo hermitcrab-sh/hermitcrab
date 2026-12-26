@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Keys a terminal's terminfo doesn't define do nothing, and ESC + Space doesn't crash (docs/consolonia-findings.md,
-findings 2 and 3; an internal issue, an internal issue).
+findings 2 and 3).
 
 Under TERM=tmux-256color, Consolonia delivers Shift+End (ESC [ 1 ; 2 F) and Shift+F5 (ESC [ 15 ; 2 ~) as loose typed
 keys, and LeakedEscapeFilter has to drop them. This runs hermitcrab in a raw pty here (no tmux) against a one-item spec

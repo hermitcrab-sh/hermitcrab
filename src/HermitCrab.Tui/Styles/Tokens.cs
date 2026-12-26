@@ -5,7 +5,7 @@ namespace HermitCrab.Tui.Styles;
 /// <summary>
 /// Every color the TUI draws, by token name. The values live in one theme preset
 /// (<c>Themes/hermitcrab-nocturne.json</c>, Avalloy's format), so a theme swaps without touching a view, and no
-/// view names a color value (John's rule, 2026-10-29). A test checks that every name here is in the preset.
+/// view names a color value (the project's rule since 2026-10-29). A test checks that every name here is in the preset.
 /// </summary>
 public static class Tokens
 {

@@ -1,4 +1,3 @@
-using Avalloy.Preferences;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.VisualTree;

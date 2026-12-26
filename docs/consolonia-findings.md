@@ -31,13 +31,13 @@ hand, and every workaround below is small and labelled in the code with its find
 | 12 | `TextBox` draws its placeholder in `BorderBrush`, not `PlaceholderForeground` | not filed | `BorderBrush` set to the placeholder's colour (`Views/Settings/SettingsView.axaml`, `Views/Overlays/OverlayStyles.axaml`) | Unchanged |
 | 13 | A combining mark is dropped: e + U+0301 renders as a plain e | not filed | None; `TestConsoleTests` asserts what Consolonia draws | Unchanged: `TestConsoleTests` still passes |
 | 14 | The TUI's thread keeps Avalonia's synchronization context after the TUI closes | not filed | `TuiHost.KeepingContext` (`src/HermitCrab.Tui/Program.cs`) | Not re-checked (it may be Avalonia's) |
-| 15 | After the TUI closes, the curses reader takes the next key and goes back into curses mode | not filed; draft for John in `docs/consolonia-issue-draft-reader-thread.md` | The TUI runs as a child process that exits before any handoff (`src/HermitCrab.Tui/Host/HandoffLoop.cs`, `src/HermitCrab.Cli/TuiCommand.cs`) | Unchanged in the source: the reader still checks `Disposed` only after `get_wch` returns, and `RestoreConsole` still turns echo on before `endwin` |
-| 16 | Text drawn before its glyphs were freed draws as nothing on a repaint: a virtualized list blanks while scrolling fast | not filed (an internal issue; John's call) | `OwnedGlyphRenderInterface` copies each glyph run's glyphs (`src/HermitCrab.Tui/Host/`) | **Not fixed**: `GlyphRunImpl` still keeps the list it's given. `GlyphRunLifetimeTests` fails without the workaround |
+| 15 | After the TUI closes, the curses reader takes the next key and goes back into curses mode | not filed; drafted in `docs/consolonia-issue-draft-reader-thread.md` | The TUI runs as a child process that exits before any handoff (`src/HermitCrab.Tui/Host/HandoffLoop.cs`, `src/HermitCrab.Cli/TuiCommand.cs`) | Unchanged in the source: the reader still checks `Disposed` only after `get_wch` returns, and `RestoreConsole` still turns echo on before `endwin` |
+| 16 | Text drawn before its glyphs were freed draws as nothing on a repaint: a virtualized list blanks while scrolling fast | not filed | `OwnedGlyphRenderInterface` copies each glyph run's glyphs (`src/HermitCrab.Tui/Host/`) | **Not fixed**: `GlyphRunImpl` still keeps the list it's given. `GlyphRunLifetimeTests` fails without the workaround |
 | 17 | ESC + Space in one read (Alt+Space) crashes the app | https://github.com/Consolonia/Consolonia/issues/718 | None possible: it threw inside Consolonia's input loop | **Fixed**: it's Alt+Space now. Shown in a raw pty, together and 20 ms apart |
-| 18 | Ctrl+\, Ctrl+], Ctrl+^ and Ctrl+_ arrive as a key with no name, modifiers or symbol | not filed (an internal issue; for John first) | `TerminalKeys.IsStop` takes that key as the terminal pane's `^]` (`src/HermitCrab.Tui/Views/Pty/`) | Found in 12.1.4.21; 12.1.4.14-alpha.2913 is the same |
+| 18 | Ctrl+\, Ctrl+], Ctrl+^ and Ctrl+_ arrive as a key with no name, modifiers or symbol | not filed | `TerminalKeys.IsStop` takes that key as the terminal pane's `^]` (`src/HermitCrab.Tui/Views/Pty/`) | Found in 12.1.4.21; 12.1.4.14-alpha.2913 is the same |
 
 Findings 0 to 4 were approved and posted upstream on 2026-11-01; PRs for them are for later. Findings 5 to 16, and 18,
-are for John first, not filed. The issues carry the measurements and what the source shows (`main` at 6e5ed61); the
+are not filed yet. The issues carry the measurements and what the source shows (`main` at 6e5ed61); the
 sections below are the same evidence with what it meant for HermitCrab. Findings 7 to 12 were read against
 Consolonia `main` at 00c26a3 and bbd2a09 (2026-11-06).
 
@@ -138,9 +138,9 @@ protect every app, and it's the reason this one is worth sending.
 
 **On Consolonia `main` in November** the `[` was lost too, and Shift+End arrived as `1` `;` `2` `F`, which
 the filter passes through. A rule for that shape (hold a digit like a `[`, drop `digits;digits` and a final byte) was
-written and tested, then **deferred** (John, 2026-12-05): it made every digit typed on its own, pane switches
-included, arrive up to 200 ms late, and 12.1.4.21 keeps the `[` (below). Its design and mutants are in an internal issue's
-log, to bring back if a later Consolonia loses the `[` again. `LeakedEscapeFilterTests.Digits_come_out_at_once` pins
+written and tested, then **deferred** (2026-12-05): it made every digit typed on its own, pane switches
+included, arrive up to 200 ms late, and 12.1.4.21 keeps the `[` (below). It can be brought back from
+the project's history if a later Consolonia loses the `[` again. `LeakedEscapeFilterTests.Digits_come_out_at_once` pins
 that digits aren't held today.
 
 **In 12.1.4.21** (2026-12-05, raw pty with a minimal Consolonia app logging `KeyDown`, here and on a clean macOS 26.6.2
@@ -397,14 +397,14 @@ the same way once setup was done. It's arguably Avalonia's as much as Consolonia
 their lifetime ends.
 
 **Workaround in HermitCrab:** `TuiHost.KeepingContext` gives the thread back the context it had
-(`src/HermitCrab.Tui/Program.cs`), covered by `TuiHostTests`. Since an internal issue the handoffs run in a host process that
+(`src/HermitCrab.Tui/Program.cs`), covered by `TuiHostTests`. Since then the handoffs run in a host process that
 never runs the TUI (finding 15), so nothing awaits on the TUI's thread any more; `KeepingContext` stays as a guard for
 what the TUI child does after it closes.
 
 ## 15. After the TUI closes, the curses reader takes the next key and goes back into curses mode
 
 Found 2026-12-05 with finding 14, same VM; read against the 12.1.4.14-alpha.2913 package, decompiled. Worked around
-in HermitCrab by an internal issue.
+in HermitCrab by running the TUI as a child process.
 
 **What happens:** `CursesConsole` reads keys on a thread pool thread (`FastBuffer.StartReading` →
 `ReadInputFunction` → `Curses.get_wch` with `timeout(-1)`), blocked in `read()` on the terminal. Disposing the console
@@ -429,8 +429,8 @@ again (`HandoffLoop`, `HandoffFile`, `TuiCommand`). Covered by `HandoffTests`; s
 clean macOS and Linux VMs.
 
 **What would fix it upstream:** a reader that can stop when the console is disposed (polling with a timeout, or a
-read it can cancel), and `RestoreConsole` leaving echo off while a `wgetch` may still be pending. For John first, not
-filed: the draft is `docs/consolonia-issue-draft-reader-thread.md`. an internal issue (`PauseIO` can't hand the terminal to a
+read it can cancel), and `RestoreConsole` leaving echo off while a `wgetch` may still be pending. Not filed yet: the
+draft is `docs/consolonia-issue-draft-reader-thread.md`. A second problem (`PauseIO` can't hand the terminal to a
 child process) is related.
 
 ## 16. Text drawn before its glyphs were freed draws as nothing on a repaint
@@ -451,8 +451,8 @@ behind it) fails on it without the workaround.
 **Workaround in HermitCrab:** `OwnedGlyphRenderInterface` (`src/HermitCrab.Tui/Host/`) wraps Consolonia's render
 interface and copies each run's glyphs; `UseOwnedGlyphRuns()` installs it after `UseConsolonia()` in the app and the
 tests. Implementing `IPlatformRenderInterface` needs `AvaloniaAccessUnstablePrivateApis` on HermitCrab.Tui. Covered by
-`GlyphRunLifetimeTests` and `ItemsListScrollTests`; a mutation run removing the copy is killed. Filing upstream is
-John's call.
+`GlyphRunLifetimeTests` and `ItemsListScrollTests`; a mutation run removing the copy is killed. Not filed upstream
+yet.
 
 ## 17. ESC + Space crashes the app
 
@@ -536,8 +536,8 @@ For the record, not for Tom.
 - **Avalonia's lists don't page.** `ListBox` and `TreeView` lay out their rows in a `VirtualizingStackPanel`, whose
   keyboard navigation handles ↑↓, Home and End but not PgUp/PgDn (`VirtualizingStackPanel.GetControl` has no case
   for them; the plain `StackPanel` has). HermitCrab keeps PgUp/PgDn as the shell's on its list panes (ten rows;
-  `ShellViewModel.OwnerOf`) and lets the detail and diff scroll viewers page themselves. For Avalonia; John may want
-  it on the list anyway.
+  `ShellViewModel.OwnerOf`) and lets the detail and diff scroll viewers page themselves. For Avalonia; it may be worth
+  raising there anyway.
 - **Avalonia's `ScrollViewer` doesn't take Home and End.** `ScrollViewer.OnKeyDown` handles PgUp/PgDn only
   (Consolonia adds the arrows, finding 8). The Log's Home/End (and g/G, delivered as them) are a two-case key
   handler calling `ScrollToHome` and `ScrollToEnd` (`Views/Log/LogView.axaml.cs`), and the fix confirmation does the

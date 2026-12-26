@@ -1,8 +1,16 @@
 # Porta.Pty's native shim, linked into the binary
 
 `porta_pty.c` is Porta.Pty's native shim, from https://github.com/tomlm/Porta.Pty at tag `2.2.4` (commit
-5fd8cc38428b345e252327bf6b438bee6c6a62a6, `src/Porta.Pty.Native/porta_pty.c`), the version HermitCrab.Tui references,
-**with one HermitCrab change** (below). MIT, with two notices, Microsoft's (in the file's header, kept) and Tom
+5fd8cc38428b345e252327bf6b438bee6c6a62a6, `src/Porta.Pty.Native/porta_pty.c`), **with two HermitCrab changes**: the fork-safe spawn (below) and five macOS
+stubs for 2.2.6's Linux-only exports.
+HermitCrab.Tui now references Porta.Pty 2.2.6, whose macOS code calls only the 14 exports this copy has, with the same
+signatures and `PTY_SPAWN_CLEAR_ENV` flag: 2.2.6's new exports (`pty_spawn_gated_ready`, `pty_request_ready`,
+`pty_check_ready`, `pty_release_exec`, `pty_deny_exec`) are used on Linux only, and its `pty_spawn_ex` changed only
+inside, taking up the same fork-safety idea as the change below. Their managed declarations are still compiled into
+the macOS Native AOT binary, and linking `libporta_pty` statically needs every symbol, so the end of the file adds the
+five as stubs with 2.2.6's signatures that fail with `ENOSYS` (`#if !defined(__linux__)`). Check the exports again
+before the next Porta.Pty bump: `dotnet publish src/HermitCrab.Cli -c Release -r osx-arm64` fails at the link on any
+that's missing. MIT, with two notices, Microsoft's (in the file's header, kept) and Tom
 Laird-McConnell's (Porta.Pty's LICENSE), both reproduced in `LICENSE` beside it. It does the `forkpty()` and `exec` in C,
 so no managed code runs in the forked child.
 
@@ -36,9 +44,9 @@ the next; anything else stops with that error. With nothing run it exits with `E
 error. So a script whose interpreter is missing falls through to a later `PATH` entry, a directory exits 13 (EACCES), and
 a program that isn't there forks and exits 2 (ENOENT), all as with `execvp`.
 
-The changes are marked "HermitCrab change" in the source, and the exports are unchanged (`nm -gU` lists the same 14
-`_pty_*` functions as the package's dylib). Apart from those markers, the file is Porta.Pty's branch `fork-safe-spawn` at
-commit c9b7e0e (John's PR there; the first attempt, 82b78aa, chose one candidate in the parent with `stat`/`access` and
+The changes are marked "HermitCrab change" in the source. On macOS it exports the package dylib's 14 `_pty_*`
+functions plus the five stubs, 19 in all. Apart from the marked changes (the stubs at the end of the file included),
+the file is Porta.Pty's branch `fork-safe-spawn` at commit c9b7e0e (John's PR there; the first attempt, 82b78aa, chose one candidate in the parent with `stat`/`access` and
 didn't preserve `execvp`, as Copilot's review found).
 
 ## How it's built
@@ -66,5 +74,7 @@ Porta.Pty loads the library only through those `DllImport`s (no `NativeLibrary.L
 `conpty.dll` on Windows), so nothing else looks for the package's dylib.
 
 When Porta.Pty is updated: if it has taken this change, copy its shim unchanged and drop this section; if not, carry the
-"HermitCrab change" parts onto its new shim. Either way, check that `nm -gU` lists the same `_pty_*` functions as the
-package's dylib.
+"HermitCrab change" parts onto its new shim, the macOS stubs included (drop any it now defines on macOS itself).
+Either way, check the exports against the `[DllImport("libporta_pty")]` declarations in Porta.Pty's managed code, Linux's
+and Mac's both, not against the package's dylib, which leaves out the Linux-only ones: the AOT link needs every one, and
+`dotnet publish src/HermitCrab.Cli -c Release -r osx-arm64` fails on any that's missing.

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- The terminal UI: Consolonia views over HermitCrab.Ui's view models, colored only through Avalloy theme
-       tokens. A library: `hermitcrab` with no command opens it (HermitCrab.Cli). -->
+  <!-- The terminal UI: Consolonia views over HermitCrab.Ui's view models, colored only through theme
+       tokens (Theming/, copied from Avalloy). A library: `hermitcrab` with no command opens it (HermitCrab.Cli). -->
 
   <PropertyGroup>
     <!-- The CLI ships as a Native AOT binary, so nothing here may need runtime reflection or code generation. -->
@@ -20,17 +20,14 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Consolonia's 12.1 line is on Avalonia 12.1.4, the same as Avalloy 0.23.0. -->
+    <!-- Consolonia's 12.1 line is on Avalonia 12.1.4, which Theming/ is built against. -->
     <PackageReference Include="Consolonia" Version="12.1.4.21" />
-    <!-- From the private Avalloy feed (docs/avalloy-components.md). Base, not Desktop: Avalonia's base package
-         only, so the AOT publish carries no Skia, HarfBuzz or AvaloniaNative libraries. -->
-    <PackageReference Include="Avalloy.Base" Version="0.23.0" />
-    <PackageReference Include="Porta.Pty" Version="2.2.4" />
-    <PackageReference Include="XTerm.NET" Version="3.0.3" />
+    <PackageReference Include="Porta.Pty" Version="2.2.6" />
+    <PackageReference Include="XTerm.NET" Version="3.0.7" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Theme presets in Avalloy's format, found by PresetCatalog under this prefix. -->
+    <!-- Theme presets in Avalloy's format, found by Theming/PresetCatalog under this prefix. -->
     <EmbeddedResource Include="Themes\*.json" LogicalName="HermitCrab.Tui.Themes.%(Filename)%(Extension)" />
   </ItemGroup>
 

@@ -4,7 +4,7 @@ r"""HermitCrab's terminal pane driven through a real pty, its screen read back w
 It runs COMMAND under zsh in a pty here at 156x42, answers DA and DSR as a terminal does, and takes steps:
 wait:TEXT:SECS (exit 1, dumping the screen, if TEXT isn't on screen in time), gone:TEXT:SECS, key:ESCAPED (\r, \x10
 for ^p, \x1b), type:TEXT (one key at a time), sleep:S and dump:LABEL. The raw output goes to ~/hc/last-raw.bin.
-Used on a clean macOS 26.6.2 VM (mac-vm) on 2026-12-05, with Homebrew, `brew install
+Used on a clean macOS 26.6.2 VM on 2026-12-05, with Homebrew, `brew install
 chezmoi`, `pip install --user pyte`, and a spec repo in ~/hc/spec: `brew "hello"` (not installed) in the Brewfile and
 hermitcrab.yaml, a .chezmoiscripts/run_onchange_before_install-packages.sh that runs `brew bundle`, and the library
 setting desktop-createdesktop added with `dotnet run tests/e2e/tweak-undo.cs add ~/hc/spec desktop-createdesktop`.

@@ -69,16 +69,16 @@ public sealed class SessionClassificationTests
     public void Home_is_whatever_chezmoi_will_use()
     {
         // Windows: chezmoi follows %USERPROFILE%, so HermitCrab must too, even when it differs from the OS's answer.
-        ResolveHome(isWindows: true, userProfile: @"C:\scratch\home", home: "/ignored", osProfile: @"C:\Users\me")
+        ResolveHome(isWindows: true, userProfile: @"C:\scratch\home", home: "/ignored", osProfile: @"C:\Users\sam")
             .Should().Be(@"C:\scratch\home");
-        ResolveHome(isWindows: true, userProfile: null, home: "/ignored", osProfile: @"C:\Users\me")
-            .Should().Be(@"C:\Users\me");
+        ResolveHome(isWindows: true, userProfile: null, home: "/ignored", osProfile: @"C:\Users\sam")
+            .Should().Be(@"C:\Users\sam");
 
         // Elsewhere: $HOME.
-        ResolveHome(isWindows: false, userProfile: @"C:\ignored", home: "/tmp/scratch/home", osProfile: "/Users/me")
+        ResolveHome(isWindows: false, userProfile: @"C:\ignored", home: "/tmp/scratch/home", osProfile: "/Users/sam")
             .Should().Be("/tmp/scratch/home");
-        ResolveHome(isWindows: false, userProfile: null, home: "", osProfile: "/Users/me")
-            .Should().Be("/Users/me");
+        ResolveHome(isWindows: false, userProfile: null, home: "", osProfile: "/Users/sam")
+            .Should().Be("/Users/sam");
     }
 
     [TestMethod]

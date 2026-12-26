@@ -1,10 +1,10 @@
 using System.Reflection;
-using Avalloy.Preferences;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Consolonia;
 using Consolonia.Themes;
 using HermitCrab.Tui.Host;
+using HermitCrab.Tui.Theming;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Transport;
@@ -194,7 +194,7 @@ internal sealed class TuiApp : Application
         ApplyTheme(app);
     }
 
-    /// <summary>Load the theme preset with Avalloy's own machinery and cascade its tokens into the resources.</summary>
+    /// <summary>Load the theme preset with Theming/ (Avalloy's machinery, copied) and cascade its tokens into the resources.</summary>
     internal static void ApplyTheme(Application app)
     {
         var catalog = PresetCatalog.Load(Assembly.GetExecutingAssembly(), "HermitCrab.Tui.Themes");

@@ -66,7 +66,7 @@ What the capture showed:
 
 ## Recorded on a clean VM
 
-Recorded on 2026-12-01 on an vmhost macOS 26.6.2 VM (arm64) with Homebrew 7.0.7, redirected to a file:
+Recorded on 2026-12-01 on a macOS 26.6.2 VM (arm64) with Homebrew 7.0.7, redirected to a file:
 
 - `recorded-search-ripgrep.txt`, `recorded-search-firefox.txt`: `brew search <name>` with no `--formula` or `--cask`:
   formulae, a blank line, then casks, and no `==>` headings. HermitCrab asks per kind, so it never sees the blank line,

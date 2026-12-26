@@ -3,7 +3,7 @@ namespace HermitCrab.Tui.Tests;
 /// <summary>
 /// What the host does after the TUI closes, on the thread the TUI ran on: hand the terminal over (set up, uninstall) and
 /// await what runs there. Avalonia leaves its synchronization context on that thread, and once its loop has ended
-/// nothing posted to it ever runs, so a host await that captured it never came back (an internal issue: brew uninstalled the
+/// nothing posted to it ever runs, so a host await that captured it never came back (seen when brew uninstalled the
 /// formula, then no summary and no prompt). <see cref="TuiHost.Run"/> can't run here (Avalonia starts once per process,
 /// and the XAML tests have it), so these run what it wraps the TUI in.
 /// </summary>

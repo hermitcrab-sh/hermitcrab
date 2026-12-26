@@ -163,8 +163,8 @@ public sealed class WingetBackendTests
     [TestMethod]
     public void Temp_files_use_the_targets_separator()
     {
-        var windows = new FakeTransport().Target with { Os = TargetOs.Windows, TempDirectory = @"C:\Users\me\AppData\Local\Temp\" };
+        var windows = new FakeTransport().Target with { Os = TargetOs.Windows, TempDirectory = @"C:\Users\Sam\AppData\Local\Temp\" };
 
-        BackendResults.Combine(windows.TempDirectory, "x.json", windows).Should().Be(@"C:\Users\me\AppData\Local\Temp\x.json");
+        BackendResults.Combine(windows.TempDirectory, "x.json", windows).Should().Be(@"C:\Users\Sam\AppData\Local\Temp\x.json");
     }
 }

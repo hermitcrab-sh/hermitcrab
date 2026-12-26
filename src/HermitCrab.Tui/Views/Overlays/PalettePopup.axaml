@@ -1,5 +1,5 @@
 <!-- The ^p command palette (design 1a) as a Popup: an accent-framed box two rows below the tab bar, a TextBox for the
-     query (bound to Avalloy's CommandPaletteViewModel.Query, which filters as it changes) with "6 of 41" at the
+     query (bound to CommandPaletteViewModel.Query, copied from Avalloy, which filters as it changes) with "6 of 41" at the
      right, a rule (Consolonia's LineSeparator), a ListBox of the matching commands (bound to Results and
      SelectedIndex) with their keys, and the footer. The query box has keyboard focus; ↑↓, ↵, ⇥ and esc are the
      shell's (ShellViewModel), and a click on a row runs it. -->
@@ -7,7 +7,7 @@
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:console="https://github.com/consolonia"
                  xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
-                 xmlns:cmd="clr-namespace:Avalloy.Commands;assembly=Avalloy.Base"
+                 xmlns:cmd="clr-namespace:HermitCrab.Ui.Palette;assembly=HermitCrab.Ui"
                  xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
                  xmlns:hs="clr-namespace:HermitCrab.Tui.Styles"
                  xmlns:ov="clr-namespace:HermitCrab.Tui.Views.Overlays"

@@ -15,7 +15,7 @@ and the executable prints as `…\python.exe`. The check reads only `tag`.
 
 ## Recorded
 
-Recorded on 2026-12-01 on an vmhost Windows Server 2025 VM (24H2, x64) with no one signed in: session 0, no
+Recorded on 2026-12-01 on a Windows Server 2025 VM (24H2, x64) with no one signed in: session 0, no
 INTERACTIVE SID. The install manager 26.4 came from its MSI (`msiexec /i python-manager-26.4.msi /qn`, as an
 administrator); then `pymanager install 3.13` and `pymanager install -y 3.12` ran without a prompt. The home
 directory is replaced with `C:\Users\tester`.

@@ -9,8 +9,10 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="AwesomeAssertions" Version="9.4.0" />
-    <PackageReference Include="MSTest" Version="4.2.3" />
+    <PackageReference Include="AwesomeAssertions" Version="9.6.0" />
+    <PackageReference Include="MSTest" Version="4.5.3" />
+    <!-- MockFileSystem, for the preferences tests copied from Avalloy. -->
+    <PackageReference Include="System.IO.Abstractions.TestingHelpers" Version="23.1.1" />
   </ItemGroup>
 
   <ItemGroup>

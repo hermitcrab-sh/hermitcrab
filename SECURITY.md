@@ -1,0 +1,35 @@
+# Security
+
+## Reporting a vulnerability
+
+Please report a vulnerability privately, through GitHub's
+[private vulnerability reporting](https://github.com/hermitcrab-sh/hermitcrab/security/advisories/new) for this
+repository, rather than in a public issue. Include what you found, how to reproduce it, and the version
+(`hermitcrab --version`) or commit.
+
+You should hear back within a week. Fixes go into the next release, and the advisory is published once it's out.
+
+Only the latest release is supported.
+
+## What a spec repo can do
+
+HermitCrab runs what your spec repo tells it to, so **only point it at a repo you trust as much as code you'd run.**
+
+- A fix is a `chezmoi apply`, and chezmoi runs the repo's scripts (`run_onchange_`, `run_once_`, `run_`) as you.
+- A `setting` item's `check` command runs on every check, not only on a fix, and its `apply` script runs on a fix.
+- Brewfiles, WinGet configurations and mise configs install whatever they list.
+
+HermitCrab shows you chezmoi's plan and the diff for each dotfile, and asks before applying (unless you pass `--yes`),
+but a check runs without asking. Reading an unfamiliar spec repo before you open HermitCrab on it is the same care
+you'd take before running `chezmoi apply` on it.
+
+On a clean machine, `hermitcrab setup` may install its own prerequisites (Homebrew or the Linux distribution's
+package manager, git, chezmoi) through their official installers, after showing you the exact commands and asking.
+
+## Secrets
+
+HermitCrab redacts token-shaped strings (GitHub, GitLab, Slack and AWS keys) from the tool output it collects into
+the Log and its messages, and leaves the credentials out of a repo URL in the progress `hermitcrab setup` prints. It
+doesn't redact everything: a command run in the terminal pane writes straight to your terminal, a dry run's preview
+shows your own files as they are, and the welcome screen shows a repo as you typed it. It never needs a secret of
+its own: chezmoi's password-manager integrations stay chezmoi's.

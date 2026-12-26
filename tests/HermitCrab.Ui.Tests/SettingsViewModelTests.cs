@@ -1,4 +1,3 @@
-using Avalloy.Preferences;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Ui.Settings;
 using HermitCrab.Ui.Shell;

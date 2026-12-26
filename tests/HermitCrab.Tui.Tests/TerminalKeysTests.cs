@@ -5,7 +5,7 @@ namespace HermitCrab.Tui.Tests;
 
 /// <summary>
 /// <see cref="TerminalKeys.IsStop"/>: Ctrl+] stops the pane's command, as Consolonia reports it from a real terminal (a
-/// key with no name, modifiers or symbol; an internal issue) and as a decoded chord, and nothing a command needs does.
+/// key with no name, modifiers or symbol) and as a decoded chord, and nothing a command needs does.
 /// </summary>
 [TestClass]
 public sealed class TerminalKeysTests

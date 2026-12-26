@@ -37,7 +37,7 @@ Where each shape comes from:
 
 ## Recorded
 
-Recorded on 2026-12-01 on a clean vmhost macOS 26.6.2 VM (arm64) with mise 2026.9.16 (from Homebrew), the home
+Recorded on 2026-12-01 on a clean macOS 26.6.2 VM (arm64) with mise 2026.9.16 (from Homebrew), the home
 directory replaced with `/Users/tester`. The modelled files above stay as they are; these sit beside them.
 
 - `recorded-ls-global.json`: `mise ls --global --json` with `[tools] node = "22"`, `python = "3.12"`, `dotnet = "9"`,

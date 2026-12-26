@@ -15,20 +15,20 @@ public sealed class FleetFileTests
     [TestMethod]
     public void Hostnames_become_stable_file_names()
     {
-        FleetFile.NormalizeHost("demo-mac").Should().Be("demo-mac");
+        FleetFile.NormalizeHost("Sams-MacBook-Pro").Should().Be("sams-macbook-pro");
         FleetFile.NormalizeHost("DESKTOP-ABC123").Should().Be("desktop-abc123");
-        FleetFile.NormalizeHost("John's Mac mini").Should().Be("john-s-mac-mini");
+        FleetFile.NormalizeHost("Sam's Mac mini").Should().Be("sam-s-mac-mini");
         FleetFile.NormalizeHost("  ").Should().Be("unknown-host");
     }
 
     [TestMethod]
     public void The_path_uses_the_targets_own_separator()
     {
-        var mac = new FakeTransport().Target with { Hostname = "demo-mac" };
+        var mac = new FakeTransport().Target with { Hostname = "Sams-MacBook-Pro" };
         var windows = mac with { Os = TargetOs.Windows, Hostname = "DESKTOP-ABC123" };
 
-        FleetFile.PathFor("/Users/me/.local/share/chezmoi/", mac).Should().Be("/Users/me/.local/share/chezmoi/fleet/demo-mac.yaml");
-        FleetFile.PathFor(@"C:\Users\me\.local\share\chezmoi", windows).Should().Be(@"C:\Users\me\.local\share\chezmoi\fleet\desktop-abc123.yaml");
+        FleetFile.PathFor("/Users/sam/.local/share/chezmoi/", mac).Should().Be("/Users/sam/.local/share/chezmoi/fleet/sams-macbook-pro.yaml");
+        FleetFile.PathFor(@"C:\Users\sam\.local\share\chezmoi", windows).Should().Be(@"C:\Users\sam\.local\share\chezmoi\fleet\desktop-abc123.yaml");
     }
 
     [TestMethod]

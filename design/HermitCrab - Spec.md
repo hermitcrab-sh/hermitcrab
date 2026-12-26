@@ -1,6 +1,6 @@
 # HermitCrab — Spec
 
-Oct 3, 2026 · @John Relate
+Oct 3, 2026
 
 ## Pitch
 
@@ -27,7 +27,7 @@ HermitCrab, at hermitcrab.sh. A hermit crab moves into a new shell and brings it
 
 Known issues, none judged fatal:
 
-- **Glyph.** 🦀 is Rust's mascot (Ferris), which signals the wrong language for a Go tool. Use 🐚, the shell itself.
+- **Glyph.** 🦀 is Rust's mascot (Ferris), which signals the wrong language for a .NET tool. Use 🐚, the shell itself.
 - **Collision.** Hermit (Cash App) is a dev tool that installs toolchains per project, for the same audience.
 - **Embedded strings.** *her*, *mit*, *crab*; "crabs" is slang for pubic lice, which the singular mostly escapes.
 - **Connotation.** "Hermit" reads as isolated or antisocial; mild.
@@ -108,7 +108,7 @@ HermitCrab shells out to the `chezmoi`, `brew` and `winget` binaries rather than
 
 Two modes, built in this order:
 
-1. **On the box.** SSH into the machine and run `hermitcrab` there. Needs HermitCrab and chezmoi installed on the target. Bubble Tea handles this without extra work.
+1. **On the box.** SSH into the machine and run `hermitcrab` there. Needs HermitCrab and chezmoi installed on the target. A terminal UI handles this without extra work.
 2. **From your box, agentless.** Run HermitCrab locally against `ssh user@host`, the way Ansible works: check or bootstrap a machine before anything is installed on it. Harder; it needs a bootstrap step that installs chezmoi remotely and streams check results back.
 
 **macOS caveat.** Some Mac items need a logged-in desktop session and fail or misreport over SSH: `defaults` for GUI apps, Mac App Store installs through `mas`, and anything behind privacy permissions (TCC). Those items get a `session: local` flag in the spec, and over SSH they report "can't check here" instead of a false failure.
@@ -154,5 +154,5 @@ The MVP covers Mac and Windows from day one, run on the box; agentless SSH follo
 
 **Still open**
 
-- [ ] Avalloy (deferred until building starts): HermitCrab is open source but Avalloy isn't yet. Options: open-source just the Avalloy pieces HermitCrab needs as their own packages, open-source Avalloy, or keep HermitCrab free of Avalloy dependencies.
-- [ ] Consolonia gaps (SSH sessions, Windows consoles, shared views): not a blocker. Note them as they come up and build them with Tom, the Consolonia author, when he's back.
+- [x] Avalloy: the pieces HermitCrab needs are copied into it, so it has no Avalloy dependency (`docs/avalloy-components.md`).
+- [ ] Consolonia gaps (SSH sessions, Windows consoles, shared views): not a blocker. Note them as they come up and raise them with the Consolonia project.

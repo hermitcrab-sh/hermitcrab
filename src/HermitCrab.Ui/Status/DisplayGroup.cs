@@ -1,6 +1,6 @@
 using System.Text.Json.Serialization;
-using Avalloy.Preferences;
 using HermitCrab.Engine.Status;
+using HermitCrab.Ui.Settings;
 
 namespace HermitCrab.Ui.Status;
 

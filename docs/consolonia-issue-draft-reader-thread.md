@@ -1,8 +1,9 @@
 # Draft issue for Consolonia: the curses reader outlives the app and takes the next key
 
-**For John to review. Not filed.** Finding 15 in `docs/consolonia-findings.md`; an internal issue. HermitCrab no longer needs
-it fixed (the TUI runs as a child process that exits before any handoff), so this is for Consolonia's sake. an internal issue's
-`PauseIO` draft is related and might go in the same conversation, or be referenced from it.
+**A draft, not filed.** Finding 15 in `docs/consolonia-findings.md`. HermitCrab no longer needs
+it fixed (the TUI runs as a child process that exits before any handoff), so this is for Consolonia's sake. A separate
+`PauseIO` problem (it can't hand the terminal to a child process) is related and might go in the same
+conversation, or be referenced from it.
 
 Read against the `12.1.4.14-alpha.2913` package, decompiled; worth checking against `main` before posting. The repro
 below is HermitCrab's, through a real pseudo-terminal; a minimal Consolonia app that closes and then calls

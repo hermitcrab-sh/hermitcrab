@@ -8,7 +8,7 @@ namespace HermitCrab.Tui.Tests;
 /// of the package's dylib (PortaPty.targets). Our copy prepares the child's environment and resolves the program before
 /// fork, so the forked child of this multithreaded process calls nothing but async-signal-safe functions up to execve;
 /// 2.2.4 called setenv in the child, which can hang the spawn on a libc lock another thread held at fork. These check
-/// that the environment and the program come out as 2.2.4's did, and that many spawns, in a row and at once, all start
+/// that the environment and the program come out as the package's do, and that many spawns, in a row and at once, all start
 /// and exit.
 /// </summary>
 [TestClass]
@@ -74,12 +74,12 @@ public sealed class PortaPtyShimTests
     }
 
     /// <summary>With InheritEnvironment (the default), Porta.Pty's managed side merges the environment itself and passes
-    /// the result: a variable given is set, and TERM is set. An empty value only removes the key from what it passes, so
-    /// a variable the process already has survives, since the child starts from the process's own environment: that is
-    /// 2.2.4's behaviour as well, pinned here so a change to it is noticed.</summary>
+    /// the result: a variable given is set, and TERM is set. Since 2.2.5 an empty value unsets an inherited variable (in
+    /// 2.2.4 it survived, because the child started from the process's own environment); pinned here so a change to it is
+    /// noticed. HermitCrab's own spawn (PtySession) doesn't inherit, so this doesn't reach it.</summary>
     [TestMethod]
     [Timeout(30_000, CooperativeCancellation = true)]
-    public async Task The_child_gets_the_environment_and_program_2_2_4_gave_it()
+    public async Task The_child_gets_the_environment_given_and_an_empty_value_unsets_an_inherited_one()
     {
         var home = Environment.GetEnvironmentVariable("HOME");
         home.Should().NotBeNullOrEmpty("the test needs an inherited variable");
@@ -89,18 +89,19 @@ public sealed class PortaPtyShimTests
         exit.Should().Be(0, "sh is found on the PATH");
         output.Should().Contain("added=yes", "a variable given is set")
             .And.Contain("term=xterm", "TERM is set for the child")
-            .And.Contain($"home=[{home}]", "an empty value doesn't unset an inherited variable, as in 2.2.4");
+            .And.Contain("home=[]", $"an empty value unsets the inherited HOME ({home}), as Porta.Pty does since 2.2.5");
     }
 
     [TestMethod]
     [Timeout(30_000, CooperativeCancellation = true)]
     public async Task Without_inheriting_the_child_gets_exactly_the_environment_given_and_its_path()
     {
-        var (exit, output) = await RunAsync("sh", ["-c", "printf 'only=%s home=[%s]\\n' \"$HC_ONLY\" \"$HOME\""],
-            new() { ["PATH"] = "/usr/bin:/bin", ["HC_ONLY"] = "1" }, inherit: false);
+        var (exit, output) = await RunAsync("sh", ["-c", "printf 'only=%s home=[%s] empty=%s\\n' \"$HC_ONLY\" \"$HOME\" \"${HC_EMPTY+set}\""],
+            new() { ["PATH"] = "/usr/bin:/bin", ["HC_ONLY"] = "1", ["HC_EMPTY"] = "" }, inherit: false);
 
         exit.Should().Be(0, "sh is found on the PATH given");
-        output.Should().Contain("only=1").And.Contain("home=[]", "nothing is inherited");
+        output.Should().Contain("only=1").And.Contain("home=[]", "nothing is inherited")
+            .And.Contain("empty=set", "an empty value given is set, empty, when nothing is inherited, so PtySession hands an empty variable on as it is");
     }
 
     [TestMethod]
