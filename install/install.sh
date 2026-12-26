@@ -1,29 +1,28 @@
 #!/bin/sh
-# Installs HermitCrab on a Mac, with nothing but what a new Mac has (curl, and unzip or ditto):
+# Installs HermitCrab on a Mac, with nothing but what a new Mac has (curl, tar and shasum):
 #
-#   curl -fsSL <url-of-this-script> | sh
+#   curl -fsSL https://hermitcrab.sh/install.sh | sh
 #
-# It fetches the native package for this Mac (HermitCrab.osx-arm64 or HermitCrab.osx-x64) from HermitCrab's private
-# feedz feed, puts its `hermitcrab` binary in ~/.local/bin, adds that folder to PATH if it isn't on it, and offers to
-# set the Mac up (opening HermitCrab, or `hermitcrab setup` with HERMITCRAB_SETUP_ARGS). Running it again upgrades in
-# place. See docs/installing.md.
+# It downloads the archive for this Mac (hermitcrab-osx-arm64.tar.gz or hermitcrab-osx-x64.tar.gz) from HermitCrab's
+# GitHub Releases, checks it against the release's SHA256SUMS, puts its `hermitcrab` binary in ~/.local/bin, adds that
+# folder to PATH if it isn't on it, and offers to set the Mac up (opening HermitCrab, or `hermitcrab setup` with
+# HERMITCRAB_SETUP_ARGS). Running it again upgrades in place. See docs/installing.md.
 #
 # Environment:
-#   HERMITCRAB_VERSION         a version to install instead of the newest stable one
-#   HERMITCRAB_FEED_TOKEN      the feed's read token; wins over the one baked into a published copy
+#   HERMITCRAB_VERSION         a version to install (1.2.3, or v1.2.3) instead of the latest release
 #   HERMITCRAB_INSTALL_DIR     where to put the binary (default ~/.local/bin)
 #   HERMITCRAB_SETUP           1: run `hermitcrab setup` without asking; 0: don't offer to set the Mac up
 #   HERMITCRAB_SETUP_ARGS      arguments for `hermitcrab setup`, e.g. the spec repo to clone; without them, a yes
 #                              opens HermitCrab, whose first run asks for the repo
 #   HERMITCRAB_NO_MODIFY_PATH  1: don't touch shell startup files
-#   HERMITCRAB_FEED            another NuGet v3 service index to install from, for testing
+#   HERMITCRAB_RELEASE_BASE    for testing: a folder URL (http:, https: or file:) holding the archives and SHA256SUMS
+#                              directly, used instead of GitHub; HERMITCRAB_VERSION is then ignored
 #
 # Everything is inside main, called on the last line, so a download cut short runs nothing.
 
 set -u
 
-FEED_TOKEN_BAKED='__HERMITCRAB_FEED_TOKEN__'
-DEFAULT_FEED='https://f.feedz.io/example-user/packages/nuget/index.json'
+RELEASES='https://github.com/hermitcrab-sh/hermitcrab/releases'
 
 say() { printf '%s\n' "$*"; }
 fail() {
@@ -31,62 +30,50 @@ fail() {
     exit 1
 }
 
-# The environment's token, else the one publish-gist.sh baked in. The check is split so publishing doesn't rewrite it.
-token() {
-    if [ -n "${HERMITCRAB_FEED_TOKEN:-}" ]; then
-        printf '%s' "$HERMITCRAB_FEED_TOKEN"
-    elif [ "$FEED_TOKEN_BAKED" != "__HERMITCRAB_FEED""_TOKEN__" ]; then
-        printf '%s' "$FEED_TOKEN_BAKED"
-    fi
-}
+host_of() { printf '%s' "$1" | sed -E 's#^[a-z]+://([^/]*).*#\1#'; }
 
-host_of() { printf '%s' "$1" | sed -E 's#^[a-z]+://([^/]+).*#\1#'; }
-
-# fetch URL FILE: downloads URL to FILE with the feed's credentials. Returns 4 for a 404; fails saying why otherwise.
-# The token goes to curl in a config on stdin, never on a command line where `ps` would show it.
+# fetch URL FILE: downloads URL to FILE. Returns 4 when it isn't there; fails saying why otherwise.
 fetch() {
-    code=$(printf 'user = "feedz:%s"\n' "$(token)" | curl -sS -L --proto "$protocols" --retry 2 --connect-timeout 20 \
-        -K - -o "$2" -w '%{http_code}' "$1" 2>"$work/curl.err") ||
+    code=$(curl -sS -L --proto "$protocols" --proto-redir "$protocols" --retry 2 --connect-timeout 20 \
+        -o "$2" -w '%{http_code}' "$1" 2>"$work/curl.err")
+    status=$?
+    case "$1" in
+        file:*)
+            # No HTTP status for a file; curl's exit 37 is a file it couldn't read.
+            [ "$status" -eq 0 ] && return 0
+            [ "$status" -eq 37 ] && return 4
+            fail "couldn't read $1: $(sed 's/^curl: ([0-9]*) //' "$work/curl.err")"
+            ;;
+    esac
+    [ "$status" -eq 0 ] ||
         fail "couldn't reach $(host_of "$1"): $(sed 's/^curl: ([0-9]*) //' "$work/curl.err"). Check the network connection."
     case "$code" in
         2??) ;;
-        401 | 403) fail "the feed refused the token (HTTP $code). Set HERMITCRAB_FEED_TOKEN to a current feedz read token." ;;
         404) return 4 ;;
-        *) fail "the feed answered HTTP $code for $1." ;;
+        *) fail "$(host_of "$1") answered HTTP $code for $1." ;;
     esac
 }
 
 rid() {
     [ "$(uname -s)" = Darwin ] || fail "only macOS is supported yet; this is $(uname -s)."
     # A shell running under Rosetta says x86_64; on Apple silicon the arm64 binary is the one to have.
-    if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
+    # By full path: sysctl is in /usr/sbin, which a minimal PATH leaves out.
+    if [ "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
         printf 'osx-arm64'
     else
         case "$(uname -m)" in
+            arm64) printf 'osx-arm64' ;;
             x86_64) printf 'osx-x64' ;;
             *) fail "this Mac's $(uname -m) processor isn't supported." ;;
         esac
     fi
 }
 
-# The PackageBaseAddress (flat container) out of a service index: one resource object per line, then the one whose
-# @type is PackageBaseAddress/3.0.0.
-package_base() {
-    tr -d '\n\r' <"$1" | tr '{}' '\n\n' | grep '"PackageBaseAddress/3\.0\.0"' | head -n 1 |
-        sed -E 's/.*"@id"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/' | sed 's#/*$##'
-}
-
-# The newest stable version in a flat-container index ({"versions":["0.1.0",...]}); prereleases have a '-'.
-newest_stable() {
-    tr -d '\n\r ' <"$1" | sed -E 's/.*"versions":\[([^]]*)\].*/\1/' | tr ',' '\n' | tr -d '"' |
-        sed 's/+.*//' | grep -E '^[0-9]+(\.[0-9]+)*$' | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n | tail -n 1
-}
-
-unpack() {
-    if command -v unzip >/dev/null 2>&1; then
-        unzip -q -o "$1" -d "$2"
+sha256() {
+    if command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$1" | awk '{print $1}'
     else
-        ditto -x -k "$1" "$2"
+        sha256sum "$1" | awk '{print $1}'
     fi
 }
 
@@ -118,7 +105,7 @@ add_to_path() {
         say "$file already puts $dir on PATH; a new terminal will find hermitcrab."
         return 0
     fi
-    mkdir -p "$(dirname "$file")" && printf '\n# Added by the HermitCrab installer\n%s\n' "$line" >>"$file" ||
+    { mkdir -p "$(dirname "$file")" && printf '\n# Added by the HermitCrab installer\n%s\n' "$line" >>"$file"; } ||
         fail "hermitcrab is installed, but $file couldn't be written to put $dir on PATH."
     say "Added $dir to PATH in $file. Open a new terminal, or run: export PATH=\"$shown:\$PATH\""
 }
@@ -159,6 +146,8 @@ setup() {
                 terminal=$(tty_device)
                 rm -rf "$work"
                 trap - EXIT
+                # One terminal, read and written: that is the point.
+                # shellcheck disable=SC2094
                 exec "$bin" <"$terminal" >"$terminal"
             fi
             ;;
@@ -181,45 +170,52 @@ setup() {
 main() {
     target=$(rid) || exit 1
     command -v curl >/dev/null 2>&1 || fail "curl isn't installed."
+    command -v tar >/dev/null 2>&1 || fail "tar isn't installed."
     [ -n "${HOME:-}" ] || fail "HOME isn't set."
-    [ -n "$(token)" ] ||
-        fail "there's no feed token. Set HERMITCRAB_FEED_TOKEN to a feedz read token, or use the published installer, which carries one."
 
-    feed=${HERMITCRAB_FEED:-$DEFAULT_FEED}
+    asset="hermitcrab-$target.tar.gz"
+    version=${HERMITCRAB_VERSION:-}
+    version=${version#v}
     protocols='=https'
-    # Only a feed given for testing may be plain http (a local one).
-    if [ -n "${HERMITCRAB_FEED:-}" ]; then protocols='=https,http'; fi
+    if [ -n "${HERMITCRAB_RELEASE_BASE:-}" ]; then
+        # Only a base given for testing may be plain http or a local folder.
+        base=${HERMITCRAB_RELEASE_BASE%/}
+        protocols='=https,http,file'
+        what="HermitCrab from $base"
+    elif [ -n "$version" ]; then
+        base="$RELEASES/download/v$version"
+        what="HermitCrab $version"
+    else
+        base="$RELEASES/latest/download"
+        what="the latest HermitCrab"
+    fi
 
     work=$(mktemp -d -t hermitcrab) || fail "couldn't create a temporary folder."
     trap 'rm -rf "$work"' EXIT
     trap 'exit 130' INT TERM
 
-    id="HermitCrab.$target"
-    lower=$(printf '%s' "$id" | tr '[:upper:]' '[:lower:]')
+    missing="there's no $asset in $base; see $RELEASES for the releases there are."
+    say "Downloading $what for $target..."
+    fetch "$base/SHA256SUMS" "$work/SHA256SUMS" || fail "$missing"
+    fetch "$base/$asset" "$work/$asset" || fail "$missing"
 
-    fetch "$feed" "$work/index.json" || fail "there's no NuGet feed at $feed."
-    base=$(package_base "$work/index.json")
-    [ -n "$base" ] || fail "$feed isn't a NuGet v3 feed: it has no PackageBaseAddress."
+    # A line of SHA256SUMS is "<hash>  <name>", or "<hash> *<name>" from a tool in binary mode.
+    expected=$(awk -v n="$asset" '$2 == n || $2 == "*" n { print $1; exit }' "$work/SHA256SUMS")
+    [ -n "$expected" ] || fail "the release's SHA256SUMS has no line for $asset."
+    actual=$(sha256 "$work/$asset")
+    [ "$actual" = "$expected" ] ||
+        fail "$asset doesn't match the release's SHA256SUMS (expected $expected, got $actual). Nothing was installed."
 
-    version=${HERMITCRAB_VERSION:-}
-    if [ -z "$version" ]; then
-        fetch "$base/$lower/index.json" "$work/versions.json" || fail "the feed has no $id package yet."
-        version=$(newest_stable "$work/versions.json")
-        [ -n "$version" ] || fail "the feed has no stable version of $id yet."
-    fi
-    vlower=$(printf '%s' "$version" | tr '[:upper:]' '[:lower:]')
-
-    say "Downloading $id ${version}..."
-    fetch "$base/$lower/$vlower/$lower.$vlower.nupkg" "$work/package.nupkg" || fail "the feed has no $id $version."
-    mkdir "$work/package" && unpack "$work/package.nupkg" "$work/package" || fail "the package didn't unzip."
-    found=$(find "$work/package/tools" -type f -name hermitcrab 2>/dev/null | head -n 1)
-    [ -n "$found" ] || fail "$id $version has no hermitcrab binary in it."
+    { mkdir "$work/package" && tar -xzf "$work/$asset" -C "$work/package"; } || fail "$asset didn't unpack."
+    found="$work/package/hermitcrab"
+    [ -f "$found" ] || fail "$asset has no hermitcrab binary in it."
 
     dir=${HERMITCRAB_INSTALL_DIR:-$HOME/.local/bin}
     mkdir -p "$dir" || fail "couldn't create $dir."
     bin="$dir/hermitcrab"
     # Copied beside the old one, then renamed over it, so a hermitcrab that's running keeps its file.
-    cp "$found" "$bin.new" && chmod 755 "$bin.new" || fail "couldn't write to $dir."
+    { cp "$found" "$bin.new" && chmod 755 "$bin.new"; } || fail "couldn't write to $dir."
+    # curl sets no quarantine flag, but a copy that came through a browser might carry one.
     xattr -d com.apple.quarantine "$bin.new" 2>/dev/null || true
     mv -f "$bin.new" "$bin" || fail "couldn't replace $bin."
 

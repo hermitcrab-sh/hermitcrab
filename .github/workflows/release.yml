@@ -1,18 +1,19 @@
 name: Release
 
-# Tag-triggered release of the `hermitcrab` .NET tool to the PRIVATE feedz feed (docs/releasing.md). Never nuget.org.
+# Tag-triggered release of `hermitcrab` as GitHub Release downloads (docs/releasing.md).
 #
 # Trigger: `shiprig release` bumps <Version> in src/HermitCrab.Cli/HermitCrab.Cli.csproj, commits, tags v<version>
-# and pushes (.changeset/release.jsonc); the tag lands here. Run by hand (workflow_dispatch) it packs everything and
-# pushes nothing: a rehearsal of the build on every OS.
+# and pushes (.changeset/release.jsonc); the tag lands here. Run by hand (workflow_dispatch) it builds, smoke-tests and
+# uploads the archives as a workflow artifact, and releases nothing: a rehearsal.
 #
-# The tool is .NET 10's RID-specific packaging (https://learn.microsoft.com/dotnet/core/tools/rid-specific-tools):
-# one top-level HermitCrab package that points at HermitCrab.<rid>, a Native AOT binary per platform. AOT compiles
-# only for the OS it runs on, so each OS packs its own RIDs, and one job pushes the lot, the pointer last, since
-# `dotnet tool install` fails if the pointer is on the feed before the package for its platform.
+# What a release carries, under names with no version in them, so that
+# https://github.com/hermitcrab-sh/hermitcrab/releases/latest/download/<name> always serves the newest (the website's
+# links and install/install.sh depend on these exact names):
+#   hermitcrab-osx-arm64.tar.gz   the Native AOT `hermitcrab` binary for Apple silicon, at the archive's root
+#   hermitcrab-osx-x64.tar.gz     the same for Intel Macs
+#   SHA256SUMS                    `shasum -a 256` of both archives, which the installer checks
 #
-# One-time setup: repository secret FEEDZ_API_KEY, a feedz.io push key for example-user/packages (docs/releasing.md).
-# Restoring needs no secret: NuGet.config carries a read-only token for the same feed (Avalloy.Base comes from it).
+# No secrets: the release job writes to this repository with the workflow's own GITHUB_TOKEN.
 
 on:
   push:
@@ -29,7 +30,6 @@ concurrency:
 env:
   DOTNET_NOLOGO: 'true'
   DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
-  FEEDZ_SOURCE: https://f.feedz.io/example-user/packages/nuget/index.json
   CLI_PROJECT: src/HermitCrab.Cli/HermitCrab.Cli.csproj
 
 jobs:
@@ -60,7 +60,7 @@ jobs:
             echo "::error::tag $GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main"; exit 1; }
 
       # The csproj is the version's only home; the tag has to agree with it, or the binaries would report one version
-      # while the feed lists another.
+      # while the release is named for another.
       - name: Read the version, check the tag
         id: cfg
         shell: bash
@@ -78,8 +78,8 @@ jobs:
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
           echo "Version=$version  Publish=$publish"
 
-  # A feed version is permanent, so the suite runs here rather than trusting that main was green. On macOS, where the
-  # suite is developed and known to pass.
+  # A release is what every new install downloads, so the suite runs here rather than trusting that main was green. On
+  # macOS, where the suite is developed and known to pass.
   test:
     name: Test
     runs-on: macos-latest
@@ -97,27 +97,15 @@ jobs:
       - name: Test
         run: dotnet test --solution HermitCrab.slnx --configuration Release --no-build
 
-  pack-native:
-    name: Pack ${{ matrix.rids }}
+  build:
+    name: Build macOS binaries
     needs: version
-    runs-on: ${{ matrix.os }}
+    # One macOS job for both: the arm64 runner's Apple toolchain links x64 too, and macOS minutes cost the most.
+    # macOS only for now (docs/releasing.md#platforms).
+    runs-on: macos-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: true
-      matrix:
-        include:
-          # One macOS job for both: the arm64 runner's Apple toolchain links x64 too, and macOS minutes cost the most.
-          - { os: macos-latest, rids: osx-arm64 osx-x64, smoke: osx-arm64 }
-          # macOS only for now (docs/releasing.md): Windows Native AOT fails on Vanara's trim warnings, from
-          # Consolonia.PlatformSupport. To widen, uncomment these AND add their RIDs to ToolPackageRuntimeIdentifiers in
-          # the Cli csproj, which `publish` checks the package set against.
-          # Native runners, same price per minute as each other, so each binary is smoke-tested where it runs.
-          # - { os: windows-latest, rids: win-x64, smoke: win-x64 }
-          # - { os: windows-11-arm, rids: win-arm64, smoke: win-arm64 }
-          # 22.04 rather than latest: the binary links the build machine's glibc, so this sets the oldest Linux it runs
-          # on (glibc 2.35: Ubuntu 22.04, Debian 12 and newer).
-          # - { os: ubuntu-22.04, rids: linux-x64, smoke: linux-x64 }
-          # - { os: ubuntu-22.04-arm, rids: linux-arm64, smoke: linux-arm64 }
+    env:
+      RIDS: osx-arm64 osx-x64
     steps:
       - uses: actions/checkout@v7
 
@@ -125,18 +113,12 @@ jobs:
         with:
           global-json-file: global.json
 
-      # Native AOT on Linux links with clang and needs zlib's headers
-      # (https://learn.microsoft.com/dotnet/core/deploying/native-aot/#prerequisites).
-      - name: AOT prerequisites
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang zlib1g-dev
-
-      - name: Pack
+      # Native AOT compiles only for the OS it runs on; PublishAot is set in the csproj.
+      - name: Publish
         shell: bash
         run: |
-          for rid in ${{ matrix.rids }}; do
-            dotnet pack "$CLI_PROJECT" --configuration Release --runtime "$rid" --output artifacts \
-              -p:ContinuousIntegrationBuild=true
+          for rid in $RIDS; do
+            dotnet publish "$CLI_PROJECT" --configuration Release --runtime "$rid" -p:ContinuousIntegrationBuild=true
           done
 
       - name: Smoke test
@@ -144,82 +126,113 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          exe="src/HermitCrab.Cli/bin/Release/net10.0/${{ matrix.smoke }}/publish/hermitcrab"
-          [ "$RUNNER_OS" = "Windows" ] && exe="$exe.exe"
+          # The runner is arm64. The x64 binary runs too when the runner has Rosetta; it is always checked for its
+          # architecture.
+          exe="src/HermitCrab.Cli/bin/Release/net10.0/osx-arm64/publish/hermitcrab"
           out="$("$exe" --version)"
           echo "$out"
           [ "$out" = "hermitcrab $VERSION" ] || { echo "::error::expected 'hermitcrab $VERSION'"; exit 1; }
           "$exe" info
-          # One file: Porta.Pty's shim is linked in (src/HermitCrab.Cli/Native/PortaPty), so nothing else is published
-          # beside the binary and it loads no porta library at run time.
-          if [ "$RUNNER_OS" = "macOS" ]; then
-            for rid in ${{ matrix.rids }}; do
-              dir="src/HermitCrab.Cli/bin/Release/net10.0/$rid/publish"
-              extra="$(ls "$dir" | grep -vx hermitcrab || true)"
-              [ -z "$extra" ] || { echo "::error::$rid publishes more than hermitcrab: $extra"; exit 1; }
-              libs="$(otool -L "$dir/hermitcrab")" || { echo "::error::$rid's hermitcrab could not be inspected"; exit 1; }
-              ! grep -qi porta <<<"$libs" || { echo "::error::$rid's hermitcrab links a porta library"; exit 1; }
-            done
+          x64="src/HermitCrab.Cli/bin/Release/net10.0/osx-x64/publish/hermitcrab"
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            out="$(arch -x86_64 "$x64" --version)"
+            echo "osx-x64 under Rosetta: $out"
+            [ "$out" = "hermitcrab $VERSION" ] || { echo "::error::osx-x64: expected 'hermitcrab $VERSION'"; exit 1; }
+          else
+            echo "::notice::no Rosetta on this runner, so the osx-x64 binary was not run"
           fi
+          for rid in $RIDS; do
+            dir="src/HermitCrab.Cli/bin/Release/net10.0/$rid/publish"
+            arch="${rid#osx-}"; [ "$arch" = x64 ] && arch=x86_64
+            [ "$(lipo -archs "$dir/hermitcrab")" = "$arch" ] || {
+              echo "::error::$rid's hermitcrab is $(lipo -archs "$dir/hermitcrab"), not $arch"; exit 1; }
+            # One file: Porta.Pty's shim is linked in (src/HermitCrab.Cli/Native/PortaPty), so nothing else is
+            # published beside the binary and it loads no porta library at run time.
+            for f in "$dir"/*; do
+              [ "${f##*/}" = hermitcrab ] || { echo "::error::$rid publishes more than hermitcrab: ${f##*/}"; exit 1; }
+            done
+            libs="$(otool -L "$dir/hermitcrab")" || { echo "::error::$rid's hermitcrab could not be inspected"; exit 1; }
+            ! grep -qi porta <<<"$libs" || { echo "::error::$rid's hermitcrab links a porta library"; exit 1; }
+          done
+
+      # The binary and LICENSE at the archive's root, nothing else. COPYFILE_DISABLE keeps macOS tar from adding ._
+      # resource-fork files.
+      - name: Archive and checksum
+        shell: bash
+        run: |
+          mkdir -p dist
+          for rid in $RIDS; do
+            stage="$RUNNER_TEMP/stage-$rid"
+            mkdir -p "$stage"
+            cp "src/HermitCrab.Cli/bin/Release/net10.0/$rid/publish/hermitcrab" "$stage/"
+            cp LICENSE "$stage/"
+            COPYFILE_DISABLE=1 tar -czf "dist/hermitcrab-$rid.tar.gz" -C "$stage" hermitcrab LICENSE
+            tar -tzf "dist/hermitcrab-$rid.tar.gz"
+          done
+          (cd dist && shasum -a 256 hermitcrab-*.tar.gz > SHA256SUMS && cat SHA256SUMS)
 
       - uses: actions/upload-artifact@v7
         with:
-          name: nupkg-${{ matrix.os }}
-          path: artifacts/*.nupkg
+          name: release-assets
+          path: dist/*
           if-no-files-found: error
 
-  publish:
-    name: Pack pointer and push to feedz
-    needs: [version, test, pack-native]
+  release:
+    name: Create the GitHub Release
+    needs: [version, test, build]
+    if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
+    permissions:
+      contents: write   # to create the release and upload its assets; the only job that writes
     steps:
+      # For the changelog, which holds the release notes.
       - uses: actions/checkout@v7
-
-      - uses: actions/setup-dotnet@v6
-        with:
-          global-json-file: global.json
 
       - uses: actions/download-artifact@v8
         with:
-          pattern: nupkg-*
-          path: artifacts
-          merge-multiple: true
+          name: release-assets
+          path: dist
 
-      # No --runtime: with PublishAot on, this makes only the top-level package naming the RIDs in
-      # ToolPackageRuntimeIdentifiers.
-      - name: Pack the pointer package
-        run: dotnet pack "$CLI_PROJECT" --configuration Release --output artifacts -p:ContinuousIntegrationBuild=true
+      # Exactly the asset contract, and checksums that match what was built.
+      - name: Check the assets
+        shell: bash
+        run: |
+          ls -l dist
+          for name in hermitcrab-osx-arm64.tar.gz hermitcrab-osx-x64.tar.gz SHA256SUMS; do
+            [ -f "dist/$name" ] || { echo "::error::missing $name"; exit 1; }
+          done
+          (cd dist && sha256sum -c SHA256SUMS)
 
-      # Every RID the pointer names must be here: a missing one is a platform whose install would fail.
-      - name: Check the package set
+      # The version's section of the changelog shiprig wrote, else a plain line.
+      - name: Release notes
         shell: bash
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          ls -l artifacts
-          rids="$(dotnet msbuild "$CLI_PROJECT" -getProperty:ToolPackageRuntimeIdentifiers)"
-          for rid in ${rids//;/ }; do
-            [ -f "artifacts/HermitCrab.$rid.$VERSION.nupkg" ] || { echo "::error::missing HermitCrab.$rid.$VERSION.nupkg"; exit 1; }
-          done
-          [ -f "artifacts/HermitCrab.$VERSION.nupkg" ] || { echo "::error::missing HermitCrab.$VERSION.nupkg"; exit 1; }
+          awk -v v="$VERSION" '$0 == "## " v { on = 1; next } on && /^## / { exit } on' \
+            src/HermitCrab.Cli/CHANGELOG.md > notes.md 2>/dev/null || true
+          [ -s notes.md ] || echo "HermitCrab $VERSION" > notes.md
+          cat notes.md
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: packages
-          path: artifacts/*.nupkg
-          if-no-files-found: error
-
-      - name: Push to feedz
-        if: needs.version.outputs.publish == 'true'
+      # Created as a draft with its assets, then published, so releases/latest never points at a release whose
+      # archives are still uploading. A re-run finds the release already there and replaces its assets. A version with
+      # a prerelease suffix (1.2.0-beta.1) is marked prerelease, which releases/latest skips.
+      - name: Create the release
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
           VERSION: ${{ needs.version.outputs.version }}
-          FEEDZ_API_KEY: ${{ secrets.FEEDZ_API_KEY }}
         run: |
-          [ -n "$FEEDZ_API_KEY" ] || { echo "::error::repository secret FEEDZ_API_KEY is not set"; exit 1; }
-          push() { dotnet nuget push "$1" --source "$FEEDZ_SOURCE" --api-key "$FEEDZ_API_KEY" --skip-duplicate; }
-          for pkg in artifacts/HermitCrab.*.*.nupkg; do
-            [ "$pkg" = "artifacts/HermitCrab.$VERSION.nupkg" ] || push "$pkg"
-          done
-          push "artifacts/HermitCrab.$VERSION.nupkg"
+          assets=(dist/hermitcrab-osx-arm64.tar.gz dist/hermitcrab-osx-x64.tar.gz dist/SHA256SUMS)
+          pre=()
+          case "$VERSION" in *-*) pre=(--prerelease) ;; esac
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --clobber
+          else
+            gh release create "$TAG" "${assets[@]}" --verify-tag --draft --title "HermitCrab $VERSION" \
+              --notes-file notes.md "${pre[@]}"
+          fi
+          gh release edit "$TAG" --draft=false
+          gh release view "$TAG"

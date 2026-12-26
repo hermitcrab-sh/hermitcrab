@@ -1,35 +1,46 @@
 # Releasing HermitCrab
 
-HermitCrab ships as one .NET tool, `HermitCrab`, on the **private** feedz.io feed
-`https://f.feedz.io/example-user/packages/nuget/index.json`. Never nuget.org, and no GitHub release binaries, until it goes
-public ([below](#going-public)).
+HermitCrab ships as downloads on [GitHub Releases](https://github.com/hermitcrab-sh/hermitcrab/releases): one Native
+AOT `hermitcrab` binary per platform, with no .NET runtime to install, which `install/install.sh` (served by the
+website as `https://hermitcrab.sh/install.sh`) downloads and installs. It is on no NuGet feed.
 
-The tool is the CLI project, `src/HermitCrab.Cli`. It already contains the TUI (`hermitcrab` with no command opens
-it), so one executable covers both. It is packaged the .NET 10 way for native tools
-([RID-specific tools](https://learn.microsoft.com/dotnet/core/tools/rid-specific-tools)):
+The binary is the CLI project, `src/HermitCrab.Cli`. It already contains the TUI (`hermitcrab` with no command opens
+it), so one executable covers both.
 
-| Package | What it is |
+## What a release carries
+
+Three files, under names with no version in them, so that
+`https://github.com/hermitcrab-sh/hermitcrab/releases/latest/download/<name>` always serves the newest release. The
+website and the installer link to these exact names: renaming one breaks them.
+
+| Asset | What it is |
 | --- | --- |
-| `HermitCrab` | The top-level package `dotnet tool install` asks for. A few KB: it names the platform packages below. |
-| `HermitCrab.<rid>` | `hermitcrab` compiled with Native AOT for one platform, with no .NET runtime to install. About 8 MB. |
+| `hermitcrab-osx-arm64.tar.gz` | `hermitcrab` for Apple silicon, and `LICENSE`, at the archive's root. |
+| `hermitcrab-osx-x64.tar.gz` | `hermitcrab` for Intel Macs, and `LICENSE`, at the archive's root. |
+| `SHA256SUMS` | `shasum -a 256` of both archives, which the installer checks before installing. |
 
-The platforms are `osx-arm64` and `osx-x64` (`ToolPackageRuntimeIdentifiers` in
-`src/HermitCrab.Cli/HermitCrab.Cli.csproj`). On any other platform `dotnet tool install` finds no package for the
-machine and fails.
+A version with a prerelease suffix
+(`1.2.0-beta.1`) is released as a GitHub prerelease, which `releases/latest` skips.
 
-### macOS only, for now
+## Platforms
 
-Releases are macOS-only until Windows builds. The first release run (v0.1.0) packed all four macOS and Linux packages,
-but `dotnet pack -r win-x64` failed in Native AOT compilation: Vanara (`Vanara.Core`, `Vanara.PInvoke.Shared`), which
-Consolonia.PlatformSupport uses for the Windows console, produces trim warnings, and `TreatWarningsAsErrors` turns
-their IL2104 summaries into errors. That is tracked separately, as the Foxcraft bug an internal issue ("Windows Native AOT
-build fails on Vanara trim warnings"). Linux packed fine in that run but is left out for now
-too.
+macOS only, for now, on Apple silicon (`osx-arm64`) and Intel (`osx-x64`). A platform is released only once it is
+shown to build and run in CI:
 
-To widen again: add the RIDs back to `ToolPackageRuntimeIdentifiers` (`win-x64;win-arm64;linux-x64;linux-arm64`) and
-uncomment their entries in the `pack-native` matrix of `.github/workflows/release.yml`. Both are needed: `publish`
-checks that every RID the csproj names has a package. On Linux the binary needs glibc 2.35 or newer (Ubuntu 22.04,
-Debian 12), because CI builds it on Ubuntu 22.04.
+- **Windows** doesn't build: Native AOT fails on trim warnings from Vanara (`Vanara.Core`,
+  `Vanara.PInvoke.Shared`), which Consolonia.PlatformSupport uses for the Windows console, and
+  `TreatWarningsAsErrors` turns their IL2104 summaries into errors. The code has Windows paths throughout (WinGet,
+  `%LOCALAPPDATA%` logs, a Windows side to the terminal pane) and `tests/e2e/windows-smoke.ps1`, but no released
+  binary.
+- **Linux** built in an earlier release run, but nothing runs on it in CI: the test suite runs on macOS only, and the
+  terminal pane's pty shim (`src/HermitCrab.Cli/Native/PortaPty`) is linked into the binary on macOS only, so a Linux
+  build would need the shim beside it or linked in the same way.
+
+To add one: get it building and its tests running on its own runner, then add a job to `build` in
+`.github/workflows/release.yml` that publishes `-r <rid>`, smoke-tests the binary where it runs, and makes
+`hermitcrab-<rid>.tar.gz` (a `.zip` for Windows); add the asset to the release job's check and the installer's
+`rid()`. On Linux, build on the oldest Ubuntu to support (the binary links the build machine's glibc: Ubuntu 22.04
+gives glibc 2.35).
 
 ## How a release runs
 
@@ -37,52 +48,28 @@ Debian 12), because CI builds it on Ubuntu 22.04.
 graph LR
   A["shiprig release (your Mac)"] -->|"version, commit, tag v1.2.3, push"| B["tag on GitHub"]
   B --> C["test (macOS)"]
-  B --> D["pack-native: one AOT package per RID, on each OS"]
-  C --> E["publish: pack HermitCrab, push all to feedz"]
+  B --> D["build: AOT binary per Mac, archives, SHA256SUMS"]
+  C --> E["release: GitHub Release v1.2.3 with the archives"]
   D --> E
 ```
 
 - **Locally**, `shiprig release` (`.changeset/release.jsonc`) consumes the changesets, bumps `<Version>` in the Cli
-  csproj, writes `src/HermitCrab.Cli/CHANGELOG.md`, commits, tags `v<version>` and pushes after asking. It publishes
-  nothing itself.
+  csproj, writes `src/HermitCrab.Cli/CHANGELOG.md`, commits, tags `v<version>` and pushes after asking. It builds and
+  publishes nothing itself.
 - **The tag** starts `.github/workflows/release.yml`:
-  1. `version` checks that the tag matches the csproj's `<Version>`.
+  1. `version` checks that the tag is on `main` and matches the csproj's `<Version>`.
   2. `test` runs the whole suite on macOS.
-  3. `pack-native` runs `dotnet pack -r <rid>` on a runner of each OS, because Native AOT compiles only for the OS
-     it runs on. One macOS runner builds both macOS packages, the only ones for now
-     ([above](#macos-only-for-now)). Each job runs its native binary's `--version` and
-     `info` as a smoke test.
-  4. `publish` packs the top-level `HermitCrab` package, checks that every platform package is present, and pushes
-     them to feedz with `--skip-duplicate`, the top-level package last. A user who installs before the platform
-     package for their machine is on the feed gets a failed install, so it has to come last.
-- Run by hand from the Actions tab (`workflow_dispatch`), the workflow builds and uploads every package as a
-  `packages` artifact and pushes nothing.
+  3. `build` runs `dotnet publish -r osx-arm64` and `-r osx-x64` on one macOS runner (Native AOT compiles only for
+     the OS it runs on; the arm64 runner links x64 too). It smoke-tests the binaries (`--version` must say the
+     tag's version, `info` must run, the x64 one under Rosetta when the runner has it), checks each is one file of
+     the right architecture, then makes the archives and `SHA256SUMS`.
+  4. `release`, the only job that can write to the repository (`contents: write`), checks the three assets and their
+     checksums, takes the version's section of the changelog as the notes, and creates the GitHub Release: as a
+     draft with its assets, then published, so `releases/latest` never points at a release still uploading.
+- Run by hand from the Actions tab (`workflow_dispatch`), the workflow tests and builds, and uploads the assets as a
+  `release-assets` workflow artifact, and releases nothing.
 
-## One-time setup: the `FEEDZ_API_KEY` secret
-
-The workflow pushes with the repository secret **`FEEDZ_API_KEY`**. It needs to be:
-
-- a feedz.io API token for the **example-user** organisation with permission to **push** packages to the **`packages`**
-  feed (feedz.io → example-user → Settings → API Keys / tokens);
-- stored in GitHub as a repository secret named exactly `FEEDZ_API_KEY`: hermitcrab-sh/hermitcrab → Settings →
-  Secrets and variables → Actions → New repository secret. A secret, not a variable. (An environment secret
-  instead, once the `feedz` environment below exists.)
-
-A dedicated token for this repository is better than reusing the one on your Mac, so it can be revoked alone. The
-workflow reads it only in the push step, and Actions masks it in the logs.
-
-The workflow refuses a tag whose commit isn't on `main`, but that check lives in the workflow file, so it only catches
-mistakes: anyone who can push could change it on a branch, and any branch's workflow can read a repository secret.
-Two repository settings close that gap:
-
-- **A tag ruleset** (Settings → Rules → Rulesets → New tag ruleset): target `v*`, restrict creations, updates and
-  deletions, and bypass for repository admins only. Then only you can make the tag that publishes.
-- **An environment for the key**, if the organisation's plan offers environments for private repositories (GitHub
-  Team or Pro): create an environment `feedz` that only `v*` tags may deploy to, move `FEEDZ_API_KEY` into it as an
-  environment secret, and add `environment: feedz` to the workflow's `publish` job. A branch's workflow then can't
-  read the key at all.
-
-Restoring needs no secret: `NuGet.config` carries the feed's read-only token (for `Avalloy.Base`).
+No secrets are needed: the release job uses the workflow's own `GITHUB_TOKEN`.
 
 ## Cutting a release
 
@@ -95,25 +82,8 @@ shiprig release --dry-run         # the plan; nothing runs
 shiprig release                   # version, commit, tag, then asks before pushing
 ```
 
-Then watch the **Release** run in the Actions tab. When it's green the version is on feedz.
-
-### The first release (0.1.0)
-
-The workflow hasn't run yet. Before the first tag, run it once by hand: Actions → Release → Run workflow on `main`.
-That packs on every runner, including the arm64 ones, and pushes nothing. (`gh workflow run release.yml --ref main`
-does the same from a terminal.)
-
-The csproj already says 0.1.0, which has never shipped, so a plain `shiprig release` would bump past it. Release the
-version on disk instead, with the pending changesets as its notes:
-
-```bash
-git switch main && git pull
-shiprig version --release-as HermitCrab=0.1.0
-shiprig release --from commit
-```
-
-`--release-as` refuses if `v0.1.0` exists as a tag or 0.1.0 is already on the feed. It asks feedz using the read-only
-token from `NuGet.config` (`dotnet.auth` in `.changeset/config.json`).
+Then watch the **Release** run in the Actions tab. When it's green the release is on the
+[releases page](https://github.com/hermitcrab-sh/hermitcrab/releases), and the installer installs it.
 
 ### Changesets
 
@@ -123,102 +93,72 @@ A PR that changes what users get adds a changeset:
 shiprig add -p HermitCrab --bump patch -m "What changed, for the person reading the changelog."
 ```
 
+### shiprig and NuGet
+
+shiprig sees the Cli csproj as a .NET package, and has no setting that makes a .NET package tag-only: `shiprig
+publish` would pack it and push it to nuget.org. So the release pipeline has no `publish` step (and no `release`
+step: the GitHub Release is the workflow's, made once the binaries exist), and `.changeset/config.json` turns trusted
+publishing off, so a stray `shiprig publish` has no credential to push with. Don't run `shiprig publish`.
+
 ### When a release fails
 
 - **Before the push** (local steps): fix it, then `shiprig release --from <step>` as shiprig prints.
-- **In CI, before `publish`**: nothing reached feedz. Fix it on `main`, then either delete the tag and release again
+- **In CI, before `release`**: nothing was released. Fix it on `main`, then either delete the tag and release again
   (`git push --delete origin v1.2.3`, `git tag -d v1.2.3`), or release the fix as the next version.
-- **In CI, during `publish`**: re-run the failed job. `--skip-duplicate` skips what is already on the feed.
+- **In CI, during `release`**: re-run the failed job. It finds the release if it was already made and replaces its
+  assets.
 - **Rehearsing**: `shiprig release --rehearse` runs `version` for real (the csproj's `<Version>`,
   `src/HermitCrab.Cli/CHANGELOG.md`, the changesets it consumes) and commits, tags and pushes nothing. On a clean
-  `main`, `git restore .` undoes it. Before the first release, also delete the new `src/HermitCrab.Cli/CHANGELOG.md`.
+  `main`, `git restore .` undoes it. To rehearse the build, run the workflow by hand.
 
-### Packing locally
+### Building locally
 
-The same packages as CI, for the Mac you're on. `global.json` pins the SDK to the newest installed .NET 10 (never 11,
-which fails the pack with NETSDK1047); if `dotnet --version` says no 10.0 SDK is found, install the latest .NET 10
-SDK, as CI's `setup-dotnet` does from the same file.
+The same binary as CI, for the Mac you're on. `global.json` pins the SDK to .NET 10 (never 11); if `dotnet --version`
+says no 10.0 SDK is found, install the latest .NET 10 SDK, as CI's `setup-dotnet` does from the same file.
 
 ```bash
 rid="osx-$(uname -m | sed 's/x86_64/x64/')"   # osx-arm64 on Apple silicon, osx-x64 on Intel
-dotnet pack src/HermitCrab.Cli/HermitCrab.Cli.csproj -c Release -o artifacts
-dotnet pack src/HermitCrab.Cli/HermitCrab.Cli.csproj -c Release -r "$rid" -o artifacts
-dotnet tool install --tool-path /tmp/hc HermitCrab --add-source artifacts
-/tmp/hc/hermitcrab --version
+dotnet publish src/HermitCrab.Cli/HermitCrab.Cli.csproj -c Release -r "$rid"
+src/HermitCrab.Cli/bin/Release/net10.0/$rid/publish/hermitcrab --version
 ```
 
-## Installing from feedz
+[Testing the installer](installing.md#testing-the-installer) turns that into an archive and installs it the way a
+release would.
 
-On a new Mac, with no .NET, use the one-line installer instead: [Installing on a new machine](installing.md).
+## Signing and notarization
 
-Installing with `dotnet tool` needs the **.NET 10 SDK** or later, since RID-specific tool packages are a .NET 10 feature. Once installed,
-`hermitcrab` is a native binary and needs no .NET runtime.
+The binaries are not signed with a Developer ID or notarized, so a copy downloaded with a browser is blocked by
+Gatekeeper until the user allows it; the one-liner is not affected ([Installing: macOS
+Gatekeeper](installing.md#macos-gatekeeper)). (Each binary carries the ad-hoc signature the linker adds, which Apple
+silicon needs to run it at all.) Signing would take:
 
-The feed is private, so the installer needs a feedz **read** token. Create one in feedz.io (example-user → Settings → API
-Keys / tokens, read-only on the `packages` feed). One per person is best, so each can be revoked alone. Then keep it
-in a NuGet config file of its own:
+1. An Apple Developer Program membership and a **Developer ID Application** certificate for it.
+2. In `build`: import the certificate into a temporary keychain from two secrets (the `.p12`, base64, and its
+   password), then `codesign --sign "Developer ID Application: …" --options runtime --timestamp` each binary before
+   archiving.
+3. Notarize: zip each signed binary and `xcrun notarytool submit --wait` it, with an App Store Connect API key (three
+   more secrets: key, key id, issuer). A bare binary can't have its ticket stapled, so Gatekeeper checks it with
+   Apple online on first run.
+4. `SHA256SUMS` then covers the signed archives.
 
-```bash
-mkdir -p ~/.config/hermitcrab
-cat > ~/.config/hermitcrab/nuget.config <<'EOF'
-<?xml version="1.0" encoding="utf-8"?>
-<configuration>
-  <packageSources>
-    <clear />
-    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
-    <add key="hermitcrab" value="https://f.feedz.io/example-user/packages/nuget/index.json" />
-  </packageSources>
-  <packageSourceMapping>
-    <packageSource key="hermitcrab">
-      <package pattern="HermitCrab" />
-      <package pattern="HermitCrab.*" />
-    </packageSource>
-    <packageSource key="nuget.org">
-      <package pattern="*" />
-    </packageSource>
-  </packageSourceMapping>
-  <packageSourceCredentials>
-    <hermitcrab>
-      <add key="Username" value="feedz" />
-      <add key="ClearTextPassword" value="PASTE-THE-READ-TOKEN-HERE" />
-    </hermitcrab>
-  </packageSourceCredentials>
-</configuration>
-EOF
-chmod 600 ~/.config/hermitcrab/nuget.config
-dotnet tool install -g HermitCrab --configfile ~/.config/hermitcrab/nuget.config
-```
+## Repository settings
 
-Update with `dotnet tool update -g HermitCrab --configfile ~/.config/hermitcrab/nuget.config`.
+The workflow refuses a tag whose commit isn't on `main`, but that check lives in the workflow file, so it only catches
+mistakes: anyone who can push could change it on a branch. Two settings close that gap:
 
-Why this shape:
+- **A tag ruleset** (Settings → Rules → Rulesets → New tag ruleset): target `v*`, restrict creations, updates and
+  deletions, and bypass for repository admins only. Then only an admin can make the tag that releases.
+- **An environment for the release job**: an environment `release` that only `v*` tags may deploy to, and
+  `environment: release` on the workflow's `release` job. Environments are free on public repositories.
 
-- **nuget.org stays in.** The SDK's tool installer fetches a `microsoft.netcore.app.host.*` package from nuget.org
-  even for a native tool, and fails without it.
-- **The mapping pins `HermitCrab` to feedz.** Without it, `dotnet tool install` takes the highest version from
-  either source, and anyone could publish a `HermitCrab` on nuget.org.
-- **`ClearTextPassword`** is how NuGet stores a credential on macOS and Linux, which have no encrypted form. Once
-  Windows is released again ([above](#macos-only-for-now)), the file goes at `%APPDATA%\hermitcrab\nuget.config`
-  there, and the `dotnet tool` commands are the same.
+While only the maintainer has push access, the `main` check is enough; add both before adding any collaborator.
 
-## Going public
+## Before the first public release
 
-When HermitCrab is open-sourced:
+Release v0.1.0 went out before the switch to GitHub Releases, so it has a tag and no GitHub Release; the first public
+release is the next version, made by a plain `shiprig release`.
 
-1. **Avalloy.Base from a public source.** Restore must not need the private feed. Then remove the `avalloy` source
-   and its read-only token from `NuGet.config`, as its comment says.
-2. **Reserve the ID.** Register the `HermitCrab` ID prefix on nuget.org (ID prefix reservation) before publishing,
-   so nobody else can use it.
-3. **Publish to nuget.org with trusted publishing** instead of feedz, as jev-net does: a nuget.org trusted-publishing
-   policy for `hermitcrab-sh/hermitcrab` and `release.yml`, `id-token: write` on the publish job, `NuGet/login@v1`
-   for a short-lived key, and push to `https://api.nuget.org/v3/index.json`. Delete the `FEEDZ_API_KEY` secret.
-4. **shiprig:** in `.changeset/config.json`, point `dotnet.packageSource` at nuget.org, drop `dotnet.auth` and
-   `dotnet.user`, set `"oidc": "auto"` and `"access": "public"`.
-5. **Docs:** installing becomes `dotnet tool install -g HermitCrab`, with no token and no config file.
-6. **Lock down the release tag.** Add the `v*` tag ruleset, or the `feedz` environment, from
-   [the setup above](#one-time-setup-the-feedz_api_key-secret). For now, an accepted risk: while John is the only
-   one with push access, the workflow's check that the tag is on `main` is enough. Revisit it before adding any
-   collaborator, not only before going public.
-7. **Make the repository public.**
-
-The versions already on feedz stay there; nuget.org starts at the first version pushed to it.
+1. Make the repository public: release downloads from a private repository need a GitHub sign-in, so the installer
+   and the website's links would fail.
+2. Optionally rehearse: Actions → Release → Run workflow on `main`, which builds everything and releases nothing.
+3. `shiprig release`.

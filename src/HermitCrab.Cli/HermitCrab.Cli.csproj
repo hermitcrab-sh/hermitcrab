@@ -6,8 +6,9 @@
     <RootNamespace>HermitCrab.Cli</RootNamespace>
   </PropertyGroup>
 
-  <!-- Released as a .NET tool on the private feedz feed, `dotnet tool install -g HermitCrab` (docs/releasing.md). The
-       only package this repo ships, so the version lives here and nowhere else: shiprig bumps it. -->
+  <!-- Released as GitHub Release archives, one Native AOT `hermitcrab` per platform (hermitcrab-osx-arm64.tar.gz,
+       hermitcrab-osx-x64.tar.gz) with SHA256SUMS, which install/install.sh downloads (docs/releasing.md). The only
+       thing this repo ships, so the version lives here and nowhere else: shiprig bumps it. -->
   <PropertyGroup>
     <Version>0.1.0</Version>
     <PackageId>HermitCrab</PackageId>

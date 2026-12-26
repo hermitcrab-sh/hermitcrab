@@ -3,7 +3,7 @@
 # ~/.local/bin and adds a line to ~/.zshrc, so run it only on a throwaway VM, never on a
 # machine you use.
 #
-# What it does, against the real feed, piping the installer into sh as `curl ... | sh` would:
+# What it does, against HermitCrab's GitHub Releases (or HERMITCRAB_RELEASE_BASE), piping the installer into sh as `curl ... | sh` would:
 #   1. With no terminal: asserts it exits 0, installs ~/.local/bin/hermitcrab, which reports the expected version, and
 #      puts ~/.local/bin on PATH in ~/.zshrc, which a new login zsh then finds.
 #   2. Again: asserts it upgrades in place and doesn't add the PATH line twice.
@@ -12,7 +12,7 @@
 #      TUI's terminal queries as a real terminal does; q must quit it with exit 0.
 #
 # Needs: macOS, curl, expect (both in /usr/bin), network access.
-# Env:   HERMITCRAB_FEED_TOKEN     the feed's read token (required; never printed)
+# Env:   HERMITCRAB_RELEASE_BASE   a folder URL holding the archives and SHA256SUMS, instead of the latest release
 #        HERMITCRAB_EXPECT_VERSION the version step 1 must install (default: whatever is newest)
 # Usage: tests/e2e/install-clean-mac.sh [path/to/install.sh]   (exit 0 pass, 1 fail)
 set -uo pipefail
@@ -27,9 +27,8 @@ fail() {
 }
 
 [ "$(uname -s)" = Darwin ] || { echo "macOS only." >&2; exit 1; }
-[ -n "${HERMITCRAB_FEED_TOKEN:-}" ] || { echo "Set HERMITCRAB_FEED_TOKEN." >&2; exit 1; }
 [ -f "$installer" ] || { echo "No installer at $installer." >&2; exit 1; }
-export HERMITCRAB_FEED_TOKEN SHELL=/bin/zsh TERM=xterm-256color
+export SHELL=/bin/zsh TERM=xterm-256color
 
 echo "== 1. Piped install, not asking"
 # HERMITCRAB_SETUP=0 keeps it from asking when this runs in a terminal.
