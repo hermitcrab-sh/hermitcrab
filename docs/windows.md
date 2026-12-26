@@ -1,7 +1,8 @@
 # Windows
 
-HermitCrab builds as a Native AOT `hermitcrab.exe` for `win-x64` and `win-arm64`. It isn't released for Windows
-yet: releases are macOS only (docs/releasing.md).
+HermitCrab builds as a Native AOT `hermitcrab.exe` for `win-x64` and `win-arm64`, and is released for both as
+`hermitcrab-win-x64.zip` and `hermitcrab-win-arm64.zip` (docs/releasing.md), which `install/install.ps1` installs
+(`irm https://hermitcrab.sh/install.ps1 | iex`, docs/installing.md).
 
 ## Building it
 
@@ -32,13 +33,18 @@ so.
 
 ## Releasing it
 
-A Windows release has to ship `conpty.dll` and `x64\OpenConsole.exe` next to `hermitcrab.exe`, keeping the `x64\`
-folder (and `arm64\OpenConsole.exe` with it, for an x64 binary run on Arm64 Windows). The release workflow
-(`.github/workflows/release.yml`) packs one file per archive today, the macOS `hermitcrab` with `LICENSE`. A Windows
-job has to archive the whole publish folder instead: `hermitcrab-win-x64.zip` with `hermitcrab.exe`, `conpty.dll`,
-`x64\OpenConsole.exe`, `arm64\OpenConsole.exe` and `LICENSE`, and its smoke test has to check for exactly those
-files rather than for one. An archive with `hermitcrab.exe` alone would run, and its terminal pane would quietly use
-the console host built into Windows instead.
+A Windows release ships `conpty.dll` and `x64\OpenConsole.exe` next to `hermitcrab.exe`, keeping the `x64\` folder
+(and `arm64\OpenConsole.exe` with it, for an x64 binary run on Arm64 Windows). An archive with `hermitcrab.exe` alone
+would run, and its terminal pane would quietly use the console host built into Windows instead. So the release
+workflow's `build-windows` job (`.github/workflows/release.yml`) archives the whole publish folder:
+`hermitcrab-win-x64.zip` with `hermitcrab.exe`, `conpty.dll`, `x64\OpenConsole.exe`, `arm64\OpenConsole.exe` and
+`LICENSE`, and `hermitcrab-win-arm64.zip` the same. Porta.Pty's `buildTransitive` targets stage both hosts for any
+RID build, so the Arm64 folder has the x64 host too. Its smoke test checks for exactly those files, and that each is
+built for the right processor (the PE header's machine field), before zipping; the installer refuses an archive
+without `hermitcrab.exe`, `conpty.dll` and the host for this PC's processor.
+
+The job runs on `windows-latest` and cross-compiles `win-arm64` there with Visual Studio's C++ ARM64 build tools, so
+only the x64 exe is run in CI. A `windows-11-arm` job would run the Arm64 one too, at the cost of a second runner.
 
 ## Checking a build
 

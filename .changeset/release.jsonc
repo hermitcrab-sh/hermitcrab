@@ -1,7 +1,7 @@
 {
   // shiprig release pipeline. Building and publishing are DELEGATED TO CI: pushing the tag v<version> triggers
-  // .github/workflows/release.yml, which tests, compiles hermitcrab ahead of time for each Mac, and attaches the
-  // archives to a GitHub Release for the tag (docs/releasing.md).
+  // .github/workflows/release.yml, which tests, compiles hermitcrab ahead of time for each Mac and Windows PC, and
+  // attaches the archives to a GitHub Release for the tag (docs/releasing.md).
   //
   // version: consume the changesets, bump <Version> in src/HermitCrab.Cli/HermitCrab.Cli.csproj, write CHANGELOG.md.
   // commit:  commit the bump and the CHANGELOG together.

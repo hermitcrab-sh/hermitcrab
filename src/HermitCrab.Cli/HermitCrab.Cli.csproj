@@ -7,7 +7,8 @@
   </PropertyGroup>
 
   <!-- Released as GitHub Release archives, one Native AOT `hermitcrab` per platform (hermitcrab-osx-arm64.tar.gz,
-       hermitcrab-osx-x64.tar.gz) with SHA256SUMS, which install/install.sh downloads (docs/releasing.md). The only
+       hermitcrab-osx-x64.tar.gz, hermitcrab-win-x64.zip, hermitcrab-win-arm64.zip) with SHA256SUMS, which
+       install/install.sh and install/install.ps1 download (docs/releasing.md). The only
        thing this repo ships, so the version lives here and nowhere else: shiprig bumps it. -->
   <PropertyGroup>
     <Version>0.1.0</Version>
@@ -24,8 +25,8 @@
        HermitCrab.osx-arm64, compiled ahead of time. Native AOT builds only for the OS it runs on, so each OS packs its
        own (.github/workflows/release.yml). No `any` entry: a platform not listed gets no package rather than a
        framework-dependent one.
-       macOS only for now (docs/releasing.md). win-x64 and win-arm64 build with Native AOT (docs/windows.md,
-       WindowsAot.targets) but aren't released yet. Widening means adding the RIDs here and their jobs in release.yml:
+       Nothing packs these now: releases are archives, made by release.yml's build jobs (macOS, and Windows, which
+       builds with Native AOT through WindowsAot.targets). A tool package would mean adding the RIDs here:
        win-x64;win-arm64;linux-x64;linux-arm64. -->
   <PropertyGroup>
     <ToolPackageRuntimeIdentifiers>osx-arm64;osx-x64</ToolPackageRuntimeIdentifiers>

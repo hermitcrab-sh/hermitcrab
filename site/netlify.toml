@@ -4,8 +4,9 @@
 [build]
   command = "npm run build"  # Netlify runs npm ci first, from package-lock.json
   publish = "_site"
-  # Build when the site or the installer it serves (../install/install.sh, copied to /install.sh) changes.
-  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- . ../install/install.sh"
+  # Build when the site or an installer it serves (../install/install.sh and install.ps1, copied to /install.sh and
+  # /install.ps1) changes.
+  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- . ../install/install.sh ../install/install.ps1"
 
 [build.environment]
   NODE_VERSION = "24"
@@ -21,10 +22,16 @@
     Referrer-Policy = "strict-origin-when-cross-origin"
     Permissions-Policy = "camera=(), microphone=(), geolocation=()"
 
-# The installer: plain text, so a browser shows it rather than downloading it, and cached briefly so a changed
-# script reaches `curl | sh` within minutes.
+# The installers: plain text, so a browser shows them rather than downloading them, and cached briefly so a changed
+# script reaches `curl | sh` and `irm | iex` within minutes.
 [[headers]]
   for = "/install.sh"
+  [headers.values]
+    Content-Type = "text/plain; charset=utf-8"
+    Cache-Control = "public, max-age=300, must-revalidate"
+
+[[headers]]
+  for = "/install.ps1"
   [headers.values]
     Content-Type = "text/plain; charset=utf-8"
     Cache-Control = "public, max-age=300, must-revalidate"

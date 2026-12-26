@@ -1,20 +1,22 @@
 import { readFileSync } from "node:fs";
 import markdownItAnchor from "markdown-it-anchor";
 
-// The one-line installer is the repo's own script, served as /install.sh. It's copied, never forked, so the site
-// always serves what the repo holds.
-const installScript = "../install/install.sh";
+// The one-line installers are the repo's own scripts, served as /install.sh (macOS) and /install.ps1 (Windows). They're
+// copied, never forked, so the site always serves what the repo holds.
+const installScripts = { "install.sh": "../install/install.sh", "install.ps1": "../install/install.ps1" };
 
-// Words that mean the script still installs from the old private feed. A published installer must not carry them:
+// Words that mean a script still installs from the old private feed. A published installer must not carry them:
 // a Netlify build fails, a local build warns.
 const privateFeedMarkers = /feedz\.io|HERMITCRAB_FEED_TOKEN/;
 
-function checkInstallScript() {
-  const text = readFileSync(installScript, "utf8");
-  if (!privateFeedMarkers.test(text)) return;
-  const message = `${installScript} still installs from the private feed; the site would serve it as /install.sh.`;
-  if (process.env.NETLIFY === "true") throw new Error(message);
-  console.warn(`[site] warning: ${message}`);
+function checkInstallScripts() {
+  for (const [served, script] of Object.entries(installScripts)) {
+    const text = readFileSync(script, "utf8");
+    if (!privateFeedMarkers.test(text)) continue;
+    const message = `${script} still installs from the private feed; the site would serve it as /${served}.`;
+    if (process.env.NETLIFY === "true") throw new Error(message);
+    console.warn(`[site] warning: ${message}`);
+  }
 }
 
 // GitHub-style heading ids, so the anchors the docs link to (#the-item-kinds) keep working.
@@ -30,9 +32,11 @@ export default function (eleventyConfig) {
   eleventyConfig.addPassthroughCopy({ "src/assets": "assets" });
   // Browsers ask for these at the site root by default.
   eleventyConfig.addPassthroughCopy({ "src/favicon.ico": "favicon.ico", "src/apple-touch-icon.png": "apple-touch-icon.png" });
-  eleventyConfig.addPassthroughCopy({ [installScript]: "install.sh" });
-  eleventyConfig.addWatchTarget(installScript);
-  eleventyConfig.on("eleventy.before", checkInstallScript);
+  for (const [served, script] of Object.entries(installScripts)) {
+    eleventyConfig.addPassthroughCopy({ [script]: served });
+    eleventyConfig.addWatchTarget(script);
+  }
+  eleventyConfig.on("eleventy.before", checkInstallScripts);
   // The dev server's port: PORT when the environment sets one (read here, so it works in any shell), else 8080.
   eleventyConfig.setServerOptions({ port: Number(process.env.PORT) || 8080 });
 

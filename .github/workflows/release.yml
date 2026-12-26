@@ -8,10 +8,13 @@ name: Release
 #
 # What a release carries, under names with no version in them, so that
 # https://github.com/hermitcrab-sh/hermitcrab/releases/latest/download/<name> always serves the newest (the website's
-# links and install/install.sh depend on these exact names):
+# links, install/install.sh and install/install.ps1 depend on these exact names):
 #   hermitcrab-osx-arm64.tar.gz   the Native AOT `hermitcrab` binary for Apple silicon, at the archive's root
 #   hermitcrab-osx-x64.tar.gz     the same for Intel Macs
-#   SHA256SUMS                    `shasum -a 256` of both archives, which the installer checks
+#   hermitcrab-win-x64.zip        the Native AOT `hermitcrab.exe` for x64 Windows, with the ConPTY it ships with
+#                                 (conpty.dll, x64\OpenConsole.exe, arm64\OpenConsole.exe), at the archive's root
+#   hermitcrab-win-arm64.zip      the same for Arm64 Windows
+#   SHA256SUMS                    the SHA-256 of every archive, which the installers check
 #
 # No secrets: the release job writes to this repository with the workflow's own GITHUB_TOKEN.
 
@@ -101,7 +104,6 @@ jobs:
     name: Build macOS binaries
     needs: version
     # One macOS job for both: the arm64 runner's Apple toolchain links x64 too, and macOS minutes cost the most.
-    # macOS only for now (docs/releasing.md#platforms).
     runs-on: macos-latest
     timeout-minutes: 30
     env:
@@ -169,17 +171,120 @@ jobs:
             COPYFILE_DISABLE=1 tar -czf "dist/hermitcrab-$rid.tar.gz" -C "$stage" hermitcrab LICENSE
             tar -tzf "dist/hermitcrab-$rid.tar.gz"
           done
-          (cd dist && shasum -a 256 hermitcrab-*.tar.gz > SHA256SUMS && cat SHA256SUMS)
+          # This job's lines of SHA256SUMS; the release job joins them with the Windows job's.
+          (cd dist && shasum -a 256 hermitcrab-*.tar.gz > SHA256SUMS.macos && cat SHA256SUMS.macos)
 
       - uses: actions/upload-artifact@v7
         with:
-          name: release-assets
+          name: release-assets-macos
+          path: dist/*
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows binaries
+    needs: version
+    # One Windows job for both, as on macOS: the x64 runner's Visual Studio has the C++ ARM64 build tools, so it links
+    # win-arm64 too. Only the x64 binary can run here; the arm64 one is checked for its architecture.
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      RIDS: win-x64 win-arm64
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      # WindowsAot.targets lets Vanara's two known trim warnings through, as warnings (docs/windows.md); any other
+      # trim warning still fails the publish.
+      - name: Publish
+        run: |
+          foreach ($rid in $env:RIDS -split ' ') {
+            dotnet publish $env:CLI_PROJECT --configuration Release --runtime $rid -p:ContinuousIntegrationBuild=true
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+
+      # A Windows publish is a folder, not one file: Porta.Pty stages ConPTY's conpty.dll and both console hosts beside
+      # the exe. Without them the terminal pane silently falls back to the console host built into Windows, so the
+      # folder must hold exactly these, each built for the right processor.
+      - name: Smoke test
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          function Get-PeMachine([string] $path) {
+            $stream = [IO.File]::OpenRead($path)
+            try {
+              $reader = [IO.BinaryReader]::new($stream)
+              $stream.Position = 0x3C
+              $stream.Position = $reader.ReadInt32()
+              if ($reader.ReadUInt32() -ne 0x4550) { return 'not a PE file' }
+              switch ($reader.ReadUInt16()) { 0x8664 { 'x64' } 0xAA64 { 'arm64' } default { '0x{0:X4}' -f $_ } }
+            } finally { $stream.Dispose() }
+          }
+          $failed = $false
+          function Fail([string] $message) { Write-Output "::error::$message"; $script:failed = $true }
+
+          $exe = "src/HermitCrab.Cli/bin/Release/net10.0/win-x64/publish/hermitcrab.exe"
+          $out = & $exe --version
+          if ($LASTEXITCODE) { Fail "win-x64: --version exited $LASTEXITCODE" }
+          Write-Output $out
+          if ("$out" -ne "hermitcrab $env:VERSION") { Fail "win-x64: expected 'hermitcrab $env:VERSION', got '$out'" }
+          & $exe info
+          if ($LASTEXITCODE) { Fail "win-x64: info exited $LASTEXITCODE" }
+
+          $expected = 'arm64/OpenConsole.exe', 'conpty.dll', 'hermitcrab.exe', 'x64/OpenConsole.exe'
+          foreach ($rid in $env:RIDS -split ' ') {
+            $dir = (Resolve-Path "src/HermitCrab.Cli/bin/Release/net10.0/$rid/publish").Path
+            $files = @(Get-ChildItem -LiteralPath $dir -Recurse -File |
+              ForEach-Object { [IO.Path]::GetRelativePath($dir, $_.FullName).Replace('\', '/') } | Sort-Object)
+            Write-Output "$rid publishes: $($files -join ', ')"
+            if (($files -join ',') -cne ($expected -join ',')) {
+              Fail "$rid publishes $($files -join ', '); expected exactly $($expected -join ', ')"
+              continue
+            }
+            $arch = $rid -replace '^win-'
+            $want = @{ 'hermitcrab.exe' = $arch; 'conpty.dll' = $arch; 'x64/OpenConsole.exe' = 'x64'; 'arm64/OpenConsole.exe' = 'arm64' }
+            foreach ($file in $want.Keys) {
+              $got = Get-PeMachine (Join-Path $dir $file)
+              if ($got -ne $want[$file]) { Fail "$rid's $file is $got, not $($want[$file])" }
+            }
+          }
+          if ($failed) { exit 1 }
+
+      # The publish folder and LICENSE at the archive's root, with x64\ and arm64\ kept. .NET writes zip entry names
+      # with forward slashes, which every unzip reads.
+      - name: Archive and checksum
+        run: |
+          Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $sums = foreach ($rid in $env:RIDS -split ' ') {
+            $stage = Join-Path $env:RUNNER_TEMP "stage-$rid"
+            New-Item -ItemType Directory -Force $stage | Out-Null
+            Copy-Item -Recurse "src/HermitCrab.Cli/bin/Release/net10.0/$rid/publish/*" $stage
+            Copy-Item LICENSE $stage
+            $zip = Join-Path (Resolve-Path dist).Path "hermitcrab-$rid.zip"
+            [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip, [IO.Compression.CompressionLevel]::Optimal, $false)
+            $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+            try { $archive.Entries.FullName | Sort-Object | Write-Host } finally { $archive.Dispose() }
+            "$((Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant())  hermitcrab-$rid.zip"
+          }
+          # This job's lines of SHA256SUMS, in sha256sum's format with Unix line ends, for the release job to join.
+          [IO.File]::WriteAllText((Join-Path (Resolve-Path dist).Path 'SHA256SUMS.windows'), (($sums -join "`n") + "`n"))
+          Get-Content dist/SHA256SUMS.windows
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-assets-windows
           path: dist/*
           if-no-files-found: error
 
   release:
     name: Create the GitHub Release
-    needs: [version, test, build]
+    needs: [version, test, build, build-windows]
     if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -191,16 +296,25 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: release-assets
+          pattern: release-assets-*
+          merge-multiple: true
           path: dist
 
-      # Exactly the asset contract, and checksums that match what was built.
+      # Exactly the asset contract, and checksums that match what was built: each build job's lines, joined into the
+      # one SHA256SUMS the installers read.
       - name: Check the assets
         shell: bash
         run: |
           ls -l dist
-          for name in hermitcrab-osx-arm64.tar.gz hermitcrab-osx-x64.tar.gz SHA256SUMS; do
+          for name in SHA256SUMS.macos SHA256SUMS.windows; do
             [ -f "dist/$name" ] || { echo "::error::missing $name"; exit 1; }
+          done
+          cat dist/SHA256SUMS.macos dist/SHA256SUMS.windows > dist/SHA256SUMS
+          rm dist/SHA256SUMS.macos dist/SHA256SUMS.windows
+          cat dist/SHA256SUMS
+          for name in hermitcrab-osx-arm64.tar.gz hermitcrab-osx-x64.tar.gz hermitcrab-win-x64.zip hermitcrab-win-arm64.zip; do
+            [ -f "dist/$name" ] || { echo "::error::missing $name"; exit 1; }
+            grep -q "  $name\$" dist/SHA256SUMS || { echo "::error::SHA256SUMS has no line for $name"; exit 1; }
           done
           (cd dist && sha256sum -c SHA256SUMS)
 
@@ -225,7 +339,8 @@ jobs:
           TAG: ${{ github.ref_name }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          assets=(dist/hermitcrab-osx-arm64.tar.gz dist/hermitcrab-osx-x64.tar.gz dist/SHA256SUMS)
+          assets=(dist/hermitcrab-osx-arm64.tar.gz dist/hermitcrab-osx-x64.tar.gz dist/hermitcrab-win-x64.zip
+            dist/hermitcrab-win-arm64.zip dist/SHA256SUMS)
           pre=()
           case "$VERSION" in *-*) pre=(--prerelease) ;; esac
           if gh release view "$TAG" >/dev/null 2>&1; then

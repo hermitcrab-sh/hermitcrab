@@ -29,10 +29,17 @@ export default {
     command: `curl -fsSL ${origin}/install.sh | sh`,
     scriptUrl: `${origin}/install.sh`,
   },
+  installWindows: {
+    // The repo's install/install.ps1, copied to /install.ps1 at build time.
+    command: `irm ${origin}/install.ps1 | iex`,
+    scriptUrl: `${origin}/install.ps1`,
+  },
 
   downloads: [
-    { label: "macOS, Apple silicon", arch: "arm64", name: "hermitcrab-osx-arm64.tar.gz", url: download("hermitcrab-osx-arm64.tar.gz") },
-    { label: "macOS, Intel", arch: "x64", name: "hermitcrab-osx-x64.tar.gz", url: download("hermitcrab-osx-x64.tar.gz") },
+    { label: "macOS, Apple silicon", os: "macos", arch: "arm64", name: "hermitcrab-osx-arm64.tar.gz", url: download("hermitcrab-osx-arm64.tar.gz") },
+    { label: "macOS, Intel", os: "macos", arch: "x64", name: "hermitcrab-osx-x64.tar.gz", url: download("hermitcrab-osx-x64.tar.gz") },
+    { label: "Windows, x64", os: "windows", arch: "x64", name: "hermitcrab-win-x64.zip", url: download("hermitcrab-win-x64.zip") },
+    { label: "Windows, Arm64", os: "windows", arch: "arm64", name: "hermitcrab-win-arm64.zip", url: download("hermitcrab-win-arm64.zip") },
   ],
   checksums: { name: "SHA256SUMS", url: download("SHA256SUMS") },
 

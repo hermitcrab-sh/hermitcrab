@@ -55,7 +55,13 @@ fetch() {
 }
 
 rid() {
-    [ "$(uname -s)" = Darwin ] || fail "only macOS is supported yet; this is $(uname -s)."
+    case "$(uname -s)" in
+        Darwin) ;;
+        MINGW* | MSYS* | CYGWIN*)
+            fail "this is Windows: install HermitCrab from PowerShell instead, with: irm https://hermitcrab.sh/install.ps1 | iex"
+            ;;
+        *) fail "HermitCrab is released for macOS and Windows; this is $(uname -s)." ;;
+    esac
     # A shell running under Rosetta says x86_64; on Apple silicon the arm64 binary is the one to have.
     # By full path: sysctl is in /usr/sbin, which a minimal PATH leaves out.
     if [ "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then

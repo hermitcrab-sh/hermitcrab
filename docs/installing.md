@@ -1,7 +1,8 @@
 # Installing HermitCrab
 
 HermitCrab is one native binary, `hermitcrab`, with no .NET runtime to install. It runs on macOS, on Apple silicon
-and on Intel Macs. Other platforms aren't released yet ([Releasing: platforms](releasing.md#platforms)).
+and on Intel Macs, and on Windows, on x64 and Arm64, where `hermitcrab.exe` comes with the ConPTY files its terminal
+pane uses. Linux isn't released yet ([Releasing: platforms](releasing.md#platforms)).
 
 ## The one-liner
 
@@ -52,19 +53,69 @@ less install.sh
 sh install.sh
 ```
 
+## The one-liner on Windows
+
+In PowerShell, Windows PowerShell 5.1 (every Windows 10 and 11 has it) or PowerShell 7, as yourself, with no
+administrator:
+
+```powershell
+irm https://hermitcrab.sh/install.ps1 | iex
+```
+
+The website serves `install/install.ps1` from this repository as it is. The installer:
+
+1. picks the archive for this PC, `hermitcrab-win-x64.zip` or `hermitcrab-win-arm64.zip`, by the processor Windows
+   runs on (Arm64 even from an x64 PowerShell emulated on an Arm64 PC);
+2. downloads it and `SHA256SUMS`, over https only, from the latest release or the one `HERMITCRAB_VERSION` names,
+   and stops without installing anything if the archive's checksum doesn't match;
+3. puts `hermitcrab.exe`, `conpty.dll`, `x64\OpenConsole.exe` and `arm64\OpenConsole.exe` in
+   `%LOCALAPPDATA%\Programs\HermitCrab`. A running `hermitcrab.exe` can't be overwritten, but it can be renamed, so
+   each file there is moved aside to `.old` and the new one moved in; a `.old` still in use goes at the next upgrade;
+4. adds that folder to the user's `PATH` in the registry if it isn't on it, keeping the `%VARIABLES%` already in it
+   as they are, and tells Windows the environment changed, so new terminals find `hermitcrab`. The PowerShell window it
+   ran in has it at once;
+5. runs `hermitcrab --version`, then, at a console, asks whether to set the PC up. A yes opens HermitCrab in the same
+   window, which checks its prerequisites (WinGet, git, chezmoi) and then, on its first run, asks for the spec repo.
+   With `HERMITCRAB_SETUP_ARGS` it runs `hermitcrab setup` with those arguments instead.
+
+It takes the same variables as `install.sh`, except that `HERMITCRAB_INSTALL_DIR` names the folder for
+`hermitcrab.exe` and its files, and `HERMITCRAB_NO_MODIFY_PATH=1` leaves the user's `PATH` alone. Set them in the
+session first:
+
+```powershell
+$env:HERMITCRAB_SETUP = '1'; $env:HERMITCRAB_SETUP_ARGS = 'you/dotfiles'; irm https://hermitcrab.sh/install.ps1 | iex
+```
+
+Run through `iex`, a failure prints why and sets `$LASTEXITCODE` to 1 (or to setup's code), without closing the
+window. To read it first, or to get an exit code from a script:
+
+```powershell
+irm https://hermitcrab.sh/install.ps1 -OutFile install.ps1
+notepad install.ps1
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+`irm | iex` isn't subject to the execution policy, since no script file runs; a downloaded `install.ps1` is, hence
+`-ExecutionPolicy Bypass` for that one run.
+
 ## Downloading it yourself
 
-Each release has the same three files, under names that don't change from one release to the next:
+Each release has the same five files, under names that don't change from one release to the next:
 
 | File | What it is |
 | --- | --- |
 | [`hermitcrab-osx-arm64.tar.gz`](https://github.com/hermitcrab-sh/hermitcrab/releases/latest/download/hermitcrab-osx-arm64.tar.gz) | `hermitcrab` for Apple silicon Macs. |
 | [`hermitcrab-osx-x64.tar.gz`](https://github.com/hermitcrab-sh/hermitcrab/releases/latest/download/hermitcrab-osx-x64.tar.gz) | `hermitcrab` for Intel Macs. |
+| [`hermitcrab-win-x64.zip`](https://github.com/hermitcrab-sh/hermitcrab/releases/latest/download/hermitcrab-win-x64.zip) | `hermitcrab.exe` for x64 Windows, with its ConPTY files. |
+| [`hermitcrab-win-arm64.zip`](https://github.com/hermitcrab-sh/hermitcrab/releases/latest/download/hermitcrab-win-arm64.zip) | `hermitcrab.exe` for Arm64 Windows, with its ConPTY files. |
 | [`SHA256SUMS`](https://github.com/hermitcrab-sh/hermitcrab/releases/latest/download/SHA256SUMS) | The SHA-256 of each archive. |
 
 `https://github.com/hermitcrab-sh/hermitcrab/releases/latest/download/<file>` is always the newest release;
-`https://github.com/hermitcrab-sh/hermitcrab/releases/download/v1.2.3/<file>` is one release. Each archive holds the
-`hermitcrab` binary and `LICENSE` at its root, with no folder around them. From a terminal:
+`https://github.com/hermitcrab-sh/hermitcrab/releases/download/v1.2.3/<file>` is one release. Each Mac archive holds
+the `hermitcrab` binary and `LICENSE` at its root, with no folder around them. Each Windows archive holds, at its root,
+`hermitcrab.exe`, `conpty.dll`, `x64\OpenConsole.exe`, `arm64\OpenConsole.exe` and `LICENSE`, to keep together in one
+folder: without `conpty.dll` and the host folders beside it, the terminal pane falls back to the console host built
+into Windows without saying so. From a terminal on a Mac:
 
 ```bash
 base=https://github.com/hermitcrab-sh/hermitcrab/releases/latest/download
@@ -123,6 +174,11 @@ COPYFILE_DISABLE=1 tar -czf "/tmp/hc-release/hermitcrab-$rid.tar.gz" -C "src/Her
 (cd /tmp/hc-release && shasum -a 256 hermitcrab-*.tar.gz > SHA256SUMS)
 HOME=/tmp/hc-home HERMITCRAB_RELEASE_BASE=file:///tmp/hc-release HERMITCRAB_SETUP=0 sh install/install.sh
 ```
+
+On Windows, `tests/e2e/install-windows.ps1` does the same from a `win-x64` or `win-arm64` publish: it packs the
+folder as the release does, then installs it with `install.ps1` into a throwaway folder, through `iex` and as a file,
+and checks the files, the version, an upgrade over a running `hermitcrab.exe`, the user's `PATH` and the failures. It
+puts the user's `PATH` back afterwards.
 
 `tests/e2e/install-clean-mac.sh` runs it end to end on a clean Mac: a piped install, a new login shell finding
 `hermitcrab`, a re-run, and, in a terminal, the yes that opens HermitCrab on its prerequisites screen and then its

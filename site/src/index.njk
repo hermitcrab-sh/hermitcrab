@@ -143,7 +143,9 @@ items:
     <h2 id="install">Install</h2>
     <p>On a Mac, Apple silicon or Intel:</p>
     <pre><code>{{ site.install.command }}</code></pre>
-    <p class="muted">Linux and Windows builds aren't available yet.</p>
+    <p>On Windows, x64 or Arm64, in PowerShell:</p>
+    <pre><code>{{ site.installWindows.command }}</code></pre>
+    <p class="muted">Linux builds aren't available yet.</p>
     <p>
       Or download it directly:
       {% for d in site.downloads %}<a href="{{ d.url }}">{{ d.label }}</a> · {% endfor %}<a href="{{ site.checksums.url }}">{{ site.checksums.name }}</a>

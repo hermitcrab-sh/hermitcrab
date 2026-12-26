@@ -13,10 +13,19 @@ manual, ok), and when something isn't right, it asks chezmoi to put it right.
 
 ## Status
 
-Early: version 0.1. Released builds are macOS only for now (Apple silicon and Intel, as single native executables
-with no .NET runtime to install). Much of the engine also handles Windows (WinGet) and Linux, and the test suite
-covers them, but those platforms aren't released yet. Windows builds with Native AOT
-([docs/windows.md](docs/windows.md)).
+Early: version 0.1. Released for macOS (Apple silicon and Intel) and Windows (x64 and Arm64), as native executables
+with no .NET runtime to install:
+
+```bash
+curl -fsSL https://hermitcrab.sh/install.sh | sh        # macOS
+```
+
+```powershell
+irm https://hermitcrab.sh/install.ps1 | iex             # Windows, in PowerShell
+```
+
+Much of the engine also handles Linux, and the test suite covers it, but Linux isn't released yet. See
+[docs/installing.md](docs/installing.md) and, for Windows, [docs/windows.md](docs/windows.md).
 
 Expect the spec format and the screens to change before 1.0.
 
