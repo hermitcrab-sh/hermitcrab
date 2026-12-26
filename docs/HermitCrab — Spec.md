@@ -83,6 +83,7 @@ The item kinds:
 | `dotfile` | chezmoi | `chezmoi apply` |
 | `setting` | The item's own `check` command | The item's `apply` script, run through chezmoi |
 | `manual` / `wish` | The user ticks it | The user; a wish becomes a `setting` once automated |
+| `folder` | Where Windows records it (Windows only), or Dropbox's `info.json` | A chezmoi script that reads the spec; Dropbox's, the user, by moving it in the Dropbox app |
 
 Packages and dotfiles stay in their native files. HermitCrab reads them and only adds notes on top, so there is never a second list to keep in sync.
 

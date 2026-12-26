@@ -152,6 +152,85 @@ public sealed class ShellSetupTests
             "if (Get-Command fnm -ErrorAction SilentlyContinue) { fnm env --use-on-cd --shell powershell | Out-String | Invoke-Expression }");
     }
 
+    // A Windows machine whose Documents Windows says is at `documents`, with `link` the junction its PowerShell folder is, if any.
+    private static FakeTransport WindowsWithDocuments(string documents, string link = "", string? managedAs = null) => new FakeTransport
+    {
+        Target = new TargetInfo(TargetOs.Windows, "Windows 11", "x64", "winbox", "tester", @"C:\Users\tester", SessionKind.Desktop, "Fake."),
+    }
+        .Expect(c => c.Executable == "pwsh" && c.Arguments[^1].Contains("MyDocuments", StringComparison.Ordinal), Results.Ok($"{documents}\r\n{link}\r\n"))
+        .Expect(c => c.Arguments.Contains("source-path"), _ => managedAs is null ? Results.Fail("not managed") : Results.Ok(managedAs + "\n"));
+
+    [TestMethod]
+    public async Task Documents_moved_inside_the_home_folder_puts_the_profile_there()
+    {
+        var transport = WindowsWithDocuments(@"C:\Users\tester\OneDrive\Documents");
+
+        var plan = await ShellSetup.PlanAsync(transport, transport.Target, @"C:\repo", [MiseTool]);
+
+        plan.Profile.Should().Be(@"~\OneDrive\Documents\PowerShell\Microsoft.PowerShell_profile.ps1");
+        plan.Target.Should().Be(@"C:\Users\tester\OneDrive\Documents\PowerShell\Microsoft.PowerShell_profile.ps1");
+        plan.Source.Should().Be(@"C:\repo\OneDrive\Documents\PowerShell\Microsoft.PowerShell_profile.ps1");
+    }
+
+    [TestMethod]
+    public async Task Documents_outside_the_home_folder_keeps_chezmois_profile_under_home_when_its_powershell_folder_links_there()
+    {
+        var linked = WindowsWithDocuments(@"C:\Data\Documents", link: @"C:\Users\tester\Documents\PowerShell", managedAs: @"C:\repo\Documents\PowerShell\Microsoft.PowerShell_profile.ps1")
+            .WithFile(@"C:\repo\Documents\PowerShell\Microsoft.PowerShell_profile.ps1", "Set-Alias g git\n");
+
+        var plan = await ShellSetup.PlanAsync(linked, linked.Target, @"C:\repo", [MiseTool]);
+
+        plan.State.Should().Be(ProfileState.Managed);
+        plan.Target.Should().Be(@"C:\Users\tester\Documents\PowerShell\Microsoft.PowerShell_profile.ps1", "chezmoi writes it there, and PowerShell reads it through the junction");
+
+        // Not linked yet, but the spec moves Documents there, and the folders script links it in the same apply.
+        var moving = WindowsWithDocuments(@"C:\Data\Documents");
+        var documents = new CatalogItem(new SpecItem("documents", ItemKind.Folder) { Folder = "documents", Path = @"C:\Data\Documents\", Os = [TargetOs.Windows] }, null);
+        (await ShellSetup.PlanAsync(moving, moving.Target, @"C:\repo", [MiseTool, documents])).Profile
+            .Should().Be(@"~\Documents\PowerShell\Microsoft.PowerShell_profile.ps1");
+    }
+
+    [TestMethod]
+    public async Task A_powershell_folder_of_its_own_in_the_moved_documents_isnt_counted_as_linked_by_the_folder_item()
+    {
+        // The folders script leaves a real Documents\PowerShell alone, so PowerShell keeps reading it, not chezmoi's copy.
+        var transport = WindowsWithDocuments(@"C:\Data\Documents", link: "<folder>");
+        var documents = new CatalogItem(new SpecItem("documents", ItemKind.Folder) { Folder = "documents", Path = @"C:\Data\Documents", Os = [TargetOs.Windows] }, null);
+
+        var plan = await ShellSetup.PlanAsync(transport, transport.Target, @"C:\repo", [MiseTool, documents]);
+
+        plan.State.Should().Be(ProfileState.OutsideHome);
+        plan.Target.Should().Be(@"C:\Data\Documents\PowerShell\Microsoft.PowerShell_profile.ps1");
+    }
+
+    [TestMethod]
+    public async Task Documents_outside_the_home_folder_with_nothing_linking_it_back_shows_the_lines_and_changes_nothing()
+    {
+        var transport = WindowsWithDocuments(@"D:\Documents");
+
+        var plan = await ShellSetup.PlanAsync(transport, transport.Target, @"C:\repo", [MiseTool]);
+        var result = await ShellSetup.ApplyAsync(transport, transport.Target, @"C:\repo", plan, manage: true);
+
+        plan.State.Should().Be(ProfileState.OutsideHome);
+        plan.Profile.Should().Be(@"D:\Documents\PowerShell\Microsoft.PowerShell_profile.ps1");
+        result.Problem.Should().StartWith(@"PowerShell reads its profile from D:\Documents\PowerShell\Microsoft.PowerShell_profile.ps1, outside your home folder, where chezmoi can't write.")
+            .And.Contain("folder: documents").And.Contain("mise activate pwsh");
+        transport.Files.Should().BeEmpty();
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("source-path"), "chezmoi can't manage a file outside the home folder");
+    }
+
+    [TestMethod]
+    public async Task Pwsh_as_the_login_shell_off_windows_keeps_its_profile_under_home_and_asks_windows_nothing()
+    {
+        var transport = Mac(managedAs: null, shell: "/usr/local/bin/pwsh");
+
+        var plan = await ShellSetup.PlanAsync(transport, transport.Target, Source, [MiseTool]);
+
+        plan.State.Should().Be(ProfileState.Absent);
+        plan.Target.Should().Be("/Users/tester/Documents/PowerShell/Microsoft.PowerShell_profile.ps1");
+        transport.Calls.Should().NotContain(c => c.Arguments.Any(a => a.Contains("MyDocuments", StringComparison.Ordinal)));
+    }
+
     [TestMethod]
     public async Task An_absent_profile_starts_in_the_repo_only_when_agreed()
     {

@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Folders;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Toolchains;
@@ -31,13 +32,14 @@ public sealed partial class ItemViewModel(CatalogItem item) : ObservableObject, 
     public string KindLabel => Item.Kind.ToString().ToLowerInvariant();
 
     /// <summary>The design's "backend" column: the package manager, <c>chezmoi</c> for dotfiles, the check's own
-    /// tool for settings (<c>hidutil</c>, <c>defaults</c>), who installs a toolchain (<c>fnm</c>, <c>official</c>), and
-    /// <c>you</c> for manual steps and wishes.</summary>
+    /// tool for settings (<c>hidutil</c>, <c>defaults</c>), who installs a toolchain (<c>fnm</c>, <c>official</c>), who
+    /// keeps a folder's place (<c>windows</c>, <c>dropbox</c>), and <c>you</c> for manual steps and wishes.</summary>
     public string BackendLabel => Item.Kind switch
     {
         ItemKind.Package => Item.Item.Backend?.ToString().ToLowerInvariant() ?? "",
         ItemKind.Toolchain => Item.Item.Via is { } via ? RuntimeCatalog.ViaName(via) : "",
         ItemKind.Dotfile => "chezmoi",
+        ItemKind.Folder => Item.Item.Folder == WindowsFolders.Dropbox ? "dropbox" : "windows",
         // A check that opens with a shell keyword hasn't named a tool.
         ItemKind.Setting => Item.Item.Check?.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() switch
         {

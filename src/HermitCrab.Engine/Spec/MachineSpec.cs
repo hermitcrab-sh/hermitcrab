@@ -26,6 +26,11 @@ public enum ItemKind
     /// <summary>A dev runtime (Node, Python, .NET, Rust) and who installs it: mise, fnm or the official installer.
     /// That tool checks it, a chezmoi script installs it, and no other install of the runtime should be there.</summary>
     Toolchain,
+
+    /// <summary>Where one of Windows' own folders (Documents, Downloads…) or Dropbox's folder lives, when that isn't the
+    /// home folder: <c>C:\Data\Documents</c>. Windows only. A chezmoi script moves a known folder; only a person moves
+    /// Dropbox's. See <see cref="Folders.WindowsFolders"/>.</summary>
+    Folder,
 }
 
 /// <summary>Which package manager owns a <see cref="ItemKind.Package"/> item.</summary>
@@ -119,8 +124,13 @@ public sealed record SpecItem(string Id, ItemKind Kind)
     /// The catalog sets it on the only one there is.</summary>
     public bool Default { get; init; }
 
-    /// <summary><see cref="ItemKind.Dotfile"/>: the target path chezmoi manages, e.g. <c>~/.zshrc</c>.</summary>
+    /// <summary><see cref="ItemKind.Dotfile"/>: the target path chezmoi manages, e.g. <c>~/.zshrc</c>.
+    /// <see cref="ItemKind.Folder"/>: where the folder goes, e.g. <c>C:\Data\Documents</c>.</summary>
     public string? Path { get; init; }
+
+    /// <summary><see cref="ItemKind.Folder"/>: which folder, as <see cref="Folders.WindowsFolders.Names"/> names it
+    /// (<c>documents</c>, <c>dropbox</c>).</summary>
+    public string? Folder { get; init; }
 
     /// <summary>See <see cref="SessionRequirement"/>.</summary>
     public SessionRequirement Session { get; init; } = SessionRequirement.Any;

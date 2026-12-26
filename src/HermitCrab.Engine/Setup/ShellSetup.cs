@@ -1,5 +1,6 @@
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Folders;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
 
@@ -29,6 +30,10 @@ public enum ProfileState
 
     /// <summary>The login shell isn't zsh, bash or PowerShell, whose lines HermitCrab knows.</summary>
     UnknownShell,
+
+    /// <summary>PowerShell reads it from a Documents folder outside the home folder, where chezmoi can't write, and
+    /// nothing links it back to <c>~\Documents</c> (see <see cref="WindowsFolders.Script"/>).</summary>
+    OutsideHome,
 }
 
 /// <summary>What the shell profile is missing, and where it would go.</summary>
@@ -69,14 +74,20 @@ public static class ShellSetup
         var shell = await ShellAsync(transport, target, ct).ConfigureAwait(false);
         var known = shell is "zsh" or "bash" or "pwsh";
         var syntax = known ? shell : "zsh";
+        var windowsPowerShell = shell == "pwsh" && target.Os == TargetOs.Windows;
+        var powerShell = windowsPowerShell ? await PowerShellProfileAsync(transport, target, items, profile, ct).ConfigureAwait(false) : default;
         var (relative, sourceName) = shell switch
         {
-            "pwsh" or "powershell" => ("Documents/PowerShell/Microsoft.PowerShell_profile.ps1", "Documents/PowerShell/Microsoft.PowerShell_profile.ps1"),
+            "pwsh" => (powerShell.Relative ?? PowerShellProfile, powerShell.Relative ?? PowerShellProfile),
             "bash" => (".bashrc", "dot_bashrc"),
             _ => (".zshrc", "dot_zshrc"),
         };
         var targetPath = BackendResults.Combine(target.HomeDirectory, relative, target);
         var shown = target.Os == TargetOs.Windows ? $"~\\{relative.Replace('/', '\\')}" : $"~/{relative}";
+        if (windowsPowerShell && powerShell.Relative is null)
+        {
+            targetPath = shown = powerShell.Actual!;
+        }
 
         var here = items.Where(i => i.Item.AppliesTo(target.Os) && i.Item.AppliesToProfile(profile)).ToList();
         var wanted = new List<(string Marker, ShellLine Line)>();
@@ -112,6 +123,13 @@ public static class ShellSetup
         if (!known)
         {
             return new ShellPlan(shell, targetPath, null, ProfileState.UnknownShell, [.. wanted.Select(w => w.Line)]);
+        }
+
+        if (windowsPowerShell && powerShell.Relative is null)
+        {
+            var actual = await transport.ReadFileAsync(targetPath, ct).ConfigureAwait(false);
+            return new ShellPlan(shown, targetPath, null, ProfileState.OutsideHome,
+                [.. wanted.Where(w => actual is null || !actual.Contains(w.Marker, StringComparison.Ordinal)).Select(w => w.Line)]);
         }
 
         var managed = await ChezmoiAsync(transport, target, sourceDirectory, ["source-path", targetPath], ct).ConfigureAwait(false);
@@ -155,10 +173,16 @@ public static class ShellSetup
 
         var (profile, relative) = shell switch
         {
-            "pwsh" => ("your PowerShell $PROFILE", "Documents/PowerShell/Microsoft.PowerShell_profile.ps1"),
+            "pwsh" => ("your PowerShell $PROFILE", PowerShellProfile),
             "bash" => ("~/.bashrc", ".bashrc"),
             _ => ("~/.zshrc", ".zshrc"),
         };
+        var profilePath = BackendResults.Combine(target.HomeDirectory, relative, target);
+        if (shell == "pwsh" && target.Os == TargetOs.Windows)
+        {
+            profilePath = (await PowerShellProfileAsync(transport, target, [], null, ct).ConfigureAwait(false)).Actual ?? profilePath;
+        }
+
         var lines = new List<ShellLine>();
         if (!onPath)
         {
@@ -170,13 +194,59 @@ public static class ShellSetup
                 : new ShellLine("mise", $"[ -x \"{home}/mise\" ] && export PATH=\"{home}:$PATH\""));
         }
 
-        var text = await transport.ReadFileAsync(BackendResults.Combine(target.HomeDirectory, relative, target), ct).ConfigureAwait(false);
+        var text = await transport.ReadFileAsync(profilePath, ct).ConfigureAwait(false);
         if (text?.Contains("mise activate", StringComparison.Ordinal) != true)
         {
             lines.Add(MiseLine(shell, shell is "bash" ? "bash" : "zsh"));
         }
 
         return (profile, lines, true);
+    }
+
+    // PowerShell 7's profile for the console, under Documents.
+    private const string PowerShellProfile = "Documents/PowerShell/Microsoft.PowerShell_profile.ps1";
+
+    // What the Documents query prints for a PowerShell folder that's a folder of its own, not a link.
+    private const string OwnFolder = "<folder>";
+
+    /// <summary>Where PowerShell reads its profile here, which follows Documents wherever Windows has it, and where chezmoi
+    /// writes it, relative to the home folder: <c>Documents/PowerShell/…</c> when Documents is the home folder's own, or
+    /// when its <c>PowerShell</c> folder is a junction to that one (as the folders script makes it, or will on the next
+    /// apply, for a <c>folder: documents</c> item for where it is now); its own place under the home folder (OneDrive's
+    /// <c>~\OneDrive\Documents</c>); null when it's outside the home folder and nothing links it back. Where Windows
+    /// can't say, the home folder's.</summary>
+    private static async Task<(string? Relative, string? Actual)> PowerShellProfileAsync(
+        ITransport transport, TargetInfo target, IReadOnlyList<CatalogItem> items, string? profile, CancellationToken ct)
+    {
+        var home = target.HomeDirectory.TrimEnd('\\', '/');
+        var homeDocuments = BackendResults.Combine(home, "Documents", target);
+        const string script = "$d = [Environment]::GetFolderPath('MyDocuments'); $d; "
+            + "$l = Get-Item -LiteralPath (Join-Path $d 'PowerShell') -Force -ErrorAction SilentlyContinue; "
+            + "if ($l -and $l.LinkType) { \"$($l.Target)\".Replace('\\??\\', '') } elseif ($l) { '" + OwnFolder + "' } else { '' }";
+        var run = await transport.RunAsync(ShellCommand.For(target, script) with { Timeout = QueryTimeout }, ct).ConfigureAwait(false);
+        if (run.Failure == Processes.CliFailure.NotStarted)
+        {
+            run = await transport.RunAsync(ShellCommand.WindowsPowerShellFallback(script) with { Timeout = QueryTimeout }, ct).ConfigureAwait(false);
+        }
+
+        var lines = run.Ok ? run.Stdout.Replace("\r", "", StringComparison.Ordinal).Split('\n') : [];
+        var documents = lines.FirstOrDefault()?.Trim() is { Length: > 0 } found ? WindowsFolders.Normalize(found) : homeDocuments;
+        var link = lines.Skip(1).FirstOrDefault()?.Trim() ?? "";
+        var actual = BackendResults.Combine(documents, "PowerShell/Microsoft.PowerShell_profile.ps1", target);
+
+        // A folder item for where Documents is links it on the next apply, unless a PowerShell folder of its own is in the
+        // way: the folders script leaves that alone, so PowerShell would go on reading it.
+        var linked = WindowsFolders.SamePath(link, BackendResults.Combine(homeDocuments, "PowerShell", target))
+            || link != OwnFolder && items.Any(i => i.Item is { Kind: ItemKind.Folder, Folder: "documents" } folder && folder.AppliesTo(target.Os)
+                && folder.AppliesToProfile(profile) && WindowsFolders.SamePath(folder.Path, documents));
+        if (WindowsFolders.SamePath(documents, homeDocuments) || linked)
+        {
+            return (PowerShellProfile, actual);
+        }
+
+        return documents.StartsWith(home + "\\", StringComparison.OrdinalIgnoreCase)
+            ? ($"{documents[(home.Length + 1)..].Replace('\\', '/')}/PowerShell/Microsoft.PowerShell_profile.ps1", actual)
+            : (null, actual);
     }
 
     private static ShellLine BrewLine(string prefix) =>
@@ -203,6 +273,9 @@ public static class ShellSetup
                 return new SetupResult($"Your shell is {plan.Profile}, and HermitCrab knows only zsh's, bash's and PowerShell's lines. Set up {string.Join(", ", plan.Lines.Select(l => l.Tool))} for {plan.Profile} as their docs say; in zsh the lines would be:\n{plan.Text}");
             case ProfileState.NotEditable:
                 return new SetupResult($"chezmoi keeps {plan.Profile} as {plan.Source}, which a line can't be added to. {addByHand}");
+            case ProfileState.OutsideHome:
+                return new SetupResult($"PowerShell reads its profile from {plan.Profile}, outside your home folder, where chezmoi can't write. "
+                    + $"A `folder: documents` item for where Documents is now links its PowerShell folder back to ~\\Documents\\PowerShell, where chezmoi keeps it. {addByHand}");
             case ProfileState.Unmanaged or ProfileState.Absent when !manage:
                 return new SetupResult($"chezmoi doesn't manage {plan.Profile}, so it was left alone. {addByHand}");
             case ProfileState.Unmanaged:

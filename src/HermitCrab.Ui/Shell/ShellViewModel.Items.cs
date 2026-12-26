@@ -153,6 +153,7 @@ public sealed partial class ShellViewModel
             ItemKind.Package or ItemKind.Toolchain => ($"It stays installed on {here}.", "HermitCrab just stops managing it."),
             ItemKind.Dotfile => ($"~/{item.Item.Native?.Id ?? item.Id} stays on {here} as it is.", "chezmoi just stops managing it (chezmoi forget)."),
             ItemKind.Setting => ($"The setting stays as it is on {here}.", "HermitCrab just stops checking it."),
+            ItemKind.Folder => ($"The folder stays where it is on {here}.", "HermitCrab just stops checking it."),
             _ => ($"Nothing on {here} changes.", "HermitCrab just stops listing it."),
         };
         if (afterUninstall)

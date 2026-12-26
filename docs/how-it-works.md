@@ -87,7 +87,7 @@ and comes back to Settings so the backends are found afresh. It asks first, show
 
 ## The item kinds
 
-The spec (`hermitcrab.yaml`) lists six kinds of item:
+The spec (`hermitcrab.yaml`) lists seven kinds of item:
 
 | Kind | Listed in | Checked by | Fixed by |
 | --- | --- | --- | --- |
@@ -97,6 +97,7 @@ The spec (`hermitcrab.yaml`) lists six kinds of item:
 | `manual` | The spec | A tick in this machine's fleet file | A person |
 | `wish` | The spec | A tick in this machine's fleet file | A person, until it's automated and becomes a `setting` |
 | `toolchain` | The spec, plus mise's config or the WinGet configuration when that's who installs it | The installer's own tool, then a search for other installs | `chezmoi apply`, which runs the installer's script |
+| `folder` | The spec; Windows only | Where Windows records the folder, or Dropbox's `info.json` | `chezmoi apply`, which runs the folders script; Dropbox's, a person |
 
 `a` on the status screen, **Add packages, toolchains or settings** (also in What's next and the command palette), adds
 any of them but dotfiles without editing a file by hand. Its kinds are in the order a new machine usually needs them:
@@ -367,6 +368,62 @@ Sources, read on 2026-11-10:
   beside them, and `release-metadata/<channel>/releases.json` (checked live, 2026-11-10); `dotnet-install.sh` builds the
   same `latest.version` URL.
 - Homebrew: https://formulae.brew.sh and `Library/Homebrew/cmd/list.rb` in https://github.com/Homebrew/brew.
+
+## Windows folders: Documents somewhere else
+
+A `folder` item says where one of Windows' own folders lives when that isn't the home folder, or where Dropbox keeps its
+folder. It's for Windows only: with no `os` it's Windows', a Mac reports it as "can't check here", and an `os` that names
+another OS is an error.
+
+```yaml
+items:
+  - id: documents
+    kind: folder
+    folder: documents        # desktop, documents, downloads, music, pictures, videos or dropbox
+    path: C:\Data\Documents
+  - id: dropbox
+    kind: folder
+    folder: dropbox
+    path: C:\Data\Dropbox
+```
+
+The path is a whole Windows path, on a drive or a share; a plain YAML value keeps its backslashes. Two items for the same
+folder that both apply to one machine are an error, but each profile may put it somewhere of its own.
+
+**Checking.** One PowerShell run reads every known folder from
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders`, expanded (a fresh profile writes
+`%USERPROFILE%\Documents` there), where Windows records them; Documents is the value `Personal`, Downloads its GUID. The
+item is ok when that's its path, compared as Windows compares paths: case aside, either slash, a trailing separator or
+not. Dropbox's folder is the `path` of either account (`personal`, `business`) in `%LOCALAPPDATA%\Dropbox\info.json`;
+with no such file Dropbox isn't signed in, and the item is missing.
+
+**Fixing.** One chezmoi script, `.chezmoiscripts/run_onchange_after_windows-folders.ps1.tmpl`, moves them all. Like the
+toolchain scripts it carries no paths of its own: it reads every `folder` item but Dropbox from the spec when chezmoi
+renders it, those for this machine's profile, so a new path in the spec runs it again, and off Windows it renders empty.
+For each folder not already where the spec says, it makes the new folder and calls `SHSetKnownFolderPath`, the API
+Explorer's own Location tab uses. It moves no files: it says what's still in the old folder, and to sign out and back in
+so every app sees the new one. A spec written by hand doesn't come with the script, so a fix whose repo lacks it writes
+it there first, uncommitted, and its plan says so; Set up this machine does the same.
+
+**PowerShell's profile.** PowerShell reads its profile from `Documents\PowerShell` (and Windows PowerShell's from
+`Documents\WindowsPowerShell`), so moving Documents moves where it looks. chezmoi writes only inside the home folder, so
+it can't write `C:\Data\Documents\PowerShell\…` at all. The folders script keeps them where chezmoi does: once it has
+moved Documents anywhere but `~\Documents`, it makes each of those two folders in the new Documents a junction to the same
+folder under `~\Documents` (a junction needs no administrator). A profile chezmoi manages stays
+`Documents/PowerShell/Microsoft.PowerShell_profile.ps1` in the repo, and PowerShell reads it through the junction. A
+folder of that name that's already there and isn't a junction is left alone, and the script says what to do with it.
+
+**Dropbox** keeps its folder's path to itself and has no supported way to set it from outside the app, so its fix is
+refused with the steps: Settings › Sync › Dropbox folder location › Move, choosing the folder to put it in (Dropbox makes
+its own `Dropbox` folder inside), after signing in.
+
+Moving a folder isn't undone: removing the item from the spec leaves the folder where it is.
+
+`tests/e2e/windows-folders.ps1` proves all of this on a real Windows account, through the real CLI and chezmoi: status,
+the fix that writes and runs the script, the registry and the shell API after it, the junctions, a new `pwsh` loading
+chezmoi's profile through them, and Dropbox's check and refusal. It moves that account's real Documents and Downloads
+and puts them back, so it runs only on a throwaway VM, with `HERMITCRAB_E2E_MOVES_FOLDERS=1`. It passed on Windows Server
+2025 with chezmoi 2.75.0 on 2026-12-26.
 
 ## Adding a package: search, then write
 
@@ -803,7 +860,8 @@ first it would read mise's config before chezmoi writes it.
 mise and fnm need a line in the shell profile, or what they install isn't on PATH there; so does Homebrew where its prefix
 isn't on PATH already (`/opt/homebrew` on Apple silicon, `/home/linuxbrew/.linuxbrew`). Setup works out which the repo
 needs here (mise's tools or a toolchain through mise, a toolchain through fnm, a Brewfile), finds the login shell's
-profile (`~/.zshrc`, `~/.bashrc`, or PowerShell's `Documents\PowerShell\Microsoft.PowerShell_profile.ps1`), and leaves out a
+profile (`~/.zshrc`, `~/.bashrc`, or PowerShell's `Documents\PowerShell\Microsoft.PowerShell_profile.ps1`, under wherever
+Windows has Documents), and leaves out a
 line the profile already has (`mise activate`, `fnm env`, `brew shellenv`). Each line is its tool's documented one behind a
 test that the tool is there, so a profile shared with machines that lack it stays harmless:
 
@@ -822,6 +880,7 @@ Where they go depends on the profile:
 | There isn't one | Asks whether to start one in the repo with just the lines; every machine applying the repo gets it. As above for `--yes`. |
 | Encrypted, `modify_`, `symlink_` or `create_` | Shows the lines: a line can't just be added to those. |
 | Another shell (fish) | Shows the lines in zsh's form and says to set it up as the tools' docs say. |
+| PowerShell's, with Documents outside the home folder and its `PowerShell` folder not linked back to `~\Documents` | Shows the lines: chezmoi can't write there. A `folder: documents` item for where it is makes the folders script link it (see [Windows folders](#windows-folders-documents-somewhere-else)). |
 
 The lines are added before the apply, so the same `chezmoi apply` writes the profile with everything else.
 

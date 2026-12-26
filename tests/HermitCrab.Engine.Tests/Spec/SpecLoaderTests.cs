@@ -151,7 +151,7 @@ public sealed class SpecLoaderTests
 
         result.Spec.Should().BeNull();
         Errors(result).Should().Equal(
-            "3:11: error: Item `a`: `kind` is `gadget`; expected one of: package, dotfile, setting, manual, wish, toolchain.",
+            "3:11: error: Item `a`: `kind` is `gadget`; expected one of: package, dotfile, setting, manual, wish, toolchain, folder.",
             "4:5: error: Item has no `id`.",
             "7:17: error: Item `b`: `os` is `beos`; expected one of: macos, windows, linux.",
             "5:5: error: Item `b`: a setting needs a `check` command, or it can't be checked at all.",

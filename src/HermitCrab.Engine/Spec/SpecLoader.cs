@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using HermitCrab.Engine.Folders;
 using HermitCrab.Engine.Toolchains;
 using HermitCrab.Engine.Transport;
 using YamlDotNet.Core;
@@ -73,19 +74,20 @@ public static class SpecLoader
         // "unknown key" when someone retypes a setting into a wish and forgets to drop its check.
         private static readonly HashSet<string> CommonKeys = ["id", "kind", "os", "profiles", "note", "session"];
 
-        private static readonly Dictionary<string, ItemKind> KindKeys = new()
+        private static readonly Dictionary<string, ItemKind[]> KindKeys = new()
         {
-            ["check"] = ItemKind.Setting,
-            ["apply"] = ItemKind.Setting,
-            ["expected"] = ItemKind.Setting,
-            ["tweak"] = ItemKind.Setting,
-            ["backend"] = ItemKind.Package,
-            ["path"] = ItemKind.Dotfile,
-            ["runtime"] = ItemKind.Toolchain,
-            ["via"] = ItemKind.Toolchain,
-            ["version"] = ItemKind.Toolchain,
-            ["installer"] = ItemKind.Toolchain,
-            ["default"] = ItemKind.Toolchain,
+            ["check"] = [ItemKind.Setting],
+            ["apply"] = [ItemKind.Setting],
+            ["expected"] = [ItemKind.Setting],
+            ["tweak"] = [ItemKind.Setting],
+            ["backend"] = [ItemKind.Package],
+            ["path"] = [ItemKind.Dotfile, ItemKind.Folder],
+            ["folder"] = [ItemKind.Folder],
+            ["runtime"] = [ItemKind.Toolchain],
+            ["via"] = [ItemKind.Toolchain],
+            ["version"] = [ItemKind.Toolchain],
+            ["installer"] = [ItemKind.Toolchain],
+            ["default"] = [ItemKind.Toolchain],
         };
 
         private static readonly Dictionary<string, ItemKind> Kinds = new()
@@ -96,6 +98,7 @@ public static class SpecLoader
             ["manual"] = ItemKind.Manual,
             ["wish"] = ItemKind.Wish,
             ["toolchain"] = ItemKind.Toolchain,
+            ["folder"] = ItemKind.Folder,
         };
 
         private static readonly Dictionary<string, ToolchainInstaller> Installers =
@@ -193,6 +196,7 @@ public static class SpecLoader
             }
 
             CheckFnmDefaults(items);
+            CheckFolders(items);
             return new MachineSpec(items);
         }
 
@@ -229,6 +233,27 @@ public static class SpecLoader
                     }
                 }
             }
+        }
+
+        // A folder has one place per machine: two items for it that both apply to a machine of some profile (or of none)
+        // would each move it back to its own, every apply.
+        private void CheckFolders(List<SpecItem> items)
+        {
+            foreach (var group in items.Where(i => i.Kind == ItemKind.Folder).GroupBy(i => i.Folder, StringComparer.Ordinal))
+            {
+                var folders = group.ToList();
+                for (var later = 1; later < folders.Count; later++)
+                {
+                    if (folders.Take(later).FirstOrDefault(earlier => Overlap(earlier, folders[later])) is { } first)
+                    {
+                        Error($"Items `{first.Id}` and `{folders[later].Id}` both put {WindowsFolders.Display(group.Key)} somewhere, on the same machines: "
+                            + "give each its own `profiles`, or keep one.", folders[later].Location);
+                    }
+                }
+            }
+
+            static bool Overlap(SpecItem a, SpecItem b) =>
+                a.Profiles.Count == 0 || b.Profiles.Count == 0 || a.Profiles.Intersect(b.Profiles, StringComparer.Ordinal).Any();
         }
 
         private static string OsDisplay(TargetOs os) => RuntimeCatalog.DisplayOs(os);
@@ -287,13 +312,13 @@ public static class SpecLoader
                     continue;
                 }
 
-                if (!KindKeys.TryGetValue(key, out var owner))
+                if (!KindKeys.TryGetValue(key, out var owners))
                 {
                     Error($"{label}: unknown key `{key}`.", At(keyNode));
                 }
-                else if (kind is { } k && k != owner)
+                else if (kind is { } k && !owners.Contains(k))
                 {
-                    Error($"{label}: `{key}` only applies to {Name(owner)} items, not {Name(k)}.", At(keyNode));
+                    Error($"{label}: `{key}` only applies to {Names(owners.Select(Name), "and")} items, not {Name(k)}.", At(keyNode));
                 }
             }
 
@@ -321,6 +346,8 @@ public static class SpecLoader
             var (runtime, via, version, installer, fnmDefault) = kind == ItemKind.Toolchain
                 ? ParseToolchain(fields, map, label, os)
                 : (null, null, null, null, false);
+
+            var folder = kind == ItemKind.Folder ? ParseFolder(fields, map, label, path, ref os) : null;
 
             switch (kind)
             {
@@ -356,12 +383,52 @@ public static class SpecLoader
                 Path = path,
                 Session = session,
                 Location = At(map),
+                Folder = folder,
                 Runtime = runtime,
                 Installer = installer,
                 Default = fnmDefault,
                 Via = via,
                 Version = version,
             };
+        }
+
+        // A folder the catalog knows and an absolute Windows path for it. Folders are Windows' own, so the item is Windows
+        // only: an `os` that names another OS is a mistake, and none means Windows.
+        private string? ParseFolder(
+            Dictionary<string, (YamlNode Key, YamlNode Value)> fields, YamlNode item, string label, string? path, ref List<TargetOs> os)
+        {
+            var name = OptionalScalar(fields, "folder", label);
+            if (name is null)
+            {
+                Error($"{label}: a folder item needs `folder`, which folder: {Names(WindowsFolders.Names)}.", At(item));
+            }
+            else if (!WindowsFolders.Names.Contains(name, StringComparer.Ordinal))
+            {
+                Error($"{label}: `folder` is `{name}`; expected one of: {string.Join(", ", WindowsFolders.Names)}.", At(fields["folder"].Value));
+                name = null;
+            }
+
+            if (path is null)
+            {
+                Error($"{label}: a folder item needs the `path` it goes to, such as C:\\Data\\{WindowsFolders.Display(name ?? "documents")}.", At(item));
+            }
+            else if (!WindowsFolders.IsValidPath(path))
+            {
+                Error($"{label}: `path` must be a whole Windows path, such as C:\\Data\\{WindowsFolders.Display(name ?? "documents")}, without \" < > | ? or *.", At(fields["path"].Value));
+            }
+            else if (name == WindowsFolders.Dropbox
+                && !WindowsFolders.Normalize(path)[(WindowsFolders.Normalize(path).LastIndexOf('\\') + 1)..].StartsWith("Dropbox", StringComparison.OrdinalIgnoreCase))
+            {
+                Warning($"{label}: Dropbox names its folder itself (Dropbox, inside the folder you choose), so a path that doesn't end in Dropbox is never what it finds.", At(fields["path"].Value));
+            }
+
+            if (os.Any(o => o != TargetOs.Windows))
+            {
+                Error($"{label}: folder items are for Windows only; leave out `os`, or make it [windows].", At(fields["os"].Value));
+            }
+
+            os = [TargetOs.Windows];
+            return name;
         }
 
         // A runtime the catalog knows, an installer it offers for that runtime, and a version a script can be given.

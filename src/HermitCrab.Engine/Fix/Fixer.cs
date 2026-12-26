@@ -1,5 +1,6 @@
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Folders;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
@@ -17,7 +18,12 @@ public sealed record FixAction(
     string Description,
     string Target,
     IReadOnlyList<(string Bucket, string Key)> ClearState,
-    IReadOnlyList<CatalogItem> Items);
+    IReadOnlyList<CatalogItem> Items)
+{
+    /// <summary>Files to write in the source repo before chezmoi runs, by full path: a script HermitCrab writes that the
+    /// repo doesn't have yet. The description says so, and the files are left uncommitted.</summary>
+    public IReadOnlyList<(string Path, string Text)> Writes { get; init; } = [];
+}
 
 /// <summary>What a fix will do, and what it can't fix and why.</summary>
 public sealed record FixPlan(IReadOnlyList<FixAction> Actions, IReadOnlyList<ItemResult> Refused)
@@ -57,6 +63,9 @@ public sealed record FixOutcome(bool Ok, string Summary, string Output)
 /// <item>A toolchain: as a package when its choice is an entry in mise's config or the WinGet configuration; otherwise
 /// its installer's own script (<see cref="ToolchainScripts"/>). One that needs an administrator password is refused,
 /// with the command to run in a terminal, and so is one whose only drift is another install: only a person removes that.</item>
+/// <item>A Windows folder: the folders script (<see cref="WindowsFolders.Script"/>), written into the source repo first
+/// when it isn't there, since it reads every folder from the spec and a spec written by hand has no other way to get it.
+/// Dropbox's folder is refused with the steps: only Dropbox moves it.</item>
 /// </list>
 /// A script whose contents haven't changed won't run again on its own, so its state entry is deleted first.
 /// Which bucket holds it depends on the script (see docs/how-it-works.md); the mechanism was tested against
@@ -110,13 +119,19 @@ public sealed class Fixer
             }
         }
 
-        var scripted = fixable.Where(r => r.Item.Kind is ItemKind.Setting or ItemKind.Package or ItemKind.Toolchain).ToList();
+        foreach (var dropbox in fixable.Where(r => r.Item.Item is { Kind: ItemKind.Folder, Folder: WindowsFolders.Dropbox }))
+        {
+            refused.Add(Refuse(dropbox, DropboxSteps(dropbox.Item.Item.Path!)));
+        }
+
+        var scripted = fixable.Where(r => r.Item.Kind is ItemKind.Setting or ItemKind.Package or ItemKind.Toolchain
+            || r.Item.Item is { Kind: ItemKind.Folder } folder && folder.Folder != WindowsFolders.Dropbox).ToList();
         if (scripted.Count > 0)
         {
             await PlanScriptsAsync(scripted, context, actions, refused, ct).ConfigureAwait(false);
         }
 
-        foreach (var other in fixable.Where(r => r.Item.Kind is not (ItemKind.Dotfile or ItemKind.Setting or ItemKind.Package or ItemKind.Toolchain)))
+        foreach (var other in fixable.Where(r => r.Item.Kind is not (ItemKind.Dotfile or ItemKind.Setting or ItemKind.Package or ItemKind.Toolchain or ItemKind.Folder)))
         {
             refused.Add(Refuse(other, "Only a person can fix this."));
         }
@@ -144,7 +159,18 @@ public sealed class Fixer
         return run.Ok ? ToolText.Printable(run.Stdout) : $"(chezmoi couldn't preview the change: {BackendResults.FirstLine(run.Message("no output"))})";
     }
 
-    /// <summary>Apply the plan: delete each script's state entry, then one <c>chezmoi apply</c> over every target.
+    /// <summary>What a person does to put Dropbox's folder at <paramref name="path"/>: Dropbox asks for the folder to put
+    /// its own in.</summary>
+    internal static string DropboxSteps(string path)
+    {
+        var normalized = WindowsFolders.Normalize(path);
+        var at = normalized.LastIndexOf('\\');
+        var parent = at > 2 ? normalized[..at] : at == 2 ? normalized[..3] : normalized;
+        return $"Only Dropbox moves its folder. In Dropbox, open Settings › Sync › Dropbox folder location › Move, and choose {parent}: Dropbox puts its folder inside it, as {normalized}. If Dropbox isn't signed in here yet, sign in first.";
+    }
+
+    /// <summary>Apply the plan: write the scripts it adds to the repo, delete each script's state entry, then one
+    /// <c>chezmoi apply</c> over every target.
     /// Re-check the items afterwards; this only reports whether chezmoi itself succeeded. <c>onOutputLine</c> gets
     /// each line chezmoi (and the scripts it runs) prints, as it arrives.</summary>
     public async Task<FixOutcome> ApplyAsync(FixPlan plan, CheckContext context, Action<string>? onOutputLine = null, CancellationToken ct = default)
@@ -218,9 +244,16 @@ public sealed class Fixer
     }
 
     /// <summary>The chezmoi commands applying <paramref name="action"/> alone runs, as a person would type them: the state
-    /// deletions, then the apply. Built from the same arguments <see cref="ApplyAsync"/> passes.</summary>
+    /// deletions, then the apply. Built from the same arguments <see cref="ApplyAsync"/> passes. None for an action that
+    /// first writes a script into the repo: without that file, its apply would do nothing, and its description says what
+    /// the fix writes.</summary>
     public static IReadOnlyList<string> Commands(FixAction action, CheckContext context)
     {
+        if (action.Writes.Count > 0)
+        {
+            return [];
+        }
+
         string Line(string[] args) => string.Join(' ', new[] { "chezmoi", "--source", context.SourceDirectory, "--no-tty" }.Concat(args).Select(w => ShellWord(w, context.Target.Os)));
         return [.. action.ClearState.Select(c => Line(ClearArguments(c.Bucket, c.Key))), Line(ApplyArguments([action.Target]))];
     }
@@ -235,9 +268,26 @@ public sealed class Fixer
         : os == TargetOs.Windows ? $"'{word.Replace("'", "''", StringComparison.Ordinal)}'"
         : ShellQuote(word);
 
-    // Delete each script's state entry, so chezmoi runs it again. Null when that worked.
+    // Write the scripts the plan adds to the repo, then delete each script's state entry, so chezmoi runs it again. Null
+    // when that worked.
     private static async Task<FixOutcome?> ClearStateAsync(FixPlan plan, CheckContext context, CancellationToken ct)
     {
+        foreach (var (path, text) in plan.Actions.SelectMany(a => a.Writes).DistinctBy(w => w.Path))
+        {
+            try
+            {
+                await context.Transport.WriteFileAsync(path, text, ct).ConfigureAwait(false);
+            }
+            catch (IOException ex)
+            {
+                return new FixOutcome(false, $"Couldn't write {path}: {ex.Message}", "");
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                return new FixOutcome(false, $"Couldn't write {path}: {ex.Message}", "");
+            }
+        }
+
         foreach (var (bucket, key) in plan.Actions.SelectMany(a => a.ClearState).Distinct())
         {
             var cleared = await RunAsync(context, ClearArguments(bucket, key), QueryTimeout, ct).ConfigureAwait(false);
@@ -305,6 +355,41 @@ public sealed class Fixer
             }
 
             actions.Add(Rerun(script, setting.Item));
+        }
+
+        // Every folder is set by the one script, which reads them all from the spec. A repo without it gets it, written
+        // when the plan is applied.
+        var folders = scripted.Where(r => r.Item.Kind == ItemKind.Folder).ToList();
+        if (folders.Count > 0)
+        {
+            var target = BackendResults.Combine(context.Target.HomeDirectory, WindowsFolders.TargetName, context.Target);
+            var moves = string.Join(", ", folders.Select(f => $"{WindowsFolders.Display(f.Item.Item.Folder)} to {f.Item.Item.Path}"));
+            var after = "Files in the old folders stay where they are; sign out and back in afterwards.";
+            if (scripts.FirstOrDefault(s => string.Equals(s.TargetName, WindowsFolders.TargetName, StringComparison.OrdinalIgnoreCase)) is { } script)
+            {
+                actions.Add(Rerun(script, folders[0].Item) with
+                {
+                    Description = $"Re-run {script.SourcePath}, which moves {moves}. {after}",
+                    Items = [.. folders.Select(f => f.Item)],
+                });
+            }
+            else if (await context.Transport.ReadFileAsync(BackendResults.Combine(context.SourceDirectory, WindowsFolders.SourcePath, context.Target), ct).ConfigureAwait(false) is not null)
+            {
+                // The file is there but chezmoi doesn't run it (ignored, most likely): it's the person's, never overwritten.
+                refused.AddRange(folders.Select(f => Refuse(f,
+                    $"{WindowsFolders.SourcePath} is in the repo, but chezmoi doesn't run it; is it in .chezmoiignore? HermitCrab doesn't write over it.")));
+            }
+            else
+            {
+                actions.Add(new FixAction(
+                    $"Add {WindowsFolders.SourcePath} to the repo (uncommitted) and run it: it moves {moves}. {after}",
+                    target,
+                    [],
+                    [.. folders.Select(f => f.Item)])
+                {
+                    Writes = [(BackendResults.Combine(context.SourceDirectory, WindowsFolders.SourcePath, context.Target), WindowsFolders.Script())],
+                });
+            }
         }
 
         // A toolchain the chosen installer has right is drifted only by other installs, which a fix would leave there.
@@ -418,6 +503,7 @@ public sealed class Fixer
             {
                 ClearState = [.. g.SelectMany(a => a.ClearState).Distinct()],
                 Items = [.. g.SelectMany(a => a.Items).Distinct()],
+                Writes = [.. g.SelectMany(a => a.Writes).DistinctBy(w => w.Path)],
             })];
 
     /// <summary>What re-runs <paramref name="script"/> from a terminal, where its installer can ask for a password: the

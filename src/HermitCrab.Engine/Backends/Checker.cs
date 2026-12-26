@@ -22,7 +22,7 @@ public sealed class Checker(IReadOnlyList<IBackend> backends)
 {
     /// <summary>The backends that ship with the engine.</summary>
     public static Checker Default() =>
-        new([new ChezmoiBackend(), new SettingBackend(), new ManualBackend(), new BrewBackend(), new WingetBackend(), new MiseBackend(), new ToolchainBackend()]);
+        new([new ChezmoiBackend(), new SettingBackend(), new ManualBackend(), new BrewBackend(), new WingetBackend(), new MiseBackend(), new ToolchainBackend(), new FolderBackend()]);
 
     /// <summary>Check <paramref name="items"/> and yield one result per item, in the order they finish. Stopping
     /// the enumeration early cancels the checks still running.</summary>
