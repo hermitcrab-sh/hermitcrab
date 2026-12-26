@@ -667,6 +667,8 @@ on Settings, where the profile row, "Add a profile" and the Spec view's `p` now 
 hermitcrab setup [REPO] [--profile NAME] [--source DIR] [--yes] [--manage-shell-profile] [--overwrite-local-changes]
 hermitcrab status [--source DIR] [--json]
 hermitcrab fix (ID... | --all) [--source DIR] [--dry-run] [--yes]
+hermitcrab exclude (check | add | remove) FOLDER... [--backup | --search]
+hermitcrab exclude list [--backup | --search] [--all]
 ```
 
 - **`setup`** takes a machine from nothing to set up, without the TUI: see
@@ -678,6 +680,8 @@ hermitcrab fix (ID... | --all) [--source DIR] [--dry-run] [--yes]
 - **`fix`** checks, then shows what `chezmoi apply` will do and the diff for each dotfile, then asks before
   applying, then checks the fixed items again. `--dry-run` stops after showing the plan; `--yes` skips the
   question. Without a terminal and without `--yes`, it changes nothing.
+- **`exclude`** keeps folders out of backups and search: see
+  [Keeping folders out of backups and search](#keeping-folders-out-of-backups-and-search).
 - The spec repo is chezmoi's source directory (`chezmoi source-path`), unless `--source` names another.
 
 chezmoi asks before overwriting a file that was edited by hand, and with no terminal that question fails the
@@ -700,6 +704,41 @@ winget's own message, "Extended features are not enabled". Turn it on once per m
 `winget configure --enable`. It updates App Installer from the Microsoft Store, which can take several
 minutes and may end with an "operation aborted" error (`0x80004004`) when the update closes winget itself;
 the feature is on all the same.
+
+## Keeping folders out of backups and search
+
+`hermitcrab exclude` keeps a folder out of Time Machine's backups and Spotlight's search; `--backup` or `--search` does
+just one. It's macOS only so far, needs no administrator, and is made for a `setting`:
+
+```yaml
+- id: git-not-indexed
+  kind: setting
+  os: [macos]
+  check: hermitcrab exclude check "$HOME/Git"
+  apply: .chezmoiscripts/run_onchange_after_git-not-indexed.sh.tmpl
+```
+
+with, in that script, `mkdir -p "$HOME/Git" && hermitcrab exclude add "$HOME/Git"`. The `mkdir` matters on a new machine:
+neither Time Machine nor Spotlight takes a folder that isn't there, and a script that fails stops the whole apply.
+
+- **It exits** 0 when every folder stands where the verb wants it, 1 when one doesn't (or isn't there), and 2 when it was
+  called wrongly or macOS couldn't be asked. A folder inside an excluded one counts as excluded, and a link counts as the
+  folder it leads to. `add` and `remove` read the result back, so 0 means it's done. `--` goes before a
+  folder whose name starts with a dash.
+- **Backups:** the exclusion is on the folder itself (`tmutil addexclusion`), so it follows the folder when it's moved and
+  goes when it's deleted. Time Machine's other kind, on a fixed path, needs `sudo` and Full Disk Access; `check` counts one
+  set in System Settings, but HermitCrab never makes one.
+- **Search:** it's the Search Privacy list in System Settings › Spotlight. macOS has no command for that list, so
+  HermitCrab calls the functions System Settings does. Apple doesn't document them, so a macOS update could take them
+  away; `exclude` then says so and exits 2. A `.metadata_never_index` file in the folder, the advice often given, does
+  nothing on macOS 26.
+- **`exclude list`** prints both. The search list is macOS's own. There's none for backups, so HermitCrab puts one together:
+  what Spotlight finds with the exclusion's mark, the fixed paths in Time Machine's settings, and the folders kept out of
+  search that are excluded from backups too, which Spotlight can't find. A folder excluded further inside one that's kept
+  out of search is missed. Apps mark hundreds of their own files in `Library` folders, so those are only counted; `--all`
+  shows them.
+
+`tests/e2e/mac-exclusions.sh` runs the round on a real Mac, for a VM.
 
 ## The views
 
@@ -1043,8 +1082,8 @@ HermitCrab warns when they aren't ignored, and leaves them out of the item list.
 
 ## In the code
 
-- **`ITransport`** is the only way the engine touches a machine. It runs everything locally today, and it's
-  the seam where SSH goes in phase 2.
+- **`ITransport`** is how the engine touches a machine, with one exception (`MacSpotlightPrivacy`, below). It runs
+  everything locally today, and it's the seam where SSH goes in phase 2.
 - **`ItemCatalog`** merges the spec with the Brewfile, the WinGet configuration, mise's config and chezmoi's file list.
 - **`Applicability`** decides "can't check here".
 - **`RuntimeCatalog`** is the toolchains' data; **`ToolchainBackend`** checks them, handing mise's and WinGet's to
@@ -1056,4 +1095,6 @@ HermitCrab warns when they aren't ignored, and leaves them out of the item list.
   with the terminal, only when a person has confirmed it. Nothing else calls them.
 - **`PackageSearch`** runs each **`IPackageSource`** (`BrewSearchSource`, `WingetSearchSource`, `MiseSearchSource`) at
   once and marks what the repo lists; **`RepoActions.AddPackageAsync`** writes what was picked.
+- **`FolderExclusions`** is `hermitcrab exclude`: `tmutil` for backups, and **`MacSpotlightPrivacy`** for search, the one
+  place the engine calls macOS itself rather than going through `ITransport`, since that list has no command.
 - **`Workspace`** loads all of it for one machine; the CLI, and later the TUI, start there.

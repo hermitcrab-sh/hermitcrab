@@ -30,6 +30,9 @@ switch (args)
     case ["fix", .. var rest]:
         return await FixCommand.RunAsync(transport, Options.Parse(rest));
 
+    case ["exclude", .. var rest]:
+        return await ExcludeCommand.RunAsync(transport, rest);
+
     case ["--version"]:
         Console.WriteLine($"hermitcrab {AppVersion.Current}");
         return 0;
@@ -70,6 +73,8 @@ switch (args)
                                     [--overwrite-local-changes]
                    hermitcrab status [--source DIR] [--json]
                    hermitcrab fix (ID... | --all) [--source DIR] [--dry-run] [--yes]
+                   hermitcrab exclude (check | add | remove) FOLDER... [--backup | --search]   (macOS)
+                   hermitcrab exclude list [--backup | --search] [--all]
                    hermitcrab info
                    hermitcrab --version
                    hermitcrab validate [path/to/hermitcrab.yaml]
