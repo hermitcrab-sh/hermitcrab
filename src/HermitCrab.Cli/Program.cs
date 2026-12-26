@@ -73,7 +73,7 @@ switch (args)
                                     [--overwrite-local-changes]
                    hermitcrab status [--source DIR] [--json]
                    hermitcrab fix (ID... | --all) [--source DIR] [--dry-run] [--yes]
-                   hermitcrab exclude (check | add | remove) FOLDER... [--backup | --search]   (macOS)
+                   hermitcrab exclude (check | add | remove) FOLDER... [--backup | --search]   (macOS; Windows: --search only)
                    hermitcrab exclude list [--backup | --search] [--all]
                    hermitcrab info
                    hermitcrab --version

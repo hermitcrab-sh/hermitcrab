@@ -5,6 +5,8 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <IsAotCompatible>true</IsAotCompatible>
+    <!-- The code generated for Windows Search's COM interfaces (Exclusions/WindowsSearch.cs) is unsafe. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- Compiled into the hermitcrab tool, never released on its own (docs/releasing.md). -->
     <IsPackable>false</IsPackable>
   </PropertyGroup>

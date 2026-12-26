@@ -140,7 +140,7 @@ public sealed class FolderExclusionsTests
     [TestMethod]
     public async Task Spotlight_that_cant_be_asked_or_never_answers_is_unknown()
     {
-        var mac = new Mac(Git) { Fails = new SpotlightPrivacyException("No way in.") };
+        var mac = new Mac(Git) { Fails = new SearchUnavailableException("No way in.") };
         var result = await mac.Exclusions.CheckAsync(Git, ExclusionKind.Search);
         result.State.Should().Be(ExclusionState.Unknown);
         result.Summary.Should().Contain("No way in.");
@@ -180,7 +180,7 @@ public sealed class FolderExclusionsTests
         list.Paths.Should().Equal(Git);
         list.Problem.Should().Contain("timed out");
 
-        mac = new Mac(Git) { Fails = new SpotlightPrivacyException("No way in."), Finds = Results.Ok("/Users/tester/VMs\n") };
+        mac = new Mac(Git) { Fails = new SearchUnavailableException("No way in."), Finds = Results.Ok("/Users/tester/VMs\n") };
         list = await mac.Exclusions.ListBackupAsync();
         list.Paths.Should().Equal("/Users/tester/VMs");
         list.Problem.Should().Contain("No way in.");

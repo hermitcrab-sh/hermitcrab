@@ -128,6 +128,9 @@ On Windows Server 2025 x64 (2026-12-26), from the `win-x64` publish:
 - "Set up this machine" runs in the terminal pane over ConPTY: setup's questions and chezmoi's conflict prompt are
   answered in the pane, `chezmoi apply` writes the files and runs the PowerShell script, the pane says it exited, and
   Enter goes back to the status screen.
+- `windows-exclusions.ps1 -Exe`: `hermitcrab exclude` against the real Windows Search passes, as an administrator and as
+  a standard user. Only the administrator's run checks that files come back after `remove`, as that takes a restart of
+  the Windows Search service.
 - `vanara-aot-probe` (as a project, the same code): the null-message calls return the right exceptions, the message
   call throws `NullReferenceException`, and `HWND`'s converter answers correctly.
 

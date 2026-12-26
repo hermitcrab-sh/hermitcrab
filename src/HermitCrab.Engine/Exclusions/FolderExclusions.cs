@@ -4,36 +4,6 @@ using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Exclusions;
 
-/// <summary>What a folder is kept out of.</summary>
-public enum ExclusionKind
-{
-    /// <summary>Time Machine's backups.</summary>
-    Backup,
-
-    /// <summary>Spotlight's search.</summary>
-    Search,
-}
-
-/// <summary>Where one folder stands with one <see cref="ExclusionKind"/>.</summary>
-public enum ExclusionState
-{
-    Excluded,
-    Included,
-
-    /// <summary>There's nothing at the path, and neither Time Machine nor Spotlight takes a path with nothing there.</summary>
-    NotThere,
-
-    /// <summary>macOS couldn't be asked, or didn't answer.</summary>
-    Unknown,
-}
-
-/// <summary>One answer.</summary>
-/// <param name="Path">The folder, as it was given.</param>
-/// <param name="Kind">See <see cref="ExclusionKind"/>.</param>
-/// <param name="State">Where it stands now, after any change.</param>
-/// <param name="Summary">That, in a sentence.</param>
-public sealed record ExclusionResult(string Path, ExclusionKind Kind, ExclusionState State, string Summary);
-
 /// <summary>What's kept out of backups, as far as it can be found.</summary>
 /// <param name="Paths">Each path, sorted.</param>
 /// <param name="Problem">Why some may be missing, in a sentence, or null when every place answered.</param>
@@ -49,22 +19,20 @@ public sealed record BackupList(IReadOnlyList<string> Paths, string? Problem);
 /// <para>Every change is read back: <c>tmutil removeexclusion</c> exits 0 for a folder that stays excluded by the one
 /// above it, and Spotlight's functions are Apple's own (<see cref="MacSpotlightPrivacy"/>).</para>
 /// </summary>
-public sealed class FolderExclusions(ITransport transport, ISpotlightPrivacy spotlight)
+public sealed class FolderExclusions(ITransport transport, ISpotlightPrivacy spotlight) : IFolderExclusions
 {
     private const string Tmutil = "/usr/bin/tmutil";
-    private const string NoAnswer = "Spotlight didn't answer in time.";
 
-    private bool _spotlightHung;
+    private readonly BoundedCalls _calls = new("Spotlight didn't answer in time.");
 
     /// <summary>How long Spotlight may take: less than a setting's check gets, so its answer is what the person sees.</summary>
     public TimeSpan SpotlightTimeout { get; init; } = TimeSpan.FromSeconds(15);
 
-    /// <summary>Whether <paramref name="path"/> is excluded, by itself or by a folder above it.</summary>
+    /// <inheritdoc/>
     public Task<ExclusionResult> CheckAsync(string path, ExclusionKind kind, CancellationToken ct = default) =>
         AtAsync(path, kind, real => ReadAsync(path, real, kind, ct), ct);
 
-    /// <summary>Exclude <paramref name="path"/>, or stop excluding it, and say where it stands afterwards. One that
-    /// already stands there is left alone.</summary>
+    /// <inheritdoc/>
     public Task<ExclusionResult> SetAsync(string path, ExclusionKind kind, bool excluded, CancellationToken ct = default) =>
         AtAsync(path, kind, async real =>
         {
@@ -142,7 +110,7 @@ public sealed class FolderExclusions(ITransport transport, ISpotlightPrivacy spo
                 }
             }
         }
-        catch (SpotlightPrivacyException ex)
+        catch (SearchUnavailableException ex)
         {
             problems.Add(ex.Message);
         }
@@ -168,7 +136,7 @@ public sealed class FolderExclusions(ITransport transport, ISpotlightPrivacy spo
                 ? new(path, kind, ExclusionState.NotThere, $"{path} isn't there, so it can't be excluded from {Name(kind)}.")
                 : new(path, kind, ExclusionState.Unknown, $"{path} couldn't be looked up: {ToolText.Line(found.Message("realpath said nothing."))}");
         }
-        catch (SpotlightPrivacyException ex)
+        catch (SearchUnavailableException ex)
         {
             return new(path, kind, ExclusionState.Unknown, $"{path}: {ex.Message}");
         }
@@ -254,32 +222,15 @@ public sealed class FolderExclusions(ITransport transport, ISpotlightPrivacy spo
             // One that's gone, or another person's, says nothing about this folder; no answer at all might have.
             if (resolved is { Ok: false, Failure: not CliFailure.ExitCode })
             {
-                throw new SpotlightPrivacyException($"{entry}, on Spotlight's privacy list, couldn't be looked up: {ToolText.Line(resolved.Message("realpath said nothing."))}");
+                throw new SearchUnavailableException($"{entry}, on Spotlight's privacy list, couldn't be looked up: {ToolText.Line(resolved.Message("realpath said nothing."))}");
             }
         }
 
         return null;
     }
 
-    // The call blocks for as long as Spotlight's daemon does, so it's off this thread and given up on. Once is enough:
-    // the next would hang too, and several folders' waits would add up to more than a setting's check gets.
-    private async Task<T> SpotlightAsync<T>(Func<ISpotlightPrivacy, T> call, CancellationToken ct)
-    {
-        if (_spotlightHung)
-        {
-            throw new SpotlightPrivacyException(NoAnswer);
-        }
-
-        try
-        {
-            return await Task.Run(() => call(spotlight), ct).WaitAsync(SpotlightTimeout, ct).ConfigureAwait(false);
-        }
-        catch (TimeoutException ex)
-        {
-            _spotlightHung = true;
-            throw new SpotlightPrivacyException(NoAnswer, ex);
-        }
-    }
+    private Task<T> SpotlightAsync<T>(Func<ISpotlightPrivacy, T> call, CancellationToken ct) =>
+        _calls.RunAsync(() => call(spotlight), SpotlightTimeout, ct);
 
     private static string Name(ExclusionKind kind) => kind == ExclusionKind.Backup ? "Time Machine backups" : "Spotlight search";
 }

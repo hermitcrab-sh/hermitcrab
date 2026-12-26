@@ -4,13 +4,10 @@ namespace HermitCrab.Engine.Exclusions;
 /// command for it, so unlike the rest of the engine it can't go through a transport.</summary>
 public interface ISpotlightPrivacy
 {
-    /// <summary>The folders on the list. Throws <see cref="SpotlightPrivacyException"/> when macOS won't say.</summary>
+    /// <summary>The folders on the list. Throws <see cref="SearchUnavailableException"/> when macOS won't say.</summary>
     IReadOnlyList<string> List();
 
     /// <summary>Put <paramref name="path"/> on the list or take it off. Returns macOS's own status, 0 for done; the list
-    /// itself is the proof. Throws <see cref="SpotlightPrivacyException"/> when it can't be asked.</summary>
+    /// itself is the proof. Throws <see cref="SearchUnavailableException"/> when it can't be asked.</summary>
     int Set(string path, bool excluded);
 }
-
-/// <summary>Spotlight's privacy list can't be reached here.</summary>
-public sealed class SpotlightPrivacyException(string message, Exception? inner = null) : Exception(message, inner);

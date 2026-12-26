@@ -22,7 +22,7 @@ public sealed class MacSpotlightPrivacy : ISpotlightPrivacy
         var array = MDCopyExclusionList();
         if (array == 0)
         {
-            throw new SpotlightPrivacyException("Spotlight didn't give its privacy list.");
+            throw new SearchUnavailableException("Spotlight didn't give its privacy list.");
         }
 
         try
@@ -48,7 +48,7 @@ public sealed class MacSpotlightPrivacy : ISpotlightPrivacy
         var text = CFStringCreateWithBytes(0, bytes, bytes.Length, Utf8, 0);
         if (text == 0)
         {
-            throw new SpotlightPrivacyException($"macOS can't read {path} as a path.");
+            throw new SearchUnavailableException($"macOS can't read {path} as a path.");
         }
 
         try
@@ -69,7 +69,7 @@ public sealed class MacSpotlightPrivacy : ISpotlightPrivacy
         }
         catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException)
         {
-            throw new SpotlightPrivacyException("This macOS has no way HermitCrab knows to reach Spotlight's privacy list.", ex);
+            throw new SearchUnavailableException("This macOS has no way HermitCrab knows to reach Spotlight's privacy list.", ex);
         }
     }
 
@@ -78,7 +78,7 @@ public sealed class MacSpotlightPrivacy : ISpotlightPrivacy
         var buffer = new byte[CFStringGetMaximumSizeForEncoding(CFStringGetLength(text), Utf8) + 1];
         return CFStringGetCString(text, buffer, buffer.Length, Utf8) != 0
             ? Encoding.UTF8.GetString(buffer, 0, Array.IndexOf(buffer, (byte)0))
-            : throw new SpotlightPrivacyException("Spotlight's privacy list has a path HermitCrab can't read.");
+            : throw new SearchUnavailableException("Spotlight's privacy list has a path HermitCrab can't read.");
     }
 
     [DllImport(Metadata, EntryPoint = "_MDCopyExclusionList")]

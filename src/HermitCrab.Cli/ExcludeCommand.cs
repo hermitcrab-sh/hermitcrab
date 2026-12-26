@@ -6,11 +6,11 @@ namespace HermitCrab.Cli;
 /// <summary>
 /// <c>hermitcrab exclude</c>: keep folders out of backups and search, made to be a setting's <c>check</c> and the line in
 /// its <c>apply</c> script. Exits 0 when every folder stands where the verb wants it, 1 when one doesn't, and 2 when it
-/// was called wrongly or macOS couldn't be asked.
+/// was called wrongly or the OS couldn't be asked. On Windows it does search only.
 /// </summary>
 internal static class ExcludeCommand
 {
-    private const string Usage = "exclude takes check, add or remove with one or more folders, plus --backup or --search for just one of them; or list, with --backup or --search, and --all for what apps exclude too. Put -- before a folder whose name starts with a dash.";
+    private const string Usage = "exclude takes check, add or remove with one or more folders, plus --backup or --search for just one of them; or list, with --backup or --search, and --all for what apps and Windows itself exclude too. Put -- before a folder whose name starts with a dash.";
 
     public static async Task<int> RunAsync(ITransport transport, IReadOnlyList<string> args)
     {
@@ -26,13 +26,13 @@ internal static class ExcludeCommand
             return 2;
         }
 
-        if ((await transport.DescribeAsync()).Os != TargetOs.MacOS)
+        var os = (await transport.DescribeAsync()).Os;
+        if (os is not (TargetOs.MacOS or TargetOs.Windows))
         {
-            Console.Error.WriteLine("exclude works only on macOS so far.");
+            Console.Error.WriteLine("exclude works only on macOS and Windows so far.");
             return 2;
         }
 
-        var exclusions = new FolderExclusions(transport, new MacSpotlightPrivacy());
         List<ExclusionKind> kinds = [];
         if (flags.Contains("--backup") || !flags.Contains("--search"))
         {
@@ -44,11 +44,27 @@ internal static class ExcludeCommand
             kinds.Add(ExclusionKind.Search);
         }
 
-        if (listing)
+        if (os == TargetOs.Windows && kinds.Remove(ExclusionKind.Backup))
         {
-            return await ListAsync(exclusions, kinds, all: flags.Contains("--all"));
+            Console.Error.WriteLine("exclude can't keep folders out of backups on Windows yet, only out of search.");
+            if (kinds.Count == 0)
+            {
+                return 2;
+            }
         }
 
+        if (os == TargetOs.Windows)
+        {
+            var windows = new WindowsSearchExclusions(new WindowsSearch());
+            return listing ? await ListWindowsAsync(windows, all: flags.Contains("--all")) : await ApplyAsync(windows, kinds, words);
+        }
+
+        var mac = new FolderExclusions(transport, new MacSpotlightPrivacy());
+        return listing ? await ListMacAsync(mac, kinds, all: flags.Contains("--all")) : await ApplyAsync(mac, kinds, words);
+    }
+
+    private static async Task<int> ApplyAsync(IFolderExclusions exclusions, List<ExclusionKind> kinds, List<string> words)
+    {
         var results = new List<ExclusionResult>();
         foreach (var path in words.Skip(1))
         {
@@ -72,7 +88,7 @@ internal static class ExcludeCommand
     }
 
     // Each path is on a line of its own, as it is, so a script can match it; what else there is to say goes to stderr.
-    private static async Task<int> ListAsync(FolderExclusions exclusions, List<ExclusionKind> kinds, bool all)
+    private static async Task<int> ListMacAsync(FolderExclusions exclusions, List<ExclusionKind> kinds, bool all)
     {
         var exit = 0;
         if (kinds.Contains(ExclusionKind.Backup))
@@ -100,7 +116,7 @@ internal static class ExcludeCommand
             {
                 Print("Kept out of Spotlight search:", await exclusions.ListSearchAsync());
             }
-            catch (SpotlightPrivacyException ex)
+            catch (SearchUnavailableException ex)
             {
                 Console.Error.WriteLine(ex.Message);
                 exit = 2;
@@ -108,14 +124,35 @@ internal static class ExcludeCommand
         }
 
         return exit;
+    }
 
-        static void Print(string heading, IReadOnlyList<string> paths)
+    private static async Task<int> ListWindowsAsync(WindowsSearchExclusions exclusions, bool all)
+    {
+        try
         {
-            Console.WriteLine(heading);
-            foreach (var path in paths.DefaultIfEmpty("(none)"))
+            var rules = await exclusions.ListAsync();
+            List<string> shown = [.. rules.Where(r => all || !r.IsDefault).Select(r => r.Path)];
+            Print("Kept out of Windows Search:", shown);
+            if (rules.Count > shown.Count)
             {
-                Console.WriteLine(path);
+                Console.Error.WriteLine($"({rules.Count - shown.Count} more that came with Windows or an app: --all shows them)");
             }
+
+            return 0;
+        }
+        catch (SearchUnavailableException ex)
+        {
+            Console.Error.WriteLine(ex.Message);
+            return 2;
+        }
+    }
+
+    private static void Print(string heading, IReadOnlyList<string> paths)
+    {
+        Console.WriteLine(heading);
+        foreach (var path in paths.DefaultIfEmpty("(none)"))
+        {
+            Console.WriteLine(path);
         }
     }
 }

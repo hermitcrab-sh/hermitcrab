@@ -865,8 +865,8 @@ the feature is on all the same.
 
 ## Keeping folders out of backups and search
 
-`hermitcrab exclude` keeps a folder out of Time Machine's backups and Spotlight's search; `--backup` or `--search` does
-just one. It's macOS only so far, needs no administrator, and is made for a `setting`:
+`hermitcrab exclude` keeps a folder out of Time Machine's backups and Spotlight's search on a Mac, and out of Windows
+Search on Windows; `--backup` or `--search` does just one. It needs no administrator, and is made for a `setting`:
 
 ```yaml
 - id: git-not-indexed
@@ -877,26 +877,35 @@ just one. It's macOS only so far, needs no administrator, and is made for a `set
 ```
 
 with, in that script, `mkdir -p "$HOME/Git" && hermitcrab exclude add "$HOME/Git"`. The `mkdir` matters on a new machine:
-neither Time Machine nor Spotlight takes a folder that isn't there, and a script that fails stops the whole apply.
+none of them takes a folder that isn't there, and a script that fails stops the whole apply.
 
 - **It exits** 0 when every folder stands where the verb wants it, 1 when one doesn't (or isn't there), and 2 when it was
-  called wrongly or macOS couldn't be asked. A folder inside an excluded one counts as excluded, and a link counts as the
+  called wrongly or the OS couldn't be asked. A folder inside an excluded one counts as excluded, and a link counts as the
   folder it leads to. `add` and `remove` read the result back, so 0 means it's done. `--` goes before a
   folder whose name starts with a dash.
-- **Backups:** the exclusion is on the folder itself (`tmutil addexclusion`), so it follows the folder when it's moved and
-  goes when it's deleted. Time Machine's other kind, on a fixed path, needs `sudo` and Full Disk Access; `check` counts one
-  set in System Settings, but HermitCrab never makes one.
-- **Search:** it's the Search Privacy list in System Settings › Spotlight. macOS has no command for that list, so
+- **Backups on a Mac:** the exclusion is on the folder itself (`tmutil addexclusion`), so it follows the folder when it's
+  moved and goes when it's deleted. Time Machine's other kind, on a fixed path, needs `sudo` and Full
+  Disk Access; `check` counts one set in System Settings, but HermitCrab never makes one.
+- **Search on a Mac:** it's the Search Privacy list in System Settings › Spotlight. macOS has no command for that list, so
   HermitCrab calls the functions System Settings does. Apple doesn't document them, so a macOS update could take them
   away; `exclude` then says so and exits 2. A `.metadata_never_index` file in the folder, the advice often given, does
   nothing on macOS 26.
-- **`exclude list`** prints both. The search list is macOS's own. There's none for backups, so HermitCrab puts one together:
+- **Search on Windows:** it's a rule in Windows Search, the kind Indexing Options makes, set through the API Windows has
+  for it. Windows Search only indexes some places to begin with (the users' folders, mostly), and a folder outside them
+  counts as excluded. After `remove`, Windows Search says at once that it indexes the folder, but the running service can
+  go on ignoring it, new files included, until Windows or its Windows Search service (`WSearch`) restarts. Files that were
+  already in the folder come back when they next change after that. `exclude` says so, and leaves the service and your
+  files alone.
+- **Backups on Windows** aren't done yet. Without `--search`, `exclude` says that and does search; `--backup` exits 2.
+- **`exclude list`** prints both. On Windows that's the rules a person or HermitCrab made, with Windows' own only counted;
+  `--all` shows them. On a Mac, the search list is macOS's own. There's none for backups, so HermitCrab puts one together:
   what Spotlight finds with the exclusion's mark, the fixed paths in Time Machine's settings, and the folders kept out of
   search that are excluded from backups too, which Spotlight can't find. A folder excluded further inside one that's kept
   out of search is missed. Apps mark hundreds of their own files in `Library` folders, so those are only counted; `--all`
   shows them.
 
-`tests/e2e/mac-exclusions.sh` runs the round on a real Mac, for a VM.
+`tests/e2e/mac-exclusions.sh` runs the round on a real Mac, and `tests/e2e/windows-exclusions.ps1` on a real Windows, for
+a VM.
 
 ## The views
 
@@ -1240,8 +1249,8 @@ HermitCrab warns when they aren't ignored, and leaves them out of the item list.
 
 ## In the code
 
-- **`ITransport`** is how the engine touches a machine, with one exception (`MacSpotlightPrivacy`, below). It runs
-  everything locally today, and it's the seam where SSH goes in phase 2.
+- **`ITransport`** is how the engine touches a machine, with two exceptions (`MacSpotlightPrivacy` and
+  `WindowsSearch`, below). It runs everything locally today, and it's the seam where SSH goes in phase 2.
 - **`ItemCatalog`** merges the spec with the Brewfile, the WinGet configuration, mise's config and chezmoi's file list.
 - **`Applicability`** decides "can't check here".
 - **`RuntimeCatalog`** is the toolchains' data; **`ToolchainBackend`** checks them, handing mise's and WinGet's to
@@ -1253,6 +1262,7 @@ HermitCrab warns when they aren't ignored, and leaves them out of the item list.
   with the terminal, only when a person has confirmed it. Nothing else calls them.
 - **`PackageSearch`** runs each **`IPackageSource`** (`BrewSearchSource`, `WingetSearchSource`, `MiseSearchSource`) at
   once and marks what the repo lists; **`RepoActions.AddPackageAsync`** writes what was picked.
-- **`FolderExclusions`** is `hermitcrab exclude`: `tmutil` for backups, and **`MacSpotlightPrivacy`** for search, the one
-  place the engine calls macOS itself rather than going through `ITransport`, since that list has no command.
+- **`FolderExclusions`** is `hermitcrab exclude` on a Mac: `tmutil` for backups, and **`MacSpotlightPrivacy`** for search.
+  **`WindowsSearchExclusions`** is it on Windows, over **`WindowsSearch`**. Those two are where the engine calls the OS
+  itself rather than going through `ITransport`, since neither search has a command for it.
 - **`Workspace`** loads all of it for one machine; the CLI, and later the TUI, start there.
