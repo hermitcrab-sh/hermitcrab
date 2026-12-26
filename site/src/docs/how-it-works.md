@@ -1,0 +1,143 @@
+---
+title: "How HermitCrab works"
+navTitle: "How it works"
+order: 1.5
+description: "Each tool checks its own part of the machine; chezmoi does all the fixing."
+---
+
+The short version: **chezmoi does all the fixing; each tool does its own checking.** HermitCrab never
+installs a package or writes a dotfile itself. It asks each tool whether the machine is right, and when
+something isn't, it asks chezmoi to put it right.
+
+The one exception is HermitCrab's own prerequisites on a clean machine: the package manager, git and chezmoi,
+each through its official installer and only after you've said yes. See
+[Setting up a clean machine](/docs/setup/).
+
+| What | Checked by | Fixed by |
+| --- | --- | --- |
+| Dotfiles | `chezmoi status` / `diff` | `chezmoi apply`, which writes the file |
+| Mac packages | `brew bundle check` | `chezmoi apply`, whose `run_onchange_` script runs `brew bundle` |
+| Windows packages | `winget configure test`, plus `winget export` | `chezmoi apply`, whose script runs `winget configure` |
+| Dev tools in mise's config | `mise ls` | `chezmoi apply`, whose script runs `mise install` |
+| Toolchains | The chosen installer's own tool, then a search for every other install | `chezmoi apply`, which runs the installer's script |
+| Settings | The item's own `check` command | `chezmoi apply`, which runs the setting's script |
+| Manual steps and wishes | Ticks in this machine's fleet file | A person |
+
+## Why chezmoi can't do the checking
+
+chezmoi knows two things:
+
+1. **The files it manages:** whether `~/.zshrc` on disk matches its source. That's what `chezmoi status`,
+   `diff` and `verify` report, and it's why dotfiles *are* checked through chezmoi.
+2. **The scripts it has run:** for each `run_onchange_` script, a hash of the script's contents from the last
+   time it ran (in its `entryState` bucket; `run_once_` scripts are tracked in `scriptState`).
+
+It has no idea whether a package is actually installed, or whether a setting is still set. For example:
+
+- Your Brewfile lists `ghostty`, and a `run_onchange_before_install-packages.sh` runs `brew bundle`.
+- You uninstall Ghostty by hand.
+- `chezmoi status` reports **nothing**: no managed file changed, and the script's contents are the same. A
+  `chezmoi apply` would do nothing either.
+- Only `brew bundle check` notices that Ghostty is gone.
+
+The same goes for settings: chezmoi can *run* the script that maps Caps Lock to Escape, but it can't tell
+you that macOS reset the mapping after an update. Only the item's own `check` command can.
+
+Catching exactly this kind of drift, the kind no single tool reports, is what HermitCrab is for.
+
+## How a fix gets past `run_onchange_`
+
+Because a `run_onchange_` script only re-runs when its *contents* change, `chezmoi apply` alone won't
+reinstall the hand-uninstalled Ghostty. So a fix for a drifted package or setting first deletes that script's
+entry from chezmoi's state, then runs `chezmoi apply` on just that script. The check side knows a fix is
+needed; chezmoi still carries it out.
+
+Which entry to delete, as tested with chezmoi v2.73.3:
+
+| Script | Tracked in | Deleting it |
+| --- | --- | --- |
+| `run_onchange_…` | `entryState`, keyed by the script's target path | makes `chezmoi status` show it pending (` R`) again |
+| `run_once_…` | `scriptState`, keyed by a hash of its contents, with its name | makes it run once more |
+| `run_…` | nothing | not needed: it runs on every apply |
+
+Deleting the `scriptState` entry of a `run_onchange_` script does nothing. A script that fails isn't recorded
+as having run, so a failed fix is simply pending again next time.
+
+Which script fixes what:
+
+- **A setting:** the one its `apply:` names, by its path in the source repo
+  (`.chezmoiscripts/run_onchange_caps-to-escape.sh`).
+- **A package:** the scripts in the source repo that mention `brew bundle` (Homebrew), `winget configure`
+  (WinGet) or `mise install` (mise; only this OS's script, `.ps1` on Windows and the other elsewhere). If there's
+  none, HermitCrab says so instead of guessing. A mise tool also applies `~/.config/mise/config.toml`, because
+  `mise install` installs what the config on disk lists; its install script is an `after_` one, so chezmoi writes the
+  config first, and the fix's preview shows what writing it would change.
+- **A toolchain:** as a package when its choice is mise's config or the WinGet configuration; otherwise its installer's
+  own script (`.chezmoiscripts/run_onchange_after_install-<runtime>-<installer>.sh.tmpl`). An installer that needs an
+  administrator password, and a toolchain whose only drift is another install, aren't run: see [Toolchains](/docs/toolchains/).
+- **A dotfile:** `chezmoi apply ~/<path>` for that file alone.
+
+mise itself is installed the same way, never by HermitCrab directly. Settings › mise › **i**, offered only while mise
+isn't found, adds mise to the spec as a mise toolchain would (the Brewfile on macOS and Linux; on Windows mise's own
+install script and a config for it to render beside, since `jdx.mise` fails inside `winget configure`), then runs the
+fix of that one item in the terminal pane, as **Set up this machine** does ([Where commands run](/docs/setup/#where-commands-run)),
+and comes back to Settings so the backends are found afresh. It asks first, showing each file it will add or change and the exact commands.
+
+## Item states
+
+Every item ends in one of six states:
+
+| State | Meaning |
+| --- | --- |
+| **drifted** | Present, but different from the spec: a dotfile edited by hand, a setting changed back, the wrong version. |
+| **missing** | Should be there and isn't. |
+| **check failed** | The check couldn't produce an answer: the tool isn't installed, it timed out, or its file is broken. |
+| **manual** | A manual step or wish nobody has ticked on this machine yet. |
+| **can't check here** | Doesn't apply to this OS or profile, needs a desktop session and this is SSH, or its backend is turned off. |
+| **ok** | Matches the spec. |
+
+"Can't check here" is decided **before** any command runs, from the item's `os` and `profiles` lists, which
+platforms its package manager runs on, `session: local`, and whether its backend is turned off in Settings. So it
+always says why, and it's never a failing command in disguise.
+
+A broken check is neither drift nor "not applicable", and calling it either would be dishonest. The status screen
+shows a failed check in its ⊘ "can't check" group with the reason, so the screen has five groups; `hermitcrab status`
+and `--json` keep all six states.
+
+## Each tool's quirks
+
+These came from recording each tool's real output:
+
+| Tool | Quirk | What HermitCrab does |
+| --- | --- | --- |
+| `brew bundle check` | Without `--no-upgrade`, an outdated package reads the same as a missing one. | Passes `--no-upgrade`, so outdated counts as ok: a Brewfile doesn't pin versions. |
+| `brew bundle check` | Everything goes to stderr, mixed with warnings about the machine's own packages. | Reads only the `→ … needs to be installed` lines. Exit 1 with none of those means brew itself failed. |
+| `winget configure test` | Says only "in" or "not in" the described state, so it can't tell missing from wrong-version. | When something isn't in state, also runs `winget export --include-versions` to see what's actually installed. |
+| `chezmoi status` | Exits 0 even when files have drifted; `chezmoi verify` exits 1 but names no file. | Reads each line's second letter (what `chezmoi apply` would do): `A` is missing, `M` or `D` is drifted, and a file not listed is ok. Scripts are excluded. |
+| `fnm list` | Every line starts with `*`; which version is current is only colour, on a terminal. `fnm current` fails without `fnm env` in the process. | Reads `fnm list`, whose `default` alias says the default. |
+| `which -a` | Lists every copy, including one per shell's `fnm_multishells` directory. | Groups copies by who owns them. |
+| `pkgutil --pkg-info` | Exits 1 with "No receipt for … found" when the `.pkg` was never installed. | Not there, not a failed check. |
+| `mise ls --global --json` | Answers for the config on **disk**, which may differ from the repo's. A requested version that isn't installed is listed with `installed: false`; a tool the config doesn't ask for isn't listed at all. | Compares each tool's `requested_version` with what the repo's config asks for: same and installed is ok, not installed or not listed is missing, another version is drifted. Runs from the home directory, so a project's `mise.toml` doesn't count. |
+| A setting's `check` on Windows | Runs in PowerShell, where unquoted `echo not set` prints two lines. | Starts PowerShell with `-NonInteractive -OutputFormat Text`; quote your strings. |
+| `winget search` | No structured output. Redirected, it sizes columns to the widest cell and cuts nothing; Source is left out with `--source`. Nothing found is exit 0x8A150014 with "No package found matching input criteria." An msstore package's version is `Unknown`. | Reads the table by its header's positions, as `winget list`; a cell cut short with `…` is skipped. Nothing found is an empty answer, not a failure. |
+| `brew search` | Redirected, prints formulae, a blank line, then casks, with no headings; nothing found is exit 1 with "Error: No formulae or casks found". | Runs `--formula` and `--cask` apart, and reads a line without a space as a name. |
+| `mise registry --json` | Leaves `description`, `url` and `aliases` out when a tool has none. Constructed from mise's source; not yet recorded against a real mise. | Reads each as optional, and falls back to the plain table when `--json` is refused. |
+
+## Package versions
+
+For each installed Homebrew formula or cask, each WinGet package and each mise tool, HermitCrab also shows the version installed
+and the newest its package manager knows of, and marks it **↑** when there's an update. Other Brewfile entries
+(`mas`, `vscode`, `whalebrew`) get no versions. An available update is information, not a state: the Brewfile
+doesn't pin versions, so an outdated package stays **ok**. A WinGet resource that pins `settings.version` is
+different: installed at another version, it is **drifted**, as before. So is a mise tool whose config on this
+machine asks for another version than the repo's. Nothing is installed or upgraded.
+
+| Tool | Read with | Notes |
+| --- | --- | --- |
+| Homebrew | `brew info --json=v2 --installed`, beside `brew bundle check` | Its per-package `outdated` is what `brew outdated` says. Only the Brewfile's entries are shown, not their outdated dependencies. A cask that updates itself (`auto_updates`) isn't counted outdated. |
+| WinGet | `winget list`, beside `winget configure test` | Read as text (there's no structured output): columns from the header, which must be in English. |
+| mise | `mise outdated --json`, beside `mise ls` | Lists only tools with a newer version **within what the config asks for** (`node = "22"` stops at 22.x), as `mise upgrade` would install; a tool it leaves out is up to date. It asks each tool's source, through mise's cache, so offline the newest is unknown and the check stands. |
+
+"Newest" is only as fresh as the package manager's index. For Homebrew that's its last `brew update`, which the
+detail pane shows as a date (the newest of `.git/FETCH_HEAD` and the API files in its cache); HermitCrab never
+runs `brew update` itself. For winget the time of its last source refresh isn't known, and the detail pane says so.

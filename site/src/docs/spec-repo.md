@@ -1,0 +1,185 @@
+---
+title: "The spec repo"
+navTitle: "The spec repo"
+order: 2
+description: "hermitcrab.yaml, the item kinds, profiles, and where every file lives."
+---
+
+## The item kinds
+
+The spec (`hermitcrab.yaml`) lists six kinds of item:
+
+| Kind | Listed in | Checked by | Fixed by |
+| --- | --- | --- | --- |
+| `package` | The Brewfile, the WinGet configuration or mise's config; the spec only adds a note | `brew bundle check` / `winget configure test` / `mise ls` | `chezmoi apply`, which runs the package script |
+| `dotfile` | chezmoi's source; the spec only adds a note | `chezmoi status` / `diff` | `chezmoi apply` |
+| `setting` | The spec, with its own `check` and `apply` | The `check` command: exit 0 means in place | The `apply` script, run through chezmoi |
+| `manual` | The spec | A tick in this machine's fleet file | A person |
+| `wish` | The spec | A tick in this machine's fleet file | A person, until it's automated and becomes a `setting` |
+| `toolchain` | The spec, plus mise's config or the WinGet configuration when that's who installs it | The installer's own tool, then a search for other installs | `chezmoi apply`, which runs the installer's script |
+
+`a` on the status screen, **Add packages, toolchains or settings** (also in What's next and the command palette), adds
+any of them but dotfiles without editing a file by hand. Its kinds are in the order a new machine usually needs them:
+Package, Toolchain, Setting, Manual, Wish, and it opens on Package. A setting has two paths, as a package's search
+does: first **Pick from the library**, which opens the settings library (ready-made settings for this OS, with their
+check and set commands, built into HermitCrab; `/` opens it too), and then **Write your own**,
+the blank form with its check and set. What either saves is an ordinary `setting`. Linux has no library yet, so there
+it's only Write your own.
+
+A macOS setting from the library that needs an app restarted to take effect ends its set in
+`&& { killall <app> 2>/dev/null || true; }`, where `<app>` is the one that setting needs, such as Finder, Dock or
+SystemUIServer: with nobody logged in at the desktop (a Mac set up over SSH, a headless VM) that app isn't running to
+restart, and the value is written all the same. A setting added before that (until 2026-12) has a plain
+`&& killall <app>`, which fails its chezmoi script on such a Mac. HermitCrab leaves the script as it is, since it's the
+person's file: its check still shows the value in place, and changing that line to the new form, keeping its own app,
+fixes the script.
+
+Packages and dotfiles stay in their own files, so there's never a second list to keep in sync. Anything the
+Brewfile lists shows up as an item even if the spec never mentions it.
+
+mise's config, `~/.config/mise/config.toml`, is different: it's itself a dotfile chezmoi manages
+(`dot_config/mise/config.toml` in the repo, or a `.tmpl`). So it's both a dotfile item, checked by chezmoi like any
+other, and the list of mise's tools: when chezmoi manages it, HermitCrab reads it as chezmoi would write it here
+(`chezmoi cat`) and every key of its `[tools]` table is a package with `backend: mise`. A tool's `os = [...]` limits
+its item to those OSes, as a spec item's `os:` does. See [HermitCrab and mise](/docs/mise/).
+
+A setting's `check` has to *compare*: `hidutil property --get UserKeyMapping` exits 0 whatever the mapping
+is, so it would always say ok. Something like `hidutil property --get UserKeyMapping | grep -q 0x700000029`
+does the job.
+
+## Where things live
+
+- `hermitcrab.yaml`: what every machine should have, at the root of the chezmoi source repo.
+- `Brewfile` and `configuration.dsc.yaml`: the package lists, beside it, with `Brewfile.<profile>` and
+  `configuration.<profile>.dsc.yaml` for packages only one profile has.
+- `.chezmoi.toml.tmpl`: chezmoi's config template, which asks which profile a machine is.
+- `.chezmoiscripts/run_onchange_before_install-packages.sh.tmpl` and `.ps1.tmpl`: the package scripts, which run
+  `brew bundle` and `winget configure` when a package list changes. `before_`, so chezmoi runs them first
+  ([The order](/docs/setup/#the-order)).
+- `dot_config/mise/config.toml` (or `.tmpl`): mise's config. It's a real dotfile, so it is **not** in
+  `.chezmoiignore`; `.chezmoiscripts/run_onchange_after_install-mise-tools.sh.tmpl` and `.ps1.tmpl` run
+  `mise install` when it changes.
+- `.chezmoiscripts/run_onchange_after_install-<runtime>-<installer>.sh.tmpl` (and `.ps1.tmpl` for fnm): the toolchain
+  scripts, which read their versions from `hermitcrab.yaml`.
+- `fleet/<hostname>.yaml`: where one machine stands, meaning its manual-step ticks and the last check's
+  states. It's committed beside the spec, and rewritten only when a state or tick changes.
+- `brew-index.json` in HermitCrab's cache directory (not the repo): the package search's copy of Homebrew's index. Deleting
+  it only means the next search downloads it again.
+
+All of these are in chezmoi's source directory, so **list them in `.chezmoiignore`**, or chezmoi copies them
+into your home directory as if they were dotfiles:
+
+```text
+hermitcrab.yaml
+Brewfile
+configuration.dsc.yaml
+Brewfile.*
+configuration.*.dsc.yaml
+fleet/**
+```
+
+HermitCrab warns when they aren't ignored, and leaves them out of the item list.
+
+## Profiles: one repo, different kinds of machine
+
+A repo can hold, say, a `standard` Mac and a `minimal-dev` Mac. The machine's profile lives in **chezmoi's data**,
+not in HermitCrab: the repo's `.chezmoi.toml.tmpl` asks once, at `chezmoi init`, and chezmoi keeps the answer in the
+machine's own config.
+
+```text
+{{- $profile := promptChoiceOnce . "profile" "Which profile is this machine" (list "standard" "minimal-dev") -}}
+[data]
+    profile = {{ $profile | quote }}
+```
+
+- **The repo's profiles** are that question's list. HermitCrab reads it from whichever `.chezmoi.*.tmpl` the repo has
+  (the list may also be a variable set with `list`).
+- **This machine's profile** is `.profile` in `chezmoi data --format=json`. A repo with no question and no
+  `profiles:` in its spec never runs that, so it behaves exactly as it did before profiles.
+- **Packages:** the shared `Brewfile` plus `Brewfile.<profile>`, and `configuration.dsc.yaml` plus
+  `configuration.<profile>.dsc.yaml`. Each file is checked with its own `brew bundle check` (or `winget configure
+  test`). A profile file's packages are only for that profile: on another machine they show as "can't check here".
+  Versions are the machine's, read once, so a profile's packages show theirs like the shared file's.
+- **Adding a package** offers every machine's file, this machine's profile's, and each other profile's, so a `minimal-dev`
+  package can be added from a `standard` Mac. Nothing is installed for another profile; it shows here as "can't check here".
+- **mise's tools** have no profile file: the config is a dotfile, so make it a template and put a profile's tools
+  inside `{{ if eq .profile "work" }}…{{ end }}`. HermitCrab reads it as rendered for this machine, so another
+  profile's tools aren't listed here at all, rather than showing as "can't check here". (mise's own
+  `config.<env>.toml` would need `MISE_ENV` set on every machine, a second place to keep the profile.)
+- **Spec items** take `profiles: [standard, …]`, which works like `os:`: an item for another profile is "can't check
+  here", and no `profiles:` means every profile. A machine with no profile yet checks only what every profile shares,
+  and HermitCrab warns that the repo has profiles.
+- **The install script** a draft writes runs `brew bundle` on the shared Brewfile, then on this machine's profile's
+  when it has one; both files' hashes are in it, so a change to either runs it again.
+
+**The Spec view** tags each file in `[1] Files` with the profiles it's for, beside its mark: `work` for
+`Brewfile.work`, `configuration.work.dsc.yaml` or the script of a setting with `profiles: [work]`, and `shared` for a
+file every machine has (one word, so the wide layout's 40-column tree keeps the file names). In the file, the first line of an entry with `profiles:` in `hermitcrab.yaml`, and of a
+`{{ if eq .profile "work" }}` block in mise's config, carries its own tag; lines of a profile's own file don't repeat
+the file's. This machine's profile is drawn in the accent. A tag rather than a column or a group: it costs a row
+nothing, so the tree keeps its groups and fits at 80 columns and in the compact layout. `p` (`P` back) steps a filter
+through all, shared (every machine's) and each profile, named on `[1]`'s top border (`p profile: work (this machine)`): the tree
+keeps the files with something for it, and the file mutes the lines that aren't. mise's config is tagged from its
+source, the template unrendered: only an `if` made of `eq .profile "…"` tests (or'd together) counts, so an `else`,
+an `and`, or a block on one line isn't tagged. A repo without profiles has no tags and no `p`.
+
+How chezmoi's questions behave, as tested with chezmoi v2.73.3 and `--no-tty`:
+
+| What | What chezmoi does |
+| --- | --- |
+| `chezmoi init <repo>` with no answer | Clones, then fails at the question (`error calling promptChoiceOnce: EOF`). The clone stays. |
+| `--promptChoice profile=standard` | Ignored: the flag is keyed by the question's **text**, not the data key. |
+| `--promptChoice "Which profile is this machine=standard"` | Answers it. A comma or `=` in the question can't be passed this way. |
+| An answer that isn't in the list | Saved anyway: chezmoi doesn't check it, so HermitCrab does. |
+| `init` again, with a value already saved | Keeps the saved value (`Once`); `--prompt` asks again. |
+| `--promptDefaults` with no default | Fails with EOF, like no answer. |
+
+So the welcome screen clones, and when chezmoi stops at the profile question, offers the repo's profiles and answers
+with `--promptChoice` keyed by the question it read from the template. "Start a new repo from this machine" names
+this machine's profile (`standard` unless changed), writes the template with that one profile, and answers it the same
+way. The status bar and Settings show the profile.
+
+**Changing this machine's profile:** ↵ on Settings' "This machine's profile" picks one of the question's profiles. After
+a yes (no is the default), which names the profile-only packages and items that stop and start being checked,
+HermitCrab answers the question again the same way, with `--prompt` too when chezmoi kept the old value, and reads the
+repo again. `--prompt` asks the template's other `prompt*Once` questions again too, so HermitCrab answers each with
+this machine's value from `chezmoi data`, keyed by its text (`--promptString "Email address=me@example.com"`), and
+refuses the switch when one can't be (no value, a multiple choice, a comma or `=`). It installs nothing: what the new
+profile has that this machine doesn't shows as missing, to fix as usual. A name the list doesn't have, or one that
+can't name a file, is refused. A repo whose template doesn't ask the question
+has nothing to answer, so Settings offers "Enable profiles" instead (below), or `profile` set with `chezmoi edit-config`.
+
+**Adding a profile to the repo:** Settings' "Add a profile" takes a short name (letters, digits, dots, dashes and
+underscores, starting with a letter or digit, and not a name the list has in any case, since it names a file) and adds
+it to the end of the question's `list`, inline or in the variable the question passes, leaving the rest of the template
+byte for byte and uncommitted until it's saved. Its `Brewfile.<profile>` is made when a package is first added for it.
+A template HermitCrab can't edit safely (the question asked twice, its list built some other way, its variable set
+twice) is left alone and it says so. A repo with no profile question has no list to add to: turn profiles on first.
+
+**Turning profiles on:** a repo with no profile question (or no `.chezmoi.*.tmpl` at all) has Settings' "Enable
+profiles" in place of the two rows above. It takes this machine's profile (↵ alone for `standard`, or the profile
+chezmoi's config already has; the same naming rules as "Add a profile"), works out what it would write, and asks, no
+being the default; i shows every line added or replaced. A yes:
+
+- **With a config template** (TOML or YAML), adds two lines and keeps the rest byte for byte: the question at the top,
+  offering only this machine's profile, and `profile = {{ $profile | quote }}` first under `[data]` (`data:` in YAML),
+  at the indent of what's there. With no `[data]`, a new table goes at the end (or just before a `[data.…]` table); a
+  `profile` already set to a plain string is replaced by the answer. A template it can't edit safely is refused, with
+  why: `[data]` inside an `if`, `range` or `with`, data written inline or as dotted keys, `[data]` twice, `$profile`
+  already used, `profile` set some other way, YAML that isn't one block-style document, or a JSON template.
+- **With no config template**, makes one from this machine's chezmoi config (the file `chezmoi data` names as
+  `.chezmoi.configFile`), so the next `chezmoi init` writes every setting in it back: its text as it is, each `{{` and
+  `}}` in it written to print as itself (a merge command's arguments are templates of chezmoi's own), plus the same two
+  lines. TOML and YAML configs only; a JSON one is refused. A config with no file yet gets HermitCrab's own template.
+  The template is the repo's, so whatever the config holds goes to every machine that runs `chezmoi init` with it, and
+  into git when it's saved: a key that looks like a secret (a token, a password) holding text is refused (`[age] passphrase
+  = true` is a setting, not a secret), and values that are this
+  machine's (an email address, its host name, a path in its home folder) are listed in the question's details to edit
+  by hand, not changed.
+
+Either way chezmoi's config file is first copied to `<config>.before-hermitcrab` (`-2`, `-3`… when that's taken), since
+`chezmoi init` writes it again, and the summary says where. Then HermitCrab answers the question with `--promptChoice`
+as the welcome screen does, answering the template's other `prompt*Once` questions with this machine's values as a
+switch does, refused before anything is written when one can't be. If chezmoi fails, the template and the config are
+put back. It installs nothing, and the template is left uncommitted for "save" to commit. The repo is read again, back
+on Settings, where the profile row, "Add a profile" and the Spec view's `p` now work.

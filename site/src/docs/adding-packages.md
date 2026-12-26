@@ -1,0 +1,69 @@
+---
+title: "Adding packages"
+navTitle: "Adding packages"
+order: 3
+description: "Search Homebrew, WinGet and mise, then write the package into the repo's own file."
+---
+
+The **Package** kind of Add packages, toolchains or settings (`a`), the one it opens on, finds a package and writes it into the repo's file for it, so the usual fix
+installs it through chezmoi. HermitCrab installs nothing itself: after adding, a package that isn't installed here shows as **missing** until
+`f` (or `chezmoi apply`) runs its package script; one that's already installed shows as **ok**. Adding reloads the repo, as every add does, so the status screen lists it
+straight away.
+
+1. **Query.** Homebrew (its JSON index, cached), WinGet (`winget search`) and mise (`mise registry --json`) are searched at once.
+2. **Results** go up as each source answers.
+3. **Pick one** and HermitCrab shows what it will write, and where: the Brewfile (or a profile's), the WinGet configuration (or a profile's), or mise's `[tools]`, plus `hermitcrab.yaml` when you add a note.
+
+**Where it searches.** This machine's own package managers: Homebrew's formulae (and its casks on a Mac) and mise on
+macOS and Linux; WinGet and mise on Windows. A backend turned off in Settings isn't searched. The sources run at once and
+each one's results go up as it answers; one that's missing, offline or past its time limit says so beside the others' and
+holds nothing up. A query needs two letters; a leading `-` is dropped, so it never reaches a command as an option.
+
+| Source | Searched with | Notes |
+| --- | --- | --- |
+| Homebrew | https://formulae.brew.sh/api/formula.json and `cask.json`, cached | Names, descriptions, versions and homepages without running brew. Cut down to what a search needs and kept in HermitCrab's cache (`~/Library/Caches/hermitcrab/brew-index.json`, `~/.cache/hermitcrab/` on Linux): about 3 MB, from 50 MB of JSON that's 8 MB gzipped. A cache older than a day is refreshed with its ETags, so an unchanged index costs a 304. Offline, the old cache is searched and the results say how old it is; with no cache at all, `brew search --formula` / `--cask` and `brew info --json=v2` answer from Homebrew's own copy of the index. Disabled packages aren't offered; deprecated ones say so. |
+| WinGet | `winget search --query <q> --count 50` | Every source winget has, the Microsoft Store's (`msstore`) too, though a Store package can't be added (below). A text table, read as `winget list`'s is. No description: the row says what matched (`Tag: ripgrep`). |
+| mise | `mise registry --json`, read once and searched here | Every tool mise knows by a short name, with its description and backends. A mise without `--json` is read through its plain table (names and backends only). No mise: the results say it isn't installed. |
+
+Each result shows its name and id, the newest version its index knows, the source, and whether the repo lists it already
+(and in which file) or it's installed here (`brew list`, `winget list`, `mise ls --installed`). A query matches when every
+word appears in the name, another name (aliases, old names, a cask's own name, a mise tool's backends) or the description,
+and the best come first: the name itself, then another name, then names starting with it, then containing it, then
+descriptions. Homebrew's formulae and casks are ranked together, so `firefox` finds the cask before the formulae that only
+mention Firefox.
+
+**What it writes.** Picking a result shows the line and the file before anything is written:
+
+- a formula or cask: `brew "ripgrep"` or `cask "firefox"` at the end of the Brewfile;
+- a WinGet package: a `WinGetPackage` resource in `configuration.dsc.yaml`, from the `winget` source, indented
+  as the others are;
+- a mise tool: `ripgrep = "latest"` (or the version typed) under `[tools]` in mise's config, in its source as chezmoi names
+  it, with the `mise install` scripts and mise itself in the package file, as a mise toolchain has. A config on this machine
+  that isn't in the repo is refused, since chezmoi would replace it.
+- a note, when one is typed: a `kind: package` item in `hermitcrab.yaml` with its `backend:`.
+
+In a repo with profiles, the For row lists every machine (the shared file), then this machine's profile's file
+(`Brewfile.work`, `configuration.work.dsc.yaml`), marked as this one and chosen, then each of the repo's other profiles'. A
+profile's file is created with its `.chezmoiignore` pattern when the repo has none, and is offered only when the repo has the
+shared file, which the install script runs first. Another profile's file installs nothing here: its package shows as "can't
+check here", and the confirmation says so. mise's config has no profile files. A repo with no
+Brewfile or WinGet configuration yet gets one, with its `.chezmoiignore` line and the
+`run_onchange_before_install-packages` script, so packages install before the rest of an apply.
+
+Every file is worked out and read back before any is written, as the other adds are. Refused, with nothing written:
+
+- a package any of the repo's files lists already, by its name or another of its names (a tap's `homebrew/core/git` is
+  `git`), saying which file;
+- a cask whose name a listed formula has (or the other way round): HermitCrab keeps one item per name in a Brewfile;
+- a name that isn't written like one of its package manager's (a quote, a space, a line break), since a Brewfile is Ruby
+  and the WinGet configuration YAML;
+- a mise version with anything but letters, digits and `. _ : + @ / -`;
+- a WinGet package known to fail inside `winget configure`, where one failing unit stops the whole configure on every
+  machine: `jdx.mise` (add a tool from mise's results, and mise's own script installs it with a plain `winget install`),
+  Python's install manager (an MSIX package: add Python as a toolchain instead), and anything from the Microsoft Store,
+  whose apps are mostly MSIX and install only while someone is signed in at the desktop, or from any source but
+  `winget`'s, which the configuration installs from. Each says so as soon as it's picked.
+
+A result is one package for one package manager. Adding the same app for several OSes at once (the cask `firefox` with
+WinGet's `Mozilla.Firefox`) isn't built yet; the search hands back each source's results separately so that pairing can be
+added on top.
