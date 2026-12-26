@@ -1,8 +1,11 @@
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
+using HermitCrab.Engine.Tests.Fixtures;
+using HermitCrab.Engine.Transport;
 using static HermitCrab.Engine.Tests.Backends.BackendTestKit;
 
 namespace HermitCrab.Engine.Tests.Setup;
@@ -13,7 +16,7 @@ namespace HermitCrab.Engine.Tests.Setup;
 public sealed class SetupRunTests
 {
     /// <summary>A terminal that answers from a script, and fails a test that asks what <c>--yes</c> shouldn't.</summary>
-    private sealed class Host(bool answer = true, bool mayAsk = true, bool terminal = true) : ISetupHost
+    private sealed class Host(bool answer = true, bool mayAsk = true, bool terminal = true, Func<string, bool>? respond = null) : ISetupHost
     {
         public List<string> Said { get; } = [];
 
@@ -25,7 +28,7 @@ public sealed class SetupRunTests
         {
             mayAsk.Should().BeTrue($"nothing should be asked, but it asked: {question}");
             Asked.Add(question);
-            return answer;
+            return respond?.Invoke(question) ?? answer;
         }
 
         public string? Choose(string question, IReadOnlyList<string> choices) => null;
@@ -64,6 +67,304 @@ public sealed class SetupRunTests
         };
         var checker = new Checker([new Answering(i => i.Kind == ItemKind.Manual ? ItemState.Manual : applied ? capsAfter : ItemState.Missing)]);
         return (transport, new Workspace(Context(transport), items, [], checker: checker));
+    }
+
+    private static (FakeTransport Transport, Workspace Workspace) Dropbox(bool installed, SessionKind session = SessionKind.Desktop,
+        bool optional = false, bool pendingScript = false, bool installFails = false)
+    {
+        var package = Item(DropboxExample() with { Stage = null, SetupWait = !optional });
+        const string script = RepoSetup.PackageScriptName + ".ps1.tmpl";
+        var transport = new FakeTransport()
+            .WithFile(Repo + @"\.chezmoiscripts\run_onchange_before_install-packages.ps1.tmpl", "winget configure")
+            .Expect(c => c.Arguments.Contains("status"), Results.Ok(pendingScript ? " R after.ps1\n" : ""))
+            .Expect(c => c.Arguments.Contains("managed"), Results.Ok(script + "\n"))
+            .Expect(c => c.Arguments.Contains("dump"), Results.Ok("""{ "entryState": { "C:/Users/tester/.chezmoiscripts/install-packages.ps1": {} }, "scriptState": {} }"""))
+            .Expect(c => c.Arguments.Contains("delete"), Results.Ok())
+            .Expect(c => c.Arguments.Contains("apply"), _ =>
+            {
+                if (installFails)
+                {
+                    return Results.Fail("Install failed");
+                }
+
+                installed = true;
+                return Results.Ok();
+            });
+        transport.Target = transport.Target with { Os = TargetOs.Windows, Session = session, HomeDirectory = @"C:\Users\tester" };
+        var checker = new Checker([new Answering(_ => installed ? ItemState.Ok : ItemState.Missing)]);
+        return (transport, new Workspace(Context(transport), [package], [], checker: checker));
+    }
+
+    private static SpecItem DropboxExample() =>
+        BuildCatalog(Fixture.Read("cloud-windows.yaml")).Single(i => i.Id == "Dropbox.Dropbox").Item;
+
+    [TestMethod]
+    public async Task Dropbox_example_checks_only_the_personal_folder_and_reports_invalid_json()
+    {
+        var script = DropboxExample().SetupCheck!;
+        var target = new FakeTransport().Target with { Os = TargetOs.Windows };
+        var temp = Directory.CreateTempSubdirectory();
+        try
+        {
+            var request = ShellCommand.For(target, script) with
+            {
+                WorkingDirectory = temp.FullName,
+                Environment = new Dictionary<string, string>
+                {
+                    ["LOCALAPPDATA"] = temp.FullName,
+                    ["APPDATA"] = temp.CreateSubdirectory("roaming").FullName,
+                },
+                Timeout = SettingBackend.CheckTimeout,
+            };
+            var local = new LocalTransport();
+            var missing = await local.RunAsync(request);
+            if (missing.Failure == CliFailure.NotStarted)
+            {
+                Assert.Inconclusive("The Dropbox example needs pwsh.");
+            }
+
+            missing.ExitCode.Should().Be(1);
+            missing.Stdout.Should().Contain(@"D:\Dropbox");
+            var file = Path.Combine(temp.CreateSubdirectory("Dropbox").FullName, "info.json");
+            await File.WriteAllTextAsync(file, """{"personal":{"path":"C:\\Dropbox"},"business":{"path":"D:\\Dropbox"}}""");
+            var wrong = await local.RunAsync(request);
+            wrong.ExitCode.Should().Be(1);
+            wrong.Stdout.Should().Contain("Preferences");
+
+            await File.WriteAllTextAsync(file, """{"personal":{"path":"d:\\dropbox\\"}}""");
+            (await local.RunAsync(request)).ExitCode.Should().Be(0);
+
+            await File.WriteAllTextAsync(file, "{");
+            (await local.RunAsync(request)).ExitCode.Should().Be(2);
+        }
+        finally
+        {
+            temp.Delete(recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task Setup_installs_then_opens_once_and_rechecks_until_the_folder_matches()
+    {
+        var (transport, workspace) = Dropbox(installed: false);
+        var app = workspace.Items.Single().Item;
+        var steps = new List<string>();
+        var checks = 0;
+        transport.Expect(c => c.Arguments.LastOrDefault() == app.SetupCheck, _ =>
+        {
+            steps.Add("check");
+            return ++checks switch
+            {
+                1 => Results.Fail("Sign in."),
+                2 => Results.Fail("Wrong folder."),
+                _ => Results.Ok(),
+            };
+        }).Expect(c => c.Arguments.LastOrDefault() == app.SetupLaunch, _ =>
+        {
+            steps.Add("launch");
+            return Results.Ok();
+        });
+        var host = new Host();
+        var run = new SetupRun(transport, host);
+
+        (await run.MachineAsync(workspace, new SetupOptions())).Should().Be(SetupRun.Done);
+
+        steps.Should().Equal("check", "launch", "check", "check", "check");
+        var calls = transport.Calls.ToList();
+        var applies = calls.Where(c => c.Arguments.Contains("apply")).ToList();
+        applies.Should().HaveCount(2);
+        applies[0].Arguments.Should().Equal("--source", Repo, "apply", @"C:\Users\tester\.chezmoiscripts\install-packages.ps1");
+        applies[1].Arguments.Should().Equal("--source", Repo, "apply");
+        calls.Should().ContainSingle(c => c.Arguments.Contains("delete"));
+        calls.Take(calls.IndexOf(applies[1])).Count(c => c.Arguments.Contains(app.SetupCheck!)).Should().Be(3);
+        host.Said.Should().Contain(s => s.Contains("Wrong folder."));
+        run.Outcome!.After.Single().State.Should().Be(ItemState.Ok);
+    }
+
+    [TestMethod]
+    [DataRow(true, true, SessionKind.Desktop)]
+    [DataRow(false, false, SessionKind.Desktop)]
+    [DataRow(false, true, SessionKind.Ssh)]
+    [DataRow(false, true, SessionKind.Headless)]
+    public async Task Unattended_setup_reports_the_pending_step_without_launching(bool yes, bool terminal, SessionKind session)
+    {
+        var (transport, workspace) = Dropbox(installed: true, session);
+        var app = workspace.Items.Single().Item;
+        transport.Expect(c => c.Arguments.LastOrDefault() == app.SetupCheck, Results.Fail("Choose the folder."));
+        var host = new Host(mayAsk: false, terminal: terminal);
+        var run = new SetupRun(transport, host);
+
+        (await run.MachineAsync(workspace, new SetupOptions(Yes: yes))).Should().Be(SetupRun.Left);
+
+        run.Outcome!.PausedFor!.Id.Should().Be(app.Id);
+        run.Outcome.Manual.Should().ContainSingle();
+        host.Said.Should().Contain(s => s.Contains("Setup paused for Dropbox.Dropbox") && s.Contains("Choose the folder."));
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("apply") || c.Arguments.Contains(app.SetupLaunch!));
+    }
+
+    [TestMethod]
+    public async Task Waiting_stops_after_install_and_resumes_the_remaining_scripts_without_reinstalling()
+    {
+        var (transport, workspace) = Dropbox(installed: false, pendingScript: true);
+        var app = workspace.Items.Single().Item;
+        var ready = false;
+        transport.Expect(c => c.Arguments.Contains(app.SetupCheck!), _ => ready ? Results.Ok() : Results.Fail("Sign in."));
+        var run = new SetupRun(transport, new Host(mayAsk: false, terminal: false));
+        var options = new SetupOptions(Yes: true);
+
+        (await run.MachineAsync(workspace, options)).Should().Be(SetupRun.Left);
+
+        run.Outcome!.PausedFor!.State.Should().Be(ItemState.Manual);
+        transport.Calls.Should().ContainSingle(c => c.Arguments.Contains("apply")).Which.Arguments.Should()
+            .Equal("--source", Repo, "--no-tty", "apply", @"C:\Users\tester\.chezmoiscripts\install-packages.ps1");
+
+        ready = true;
+        (await run.MachineAsync(workspace, options)).Should().Be(SetupRun.Done);
+
+        var applies = transport.Calls.Where(c => c.Arguments.Contains("apply")).ToList();
+        applies.Should().HaveCount(2);
+        applies.Last().Arguments.Should().Equal("--source", Repo, "--no-tty", "apply");
+        transport.Calls.Should().ContainSingle(c => c.Arguments.Contains("delete"));
+    }
+
+    [TestMethod]
+    public async Task Declining_the_recheck_pauses_before_any_remaining_script()
+    {
+        var (transport, workspace) = Dropbox(installed: true, pendingScript: true);
+        var app = workspace.Items.Single().Item;
+        transport.Expect(c => c.Arguments.Contains(app.SetupCheck!), Results.Fail("Wrong folder."));
+        var host = new Host(respond: question => question.StartsWith("Run chezmoi apply", StringComparison.Ordinal));
+        var run = new SetupRun(transport, host);
+
+        (await run.MachineAsync(workspace, new SetupOptions())).Should().Be(SetupRun.Left);
+
+        host.Asked.Should().Contain(q => q.Contains("pause setup"));
+        run.Outcome!.PausedFor!.Id.Should().Be(app.Id);
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("apply") || c.Arguments.Contains("delete"));
+    }
+
+    [TestMethod]
+    public async Task A_failed_required_install_does_not_launch_or_apply_the_rest()
+    {
+        var (transport, workspace) = Dropbox(installed: false, installFails: true);
+        var run = new SetupRun(transport, new Host());
+
+        (await run.MachineAsync(workspace, new SetupOptions())).Should().Be(SetupRun.Left);
+
+        run.Outcome!.Apply.Ok.Should().BeFalse();
+        transport.Calls.Should().ContainSingle(c => c.Arguments.Contains("apply"));
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains(workspace.Items.Single().Item.SetupLaunch!));
+    }
+
+    [TestMethod]
+    public async Task Optional_setup_still_runs_after_one_full_apply_and_can_be_deferred()
+    {
+        var (transport, workspace) = Dropbox(installed: false, optional: true);
+        var app = workspace.Items.Single().Item;
+        transport.Expect(c => c.Arguments.Contains(app.SetupCheck!), Results.Fail("Sign in."));
+        var run = new SetupRun(transport, new Host(mayAsk: false));
+
+        (await run.MachineAsync(workspace, new SetupOptions(Yes: true))).Should().Be(SetupRun.Done);
+
+        run.Outcome!.Manual.Should().ContainSingle();
+        transport.Calls.Should().ContainSingle(c => c.Arguments.Contains("apply")).Which.Arguments.Should()
+            .Equal("--source", Repo, "apply");
+    }
+
+    [TestMethod]
+    public async Task An_installed_package_can_be_deferred_then_resumed_without_reinstalling()
+    {
+        var (transport, workspace) = Dropbox(installed: true);
+        var app = workspace.Items.Single().Item;
+        var configured = false;
+        transport.Expect(c => c.Arguments.LastOrDefault() == app.SetupCheck, _ => configured ? Results.Ok() : Results.Fail("Sign in."))
+            .Expect(c => c.Arguments.LastOrDefault() == app.SetupLaunch, _ => { configured = true; return Results.Ok(); });
+        var deferred = new SetupRun(transport, new Host(answer: false));
+        (await deferred.MachineAsync(workspace, new SetupOptions())).Should().Be(SetupRun.Left);
+        deferred.Outcome!.Summary.Should().Contain("Setup paused");
+        deferred.Outcome.Manual.Should().ContainSingle();
+        configured.Should().BeFalse();
+
+        var resumed = new SetupRun(transport, new Host());
+        await resumed.MachineAsync(workspace, new SetupOptions());
+        resumed.Outcome!.After.Single().State.Should().Be(ItemState.Ok);
+        await new SetupRun(transport, new Host(mayAsk: false)).MachineAsync(workspace, new SetupOptions());
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("apply"));
+        transport.Calls.Should().ContainSingle(c => c.Arguments.Contains(app.SetupLaunch!));
+    }
+
+    [TestMethod]
+    public async Task Failed_launch_allows_setup_by_hand_and_only_repeats_the_setup_check()
+    {
+        var (transport, workspace) = Dropbox(installed: true);
+        var app = workspace.Items.Single().Item;
+        var checks = 0;
+        transport.Expect(c => c.Arguments.LastOrDefault() == app.SetupCheck, _ =>
+            ++checks == 1 ? Results.Fail("Sign in.") : Results.Ok());
+        transport.Expect(c => c.Arguments.LastOrDefault() == app.SetupLaunch, Results.Fail("No executable."));
+        var packageChecks = 0;
+        var checker = new Checker([new Answering(_ => ++packageChecks == 1 ? ItemState.Ok : ItemState.Missing)]);
+        var host = new Host();
+
+        var run = new SetupRun(transport, host);
+        await run.MachineAsync(new Workspace(workspace.Context, workspace.Items, [], checker: checker), new SetupOptions());
+
+        host.Said.Should().Contain(s => s.Contains("Open it by hand."));
+        packageChecks.Should().Be(1);
+        run.Outcome!.After.Single().State.Should().Be(ItemState.Ok);
+    }
+
+    [TestMethod]
+    public async Task A_broken_setup_check_is_not_a_sign_in_request()
+    {
+        var (transport, workspace) = Dropbox(installed: true);
+        var app = workspace.Items.Single().Item;
+        transport.Expect(c => c.Arguments.LastOrDefault() == app.SetupCheck, Results.Fail("Unreadable", 2));
+
+        var results = new List<ItemResult>();
+        await foreach (var result in workspace.CheckAsync())
+        {
+            results.Add(result);
+        }
+
+        results.Single().State.Should().Be(ItemState.CheckFailed);
+        results.Single().Summary.Should().Contain("Unreadable");
+        var run = new SetupRun(transport, new Host(mayAsk: false));
+        (await run.MachineAsync(workspace, new SetupOptions(Yes: true))).Should().Be(SetupRun.Left);
+        run.Outcome!.PausedFor!.State.Should().Be(ItemState.CheckFailed);
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("apply"));
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains(app.SetupLaunch!));
+    }
+
+    [TestMethod]
+    public async Task A_ready_account_still_requests_content_and_can_retry_without_reapplying()
+    {
+        var items = BuildCatalog("""
+            items:
+              - id: cloud
+                kind: setting
+                check: connected
+                sync-root: ~/My Cloud
+                sync-first: [first.json, Settings]
+            """);
+        var reads = new List<string>();
+        var transport = new FakeTransport()
+            .Expect(c => c.Arguments.Contains("connected"), Results.Ok())
+            .Expect(c => c.Environment?.ContainsKey("HERMITCRAB_SYNC_PATH") == true, c =>
+            {
+                c.Environment!["HERMITCRAB_SYNC_ROOT"].Should().Be("/Users/tester/My Cloud");
+                reads.Add(c.Environment!["HERMITCRAB_SYNC_PATH"]);
+                return reads.Count == 2 ? Results.Fail("unavailable") : Results.Ok();
+            });
+        var host = new Host();
+        var run = new SetupRun(transport, host);
+
+        var code = await run.MachineAsync(new Workspace(Context(transport), items, []), new SetupOptions());
+
+        code.Should().Be(SetupRun.Done);
+        host.Asked.Should().ContainSingle().Which.Should().Contain("Retry now?");
+        reads.Should().Equal("first.json", "Settings", "Settings");
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("apply"));
     }
 
     [TestMethod]

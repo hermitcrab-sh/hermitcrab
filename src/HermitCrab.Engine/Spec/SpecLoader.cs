@@ -69,7 +69,7 @@ public static class SpecLoader
 
     private sealed class Parser
     {
-        // Keys every item may carry, then the ones that belong to a single kind. A key valid for another kind
+        // Keys every item may carry, then the kinds that accept each remaining key. A key valid for another kind
         // gets its own message ("check only applies to setting items"), which is far more useful than
         // "unknown key" when someone retypes a setting into a wish and forgets to drop its check.
         private static readonly HashSet<string> CommonKeys = ["id", "kind", "os", "profiles", "note", "session"];
@@ -81,6 +81,12 @@ public static class SpecLoader
             ["expected"] = [ItemKind.Setting],
             ["tweak"] = [ItemKind.Setting],
             ["backend"] = [ItemKind.Package],
+            ["stage"] = [ItemKind.Package, ItemKind.Setting],
+            ["sync-root"] = [ItemKind.Package, ItemKind.Setting],
+            ["sync-first"] = [ItemKind.Package, ItemKind.Setting],
+            ["setup-check"] = [ItemKind.Package],
+            ["setup-launch"] = [ItemKind.Package, ItemKind.Setting],
+            ["setup-wait"] = [ItemKind.Package, ItemKind.Setting],
             ["path"] = [ItemKind.Dotfile, ItemKind.Folder],
             ["folder"] = [ItemKind.Folder],
             ["runtime"] = [ItemKind.Toolchain],
@@ -325,6 +331,82 @@ public static class SpecLoader
             var os = ParseOs(fields, label);
             var profiles = ParseProfiles(fields, label);
             var note = OptionalScalar(fields, "note", label);
+            var setupCheck = OptionalScalar(fields, "setup-check", label);
+            var setupLaunch = OptionalScalar(fields, "setup-launch", label);
+            var setupWait = OptionalScalar(fields, "setup-wait", label);
+            if (fields.TryGetValue("setup-wait", out var wait) && setupWait is not ("true" or "false"))
+            {
+                Error($"{label}: `setup-wait` is true or false.", At(wait.Value));
+            }
+
+            var syncRoot = OptionalScalar(fields, "sync-root", label)?.Replace('\\', '/');
+            var selections = new List<string>();
+            if (fields.ContainsKey("sync-root") || fields.ContainsKey("sync-first"))
+            {
+                if (syncRoot is null || !ValidRoot(syncRoot))
+                {
+                    Error($"{label}: `sync-root` must name an absolute folder or one under ~/.", At(map));
+                }
+
+                if (!fields.TryGetValue("sync-first", out var paths) || paths.Value is not YamlSequenceNode { Children.Count: > 0 } list)
+                {
+                    Error($"{label}: `sync-first` needs a non-empty list of relative paths.", At(map));
+                }
+                else
+                {
+                    foreach (var selection in list)
+                    {
+                        if (selection is not YamlScalarNode { Value: { } pathText } || IsNull(selection) || !ValidRelative(pathText.Replace('\\', '/')))
+                        {
+                            Error($"{label}: each `sync-first` entry must be a literal path under the sync root.", At(selection));
+                            continue;
+                        }
+
+                        var relative = pathText.Replace('\\', '/');
+                        if (!selections.Contains(relative, StringComparer.Ordinal))
+                        {
+                            selections.Add(relative);
+                        }
+                    }
+                }
+
+                if (setupWait == "false")
+                {
+                    Error($"{label}: `sync-first` requires waiting for setup.", At(map));
+                }
+
+                setupWait = "true";
+            }
+
+            int? stage = null;
+            if (fields.TryGetValue("stage", out var stageField))
+            {
+                if (stageField.Value is YamlScalarNode { Value: { } number }
+                    && int.TryParse(number, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var value)
+                    && value > 0)
+                {
+                    stage = value;
+                }
+                else
+                {
+                    Error($"{label}: `stage` must be a positive integer.", At(stageField.Value));
+                }
+            }
+
+            if (kind == ItemKind.Package && (fields.ContainsKey("setup-check") || fields.ContainsKey("setup-launch")
+                || (setupWait == "true" && selections.Count == 0)))
+            {
+                if (string.IsNullOrWhiteSpace(setupCheck))
+                {
+                    Error($"{label}: package setup needs a `setup-check` command.", At(map));
+                }
+            }
+
+            if (fields.ContainsKey("setup-launch") && string.IsNullOrWhiteSpace(setupLaunch))
+            {
+                Error($"{label}: `setup-launch` needs a command.", At(map));
+            }
+
             var check = OptionalScalar(fields, "check", label);
             var apply = OptionalScalar(fields, "apply", label);
             var expected = OptionalScalar(fields, "expected", label);
@@ -354,11 +436,18 @@ public static class SpecLoader
                 case ItemKind.Setting when check is null:
                     Error($"{label}: a setting needs a `check` command, or it can't be checked at all.", At(map));
                     break;
-                case ItemKind.Setting when apply is null:
+                case ItemKind.Setting when (stage is not null || setupLaunch is not null || setupWait is not null)
+                    && (setupWait != "true" || apply is not null || string.IsNullOrWhiteSpace(check)):
+                    Error($"{label}: a setup checkpoint needs `setup-wait: true`, a `check` and no `apply`.", At(map));
+                    break;
+                case ItemKind.Setting when apply is null && setupWait != "true":
                     Warning($"{label}: no `apply` script, so HermitCrab can check this setting but not fix it.", At(map));
                     break;
                 case ItemKind.Package when backend is null && !fields.ContainsKey("backend"):
                     Error($"{label}: a package needs a `backend` (brew, winget or mise) saying which file lists it.", At(map));
+                    break;
+                case ItemKind.Package when stage is not null && backend == PackageBackend.Mise:
+                    Error($"{label}: numbered install stages support brew and winget packages.", At(map));
                     break;
                 case ItemKind.Dotfile when path is null:
                     Error($"{label}: a dotfile needs the `path` chezmoi manages, such as ~/.zshrc.", At(map));
@@ -375,6 +464,12 @@ public static class SpecLoader
                 Os = os,
                 Profiles = profiles,
                 Note = note,
+                Stage = stage,
+                SetupCheck = kind == ItemKind.Setting && setupWait == "true" ? check : setupCheck,
+                SetupLaunch = setupLaunch,
+                SetupWait = setupWait == "true",
+                SyncRoot = syncRoot,
+                SyncFirst = selections,
                 Check = check,
                 Apply = apply,
                 Expected = expected,
@@ -521,6 +616,19 @@ public static class SpecLoader
 
             return (runtime?.Id, via, version, installer, fnmDefault);
         }
+
+        private static bool ValidRoot(string root)
+        {
+            var prefix = root.StartsWith("~/", StringComparison.Ordinal) ? 2
+                : root.StartsWith('/') ? 1
+                : root.Length >= 3 && char.IsAsciiLetter(root[0]) && root[1..3] == ":/" ? 3 : 0;
+            return prefix != 0 && ValidRelative(root[prefix..]);
+        }
+
+        private static bool ValidRelative(string path) =>
+            !path.StartsWith("~/", StringComparison.Ordinal) && !path.Any(char.IsControl)
+            && path.IndexOfAny([':', '*', '?', '"', '<', '>', '|']) < 0
+            && path.Split('/').All(part => !string.IsNullOrWhiteSpace(part) && !part.EndsWith('.') && !part.EndsWith(' '));
 
         private List<TargetOs> ParseOs(Dictionary<string, (YamlNode Key, YamlNode Value)> fields, string label)
         {

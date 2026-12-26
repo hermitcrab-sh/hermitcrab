@@ -35,6 +35,9 @@ through its official installer and only after you've said yes.
 kinds, toolchains, profiles, setting up a clean machine, and where things live.
 [docs/hermitcrab-and-mise.md](docs/hermitcrab-and-mise.md) covers how it shares dev tools with mise.
 
+[Install stages and cloud setup](docs/how-it-works.md#install-stages-on-macos-and-windows) covers sequencing
+Homebrew and WinGet apps and waiting for Dropbox, OneDrive, Google Drive, Box Drive or iCloud Drive.
+
 ## Running it
 
 ```text

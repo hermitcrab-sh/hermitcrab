@@ -17,6 +17,10 @@ HermitCrab runs what your spec repo tells it to, so **only point it at a repo yo
 
 - A fix is a `chezmoi apply`, and chezmoi runs the repo's scripts (`run_onchange_`, `run_once_`, `run_`) as you.
 - A `setting` item's `check` command runs on every check, not only on a fix, and its `apply` script runs on a fix.
+- A package's `setup-check` runs without asking whenever the package is installed as configured. Interactive setup
+  shows the optional `setup-launch` command and asks before running it.
+- Setup can read the files under `sync-first` in the configured `sync-root`, including hidden files. Check the
+  selected paths and available disk space before running setup. These reads can trigger cloud downloads.
 - Brewfiles, WinGet configurations and mise configs install whatever they list.
 
 HermitCrab shows you chezmoi's plan and the diff for each dotfile, and asks before applying (unless you pass `--yes`),

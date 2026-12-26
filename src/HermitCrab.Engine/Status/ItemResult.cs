@@ -20,7 +20,7 @@ public enum ItemState
     /// <summary>Doesn't apply to this OS, or needs a session this isn't (a desktop, not SSH).</summary>
     CantCheckHere,
 
-    /// <summary>A manual step or wish not yet ticked: only a person can do it.</summary>
+    /// <summary>A manual step, wish or package setup that still needs a person.</summary>
     Manual,
 
     /// <summary>The check itself failed to produce an answer.</summary>

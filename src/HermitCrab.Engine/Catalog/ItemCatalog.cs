@@ -24,8 +24,7 @@ public sealed record ItemCatalogResult(IReadOnlyList<CatalogItem> Items, IReadOn
 
 /// <summary>
 /// Merges the spec with the native files. Packages and dotfiles live in their native files; a spec entry for
-/// one only adds a note (and <c>os</c>/<c>session</c>) on top, so the catalog is the native list with spec
-/// notes laid over it, plus the spec's own settings, manual steps and wishes.
+/// one adds metadata and optional package setup, alongside the spec's own settings, manual steps and wishes.
 /// </summary>
 public static class ItemCatalog
 {

@@ -41,6 +41,41 @@ public sealed class SpecLoaderTests
         result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.ToString());
 
     [TestMethod]
+    [DataRow("kind: package, backend: winget, setup-launch: start")]
+    [DataRow("kind: package, backend: winget, setup-check: ' '")]
+    [DataRow("kind: package, backend: winget, setup-check: probe, setup-launch: ''")]
+    [DataRow("kind: package, backend: winget, setup-wait: true")]
+    [DataRow("kind: package, backend: winget, setup-check: probe, setup-wait: yes")]
+    [DataRow("kind: manual, setup-wait: true")]
+    [DataRow("kind: manual, setup-check: probe")]
+    public void Setup_commands_belong_to_packages_and_need_a_check(string fields)
+    {
+        Errors(Parse($"items: [{{id: app, {fields}}}]")).Should().Contain(e => e.Contains("setup-"));
+    }
+
+    [TestMethod]
+    public void Setup_keys_distinguish_folder_items_from_packages_and_settings()
+    {
+        var result = Parse("""
+            items:
+              - id: documents
+                kind: folder
+                folder: documents
+                path: C:/Data/Documents
+                stage: 10
+              - id: cloud
+                kind: setting
+                check: signed-in
+                setup-wait: true
+                setup-check: ready
+            """);
+
+        Errors(result).Should().Equal(
+            "6:5: error: Item `documents`: `stage` only applies to package and setting items, not folder.",
+            "11:5: error: Item `cloud`: `setup-check` only applies to package items, not setting.");
+    }
+
+    [TestMethod]
     public void Parses_the_sketch_from_the_spec_doc()
     {
         var result = Parse(SpecSketch);

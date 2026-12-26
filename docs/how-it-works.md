@@ -91,7 +91,7 @@ The spec (`hermitcrab.yaml`) lists seven kinds of item:
 
 | Kind | Listed in | Checked by | Fixed by |
 | --- | --- | --- | --- |
-| `package` | The Brewfile, the WinGet configuration or mise's config; the spec only adds a note | `brew bundle check` / `winget configure test` / `mise ls` | `chezmoi apply`, which runs the package script |
+| `package` | The Brewfile, the WinGet configuration or mise's config, with optional setup in the spec | `brew bundle check` / `winget configure test` / `mise ls` | `chezmoi apply`, which runs the package script |
 | `dotfile` | chezmoi's source; the spec only adds a note | `chezmoi status` / `diff` | `chezmoi apply` |
 | `setting` | The spec, with its own `check` and `apply` | The `check` command: exit 0 means in place | The `apply` script, run through chezmoi |
 | `manual` | The spec | A tick in this machine's fleet file | A person |
@@ -127,6 +127,153 @@ its item to those OSes, as a spec item's `os:` does. See [HermitCrab and mise](h
 A setting's `check` has to *compare*: `hidutil property --get UserKeyMapping` exits 0 whatever the mapping
 is, so it would always say ok. Something like `hidutil property --get UserKeyMapping | grep -q 0x700000029`
 does the job.
+
+### Install stages on macOS and Windows
+
+Use a positive integer `stage` on a Homebrew or WinGet package in `hermitcrab.yaml`. Keep the actual
+install declaration in the Brewfile or WinGet configuration as usual. For example, with `brew "git"`,
+`cask "onedrive"` and `cask "visual-studio-code"` in the Brewfile:
+
+```yaml
+items:
+  - { id: git, kind: package, backend: brew, os: macos, stage: 10 }
+  - id: onedrive
+    kind: package
+    backend: brew
+    os: macos
+    stage: 20
+    setup-wait: true
+    setup-launch: open -a OneDrive
+    note: Sign in to OneDrive and wait for Projects to appear in Finder.
+    setup-check: 'test -d "$HOME/Library/CloudStorage/OneDrive-Personal/Projects"'
+  - { id: visual-studio-code, kind: package, backend: brew, os: macos, stage: 30 }
+```
+
+**Set up this machine** and `hermitcrab setup` run the numbered stages in ascending order. Equal numbers
+form a batch. A stage must install successfully and satisfy all its required checks before the next one
+starts. Setup skips satisfied stages on resume. After the stages, unnumbered required setup runs, then
+the full chezmoi apply handles the remaining packages, dotfiles and settings. A direct `chezmoi apply`
+or a targeted fix still uses the repo's normal scripts, without these checkpoints.
+
+Each numbered install uses a temporary chezmoi source and script state, with only the current stage's
+entries from each applicable package file. The original package files are unchanged. Stages use the
+standard brew bundle or winget configure commands. Keep custom installer work in the repo's scripts
+for the final apply. Package managers can also install their own prerequisites.
+
+Use one declaration per line in staged Brewfiles. Taps, `cask_args` and inline options are preserved. Conditional or
+multi-line Ruby should go in a separate, unstaged file. WinGet stages use schema 0.2. Keep resources
+connected by `dependsOn` together in the same file and stage. Unsupported splits stop setup.
+
+#### Cloud services
+
+Copy only the items you use from the [macOS example](examples/cloud-macos.yaml) or
+[Windows example](examples/cloud-windows.yaml) into the same `items` list. Both include example
+essentials and an editor. Replace sample paths with the actual account and an existing synced
+subfolder you need, such as a project directory. Use your own path even when the account name,
+company name or drive letter differs only slightly.
+
+| Service | macOS | Windows |
+| --- | --- | --- |
+| Dropbox | File Provider folder in Finder | Personal path in Dropbox's account metadata |
+| OneDrive | Personal or organization folder in Finder | Personal account's UserFolder and directory. Change Personal to the matching Business account key for work. |
+| Google Drive | Account-specific My Drive location | Streaming drive or folder, configurable in Drive preferences |
+| Box Drive | Box-Box folder in Finder | Box folder under the user profile or a custom location |
+| iCloud Drive | System Settings and the iCloud Drive folder | Installed iCloud app or Microsoft Store, then the iCloud Drive folder |
+
+The iCloud examples are settings with a `check`, `setup-wait: true`, optional `setup-launch` and no
+`apply`. They work without a package manager entry. Sign-in happens inside each app. Folder checks
+verify that the named path is available. A cached directory can survive sign-out and a visible file
+may still be online-only. Use a more specific read-only check if later steps need offline contents.
+macOS File Provider controls many of these locations. The examples never move a sync root.
+
+#### Request files before continuing
+
+Add `sync-root` and `sync-first` to a package or a check-only setting in `hermitcrab.yaml`.
+The following example requests one file and a complete folder, in that order. Use the folder
+that the client actually syncs on this machine. For example, the Windows root might be
+`'D:\Dropbox'` and a Mac running File Provider might use `'~/Library/CloudStorage/Dropbox'`.
+
+```yaml
+items:
+  - id: Dropbox.Dropbox
+    kind: package
+    backend: winget
+    os: windows
+    stage: 20
+    sync-root: 'D:\Dropbox'
+    sync-first:
+      - Projects/Settings.json
+      - Documents/Templates
+```
+
+Use `~/` for the signed-in user's home on either platform, or an absolute local path. Keep
+the root consistent with the account check. The list takes literal relative paths, one or
+more, without wildcards, drive letters or parent traversal. Use forward slashes on either OS.
+If the app also needs interactive sign-in, keep its `setup-check` and `setup-launch` from
+the cloud examples. A setting always needs a `check`. The list implies `setup-wait: true`.
+
+During setup, once the app is installed and its check passes, HermitCrab reads each selected
+file to the end, recursively including hidden files in selected folders. File contents are
+discarded. This can trigger downloads and use network bandwidth and disk space. A directory
+must contain at least one file. A missing or unreadable path, a symbolic link or junction
+under the root, or a 30-minute timeout per entry pauses setup. On a local desktop you can
+retry the failed entry immediately. An unattended run stops with exit code 1. After fixing
+the problem, rerun setup. If a path is excluded by selective sync, enable it in the client first.
+
+Each setup run reads the selections again even when the app is already configured. Status,
+validation and ordinary fixes never request these downloads. A successful read verifies the
+currently visible contents only. The client controls queue priority, cloud freshness and
+whether it later frees up disk space. Use the client's offline setting for permanent storage.
+
+### Interactive setup after installation
+
+Some apps need a person to sign in or choose a folder. Keep the package in its normal package file. In
+`hermitcrab.yaml`, add a matching `package` item with a read-only `setup-check` and an optional `setup-launch`.
+For example, a macOS app that writes its preferences after first run might use:
+
+```yaml
+items:
+  - id: example
+    kind: package
+    backend: brew
+    os: macos
+    note: Open Example and complete the welcome screen.
+    setup-check: 'test -f "$HOME/Library/Preferences/com.example.app.plist"'
+    setup-launch: open -a Example
+```
+
+The check runs from the source directory whenever the package manager reports the package is in state.
+Use PowerShell on Windows and `/bin/sh` elsewhere. Exit 0 means ready. Exit 1 means **manual** and shows
+the first line of output, falling back to the note. Other exit codes, timeouts and missing shells mean
+**check failed**. Keep checks quick and free of secrets. Both commands have a 30-second limit.
+
+By default, after a successful apply, **Set up this machine** and `hermitcrab setup` offer to run the launch command
+once on a local desktop with a terminal. Use a command that returns after opening the app. Complete the
+steps in the app and answer yes to check again, or answer no to defer. A later setup can resume without
+reinstalling. Only a passing check clears the manual state. As with other manual work, pending setup
+doesn't fail the run. With `--yes`, over SSH or without a desktop or terminal, HermitCrab reports the
+instructions without launching or waiting. Status and fix never run the launcher.
+
+Set **`setup-wait: true`** on a package when later setup depends on it. Without a stage, if installation is needed,
+HermitCrab first applies just the package's chezmoi targets. A shared WinGet or Homebrew script can
+install several packages in this step. Setup waits for you to finish in the app and confirm a recheck.
+Only a passing check allows the full apply to start. Answering no to the recheck pauses setup with
+exit code 1. Unattended runs also stop with exit code 1 if a required check hasn't passed. Rerun setup
+to continue. Packages for other OSes or profiles don't block this machine.
+
+Keep dependent actions in separate scripts. A plain `run_` installer runs on every apply, so use
+`run_onchange_` as in the generated package scripts to avoid repeating installation in the full apply.
+
+For **Dropbox on Windows**, add `Dropbox.Dropbox` to WinGet and copy the
+[Dropbox package entry](examples/cloud-windows.yaml) into the spec's
+`items` list. Set `$expected` to the previous personal sync folder, including the final folder name.
+The example enables waiting and reads Dropbox's local `info.json` (falling back to roaming app data), compares the personal
+path case-insensitively and tells you when to use Advanced Settings or Preferences → Sync → Move.
+It never signs in for you, moves files or writes Dropbox preferences. A different path on another
+machine needs a different expected value. A matching path does not verify that syncing has finished.
+
+A standalone `chezmoi apply` does not read HermitCrab's setup fields. A repo that needs its own action in plain
+chezmoi can use a [`run_after_` script](https://www.chezmoi.io/user-guide/use-scripts-to-perform-actions/).
 
 ## Toolchains: who installs a runtime
 
@@ -519,7 +666,7 @@ Every item ends in one of six states, listed here in the order a status list sho
 | **drifted** | Present, but different from the spec: a dotfile edited by hand, a setting changed back, the wrong version. |
 | **missing** | Should be there and isn't. |
 | **check failed** | The check couldn't produce an answer: the tool isn't installed, it timed out, or its file is broken. |
-| **manual** | A manual step or wish nobody has ticked on this machine yet. |
+| **manual** | An unticked manual step or wish, or an installed package that still needs first-run setup. |
 | **can't check here** | Doesn't apply to this OS, or needs a desktop session and this is SSH. |
 | **ok** | Matches the spec. |
 
@@ -773,7 +920,7 @@ and `r` reads the repo again. In a repo with profiles, `p` filters by profile
 ## Setting up a clean machine
 
 Run `hermitcrab` on a machine with nothing on it, and it takes it the rest of the way: HermitCrab's own prerequisites,
-the spec repo, then everything the repo describes, in one `chezmoi apply`. `hermitcrab setup REPO` does the same with no
+the spec repo, then everything the repo describes through `chezmoi apply`. `hermitcrab setup REPO` does the same with no
 TUI, for scripts and test VMs.
 
 ```mermaid
@@ -937,7 +1084,7 @@ The lines are added before the apply, so the same `chezmoi apply` writes the pro
 ### Applying everything
 
 Setup checks every item, then shows the plan: what's where, and each script it will run again (a drifted or missing item's
-script has its state cleared first, as a fix does). After one confirmation, `chezmoi apply` runs over the whole source
+script has its state cleared first, as a fix does). After confirmation and any [required package setup](#interactive-setup-after-installation), `chezmoi apply` runs over the whole source
 with the terminal, which also runs every script chezmoi hasn't run yet: on a new machine, all of them. Then every item is
 checked again and the fleet file records it, and the status shows what's done and what's left: manual steps, and anything
 that failed, with why.
@@ -956,7 +1103,7 @@ since nobody is there to choose. `--overwrite-local-changes` replaces them with 
 --force`). To keep yours instead, `chezmoi add` or `chezmoi merge` them into the repo first. If `chezmoi status` itself
 fails, setup applies nothing, as it can't tell what would be lost.
 
-`hermitcrab setup` exits 0 when everything is set up apart from manual steps, items that don't apply to this machine, and
+`hermitcrab setup` exits 0 when everything is set up apart from optional manual steps, items that don't apply to this machine, and
 items that wait on a person this session can't stand in for: official Python on Windows in a session that isn't elevated,
 whose install manager an administrator installs once (`NeedsPerson`; see Toolchains). The closing summary names each of the
 last kind with what that person runs, so exit 0 never hides one. One that's also drifted by another install of its runtime

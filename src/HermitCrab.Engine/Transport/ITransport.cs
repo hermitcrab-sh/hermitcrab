@@ -29,6 +29,10 @@ public interface ITransport
     /// half-written file.</summary>
     Task WriteFileAsync(string path, string contents, CancellationToken ct = default);
 
+    /// <summary>Run with a private, empty directory on the target and discard it on every exit.</summary>
+    Task<T> WithTempDirectoryAsync<T>(Func<string, Task<T>> action) =>
+        throw new NotSupportedException("This transport cannot isolate a package stage.");
+
     /// <summary>Remove the file if it exists. A missing file is not an error.</summary>
     Task DeleteFileAsync(string path, CancellationToken ct = default);
 }

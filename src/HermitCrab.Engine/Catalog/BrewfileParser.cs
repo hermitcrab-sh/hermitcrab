@@ -17,10 +17,13 @@ public static partial class BrewfileParser
     [GeneratedRegex("""^\s*(?<word>[a-z_]+)\s*\(?\s*(?<q>["'])(?<name>(?:(?!\k<q>).)+)\k<q>""")]
     private static partial Regex Entry();
 
-    public static NativeSource Parse(string brewfile, string name = "Brewfile")
+    public static NativeSource Parse(string brewfile, string name = "Brewfile") =>
+        new(NativeSourceKind.Brewfile, name, [.. Declarations(brewfile).DistinctBy(e => e.Id, StringComparer.OrdinalIgnoreCase)]);
+
+    // The catalog groups entries by name, but a stage needs each original declaration, including
+    // a formula and cask that share a name.
+    internal static IEnumerable<NativeEntry> Declarations(string brewfile)
     {
-        var entries = new List<NativeEntry>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var lines = brewfile.Split('\n');
 
         for (var i = 0; i < lines.Length; i++)
@@ -33,20 +36,18 @@ public static partial class BrewfileParser
 
             var word = match.Groups["word"].Value;
             var id = match.Groups["name"].Value.Trim();
-            if (id.Length == 0 || !seen.Add(id))
+            if (id.Length == 0)
             {
                 continue;
             }
 
-            entries.Add(new NativeEntry(id)
+            yield return new NativeEntry(id)
             {
                 Subtype = word,
                 Location = new SourceLocation(i + 1, match.Groups["word"].Index + 1),
                 // Mac App Store installs need a logged-in desktop session (the spec's macOS caveat).
                 Session = word == "mas" ? SessionRequirement.Local : SessionRequirement.Any,
-            });
+            };
         }
-
-        return new NativeSource(NativeSourceKind.Brewfile, name, entries);
     }
 }

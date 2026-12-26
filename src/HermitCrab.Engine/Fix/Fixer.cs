@@ -213,6 +213,16 @@ public sealed class Fixer
         return ApplyWithTerminalAsync(plan, context, [.. tty, "apply", .. force], ct);
     }
 
+    // Package prerequisites use setup's overwrite and terminal policy, even if the plan includes mise's config.
+    internal static Task<FixOutcome> ApplyPrerequisitesAsync(FixPlan plan, CheckContext context, bool terminal, bool overwrite, CancellationToken ct)
+    {
+        string[] tty = terminal ? [] : ["--no-tty"];
+        string[] force = overwrite ? ["--force"] : [];
+        return plan.IsEmpty
+            ? Task.FromResult(new FixOutcome(true, "Nothing to install.", ""))
+            : ApplyWithTerminalAsync(plan, context, [.. tty, "apply", .. force, .. plan.Actions.Select(a => a.Target)], ct);
+    }
+
     /// <summary>Apply the plan as <see cref="ApplyAsync"/> does, with the terminal: chezmoi's and the scripts' output goes
     /// straight to it, and an installer's question or password prompt reaches the person there. Only from a plain
     /// terminal, never the TUI, and only for a plan the person has already said yes to.</summary>

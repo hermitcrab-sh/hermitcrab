@@ -36,21 +36,13 @@ public sealed class SettingBackend : IBackend
 
     private static async Task<ItemResult> CheckOneAsync(CatalogItem item, CheckContext context, CancellationToken ct)
     {
-        var script = item.Item.Check!;
-        var request = ShellCommand.For(context.Target, script) with
+        if (item.Item.SetupWait)
         {
-            WorkingDirectory = context.SourceDirectory,
-            Timeout = CheckTimeout,
-        };
-
-        var result = await context.Transport.RunAsync(request, ct).ConfigureAwait(false);
-        if (result.Failure == CliFailure.NotStarted && context.Target.Os == Transport.TargetOs.Windows)
-        {
-            result = await context.Transport.RunAsync(
-                ShellCommand.WindowsPowerShellFallback(script) with { WorkingDirectory = request.WorkingDirectory, Timeout = request.Timeout },
-                ct).ConfigureAwait(false);
+            return await Checker.CheckSetupAsync(new ItemResult(item, ItemState.Ok, "The check passed."), context, ct).ConfigureAwait(false);
         }
 
+        var script = item.Item.Check!;
+        var result = await ShellCommand.RunAsync(context, script, CheckTimeout, ct).ConfigureAwait(false);
         var output = string.Join('\n', new[] { result.Stdout.Trim(), result.Stderr.Trim() }.Where(s => s.Length > 0));
         var detail = output.Length > 0 ? $"$ {script}\n{output}" : $"$ {script}";
 

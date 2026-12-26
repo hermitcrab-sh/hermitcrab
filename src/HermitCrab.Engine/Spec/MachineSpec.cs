@@ -8,7 +8,7 @@ public sealed record MachineSpec(IReadOnlyList<SpecItem> Items);
 /// <summary>The item kinds. See the spec's kind table for who checks and who fixes each.</summary>
 public enum ItemKind
 {
-    /// <summary>Listed in a backend's native file (Brewfile, WinGet YAML); the spec entry only adds a note.</summary>
+    /// <summary>Listed in a backend's native file. The spec can add a note and first-run setup.</summary>
     Package,
 
     /// <summary>A chezmoi-managed file; the spec entry only adds a note.</summary>
@@ -106,6 +106,23 @@ public sealed record SpecItem(string Id, ItemKind Kind)
     /// <see cref="ItemKind.Toolchain"/> the catalog sets it when the choice lives in one of those files (mise's config, the
     /// WinGet configuration), so that file's backend checks it; the spec never names it there.</summary>
     public PackageBackend? Backend { get; init; }
+
+    /// <summary>Numbered machine setup stages run in ascending order before the ordinary apply.</summary>
+    public int? Stage { get; init; }
+
+    /// <summary>After installation: 0 when configured, 1 when a person still has work to do.</summary>
+    public string? SetupCheck { get; init; }
+
+    /// <summary>Optional command to open the app when the user accepts the setup prompt.</summary>
+    public string? SetupLaunch { get; init; }
+
+    /// <summary>Require a successful setup check before applying the rest of the machine.</summary>
+    public bool SetupWait { get; init; }
+
+    /// <summary>Cloud folder and relative paths to read in order before the next stage.</summary>
+    public string? SyncRoot { get; init; }
+
+    public IReadOnlyList<string> SyncFirst { get; init; } = [];
 
     /// <summary><see cref="ItemKind.Toolchain"/>: the runtime, as <see cref="Toolchains.RuntimeCatalog"/> names it (<c>node</c>).</summary>
     public string? Runtime { get; init; }

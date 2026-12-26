@@ -24,12 +24,15 @@ internal static class BackendTestKit
         results.ToDictionary(r => r.Id, r => (r.State, r.Summary));
 }
 
-/// <summary>A <see cref="FakeTransport"/> whose commands matching <c>hang</c> never answer until they're cancelled, for
+/// <summary>A <see cref="FakeTransport"/> whose commands matching <c>hang</c> wait until released or cancelled, for
 /// checking that a backend neither waits on nor abandons an optional command.</summary>
 internal sealed class HangingTransport(FakeTransport inner, Func<CommandRequest, bool> hang) : ITransport
 {
+    public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     /// <summary>A hanging command's token was cancelled: whoever started it stopped it.</summary>
-    public bool HungCommandCancelled { get; private set; }
+    public bool HungCommandCancelled => Release.Task.IsCanceled;
 
     public Task<TargetInfo> DescribeAsync(CancellationToken ct = default) => inner.DescribeAsync(ct);
 
@@ -40,11 +43,11 @@ internal sealed class HangingTransport(FakeTransport inner, Func<CommandRequest,
             return await inner.RunAsync(request, ct);
         }
 
-        // Set by the cancellation itself, not after the delay unwinds: a backend's awaited CancelAsync waits for its
-        // callbacks, so the flag is true by the time the backend returns. A catch could run after the assertion.
-        using var _ = ct.Register(() => HungCommandCancelled = true);
-        await Task.Delay(Timeout.Infinite, ct);
-        return default;
+        // One callback records cancellation and ends the wait, so neither can race the other.
+        using var _ = ct.Register(() => Release.TrySetCanceled(ct));
+        Started.TrySetResult();
+        await Release.Task;
+        return await inner.RunAsync(request, ct);
     }
 
     /// <summary>Make file reads fail as a permission error does, except the spec repo's own files.</summary>

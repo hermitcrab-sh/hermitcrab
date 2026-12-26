@@ -65,6 +65,27 @@ public sealed class LocalTransport : ITransport
     }
 
     /// <inheritdoc/>
+    public async Task<T> WithTempDirectoryAsync<T>(Func<string, Task<T>> action)
+    {
+        var directory = Directory.CreateTempSubdirectory("hermitcrab-");
+        try
+        {
+            return await action(directory.FullName).ConfigureAwait(false);
+        }
+        finally
+        {
+            try
+            {
+                directory.Delete(recursive: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // WinGet can still have the files open. Preserve the install result or original exception.
+            }
+        }
+    }
+
+    /// <inheritdoc/>
     public Task DeleteFileAsync(string path, CancellationToken ct = default)
     {
         File.Delete(path); // already a no-op for a missing file; throws only for a missing directory

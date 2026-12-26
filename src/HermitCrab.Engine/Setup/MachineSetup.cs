@@ -1,5 +1,6 @@
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Fix;
+using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Transport;
 
@@ -20,6 +21,8 @@ public sealed record MachineSetupPlan(IReadOnlyList<ItemResult> Before, FixPlan 
 {
     /// <summary>Why <see cref="LocalChanges"/> is null.</summary>
     public string? LocalChangesProblem { get; init; }
+
+    internal bool HasPendingScripts { get; init; }
 }
 
 /// <summary>How setting up went.</summary>
@@ -42,20 +45,23 @@ public sealed record MachineSetupOutcome(FixOutcome Apply, IReadOnlyList<ItemRes
 
     public IReadOnlyList<ItemResult> Manual => [.. After.Where(r => r.State == ItemState.Manual)];
 
-    /// <summary>chezmoi finished, and nothing but manual steps is left.</summary>
-    public bool Ok => Apply.Ok && Left.Count == 0;
+    public ItemResult? PausedFor { get; init; }
+
+    /// <summary>chezmoi finished, and nothing but optional manual steps is left.</summary>
+    public bool Ok => Apply.Ok && PausedFor is null && Left.Count == 0;
 
     /// <summary>The result in a line: counts by state, as the status screen shows them.</summary>
-    public string Summary => $"{(Apply.Ok ? "Set up" : Apply.Summary.TrimEnd('.'))}. " + string.Join(", ", ItemStates.DisplayOrder
+    public string Summary => PausedFor is { } package
+        ? $"Setup paused for {package.Id}. {package.Summary} Run setup again to continue."
+        : $"{(Apply.Ok ? "Set up" : Apply.Summary.TrimEnd('.'))}. " + string.Join(", ", ItemStates.DisplayOrder
         .Select(state => (state, count: After.Count(r => r.State == state)))
         .Where(c => c.count > 0)
         .Select(c => $"{c.count} {c.state.Label()}")) + ".";
 }
 
 /// <summary>
-/// "Set up this machine": everything the repo describes, applied through one <c>chezmoi apply</c>. Packages, mise and the
-/// toolchains, dotfiles and settings all come from chezmoi as they always do; this only runs the whole of it at once, in
-/// chezmoi's order (<see cref="ScriptOrder"/>), and checks every item afterwards.
+/// "Set up this machine": apply required package targets first when they need interactive setup, then the whole
+/// source in chezmoi's order (<see cref="ScriptOrder"/>), and check every item afterwards.
 ///
 /// <para>The apply has the terminal (<see cref="Fixer.ApplyAllAsync"/>), because Homebrew's casks and the macOS
 /// <c>.pkg</c> toolchain installers ask for a password through <c>sudo</c>. So it runs from <c>hermitcrab setup</c>, or
@@ -68,9 +74,12 @@ public static class MachineSetup
     public static async Task<MachineSetupPlan> PlanAsync(Workspace workspace, CancellationToken ct = default)
     {
         var before = await CheckAllAsync(workspace, ct).ConfigureAwait(false);
-        var fix = await new Fixer { WithTerminal = true }.PlanAsync(before, workspace.Context, ct).ConfigureAwait(false);
-        var (changes, problem) = await LocalChangesAsync(workspace.Context, ct).ConfigureAwait(false);
-        return new MachineSetupPlan(before, fix, changes) { LocalChangesProblem = problem };
+        // Numbered packages use an isolated subset. Planning them against the shared installer would
+        // promise a full batch and could clear its state even when no unstaged item needs it.
+        var fix = await new Fixer { WithTerminal = true }.PlanAsync(
+            before.Where(r => r.Item.Item.Stage is null), workspace.Context, ct).ConfigureAwait(false);
+        var (changes, problem, scripts) = await InspectAsync(workspace.Context, ct).ConfigureAwait(false);
+        return new MachineSetupPlan(before, fix, changes) { LocalChangesProblem = problem, HasPendingScripts = scripts };
     }
 
     /// <summary>
@@ -86,19 +95,28 @@ public static class MachineSetup
     /// </summary>
     public static async Task<(IReadOnlyList<LocalChange>? Changes, string? Problem)> LocalChangesAsync(CheckContext context, CancellationToken ct = default)
     {
+        var (changes, problem, _) = await InspectAsync(context, ct).ConfigureAwait(false);
+        return (changes, problem);
+    }
+
+    private static async Task<(IReadOnlyList<LocalChange>? Changes, string? Problem, bool Scripts)> InspectAsync(
+        CheckContext context, CancellationToken ct)
+    {
         var status = await ChezmoiAsync(context, ["status"], ct).ConfigureAwait(false);
         var dump = status.Ok ? await ChezmoiAsync(context, ["state", "dump", "--format=json"], ct).ConfigureAwait(false) : default;
         var state = dump.Ok ? ChezmoiState.Parse(dump.Stdout) : null;
         if (!status.Ok || state is null)
         {
             var why = !status.Ok ? status : dump;
-            return (null, BackendResults.FirstLine(why.Message("chezmoi gave no answer")));
+            return (null, BackendResults.FirstLine(why.Message("chezmoi gave no answer")), false);
         }
 
         var written = state.EntryKeys.Select(k => k.Replace('\\', '/')).ToList();
         var changes = new List<LocalChange>();
+        var scripts = false;
         foreach (var line in status.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r')))
         {
+            scripts |= line.Length >= 4 && line[1] == 'R';
             if (line.Length < 4 || line[1] is ' ' or 'A' or 'R')
             {
                 continue;
@@ -115,7 +133,7 @@ public static class MachineSetup
             }
         }
 
-        return (changes, null);
+        return (changes, null, scripts);
     }
 
     /// <summary>Apply everything, check every item again, and record where the machine stands in its fleet file. With
@@ -126,10 +144,84 @@ public static class MachineSetup
     /// before the check: <paramref name="currentPath"/> is this process's.</summary>
     public static async Task<MachineSetupOutcome> ApplyAsync(
         Workspace workspace, MachineSetupPlan plan, bool terminal, bool overwrite = false, Action<string>? onStep = null, CancellationToken ct = default,
-        string? currentPath = null, Action<string>? usePath = null)
+        string? currentPath = null, Action<string>? usePath = null, ISetupHost? packageHost = null)
     {
+        var remaining = plan.Fix;
+        var context = workspace.Context;
+        var current = plan.Before;
+        var stages = current.Where(r => r.Item.Item.Stage.HasValue && RequiredHere(r, context))
+            .Select(r => r.Item.Item.Stage!.Value).Distinct().Order().ToList();
+        foreach (var number in stages)
+        {
+            ct.ThrowIfCancellationRequested();
+            var members = current.Where(r => r.Item.Item.Stage == number && RequiredHere(r, context)).ToList();
+            if (!members.Any(NeedsPreparation))
+            {
+                continue;
+            }
+
+            onStep?.Invoke($"Stage {number}: {string.Join(", ", members.Select(r => r.Id))}");
+            if (members.Any(r => r.State is ItemState.CantCheckHere or ItemState.CheckFailed))
+            {
+                return await FinishAsync(workspace, new FixOutcome(true, "Stage not started.", ""), current,
+                    null, ct, requiredOnly: true, stage: number).ConfigureAwait(false);
+            }
+
+            var packages = members.Where(r => r.Item.Kind == ItemKind.Package && r.State.IsFixable()).ToList();
+            var install = new FixOutcome(true, "Already installed.", "");
+            if (packages.Count > 0)
+            {
+                // Keep satisfied WinGet dependencies in the same file for DSC to resolve on resume.
+                var inputs = members.Where(r => r.Item.Kind == ItemKind.Package
+                    && packages.Any(p => p.Item.Native?.File == r.Item.Native?.File));
+                install = await PackageStage.InstallAsync(context, inputs, terminal, ct).ConfigureAwait(false);
+                if (!install.Ok)
+                {
+                    return await FinishAsync(workspace, install, await CheckAllAsync(workspace, ct).ConfigureAwait(false),
+                        null, ct).ConfigureAwait(false);
+                }
+
+                var updated = new Dictionary<Catalog.CatalogItem, ItemResult>(ReferenceEqualityComparer.Instance);
+                await foreach (var result in workspace.CheckAsync(members.Select(r => r.Item), ct).ConfigureAwait(false))
+                {
+                    updated[result.Item] = result;
+                }
+
+                current = [.. current.Select(r => updated.GetValueOrDefault(r.Item, r))];
+            }
+
+            var stage = await FinishAsync(workspace, install, current, packageHost, ct, requiredOnly: true, stage: number, progress: onStep).ConfigureAwait(false);
+            if (stage.PausedFor is not null)
+            {
+                return stage;
+            }
+
+            current = stage.After;
+        }
+
+        if (current.Any(r => r.Item.Item.Stage is null && RequiredHere(r, context) && NeedsPreparation(r)))
+        {
+            var first = remaining.Actions.Where(a => a.Items.Any(i => i.Item is { SetupWait: true, Stage: null })).ToList();
+            if (first.Count > 0)
+            {
+                onStep?.Invoke("Installing required packages before the rest of setup…");
+            }
+
+            var install = await Fixer.ApplyPrerequisitesAsync(new FixPlan(first, []), workspace.Context, terminal, overwrite, ct).ConfigureAwait(false);
+            var results = first.Count == 0 ? current : await CheckAllAsync(workspace, ct).ConfigureAwait(false);
+            var stage = await FinishAsync(workspace, install, results, packageHost, ct, requiredOnly: true, progress: onStep).ConfigureAwait(false);
+            if (!install.Ok || stage.PausedFor is not null)
+            {
+                return stage;
+            }
+
+            // Keep chezmoi's new run_onchange_ state so the full apply doesn't reinstall these packages.
+            remaining = remaining with { Actions = [.. remaining.Actions.Except(first)] };
+        }
+
+        ct.ThrowIfCancellationRequested();
         onStep?.Invoke("Running chezmoi apply. Installers may ask for your password.");
-        var apply = await new Fixer { WithTerminal = true }.ApplyAllAsync(plan.Fix, workspace.Context, terminal, overwrite, ct).ConfigureAwait(false);
+        var apply = await new Fixer { WithTerminal = true }.ApplyAllAsync(remaining, workspace.Context, terminal, overwrite, ct).ConfigureAwait(false);
 
         // Checked as a new shell would see the machine, not with the PATH this process had before the apply.
         if (usePath is not null
@@ -141,8 +233,98 @@ public static class MachineSetup
         // Checked whether or not chezmoi finished: a failed apply has usually done most of its work.
         onStep?.Invoke("Checking every item again…");
         var after = await CheckAllAsync(workspace, ct).ConfigureAwait(false);
-        await workspace.RecordAsync(after, DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
-        return new MachineSetupOutcome(apply, after);
+        return await FinishAsync(workspace, apply, after, packageHost, ct, afterFullApply: true).ConfigureAwait(false);
+    }
+
+    internal static bool PendingSetup(ItemResult result) =>
+        result is { State: ItemState.Manual, Item.Item.SetupCheck: not null };
+
+    // Even a configured app can have online-only files. Request them once per setup, never on status.
+    internal static bool NeedsPreparation(ItemResult result) =>
+        NeedsSetup(result) || result.Item.Item.SyncFirst.Count > 0;
+
+    internal static bool NeedsSetup(ItemResult result) =>
+        result.State != ItemState.Ok && (result.State != ItemState.Manual || result.Item.Item.SetupWait);
+
+    // An OS or profile mismatch is irrelevant, but an unavailable desktop or disabled backend cannot prove readiness.
+    internal static bool RequiredHere(ItemResult result, CheckContext context) =>
+        (result.Item.Item.SetupWait || result.Item.Item.Stage.HasValue)
+        && Applicability.WhyNot(result.Item.Item with { Session = SessionRequirement.Any }, context.Target, context.Profile) is null;
+
+    // Also reached when the app was installed earlier and only first-run setup remains.
+    internal static async Task<MachineSetupOutcome> FinishAsync(Workspace workspace, FixOutcome apply,
+        IReadOnlyList<ItemResult> results, ISetupHost? host, CancellationToken ct, bool requiredOnly = false, int? stage = null,
+        bool afterFullApply = false, Action<string>? progress = null)
+    {
+        var context = workspace.Context;
+        var after = results.ToArray();
+        ItemResult? paused = null;
+        if (apply.Ok)
+        {
+            var interactive = host is { HasTerminal: true } && context.Target.HasDesktopSession;
+            foreach (var i in Enumerable.Range(0, after.Length).OrderByDescending(i => after[i].Item.Item.SetupWait)
+                .ThenBy(i => after[i].Item.Item.Stage ?? int.MaxValue))
+            {
+                var required = RequiredHere(after[i], context);
+                if (requiredOnly && (!required || after[i].Item.Item.Stage != stage))
+                {
+                    continue;
+                }
+
+                if (interactive && PendingSetup(after[i]) && (!requiredOnly || after[i].Item.Item.SetupWait))
+                {
+                    after[i] = await PromptAsync(after[i], context, host!, ct).ConfigureAwait(false);
+                }
+
+                if (!afterFullApply && required && after[i].State == ItemState.Ok && after[i].Item.Item.SyncFirst.Count > 0)
+                {
+                    after[i] = await SyncFirst.ReadAsync(after[i], context, interactive ? host : null, progress, ct).ConfigureAwait(false);
+                }
+
+                if (required && !afterFullApply && NeedsSetup(after[i]))
+                {
+                    paused = after[i];
+                    break;
+                }
+            }
+        }
+
+        if (!requiredOnly || paused is not null || !apply.Ok)
+        {
+            await workspace.RecordAsync(after, DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
+        }
+
+        return new MachineSetupOutcome(apply, after) { PausedFor = paused };
+    }
+
+    private static async Task<ItemResult> PromptAsync(ItemResult package, CheckContext context, ISetupHost host, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        host.Say($"== {package.Id}. {package.Summary}");
+        if (package.Item.Item.SetupLaunch is { } launch)
+        {
+            host.Say(Processes.ToolText.Clean(launch.Trim()));
+            if (host.Confirm($"Open {package.Id} with this command?"))
+            {
+                var result = await ShellCommand.RunAsync(context, launch, SettingBackend.CheckTimeout, ct).ConfigureAwait(false);
+                if (!result.Ok)
+                {
+                    host.Say($"Couldn't open {package.Id}: {BackendResults.Why(result, "The launcher")} Open it by hand.");
+                }
+            }
+        }
+
+        var current = package;
+        var later = package.Item.Item.SetupWait ? "pause setup" : "leave it for later";
+        while (PendingSetup(current) && host.Confirm($"Check {package.Id} again? Finish in the app first, or answer no to {later}."))
+        {
+            ct.ThrowIfCancellationRequested();
+            // The package is installed. Repeating winget configure test would check the entire file again.
+            current = await Checker.CheckSetupAsync(package, context, ct).ConfigureAwait(false);
+            host.Say($"  {package.Id}: {current.State.Label()}. {current.Summary}");
+        }
+
+        return current;
     }
 
     private static Task<Processes.CliResult> ChezmoiAsync(CheckContext context, IReadOnlyList<string> arguments, CancellationToken ct) =>

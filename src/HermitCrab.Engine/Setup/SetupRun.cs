@@ -1,4 +1,5 @@
 using HermitCrab.Engine.Backends;
+using HermitCrab.Engine.Fix;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Transport;
@@ -41,7 +42,7 @@ public sealed record SetupOptions(
 
 /// <summary>
 /// A clean machine to set up, from a plain terminal: HermitCrab's prerequisites, the spec repo, the package scripts' order,
-/// the shell's lines, and one <c>chezmoi apply</c> of everything, then where every item stands. <c>hermitcrab setup</c>
+/// the shell's lines, required package setup and a full <c>chezmoi apply</c>, then where every item stands. <c>hermitcrab setup</c>
 /// runs all of it; the TUI runs <see cref="PrerequisitesAsync"/> before it starts, and hands the terminal over for
 /// <see cref="MachineAsync(Workspace,SetupOptions,CancellationToken)"/>, since both run installers that ask for a password.
 ///
@@ -248,31 +249,67 @@ public sealed class SetupRun(ITransport transport, ISetupHost host)
             host.Say($"  {refused.Id}: {refused.Summary}");
         }
 
-        int code;
-        if (plan.Fix.IsEmpty && plan.Before.All(r => r.State is ItemState.Ok or ItemState.Manual or ItemState.CantCheckHere))
+        var code = Left;
+        MachineSetupOutcome? outcome = null;
+        var packageHost = options.Yes ? null : host;
+        var required = plan.Before.Where(r => MachineSetup.RequiredHere(r, workspace.Context)).ToList();
+        foreach (var stage in required.Where(r => r.Item.Item.Stage.HasValue).GroupBy(r => r.Item.Item.Stage).OrderBy(g => g.Key))
         {
-            host.Say("Everything is already as the repo says; there's nothing to apply.");
-            code = Done;
+            host.Say($"  Stage {stage.Key}: {string.Join(", ", stage.Select(r => r.Id))}");
         }
-        else if (!MayReplaceLocalChanges(plan, options))
+
+        foreach (var package in required.Where(r => r.Item.Item.Stage is null && MachineSetup.NeedsSetup(r)))
         {
-            code = Left;
+            host.Say($"  Required before continuing: {package.Id}. {package.Summary}");
         }
-        else if (options.Yes || host.Confirm("Run chezmoi apply for all of it? It also runs every script chezmoi hasn't run yet, and installers may ask for your password."))
+
+        foreach (var item in required.Where(r => r.Item.Item.SyncFirst.Count > 0))
         {
-            var outcome = await MachineSetup.ApplyAsync(workspace, plan, host.HasTerminal, options.OverwriteLocalChanges, host.Say, ct,
-                currentPath: host.Path, usePath: p => host.Path = p).ConfigureAwait(false);
+            host.Say($"  Read before continuing: {item.Id} · {string.Join(", ", item.Item.Item.SyncFirst)}");
+        }
+
+        // A resumed setup may have only unrun chezmoi scripts left, with no corresponding catalog item.
+        var scriptsLeft = required.Count > 0 && plan.HasPendingScripts;
+        if (!scriptsLeft && plan.Fix.IsEmpty && plan.Before.All(r => r.State is ItemState.Ok or ItemState.Manual or ItemState.CantCheckHere))
+        {
+            if (plan.Before.Any(MachineSetup.PendingSetup) || required.Any(MachineSetup.NeedsPreparation))
+            {
+                outcome = await MachineSetup.FinishAsync(workspace, new FixOutcome(true, "Nothing to apply.", ""),
+                    plan.Before, packageHost, ct, progress: host.Say).ConfigureAwait(false);
+            }
+            else
+            {
+                host.Say("Everything is already as the repo says; there's nothing to apply.");
+                code = Done;
+            }
+        }
+        else if (MayReplaceLocalChanges(plan, options)
+            && (options.Yes || host.Confirm(required.Any(r => r.Item.Item.Stage.HasValue)
+                ? "Run these stages through chezmoi, then apply the whole source? Installers may ask for your password."
+                : "Run chezmoi apply for all of it? It also runs every script chezmoi hasn't run yet, and installers may ask for your password.")))
+        {
+            outcome = await MachineSetup.ApplyAsync(workspace, plan, host.HasTerminal, options.OverwriteLocalChanges, host.Say, ct,
+                currentPath: host.Path, usePath: p => host.Path = p, packageHost: packageHost).ConfigureAwait(false);
+        }
+        else
+        {
+            host.Say("Nothing was applied.");
+        }
+
+        if (outcome is not null)
+        {
             Outcome = outcome;
             host.Say("");
             host.Say(outcome.Summary);
-            foreach (var left in outcome.Left)
+            foreach (var left in outcome.Left.Where(r => r != outcome.PausedFor))
             {
                 host.Say($"  left: {left.Id} is {left.State.Label()}. {left.Summary}");
             }
 
-            foreach (var manual in outcome.Manual)
+            foreach (var manual in outcome.Manual.Where(r => r != outcome.PausedFor))
             {
-                host.Say($"  by hand: {manual.Id}{(manual.Item.Item.Note is { Length: > 0 } note ? $". {note}" : "")}");
+                var instruction = MachineSetup.PendingSetup(manual) ? manual.Summary : manual.Item.Item.Note;
+                host.Say($"  by hand: {manual.Id}{(instruction is { Length: > 0 } ? $". {instruction}" : "")}");
             }
 
             // These don't fail setup, so each is named with what its person runs: the fix plan's refusal gives the
@@ -284,11 +321,6 @@ public sealed class SetupRun(ITransport transport, ISetupHost host)
             }
 
             code = outcome.Ok ? Done : Left;
-        }
-        else
-        {
-            host.Say("Nothing was applied.");
-            code = Left;
         }
 
         if (shellNote is not null)

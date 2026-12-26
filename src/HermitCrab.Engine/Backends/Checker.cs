@@ -125,11 +125,19 @@ public sealed class Checker(IReadOnlyList<IBackend> backends)
 
         // Hold the backend to its contract: one result per item it was given, and none for items it wasn't.
         var answered = new HashSet<CatalogItem>(ReferenceEqualityComparer.Instance);
+        var pending = new List<ItemResult>();
         foreach (var result in results)
         {
             if (items.Contains(result.Item, ReferenceEqualityComparer.Instance) && answered.Add(result.Item))
             {
-                await writer.WriteAsync(result, ct).ConfigureAwait(false);
+                if (result is { State: ItemState.Ok, Item.Kind: ItemKind.Package, Item.Item.SetupCheck: not null })
+                {
+                    pending.Add(result);
+                }
+                else
+                {
+                    await writer.WriteAsync(result, ct).ConfigureAwait(false);
+                }
             }
         }
 
@@ -138,6 +146,40 @@ public sealed class Checker(IReadOnlyList<IBackend> backends)
             await writer.WriteAsync(
                 new ItemResult(item, ItemState.CheckFailed, $"The {backend.Name} check gave no answer for this item."), ct).ConfigureAwait(false);
         }
+
+        foreach (var package in pending)
+        {
+            var verdict = await CheckSetupAsync(package, context, ct).ConfigureAwait(false);
+            await writer.WriteAsync(verdict, ct).ConfigureAwait(false);
+        }
+    }
+
+    internal static async Task<ItemResult> CheckSetupAsync(ItemResult package, CheckContext context, CancellationToken ct)
+    {
+        Processes.CliResult check;
+        try
+        {
+            check = await ShellCommand.RunAsync(context, package.Item.Item.SetupCheck!, SettingBackend.CheckTimeout, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return package with { State = ItemState.CheckFailed, Summary = $"Setup check failed: {BackendResults.FirstLine(ex.Message)}" };
+        }
+
+        if (check.Ok)
+        {
+            var summary = package.Item.Kind == ItemKind.Package ? "Installed and set up." : "Set up.";
+            return package.State == ItemState.Ok ? package : package with { State = ItemState.Ok, Summary = summary };
+        }
+
+        if (check.ExitCode == 1)
+        {
+            var instruction = check.Message(package.Item.Item.Note ?? "Finish setup in the app.");
+            var prefix = package.Item.Kind == ItemKind.Package ? "Installed. " : "";
+            return package with { State = ItemState.Manual, Summary = prefix + BackendResults.FirstLine(instruction) };
+        }
+
+        return package with { State = ItemState.CheckFailed, Summary = $"Setup check: {BackendResults.Why(check, "The setup check")}" };
     }
 
     private static int IndexOf(ItemState state)

@@ -137,6 +137,25 @@ internal sealed class FakeTransport : ITransport
         lock (_gate) { _files[path] = contents; }
     }
 
+    public async Task<T> WithTempDirectoryAsync<T>(Func<string, Task<T>> action)
+    {
+        var path = $"temp-{Guid.NewGuid():N}";
+        try
+        {
+            return await action(path);
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                foreach (var key in _files.Keys.Where(k => k.StartsWith(path, StringComparison.Ordinal)).ToArray())
+                {
+                    _files.Remove(key);
+                }
+            }
+        }
+    }
+
     public Task DeleteFileAsync(string path, CancellationToken ct = default)
     {
         lock (_gate) { _files.Remove(path); }

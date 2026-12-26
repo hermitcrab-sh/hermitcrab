@@ -123,6 +123,38 @@ public sealed class CheckerTests
     }
 
     [TestMethod]
+    [Timeout(TestTimeoutMs)]
+    public async Task Ordinary_package_results_stream_before_account_checks()
+    {
+        var packages = new ScriptedBackend("brew", ItemKind.Package);
+        packages.Release.SetResult();
+        var cloud = Item(new SpecItem("cloud", ItemKind.Package) { Backend = PackageBackend.Brew, SetupCheck = "ready" });
+        var editor = Item(new SpecItem("editor", ItemKind.Package) { Backend = PackageBackend.Brew });
+        var fake = new FakeTransport().Expect(c => c.Arguments.Contains("ready"), Results.Fail("Sign in."));
+        var transport = new HangingTransport(fake, c => c.Arguments.Contains("ready"));
+        var context = Context(fake) with { Transport = transport };
+        await using var results = new Checker([packages]).CheckAsync([cloud, editor], context).GetAsyncEnumerator();
+
+        var first = results.MoveNextAsync().AsTask();
+        try
+        {
+            await transport.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            (await first.WaitAsync(TimeSpan.FromSeconds(5))).Should().BeTrue();
+            results.Current.Item.Should().BeSameAs(editor);
+            results.Current.State.Should().Be(ItemState.Ok);
+        }
+        finally
+        {
+            transport.Release.TrySetResult();
+        }
+
+        (await results.MoveNextAsync()).Should().BeTrue();
+        results.Current.Item.Should().BeSameAs(cloud);
+        results.Current.State.Should().Be(ItemState.Manual);
+        (await results.MoveNextAsync()).Should().BeFalse();
+    }
+
+    [TestMethod]
     public async Task CheckAll_groups_results_the_way_a_status_list_shows_them()
     {
         var mixed = new ScriptedBackend("setting", ItemKind.Setting)
