@@ -37,6 +37,7 @@ public sealed partial class AddItemView : UserControl
         CheckBox.GotFocus += (_, _) => Follow(AddItemField.Check);
         SetBox.GotFocus += (_, _) => Follow(AddItemField.Set);
         VersionBox.GotFocus += (_, _) => Follow(AddItemField.Version);
+        FolderPathBox.GotFocus += (_, _) => Follow(AddItemField.FolderPath);
     }
 
     public void Show(AddItemViewModel? form)
@@ -106,6 +107,8 @@ public sealed partial class AddItemView : UserControl
         Mark(PackageLabel, PackageFrame, at == AddItemField.Package);
         DestinationLabel.Classes.Set("editing", at == AddItemField.Destination);
         Mark(LibraryLabel, LibraryFrame, at == AddItemField.Library);
+        FolderLabel.Classes.Set("editing", at == AddItemField.Folder);
+        Mark(FolderPathLabel, FolderPathFrame, at == AddItemField.FolderPath);
     }
 
     private static void Mark(TextBlock label, Border frame, bool on)
@@ -123,6 +126,7 @@ public sealed partial class AddItemView : UserControl
             AddItemField.Check => CheckBox,
             AddItemField.Set => SetBox,
             AddItemField.Version => VersionBox,
+            AddItemField.FolderPath => FolderPathBox,
             _ => null,
         };
         if (box is not null)

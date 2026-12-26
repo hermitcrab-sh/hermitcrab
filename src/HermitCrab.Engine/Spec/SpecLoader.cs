@@ -414,10 +414,9 @@ public static class SpecLoader
             }
             else if (!WindowsFolders.IsValidPath(path))
             {
-                Error($"{label}: `path` must be a whole Windows path, such as C:\\Data\\{WindowsFolders.Display(name ?? "documents")}, without \" < > | ? or *.", At(fields["path"].Value));
+                Error($"{label}: `path` must be a whole Windows path, such as C:\\Data\\{WindowsFolders.Display(name ?? "documents")}, without \" < > | ? *, or a control character such as a tab.", At(fields["path"].Value));
             }
-            else if (name == WindowsFolders.Dropbox
-                && !WindowsFolders.Normalize(path)[(WindowsFolders.Normalize(path).LastIndexOf('\\') + 1)..].StartsWith("Dropbox", StringComparison.OrdinalIgnoreCase))
+            else if (name == WindowsFolders.Dropbox && !WindowsFolders.EndsInDropbox(path))
             {
                 Warning($"{label}: Dropbox names its folder itself (Dropbox, inside the folder you choose), so a path that doesn't end in Dropbox is never what it finds.", At(fields["path"].Value));
             }

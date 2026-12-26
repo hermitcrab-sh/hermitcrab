@@ -550,10 +550,11 @@ public sealed class StartupViewTests
         screen.Find("(•) Package").Should().NotBeNull("packages come first");
         screen.Find("(•) Package")!.Value.X.Should().BeLessThan(screen.Find("( ) Toolchain")!.Value.X);
         screen.Find("( ) Toolchain")!.Value.X.Should().BeLessThan(screen.Find("( ) Setting")!.Value.X);
-        screen.Find("( ) Setting")!.Value.X.Should().BeLessThan(screen.Find("( ) Manual")!.Value.X);
+        screen.Find("( ) Setting")!.Value.X.Should().BeLessThan(screen.Find("( ) Folder")!.Value.X);
+        screen.Find("( ) Folder")!.Value.X.Should().BeLessThan(screen.Find("( ) Manual")!.Value.X);
         screen.Find("( ) Manual")!.Value.X.Should().BeLessThan(screen.Find("( ) Wish")!.Value.X);
 
-        await Press(window, 'l', 'l', 'l');
+        await Press(window, 'l', 'l', 'l', 'l');
         await window.WaitFor("(•) Manual");
         await XamlHost.Ui(() => window.Console.Press(Key.Tab));
         await window.WaitFor(_ => XamlHost.Ui(() => TopLevel.GetTopLevel(window.Window)?.FocusManager?.GetFocusedElement() is TextBox).Result, "focus in the Id field");

@@ -83,6 +83,32 @@ public static partial class WindowsFolders
         return text;
     }
 
+    /// <summary>Whether <paramref name="path"/>'s last part is one Dropbox would name its folder: <c>Dropbox</c>, or an
+    /// account's beside another's, <c>Dropbox (Personal)</c>. Dropbox names its folder itself, inside the one chosen in
+    /// the app, so no other path is ever where it is.</summary>
+    public static bool EndsInDropbox(string path)
+    {
+        var text = Normalize(path);
+        return DropboxName().IsMatch(text[(text.LastIndexOf('\\') + 1)..]);
+    }
+
+    /// <summary>The folder <paramref name="path"/> is in (<c>C:\Data</c> for <c>C:\Data\Documents</c>, <c>C:\</c> for
+    /// <c>C:\Documents</c>, <c>\\server\share</c> for <c>\\server\share\Documents</c>), or null when it's a root: a
+    /// drive's, or a share's (<c>\\server\share</c>), whose parent is no folder at all.</summary>
+    public static string? Parent(string path)
+    {
+        var text = Normalize(path);
+        var at = text.LastIndexOf('\\');
+        if (text.StartsWith(@"\\", StringComparison.Ordinal) && text[2..].Count(c => c == '\\') < 2)
+        {
+            return null;   // \\server\share, or less
+        }
+
+        return at < 0 || at == text.Length - 1 ? null
+            : at == 2 && text[1] == ':' ? text[..3]
+            : text[..at];
+    }
+
     /// <summary>What a check runs, in PowerShell: one <c>name=path</c> line per known folder, as Windows records it
     /// (expanded: a fresh profile writes <c>%USERPROFILE%\Documents</c>), then <c>LOCALAPPDATA=</c>, where Dropbox keeps
     /// its <c>info.json</c>. A folder Windows has no record of prints an empty path.</summary>
@@ -229,6 +255,9 @@ public static partial class WindowsFolders
         "if ($failed) { exit 1 }\n"
         + "if ($moved) { Write-Host 'Sign out and back in, so every app sees the new folders.' }\n";
 
-    [GeneratedRegex(@"^(?:[A-Za-z]:[\\/]|\\\\[^\\/""<>|?*\r\n]+\\[^\\/""<>|?*\r\n]+)[^""<>|?*\r\n]*$")]
+    [GeneratedRegex(@"^(?:[A-Za-z]:[\\/]|\\\\[^\\/""<>|?*\x00-\x1F]+\\[^\\/""<>|?*\x00-\x1F]+)[^""<>|?*\x00-\x1F]*$")]
     private static partial Regex PathText();
+
+    [GeneratedRegex(@"^Dropbox(?: \(.+\))?$", RegexOptions.IgnoreCase)]
+    private static partial Regex DropboxName();
 }

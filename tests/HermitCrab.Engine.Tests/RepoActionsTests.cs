@@ -220,6 +220,61 @@ public sealed class RepoActionsTests
         transport.Files[Spec].Should().NotContain("os:").And.NotContain("apply:");
     }
 
+    [TestMethod]
+    public async Task A_folder_is_written_as_the_loader_reads_it_with_its_path_as_typed()
+    {
+        var (actions, transport) = ForSetting(TargetOs.MacOS);
+
+        var result = await actions.AddFolderAsync("documents", @" C:\Data\John's Documents ", "documents-folder", "On the data drive");
+
+        result.Summary.Should().Be(@"Added documents-folder to hermitcrab.yaml. On Windows, f moves Documents to C:\Data\John's Documents.");
+        transport.Files[Spec].Should().Contain(@"path: 'C:\Data\John''s Documents'", "single quotes keep the backslashes readable");
+        var item = SpecLoader.Parse(transport.Files[Spec]).Spec!.Items.Single();
+        (item.Id, item.Kind, item.Folder, item.Path, item.Note).Should().Be(("documents-folder", ItemKind.Folder, "documents", @"C:\Data\John's Documents", "On the data drive"));
+        item.Os.Should().Equal(TargetOs.Windows);
+    }
+
+    [TestMethod]
+    public async Task Dropbox_says_only_dropbox_moves_it()
+    {
+        var (actions, _) = ForSetting(TargetOs.Windows);
+
+        var result = await actions.AddFolderAsync("dropbox", @"D:\Dropbox", "dropbox");
+
+        result.Summary.Should().Be("Added dropbox to hermitcrab.yaml. Only Dropbox moves its folder: on Windows, f says how.");
+    }
+
+    [TestMethod]
+    [DataRow("documents", "", "documents", @"Give it a path, such as C:\Data\Documents.")]
+    [DataRow("documents", @"C:\Data\Documents", " ", "Give it an id first.")]
+    [DataRow("documents", @"Data\Documents", "documents", @"`path` must be a whole Windows path")]
+    [DataRow("documents", "C:\\Data\\Doc\tuments", "documents", @"`path` must be a whole Windows path")]
+    [DataRow("dropbox", @"C:\Data\DropboxBackup", "dropbox", @"end the path in Dropbox, such as C:\Data\DropboxBackup\Dropbox.")]
+    [DataRow("dropbox", @"C:\Data\", "dropbox", @"end the path in Dropbox, such as C:\Data\Dropbox.")]
+    [DataRow("library", @"C:\Data\Library", "library", "library isn't a folder HermitCrab knows; it knows desktop, documents, downloads, music, pictures, videos, dropbox.")]
+    public async Task A_folder_that_cant_be_one_is_refused_and_nothing_is_written(string folder, string path, string id, string problem)
+    {
+        var (actions, transport) = ForSetting(TargetOs.MacOS);
+
+        var result = await actions.AddFolderAsync(folder, path, id);
+
+        result.Problem.Should().Contain(problem);
+        transport.Files[Spec].Should().Be("items: []\n");
+    }
+
+    [TestMethod]
+    public async Task A_folder_the_spec_already_puts_somewhere_is_refused_with_the_loaders_reason()
+    {
+        var (actions, transport) = ForSetting(TargetOs.MacOS);
+        const string Existing = "items:\n  - id: docs\n    kind: folder\n    folder: documents\n    path: 'C:\\Data\\Documents'\n";
+        transport.WithFile(Spec, Existing);
+
+        var result = await actions.AddFolderAsync("documents", @"E:\Documents", "documents-folder");
+
+        result.Problem.Should().Be("Items `docs` and `documents-folder` both put Documents somewhere, on the same machines: give each its own `profiles`, or keep one.");
+        transport.Files[Spec].Should().Be(Existing);
+    }
+
     private static CatalogItem Listed(string id, PackageBackend backend) =>
         new(new SpecItem(id, ItemKind.Package) { Backend = backend }, new NativeEntry(id));
 

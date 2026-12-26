@@ -2,6 +2,7 @@ using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Tests;
+using HermitCrab.Engine.Transport;
 using HermitCrab.Ui.Setup;
 
 namespace HermitCrab.Ui.Tests;
@@ -283,7 +284,7 @@ public sealed class AddItemViewModelTests
         rig.Form.MoveKind(2);
         rig.Form.Focus = AddItemField.Check;
 
-        rig.Form.MoveKind(1);
+        rig.Form.MoveKind(2);
 
         rig.Form.Focus.Should().Be(AddItemField.Note);
         rig.Form.Kind.Kind.Should().Be(ItemKind.Manual);
@@ -296,7 +297,7 @@ public sealed class AddItemViewModelTests
 
         rig.Form.Kinds[1].IsSelected = true;
 
-        rig.Form.Kinds.Select(k => k.IsSelected).Should().Equal(false, true, false, false, false);
+        rig.Form.Kinds.Select(k => k.IsSelected).Should().Equal(false, true, false, false, false, false);
     }
 
     [TestMethod]
@@ -314,16 +315,17 @@ public sealed class AddItemViewModelTests
         rig.Form.InstallerHelp.Should().StartWith("Built for Node");
     }
 
-    /// <summary>John: packages, toolchain, setting, manual, wish; what a new user comes for first is chosen.</summary>
+    /// <summary>John: packages, toolchain, setting, manual, wish; what a new user comes for first is chosen. A
+    /// Windows folder goes with the things HermitCrab does itself, before what only a person does.</summary>
     [TestMethod]
     public void The_kinds_start_with_package_and_end_with_wish()
     {
         var rig = new Rig();
 
-        rig.Form.Kinds.Select(k => k.Kind).Should().Equal(ItemKind.Package, ItemKind.Toolchain, ItemKind.Setting, ItemKind.Manual, ItemKind.Wish);
+        rig.Form.Kinds.Select(k => k.Kind).Should().Equal(ItemKind.Package, ItemKind.Toolchain, ItemKind.Setting, ItemKind.Folder, ItemKind.Manual, ItemKind.Wish);
         rig.Form.Kind.Kind.Should().Be(ItemKind.Package);
         rig.Form.Title.Should().Be("Add a package");
-        rig.Form.Kinds.Select(k => k.Label).Should().Equal("Package", "Toolchain", "Setting", "Manual", "Wish");
+        rig.Form.Kinds.Select(k => k.Label).Should().Equal("Package", "Toolchain", "Setting", "Folder", "Manual", "Wish");
     }
 
     /// <summary>John: which is the preferred setup wasn't clear. The catalog's recommendation is first, chosen and
@@ -518,5 +520,128 @@ public sealed class AddItemViewModelTests
         var item = StatusRig.Catalog(new SpecItem("node", ItemKind.Toolchain) { Runtime = "node", Via = ToolchainInstaller.Fnm, Version = "24" });
 
         new HermitCrab.Ui.Status.ItemViewModel(item).BackendLabel.Should().Be("fnm");
+    }
+
+    private static CatalogItem Folder(string id, string folder, string path) =>
+        StatusRig.Catalog(new SpecItem(id, ItemKind.Folder) { Folder = folder, Path = path, Os = [TargetOs.Windows] });
+
+    [TestMethod]
+    public async Task A_folder_is_picked_from_the_row_given_a_path_and_written()
+    {
+        var rig = new Rig();
+        rig.Choose(ItemKind.Folder);
+
+        rig.Form.Title.Should().Be("Add a folder");
+        rig.Form.Folders.Select(f => f.Label).Should().Equal("Desktop", "Documents", "Downloads", "Music", "Pictures", "Videos", "Dropbox");
+        rig.Form.Folders.Single(f => f.IsSelected).Label.Should().Be("Documents");
+        (rig.Form.Id, rig.Form.FolderPath, rig.Form.FolderPathPlaceholder).Should().Be(("documents-folder", "", @"C:\Data\Documents"),
+            "with no folder in the spec there's no path to go by, only an example");
+
+        rig.Form.Move(1);
+        rig.Form.Focus.Should().Be(AddItemField.Folder);
+        rig.Form.IsTyping.Should().BeFalse("←→ choose a folder");
+        rig.Form.MoveChoice(1);
+        rig.Form.Folders.Single(f => f.IsSelected).Label.Should().Be("Downloads");
+        rig.Form.Id.Should().Be("downloads-folder", "the suggestion follows the folder");
+        rig.Form.FolderPathLabel.Should().Be("Path: where Downloads goes on Windows");
+
+        rig.Form.Move(1);
+        rig.Form.Focus.Should().Be(AddItemField.FolderPath);
+        rig.Form.IsTyping.Should().BeTrue();
+        rig.Form.FolderPath = @"D:\Downloads";
+        rig.Form.Note = "Off the system drive";
+        await rig.Form.AddAsync();
+
+        rig.Yaml.Should().Contain("id: \"downloads-folder\"").And.Contain("kind: folder").And.Contain("folder: downloads")
+            .And.Contain(@"path: 'D:\Downloads'").And.Contain("note: \"Off the system drive\"");
+        rig.Finished.Should().Equal(@"Added downloads-folder to hermitcrab.yaml. On Windows, f moves Downloads to D:\Downloads.");
+    }
+
+    [TestMethod]
+    public void Moving_through_a_folder_goes_kind_folder_path_id_note()
+    {
+        var rig = new Rig();
+        rig.Choose(ItemKind.Folder);
+        var seen = new List<AddItemField>();
+
+        for (var i = 0; i < 5; i++)
+        {
+            seen.Add(rig.Form.Focus);
+            rig.Form.Move(1);
+        }
+
+        seen.Should().Equal(AddItemField.Kind, AddItemField.Folder, AddItemField.FolderPath, AddItemField.Id, AddItemField.Note);
+        rig.Form.Focus.Should().Be(AddItemField.Kind, "wrapping round");
+    }
+
+    /// <summary>John keeps his folders together, in C:\Data: after the first, each is suggested beside it, starting with
+    /// one the spec doesn't move yet.</summary>
+    [TestMethod]
+    public void With_a_folder_in_the_spec_the_next_one_is_suggested_beside_it()
+    {
+        var rig = new Rig(Folder("docs", "documents", @"C:\Data\Documents"));
+        rig.Choose(ItemKind.Folder);
+
+        rig.Form.Folders.Single(f => f.IsSelected).Label.Should().Be("Desktop", "Documents is moved already");
+        rig.Form.FolderPath.Should().Be(@"C:\Data\Desktop");
+
+        rig.Form.Folder = rig.Form.Folders.Single(f => f.Label == "Dropbox");
+
+        (rig.Form.FolderPath, rig.Form.Id).Should().Be((@"C:\Data\Dropbox", "dropbox-folder"));
+        rig.Form.FolderHelp.Should().Be("Only Dropbox moves its folder: f says how, in the Dropbox app.");
+        rig.Form.FolderPathLabel.Should().Be("Path: where Dropbox keeps it, ending in Dropbox");
+    }
+
+    [TestMethod]
+    public void A_path_the_spec_gives_another_folder_is_never_suggested()
+    {
+        var rig = new Rig(Folder("docs", "documents", @"C:\Data\Desktop"));
+        rig.Choose(ItemKind.Folder);
+
+        rig.Form.Folders.Single(f => f.IsSelected).Label.Should().Be("Desktop");
+        rig.Form.FolderPath.Should().BeEmpty("Documents is at C:\\Data\\Desktop already");
+
+        rig.Form.Folder = rig.Form.Folders.Single(f => f.Label == "Music");
+
+        rig.Form.FolderPath.Should().Be(@"C:\Data\Music");
+    }
+
+    [TestMethod]
+    public void A_path_or_id_of_the_users_own_stays_when_the_folder_changes()
+    {
+        var rig = new Rig(Folder("docs", "documents", @"C:\Data\Documents"));
+        rig.Choose(ItemKind.Folder);
+        rig.Form.FolderPath = @"E:\Desk";
+        rig.Form.Id = "desk";
+
+        rig.Form.Folder = rig.Form.Folders.Single(f => f.Label == "Music");
+
+        (rig.Form.FolderPath, rig.Form.Id).Should().Be((@"E:\Desk", "desk"));
+    }
+
+    [TestMethod]
+    public void Leaving_folder_takes_the_focus_off_its_path_and_its_suggested_id()
+    {
+        var rig = new Rig();
+        rig.Choose(ItemKind.Folder);
+        rig.Form.Focus = AddItemField.FolderPath;
+
+        rig.Choose(ItemKind.Manual);
+
+        rig.Form.Focus.Should().Be(AddItemField.Note);
+        rig.Form.Id.Should().BeEmpty("documents-folder was the folder's suggestion");
+    }
+
+    [TestMethod]
+    public async Task A_folder_without_a_path_stays_on_the_form_saying_what_to_type()
+    {
+        var rig = new Rig();
+        rig.Choose(ItemKind.Folder);
+
+        await rig.Form.AddAsync();
+
+        rig.Form.Problem.Should().Be(@"Give it a path, such as C:\Data\Documents.");
+        rig.Finished.Should().BeEmpty();
+        rig.Yaml.Should().Be("items: []\n");
     }
 }

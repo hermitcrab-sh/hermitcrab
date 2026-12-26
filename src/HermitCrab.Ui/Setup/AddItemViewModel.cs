@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
+using HermitCrab.Engine.Folders;
 using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
@@ -29,6 +30,12 @@ public enum AddItemField
 
     /// <summary>A setting's first path: where ↵ opens the settings library.</summary>
     Library,
+
+    /// <summary>A folder item's row of folders: Documents, Downloads, Dropbox...</summary>
+    Folder,
+
+    /// <summary>Where a folder item puts it, on Windows.</summary>
+    FolderPath,
 }
 
 /// <summary>One radio button of the form's kinds. A radio button writes false to the one it replaces, which only
@@ -88,7 +95,7 @@ public sealed partial class AddItemOption(Func<AddItemOption, bool> isSelected, 
 /// <summary>One line of the installer comparison: a fact's name and what the highlighted installer says to it.</summary>
 public sealed record InstallerFact(string Label, string Value);
 
-/// <summary>The Add item screen: a package, toolchain, setting, manual step or wish, without editing <c>hermitcrab.yaml</c>
+/// <summary>The Add item screen: a package, toolchain, setting, Windows folder, manual step or wish, without editing <c>hermitcrab.yaml</c>
 /// or a package file by hand.</summary>
 public sealed partial class AddItemViewModel : ObservableObject
 {
@@ -104,9 +111,18 @@ public sealed partial class AddItemViewModel : ObservableObject
     private readonly Func<PackageSearch> _newSearch;
     private readonly IReadOnlySet<string> _taken;
 
-    /// <summary>The id last suggested for a toolchain: while the Id box still holds it, a new runtime or version
-    /// suggests again.</summary>
+    /// <summary>The id last suggested for a toolchain or a folder: while the Id box still holds it, a new runtime,
+    /// version or folder suggests again.</summary>
     private string? _suggestedId;
+
+    /// <summary>The folder the spec already puts one of Windows' folders in (<c>C:\Data</c>), where the next is suggested.</summary>
+    private readonly string? _folderParent;
+
+    /// <summary>Where the spec puts its folders already: never suggested for another.</summary>
+    private readonly IReadOnlyList<string> _folderPaths;
+
+    /// <summary>The path last suggested for a folder, replaced like <see cref="_suggestedId"/>.</summary>
+    private string? _suggestedPath;
 
     /// <param name="actions">What writes the item.</param>
     /// <param name="finished">The form is over; takes what to tell the user, or null when it was cancelled.</param>
@@ -125,6 +141,7 @@ public sealed partial class AddItemViewModel : ObservableObject
             new(this, ItemKind.Package, "Found by searching, then written to the repo's package list; f installs it."),
             new(this, ItemKind.Toolchain, "A runtime and who installs it. The rest of the repo is written to match; f installs it."),
             new(this, ItemKind.Setting, $"{OsName} only. Set becomes a chezmoi script: f runs it, and so does chezmoi apply."),
+            new(this, ItemKind.Folder, "Windows only: Documents, Downloads and the rest somewhere else; f moves them."),
             new(this, ItemKind.Manual, "A step only you can do, ticked off per machine."),
             new(this, ItemKind.Wish, "Something you'd like set up some day."),
         ];
@@ -133,6 +150,14 @@ public sealed partial class AddItemViewModel : ObservableObject
             .Where(r => r.Offered(actions.TargetOs).Count > 0)
             .Select(r => new AddItemOption(o => ReferenceEquals(o, Runtime), o => Runtime = o, r.Name, r.Id))];
         _runtime = Runtimes[0];
+        Folders = [.. WindowsFolders.Names.Select(n => new AddItemOption(o => ReferenceEquals(o, Folder), o => Folder = o, WindowsFolders.Display(n), n))];
+        // Documents, or the first folder the spec doesn't put anywhere yet, beside the ones it does.
+        var inSpec = actions.SpecFolders;
+        _folder = Folders.FirstOrDefault(f => (string)f.Value == "documents" && !inSpec.Any(i => i.Folder == "documents"))
+            ?? Folders.FirstOrDefault(f => !inSpec.Any(i => i.Folder == (string)f.Value))
+            ?? Folders.First(f => (string)f.Value == "documents");
+        _folderPaths = [.. inSpec.Select(i => i.Path).OfType<string>()];
+        _folderParent = _folderPaths.Select(WindowsFolders.Parent).FirstOrDefault(p => p is not null);
         Offer();
     }
 
@@ -141,6 +166,9 @@ public sealed partial class AddItemViewModel : ObservableObject
     /// <summary>The runtimes this OS can have a toolchain for.</summary>
     public IReadOnlyList<AddItemOption> Runtimes { get; }
 
+    /// <summary>The folders a folder item can move: Windows' own, then Dropbox's.</summary>
+    public IReadOnlyList<AddItemOption> Folders { get; }
+
     /// <summary>Who can install <see cref="Runtime"/> on this OS.</summary>
     public ObservableCollection<AddItemOption> Installers { get; } = [];
 
@@ -148,12 +176,19 @@ public sealed partial class AddItemViewModel : ObservableObject
     public ObservableCollection<Tweak> Matches { get; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsSetting), nameof(ShowsLibrary), nameof(IsToolchain), nameof(IsPackage), nameof(ShowsId), nameof(ShowsVersion), nameof(ShowsDestinations),
-        nameof(VersionLabel), nameof(Title), nameof(IdPlaceholder), nameof(Hint))]
+    [NotifyPropertyChangedFor(nameof(IsSetting), nameof(ShowsLibrary), nameof(IsToolchain), nameof(IsPackage), nameof(IsFolder), nameof(ShowsId), nameof(ShowsVersion),
+        nameof(ShowsDestinations), nameof(VersionLabel), nameof(Title), nameof(IdPlaceholder), nameof(Hint))]
     private AddItemKind _kind;
 
     [ObservableProperty]
     private AddItemOption _runtime;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FolderHelp), nameof(FolderPathLabel), nameof(FolderPathPlaceholder), nameof(IdPlaceholder))]
+    private AddItemOption _folder;
+
+    [ObservableProperty]
+    private string _folderPath = "";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(InstallerHelp), nameof(InstallerFacts), nameof(VersionLabel), nameof(IsFnm))]
@@ -212,6 +247,23 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     public bool IsToolchain => Kind.Kind == ItemKind.Toolchain;
 
+    public bool IsFolder => Kind.Kind == ItemKind.Folder;
+
+    private string ChosenFolder => (string)Folder.Value;
+
+    private bool IsDropbox => ChosenFolder == WindowsFolders.Dropbox;
+
+    /// <summary>What f does about the chosen folder: Windows' own it moves; Dropbox's only Dropbox does.</summary>
+    public string FolderHelp => IsDropbox
+        ? "Only Dropbox moves its folder: f says how, in the Dropbox app."
+        : $"f moves {WindowsFolders.Display(ChosenFolder)} there; what's in the old folder stays where it is.";
+
+    public string FolderPathLabel => IsDropbox
+        ? "Path: where Dropbox keeps it, ending in Dropbox"
+        : $"Path: where {WindowsFolders.Display(ChosenFolder)} goes on Windows";
+
+    public string FolderPathPlaceholder => $"C:\\Data\\{WindowsFolders.Display(ChosenFolder)}";
+
     /// <summary>A package's id is its name in its file, so there's none to type.</summary>
     public bool ShowsId => !IsPackage;
 
@@ -235,7 +287,9 @@ public sealed partial class AddItemViewModel : ObservableObject
         ? "Version: latest, or one mise takes (22, lts, prefix:1.2)"
         : $"Version: {string.Join(", ", Versions)}{(ChosenInstall is { Versions.Count: > 0 } ? "" : ", or another")}";
 
-    public string IdPlaceholder => IsToolchain ? (string)Runtime.Value : "1password-signin";
+    public string IdPlaceholder => IsToolchain ? (string)Runtime.Value : IsFolder ? FolderId : "1password-signin";
+
+    private string FolderId => $"{ChosenFolder}-folder";
 
     private Runtime ChosenRuntime => RuntimeCatalog.Find((string)Runtime.Value)!;
 
@@ -251,7 +305,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     public bool ShowsForm => !IsBrowsing && !IsSearchingPackages;
 
     public bool IsTyping => Focus is not (AddItemField.Kind or AddItemField.Runtime or AddItemField.Installer or AddItemField.FnmDefault
-        or AddItemField.Package or AddItemField.Destination or AddItemField.Library);
+        or AddItemField.Package or AddItemField.Destination or AddItemField.Library or AddItemField.Folder);
 
     public bool HasCatalog => _tweaks.Count > 0;
 
@@ -266,6 +320,7 @@ public sealed partial class AddItemViewModel : ObservableObject
             ItemKind.Toolchain => "Add a toolchain",
             ItemKind.Package => "Add a package",
             ItemKind.Setting => "Add a setting",
+            ItemKind.Folder => "Add a folder",
             ItemKind.Manual => "Add a manual step",
             _ => "Add a wish",
         };
@@ -277,7 +332,7 @@ public sealed partial class AddItemViewModel : ObservableObject
         _ when IsPackage => $"↵ add to {(Destination?.Value as PackageDestination)?.File} · / search again · tab move · esc cancel",
         AddItemField.Library => "↵ or / open the settings library · tab move · esc cancel",
         AddItemField.Kind when ShowsLibrary => "/ settings library · tab move · ←→ kind · ↵ add · esc cancel",
-        AddItemField.Runtime or AddItemField.Installer => "←→ choose · tab move · ↵ add to hermitcrab.yaml · esc cancel",
+        AddItemField.Runtime or AddItemField.Installer or AddItemField.Folder => "←→ choose · tab move · ↵ add to hermitcrab.yaml · esc cancel",
         AddItemField.FnmDefault => "space or ←→ tick · tab move · ↵ add to hermitcrab.yaml · esc cancel",
         _ => "tab move · ←→ kind · ↵ add to hermitcrab.yaml · esc cancel",
     };
@@ -316,6 +371,7 @@ public sealed partial class AddItemViewModel : ObservableObject
             || Focus is AddItemField.Runtime or AddItemField.Installer or AddItemField.FnmDefault && !IsToolchain
             || Focus == AddItemField.Version && !ShowsVersion
             || Focus is AddItemField.Package or AddItemField.Destination && !IsPackage
+            || Focus is AddItemField.Folder or AddItemField.FolderPath && !IsFolder
             || Focus == AddItemField.Id && IsPackage)
         {
             Focus = AddItemField.Note;
@@ -331,13 +387,18 @@ public sealed partial class AddItemViewModel : ObservableObject
             Version = Package?.Ref.Kind == PackageSourceKind.Mise ? "latest" : "";
         }
 
-        if (IsToolchain)
+        if (IsFolder)
+        {
+            SuggestPath();
+        }
+
+        if (IsToolchain || IsFolder)
         {
             Suggest();
         }
         else if (_suggestedId is not null && Id == _suggestedId)
         {
-            // A toolchain's suggestion isn't another kind's id.
+            // A toolchain's or folder's suggestion isn't another kind's id.
             _suggestedId = null;
             Id = "";
         }
@@ -364,8 +425,38 @@ public sealed partial class AddItemViewModel : ObservableObject
         }
     }
 
-    /// <summary>The id the runtime and version suggest (<c>dotnet-10</c>), with <c>-2</c>, <c>-3</c>... when the spec
-    /// has it already, put in the Id box while that's empty or still holds the last suggestion.</summary>
+    // A new folder: its id and path, where those are still the ones suggested.
+    partial void OnFolderChanged(AddItemOption value)
+    {
+        foreach (var folder in Folders)
+        {
+            folder.Refresh();
+        }
+
+        SuggestPath();
+        Suggest();
+    }
+
+    /// <summary>The path beside the one the spec already gives a folder (<c>C:\Data\Downloads</c> once Documents is
+    /// <c>C:\Data\Documents</c>), put in the Path box while that's empty or still holds the last suggestion. With no
+    /// folder in the spec yet there's nothing to go by, and the box shows an example instead; so it does when the path
+    /// beside it is one the spec gives another folder already.</summary>
+    private void SuggestPath()
+    {
+        if (_folderParent is not { } parent || FolderPath.Length > 0 && FolderPath != _suggestedPath)
+        {
+            return;
+        }
+
+        var name = WindowsFolders.Display(ChosenFolder);
+        var path = parent.EndsWith('\\') ? parent + name : $"{parent}\\{name}";
+        _suggestedPath = _folderPaths.Any(p => WindowsFolders.SamePath(p, path)) ? null : path;
+        FolderPath = _suggestedPath ?? "";
+    }
+
+    /// <summary>The id the runtime and version suggest (<c>dotnet-10</c>), or the folder (<c>documents-folder</c>),
+    /// with <c>-2</c>, <c>-3</c>... when the spec has it already, put in the Id box while that's empty or still holds
+    /// the last suggestion.</summary>
     private void Suggest()
     {
         if (Id.Length > 0 && Id != _suggestedId)
@@ -373,7 +464,7 @@ public sealed partial class AddItemViewModel : ObservableObject
             return;   // the user's own
         }
 
-        var id = ChosenRuntime.SuggestedId(Version);
+        var id = IsFolder ? FolderId : ChosenRuntime.SuggestedId(Version);
         var unique = id;
         for (var n = 2; _taken.Contains(unique); n++)
         {
@@ -487,13 +578,14 @@ public sealed partial class AddItemViewModel : ObservableObject
                 AddItemField.Id, AddItemField.Note, AddItemField.Check, AddItemField.Set]
             : IsToolchain && IsFnm ? [AddItemField.Kind, AddItemField.Runtime, AddItemField.Installer, AddItemField.FnmDefault, AddItemField.Version, AddItemField.Id, AddItemField.Note]
             : IsToolchain ? [AddItemField.Kind, AddItemField.Runtime, AddItemField.Installer, AddItemField.Version, AddItemField.Id, AddItemField.Note]
+            : IsFolder ? [AddItemField.Kind, AddItemField.Folder, AddItemField.FolderPath, AddItemField.Id, AddItemField.Note]
             : IsPackage ? [AddItemField.Kind, AddItemField.Package, .. ShowsDestinations ? [AddItemField.Destination] : Array.Empty<AddItemField>(),
                 .. ShowsVersion ? [AddItemField.Version] : Array.Empty<AddItemField>(), AddItemField.Note]
             : [AddItemField.Kind, AddItemField.Id, AddItemField.Note];
         Focus = fields[(Array.IndexOf(fields, Focus) + delta + fields.Length) % fields.Length];
     }
 
-    /// <summary>←→ on whichever row of choices has the keys: the kinds, the runtimes or the installers.</summary>
+    /// <summary>←→ on whichever row of choices has the keys: the kinds, the runtimes, the installers or the folders.</summary>
     public void MoveChoice(int delta)
     {
         switch (Focus)
@@ -506,6 +598,9 @@ public sealed partial class AddItemViewModel : ObservableObject
                 break;
             case AddItemField.Destination when Destinations.Count > 0:
                 Destination = Destinations[Math.Clamp(Destinations.IndexOf(Destination!) + delta, 0, Destinations.Count - 1)];
+                break;
+            case AddItemField.Folder:
+                Folder = Folders[Math.Clamp(Folders.ToList().IndexOf(Folder) + delta, 0, Folders.Count - 1)];
                 break;
             case AddItemField.FnmDefault:
                 FnmDefault = !FnmDefault;
@@ -543,6 +638,7 @@ public sealed partial class AddItemViewModel : ObservableObject
             var result = IsPackage ? await AddPackageAsync()
                 : IsToolchain && ChosenInstall is { } install
                 ? await _actions.AddToolchainAsync((string)Runtime.Value, Via(install), Version, Id, Note, install.Variant, IsFnm && FnmDefault)
+                : IsFolder ? await _actions.AddFolderAsync(ChosenFolder, FolderPath, Id, Note)
                 : await _actions.AddItemAsync(Kind.Kind, Id, Note, Check, Set, _tweak);
             if (result is null)
             {

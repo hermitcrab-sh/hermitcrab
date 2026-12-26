@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Fleet;
+using HermitCrab.Engine.Folders;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Spec;
@@ -454,6 +455,54 @@ public sealed partial class RepoActions(Workspace workspace)
         return new SetupResult(null, script is null
             ? $"Added {id} to {SpecLoader.FileName}."
             : $"Added {id} to {SpecLoader.FileName}, with a chezmoi script that sets it.");
+    }
+
+    /// <summary>The spec's folder items, in its order: what the Add screen suggests the next one from.</summary>
+    public IReadOnlyList<SpecItem> SpecFolders =>
+        [.. workspace.Items.Where(i => i.InSpec && i.Kind == ItemKind.Folder).Select(i => i.Item)];
+
+    /// <summary>Add a <c>folder</c> item to <c>hermitcrab.yaml</c>: <paramref name="folder"/> (one of
+    /// <see cref="WindowsFolders.Names"/>) goes to <paramref name="path"/> on Windows. Checked with the parser that loads
+    /// the spec, so a path Windows can't take, or a folder the spec already puts somewhere, is refused before anything is
+    /// written. A Dropbox path has to end in Dropbox, the folder Dropbox makes inside the one chosen in the app: the loader
+    /// only warns about one that doesn't, but here it's refused, since it's never where Dropbox is.</summary>
+    public async Task<SetupResult> AddFolderAsync(string folder, string path, string id, string? note = null, CancellationToken ct = default)
+    {
+        if (!WindowsFolders.Names.Contains(folder, StringComparer.Ordinal))
+        {
+            return new SetupResult($"{folder} isn't a folder HermitCrab knows; it knows {string.Join(", ", WindowsFolders.Names)}.");
+        }
+
+        var display = WindowsFolders.Display(folder);
+        id = id.Trim();
+        path = path.Trim();
+        if (id.Length == 0)
+        {
+            return new SetupResult("Give it an id first.");
+        }
+
+        if (path.Length == 0)
+        {
+            return new SetupResult($"Give it a path, such as C:\\Data\\{display}.");
+        }
+
+        if (folder == WindowsFolders.Dropbox && WindowsFolders.IsValidPath(path) && !WindowsFolders.EndsInDropbox(path))
+        {
+            return new SetupResult($"Dropbox names its folder itself, Dropbox, inside the one you choose in the app: end the path in Dropbox, such as {path.TrimEnd('\\', '/')}\\Dropbox.");
+        }
+
+        var specPath = BackendResults.Combine(Context.SourceDirectory, SpecLoader.FileName, Context.Target);
+        var yaml = await Context.Transport.ReadFileAsync(specPath, ct).ConfigureAwait(false) ?? "items: []\n";
+        var updated = WithFolder(yaml, id, folder, path, note);
+        if (SpecLoader.Parse(updated, specPath).Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error) is { } error)
+        {
+            return new SetupResult(error.Message);
+        }
+
+        await Context.Transport.WriteFileAsync(specPath, updated, ct).ConfigureAwait(false);
+        return new SetupResult(null, folder == WindowsFolders.Dropbox
+            ? $"Added {id} to {SpecLoader.FileName}. Only Dropbox moves its folder: on Windows, f says how."
+            : $"Added {id} to {SpecLoader.FileName}. On Windows, f moves {display} to {path}.");
     }
 
     /// <summary>A search across this machine's package managers, for <see cref="AddPackageAsync"/> to add what it finds.</summary>
@@ -1143,6 +1192,24 @@ public sealed partial class RepoActions(Workspace workspace)
             text.Append($"\n    tweak: {Quote(tweak)}");
         }
 
+        if (!string.IsNullOrWhiteSpace(note))
+        {
+            text.Append($"\n    note: {Quote(note.Trim())}");
+        }
+
+        return text.Append('\n').ToString();
+    }
+
+    // The path in single quotes, which take a backslash as it is, so it reads as it's typed: 'C:\Data\Documents'.
+    internal static string WithFolder(string yaml, string id, string folder, string path, string? note)
+    {
+        var text = new StringBuilder(EmptyItems().Replace(yaml, "items:\n").TrimEnd());
+        if (!Regex.IsMatch(text.ToString(), @"^items:", RegexOptions.Multiline))
+        {
+            text.Append("\nitems:");
+        }
+
+        text.Append($"\n  - id: {Quote(id)}\n    kind: folder\n    folder: {folder}\n    path: '{path.Replace("'", "''")}'");
         if (!string.IsNullOrWhiteSpace(note))
         {
             text.Append($"\n    note: {Quote(note.Trim())}");

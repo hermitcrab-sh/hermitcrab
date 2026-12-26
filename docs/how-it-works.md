@@ -101,7 +101,7 @@ The spec (`hermitcrab.yaml`) lists seven kinds of item:
 
 `a` on the status screen, **Add packages, toolchains or settings** (also in What's next and the command palette), adds
 any of them but dotfiles without editing a file by hand. Its kinds are in the order a new machine usually needs them:
-Package, Toolchain, Setting, Manual, Wish, and it opens on Package. A setting has two paths, as a package's search
+Package, Toolchain, Setting, Folder, Manual, Wish, and it opens on Package. A setting has two paths, as a package's search
 does: first **Pick from the library**, which opens the settings library (ready-made settings for this OS, with their
 check and set commands, from `src/HermitCrab.Engine/Setup/tweaks.json`; `/` opens it too), and then **Write your own**,
 the blank form with its check and set. What either saves is an ordinary `setting`. Linux has no library yet, so there
@@ -419,7 +419,18 @@ its own `Dropbox` folder inside), after signing in.
 
 Moving a folder isn't undone: removing the item from the spec leaves the folder where it is.
 
-`tests/e2e/windows-folders.ps1` proves all of this on a real Windows account, through the real CLI and chezmoi: status,
+**Adding one.** The Add screen's Folder kind (`a`, on any OS: the item is Windows' wherever it's written) has a row of
+the seven folders to choose from with ←→, then the path. It suggests an id (`documents-folder`) and, once the spec puts
+a folder somewhere, the path beside it: with Documents at `C:\Data\Documents` it opens on the next folder the spec
+doesn't move yet, at `C:\Data\Desktop`, and follows the folder chosen until the path or id is typed over. What it
+writes is checked by the parser that loads the spec, so a path Windows can't take, or a folder the spec already puts
+somewhere on the same machines, is refused with the loader's reason and nothing is written. A Dropbox path whose last
+folder isn't one Dropbox would name (`Dropbox`, or an account's, `Dropbox (Personal)`), which the loader only warns
+about, is refused here, since it's never where Dropbox is. The form itself (the row, the suggestions, the refusals) is
+covered by the engine, UI and TUI tests; the end-to-end script below writes its items by hand and never opens the Add
+screen, so it proves the checking and fixing, not the adding.
+
+`tests/e2e/windows-folders.ps1` proves the checking and fixing on a real Windows account, through the real CLI and chezmoi: status,
 the fix that writes and runs the script, the registry and the shell API after it, the junctions, a new `pwsh` loading
 chezmoi's profile through them, and Dropbox's check and refusal. It moves that account's real Documents and Downloads
 and puts them back, so it runs only on a throwaway VM, with `HERMITCRAB_E2E_MOVES_FOLDERS=1`. It passed on Windows Server
