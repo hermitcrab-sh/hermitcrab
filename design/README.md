@@ -1,19 +1,17 @@
 # Handoff: HermitCrab TUI (status screen + settings)
 
 ## Overview
-HermitCrab is a terminal UI that shows whether a machine matches its spec (`hermitcrab.yaml`, Brewfile, WinGet YAML, chezmoi source) and fixes drift by calling `chezmoi apply`. This package covers the main **Status** screen and the **Settings** screen. The product spec is included as `HermitCrab — Spec.md`.
+HermitCrab is a terminal UI that shows whether a machine matches its spec (`hermitcrab.yaml`, Brewfile, WinGet YAML, chezmoi source) and fixes drift by calling `chezmoi apply`. This package covers the main **Status** screen and the **Settings** screen. The product spec is included as `HermitCrab - Spec.md`.
 
 **Chosen direction: 2a** (screenshots 01 and 02). It uses three panes, a tab per machine, a `:` command line with autocomplete, and a `^p` command palette. A board view (from 1c) is available as an alternate view on `v`. The 1a, 1b, 1c and S1 frames are kept as references for the palette overlay, the over-SSH "can't check" state, the board view and the Settings screen.
 
 ## About the design files
-The HTML in `design/` is a **design reference**, not code to ship. It's a static mock drawn in a browser to look like a terminal. Rebuild it in the real stack: **C# / .NET, with Consolonia or Terminal.Gui** for the TUI (see the spec's Architecture section). Every pixel measurement below maps to terminal **cells**:
+This document was written alongside a **design reference**, not code to ship: a static mock drawn in a browser to look like a terminal. The visual mock-up and its screenshots aren't in this repository; they're kept in the project's private history. The screenshot numbers below refer to its frames. Rebuild it in the real stack: **C# / .NET, with Consolonia or Terminal.Gui** for the TUI (see the spec's Architecture section). Every pixel measurement below maps to terminal **cells**:
 
 - 1 cell ≈ 7.8 × 20 px in the mock (JetBrains Mono 13px, line-height 20px).
 - The wide frame is **156×42** cells; the narrow frame is **80×24**.
 - Rounded pane corners and 1px borders in the mock = single-line box drawing (`╭─╮ │ ╰─╯`, or `┌┐└┘` if rounded corners aren't available).
 - Pane titles are inset into the top border: `╭─ [3] Items · 147 ───── list board v ─╮`.
-
-To view the mock, open `design/HermitCrab TUI.dc.html` in a browser (it needs the sibling `support.js` and `_ds/` folder). The newest work (turn 2, option 2a) is at the top.
 
 ## Fidelity
 **High-fidelity for layout, colour, copy and glyphs.** Use the exact hex colours below as 24-bit truecolor. Provide a 256-colour fallback (nearest match) for terminals without truecolor. All item data in the mocks is sample data.
@@ -137,7 +135,7 @@ This is the reference for the spec's "honest status" principle and the macOS cav
 - `settings`: backends (enabled, path, version), groupBy, checkOnLaunch, confirmFixAll, commitTicks, showOkExpanded, specRepoPath
 
 ## Design tokens (truecolor hex)
-These come from the Nocturne design system (`design/_ds/…/styles.css`). The state colours were added for this design.
+These come from the Nocturne design system. The state colours were added for this design.
 
 **Ground and text**
 - bg `#161826`
@@ -185,13 +183,5 @@ These come from the Nocturne design system (`design/_ds/…/styles.css`). The st
 - Glyphs: `~ ✗ ✓ ⊘ ☐ ☑ ▾ ▸ › ␣ ↹ ⇥ ⇧ ↵ ⏎`, box-drawing characters and `🐚`. Use the brand glyph 🐚 only in the board header and about screens; it's double-width in most terminals.
 
 ## Files
-- `design/HermitCrab TUI.dc.html`: all mocks. Turn 2 (option **2a**, chosen) is at the top; turn 1 (1a, 1b, 1c, S1) is below it.
-- `design/support.js`, `design/_ds/…`: runtime and design-system files needed to open the mock.
-- `screenshots/`:
-  - 01 — 2a wide
-  - 02 — 2a narrow 80×24
-  - 03 — palette (1a)
-  - 04 — SSH can't-check (1b)
-  - 05 — board view (1c)
-  - 06 — settings (S1)
-- `HermitCrab — Spec.md`: the product spec this design implements.
+- `HermitCrab - Spec.md`: the product spec this design implements.
+- The real app's wide Status screen, as built, is in `docs/screenshots/xaml-wide-status/`.

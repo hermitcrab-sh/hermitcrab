@@ -7,9 +7,9 @@ configuration, dev toolchains, settings with their own check and apply commands,
 HermitCrab asks each tool whether the machine is right, groups everything by state (drifted, missing, can't check,
 manual, ok), and when something isn't right, it asks chezmoi to put it right.
 
-![The wide Status screen: states, the repo, the items grouped by state, and the selected dotfile's diff](design/screenshots/01-2a-wide-status.png)
+![The wide Status screen: states, the repo, the items grouped by state, and the selected dotfile's diff](docs/screenshots/xaml-wide-status/01-open.png)
 
-<sub>A design mockup of the Status screen (`design/`); the app follows it closely.</sub>
+<sub>The wide Status screen of the running app, against the sample repo from `tests/e2e/tui-fixture.sh`.</sub>
 
 ## Status
 

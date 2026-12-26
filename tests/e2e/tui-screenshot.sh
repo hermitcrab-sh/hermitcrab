@@ -9,6 +9,11 @@
 # Usage: tests/e2e/tui-screenshot.sh OUT_DIR [NAME] [-- COLSxROWS]   (default: tui at 156x42)
 # HERMITCRAB=path/to/hermitcrab screenshots that executable (a Native AOT publish, say) instead of building.
 # KEYS='C-p f i x' sends those tmux keys once the screen has loaded, to screenshot an overlay (the palette, here).
+#
+# The app shows the machine's real hostname (macOS: `scutil --get LocalHostName`) in the tab bar, the status bar and
+# the fleet/ file name, so shoot anything public on a machine with a neutral one. docs/screenshots/xaml-wide-status/
+# came from a throwaway macOS VM set to `demo-mac` (sudo scutil --set LocalHostName demo-mac), at the default size:
+#   01-open (no KEYS), 02-command-line KEYS=': f i x Space', 03-repo-focused KEYS='2 k k', 04-diff-focused KEYS='j j 5'
 set -uo pipefail
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
