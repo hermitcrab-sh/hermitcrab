@@ -13,10 +13,14 @@ title: HermitCrab
           It reads your machine's spec from your chezmoi repo, asks chezmoi, Homebrew and WinGet
           whether everything is in place, and puts things right through <code>chezmoi apply</code>.
         </p>
+        {#- site.js picks the button for this machine's OS; without it, the generic one shows. #}
         <div class="cta">
-          <a class="button" href="/docs/install/">Download for macOS</a>
+          <a class="button" href="/docs/install/#macos" data-os-only="macos">Download for macOS</a>
+          <a class="button" href="/docs/install/#windows" data-os-only="windows">Download for Windows</a>
+          <a class="button" href="/docs/install/" data-os-only="other linux">Download</a>
           <a class="button secondary" href="/docs/how-it-works/">How it works</a>
         </div>
+        <p class="muted cta-note" data-os-only="linux">For macOS and Windows. Linux builds aren't available yet.</p>
       </div>
       <img class="hero-icon" src="/assets/img/crab-icon-mac.svg" width="260" height="260" alt="">
     </div>

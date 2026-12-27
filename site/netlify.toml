@@ -13,11 +13,12 @@
   # The site's address, which the one-line install command names. Set SITE_ORIGIN in Netlify's environment
   # instead once the domain is decided, or change the default in src/_data/site.js.
 
-# Every page: no third-party content, no framing, no referrer beyond the origin.
+# Every page: no third-party content, no framing, no referrer beyond the origin. The one script is the site's own
+# /assets/js/site.js (OS detection for the download button, copy buttons on code blocks); nothing runs inline.
 [[headers]]
   for = "/*"
   [headers.values]
-    Content-Security-Policy = "default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    Content-Security-Policy = "default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "strict-origin-when-cross-origin"
     Permissions-Policy = "camera=(), microphone=(), geolocation=()"
@@ -36,7 +37,7 @@
     Content-Type = "text/plain; charset=utf-8"
     Cache-Control = "public, max-age=300, must-revalidate"
 
-# Images and styles aren't fingerprinted, so they're cached for an hour, not for ever.
+# Images, styles and the script aren't fingerprinted, so they're cached for an hour, not for ever.
 [[headers]]
   for = "/assets/*"
   [headers.values]
