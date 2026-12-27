@@ -89,6 +89,12 @@ public sealed class Fixer
         [PackageBackend.Mise] = ("mise install", "mise"),
     };
 
+    /// <summary>The results <c>hermitcrab status</c> counts as wrong that a fix has nothing to do for: a check that gave no
+    /// answer. A fix can't say they're right, so <c>hermitcrab fix</c> names each with its reason and exits 1, whatever else
+    /// it fixed. Items for another machine and manual steps aren't among them.</summary>
+    public static IReadOnlyList<ItemResult> Unanswered(IEnumerable<ItemResult> results) =>
+        [.. results.Where(r => r.State.IsProblem() && !r.State.IsFixable())];
+
     /// <summary>Work out what fixes the drifted and missing results. Everything else is left alone.</summary>
     public async Task<FixPlan> PlanAsync(IEnumerable<ItemResult> results, CheckContext context, CancellationToken ct = default)
     {

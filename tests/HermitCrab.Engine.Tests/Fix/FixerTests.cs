@@ -43,6 +43,27 @@ public sealed class FixerTests
     };
 
     [TestMethod]
+    public void A_failed_check_is_unanswered_and_nothing_status_calls_right_or_a_fix_can_plan_is()
+    {
+        var results = Enum.GetValues<ItemState>()
+            .Select(state => new ItemResult(Item(new SpecItem(state.Key(), ItemKind.Package) { Backend = PackageBackend.Winget }), state, $"{state.Label()}."))
+            .Append(new ItemResult(Item(new SpecItem("python", ItemKind.Toolchain)), ItemState.CheckFailed, "WinGet couldn't run.")
+            {
+                NeedsPerson = PersonNeeded.Administrator,
+            })
+            .ToList();
+
+        var unanswered = Fixer.Unanswered(results);
+
+        unanswered.Select(r => r.Id).Should().Equal("check-failed", "python");
+        unanswered.Should().OnlyContain(r => r.State.IsProblem(), "status exits 1 for each of them");
+        results.Except(unanswered).Should().OnlyContain(r => !r.State.IsProblem() || r.State.IsFixable(),
+            "the rest status calls right, or the fix plan takes them");
+        Fixer.Unanswered([Result(Caps, ItemState.Ok), Result(Caps, ItemState.CantCheckHere), Result(Caps, ItemState.Manual)])
+            .Should().BeEmpty("a repo that needs nothing here is still nothing to fix");
+    }
+
+    [TestMethod]
     [DataRow(".chezmoiscripts/run_onchange_after_install-packages.sh.tmpl", ".chezmoiscripts/install-packages.sh", ScriptRun.OnChange)]
     [DataRow(".chezmoiscripts/run_once_before_setup.sh", ".chezmoiscripts/setup.sh", ScriptRun.Once)]
     [DataRow("run_bootstrap.ps1", "bootstrap.ps1", ScriptRun.Always)]
