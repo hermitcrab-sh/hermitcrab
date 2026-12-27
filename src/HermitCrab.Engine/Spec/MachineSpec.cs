@@ -23,7 +23,7 @@ public enum ItemKind
     /// <summary>Something wanted but not automated yet; becomes a <see cref="Setting"/> once it is.</summary>
     Wish,
 
-    /// <summary>A dev runtime (Node, Python, .NET, Rust) and who installs it: mise, fnm or the official installer.
+    /// <summary>A dev runtime (Node, Python, .NET, Rust, Go) and who installs it: mise, fnm or the official installer.
     /// That tool checks it, a chezmoi script installs it, and no other install of the runtime should be there.</summary>
     Toolchain,
 

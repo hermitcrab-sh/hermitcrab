@@ -41,7 +41,7 @@ public sealed class ToolchainSpecTests
     public void Each_part_it_lacks_is_an_error_that_says_what_it_can_be()
     {
         Errors(Parse("  - id: x\n    kind: toolchain\n")).Should().BeEquivalentTo(
-            "Item `x`: a toolchain needs a `runtime`: node, python, dotnet or rust.",
+            "Item `x`: a toolchain needs a `runtime`: node, python, dotnet, rust or go.",
             "Item `x`: a toolchain needs `via`, who installs it: mise, fnm or official.",
             "Item `x`: a toolchain needs a `version`, such as \"24\".");
     }
@@ -49,8 +49,8 @@ public sealed class ToolchainSpecTests
     [TestMethod]
     public void A_runtime_or_installer_nobody_knows_is_refused()
     {
-        Errors(Parse("  - id: x\n    kind: toolchain\n    runtime: go\n    via: mise\n    version: \"1.25\"\n"))
-            .Should().Equal("Item `x`: `runtime` is `go`; expected one of: node, python, dotnet, rust.");
+        Errors(Parse("  - id: x\n    kind: toolchain\n    runtime: ruby\n    via: mise\n    version: \"3.4\"\n"))
+            .Should().Equal("Item `x`: `runtime` is `ruby`; expected one of: node, python, dotnet, rust, go.");
         Errors(Parse("  - id: x\n    kind: toolchain\n    runtime: node\n    via: nvm\n    version: \"24\"\n"))
             .Should().Equal("Item `x`: `via` is `nvm`; expected one of: mise, fnm, official.");
     }

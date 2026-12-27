@@ -88,13 +88,16 @@ public sealed class RepoActionsToolchainTests
     }
 
     [TestMethod]
-    public async Task With_no_mise_config_anywhere_one_is_started_with_just_this_tool()
+    [DataRow("node", "24")]
+    [DataRow("go", "1.26")]
+    public async Task With_no_mise_config_anywhere_one_is_started_with_just_this_tool(string runtime, string version)
     {
         var transport = Repo();
 
-        (await Build(transport).AddToolchainAsync("node", ToolchainInstaller.Mise, "24")).Problem.Should().BeNull();
+        (await Build(transport).AddToolchainAsync(runtime, ToolchainInstaller.Mise, version)).Problem.Should().BeNull();
 
-        transport.Files["/repo/dot_config/mise/config.toml"].Should().Be("[tools]\nnode = \"24\"\n");
+        Loaded(transport).Should().BeEquivalentTo(new { Runtime = runtime, Via = ToolchainInstaller.Mise, Version = version });
+        transport.Files["/repo/dot_config/mise/config.toml"].Should().Be($"[tools]\n{runtime} = \"{version}\"\n");
     }
 
     [TestMethod]

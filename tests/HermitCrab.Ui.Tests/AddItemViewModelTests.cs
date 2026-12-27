@@ -423,7 +423,7 @@ public sealed class AddItemViewModelTests
 
         rig.Form.IsToolchain.Should().BeTrue();
         rig.Form.Title.Should().Be("Add a toolchain");
-        rig.Form.Runtimes.Select(r => r.Label).Should().Equal("Node.js", "Python", ".NET SDK", "Rust");
+        rig.Form.Runtimes.Select(r => r.Label).Should().Equal("Node.js", "Python", ".NET SDK", "Rust", "Go");
         rig.Form.Installers.Select(i => i.Label).Should().Equal("fnm", "mise", "official");
         (rig.Form.Version, rig.Form.Id).Should().Be(("24", "node-24"));
         rig.Form.InstallerHelp.Should().StartWith("Built for Node");
@@ -450,7 +450,7 @@ public sealed class AddItemViewModelTests
         var rig = new Rig();
         rig.Choose(ItemKind.Toolchain);
 
-        foreach (var (runtime, recommended) in new[] { ("node", "fnm"), ("python", "mise"), ("dotnet", "official"), ("rust", "official") })
+        foreach (var (runtime, recommended) in new[] { ("node", "fnm"), ("python", "mise"), ("dotnet", "official"), ("rust", "official"), ("go", "mise") })
         {
             rig.ChooseRuntime(runtime);
 

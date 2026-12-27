@@ -298,6 +298,36 @@
      "remove": "rustup self uninstall"
     }
    ]
+  },
+  {
+   "id": "go",
+   "name": "Go",
+   "page": "https://go.dev/dl/",
+   "command": "go",
+   "versions": ["1.26", "1.25"],
+   "idParts": 2,
+   "brew": ["go", "go@*"],
+   "installs": [
+    {
+     "via": "mise", "os": ["macos", "linux", "windows"], "owner": "mise", "mise": "go", "needsTool": "mise",
+     "recommendedOn": ["macos", "linux", "windows"],
+     "why": "Choose a Go version per project without an administrator password.",
+     "facts": {"where": "mise's own directory, per user", "versions": "per project (mise.toml) or global", "updates": "mise upgrade", "admin": "no", "tools": "on PATH where mise is activated", "shell": "mise activate in your profile"},
+     "description": "A [tools] entry in mise's config; mise installs Go and puts it on PATH where mise is activated."
+    },
+    {
+     "os": ["macos", "linux"], "owner": "Go in /usr/local/go",
+     "probe": { "command": ["/usr/local/go/bin/go", "version"], "pattern": "^go version go(\\S+)" },
+     "paths": ["/usr/local/go/"],
+     "remove": "Check what installed /usr/local/go before removing it. For a go.dev install, follow https://go.dev/doc/manage-install#uninstall."
+    },
+    {
+     "os": ["windows"], "owner": "Go in Program Files",
+     "probe": { "command": ["{programfiles}\\Go\\bin\\go.exe", "version"], "pattern": "^go version go(\\S+)" },
+     "paths": ["{programfiles}\\Go\\"],
+     "remove": "For a go.dev install, uninstall Go from Installed apps in Windows Settings."
+    }
+   ]
   }
  ]
 }

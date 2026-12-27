@@ -33,6 +33,8 @@ public sealed class ToolchainBackend : IBackend
     private static readonly Dictionary<string, string> QuietEnvironment = new()
     {
         ["NO_COLOR"] = "1",
+        // Ask the installed Go for its version without switching to or downloading a project's toolchain.
+        ["GOTOOLCHAIN"] = "local",
         ["HOMEBREW_NO_AUTO_UPDATE"] = "1",
         ["HOMEBREW_NO_ENV_HINTS"] = "1",
         ["HOMEBREW_NO_COLOR"] = "1",

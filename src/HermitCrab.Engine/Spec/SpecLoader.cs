@@ -755,7 +755,7 @@ public static class SpecLoader
 
         private static string Name(ItemKind kind) => kind.ToString().ToLowerInvariant();
 
-        // "node, python, dotnet or rust"
+        // "node, python, dotnet, rust or go"
         private static string Names(IEnumerable<string> names, string last = "or")
         {
             var all = names.ToList();

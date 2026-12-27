@@ -288,7 +288,7 @@ A toolchain says which tool owns a dev runtime on every machine:
 ```yaml
 - id: node
   kind: toolchain
-  runtime: node        # node, python, dotnet or rust
+  runtime: node        # node, python, dotnet, rust or go
   via: fnm             # mise, fnm (Node only) or official
   version: "24"        # quoted: unquoted, YAML turns 3.10 into 3.1
   default: true        # fnm only: the one fnm defaults to, where a machine has several
@@ -300,6 +300,12 @@ A toolchain says which tool owns a dev runtime on every machine:
   via: official
   installer: user      # where the choice has more than one installer; leave it out for the OS's default
   version: "10"
+
+- id: go-1.26
+  kind: toolchain
+  runtime: go
+  via: mise
+  version: "1.26"
 ```
 
 `os:` and `profiles:` work as on any item; an `os:` the choice isn't offered on is an error that says what is
@@ -316,6 +322,7 @@ shell command.
 | Python | `python` | | python.org's install manager, from its MSI (an administrator, once): `pymanager install --update` | python.org's `.pkg` (needs a password) |
 | .NET | `dotnet` | | WinGet `Microsoft.DotNet.SDK.<major>` | Microsoft's `.pkg` into `/usr/local/share/dotnet` (needs a password); `installer: user` for its `dotnet-install.sh`, per user into `~/.dotnet` |
 | Rust | `rust` | | WinGet `Rustlang.Rustup` (stable) | `rustup-init`, per user into `~/.cargo` |
+| Go | `go` | | not offered | not offered |
 
 Official isn't offered on Linux yet, except the per-user .NET and Rust scripts, which run there as on a Mac.
 
@@ -347,12 +354,14 @@ A version matches what asks for it or anything within it: `24` takes `24.16.0`, 
 
 **Other installs.** Then every other install of the runtime, whoever the choice is:
 
-- Homebrew's formulae and casks (`node`, `node@*`, `python@*`, `dotnet`, `dotnet@*`, cask `dotnet-sdk`, `rust`), from one
+- Homebrew's formulae and casks (`node`, `node@*`, `python@*`, `dotnet`, `dotnet@*`, cask `dotnet-sdk`, `rust`, `go`, `go@*`), from one
   `brew list --formula --versions` and one `--cask` for every toolchain;
 - mise's copies (`mise ls --installed --json`), and fnm's (`fnm list`), when they aren't the choice;
 - the catalog's other installs' probes: Microsoft's `.pkg` in `/usr/local/share/dotnet` beside `~/.dotnet`, rustup,
   the `.pkg` receipts, `C:\Program Files\nodejs`. SDKs in `/usr/local/share/dotnet` are Microsoft's `.pkg`'s only when
   pkgutil has a `com.microsoft.dotnet` receipt; with none they're named as something else's, with no removal guessed;
+- Go in `/usr/local/go` on macOS and Linux or `C:\Program Files\Go` on Windows. The check runs that copy's
+  `go version` with `GOTOOLCHAIN=local` so a project can't select a different version for the check;
 - copies on PATH (`which -a`, with where each link leads; `where.exe` on Windows) that none of those accounts for. A copy
   belongs to whoever's directory it's in, else to where its links lead: Homebrew's links on an Intel Mac lead into its
   Cellar, but a mise shim is a link to mise, which Homebrew may have installed. Apple's `/usr/bin/python3` stub and
@@ -464,9 +473,10 @@ installer they describe:
 | Node | fnm | Built for Node and fast; each project's `.nvmrc` or `.node-version` picks its version, with no password. mise suits a machine where mise already runs everything else; nodejs.org's `.pkg` is one version for everyone, and `npm -g` then needs `sudo`. |
 | Python | mise on macOS and Linux; official (the install manager) on Windows | mise gives a prebuilt CPython per user, no password, and a version per project. On Windows python.org's install manager is its own recommended way, per user, with `py` to pick a version. python.org's macOS `.pkg` needs a password for every update. |
 | Rust | official (rustup) | The Rust project's own installer, for toolchains, components and targets; mise runs rustup underneath anyway. |
+| Go | mise | One config works across macOS, Linux and Windows. Each project can select its own Go version. |
 
 The id it suggests is the runtime's with the version's major: `dotnet-10` for 10 or 10.0.100, `node-22`, `python-3.13`
-for 3.13.1 (`idParts` in the catalog says how many numbers make the major: two for Python and Rust). A version that
+for 3.13.1 (`idParts` in the catalog says how many numbers make the major: two for Python, Rust and Go). A version that
 isn't a number, such as `latest`, `lts` or `stable`, suggests the bare runtime, `dotnet`. When the spec has that id
 already the suggestion gets `-2`, `-3` and so on, since two items can't share one. It follows the runtime and version
 until you type an id of your own.
