@@ -241,13 +241,13 @@ public sealed class BrewSearchTests
         result.Hits.Should().NotContain(h => h.Ref.Kind == PackageSourceKind.BrewCask);
         result.Message.Should().BeNull();
         transport.Calls.Should().NotContain(c => c.Arguments.Contains("--cask"));
-        (await source.PairingIndexAsync(default))!.Casks!.Select(c => c.Name).Should().Contain("firefox");
+        (await source.PairingIndexAsync(default)).File!.Casks!.Select(c => c.Name).Should().Contain("firefox");
     }
 
     [TestMethod]
     public async Task Each_entry_keeps_where_it_downloads_from()
     {
-        var file = await Source(Mac(), Online()).PairingIndexAsync(default);
+        var file = (await Source(Mac(), Online()).PairingIndexAsync(default)).File;
 
         file!.Casks!.Single(e => e.Name == "firefox").Source.Should().StartWith("https://download-installer.cdn.mozilla.net/");
         BrewSearchSource.Entry(new BrewApiFormula("jq", null, null, null, null, null, null, false, false,
@@ -265,7 +265,9 @@ public sealed class BrewSearchTests
 
         var offline = new BrewSearchSource(transport, transport.Target, new FakeDownloader(), new FixedClock(Now.AddHours(1)));
         (await offline.SearchAsync("git")).Hits.Select(h => h.Id).Should().Contain("git", "offline, the old cache is still searched");
-        (await offline.PairingIndexAsync(default)).Should().BeNull("an older cache has no download URLs to pair by");
+        var pairing = await offline.PairingIndexAsync(default);
+        pairing.File.Should().BeNull("an older cache has no download URLs to pair by");
+        pairing.Problem.Should().Be("Homebrew's index didn't download: couldn't reach formulae.brew.sh: offline");
 
         var downloader = Online();
         await Source(transport, downloader).SearchAsync("git");

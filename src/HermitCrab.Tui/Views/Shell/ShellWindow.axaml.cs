@@ -491,7 +491,7 @@ public sealed partial class ShellWindow : Window
     /// looking, and the form or the search follows.</summary>
     private void OpenCounterpart(RepoActions actions, ForeignPackage foreign)
     {
-        var form = new AddItemViewModel(actions, FinishAddItem);
+        var form = new AddItemViewModel(actions, FinishAddItem) { Log = _shell is { } shell ? shell.Status.Log.Append : null };
         ShowAddItem(form);
         _ = RunGuardedAsync(() => form.FindCounterpartAsync(foreign));
     }
@@ -506,7 +506,7 @@ public sealed partial class ShellWindow : Window
             shell.NextSteps = steps.Where(s => s.Key != "E").ToList() is { Count: > 0 } rest ? rest : null;
         }
 
-        var form = new AddItemViewModel(actions, FinishAddItem);
+        var form = new AddItemViewModel(actions, FinishAddItem) { Log = _shell is { } host ? host.Status.Log.Append : null };
         ShowAddItem(form);
         _ = RunGuardedAsync(form.FindAllCounterpartsAsync);
     }

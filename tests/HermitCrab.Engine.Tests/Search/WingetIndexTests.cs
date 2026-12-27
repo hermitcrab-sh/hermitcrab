@@ -119,6 +119,47 @@ public sealed class WingetIndexTests
         notSqlite.Should().BeNull();
     }
 
+    /// <summary>With no index, the load says which step failed, short, and in full: for a database that won't read,
+    /// SQLite's version, the statement and its result code.</summary>
+    [TestMethod]
+    public async Task With_no_index_the_load_says_which_step_failed()
+    {
+        RequireSqlite();
+        var notZip = await Index(Target(TargetOs.MacOS), new FakeDownloader().Serve(WingetIndex.IndexUrl, "<html>not here</html>")).LoadReportingAsync();
+        var noDatabase = await Index(Target(TargetOs.MacOS), new FakeDownloader().Serve(WingetIndex.IndexUrl, Zip(("Public/other.db", [1, 2, 3])))).LoadReportingAsync();
+        var notSqlite = await Index(Target(TargetOs.MacOS), new FakeDownloader().Serve(WingetIndex.IndexUrl, Zip(("Public/index.db", Encoding.UTF8.GetBytes("SQLite? no"))))).LoadReportingAsync();
+        var offline = await Index(Target(TargetOs.MacOS), new FakeDownloader()).LoadReportingAsync();
+
+        notZip.Problem.Should().Be("couldn't read WinGet's index: it isn't a zip (InvalidDataException).");
+        noDatabase.Problem.Should().Be("couldn't read WinGet's index: it has no Public/index.db.");
+        notSqlite.Problem.Should().Be($"couldn't read WinGet's index: SQLite {SystemSqlite.Version()} couldn't read it.");
+        notSqlite.Detail.Should().Contain($"SQLite {SystemSqlite.Version()} couldn't prepare \"SELECT count(*) FROM sqlite_schema\": result 26 (file is not a database)");
+        offline.Problem.Should().Be("WinGet's index didn't download: couldn't reach formulae.brew.sh: offline");
+        offline.File.Should().BeNull();
+    }
+
+    /// <summary>A temp folder the database can't be written to is named as that, not as a download that failed.</summary>
+    [TestMethod]
+    public async Task A_temp_folder_that_cant_be_written_says_so()
+    {
+        var notAFolder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"hermitcrab-test-{Guid.NewGuid():N}");
+        await File.WriteAllTextAsync(notAFolder, "a file, not a folder");
+        try
+        {
+            await using var body = new MemoryStream(Bytes("source2.msix"));
+
+            var read = await WingetIndex.ReadMsixAsync(body, default, notAFolder);
+
+            read.File.Should().BeNull();
+            read.Problem.Should().MatchRegex(@"^it couldn't be unpacked to the temp folder \((DirectoryNotFound|IO)Exception\)$");
+            read.Detail.Should().Contain(notAFolder);
+        }
+        finally
+        {
+            File.Delete(notAFolder);
+        }
+    }
+
     [TestMethod]
     public async Task A_body_over_the_limit_is_not_read()
     {

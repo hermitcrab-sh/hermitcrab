@@ -56,20 +56,39 @@ internal sealed class WingetIndex(ITransport transport, TargetInfo target, IInde
     private const string DatabaseEntry = "Public/index.db";
 
     private readonly Lock _gate = new();
-    private Task<WingetIndexFile?>? _index;
+    private Task<IndexLoad<WingetIndexFile>>? _index;
 
     public string CachePath => BackendResults.Combine(HermitCrabCache.Directory(target), CacheName, target);
 
-    /// <summary>The index, loaded once: the cache, refreshed when it's older than <see cref="MaxAge"/>; the old one when
-    /// the refresh fails; null when there's neither.</summary>
-    public Task<WingetIndexFile?> LoadAsync(CancellationToken ct = default)
+    /// <summary>The index: the cache, refreshed when it's older than <see cref="MaxAge"/>; the old one when the refresh
+    /// fails; null when there's neither.</summary>
+    public async Task<WingetIndexFile?> LoadAsync(CancellationToken ct = default) => (await LoadReportingAsync(ct).ConfigureAwait(false)).File;
+
+    /// <summary><see cref="LoadAsync"/>, saying why when there's no index. One that loaded is kept; one that didn't
+    /// isn't, so the next lookup tries again.</summary>
+    internal async Task<IndexLoad<WingetIndexFile>> LoadReportingAsync(CancellationToken ct = default)
     {
+        Task<IndexLoad<WingetIndexFile>> loading;
         lock (_gate)
         {
-            return (_index ??= QuietlyAsync()).WaitAsync(ct);
+            loading = _index ??= QuietlyAsync();
         }
 
-        async Task<WingetIndexFile?> QuietlyAsync()
+        var load = await loading.WaitAsync(ct).ConfigureAwait(false);
+        if (load.File is null)
+        {
+            lock (_gate)
+            {
+                if (ReferenceEquals(_index, loading))
+                {
+                    _index = null;
+                }
+            }
+        }
+
+        return load;
+
+        async Task<IndexLoad<WingetIndexFile>> QuietlyAsync()
         {
             try
             {
@@ -77,32 +96,37 @@ internal sealed class WingetIndex(ITransport transport, TargetInfo target, IInde
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
-                return null;   // no pair, which is what adding a package was before
+                // No pair, which is what adding a package was before; the Log says what happened.
+                return new(null, $"WinGet's index didn't load ({e.GetType().Name}).", $"WinGet's index didn't load: {HttpIndexDownloader.Chain(e)}");
             }
         }
     }
 
-    internal async Task<WingetIndexFile?> LoadIndexAsync(CancellationToken ct)
+    internal async Task<IndexLoad<WingetIndexFile>> LoadIndexAsync(CancellationToken ct)
     {
         var cached = await ReadCacheAsync(ct).ConfigureAwait(false);
         var now = clock.GetUtcNow();
         if (cached is not null && now - cached.Fetched < MaxAge)
         {
-            return cached;
+            return new(cached);
         }
 
-        IReadOnlyList<WingetIndexEntry>? packages = null;
-        var fetch = await downloader.GetAsync(IndexUrl, cached?.ETag, async (body, token) => packages = await ReadMsixAsync(body, token).ConfigureAwait(false), ct)
+        IndexLoad<IReadOnlyList<WingetIndexEntry>>? read = null;
+        var fetch = await downloader.GetAsync(IndexUrl, cached?.ETag, async (body, token) => read = await ReadMsixAsync(body, token).ConfigureAwait(false), ct)
             .ConfigureAwait(false);
         var fresh = fetch.Status switch
         {
-            IndexFetchStatus.Downloaded when packages is not null => new WingetIndexFile(now, fetch.ETag, packages, IndexFormat),
+            IndexFetchStatus.Downloaded when read?.File is { } packages => new WingetIndexFile(now, fetch.ETag, packages, IndexFormat),
             IndexFetchStatus.NotModified when cached is not null => cached with { Fetched = now, ETag = fetch.ETag ?? cached.ETag },
             _ => null,
         };
         if (fresh is null)
         {
-            return cached;   // offline, or a file that wasn't the index: the old one, or none
+            // Offline, or a file that wasn't the index: the old one, or none and why.
+            return cached is not null ? new(cached)
+                : fetch.Status == IndexFetchStatus.Downloaded
+                    ? new(null, $"couldn't read WinGet's index: {read?.Problem ?? "nothing read"}.", $"WinGet's index ({IndexUrl}) downloaded but couldn't be read: {read?.Detail ?? read?.Problem}")
+                    : new(null, $"WinGet's index didn't download: {fetch.Problem ?? "no answer"}", $"WinGet's index didn't download: {fetch.Detail ?? fetch.Problem}");
         }
 
         try
@@ -114,7 +138,7 @@ internal sealed class WingetIndex(ITransport transport, TargetInfo target, IInde
             // Downloaded again next time.
         }
 
-        return fresh;
+        return new(fresh);
     }
 
     private async Task<WingetIndexFile?> ReadCacheAsync(CancellationToken ct)
@@ -149,39 +173,52 @@ internal sealed class WingetIndex(ITransport transport, TargetInfo target, IInde
             }
             : null;
 
-    /// <summary>The packages in <c>source2.msix</c>; null when the body is too big, isn't a zip with the database in it,
-    /// or the database isn't the one this reads.</summary>
-    internal static async Task<IReadOnlyList<WingetIndexEntry>?> ReadMsixAsync(Stream body, CancellationToken ct)
+    /// <summary>The packages in <c>source2.msix</c>; none, and why, when the body is too big, isn't a zip with the
+    /// database in it, can't be unpacked to <paramref name="temp"/> (the temp folder), or the database isn't the one
+    /// this reads.</summary>
+    internal static async Task<IndexLoad<IReadOnlyList<WingetIndexEntry>>> ReadMsixAsync(Stream body, CancellationToken ct, string? temp = null)
     {
         var packed = await ReadAtMostAsync(body, MaxPacked, ct).ConfigureAwait(false);
         if (packed is null)
         {
-            return null;
+            return new(null, $"it's over {MaxPacked / 1024 / 1024} MB");
         }
 
-        var path = Path.Combine(Path.GetTempPath(), $"hermitcrab-winget-{Guid.NewGuid():N}.db");
+        var path = Path.Combine(temp ?? Path.GetTempPath(), $"hermitcrab-winget-{Guid.NewGuid():N}.db");
         try
         {
             using (var zip = new ZipArchive(packed, ZipArchiveMode.Read))
             {
-                if (zip.GetEntry(DatabaseEntry) is not { } entry || entry.Length > MaxUnpacked)
+                if (zip.GetEntry(DatabaseEntry) is not { } entry)
                 {
-                    return null;
+                    return new(null, $"it has no {DatabaseEntry}");
+                }
+
+                if (entry.Length > MaxUnpacked)
+                {
+                    return new(null, $"its {DatabaseEntry} is over {MaxUnpacked / 1024 / 1024} MB");
                 }
 
                 await using var database = entry.Open();
                 await using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                 if (!await CopyAtMostAsync(database, file, MaxUnpacked, ct).ConfigureAwait(false))
                 {
-                    return null;
+                    return new(null, $"its {DatabaseEntry} unpacks to over {MaxUnpacked / 1024 / 1024} MB");
                 }
             }
 
-            return ReadDatabase(path);
+            return ReadDatabase(path, out var problem) is { } packages
+                ? new(packages)
+                : new(null, $"SQLite {SystemSqlite.Version() ?? "(none)"} couldn't read it", $"SQLite ({SystemSqlite.LibraryFile}) couldn't read {path}: {problem}");
         }
         catch (Exception e) when (e is InvalidDataException or ArgumentException or NotSupportedException)
         {
-            return null;   // not a zip, or a damaged one
+            return new(null, $"it isn't a zip ({e.GetType().Name})", $"it isn't a zip, or a damaged one: {HttpIndexDownloader.Chain(e)}");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // The body is all in memory by now: this is the temp file, not the network, so it isn't downloaded again.
+            return new(null, $"it couldn't be unpacked to the temp folder ({e.GetType().Name})", $"it couldn't be unpacked to {path}: {HttpIndexDownloader.Chain(e)}");
         }
         finally
         {
@@ -196,14 +233,25 @@ internal sealed class WingetIndex(ITransport transport, TargetInfo target, IInde
         }
     }
 
-    /// <summary>The packages in an index database at <paramref name="path"/>; null when it can't be opened, isn't
-    /// version 2 of WinGet's schema, or doesn't read.</summary>
-    internal static IReadOnlyList<WingetIndexEntry>? ReadDatabase(string path)
+    /// <summary>The packages in an index database at <paramref name="path"/>; null, with why, when it can't be opened,
+    /// isn't version 2 of WinGet's schema, or doesn't read.</summary>
+    internal static IReadOnlyList<WingetIndexEntry>? ReadDatabase(string path, out string? problem)
     {
-        using var db = SystemSqlite.Open(path);
-        if (db is null
-            || db.Query("SELECT value FROM metadata WHERE name = 'majorVersion'", r => r.Text(0, 16), 1) is not ["2"])
+        using var db = SystemSqlite.Open(path, out problem);
+        if (db is null)
         {
+            return null;
+        }
+
+        if (db.Query("SELECT value FROM metadata WHERE name = 'majorVersion'", r => r.Text(0, 16), 1) is not { } major)
+        {
+            problem = db.Problem;
+            return null;
+        }
+
+        if (major is not ["2"])
+        {
+            problem = $"its schema is version {(major.Count > 0 ? major[0] : "(none)")}, not 2";
             return null;
         }
 
@@ -216,6 +264,7 @@ internal sealed class WingetIndex(ITransport transport, TargetInfo target, IInde
             MaxPackages);
         if (rows is null || publishers is null || commands is null || tags is null)
         {
+            problem = db.Problem;
             return null;
         }
 
