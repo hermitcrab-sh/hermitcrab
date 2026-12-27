@@ -59,5 +59,16 @@ public sealed class ItemFilter
         _ => item.Id.Contains(value, StringComparison.OrdinalIgnoreCase) || item.Item.Linked?.Id.Contains(value, StringComparison.OrdinalIgnoreCase) == true,
     };
 
+    /// <summary>The same words for a row that isn't an item ("not in setup"): text in its id, and the kind, backend and
+    /// state it's given. Such a row has no stage, so only <c>stage:none</c> matches it.</summary>
+    public bool Matches(string id, string kind, string backend, string state) => _terms.All(t => (t.Key switch
+    {
+        "state" => Squash(state).StartsWith(Squash(t.Value), StringComparison.OrdinalIgnoreCase),
+        "kind" => kind.StartsWith(t.Value, StringComparison.OrdinalIgnoreCase),
+        "backend" => backend.StartsWith(t.Value, StringComparison.OrdinalIgnoreCase),
+        "stage" => t.Value.Equals("none", StringComparison.OrdinalIgnoreCase),
+        _ => id.Contains(t.Value, StringComparison.OrdinalIgnoreCase),
+    }) != t.Negated);
+
     private static string Squash(string text) => text.Replace(" ", "").Replace("'", "");
 }

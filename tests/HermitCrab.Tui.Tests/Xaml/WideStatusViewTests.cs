@@ -138,7 +138,7 @@ public sealed class WideStatusViewTests
             var items = wide.ControlFor(Pane.Items).Should().BeOfType<ListBox>().Subject;
             items.ItemsSource.Should().BeSameAs(shell.Status.Rows);
             items.SelectedItem.Should().BeSameAs(shell.Status.Selected);
-            wide.ControlFor(Pane.States).Should().BeOfType<ListBox>().Which.ItemsSource.Should().BeSameAs(shell.Status.Groups);
+            wide.ControlFor(Pane.States).Should().BeOfType<ListBox>().Which.ItemsSource.Should().BeSameAs(shell.Status.StateLines);
             wide.ControlFor(Pane.Repo).Should().BeOfType<TreeView>().Which.ItemsSource.Should().BeSameAs(shell.Status.Repo.Nodes);
             wide.ControlFor(Pane.Detail).Should().BeOfType<ScrollViewer>().Which.Focusable.Should().BeTrue();
             wide.ControlFor(Pane.Diff).Should().BeOfType<ScrollViewer>().Which.Focusable.Should().BeTrue();

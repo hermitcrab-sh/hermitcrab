@@ -171,6 +171,8 @@ public sealed partial class StatusViewModel : ObservableObject
         OnPropertyChanged(nameof(SelectedItem));
         OnPropertyChanged(nameof(SelectedGroup));
         OnPropertyChanged(nameof(SelectedListGroup));
+        OnPropertyChanged(nameof(SelectedStateLine));
+        OnPropertyChanged(nameof(SelectedNotInSetup));
         _ = Detail.ShowAsync(value as ItemViewModel);
     }
 
@@ -273,7 +275,7 @@ public sealed partial class StatusViewModel : ObservableObject
     private List<IStatusRow> WantedRows() =>
         [.. ListGroups.Select(g => (Group: g, Items: Visible(g)))
             .Where(x => x.Items.Count > 0)
-            .SelectMany(x => x.Group.IsExpanded ? [x.Group, .. x.Items] : new IStatusRow[] { x.Group })];
+            .SelectMany(x => x.Group.IsExpanded ? [x.Group, .. x.Items] : new IStatusRow[] { x.Group }), .. NotInSetupRows()];
 
     /// <summary>Make <see cref="Rows"/> what the groups, their expansion and the filter say, with the fewest
     /// removes, moves and inserts. Then raise <c>Rows</c> changed, for views that rebuild from the whole list (the
@@ -371,6 +373,11 @@ public sealed partial class StatusViewModel : ObservableObject
     /// <summary><c>h</c>: collapse the selected group (or the selected item's), selecting its header.</summary>
     public void Collapse()
     {
+        if (FoldNotInSetup(open: false))
+        {
+            return;
+        }
+
         if (ListGroupOf(Selected) is { } group)
         {
             group.IsExpanded = false;
@@ -382,6 +389,11 @@ public sealed partial class StatusViewModel : ObservableObject
     /// <summary><c>l</c>: expand the selected group.</summary>
     public void Expand()
     {
+        if (FoldNotInSetup(open: true))
+        {
+            return;
+        }
+
         if (Selected is GroupViewModel group)
         {
             group.IsExpanded = true;
@@ -518,6 +530,8 @@ public sealed partial class StatusViewModel : ObservableObject
                 OnPropertyChanged(nameof(CheckedAgo));
             });
         }
+
+        AfterCheckNotInSetup(which);
     }
 
     public Task RecheckSelectedAsync() =>

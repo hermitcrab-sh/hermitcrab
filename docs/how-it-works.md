@@ -1030,6 +1030,67 @@ disguise.
 "Check failed" is the one state the original spec didn't have. A broken check is neither drift nor
 "not applicable", and calling it either would be dishonest.
 
+### Installed but not in the setup
+
+The Status view also lists what this machine has installed that the setup doesn't have: a group at the end of the
+Items list, **Not in setup**, with a line for it in the States pane. It isn't a state. Nothing in it counts as drifted
+or missing, it isn't in the tab badges, `F` never touches it, `hermitcrab status` doesn't report it or change its exit
+code, and the fleet file doesn't record it as a result.
+
+The package managers are asked once the checks are done, never before, so neither the first screen nor a check waits
+for them. Until they answer, the group and its States line say they're looking. HermitCrab asks:
+
+- Homebrew: `brew info --json=v2 --installed`, which reads Homebrew's own files, with its auto-update off. It lists
+  the formulae installed on request (not those installed as another's dependency) and every cask.
+- WinGet, on Windows: `winget export --include-versions`, into a temporary file deleted afterwards. A program no
+  WinGet source has isn't in the export, so WinGet couldn't install it again; the group says how many there are in one
+  line, without listing them.
+- mise: `mise ls --global --json`.
+
+It leaves out anything the repo already has in any form:
+
+- a package any of the repo's files lists, for any profile or OS, matched the way the Add screen's search says
+  "already in": the same package manager and kind, by any of its names (a tap's formula by its short name, aliases,
+  old names);
+- either half of a linked pair (`brew "awscli" # winget: Amazon.AWSCLI`);
+- what a toolchain brings: its installer (mise, fnm, or a WinGet package such as `Rustlang.Rustup`), its mise tool,
+  and Homebrew's own copies of its runtime (`node`, `node@22`);
+- on Windows, mise's own WinGet package when the repo has mise tools, since the mise script installs it;
+- the parts of Windows a draft leaves out too, and HermitCrab itself.
+
+HermitCrab's prerequisites (git, chezmoi, the GitHub CLI, mise) are listed like any other package: a draft lists them,
+and a repo that doesn't wouldn't install them on a new machine. A package the repo has only for another profile isn't
+listed; the group's detail names it with its profile, and it already shows under Can't check here.
+
+`↵` on a package offers:
+
+- **Add to the setup**: the Add screen at that package, as if it had been picked from the search, including its offer
+  of the other OS's package. The files are written and left uncommitted, as with any add.
+- **Leave it out on this machine**: it moves to **Left out here**, and `↵` there brings it back.
+- **Open its homepage**, only when the package manager's own output named one. Nothing is looked up for it.
+- **Uninstall**: the same question and command as uninstalling an item, run in the terminal pane.
+
+The detail shows the tool that installed it, its version, its homepage when known, and that the setup doesn't have it.
+What's left out is kept in this machine's `fleet/<host>.yaml`, by kind:
+
+```yaml
+left-out:
+  cask:
+  - zoom
+  formula:
+  - wget
+```
+
+An older HermitCrab reads that file with a warning that it doesn't know `left-out`, never an error, and drops the key
+when it next writes the file.
+
+The package managers are asked again after `R`, a fix, or a check of a package or toolchain. After an add, a removal or
+an uninstall, the reloaded screen shows the last answer, marked "looking again", until the next one. A package manager
+that fails is a line in the group saying which and why, and the others' packages are still listed. Names and versions
+are made printable before they're shown. The Status list can't select several rows, so packages are added one at a
+time. These packages have no stage: the group stays at the end when the list is grouped by stage, their stage column is
+blank, and the `/` filter's `stage:none` finds them where `stage:10` doesn't.
+
 ## Each tool's quirks
 
 These came from recording real output (see `tests/HermitCrab.Engine.Tests/Fixtures/`):
@@ -1780,8 +1841,9 @@ GitHub yourself.
   `mise install` when it changes.
 - `.chezmoiscripts/run_onchange_after_install-<runtime>-<installer>.sh.tmpl` (and `.ps1.tmpl` for fnm): the toolchain
   scripts, which read their versions from `hermitcrab.yaml`.
-- `fleet/<hostname>.yaml`: where one machine stands, meaning its manual-step ticks and the last check's
-  states. It's committed beside the spec, and rewritten only when a state or tick changes.
+- `fleet/<hostname>.yaml`: where one machine stands, meaning its manual-step ticks, the last check's
+  states and what's left out of Not in setup there. It's committed beside the spec, and rewritten only when one of
+  those changes.
 - `brew-index.json` in HermitCrab's cache directory (not the repo): the package search's copy of Homebrew's index. Deleting
   it only means the next search downloads it again.
 

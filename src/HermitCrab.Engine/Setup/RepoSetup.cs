@@ -53,14 +53,6 @@ public sealed record MachineScan(string? Brewfile, string? WingetConfiguration, 
 public static class RepoSetup
 {
     private static readonly TimeSpan CloneTimeout = TimeSpan.FromMinutes(5);
-    private static readonly TimeSpan ScanTimeout = TimeSpan.FromMinutes(3);
-
-    private static readonly Dictionary<string, string> QuietBrew = new()
-    {
-        ["HOMEBREW_NO_AUTO_UPDATE"] = "1",   // a scan must not update Homebrew itself
-        ["HOMEBREW_NO_ENV_HINTS"] = "1",
-        ["HOMEBREW_NO_COLOR"] = "1",
-    };
 
     private static readonly string[] WellKnownDotfiles =
     [
@@ -360,7 +352,7 @@ public static class RepoSetup
 
             // Named, because a plain dump also asks cargo, go, npm and more, and any one of them failing fails it all.
             var dump = await ToolLocator.RunAsync(transport, ToolLocator.Brew,
-                exe => new CommandRequest(exe, ["bundle", "dump", "--file=-", "--formula", "--cask", "--tap", "--mas"]) { Environment = QuietBrew, Timeout = ScanTimeout }, ct).ConfigureAwait(false);
+                exe => new CommandRequest(exe, ["bundle", "dump", "--file=-", "--formula", "--cask", "--tap", "--mas"]) { Environment = InstalledScan.QuietBrew, Timeout = InstalledScan.Timeout }, ct).ConfigureAwait(false);
             if (dump.Ok && BrewfileParser.Parse(dump.Stdout).Entries.Count is > 0 and var count)
             {
                 brewfile = dump.Stdout;
@@ -368,7 +360,7 @@ public static class RepoSetup
             }
             else if (!dump.Ok && dump.Failure != CliFailure.NotStarted)
             {
-                problem = $"Homebrew couldn't list what's installed: {ErrorLine(dump)}";
+                problem = $"Homebrew couldn't list what's installed: {InstalledScan.BrewErrorLine(dump)}";
             }
         }
 
@@ -527,14 +519,8 @@ public static class RepoSetup
 
     private static async Task<IReadOnlyList<(string Id, string Source)>?> ExportWingetAsync(ITransport transport, TargetInfo target, CancellationToken ct)
     {
-        var file = BackendResults.Combine(target.TempDirectory, $"hermitcrab-export-{Guid.NewGuid():N}.json", target);
-        var export = await transport.RunAsync(new CommandRequest("winget",
-            ["export", "-o", file, "--accept-source-agreements", "--disable-interactivity"]) { Timeout = ScanTimeout }, ct).ConfigureAwait(false);
-        var json = await transport.ReadFileAsync(file, ct).ConfigureAwait(false);
-        await transport.DeleteFileAsync(file, ct).ConfigureAwait(false);
-
-        // winget exits non-zero when some packages have no source, and still writes the rest.
-        if (export.Failure == CliFailure.NotStarted || json is null)
+        // The Status view's "not in setup" asks winget the same way (InstalledScan).
+        if (await InstalledScan.ExportWingetAsync(transport, target, includeVersions: false, ct).ConfigureAwait(false) is not { Json: { } json })
         {
             return null;
         }
@@ -553,11 +539,6 @@ public static class RepoSetup
         ITransport transport, TargetInfo target, string sourceDirectory, IReadOnlyList<string> arguments, CancellationToken ct, IReadOnlyDictionary<string, string>? environment = null) =>
         ToolLocator.RunAsync(transport, ToolLocator.Chezmoi(target),
             exe => new CommandRequest(exe, ["--source", sourceDirectory, "--no-tty", "init", .. arguments]) { Timeout = CloneTimeout, Environment = environment }, ct);
-
-    // Homebrew prints progress and warnings before the line that matters.
-    private static string ErrorLine(CliResult run) =>
-        run.Stderr.Split('\n').LastOrDefault(l => l.StartsWith("Error:", StringComparison.Ordinal))?["Error:".Length..].Trim()
-        ?? BackendResults.FirstLine(run.Message("it failed."));
 
     private static string Why(CliResult run, string fallback) =>
         run.Failure == CliFailure.TimedOut ? $"{fallback} It didn't finish in time." : BackendResults.FirstLine(run.Message(fallback));

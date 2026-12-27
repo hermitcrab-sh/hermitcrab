@@ -68,6 +68,43 @@
               </DockPanel>
             </StackPanel>
           </DataTemplate>
+          <!-- Not in setup: its group says what it is and what's beside it; a package, the tool that installed it, its
+               version, its homepage when that tool's own output named one, and that the setup doesn't have it. -->
+          <DataTemplate DataType="st:NotInSetupGroupViewModel">
+            <StackPanel>
+              <TextBlock Foreground="{DynamicResource Hc.Accent200}">
+                <TextBlock.Text>
+                  <MultiBinding StringFormat="{}{0} {1}">
+                    <Binding Path="Glyph" />
+                    <Binding Path="Header" />
+                  </MultiBinding>
+                </TextBlock.Text>
+              </TextBlock>
+              <TextBlock Margin="0,1,0,0" Classes="value wrap" Text="{Binding Hint}" />
+            </StackPanel>
+          </DataTemplate>
+          <DataTemplate DataType="st:NotInSetupItemViewModel">
+            <StackPanel>
+              <ItemsControl ItemsSource="{Binding Facts}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="st:NotInSetupFact">
+                    <DockPanel>
+                      <TextBlock DockPanel.Dock="Left" MinWidth="14" Classes="key" Text="{Binding Key}" />
+                      <TextBlock Classes="value wrap" Text="{Binding Value}" />
+                    </DockPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <TextBlock Margin="0,1,0,0" Classes="value wrap" Text="{Binding Summary}" />
+              <TextBlock Margin="0,1,0,0" Classes="dim wrap" Text="↵ adds it to the setup, leaves it out here, opens its homepage or uninstalls it." />
+            </StackPanel>
+          </DataTemplate>
+          <DataTemplate DataType="st:NotInSetupNoteViewModel">
+            <DockPanel>
+              <TextBlock DockPanel.Dock="Left" Classes="dim" Text="{Binding Glyph, Converter={x:Static hs:ValueConverters.GlyphText}, StringFormat='{}{0} '}" />
+              <TextBlock Classes="value wrap" Text="{Binding Text}" />
+            </DockPanel>
+          </DataTemplate>
         </ContentControl.DataTemplates>
       </ContentControl>
       </Panel>

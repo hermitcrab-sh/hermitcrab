@@ -261,6 +261,11 @@ public sealed class Workspace
         return UpdateFleetAsync(fleet => fleet.Untick(id), ct);
     }
 
+    /// <summary>Leave a package that isn't in the setup out of "not in setup" on this machine, or bring it back
+    /// (<paramref name="leave"/> false), and save the fleet file. <paramref name="key"/> is <c>NotInSetup.KeyOf</c>'s.</summary>
+    public Task<bool> SetLeftOutAsync(string key, bool leave, CancellationToken ct = default) =>
+        UpdateFleetAsync(fleet => leave ? fleet.LeaveOut(key) : fleet.BringBack(key), ct);
+
     /// <summary>Say which tools are turned off (Settings › Backends). Later checks and fixes honour it; recheck the
     /// items it changes to show them.</summary>
     public async Task SetDisabledBackendsAsync(IEnumerable<string> names, CancellationToken ct = default)

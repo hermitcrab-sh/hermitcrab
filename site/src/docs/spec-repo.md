@@ -67,8 +67,9 @@ does the job.
   `mise install` when it changes.
 - `.chezmoiscripts/run_onchange_after_install-<runtime>-<installer>.sh.tmpl` (and `.ps1.tmpl` for fnm): the toolchain
   scripts, which read their versions from `hermitcrab.yaml`.
-- `fleet/<hostname>.yaml`: where one machine stands, meaning its manual-step ticks and the last check's
-  states. It's committed beside the spec, and rewritten only when a state or tick changes.
+- `fleet/<hostname>.yaml`: where one machine stands, meaning its manual-step ticks, the last check's
+  states and what's left out of Not in setup there. It's committed beside the spec, and rewritten only when one of
+  those changes.
 - `brew-index.json` in HermitCrab's cache directory (not the repo): the package search's copy of Homebrew's index. Deleting
   it only means the next search downloads it again.
 
