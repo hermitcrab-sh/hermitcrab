@@ -4,6 +4,7 @@ using System.Text.Json;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Fleet;
+using HermitCrab.Engine.Fonts;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Toolchains;
@@ -423,7 +424,7 @@ public static class RepoSetup
     {
         await WriteNewAsync(SpecLoader.FileName, Spec(scan)).ConfigureAwait(false);
         await WriteNewAsync(".chezmoiignore",
-            $"{SpecLoader.FileName}\n{Workspace.BrewfileName}\n{Workspace.WingetConfigurationName}\n{string.Join("\n", Workspace.ProfileFilePatterns)}\n{FleetFile.DirectoryName}/**\n").ConfigureAwait(false);
+            $"{SpecLoader.FileName}\n{Workspace.BrewfileName}\n{Workspace.WingetConfigurationName}\n{string.Join("\n", Workspace.ProfileFilePatterns)}\n{FleetFile.DirectoryName}/**\n{RepoFonts.IgnorePattern}\n").ConfigureAwait(false);
         if (await Profiles.ReadPromptAsync(transport, target, sourceDirectory, ct).ConfigureAwait(false) is null)
         {
             await WriteNewAsync(Profiles.TemplateNames[0], Profiles.Template([profile])).ConfigureAwait(false);

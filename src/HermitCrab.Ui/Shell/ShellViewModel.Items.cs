@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.Input;
 using HermitCrab.Engine;
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Fonts;
 using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
@@ -209,6 +210,7 @@ public sealed partial class ShellViewModel
             ItemKind.Dotfile => ($"~/{item.Item.Native?.Id ?? item.Id} stays on {here} as it is.", "chezmoi just stops managing it (chezmoi forget)."),
             ItemKind.Setting => ($"The setting stays as it is on {here}.", "HermitCrab just stops checking it."),
             ItemKind.Folder => ($"The folder stays where it is on {here}.", "HermitCrab just stops checking it."),
+            ItemKind.Font => ($"It stays installed on {here}.", $"Its files are deleted from the repo's {item.Item.Native?.Id ?? RepoFonts.DirectoryName}."),
             _ => ($"Nothing on {here} changes.", "HermitCrab just stops listing it."),
         };
         if (afterUninstall)

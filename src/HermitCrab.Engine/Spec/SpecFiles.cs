@@ -1,9 +1,10 @@
 using System.Text.RegularExpressions;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
-using HermitCrab.Engine.Folders;
 using HermitCrab.Engine.Fix;
 using HermitCrab.Engine.Fleet;
+using HermitCrab.Engine.Folders;
+using HermitCrab.Engine.Fonts;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Toolchains;
@@ -126,6 +127,7 @@ public static partial class SpecFiles
         }
 
         candidates.Add(new SpecFile(SpecFileGroup.Scripts, WindowsFolders.SourcePath, os == TargetOs.Windows, "Windows"));
+        candidates.AddRange(RepoFonts.Oses.Select(o => new SpecFile(SpecFileGroup.Scripts, RepoFonts.SourcePath(o), os == o, RuntimeCatalog.DisplayOs(o))));
 
         foreach (var setting in workspace.Items.Select(i => i.Item).Where(i => i is { Kind: ItemKind.Setting, Apply: { } apply } && apply.StartsWith(".chezmoiscripts/", StringComparison.Ordinal)))
         {

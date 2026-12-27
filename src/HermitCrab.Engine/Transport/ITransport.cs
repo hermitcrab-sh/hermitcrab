@@ -33,6 +33,15 @@ public interface ITransport
     Task<T> WithTempDirectoryAsync<T>(Func<string, Task<T>> action) =>
         throw new NotSupportedException("This transport cannot isolate a package stage.");
 
+    /// <summary>The SHA-256 of the file's bytes, in hex, or null when it doesn't exist: for a file that isn't text.</summary>
+    Task<string?> HashFileAsync(string path, CancellationToken ct = default) =>
+        throw new NotSupportedException("This transport cannot hash a file.");
+
+    /// <summary>Copy a file on the target to another place on it, byte for byte, creating parent directories as needed. A
+    /// file already at <paramref name="to"/> is never replaced: that throws.</summary>
+    Task CopyFileAsync(string from, string to, CancellationToken ct = default) =>
+        throw new NotSupportedException("This transport cannot copy a file.");
+
     /// <summary>Remove the file if it exists. A missing file is not an error.</summary>
     Task DeleteFileAsync(string path, CancellationToken ct = default);
 

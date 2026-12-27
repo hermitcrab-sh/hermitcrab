@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using HermitCrab.Engine.Folders;
+using HermitCrab.Engine.Fonts;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Toolchains;
 using HermitCrab.Engine.Transport;
@@ -88,7 +89,7 @@ public static class SpecLoader
             ["setup-check"] = [ItemKind.Package],
             ["setup-launch"] = [ItemKind.Package, ItemKind.Setting],
             ["setup-wait"] = [ItemKind.Package, ItemKind.Setting],
-            ["path"] = [ItemKind.Dotfile, ItemKind.Folder],
+            ["path"] = [ItemKind.Dotfile, ItemKind.Folder, ItemKind.Font],
             ["folder"] = [ItemKind.Folder],
             ["runtime"] = [ItemKind.Toolchain],
             ["via"] = [ItemKind.Toolchain],
@@ -106,6 +107,7 @@ public static class SpecLoader
             ["wish"] = ItemKind.Wish,
             ["toolchain"] = ItemKind.Toolchain,
             ["folder"] = ItemKind.Folder,
+            ["font"] = ItemKind.Font,
         };
 
         private static readonly Dictionary<string, ToolchainInstaller> Installers =
@@ -205,6 +207,7 @@ public static class SpecLoader
             CheckFnmDefaults(items);
             CheckOfficialGo(items);
             CheckFolders(items);
+            CheckFonts(items);
             return new MachineSpec(items);
         }
 
@@ -272,6 +275,16 @@ public static class SpecLoader
                             + "give each its own `profiles`, or keep one.", folders[later].Location);
                     }
                 }
+            }
+        }
+
+        // One entry says where a font goes; a second for the same one would be read by the script and not by the catalog.
+        private void CheckFonts(List<SpecItem> items)
+        {
+            foreach (var group in items.Where(i => i.Kind == ItemKind.Font).GroupBy(i => i.Path, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1))
+            {
+                var fonts = group.ToList();
+                Error($"Items `{fonts[0].Id}` and `{fonts[1].Id}` are both {fonts[0].Path}: keep one, with every profile it's for in its `profiles`.", fonts[1].Location);
             }
         }
 
@@ -467,6 +480,12 @@ public static class SpecLoader
                     break;
                 case ItemKind.Dotfile when path is null:
                     Error($"{label}: a dotfile needs the `path` chezmoi manages, such as ~/.zshrc.", At(map));
+                    break;
+                case ItemKind.Font when path is null:
+                    Error($"{label}: a font needs its `path` in the repo, such as {RepoFonts.DirectoryName}/JetBrains Mono.", At(map));
+                    break;
+                case ItemKind.Font when !RepoFonts.IsItemPath(path):
+                    Error($"{label}: a font's `path` is a folder or a font file directly in {RepoFonts.DirectoryName}/, such as {RepoFonts.DirectoryName}/JetBrains Mono.", At(fields["path"].Value));
                     break;
             }
 

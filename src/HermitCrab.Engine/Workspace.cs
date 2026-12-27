@@ -2,6 +2,7 @@ using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Fix;
 using HermitCrab.Engine.Fleet;
+using HermitCrab.Engine.Fonts;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
@@ -164,6 +165,15 @@ public sealed class Workspace
         var context = new CheckContext(transport, target, sourceDirectory, fleet.State) { Profile = profile };
         var sources = new List<NativeSource>();
 
+        // Read even with no fonts/ when the spec names a font, so it's reported as in neither.
+        var fonts = await RepoFonts.ReadAsync(transport, target, sourceDirectory, ct).ConfigureAwait(false)
+            ?? (spec.Items.Any(i => i.Kind == ItemKind.Font) ? new NativeSource(NativeSourceKind.Fonts, $"{RepoFonts.DirectoryName}/", []) : null);
+        if (fonts is not null)
+        {
+            sources.Add(fonts);
+            diagnostics.AddRange(RepoFonts.Clashes(fonts));
+        }
+
         var (managed, managedFailure) = await ChezmoiBackend.LoadManagedAsync(context, ct).ConfigureAwait(false);
         if (managed is not null)
         {
@@ -176,6 +186,17 @@ public sealed class Workspace
                     $"chezmoi manages HermitCrab's own files as dotfiles ({string.Join(", ", own.Select(e => e.Id))}). " +
                     $"Add {string.Join(", ", HermitCrabFiles)}{(own.Any(e => IsProfileFile(e.Id)) ? ", " + string.Join(", ", ProfileFilePatterns) : "")} and {FleetFile.DirectoryName}/** to .chezmoiignore."));
                 managed = managed with { Entries = [.. managed.Entries.Except(own)] };
+            }
+
+            // So does fonts/, whose files are never dotfiles once a font is in it.
+            var fontFiles = fonts is { Entries.Count: > 0 }
+                ? managed.Entries.Where(e => e.Id.StartsWith(RepoFonts.DirectoryName + "/", StringComparison.OrdinalIgnoreCase)).ToList()
+                : [];
+            if (fontFiles.Count > 0)
+            {
+                diagnostics.Add(Warning(
+                    $"chezmoi copies {RepoFonts.DirectoryName}/ into the home directory as dotfiles, beside installing the fonts in it. Add {RepoFonts.IgnorePattern} to .chezmoiignore."));
+                managed = managed with { Entries = [.. managed.Entries.Except(fontFiles)] };
             }
 
             sources.Add(managed);

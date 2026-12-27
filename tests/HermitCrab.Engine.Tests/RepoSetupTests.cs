@@ -119,7 +119,7 @@ public sealed class RepoSetupTests
         result.Summary.Should().Be("Drafted from this machine, as the standard profile: 2 package(s).");
         transport.Files[$"{Source}/Brewfile"].Should().Be(Dump);
         BrewfileParser.Parse(transport.Files[$"{Source}/Brewfile"]).Entries.Should().HaveCount(2);
-        transport.Files[$"{Source}/.chezmoiignore"].Should().Be("hermitcrab.yaml\nBrewfile\nconfiguration.dsc.yaml\nBrewfile.*\nconfiguration.*.dsc.yaml\nfleet/**\n");
+        transport.Files[$"{Source}/.chezmoiignore"].Should().Be("hermitcrab.yaml\nBrewfile\nconfiguration.dsc.yaml\nBrewfile.*\nconfiguration.*.dsc.yaml\nfleet/**\nfonts/**\n");
         transport.Files[$"{Source}/.chezmoiscripts/run_onchange_before_install-packages.sh.tmpl"].Should().Contain("brew bundle", "what the fixer looks for");
         SpecLoader.Parse(transport.Files[$"{Source}/hermitcrab.yaml"]).Diagnostics.Should().BeEmpty();
     }

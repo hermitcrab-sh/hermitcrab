@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using HermitCrab.Engine.Processes;
 
@@ -83,6 +84,29 @@ public sealed class LocalTransport : ITransport
                 // WinGet can still have the files open. Preserve the install result or original exception.
             }
         }
+    }
+
+    /// <inheritdoc/>
+    public async Task<string?> HashFileAsync(string path, CancellationToken ct = default)
+    {
+        try
+        {
+            await using var file = File.OpenRead(path);
+            return Convert.ToHexString(await SHA256.HashDataAsync(file, ct).ConfigureAwait(false));
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    /// <inheritdoc/>
+    public Task CopyFileAsync(string from, string to, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(to))!);
+        File.Copy(from, to, overwrite: false);
+        return Task.CompletedTask;
     }
 
     /// <inheritdoc/>

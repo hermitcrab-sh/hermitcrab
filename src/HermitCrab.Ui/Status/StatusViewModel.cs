@@ -854,8 +854,9 @@ public sealed partial class StatusViewModel : ObservableObject
         ItemKind.Toolchain => (2, "Toolchains", "toolchains"),
         ItemKind.Setting => (3, "Settings", "settings"),
         ItemKind.Folder => (4, "Folders", "folders"),
-        ItemKind.Manual => (5, "Manual", "manual"),
-        _ => (6, "Wishes", "wishes"),
+        ItemKind.Font => (5, "Fonts", "fonts"),
+        ItemKind.Manual => (6, "Manual", "manual"),
+        _ => (7, "Wishes", "wishes"),
     };
 
     // Alphabetical, with the things only a person can do last, as Manual is on the state list.

@@ -137,6 +137,26 @@ internal sealed class FakeTransport : ITransport
         lock (_gate) { _files[path] = contents; }
     }
 
+    public Task<string?> HashFileAsync(string path, CancellationToken ct = default)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult(_files.TryGetValue(path, out var text)
+                ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text))) : null);
+        }
+    }
+
+    public async Task CopyFileAsync(string from, string to, CancellationToken ct = default)
+    {
+        var text = Files.GetValueOrDefault(from) ?? throw new FileNotFoundException($"Could not find file '{from}'.");
+        if (Files.ContainsKey(to))
+        {
+            throw new IOException($"The file '{to}' already exists.");
+        }
+
+        await WriteFileAsync(to, text, ct);
+    }
+
     public async Task<T> WithTempDirectoryAsync<T>(Func<string, Task<T>> action)
     {
         var path = $"temp-{Guid.NewGuid():N}";
