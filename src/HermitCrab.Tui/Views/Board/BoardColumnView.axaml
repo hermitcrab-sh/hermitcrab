@@ -1,7 +1,7 @@
 <!-- One board column (design 1c): a pane titled with its state's glyph, name and card count in the state's colour
      (the column holding the selection has the accent border), a ListBox of its cards, and its bulk action on the
      last row. A card is a ListBoxItem whose theme draws it as a bordered box of two lines: glyph and id, then
-     kind · backend, with ↑ at its end when the package has an update. Selected, its border is accent-600 on the accent-900 band; in the Can't check column the
+     kind · backend, with the stage (stage 10) and ↑ at its end when it has one and when the package has an update. Selected, its border is accent-600 on the accent-900 band; in the Can't check column the
      border is neutral-700 and the text dimmed. Corners are square and the can't-check border solid, not dashed:
      Consolonia's Border draws neither (docs/consolonia-findings.md, 4 and 10). The cards, title and selection are
      kept by BoardColumnView.axaml.cs. -->
@@ -75,6 +75,8 @@
               </DockPanel>
               <DockPanel>
                 <TextBlock DockPanel.Dock="Right" Margin="1,0,0,0" Classes="update" Text="↑" IsVisible="{Binding HasUpdate}" />
+                <TextBlock DockPanel.Dock="Right" Margin="1,0,0,0" Classes="meta" Text="{Binding StageLabel}"
+                           IsVisible="{Binding StageLabel, Converter={x:Static ObjectConverters.IsNotNull}}" />
                 <TextBlock Classes="meta" TextTrimming="CharacterEllipsis">
                   <TextBlock.Text>
                     <MultiBinding Converter="{x:Static vb:LayoutMultiConverters.CardMeta}">

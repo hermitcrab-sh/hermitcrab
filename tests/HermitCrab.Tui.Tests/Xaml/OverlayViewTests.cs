@@ -274,7 +274,7 @@ public sealed class OverlayViewTests
         await window.WaitFor("checked 0s ago");
 
         await XamlHost.Ui(() => window.Console.Type('/'));
-        await window.WaitFor("text, state:drifted, kind:dotfile, backend:brew; -word excludes · ↵ keep · esc clear");
+        await window.WaitFor("text, state:drifted, kind:dotfile, backend:brew, stage:10; -word excludes · ↵ keep · esc clear");
         await window.WaitFor(_ => XamlHost.Ui(() => Focused(window) is TextBox { Name: "Filter" }).Result, "the filter box to take focus");
         await XamlHost.Ui(() => Type(window.Console, "-state:ok kind:package"));
         await window.WaitFor(_ => shell.FilterText == "-state:ok kind:package", "the filter typed");

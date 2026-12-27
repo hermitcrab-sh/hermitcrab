@@ -144,6 +144,25 @@ A broken check is neither drift nor "not applicable", and calling it either woul
 shows a failed check in its ⊘ "can't check" group with the reason, so the screen has five groups; `hermitcrab status`
 and `--json` keep all six states.
 
+## Stages on the status screen
+
+A staged item shows its stage on the status screen. In the Items list it's a column between the id and the kind:
+`stage 10` where the list has room, `s10` where it's narrow, and blank for an item without a stage. A repo with no stages
+has no column at all. The id comes first: where even `s10` would leave the id too short to read, the column goes, as
+the kind column does in the narrow layout. A linked pair (a Homebrew package and its WinGet package) shows this OS's
+stage, or the other's when only that one has one, and the detail pane's `stage` line says when the two differ
+(`10 · its windows package has 20`). Setup stages an item by its own stage only, so a pair whose stage comes from the
+other OS's half alone is listed, grouped and filtered under that stage, but setup on this OS installs it with the
+unstaged items, and its detail line says so (`20, from its windows package; setup here doesn't stage it`). Give both
+halves the stage to have both OSes install it there. The board's cards end their second line with the stage.
+
+Settings › **Group status by** › stage groups the list by stage, in the order setup runs them, with the items that have
+no stage last. Grouping by kind and backend work the same way: the items that need attention come first in each group,
+`F` fixes the selected group (`Fix all stage 10`) and the headers count what the filter leaves. The setting is saved
+as `"groupBy": "state"` with `"groupByStage": true`, so an older HermitCrab still reads the file, grouping by state.
+The `/` filter takes `stage:10` (that stage exactly, so `stage:1` isn't stage 10; a linked pair answers to either
+OS's stage) and `stage:none`.
+
 ## Each tool's quirks
 
 These came from recording each tool's real output:

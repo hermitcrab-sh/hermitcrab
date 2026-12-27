@@ -90,7 +90,7 @@ public sealed class SettingsBehaviourTests
     {
         var (rig, settings, prefs) = await Build();
         var row = settings.Rows.Single(r => r.IsChoice);
-        row.Choices.Select(c => c.Label).Should().Equal("state", "kind", "backend");
+        row.Choices.Select(c => c.Label).Should().Equal("state", "kind", "backend", "stage");
         Pick(settings, "Group status by");
 
         settings.Activate();
@@ -98,9 +98,11 @@ public sealed class SettingsBehaviourTests
         prefs.Status.GroupBy.Should().Be(GroupBy.Kind);
         rig.Status.Options.GroupBy.Should().Be(GroupBy.Kind);
         rig.Status.Rows[0].Should().BeOfType<GroupViewModel>().Which.Title.Should().Be("Dotfiles");
-        row.Choices.Select(c => c.IsSelected).Should().Equal(false, true, false);
+        row.Choices.Select(c => c.IsSelected).Should().Equal(false, true, false, false);
 
         settings.Activate();
+        settings.Activate();
+        prefs.Status.GroupBy.Should().Be(GroupBy.Stage);
         settings.Activate();
 
         prefs.Status.GroupBy.Should().Be(GroupBy.State, "it wraps around");
