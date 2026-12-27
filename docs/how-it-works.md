@@ -1646,10 +1646,11 @@ things, and HermitCrab keeps them apart:
   the repo, never leads to an uninstall.
 - **Uninstalling** is a person's explicit choice, for one item at a time, from the TUI's Enter menu on a package or
   toolchain HermitCrab has seen installed. Apply, fix, setup and sync never uninstall these items automatically.
-- **Windows app cleanup** uses a separate, opt-in list for the current account. Open the **Cleanup** tab or run
-  `hermitcrab debloat` to preview it. The picker asks before each removal. Setup can apply an approved profile
-  automatically, including with `--yes`. The app list and automatic mode follow the repo profile to new machines.
-  Higher-risk apps always need a person to confirm.
+- **Windows app cleanup** has a collapsed group in Status Items and a **Cleanup** tab. Space toggles the same
+  selection in both. Press `p` to preview removals for the current account, then `y` to apply. Fix all leaves
+  these apps alone. Saving for review (`s`) or opting into automatic setup (`a`) changes the repo profile
+  without removing anything now. Automatic setup includes `--yes` and skips manual-only apps. The standalone
+  `hermitcrab debloat` picker asks before each removal.
 
 Before a package or toolchain uninstall, the TUI shows exactly what will run: the command for each place the item came from, as the package
 manager's own documentation gives it. For a toolchain that's its chosen installer's command only: other copies of the

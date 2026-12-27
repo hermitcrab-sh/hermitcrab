@@ -19,14 +19,20 @@ TUI, for scripts and test VMs.
 
 ## Optional Windows app cleanup
 
-On a Windows desktop, open **Cleanup** from the top tab bar or use `:debloat` and press Enter to review apps.
-On a narrow screen, use `[` or `]` to switch tabs. You can also run `hermitcrab debloat` with an optional
-`--source DIR`. Opening the tab reads your settings. The review works independently of repo setup.
+On a Windows desktop, expand **Windows cleanup** at the end of **Status → Items** with Enter or a click.
+The header shows the saved mode, the number selected and how many are pending. **Pending** means selected
+and installed for the current account. A checked **Absent** app stays in the profile for your other PCs.
 
-Choose a category, toggle apps by number, then choose **Preview selection**. The preview shows the exact package
-families, impact warnings and any unavailable apps that HC will skip. Cancel to discard the selection.
-**Removing an app can delete its local data.** The review asks before each removal, even if automatic cleanup
-is already enabled. Press Enter to keep the app.
+Use the arrows or `j` and `k` to move, then press Space or click a checkbox. Enter on an app opens the
+**Cleanup** tab at that app. The tab, Ctrl+P → **Windows app cleanup** and `:debloat` share the same
+checklist. On narrow screens use `[` or `]` to switch tabs. Press `r` to check again, `c` to clear the
+draft or `u` to discard edits after confirmation. Changing tabs and checking again keep your edits.
+
+**Removing an app can delete its local data.** Press `p` to preview the exact package families, impact
+warnings and skipped apps. Review the list, then press `y` to apply it to this account only. Enter, Escape
+or `n` cancels. This does not save the list. Checking status, ticking a manual step and Fix all never
+remove these apps. The standalone `hermitcrab debloat` command still offers a category picker and asks
+before each removal. It accepts an optional `--source DIR`.
 
 HC uses the [Win11Debloat catalog by Raphire](https://github.com/Raphire/Win11Debloat) and Windows PowerShell's
 Appx commands. It checks for exact package names and removes only the selected package family for the current
@@ -36,10 +42,11 @@ uninstallers and are excluded. Higher-risk entries such as Microsoft Store and T
 
 ### Saving and automating cleanup
 
-1. After preview, save the selection to the HC repo. HC uses `windows-cleanup.work.txt` for the work profile,
-   or `windows-cleanup.txt` in a repo without profiles. The file appears in Spec.
-2. Choose whether to remove eligible apps automatically on **every Windows machine using this profile**.
-   Choose No to save for review only. You can decline removal today and still enable it for future setups.
+1. Press `s` to save for review only, or `a` to enable automatic removal of eligible apps during setup on
+   **every Windows machine using this profile**, including unattended setup. Read the prompt and confirm
+   with `y`. Neither save action removes apps now.
+2. HC writes `windows-cleanup.work.txt` for the work profile, or `windows-cleanup.txt` in a repo without
+   profiles. The file appears in Spec.
 3. Sync the repo as usual. A new machine gets the choices and mode together. There is no separate approval file,
    machine preference or extra command-line flag.
 
@@ -57,8 +64,8 @@ to apply. An unknown package family or invalid mode stops cleanup before any rem
 reported by app and return exit code 1. Changes already made by setup stay in place.
 
 With review mode, interactive setup offers the picker and unattended setup skips cleanup. To turn automation off,
-open Cleanup, preview your selection, save it and decline automatic removal. Deselect all apps and save to clear
-the list. These changes follow the profile too. Cleanup does not run over SSH or outside a Windows desktop session.
+open Cleanup and save for review with `s`. Clear with `c` and save with `s` to empty the profile list.
+These changes follow the profile too. Cleanup does not run over SSH or outside a Windows desktop session.
 
 ## Using 1Password
 

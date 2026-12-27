@@ -34,7 +34,6 @@ public sealed class HandoffTests
         [new HandoffRequest(Edit: Edit)],
         [new HandoffRequest(MiseInstallSource: "/Users/x/.local/share/chezmoi")],
         [new HandoffRequest(Fix: new HandoffFix("/Users/x/.local/share/chezmoi", ["ripgrep", "fd"]))],
-        [new HandoffRequest(CleanupSource: "/work")],
         [new HandoffRequest(OnePasswordSetup: true)],
         [new HandoffRequest(OnePasswordSetup: true, ResumeInitSource: "/repo", ResumeProfile: "work")],
         [new HandoffRequest(GitHubSignIn: true)],
@@ -205,12 +204,6 @@ public sealed class HandoffTests
     {
         public List<string> Ran { get; } = [];
 
-        public Task<string> ReviewWindowsAppsAsync(string source)
-        {
-            Ran.Add($"cleanup {source}");
-            return Task.FromResult("Reviewed apps.");
-        }
-
         public Task<string> SetUpAsync(string source)
         {
             Ran.Add($"setup {source}");
@@ -267,16 +260,6 @@ public sealed class HandoffTests
         var error = new StringWriter();
         var code = await new HandoffLoop(tui.RunAsync, handoffs, error).RunAsync("/src");
         return (code, tui, handoffs, error.ToString());
-    }
-
-    [TestMethod]
-    public async Task Cleanup_only_opens_the_review_and_returns_to_the_same_source()
-    {
-        var (code, tui, handoffs, _) = await RunLoopAsync((0, new HandoffRequest(CleanupSource: "/work")), (0, null));
-        code.Should().Be(0);
-        handoffs.Ran.Should().Equal("cleanup /work");
-        tui.Starts.Last().Should().Be(new TuiStart("/src", "Reviewed apps."));
-        new HandoffRequest(CleanupSource: "/work", SetupSource: "/work").IsOne.Should().BeFalse();
     }
 
     [TestMethod]

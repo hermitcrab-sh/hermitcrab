@@ -32,8 +32,6 @@ public sealed class TerminalWorkTests
     [TestMethod]
     [DataRow("uninstall", false, TerminalPlace.Pane)]
     [DataRow("setup", false, TerminalPlace.Pane)]
-    [DataRow("cleanup", false, TerminalPlace.Pane)]
-    [DataRow("cleanup", true, TerminalPlace.Handoff)]
     [DataRow("fix", false, TerminalPlace.Pane)]
     [DataRow("edit", false, TerminalPlace.Handoff)]
     [DataRow("1password", false, TerminalPlace.Handoff)]
@@ -50,7 +48,6 @@ public sealed class TerminalWorkTests
         "setup" => new HandoffRequest(SetupSource: "/repo"),
         "fix" => new HandoffRequest(Fix: new HandoffFix("/repo", ["ripgrep"])),
         "edit" => new HandoffRequest(Edit: Edit),
-        "cleanup" => new HandoffRequest(CleanupSource: "/repo"),
         "1password" => new HandoffRequest(OnePasswordSetup: true),
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
@@ -211,7 +208,6 @@ public sealed class TerminalWorkTests
 
         public Task<string> FixAsync(HandoffFix fix) => Task.FromResult("Fixed.");
 
-        public Task<string> ReviewWindowsAppsAsync(string source) => Task.FromResult("Reviewed apps.");
 
         public Task<string> SetUpOnePasswordAsync(string? source, string? profile) => Task.FromResult("1Password CLI is ready.");
 

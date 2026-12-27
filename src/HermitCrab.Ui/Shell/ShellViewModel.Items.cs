@@ -189,6 +189,14 @@ public sealed partial class ShellViewModel
         }
 
         _ = Close();
+        if (action.Key is "del" or "n" or "e" or "E" or "u" || (action.Key == "f" && FixWithTerminal is not null))
+        {
+            if (CleanupBlocksReload())
+            {
+                return Task.CompletedTask;
+            }
+        }
+
         return Guard(action.Run);
     }
 

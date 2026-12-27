@@ -20,7 +20,7 @@ public sealed partial class ShellViewModel
     /// <summary>Ask before installing mise: what it adds to which file, and the commands that will run.</summary>
     public async Task AskInstallMise()
     {
-        if (!CanInstallMise)
+        if (!CanInstallMise || CleanupBlocksReload())
         {
             return;
         }
