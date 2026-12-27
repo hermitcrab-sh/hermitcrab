@@ -22,6 +22,9 @@ HermitCrab runs what your spec repo tells it to, so **only point it at a repo yo
 - Setup can read the files under `sync-first` in the configured `sync-root`, including hidden files. Check the
   selected paths and available disk space before running setup. These reads can trigger cloud downloads.
 - Brewfiles, WinGet configurations and mise configs install whatever they list.
+- A Windows cleanup profile can remove apps and their local data for the current account during setup.
+  Review the repo's Windows cleanup file before running setup. Automatic mode follows the profile to new
+  machines and also runs during unattended setup. Higher-risk apps are always skipped in automatic mode.
 
 HermitCrab shows you chezmoi's plan and the diff for each dotfile, and asks before applying (unless you pass `--yes`),
 but a check runs without asking. Reading an unfamiliar spec repo before you open HermitCrab on it is the same care

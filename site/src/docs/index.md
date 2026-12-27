@@ -10,8 +10,9 @@ machine's spec lives in your chezmoi source repo: one `hermitcrab.yaml` beside y
 configuration. HermitCrab asks each tool whether its part of the machine is right, and every fix goes through
 `chezmoi apply`.
 
-It never installs a package or writes a dotfile itself. The one exception is its own prerequisites on a clean machine:
-Homebrew, git and chezmoi, each through its official installer and only after you say yes. On Windows it installs git
+Outside the fix flow, HermitCrab can run [optional Windows app cleanup](/docs/setup/#optional-windows-app-cleanup)
+for the current account. It can also install its own prerequisites directly with your approval, including Homebrew,
+git and chezmoi. On Windows it installs git
 and chezmoi through WinGet, but can't install WinGet itself; it tells you how to get it. It also offers the GitHub CLI,
 to keep your setup on GitHub, and on Windows to turn on WinGet's configuration; setup goes on without either.
 
@@ -30,7 +31,7 @@ to keep your setup on GitHub, and on Windows to turn on WinGet's configuration; 
   other installs.
 - [HermitCrab and mise](/docs/mise/): how mise fits in as a backend.
 - [Setting up a clean machine](/docs/setup/): from nothing to set up, with one `chezmoi apply`.
-- [Removing and undoing](/docs/removing/): why nothing is removed automatically, how uninstall and undo work, and starting over on a computer.
+- [Removing and undoing](/docs/removing/): how uninstall, undo and optional Windows app cleanup work, and starting over on a computer.
 
 ## Not built yet
 

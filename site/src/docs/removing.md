@@ -2,10 +2,10 @@
 title: "Removing and uninstalling"
 navTitle: "Removing and undoing"
 order: 8
-description: "Nothing is removed automatically. Uninstalling and undoing are a person's choice, one item at a time, and so is starting over on a computer."
+description: "Removing items from the spec, uninstalling packages, undoing settings, opting in to Windows app cleanup, and starting over on a computer."
 ---
 
-**Nothing is removed automatically.** Taking an item out of the spec and taking it off the machine are two different
+**Removing a spec item never uninstalls it.** Taking an item out of the spec and taking it off the machine are two different
 things, and HermitCrab keeps them apart:
 
 - **Removing from the spec** stops HermitCrab managing it: its line goes from `hermitcrab.yaml` and its native file (the
@@ -21,10 +21,13 @@ things, and HermitCrab keeps them apart:
   Brewfile line stays without its `# winget:` link, and on a Mac the Brewfile line goes and the WinGet package stays in
   the configuration. Both files change together or not at all.
 - **Uninstalling** is a person's explicit choice, for one item at a time, from the TUI's Enter menu on a package or
-  toolchain HermitCrab has seen installed. Nothing else does it: apply, fix, setup and sync never uninstall, there's no
-  bulk uninstall, and there's no `hermitcrab` verb or flag for it.
+  toolchain HermitCrab has seen installed. Apply, fix, setup and sync never uninstall these items automatically.
+- **Windows app cleanup** uses a separate, opt-in list for the current account. Open the **Cleanup** tab or run
+  `hermitcrab debloat` to preview it. The picker asks before each removal. Setup can apply an approved profile
+  automatically, including with `--yes`. The app list and automatic mode follow the repo profile to new machines.
+  Higher-risk apps always need a person to confirm.
 
-Before anything runs, the TUI shows exactly what will: the command for each place the item came from, as the package
+Before a package or toolchain uninstall, the TUI shows exactly what will run: the command for each place the item came from, as the package
 manager's own documentation gives it. For a toolchain that's its chosen installer's command only: other copies of the
 runtime (another installer's, one on PATH) stay where they are, and the confirmation names each HermitCrab found, with
 how to remove it, as the detail pane does.

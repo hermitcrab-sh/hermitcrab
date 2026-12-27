@@ -8,10 +8,15 @@ public sealed partial class ShellViewModel
     // ── Views: ] and [ ───────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>The views in the tab bar's order, which <c>]</c> and <c>[</c> step through.</summary>
-    public static IReadOnlyList<ShellView> ViewOrder { get; } = [ShellView.Status, ShellView.Spec, ShellView.Log, ShellView.Settings];
+    public static IReadOnlyList<ShellView> ViewOrder { get; } = [ShellView.Status, ShellView.Spec, ShellView.Log, ShellView.Settings, ShellView.Cleanup];
 
     /// <summary>Whether <paramref name="view"/> can be shown: Settings needs preferences to edit.</summary>
-    public bool IsAvailable(ShellView view) => view != ShellView.Settings || Settings is not null;
+    public bool IsAvailable(ShellView view) => view switch
+    {
+        ShellView.Settings => Settings is not null,
+        ShellView.Cleanup => HasCleanup,
+        _ => true,
+    };
 
     /// <summary>The view <paramref name="step"/> along the tab bar from this one, round the end, past one that can't be
     /// shown.</summary>

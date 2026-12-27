@@ -2,12 +2,15 @@
 title: "How HermitCrab works"
 navTitle: "How it works"
 order: 1.5
-description: "Each tool checks its own part of the machine; chezmoi does all the fixing."
+description: "How HermitCrab checks your machine and uses chezmoi to fix drift."
 ---
 
-The short version: **chezmoi does all the fixing; each tool does its own checking.** HermitCrab never
-installs a package or writes a dotfile itself. It asks each tool whether the machine is right, and when
-something isn't, it asks chezmoi to put it right.
+**Each tool checks its own part of the machine.** HermitCrab uses `chezmoi apply` to fix drift in managed
+packages, settings and dotfiles.
+
+Optional Windows app cleanup runs `Remove-AppxPackage` directly for the current account. If you enable automatic
+cleanup in the repo profile, setup applies it on each Windows desktop using that profile, including with `--yes`.
+Higher-risk apps always require manual confirmation.
 
 HermitCrab can install its own prerequisites directly with your approval. These include the package manager, git
 and chezmoi, plus optional WinGet configuration, the GitHub CLI and the 1Password desktop app and CLI. See [Setting up a clean machine](/docs/setup/).

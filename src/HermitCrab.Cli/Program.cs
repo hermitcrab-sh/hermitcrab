@@ -35,6 +35,12 @@ switch (args)
     case ["1password"]:
         return await SetupCommand.OnePasswordAsync(transport, waitForEnter: false) ? 0 : 1;
 
+    case ["debloat"]:
+        return (await SetupCommand.DebloatAsync(transport, null)).Code;
+
+    case ["debloat", "--source", var cleanupSource]:
+        return (await SetupCommand.DebloatAsync(transport, cleanupSource)).Code;
+
     case ["setup", .. var rest]:
         return await SetupCommand.RunAsync(transport, rest);
 
@@ -92,6 +98,7 @@ switch (args)
             usage: hermitcrab [--source DIR]                 (opens the TUI)
                    hermitcrab setup [REPO] [--profile NAME] [--source DIR] [--yes] [--manage-shell-profile]
                                     [--overwrite-local-changes] [--1password]
+                   hermitcrab debloat [--source DIR]         (review Windows apps and automatic cleanup)
                    hermitcrab 1password                       (check access or sign in without applying a repo)
                    hermitcrab status [--source DIR] [--json [--verbose]]
                    hermitcrab prompt [--verbose]                (prints an audit prompt for an agent)

@@ -19,7 +19,8 @@ public sealed partial class RepoActions
         const string prefix = "exit ";
         var checks = TweakCatalog.LibraryFor(TargetOs.Windows)
             .Where(t => t.Check.StartsWith(prefix, StringComparison.Ordinal))
-            .Select(t => $"if (0 -eq {t.Check[prefix.Length..]}) {{ '{t.Id.Replace("'", "''", StringComparison.Ordinal)}' }}");
+            .Select(t => $"if (0 -eq {t.Check[prefix.Length..]}) {{ '{t.Id.Replace("'", "''", StringComparison.Ordinal)}' }}")
+            .Concat(MachineSetting.UnconfiguredChecks);
         var result = await ShellCommand.RunAsync(Context, string.Join("\n", checks), TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
 
         return result.Ok

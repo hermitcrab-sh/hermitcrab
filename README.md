@@ -31,9 +31,8 @@ Expect the spec format and the screens to change before 1.0.
 
 ## How it works
 
-**chezmoi does all the fixing; each tool does its own checking.** HermitCrab never installs a package or writes a
-dotfile itself, except for its own prerequisites on a clean machine (the package manager, git and chezmoi, plus optional GitHub and 1Password tools), each
-through its official installer and only after you've said yes.
+**Each tool checks its own part of the machine.** HermitCrab uses chezmoi to fix drift. It can also install
+prerequisites directly with your approval and run optional Windows app cleanup for the current account.
 
 - `chezmoi status` and `diff` check dotfiles; `brew bundle check`, `winget configure test` and `mise ls` check
   packages; a setting's own `check` command checks it; manual steps are ticked off in a per-machine fleet file.
@@ -52,11 +51,15 @@ Homebrew and WinGet apps and waiting for Dropbox, OneDrive, Google Drive, Box Dr
 ```text
 hermitcrab [--source DIR]                       opens the TUI
 hermitcrab setup [REPO] [--1password] ...       sets up a machine without the TUI
+hermitcrab debloat [--source DIR]               reviews Windows apps and automatic cleanup
 hermitcrab 1password                            checks access or helps you sign in at any time
 hermitcrab status [--source DIR] [--json [--verbose]]   checks every item
 hermitcrab prompt [--verbose]                  prints an audit prompt for an agent
 hermitcrab fix (ID... | --all) [--dry-run]      shows chezmoi's plan and diffs, asks, applies, checks again
 ```
+
+On Windows, open **Cleanup** to review apps and optionally save a per-profile list for automatic cleanup.
+[Windows cleanup](site/src/docs/setup.md#optional-windows-app-cleanup) explains how the selection and automatic mode follow your profile.
 
 Interactive setup on macOS and Windows looks for 1Password use in your templates and scripts.
 To check access or sign in again, choose **Set up 1Password** on Welcome or in the command palette, or use
@@ -105,6 +108,9 @@ Some of the preferences, theme and command-palette code is copied from Avalloy, 
 ([docs/avalloy-components.md](docs/avalloy-components.md)). The settings library comes from
 [macos-defaults](https://github.com/yannbertrand/macos-defaults) and [WinUtil](https://github.com/ChrisTitusTech/winutil)
 (both MIT; `src/HermitCrab.Engine/Setup/tweaks-NOTICE.txt`).
+
+The Windows app catalog uses package IDs and names from [Win11Debloat by Raphire](https://github.com/Raphire/Win11Debloat)
+(MIT, `src/HermitCrab.Engine/Setup/windows-apps-NOTICE.txt`).
 
 ## License
 

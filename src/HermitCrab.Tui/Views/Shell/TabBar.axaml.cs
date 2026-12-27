@@ -26,7 +26,7 @@ public sealed partial class TabBar : UserControl
     }
 }
 
-/// <summary>The view tabs, left to right: Status, Spec, Log, Settings.</summary>
+/// <summary>The view tabs, left to right: Status, Spec, Log, Settings, Cleanup.</summary>
 public static class ViewTabs
 {
     public static IValueConverter Index { get; } = new IndexConverter();
@@ -37,6 +37,7 @@ public static class ViewTabs
         1 => ShellView.Spec,
         2 => ShellView.Log,
         3 => ShellView.Settings,
+        4 => ShellView.Cleanup,
         _ => null,
     };
 
@@ -47,6 +48,7 @@ public static class ViewTabs
             ShellView.Spec => 1,
             ShellView.Log => 2,
             ShellView.Settings => 3,
+            ShellView.Cleanup => 4,
             _ => 0,
         };
     }
