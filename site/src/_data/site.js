@@ -50,12 +50,12 @@ export default {
   downloads: assets.map((a) => ({ ...a, url: download(a.name) })),
   checksums: { name: checksumsName, url: download(checksumsName) },
 
-  // Preview builds: untested builds from before a release, which the installers fetch with HERMITCRAB_VERSION=preview.
-  // The Windows line sets the variable only while it runs, so the ordinary line installs the release again afterwards.
+  // Preview builds: untested builds from before a release, which the installers fetch with --preview (-Preview on
+  // Windows). A parameter sets nothing in the window, so the ordinary line installs the release again afterwards.
   preview: {
     releaseUrl: `${repoUrl}/releases/tag/preview`,
-    command: `curl -fsSL ${origin}/install.sh | HERMITCRAB_VERSION=preview sh`,
-    commandWindows: `try { $env:HERMITCRAB_VERSION = 'preview'; irm ${origin}/install.ps1 | iex } finally { $env:HERMITCRAB_VERSION = $null }`,
+    command: `curl -fsSL ${origin}/install.sh | sh -s -- --preview`,
+    commandWindows: `& ([scriptblock]::Create((irm ${origin}/install.ps1))) -Preview`,
     downloads: assets.map((a) => ({ ...a, url: previewDownload(a.name) })),
     checksums: { name: checksumsName, url: previewDownload(checksumsName) },
   },

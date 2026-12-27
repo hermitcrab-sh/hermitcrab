@@ -10,6 +10,10 @@
 #   3. As a file with HERMITCRAB_NO_MODIFY_PATH=1: exit 0 and the user's PATH untouched.
 #   4. Failures: a checksum that doesn't match and a release with no archive for this PC exit 1 and install nothing;
 #      through iex, the session goes on (no `exit`) with $LASTEXITCODE 1.
+#   5. Parameters, in each PowerShell: the -Preview line, & ([scriptblock]::Create(...)) -Preview, installs and leaves
+#      nothing in the session; -File install.ps1 -Version 1.2.3 runs. -Bogus, and -Preview with -Version, are refused
+#      both ways (exit 1, or $LASTEXITCODE 1 with the session going on), and -Version with no value as a file, with
+#      nothing installed. Through iex (1), nothing is left in the session either.
 # It changes the user's PATH in the registry while it runs and puts it back, kind and all, at the end.
 #
 # Needs: Windows, a publish folder (dotnet publish src/HermitCrab.Cli -c Release -r win-x64).
@@ -81,9 +85,9 @@ function Get-UserPath { $envKey.GetValue('Path', '', [Microsoft.Win32.RegistryVa
 
 $shells = @('powershell') + @(if (Get-Command pwsh -ErrorAction SilentlyContinue) { 'pwsh' })
 
-# Runs the installer in a new PowerShell with these environment variables: through iex (as `irm | iex` does) or as a
-# file. Returns its exit code and output.
-function Invoke-Installer([string] $shell, [hashtable] $vars, [switch] $AsFile) {
+# Runs the installer in a new PowerShell with these environment variables: through iex (as `irm | iex` does), as a
+# script block with arguments (as the -Preview line does) or as a file with arguments. Returns its exit code and output.
+function Invoke-Installer([string] $shell, [hashtable] $vars, [switch] $AsFile, [switch] $ScriptBlock, [string[]] $Arguments = @()) {
     $all = @{
         HERMITCRAB_RELEASE_BASE = $base; HERMITCRAB_SETUP = '0'; HERMITCRAB_INSTALL_DIR = $null
         HERMITCRAB_NO_MODIFY_PATH = $null; HERMITCRAB_VERSION = $null; HERMITCRAB_SETUP_ARGS = $null
@@ -92,15 +96,23 @@ function Invoke-Installer([string] $shell, [hashtable] $vars, [switch] $AsFile) 
     $saved = @{}
     foreach ($k in $all.Keys) { $saved[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $all[$k]) }
     try {
+        # Windows PowerShell makes a child's stderr, with 2>&1, a terminating error under Stop.
+        $ErrorActionPreference = 'Continue'
         if ($AsFile) {
-            $out = & $shell -NoProfile -ExecutionPolicy Bypass -File $Installer 2>&1
+            $out = & $shell -NoProfile -ExecutionPolicy Bypass -File $Installer @Arguments 2>&1
         } else {
-            # "alive" shows the session went on past the installer, which must never `exit` under iex.
-            $command = "Get-Content -Raw -LiteralPath '$Installer' | Invoke-Expression; 'session alive'; exit `$LASTEXITCODE"
+            # "alive" shows the session went on past the installer, which must never `exit` under iex; "left", what the
+            # session has of the parameters' variables, and its own $Version. No double quotes: Windows PowerShell
+            # doesn't escape them for the new PowerShell's command line.
+            $run = if ($ScriptBlock) { "& ([scriptblock]::Create((Get-Content -Raw -LiteralPath '$Installer'))) $($Arguments -join ' ')" }
+            else { "Get-Content -Raw -LiteralPath '$Installer' | Invoke-Expression" }
+            $left = "'left=[' + (@(Get-Variable -Name HermitCrabPreview, HermitCrabVersion -ErrorAction Ignore | ForEach-Object Name) -join ',') + '] version=[' + `$Version + ']'"
+            $command = "`$Version = 'mine'; $run; 'session alive'; $left; exit `$LASTEXITCODE"
             $out = & $shell -NoProfile -ExecutionPolicy Bypass -Command $command 2>&1
         }
         return @{ Code = $LASTEXITCODE; Out = ($out | Out-String) }
     } finally {
+        $ErrorActionPreference = 'Stop'
         foreach ($k in $saved.Keys) { [Environment]::SetEnvironmentVariable($k, $saved[$k]) }
     }
 }
@@ -119,6 +131,7 @@ try {
         Write-Host $r.Out
         Check ($r.Code -eq 0) "$shell installer exited 0 (got $($r.Code))"
         Check ($r.Out -match 'session alive') "$shell session went on after iex"
+        Check ($r.Out -match 'left=\[\] version=\[mine\]') "$shell, iex: nothing left in the session, its own `$Version untouched"
         $files = Get-Installed $dir
         Check (($files -join ',') -eq ($released -join ',')) "installed exactly the release's files ($($files -join ', '))"
         $bin = Join-Path $dir 'hermitcrab.exe'
@@ -136,6 +149,9 @@ try {
         # through too, where a running image's can't. So the check that a .old in use stays is skipped then.
         $running = Start-Process -FilePath $bin -WindowStyle Hidden -PassThru
         Start-Sleep -Seconds 2
+        # hermitcrab.exe runs its screen in a second hermitcrab.exe, which holds the file too: every one from $bin,
+        # found before an upgrade moves it aside, is stopped at the end.
+        $fromBin = @(Get-Process -Name hermitcrab -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $bin })
         $lock = $null
         if ($running.HasExited) {
             Write-Host "hermitcrab.exe exited with $($running.ExitCode) in its own console; holding its file instead."
@@ -161,7 +177,10 @@ try {
             }
         } finally {
             if ($lock) { $lock.Dispose() }
-            if (-not $running.HasExited) { Stop-Process -Id $running.Id -Force; $running.WaitForExit() }
+            foreach ($p in @($running) + $fromBin) {
+                if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+            }
+            foreach ($p in @($running) + $fromBin) { $p.WaitForExit() }
         }
         $r = Invoke-Installer $shell @{ HERMITCRAB_INSTALL_DIR = $dir }
         Check ($r.Code -eq 0) "a run once it has stopped exited 0"
@@ -198,6 +217,34 @@ try {
     Remove-Item -LiteralPath (Join-Path $bad "hermitcrab-$rid.zip")
     $r = Invoke-Installer $shell @{ HERMITCRAB_INSTALL_DIR = $dir; HERMITCRAB_RELEASE_BASE = $badBase } -AsFile
     Check ($r.Code -eq 1 -and $r.Out -match "there's no hermitcrab-$rid.zip") "a release without this PC's archive exits 1 and says so (got $($r.Code))"
+
+    # The release base wins over -Preview and -Version, so these install the publish: what they show is that the
+    # parameters reach the installer each way, and that the -Preview line leaves the session as it found it.
+    Write-Host "== 5. Parameters"
+    foreach ($s in $shells) {
+        $dir = Join-Path $root "install-params-$s"
+        $r = Invoke-Installer $s @{ HERMITCRAB_INSTALL_DIR = $dir; HERMITCRAB_NO_MODIFY_PATH = '1' } -ScriptBlock -Arguments '-Preview'
+        Write-Host $r.Out
+        Check ($r.Code -eq 0 -and $r.Out -match 'session alive') "$s, the -Preview line: exits 0, the session goes on (got $($r.Code))"
+        Check ($r.Out -match 'left=\[\] version=\[mine\]') "$s, the -Preview line: nothing left in the session, its own `$Version untouched"
+        Check (((Get-Installed $dir) -join ',') -eq ($released -join ',')) "$s, the -Preview line: installed the release's files"
+        $r = Invoke-Installer $s @{ HERMITCRAB_INSTALL_DIR = $dir; HERMITCRAB_NO_MODIFY_PATH = '1'; HERMITCRAB_VERSION = 'preview' } -AsFile -Arguments '-Version', '1.2.3'
+        Check ($r.Code -eq 0) "$s, -File install.ps1 -Version 1.2.3: exits 0 (got $($r.Code))"
+
+        $dir = Join-Path $root "install-refused-$s"
+        foreach ($case in @(
+                @{ Arguments = @('-Bogus'); Says = 'hermitcrab install: unknown parameter -Bogus. The parameters are -Preview and -Version VERSION.' },
+                @{ Arguments = @('-Preview', '-Version', '1.2.3'); Says = "hermitcrab install: -Preview and -Version can't be used together." })) {
+            $what = $case.Arguments -join ' '
+            $r = Invoke-Installer $s @{ HERMITCRAB_INSTALL_DIR = $dir } -AsFile -Arguments $case.Arguments
+            Check ($r.Code -eq 1 -and $r.Out.Contains($case.Says)) "$s, -File install.ps1 ${what}: exits 1 and says so (got $($r.Code))"
+            $r = Invoke-Installer $s @{ HERMITCRAB_INSTALL_DIR = $dir } -ScriptBlock -Arguments $case.Arguments
+            Check ($r.Code -eq 1 -and $r.Out.Contains($case.Says) -and $r.Out -match 'session alive') "$s, the line with ${what}: `$LASTEXITCODE 1, says so, the session goes on (got $($r.Code))"
+        }
+        $r = Invoke-Installer $s @{ HERMITCRAB_INSTALL_DIR = $dir } -AsFile -Arguments '-Version'
+        Check ($r.Code -ne 0 -and $r.Out -match "Missing an argument for parameter 'HermitCrabVersion'") "$s, -File install.ps1 -Version: refused (got $($r.Code))"
+        Check (-not (Test-Path -LiteralPath $dir)) "$s, refused parameters: nothing installed"
+    }
 } finally {
     if ($hadPath) { $envKey.SetValue('Path', $savedPath, $savedKind) } else { $envKey.DeleteValue('Path', $false) }
     $envKey.Dispose()

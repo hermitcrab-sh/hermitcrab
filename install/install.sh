@@ -3,21 +3,29 @@
 #
 #   curl -fsSL https://hermitcrab.sh/install.sh | sh
 #
+# or, for the newest preview build, an untested build from before a release:
+#
+#   curl -fsSL https://hermitcrab.sh/install.sh | sh -s -- --preview
+#
 # It downloads the archive for this Mac (hermitcrab-osx-arm64.tar.gz or hermitcrab-osx-x64.tar.gz) from HermitCrab's
 # GitHub Releases, checks it against the release's SHA256SUMS, puts its `hermitcrab` binary in ~/.local/bin, adds that
 # folder to PATH if it isn't on it, and offers to set the Mac up (opening HermitCrab, or `hermitcrab setup` with
 # HERMITCRAB_SETUP_ARGS). Running it again upgrades in place. See docs/installing.md.
 #
+# Options:
+#   --preview                  install the newest preview build instead of the latest release
+#   --version VERSION          install this version (1.2.3, or v1.2.3) instead of the latest release
+#
 # Environment:
-#   HERMITCRAB_VERSION         a version to install (1.2.3, or v1.2.3) instead of the latest release, or preview: the
-#                              newest preview build, an untested build from before a release
+#   HERMITCRAB_VERSION         a version to install, as --version, or preview, as --preview; an option wins over it
 #   HERMITCRAB_INSTALL_DIR     where to put the binary (default ~/.local/bin)
 #   HERMITCRAB_SETUP           1: run `hermitcrab setup` without asking; 0: don't offer to set the Mac up
 #   HERMITCRAB_SETUP_ARGS      arguments for `hermitcrab setup`, e.g. the spec repo to clone; without them, a yes
 #                              opens HermitCrab, whose first run asks for the repo
 #   HERMITCRAB_NO_MODIFY_PATH  1: don't touch shell startup files
 #   HERMITCRAB_RELEASE_BASE    for testing: a folder URL (http:, https: or file:) holding the archives and SHA256SUMS
-#                              directly, used instead of GitHub; HERMITCRAB_VERSION is then ignored
+#                              directly, used instead of GitHub; --preview, --version and HERMITCRAB_VERSION are
+#                              then ignored
 #
 # Everything is inside main, called on the last line, so a download cut short runs nothing.
 
@@ -175,13 +183,37 @@ setup() {
 }
 
 main() {
+    # Read first, so a mistyped option downloads nothing.
+    version=${HERMITCRAB_VERSION:-}
+    want_preview=''
+    want_version=''
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --preview) want_preview=1 ;;
+            --version)
+                case "${2:-}" in '' | -*) fail "--version needs a version, e.g. --version 1.2.3." ;; esac
+                want_version=$2
+                shift
+                ;;
+            *) fail "unknown option $1. The options are --preview and --version VERSION." ;;
+        esac
+        shift
+    done
+    if [ -n "$want_preview" ] && [ -n "$want_version" ]; then
+        fail "--preview and --version can't be used together."
+    fi
+    if [ -n "$want_preview" ]; then
+        version=preview
+    elif [ -n "$want_version" ]; then
+        version=$want_version
+    fi
+
     target=$(rid) || exit 1
     command -v curl >/dev/null 2>&1 || fail "curl isn't installed."
     command -v tar >/dev/null 2>&1 || fail "tar isn't installed."
     [ -n "${HOME:-}" ] || fail "HOME isn't set."
 
     asset="hermitcrab-$target.tar.gz"
-    version=${HERMITCRAB_VERSION:-}
     version=${version#v}
     protocols='=https'
     preview=''
