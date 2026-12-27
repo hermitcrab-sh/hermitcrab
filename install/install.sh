@@ -9,7 +9,8 @@
 # HERMITCRAB_SETUP_ARGS). Running it again upgrades in place. See docs/installing.md.
 #
 # Environment:
-#   HERMITCRAB_VERSION         a version to install (1.2.3, or v1.2.3) instead of the latest release
+#   HERMITCRAB_VERSION         a version to install (1.2.3, or v1.2.3) instead of the latest release, or preview: the
+#                              newest preview build, an untested build from before a release
 #   HERMITCRAB_INSTALL_DIR     where to put the binary (default ~/.local/bin)
 #   HERMITCRAB_SETUP           1: run `hermitcrab setup` without asking; 0: don't offer to set the Mac up
 #   HERMITCRAB_SETUP_ARGS      arguments for `hermitcrab setup`, e.g. the spec repo to clone; without them, a yes
@@ -183,11 +184,17 @@ main() {
     version=${HERMITCRAB_VERSION:-}
     version=${version#v}
     protocols='=https'
+    preview=''
     if [ -n "${HERMITCRAB_RELEASE_BASE:-}" ]; then
         # Only a base given for testing may be plain http or a local folder.
         base=${HERMITCRAB_RELEASE_BASE%/}
         protocols='=https,http,file'
         what="HermitCrab from $base"
+    elif [ "$version" = preview ]; then
+        # The rolling prerelease tagged preview, which each preview build replaces (docs/releasing.md).
+        base="$RELEASES/download/preview"
+        what="the newest HermitCrab preview build"
+        preview=1
     elif [ -n "$version" ]; then
         base="$RELEASES/download/v$version"
         what="HermitCrab $version"
@@ -201,6 +208,12 @@ main() {
     trap 'exit 130' INT TERM
 
     missing="there's no $asset in $base; see $RELEASES for the releases there are."
+    mismatch=''
+    if [ -n "$preview" ]; then
+        missing="there's no preview build to install right now. To install the latest release instead: curl -fsSL https://hermitcrab.sh/install.sh | sh"
+        # Each preview build replaces the last; an install that catches the swap gets one file of each.
+        mismatch=' A preview being replaced can do this: try again in a minute.'
+    fi
     say "Downloading $what for $target..."
     fetch "$base/SHA256SUMS" "$work/SHA256SUMS" || fail "$missing"
     fetch "$base/$asset" "$work/$asset" || fail "$missing"
@@ -210,7 +223,7 @@ main() {
     [ -n "$expected" ] || fail "the release's SHA256SUMS has no line for $asset."
     actual=$(sha256 "$work/$asset")
     [ "$actual" = "$expected" ] ||
-        fail "$asset doesn't match the release's SHA256SUMS (expected $expected, got $actual). Nothing was installed."
+        fail "$asset doesn't match the release's SHA256SUMS (expected $expected, got $actual). Nothing was installed.$mismatch"
 
     { mkdir "$work/package" && tar -xzf "$work/$asset" -C "$work/package"; } || fail "$asset didn't unpack."
     found="$work/package/hermitcrab"
@@ -227,6 +240,9 @@ main() {
 
     installed=$("$bin" --version 2>&1) || fail "$bin was installed but doesn't run: $installed"
     say "Installed $installed to $bin"
+    if [ -n "$preview" ]; then
+        say "This is a preview build, not a release. To go back to the latest release: curl -fsSL https://hermitcrab.sh/install.sh | sh"
+    fi
     add_to_path "$dir"
     setup "$bin"
 }

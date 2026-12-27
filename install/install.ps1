@@ -9,7 +9,9 @@
 # while hermitcrab is running. See docs/installing.md.
 #
 # Environment:
-#   HERMITCRAB_VERSION         a version to install (1.2.3, or v1.2.3) instead of the latest release
+#   HERMITCRAB_VERSION         a version to install (1.2.3, or v1.2.3) instead of the latest release, or preview: the
+#                              newest preview build, an untested build from before a release. A variable set in the
+#                              session stays set; the installer says how to clear it when it installs a preview
 #   HERMITCRAB_INSTALL_DIR     the folder for hermitcrab.exe and its files (default %LOCALAPPDATA%\Programs\HermitCrab)
 #   HERMITCRAB_SETUP           1: run `hermitcrab setup` without asking; 0: don't offer to set the PC up
 #   HERMITCRAB_SETUP_ARGS      arguments for `hermitcrab setup`, e.g. the spec repo to clone; without them, a yes
@@ -208,11 +210,17 @@
         $asset = "hermitcrab-$target.zip"
         $version = "$env:HERMITCRAB_VERSION" -replace '^v', ''
         $schemes = @('https')
+        $preview = $false
         if ($env:HERMITCRAB_RELEASE_BASE) {
             # Only a base given for testing may be plain http or a local folder.
             $base = $env:HERMITCRAB_RELEASE_BASE.TrimEnd('/')
             $schemes = @('https', 'http', 'file')
             $what = "HermitCrab from $base"
+        } elseif ($version -eq 'preview') {
+            # The rolling prerelease tagged preview, which each preview build replaces (docs/releasing.md).
+            $base = "$releases/download/preview"
+            $what = 'the newest HermitCrab preview build'
+            $preview = $true
         } elseif ($version) {
             $base = "$releases/download/v$version"
             $what = "HermitCrab $version"
@@ -225,6 +233,12 @@
         New-Item -ItemType Directory -Path $work | Out-Null
         try {
             $missing = "there's no $asset in $base; see $releases for the releases there are."
+            $mismatch = ''
+            if ($preview) {
+                $missing = "there's no preview build to install right now. To install the latest release instead: `$env:HERMITCRAB_VERSION = `$null; irm https://hermitcrab.sh/install.ps1 | iex"
+                # Each preview build replaces the last; an install that catches the swap gets one file of each.
+                $mismatch = ' A preview being replaced can do this: try again in a minute.'
+            }
             Say "Downloading $what for $target..."
             if (-not (Get-Download "$base/SHA256SUMS" "$work\SHA256SUMS" $schemes)) { Fail $missing }
             if (-not (Get-Download "$base/$asset" "$work\$asset" $schemes)) { Fail $missing }
@@ -238,7 +252,7 @@
             if (-not $expected) { Fail "the release's SHA256SUMS has no line for $asset." }
             $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath "$work\$asset").Hash.ToLowerInvariant()
             if ($actual -ne $expected.ToLowerInvariant()) {
-                Fail "$asset doesn't match the release's SHA256SUMS (expected $expected, got $actual). Nothing was installed."
+                Fail "$asset doesn't match the release's SHA256SUMS (expected $expected, got $actual). Nothing was installed.$mismatch"
             }
 
             $package = Join-Path $work 'package'
@@ -265,6 +279,10 @@
         $installed = "$(& $bin --version 2>&1)"
         if ($LASTEXITCODE -ne 0) { Fail "$bin was installed but doesn't run: $installed" }
         Say "Installed $installed to $bin"
+        if ($preview) {
+            # $env:HERMITCRAB_VERSION may still be set in this window, so going back clears it first.
+            Say "This is a preview build, not a release. To go back to the latest release: `$env:HERMITCRAB_VERSION = `$null; irm https://hermitcrab.sh/install.ps1 | iex"
+        }
         Add-ToPath $dir
         Invoke-Setup $bin
     }
