@@ -402,10 +402,12 @@ public sealed partial class AddItemViewModel : ObservableObject
                 return SelectedTweak?.Tested is { } tested ? $"Last tested on {tested}" : null;
             }
 
+            // On macOS a key that isn't set at all is the default, as on a fresh Mac; a value no choice names is Unknown.
             var current = _readingSettings is not null ? "Checking…" : _currentChoices is null ? "Unavailable"
                 : _tweaks.FirstOrDefault(t => t.Slot == tweak.Slot && _currentChoices.Contains(t.Id))?.Choice
-                    ?? (tweak.MachineSlot is { } slot && _currentChoices.Contains(slot) ? "Not configured" : "Unknown");
-            return $"Current {current}  ·  Windows 11 default {fallback}";
+                    ?? (tweak.MachineSlot is { } slot && _currentChoices.Contains(slot) ? "Not configured"
+                        : !OnWindows && _currentChoices.Contains(tweak.Slot) ? $"{fallback} (not set)" : "Unknown");
+            return $"Current {current}  ·  {(OnWindows ? "Windows 11" : "macOS")} default {fallback}";
         }
     }
 
@@ -689,10 +691,7 @@ public sealed partial class AddItemViewModel : ObservableObject
             Query = "";
             Filter();
             IsBrowsing = true;
-            if (OnWindows)
-            {
-                _ = ReadSettingsAsync();
-            }
+            _ = ReadSettingsAsync();
         }
     }
 
@@ -703,7 +702,7 @@ public sealed partial class AddItemViewModel : ObservableObject
         _readingSettings = reading;
         _currentChoices = null;
         OnPropertyChanged(nameof(SelectionFacts));
-        var choices = await _actions.CurrentWindowsChoicesAsync(reading.Token);
+        var choices = await _actions.CurrentChoicesAsync(reading.Token);
         if (!reading.IsCancellationRequested)
         {
             _currentChoices = choices;
@@ -747,7 +746,8 @@ public sealed partial class AddItemViewModel : ObservableObject
             Launch = "";
         }
         Id = tweak.Id;
-        Note = OnWindows ? tweak.Title : tweak.Description;
+        // A choice's description is shared by all its choices, so only its title says which was picked.
+        Note = OnWindows || tweak.Choice is not null ? tweak.Title : tweak.Description;
         Check = tweak.Check;
         Set = tweak.Set;
         Problem = null;

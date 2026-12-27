@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
@@ -128,11 +130,80 @@ public sealed class TweakCatalogTests
         Windows.Where(t => t.Undo!.Slot == "windows-run-dialog").Should().HaveCount(2)
             .And.OnlyContain(t => t.Description.Contains("Needs Windows 11 25H2", StringComparison.Ordinal));
 
+    /// <summary>The value each choice writes, in the order the picker lists them: the positions of the slider in System
+    /// Settings › Keyboard (in steps of 15 ms) from the sources the pull request that added them lists, then one step past
+    /// its end, named as beyond Settings. The default is what macOS uses while the key isn't set.</summary>
+    [TestMethod]
+    [DataRow("KeyRepeat", "Slow=120;Medium=30;Standard=6;Fast=2;Faster than Settings=1")]
+    [DataRow("InitialKeyRepeat", "Long=120;Medium=68;Standard=25;Short=15;Shorter than Settings=10")]
+    public void A_macos_keyboard_setting_writes_the_value_of_each_slider_position(string key, string written)
+    {
+        var slot = $"NSGlobalDomain.{key}";
+        var setting = Mac.Where(t => t.Undo!.Slot == slot).ToList();
+
+        setting.Select(t => $"{t.Choice}={Written(t)}").Should().Equal(written.Split(';'), "the choices keep the slider's order");
+        setting.Should().OnlyContain(t => t.DefaultChoice == "Standard" && t.Category == "Keyboard");
+        foreach (var choice in setting)
+        {
+            var value = Written(choice);
+            choice.Undo.Should().Be(new TweakUndo(slot, "NSGlobalDomain", key), "Undo writes back or deletes this one key, restarting nothing");
+            choice.Check.Should().Be($"defaults read NSGlobalDomain \"{key}\" 2>/dev/null | grep -qxF \"{value}\"");
+            choice.Title.Should().Contain($" · {choice.Choice} ({int.Parse(value, CultureInfo.InvariantCulture) * 15} ms)");
+            choice.Id.Should().MatchRegex("^keyboard-[a-z0-9-]+$");
+        }
+
+        string Written(Tweak t) => Regex.Match(t.Set, $"^defaults write NSGlobalDomain \"{key}\" -int \"(\\d+)\"$").Groups[1].Value;
+    }
+
+    [TestMethod]
+    public void The_key_repeat_advice_says_when_it_applies_and_points_to_press_and_hold()
+    {
+        var choices = Mac.Where(t => t.DefaultChoice is not null).ToList();
+
+        choices.Select(t => t.Undo!.Slot).Distinct().Should().BeEquivalentTo("NSGlobalDomain.KeyRepeat", "NSGlobalDomain.InitialKeyRepeat");
+        choices.Should().OnlyContain(t => t.Description.Contains("from the next sign-in", StringComparison.Ordinal));
+        var rate = choices.Where(t => t.Undo!.Key == "KeyRepeat").ToList();
+        rate.Should().OnlyContain(t => t.Description.Contains("see Key held down behavior", StringComparison.Ordinal));
+        Mac.Should().ContainSingle(t => t.Title.StartsWith("Key held down behavior", StringComparison.Ordinal) && t.Undo!.Key == "ApplePressAndHoldEnabled",
+            "the advice names a setting the library has");
+    }
+
+    [TestMethod]
+    [DataRow("key repeat", "NSGlobalDomain.KeyRepeat")]
+    [DataRow("key repeat", "NSGlobalDomain.InitialKeyRepeat")]
+    [DataRow("keyboard speed", "NSGlobalDomain.KeyRepeat")]
+    [DataRow("keyboard speed", "NSGlobalDomain.InitialKeyRepeat")]
+    [DataRow("repeat delay", "NSGlobalDomain.InitialKeyRepeat")]
+    [DataRow("repeat rate", "NSGlobalDomain.KeyRepeat")]
+    public void A_search_in_its_owners_words_finds_every_choice_of_the_macos_setting(string query, string slot) =>
+        Mac.Where(t => t.Undo!.Slot == slot).Should().HaveCount(5).And.OnlyContain(t => TweakCatalog.Matches(t, query));
+
+    /// <summary>Undo puts back what the script saved, even a slider position the library doesn't offer, and takes the key
+    /// out when it wasn't set (a fresh Mac) or nothing was saved, so macOS goes back to its own default.</summary>
+    [TestMethod]
+    [DataRow("absent\n", "defaults delete NSGlobalDomain KeyRepeat")]
+    [DataRow("integer\n12\n", "defaults write NSGlobalDomain KeyRepeat -int 12")]
+    [DataRow(null, "defaults delete NSGlobalDomain KeyRepeat")]
+    public async Task Undoing_a_key_repeat_choice_puts_back_what_was_there(string? saved, string command)
+    {
+        var fast = Mac.Single(t => t.Id == "keyboard-key-repeat-rate-fast");
+        var transport = new FakeTransport();
+        if (saved is not null)
+        {
+            transport.WithFile("/Users/tester/Library/Application Support/HermitCrab/undo/NSGlobalDomain.KeyRepeat", saved);
+        }
+
+        var item = new CatalogItem(new SpecItem(fast.Id, ItemKind.Setting) { Check = fast.Check, Tweak = fast.Id }, null) { InSpec = true };
+        var plan = await SettingUndo.PlanAsync(transport, transport.Target, item);
+
+        plan!.Shown.Select(c => c.Display).Should().Equal(command);
+    }
+
     /// <summary>The picker gives a local setting's advice two lines in an 80-column terminal.</summary>
     [TestMethod]
-    public void Local_windows_advice_fits_two_lines_of_the_picker()
+    public void Local_advice_fits_two_lines_of_the_picker()
     {
-        foreach (var tweak in Windows.Where(t => t.DefaultChoice is not null))
+        foreach (var tweak in Mac.Concat(Windows).Where(t => t.DefaultChoice is not null))
         {
             var lines = 1;
             var width = 0;

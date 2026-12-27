@@ -2,7 +2,7 @@
 """Regenerates the tweak catalog the Add item screen offers, src/HermitCrab.Engine/Setup/tweaks.json.
 
 macOS comes from yannbertrand/macos-defaults and Windows from ChrisTitusTech/winutil (both MIT; see tweaks-NOTICE.txt)
-and the per-user preferences in local_windows().
+and the per-user preferences in local_windows() and local_macos().
 Whatever lands in the file ends up running on someone's machine, so nothing is copied through on trust: a macOS command
 must be exactly one plain `defaults write` of a scalar, optionally restarting an app (best effort: no app to restart
 isn't a failure), and Windows commands are written
@@ -272,6 +272,46 @@ def local_windows():
     return result
 
 
+def local_macos():
+    # Settings with named choices that macos-defaults doesn't have. Each writes one integer with the same plain
+    # `defaults write` and check the imported pages use, so Undo puts back what was saved or deletes the key when it
+    # wasn't set, which on a fresh Mac it isn't: macOS then uses the value of the choice `default` names.
+    # The pull request that adds a setting lists the sources for its values and default.
+    result = []
+
+    # Choices are in the slider's order; `default` names the one macOS uses while the key isn't set. A title gives the
+    # time a value stands for, in steps of 15 ms.
+    def choices(category, slug, title, domain, key, positions, default, advice):
+        undo = {"slot": slot(f"{domain}.{key}"), "domain": domain, "key": key, "currentHost": False, "restart": None}
+        if default not in dict(positions):
+            sys.exit(f"{slug}: no choice is the default {default!r}")
+        for label, value in positions:
+            write = f'defaults write {domain} "{key}" -int "{value}"'
+            if not WRITE.fullmatch(write):
+                sys.exit(f"not one plain defaults write: {write}")
+            result.append({
+                "id": slug + "-" + re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-"),
+                "os": "macos", "category": category, "title": f"{title} · {label} ({value * 15} ms)",
+                "choice": label, "defaultChoice": default, "description": advice, "tested": None,
+                "check": f'defaults read {domain} "{key}" 2>/dev/null | grep -qxF "{value}"',
+                "set": write, "undo": undo,
+            })
+
+    # System Settings › Keyboard. Key repeat rate's stops run 120, 90, 60, 30, 12, 6, 2 from Slow to Fast, after Off;
+    # Delay until repeat's run 120, 94, 68, 35, 25, 15 from Long to Short. A fresh Mac has neither key and repeats at 6
+    # after 25. The ends, the middle and the default are offered, with one step past each slider's end that sources
+    # agree works (0 is reported not to on Sierra and later). Off is left out: sources disagree about which key it writes.
+    choices("Keyboard", "keyboard-key-repeat-rate", "Key repeat rate", "NSGlobalDomain", "KeyRepeat",
+            [("Slow", 120), ("Medium", 30), ("Standard", 6), ("Fast", 2), ("Faster than Settings", 1)], "Standard",
+            "How fast a held key repeats (keyboard speed), from the next sign-in. "
+            "Held letters may show accents instead: see Key held down behavior.")
+    choices("Keyboard", "keyboard-repeat-delay", "Delay until repeat", "NSGlobalDomain", "InitialKeyRepeat",
+            [("Long", 120), ("Medium", 68), ("Standard", 25), ("Short", 15), ("Shorter than Settings", 10)], "Standard",
+            "How long a key is held before it repeats (keyboard speed), from the next sign-in. "
+            "Very short delays can repeat a key on an ordinary tap.")
+    return result
+
+
 def main():
     local_only = sys.argv[1:] == ["--local-only"]
     if local_only or sys.argv[1:] == ["--same-sources"]:
@@ -289,7 +329,11 @@ def main():
     skipped = Count()
     imported = ([t for t in previous["tweaks"] if "defaultChoice" not in t] if local_only
                 else macos(shas[MACOS], skipped) + windows(shas[WINUTIL], skipped))
-    tweaks = sorted(imported + local_windows(), key=lambda t: (t["os"], t["category"], t["title"]))
+    # A local macOS setting's choices stay in its sliders' order, slow to fast, rather than in the order of their names.
+    mac = local_macos()
+    position = {t["id"]: i for i, t in enumerate(mac)}
+    tweaks = sorted(imported + local_windows() + mac, key=lambda t: (
+        t["os"], t["category"], t["title"].split(" · ")[0] if t["id"] in position else t["title"], position.get(t["id"], 0)))
     ids = [t["id"] for t in tweaks]
     if len(ids) != len(set(ids)):
         sys.exit(f"duplicate ids: {sorted({i for i in ids if ids.count(i) > 1})}")
