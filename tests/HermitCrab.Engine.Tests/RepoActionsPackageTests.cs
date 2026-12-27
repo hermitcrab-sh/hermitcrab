@@ -346,6 +346,47 @@ public sealed class RepoActionsPackageTests
         transport.Files["/repo/.chezmoiignore"].Should().Contain("configuration.*.dsc.yaml\n");
     }
 
+    /// <summary><c>resources: []</c>, as removing the last package leaves it, becomes a block list again: the resource goes
+    /// under the key, a level deeper, in the file's line endings, and the key's comment and every other line stay.</summary>
+    [TestMethod]
+    [DataRow("properties:\n  configurationVersion: 0.2.0\n  resources: []\n", GitOnly, false)]
+    [DataRow("properties:\n  configurationVersion: 0.2.0\n  resources: []\n", GitOnly, true)]
+    [DataRow("properties:\n  resources: [ ] # mine\n  configurationVersion: 0.2.0",
+        "properties:\n  resources: # mine\n    - resource: Microsoft.WinGet.DSC/WinGetPackage\n      id: Git.Git\n      settings:\n        id: Git.Git\n        source: winget\n  configurationVersion: 0.2.0", false)]
+    public async Task A_winget_package_added_to_an_empty_resources_list_makes_it_a_block_list(string yaml, string expected, bool crlf)
+    {
+        var transport = Repo().WithFile(Winget, crlf ? yaml.Replace("\n", "\r\n") : yaml);
+
+        var result = await Build(transport).AddPackageAsync(Hit(PackageSourceKind.Winget, "Git.Git", "winget"), Shared("configuration.dsc.yaml"));
+
+        result.Problem.Should().BeNull();
+        transport.Files[Winget].Should().Be(crlf ? expected.Replace("\n", "\r\n") : expected);
+        WingetConfigurationParser.Parse(transport.Files[Winget]).Packages.Single().ResourceId.Should().Be("Git.Git");
+    }
+
+    /// <summary>Removing the only package and adding it back gives the file it started as, LF or CRLF, shared or a profile's.</summary>
+    [TestMethod]
+    [DataRow("configuration.dsc.yaml", false)]
+    [DataRow("configuration.dsc.yaml", true)]
+    [DataRow("configuration.work.dsc.yaml", true)]
+    public async Task The_only_winget_package_removed_and_added_again_leaves_the_file_as_it_was(string file, bool crlf)
+    {
+        var path = "/repo/" + file;
+        var original = crlf ? GitOnly.Replace("\n", "\r\n") : GitOnly;
+        var transport = Repo().WithFile(path, original);
+        var git = new CatalogItem(new SpecItem("Git.Git", ItemKind.Package) { Backend = PackageBackend.Winget },
+            new NativeEntry("Git.Git") { File = file == "configuration.dsc.yaml" ? null : file });
+
+        var removed = await Build(transport).RemoveAsync(git);
+        var emptied = transport.Files[path];
+        var added = await Build(transport, "work").AddPackageAsync(Hit(PackageSourceKind.Winget, "Git.Git", "winget"), new PackageDestination(file, file == "configuration.dsc.yaml" ? null : "work"));
+
+        removed.Problem.Should().BeNull();
+        emptied.Should().EndWith(crlf ? "  resources: []\r\n" : "  resources: []\n");
+        added.Problem.Should().BeNull();
+        transport.Files[path].Should().Be(original);
+    }
+
     /// <summary>One failing unit stops the whole winget configure, on every machine (see Toolchains in how-it-works).</summary>
     [TestMethod]
     [DataRow("jdx.mise", "winget", "its dependencies fail to install. Add a tool from mise's own results instead")]

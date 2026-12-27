@@ -11,6 +11,7 @@ using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Toolchains;
 using HermitCrab.Engine.Transport;
+using YamlDotNet.RepresentationModel;
 
 namespace HermitCrab.Engine.Setup;
 
@@ -316,6 +317,15 @@ public sealed partial class RepoActions(Workspace workspace)
             lines.RemoveAt(at);
         }
 
+        // `resources:` with nothing under it reads as no list at all; say it's an empty one, keeping its comment.
+        if (drop.Count > 0 && ResourcesKey(string.Join('\n', lines)) is (var key, YamlScalarNode { Value: null or "", Style: YamlDotNet.Core.ScalarStyle.Plain })
+            && BareResourcesKey().IsMatch(lines[key]))
+        {
+            var colon = lines[key].IndexOf(':') + 1;
+            var rest = lines[key][colon..];
+            lines[key] = lines[key][..colon] + " []" + (rest.Trim().Length == 0 ? rest.TrimStart(' ', '\t') : rest);
+        }
+
         var text = string.Join('\n', lines);
         var after = WingetConfigurationParser.Parse(text);
         return after.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error) || after.Packages.Any(p => ids.Contains(p.PackageId))
@@ -323,6 +333,38 @@ public sealed partial class RepoActions(Workspace workspace)
             ? (null, $"Couldn't take that out of {name} cleanly; edit it by hand.")
             : (text, null);
     }
+
+    // The 0-based line of a WinGet configuration's `properties.resources` key and its value; null when the YAML doesn't
+    // load or has no such key.
+    private static (int Line, YamlNode Value)? ResourcesKey(string yaml)
+    {
+        var stream = new YamlStream();
+        try
+        {
+            stream.Load(new StringReader(yaml));
+        }
+        catch (YamlDotNet.Core.YamlException)
+        {
+            return null;
+        }
+
+        if (stream.Documents.Count == 0 || stream.Documents[0].RootNode is not YamlMappingNode root
+            || !root.Children.TryGetValue(new YamlScalarNode("properties"), out var properties) || properties is not YamlMappingNode map
+            || map.Children.Keys.FirstOrDefault(k => k is YamlScalarNode { Value: "resources" }) is not { } key)
+        {
+            return null;
+        }
+
+        return ((int)key.Start.Line - 1, map.Children[key]);
+    }
+
+    // `resources:` with nothing after it but a comment.
+    [GeneratedRegex(@"^[ \t]*resources:[ \t]*(#.*)?\r?$")]
+    private static partial Regex BareResourcesKey();
+
+    // `resources: []`, the empty list removing the last package leaves, with its comment and a CRLF file's \r.
+    [GeneratedRegex(@"^(?<indent>[ \t]*)resources:[ \t]*\[[ \t]*\](?<comment>[ \t]*#[^\r]*)?[ \t]*(?<cr>\r?)$")]
+    private static partial Regex EmptyResourcesKey();
 
     /// <summary><c>chezmoi add</c>: copies each file, as it stands, into the spec repo.</summary>
     public async Task<SetupResult> AddDotfilesAsync(IReadOnlyList<string> files, CancellationToken ct = default)
@@ -1434,10 +1476,26 @@ public sealed partial class RepoActions(Workspace workspace)
             return null;
         }
 
-        var first = text.Split('\n').FirstOrDefault(l => l.TrimStart().StartsWith("- resource:", StringComparison.Ordinal));
-        var indent = new string(' ', first is null ? 4 : first.TakeWhile(c => c == ' ').Count());
-        var updated = (text.EndsWith('\n') ? text : text + "\n")
-            + $"{indent}- resource: Microsoft.WinGet.DSC/WinGetPackage\n{indent}  id: {package}\n{indent}  settings:\n{indent}    id: {package}\n{indent}    source: winget\n";
+        string updated;
+        var lines = text.Split('\n').ToList();
+        if (ResourcesKey(text) is (var key, YamlSequenceNode { Children.Count: 0 }) && EmptyResourcesKey().Match(lines[key]) is { Success: true } empty)
+        {
+            // `resources: []`, as removing the last package leaves it: a block list again, under its key, a level
+            // deeper, in that line's ending.
+            var (indent, cr) = (empty.Groups["indent"].Value + "  ", empty.Groups["cr"].Value);
+            lines[key] = $"{empty.Groups["indent"].Value}resources:{empty.Groups["comment"].Value}{cr}";
+            lines.InsertRange(key + 1, [$"{indent}- resource: Microsoft.WinGet.DSC/WinGetPackage{cr}", $"{indent}  id: {package}{cr}",
+                $"{indent}  settings:{cr}", $"{indent}    id: {package}{cr}", $"{indent}    source: winget{cr}"]);
+            updated = string.Join('\n', lines);
+        }
+        else
+        {
+            var first = lines.FirstOrDefault(l => l.TrimStart().StartsWith("- resource:", StringComparison.Ordinal));
+            var indent = new string(' ', first is null ? 4 : first.TakeWhile(c => c == ' ').Count());
+            updated = (text.EndsWith('\n') ? text : text + "\n")
+                + $"{indent}- resource: Microsoft.WinGet.DSC/WinGetPackage\n{indent}  id: {package}\n{indent}  settings:\n{indent}    id: {package}\n{indent}    source: winget\n";
+        }
+
         var after = WingetConfigurationParser.Parse(updated);
         if (after.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error) || after.Packages.Count != before.Packages.Count + 1
             || !after.Packages.Any(p => p.PackageId == package && p.ResourceId == package))

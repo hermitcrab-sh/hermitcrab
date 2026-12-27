@@ -83,6 +83,56 @@ public sealed class RepoActionsRemoveTests
         transport.Files[Winget].Should().Be(RepoSetup.WingetConfiguration([("Git.GitLFS", "winget"), ("jqlang.jq", "winget")]));
     }
 
+    private const string GitResource = "    - resource: Microsoft.WinGet.DSC/WinGetPackage\n      id: Git.Git\n      settings:\n        id: Git.Git\n        source: winget\n";
+    private const string DeveloperMode = "    - resource: Microsoft.Windows.Developer/DeveloperMode\n      id: dev\n      settings:\n        Ensure: Present\n";
+
+    /// <summary>A bare <c>resources:</c> reads as no list at all, which the parser refuses, so the last package leaves
+    /// <c>resources: []</c>: the key's indent, its comment, the line endings and every other line stay.</summary>
+    [TestMethod]
+    [DataRow("properties:\n  configurationVersion: 0.2.0\n  resources:\n" + GitResource, "properties:\n  configurationVersion: 0.2.0\n  resources: []\n")]
+    [DataRow("properties:\r\n  configurationVersion: 0.2.0\r\n  resources:\r\n    - resource: Microsoft.WinGet.DSC/WinGetPackage\r\n      id: Git.Git\r\n      settings:\r\n        id: Git.Git\r\n        source: winget\r\n",
+        "properties:\r\n  configurationVersion: 0.2.0\r\n  resources: []\r\n")]
+    [DataRow("properties:\n  resources: # mine\n" + GitResource, "properties:\n  resources: [] # mine\n")]
+    [DataRow("# Packages\nproperties:\n  resources:\n  # tools\n  - resource: Microsoft.WinGet.DSC/WinGetPackage\n    id: Git.Git\n    settings:\n      id: Git.Git\n\n  configurationVersion: 0.2.0",
+        "# Packages\nproperties:\n  resources: []\n  # tools\n\n  configurationVersion: 0.2.0")]
+    public void The_last_winget_package_leaves_an_empty_resources_list(string yaml, string expected)
+    {
+        var (text, problem) = RepoActions.WithoutWingetPackages(yaml, new HashSet<string>(["Git.Git"]));
+
+        problem.Should().BeNull();
+        text.Should().Be(expected);
+        var after = WingetConfigurationParser.Parse(text!);
+        after.Diagnostics.Should().BeEmpty();
+        after.Packages.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public void Every_package_left_out_at_once_leaves_an_empty_list_too() =>
+        RepoActions.WithoutWingetPackages(RepoSetup.WingetConfiguration([("Git.Git", "winget"), ("jqlang.jq", "winget")]), new HashSet<string>(["Git.Git", "jqlang.jq"]))
+            .Should().Be(("properties:\n  configurationVersion: 0.2.0\n  resources: []\n", (string?)null));
+
+    /// <summary>A setting's resource left in the list keeps it a list, so nothing is written in its place.</summary>
+    [TestMethod]
+    [DataRow("properties:\n  resources:\n" + DeveloperMode + GitResource, "properties:\n  resources:\n" + DeveloperMode)]
+    [DataRow("properties:\n  resources:\n" + GitResource + DeveloperMode, "properties:\n  resources:\n" + DeveloperMode)]
+    public void The_last_package_beside_a_setting_leaves_the_setting_and_no_empty_list(string yaml, string expected) =>
+        RepoActions.WithoutWingetPackages(yaml, new HashSet<string>(["Git.Git"])).Should().Be((expected, (string?)null));
+
+    [TestMethod]
+    [DataRow("configuration.dsc.yaml")]
+    [DataRow("configuration.work.dsc.yaml")]
+    public async Task The_only_winget_package_in_a_file_can_be_removed(string file)
+    {
+        var path = "/repo/" + file;
+        var transport = Repo().WithFile(path, RepoSetup.WingetConfiguration([("Git.Git", "winget")]));
+
+        var result = await Build(transport).RemoveAsync(Listed("Git.Git", PackageBackend.Winget, file == "configuration.dsc.yaml" ? null : file));
+
+        result.Problem.Should().BeNull();
+        result.Summary.Should().Be($"Removed Git.Git from {file}. {Kept}");
+        transport.Files[path].Should().Be("properties:\n  configurationVersion: 0.2.0\n  resources: []\n");
+    }
+
     [TestMethod]
     public async Task A_mise_tool_loses_its_line_in_the_source_chezmoi_names()
     {
