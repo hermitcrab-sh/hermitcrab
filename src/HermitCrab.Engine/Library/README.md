@@ -65,7 +65,8 @@ touches.
 
 - **Settings** come from `tools/update-tweaks.py`. Don't edit them by hand. The script adds the next version of a setting
   whose upstream entry changed, and keeps every version of one upstream removed. It raises `serial` and appends the new
-  lines to `published.lock`.
+  lines to `published.lock`. A setting upstream removed is still offered on the Add screen, because the library has no
+  way yet to mark one retired. The script prints such settings as `kept`, so look at them when you review its output.
 - **Recipes** are written by hand. For a new recipe or a new version, add the entry and raise `serial` by one. Then run
   `PublishedLibraryTests`: its failure prints the line to add to the end of `published.lock`.
 - Never edit or remove an entry that's in `published.lock`. Add a new version.
