@@ -1,5 +1,14 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import markdownItAnchor from "markdown-it-anchor";
+
+// "/assets/css/site.css" -> "/assets/css/site.css?v=<hash of the file>". Assets are cached for an hour under fixed
+// names, so without this a returning visitor gets a new page with the stylesheet and script from before the deploy.
+// A changed file gets a new URL; an unchanged one keeps its cache.
+const assetUrl = (url) => {
+  const hash = createHash("sha256").update(readFileSync(`src${url}`)).digest("hex").slice(0, 10);
+  return `${url}?v=${hash}`;
+};
 
 // The one-line installers are the repo's own scripts, served as /install.sh (macOS) and /install.ps1 (Windows). They're
 // copied, never forked, so the site always serves what the repo holds.
@@ -37,6 +46,7 @@ export default function (eleventyConfig) {
     eleventyConfig.addWatchTarget(script);
   }
   eleventyConfig.on("eleventy.before", checkInstallScripts);
+  eleventyConfig.addFilter("assetUrl", assetUrl);
   // The dev server's port: PORT when the environment sets one (read here, so it works in any shell), else 8080.
   eleventyConfig.setServerOptions({ port: Number(process.env.PORT) || 8080 });
 
