@@ -2,7 +2,8 @@
 
 `library.json` is the library HermitCrab ships: the settings the Add item screen offers, and the recipes a package item
 names with `recipe:`. It's embedded in the engine. A newer, signed copy can replace it at load (`LibraryLoader.Newer`).
-That copy can add versions and entries. It can never change or remove one the built-in copy has.
+That copy can add setting and recipe versions while keeping every existing pin. It can also refresh the Windows
+picker and cleanup catalogs.
 
 ## Published versions never change
 
@@ -23,7 +24,9 @@ request that changes an entry and its lock line together still fails. CI runs it
  "serial": 2,
  "sources": { "owner/repo": "commit the settings were generated from" },
  "settings": [ { "id": "…", "version": 1, … } ],
- "recipes": [ { "id": "…", "version": 1, … } ]
+ "recipes": [ { "id": "…", "version": 1, … } ],
+ "windowsSettings": { "revision": "…", "categories": […], "recommended": […], "notes": […], "guidance": […], "administrator": […] },
+ "windowsApps": [ { "category": "…", "title": "…", "names": ["…"] } ]
 }
 ```
 
@@ -34,6 +37,33 @@ request that changes an entry and its lock line together still fails. CI runs it
   a kind it doesn't know.
 - Administrator actions (`MachineSetting`) are compiled into HermitCrab. A settings entry with `machineSlot`, or with an
   administrator action's id, is skipped.
+
+### Windows catalogs
+
+The two optional catalogs travel in the same signed file as settings and recipes. Each is a snapshot at the
+library's serial. An older HC can skip the new sections. If a section is missing or invalid, an HC that understands
+it can still use its built-in catalog. The signing tool refuses a file with skipped data.
+
+- `windowsSettings` comes from `src/HermitCrab.Engine/Setup/windows-settings.json`. Its revision identifies the
+  reviewed Win11Debloat source. Categories are ordered. Guidance identifies a slot and gives its category and
+  description. Administrator entries identify exact choices HC implements. Registry targets, values, account scope,
+  approval and undo stay in the engine. Adding a privileged operation requires an HC release.
+- `recommended` lists choice IDs. Each must resolve to a different slot. Preview uses the available choices and
+  shows the notes. Older builds skip unknown administrator and recommendation IDs individually, keeping the
+  rest of the picker. The signing tool refuses every skipped ID. Saving pins the individual choices in the profile,
+  so a later preset change cannot edit a profile.
+- `windowsApps` comes from `src/HermitCrab.Engine/Setup/windows-apps.json`. Review changes from
+  `tools/update-windows-apps.py` before rebuilding the library. App names match complete package names.
+  The profile records the selected package families. HC skips well-formed families missing from the active
+  catalog and keeps them when saving. A name absent from the built-in catalog requires interactive
+  review, including a new name grouped with an existing app. An update can add warnings or require review,
+  but it cannot remove built-in warnings or make a manual-only app automatic. Office removal remains a separate
+  built-in operation.
+
+After editing either source, run `python3 -I tools/update-tweaks.py --local-only` and review the generated diff.
+The generator raises `serial` when the content changes. Catalog-only edits leave `published.lock` unchanged
+because profiles pin settings and recipes, never catalog rows. Follow [the release guide](../../../docs/releasing.md#library-updates)
+to sign and publish the file.
 
 ### A recipe
 

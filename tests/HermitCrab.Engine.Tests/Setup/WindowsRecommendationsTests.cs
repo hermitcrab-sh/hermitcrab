@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Processes;
@@ -231,7 +232,7 @@ public sealed class WindowsRecommendationsTests
 
     [TestMethod]
     [OSCondition(OperatingSystems.Linux | OperatingSystems.OSX)]
-    public async Task Offline_generation_reproduces_the_embedded_library_and_lock_byte_for_byte()
+    public async Task Offline_generation_is_reproducible_and_each_Windows_catalog_advances_only_the_serial()
     {
         var folder = Directory.CreateTempSubdirectory();
         try
@@ -240,6 +241,12 @@ public sealed class WindowsRecommendationsTests
             var generator = Path.Combine(folder.CreateSubdirectory("tools").FullName, "update-tweaks.py");
             File.Copy(Path.Combine(fixtures, "update-tweaks.py"), generator);
             var library = folder.CreateSubdirectory(Path.Combine("src", "HermitCrab.Engine", "Library"));
+            var setup = folder.CreateSubdirectory(Path.Combine("src", "HermitCrab.Engine", "Setup"));
+            foreach (var source in new[] { "windows-settings.json", "windows-apps.json" })
+            {
+                File.Copy(Path.Combine(fixtures, source), Path.Combine(setup.FullName, source));
+            }
+
             var json = Path.Combine(library.FullName, "library.json");
             var published = Path.Combine(library.FullName, "published.lock");
             var bytes = PublishedLibraryTests.BuiltInBytes();
@@ -247,10 +254,38 @@ public sealed class WindowsRecommendationsTests
             File.WriteAllBytes(json, bytes);
             File.WriteAllBytes(published, original);
 
-            var result = await CliRunner.RunAsync("python3", folder.FullName, ["-I", generator, "--local-only"], timeout: TimeSpan.FromSeconds(30));
-            result.Ok.Should().BeTrue(result.Stderr);
-            File.ReadAllBytes(json).SequenceEqual(bytes).Should().BeTrue(result.Stdout);
-            File.ReadAllBytes(published).SequenceEqual(original).Should().BeTrue(result.Stdout);
+            async Task<JsonNode> Generate()
+            {
+                var result = await CliRunner.RunAsync("python3", folder.FullName, ["-I", generator, "--local-only"], timeout: TimeSpan.FromSeconds(30));
+                result.Ok.Should().BeTrue(result.Stderr);
+                File.ReadAllBytes(published).SequenceEqual(original).Should().BeTrue(result.Stdout);
+                return JsonNode.Parse(File.ReadAllBytes(json))!;
+            }
+
+            var first = await Generate();
+            File.ReadAllBytes(json).SequenceEqual(bytes).Should().BeTrue();
+            var serial = first["serial"]!.GetValue<long>();
+            var settingsPath = Path.Combine(setup.FullName, "windows-settings.json");
+            var settings = JsonNode.Parse(File.ReadAllBytes(settingsPath))!;
+            settings["notes"]!.AsArray().Add("Review your choices.");
+            File.WriteAllText(settingsPath, settings.ToJsonString());
+            var second = await Generate();
+            second["serial"]!.GetValue<long>().Should().Be(serial + 1);
+            JsonNode.DeepEquals(second["windowsSettings"], settings).Should().BeTrue();
+
+            var appsPath = Path.Combine(setup.FullName, "windows-apps.json");
+            var apps = JsonNode.Parse(File.ReadAllBytes(appsPath))!;
+            apps[0]!["title"] = "Revised app name";
+            File.WriteAllText(appsPath, apps.ToJsonString());
+            var third = await Generate();
+            third["serial"]!.GetValue<long>().Should().Be(serial + 2);
+            JsonNode.DeepEquals(third["windowsApps"], apps).Should().BeTrue();
+            foreach (var section in new[] { "settings", "recipes" })
+            {
+                JsonNode.DeepEquals(third[section], first[section]).Should().BeTrue(section);
+            }
+
+            JsonNode.DeepEquals(await Generate(), third).Should().BeTrue();
         }
         finally
         {

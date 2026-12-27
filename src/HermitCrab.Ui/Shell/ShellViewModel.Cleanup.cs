@@ -207,7 +207,7 @@ public sealed partial class ShellViewModel
             return;
         }
 
-        Ask(new Question(automatic ? "Enable automatic cleanup?" : apps.Length == 0 ? "Clear saved cleanup list?" : "Save for review only?",
+        Ask(new Question(automatic ? "Enable automatic cleanup?" : apps.Length == 0 ? "Clear visible cleanup choices?" : "Save for review only?",
             automatic && office ? mixed ? "Add Office for all accounts with b?" : "Automate Office for all accounts?" : "No apps will be removed now.",
             mixed ? "Appx" : "save", () => Confirm(automatic && office && !mixed))
         {
@@ -219,6 +219,7 @@ public sealed partial class ShellViewModel
             [
                 .. mixed ? new[] { "y automates Appx only. b also removes selected Office products for all accounts in administrator setup." } : Array.Empty<string>(),
                 cleanup.Profile + " (current)",
+                .. cleanup.Skipped.Select(f => $"Keep · {f} (unknown to this catalog)"),
                 automatic
                     ? "Setup will remove eligible apps on every Windows desktop using this profile, including --yes. Local app data can be deleted. Manual-only apps are skipped."
                     : "Automatic cleanup will be off for every machine using this profile.",

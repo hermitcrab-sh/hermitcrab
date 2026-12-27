@@ -21,7 +21,7 @@ whenever the file changes. See src/HermitCrab.Engine/Library/README.md.
 
 Needs: gh, signed in. Usage: python3 -I tools/update-tweaks.py   (then review the diff of library.json)
        python3 -I tools/update-tweaks.py --same-sources   regenerates from the commits library.json already records
-       python3 -I tools/update-tweaks.py --local-only     rebuilds just the local pairs without fetching upstream
+       python3 -I tools/update-tweaks.py --local-only     rebuilds local choices and Windows catalogs without fetching upstream
 """
 import concurrent.futures
 import hashlib
@@ -547,7 +547,10 @@ def main():
     # A local macOS setting's choices stay in its sliders' order, slow to fast, rather than in the order of their names.
     mac = local_macos()
     position = {t["id"]: i for i, t in enumerate(mac)}
-    shas = {**shas, "Raphire/Win11Debloat": "3d9cf0438b3a9e09cf2d86bd78e9cc974913a1d3"}
+    setup = LIBRARY.parent / "Setup"
+    windows_settings = json.loads((setup / "windows-settings.json").read_text(encoding="utf-8"))
+    windows_apps = json.loads((setup / "windows-apps.json").read_text(encoding="utf-8"))
+    shas = {**shas, "Raphire/Win11Debloat": windows_settings["revision"]}
     imported = [t for t in imported if t["id"] not in ("windows-sticky-keys-on", "windows-sticky-keys-off")]
     generated = imported + local_windows() + win11debloat() + mac
     ids = [t["id"] for t in generated]
@@ -558,7 +561,8 @@ def main():
 
     settings, added, dropped = merge(library["settings"], generated, lambda t: (
         t["os"], t["category"], t["title"].split(" · ")[0] if t["id"] in position else t["title"], position.get(t["id"], 0)))
-    updated = {**library, "sources": shas, "settings": settings}
+    updated = {**library, "sources": shas, "settings": settings,
+               "windowsSettings": windows_settings, "windowsApps": windows_apps}
     if updated != library:
         updated["serial"] = library["serial"] + 1
     OUT.write_text(json.dumps(updated, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")

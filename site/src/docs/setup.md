@@ -88,14 +88,23 @@ office:microsoft-365
 office:onenote
 ```
 
+Signed library updates can add apps to Cleanup. If a package name is new to your installed version of HC,
+it requires interactive review even when your profile enables automatic cleanup. This also applies to a new
+edition of an app you already selected. Updates keep the manual-only restrictions and warnings built into HC.
+
 **Review changes to the file before using the repo.** Automatic setup skips missing and manual-only apps and
-keeps them in the profile for later. It runs even when setup has nothing else to apply. An unknown entry or
-invalid mode stops cleanup before any removals. Missing administrator rights for selected, installed desktop
+keeps them in the profile for later. It runs even when setup has nothing else to apply. Machines can have
+different catalog versions. If a saved package name is missing from this machine's catalog, setup names it,
+skips it and continues with the other apps. Cleanup shows the skipped count and lists the names in the Log.
+A malformed family, a known app with the wrong publisher, an unknown Office choice or an invalid mode stops cleanup before any removals.
+
+Missing administrator rights for selected, installed desktop
 products or unavailable inventory for automatic Office removal count as failures. Failed removals are
 reported by app and return exit code 1. Changes already made by setup stay in place.
 
 With review mode, interactive setup offers the picker and unattended setup skips cleanup. To turn automation off,
-open Cleanup and save for review with `s`. Clear with `c` and save with `s` to empty the profile list.
+open Cleanup and save for review with `s`. Clear with `c` and save with `s` to remove the visible choices.
+Saving keeps skipped families for machines that recognize them.
 These changes follow the profile too. Cleanup does not run over SSH or outside a Windows desktop session.
 
 ## Using 1Password

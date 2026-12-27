@@ -56,9 +56,12 @@ HermitCrab's cache is checked again each time it's loaded.
 The copy is kept in HermitCrab's cache folder, which any program running as you can change. Such a program can't make
 HermitCrab use a library that isn't signed. If the copy is lost (that program deletes it, the cache is cleared, or
 `hermitcrab reset` deletes it), the machine is like a fresh install: it accepts any signed library newer than the one it
-was built with, an older published one included. That's harmless, which is why nothing more is remembered: a published
-version of a setting or recipe never changes, and your repo pins the versions it uses, so an older library can only
-lack newer entries for a while, never change one. A new library doesn't change by itself what runs on your machines.
+was built with, an older published one included. That can restore older Windows catalog data or leave newer entries
+unavailable. Published versions of settings and recipes stay unchanged, and your repo pins the versions it uses.
+
+Signed Windows catalogs can change what appears in the picker. Administrator choices reference actions built into
+HermitCrab. The application fixes the registry location, value and account scope and asks for individual approval.
+Updating the catalog never selects an app for removal or enables automatic cleanup.
 
 The download sends nothing about you, the machine or your repo: a plain GET, with HermitCrab's version in the
 User-Agent. To turn it off, untick **Download library updates** in Settings (`,`); HermitCrab then downloads nothing
