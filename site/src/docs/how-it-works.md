@@ -23,6 +23,7 @@ and chezmoi, plus optional WinGet configuration, the GitHub CLI and the 1Passwor
 | Dev tools in mise's config | `mise ls` | `chezmoi apply`, whose script runs `mise install` |
 | Toolchains | The chosen installer's own tool, then a search for every other install | `chezmoi apply`, which runs the installer's script |
 | Settings | The item's own `check` command | `chezmoi apply`, which runs the setting's script |
+| Fonts in the repo's `fonts/` | Each file against the installed one, and on Windows the registry | `chezmoi apply`, whose script installs them for this user |
 | Manual steps and wishes | Ticks in this machine's fleet file | A person |
 
 ## Why chezmoi can't do the checking

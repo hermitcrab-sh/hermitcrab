@@ -579,7 +579,7 @@ public sealed class AddItemViewModelTests
         rig.Form.MoveKind(2);
         rig.Form.Focus = AddItemField.Check;
 
-        rig.Form.MoveKind(2);
+        rig.Form.MoveKind(3);
 
         rig.Form.Focus.Should().Be(AddItemField.Note);
         rig.Form.Kind.Kind.Should().Be(ItemKind.Manual);
@@ -592,7 +592,7 @@ public sealed class AddItemViewModelTests
 
         rig.Form.Kinds[1].IsSelected = true;
 
-        rig.Form.Kinds.Select(k => k.IsSelected).Should().Equal(false, true, false, false, false, false);
+        rig.Form.Kinds.Select(k => k.IsSelected).Should().Equal(false, true, false, false, false, false, false);
     }
 
     [TestMethod]
@@ -617,10 +617,10 @@ public sealed class AddItemViewModelTests
     {
         var rig = new Rig();
 
-        rig.Form.Kinds.Select(k => k.Kind).Should().Equal(ItemKind.Package, ItemKind.Toolchain, ItemKind.Setting, ItemKind.Folder, ItemKind.Manual, ItemKind.Wish);
+        rig.Form.Kinds.Select(k => k.Kind).Should().Equal(ItemKind.Package, ItemKind.Toolchain, ItemKind.Setting, ItemKind.Folder, ItemKind.Font, ItemKind.Manual, ItemKind.Wish);
         rig.Form.Kind.Kind.Should().Be(ItemKind.Package);
         rig.Form.Title.Should().Be("Add a package");
-        rig.Form.Kinds.Select(k => k.Label).Should().Equal("Package", "Toolchain", "Setting", "Folder", "Manual", "Wish");
+        rig.Form.Kinds.Select(k => k.Label).Should().Equal("Package", "Toolchain", "Setting", "Folder", "Font", "Manual", "Wish");
     }
 
     /// <summary>John: which is the preferred setup wasn't clear. The catalog's recommendation is first, chosen and
@@ -820,6 +820,32 @@ public sealed class AddItemViewModelTests
         var item = StatusRig.Catalog(new SpecItem("node", ItemKind.Toolchain) { Runtime = "node", Via = ToolchainInstaller.Fnm, Version = "24" });
 
         new HermitCrab.Ui.Status.ItemViewModel(item).BackendLabel.Should().Be("fnm");
+    }
+
+    [TestMethod]
+    public async Task A_font_is_copied_from_the_path_given_and_has_no_id_to_type()
+    {
+        var rig = new Rig();
+        rig.Choose(ItemKind.Font);
+
+        rig.Form.Title.Should().Be("Add a font");
+        rig.Form.ShowsId.Should().BeFalse();
+        rig.Form.Move(1);
+        rig.Form.Focus.Should().Be(AddItemField.FontPath);
+        rig.Form.IsTyping.Should().BeTrue();
+        rig.Form.Move(1);
+        rig.Form.Focus.Should().Be(AddItemField.Note);
+
+        await rig.Form.AddAsync();
+        rig.Form.Problem.Should().Be("Give it the path of a font file, or of a folder of them.");
+
+        rig.Status.Transport.WithFile("/fonts/Hack.ttf", "hack");
+        rig.Form.FontPath = "/fonts/Hack.ttf";
+        await rig.Form.AddAsync();
+
+        rig.Form.Problem.Should().BeNull();
+        rig.Finished.Should().ContainSingle().Which.Should().StartWith("Added fonts/Hack.ttf to the repo.");
+        rig.Status.Transport.Files["/repo/fonts/Hack.ttf"].Should().Be("hack");
     }
 
     private static CatalogItem Folder(string id, string folder, string path) =>

@@ -80,9 +80,11 @@ public sealed partial class AddItemViewModel
 
     /// <summary>Why a package's OSes, its file or a setting's check stay as they are, for the form to say.</summary>
     public string? EditNote => _editor is not { } editor ? null
-        : string.Join(" ", new[] { editor.OsNote, editor.ForNote, editor.Item.Kind == ItemKind.Setting ? editor.CheckNote : null, VersionNote }.OfType<string>()) is { Length: > 0 } note ? note : null;
+        : string.Join(" ", new[] { editor.OsNote, editor.ForNote, editor.Item.Kind == ItemKind.Setting ? editor.CheckNote : null, VersionNote, FontNote }.OfType<string>()) is { Length: > 0 } note ? note : null;
 
     private string? VersionNote => _editor is { Version: EditVersion.None, VersionNote: { } note } ? note : null;
+
+    private string? FontNote => IsFont ? "Its files stay as they are: to replace them, remove it and add it again." : null;
 
     public bool ShowsLink => _editor is { CanLink: true };
 
@@ -422,6 +424,7 @@ public sealed partial class AddItemViewModel
                 _ => native.Id + (item.Linked?.Native is { } pair ? $", linked to {(pair.Subtype ?? "brew")} \"{pair.Id}\"" : ""),
             },
             ItemKind.Toolchain => $"{item.Id}, {RuntimeCatalog.Find(item.Item.Runtime)?.Name ?? item.Item.Runtime}",
+            ItemKind.Font => item.Item.Path ?? item.Id,
             _ => item.Id,
         };
     }

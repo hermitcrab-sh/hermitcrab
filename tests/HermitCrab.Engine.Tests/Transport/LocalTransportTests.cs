@@ -138,6 +138,24 @@ public sealed class LocalTransportTests
     }
 
     [TestMethod]
+    public async Task A_copied_file_is_the_same_bytes_and_never_replaces_one()
+    {
+        var from = Path.Combine(_dir, "a.ttf");
+        var to = Path.Combine(_dir, "new", "b.ttf");
+        File.WriteAllBytes(from, [0, 1, 0xFF, 0xFE, 0x0D, 0x0A]);
+
+        await _transport.CopyFileAsync(from, to);
+
+        File.ReadAllBytes(to).Should().Equal(0, 1, 0xFF, 0xFE, 0x0D, 0x0A);
+        (await _transport.HashFileAsync(to)).Should().Be(await _transport.HashFileAsync(from)).And.HaveLength(64);
+        (await _transport.HashFileAsync(Path.Combine(_dir, "none"))).Should().BeNull();
+        File.WriteAllBytes(from, [9]);
+        await _transport.Invoking(t => t.CopyFileAsync(from, to)).Should().ThrowAsync<IOException>();
+        File.ReadAllBytes(to).Should().HaveCount(6);
+        (await _transport.HashFileAsync(to)).Should().NotBe(await _transport.HashFileAsync(from));
+    }
+
+    [TestMethod]
     public async Task A_path_is_a_file_a_folder_a_link_or_nothing()
     {
         var folder = Directory.CreateDirectory(Path.Combine(_dir, "real")).FullName;
