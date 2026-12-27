@@ -34,9 +34,10 @@ public sealed class TerminalWorkTests
     [DataRow("setup", false, TerminalPlace.Pane)]
     [DataRow("fix", false, TerminalPlace.Pane)]
     [DataRow("edit", false, TerminalPlace.Handoff)]
+    [DataRow("1password", false, TerminalPlace.Handoff)]
     [DataRow("uninstall", true, TerminalPlace.Handoff)]
     [DataRow("fix", true, TerminalPlace.Handoff)]
-    public void Everything_runs_in_the_pane_but_the_editor_and_anything_when_the_pane_is_turned_off(string kind, bool off, TerminalPlace place)
+    public void The_editor_and_1password_use_the_parent_terminal_even_with_the_pane_on(string kind, bool off, TerminalPlace place)
     {
         TerminalRoute.For(Request(kind), off).Should().Be(place);
     }
@@ -47,6 +48,7 @@ public sealed class TerminalWorkTests
         "setup" => new HandoffRequest(SetupSource: "/repo"),
         "fix" => new HandoffRequest(Fix: new HandoffFix("/repo", ["ripgrep"])),
         "edit" => new HandoffRequest(Edit: Edit),
+        "1password" => new HandoffRequest(OnePasswordSetup: true),
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 
@@ -205,6 +207,8 @@ public sealed class TerminalWorkTests
         public Task<string> InstallMiseAsync(string source) => Task.FromResult("mise is installed.");
 
         public Task<string> FixAsync(HandoffFix fix) => Task.FromResult("Fixed.");
+
+        public Task<string> SetUpOnePasswordAsync(string? source, string? profile) => Task.FromResult("1Password CLI is ready.");
 
         public Task<string> SignInToGitHubAsync(bool forClone = false) => Task.FromResult("Signed in to GitHub as tester.");
     }

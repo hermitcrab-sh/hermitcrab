@@ -34,6 +34,8 @@ public sealed class HandoffTests
         [new HandoffRequest(Edit: Edit)],
         [new HandoffRequest(MiseInstallSource: "/Users/x/.local/share/chezmoi")],
         [new HandoffRequest(Fix: new HandoffFix("/Users/x/.local/share/chezmoi", ["ripgrep", "fd"]))],
+        [new HandoffRequest(OnePasswordSetup: true)],
+        [new HandoffRequest(OnePasswordSetup: true, ResumeInitSource: "/repo", ResumeProfile: "work")],
         [new HandoffRequest(GitHubSignIn: true)],
         [new HandoffRequest(GitHubSignIn: true, CloneAfterSignIn: "octocat/dotfiles")],
     ];
@@ -238,6 +240,12 @@ public sealed class HandoffTests
             return Task.FromResult("Fixed.");
         }
 
+        public Task<string> SetUpOnePasswordAsync(string? source, string? profile)
+        {
+            Ran.Add("1password");
+            return Task.FromResult("1Password CLI is ready.");
+        }
+
         public Task<string> SignInToGitHubAsync(bool forClone = false)
         {
             Ran.Add(forClone ? "github sign-in for a clone" : "github sign-in");
@@ -274,13 +282,14 @@ public sealed class HandoffTests
             (0, new HandoffRequest(Undo: Undo, ConfirmedByPerson: true)),
             (0, new HandoffRequest(MiseInstallSource: "/repo")),
             (0, new HandoffRequest(Fix: new HandoffFix("/repo", ["ripgrep"]))),
+            (0, new HandoffRequest(OnePasswordSetup: true)),
             (0, new HandoffRequest(GitHubSignIn: true)),
             (0, new HandoffRequest(GitHubSignIn: true, CloneAfterSignIn: "octocat/dotfiles")),
             (3, null));
 
         code.Should().Be(3);
         handoffs.Ran.Should().Equal("uninstall ripgrep", "setup /repo", "edit /repo/hermitcrab.yaml", "undo desktop-createdesktop", "mise /repo",
-            "fix ripgrep from /repo", "github sign-in", "github sign-in for a clone");
+            "fix ripgrep from /repo", "1password", "github sign-in", "github sign-in for a clone");
         tui.Starts.Should().Equal(
             new TuiStart("/src"),
             new TuiStart("/src", "Uninstalled ripgrep.", OfferRemove: "ripgrep"),
@@ -289,6 +298,7 @@ public sealed class HandoffTests
             new TuiStart("/src", "Undid desktop-createdesktop.", OfferRemove: null),
             new TuiStart("/src", "mise is installed.", OpenSettings: true),
             new TuiStart("/src", "Fixed."),
+            new TuiStart("/src", "1Password CLI is ready."),
             new TuiStart("/src", "Signed in to GitHub as tester.", OpenSave: true),
             new TuiStart("/src", "Signed in to GitHub as tester.", CloneRepo: "octocat/dotfiles"));
     }

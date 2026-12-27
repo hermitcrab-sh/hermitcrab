@@ -35,5 +35,8 @@ package manager, git, chezmoi) through their official installers, after showing 
 HermitCrab redacts token-shaped strings (GitHub, GitLab, Slack and AWS keys) from the tool output it collects into
 the Log and its messages, and leaves the credentials out of a repo URL in the progress `hermitcrab setup` prints. It
 doesn't redact everything: a command run in the terminal pane writes straight to your terminal, a dry run's preview
-shows your own files as they are, and the welcome screen shows a repo as you typed it. It never needs a secret of
-its own: chezmoi's password-manager integrations stay chezmoi's.
+shows your own files as they are, and the welcome screen shows a repo as you typed it.
+
+When interactive setup detects a 1Password dependency or you request a check, HermitCrab runs
+`op vault list` and discards the output.
+Sign in directly in 1Password. HermitCrab leaves secret resolution to chezmoi. Rendered diffs can contain secrets.

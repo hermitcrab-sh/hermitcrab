@@ -96,9 +96,8 @@ public sealed record PrerequisitePlan(IReadOnlyList<Prerequisite> Items)
 public sealed record PrerequisiteOutcome(PrerequisitePlan After, IReadOnlyList<string> Failures, string? Path);
 
 /// <summary>
-/// HermitCrab's own prerequisites: the package manager (Homebrew on macOS, WinGet on Windows), git and chezmoi, and two
-/// it can go on without, WinGet's configuration feature on Windows and the GitHub CLI for keeping the repo on GitHub. This
-/// is the one exception to HermitCrab never installing anything (docs/HermitCrab — Spec.md, Principles): each is installed
+/// HermitCrab's own prerequisites: the package manager (Homebrew on macOS, WinGet on Windows), git and chezmoi, and optional
+/// tools for WinGet configuration, GitHub and 1Password. This is the one exception to HermitCrab never installing anything (docs/HermitCrab — Spec.md, Principles): each is installed
 /// (or turned on) with its own official installer or switch, only after the user has seen the plan and said yes.
 /// Everything else still goes through chezmoi.
 ///
@@ -106,7 +105,7 @@ public sealed record PrerequisiteOutcome(PrerequisitePlan After, IReadOnlyList<s
 /// the terminal (<see cref="InstallCommand.UsesTerminal"/>), and the installers after it run with their output
 /// collected (<see cref="IInstallProgress"/>), using the password <c>sudo -v</c> took.</para>
 /// </summary>
-public static class Prerequisites
+public static partial class Prerequisites
 {
     public const string Homebrew = "Homebrew";
     public const string WinGet = "WinGet";

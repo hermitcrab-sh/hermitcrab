@@ -53,6 +53,14 @@ internal sealed class Handoffs(ITransport transport, bool waitForEnter) : IHando
         return lead;
     }
 
+    public async Task<string> SetUpOnePasswordAsync(string? source, string? profile)
+    {
+        var ready = await SetupCommand.OnePasswordAsync(transport, waitForEnter, source, profile);
+        ExitCode = ready ? 0 : 1;
+        return source is null ? ready ? "1Password CLI is ready." : "1Password setup paused."
+            : ready ? "1Password is ready and the repo is initialized." : "Repo initialization paused.";
+    }
+
     public async Task<string> SignInToGitHubAsync(bool forClone = false)
     {
         var (lead, signedIn) = await SetupCommand.SignInForTuiAsync(transport, waitForEnter, forClone);

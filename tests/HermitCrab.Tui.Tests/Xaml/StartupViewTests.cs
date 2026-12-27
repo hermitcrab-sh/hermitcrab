@@ -261,6 +261,7 @@ public sealed class StartupViewTests
             screen.Find("› Clone my dotfiles repo").Should().NotBeNull();
             screen.Find("Start a new repo from this machine").Should().NotBeNull();
             screen.Find("Use a folder that's already here").Should().NotBeNull();
+            screen.Find("Set up 1Password").Should().NotBeNull();
             screen.Find("GitHub username or repo URL").Should().NotBeNull("the highlighted choice's field");
         }
 

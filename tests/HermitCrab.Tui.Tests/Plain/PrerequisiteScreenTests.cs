@@ -224,6 +224,20 @@ public sealed partial class PrerequisiteScreenTests
     }
 
     [TestMethod]
+    public void An_interactive_cask_shows_its_command_without_promising_a_sudo_prompt()
+    {
+        var terminal = new StringWriter();
+        using var screen = new PrerequisiteScreen(terminal, TerminalLook.Fixed(100), TargetOs.MacOS, "0.1.0",
+            () => null, null, ticking: false);
+        var install = new InstallCommand("brew install --cask 1password", ["brew"], ["install", "--cask", "1password"]) { UsesTerminal = true };
+        var app = new Prerequisite("1Password", PrerequisiteState.Missing, "Through Homebrew.", [install]);
+        screen.Plan("Set up 1Password", new PrerequisitePlan([app]));
+        screen.Starting(app, install);
+
+        Plain(terminal.ToString()).Should().Contain(install.Shown).And.NotContain("sudo asks");
+    }
+
+    [TestMethod]
     public async Task It_finishes_with_every_prerequisite_ready_and_what_happens_next()
     {
         var run = await SetUp(TerminalLook.Fixed(100));

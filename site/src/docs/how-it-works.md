@@ -9,9 +9,8 @@ The short version: **chezmoi does all the fixing; each tool does its own checkin
 installs a package or writes a dotfile itself. It asks each tool whether the machine is right, and when
 something isn't, it asks chezmoi to put it right.
 
-The one exception is HermitCrab's own prerequisites on a clean machine: the package manager, git and chezmoi, and two
-it can go on without, WinGet's configuration switch and the GitHub CLI, each through its official installer or switch
-and only after you've said yes. See [Setting up a clean machine](/docs/setup/).
+HermitCrab can install its own prerequisites directly with your approval. These include the package manager, git
+and chezmoi, plus optional WinGet configuration, the GitHub CLI and the 1Password desktop app and CLI. See [Setting up a clean machine](/docs/setup/).
 
 | What | Checked by | Fixed by |
 | --- | --- | --- |

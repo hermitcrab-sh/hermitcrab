@@ -7,7 +7,7 @@ using HermitCrab.Ui.Settings;
 namespace HermitCrab.Cli;
 
 /// <summary>
-/// <c>hermitcrab setup [REPO] [--profile NAME] [--source DIR] [--yes] [--manage-shell-profile] [--overwrite-local-changes]</c>: a clean machine to set
+/// <c>hermitcrab setup [REPO] [--profile NAME] [--source DIR] [--yes] [--manage-shell-profile] [--overwrite-local-changes] [--1password]</c>: a clean machine to set
 /// up, in this terminal, with no TUI (<see cref="SetupRun"/>). Also what the TUI's host runs before the TUI starts and
 /// when the TUI hands the terminal over to set the machine up.
 /// </summary>
@@ -84,10 +84,24 @@ internal static class SetupCommand
         return (run.Outcome?.Summary ?? (code == SetupRun.Done ? "Nothing to set up." : "Setup stopped before applying anything."), code == SetupRun.Done);
     }
 
+    public static async Task<bool> OnePasswordAsync(ITransport transport, bool waitForEnter, string? source = null, string? profile = null)
+    {
+        var target = await transport.DescribeAsync();
+        using var host = new ConsoleSetupHost(target.Os, banner: false, next: null);
+        var run = new SetupRun(transport, host);
+        var ready = source is null ? await run.SetUpOnePasswordAsync() : await run.ResumeAfterOnePasswordAsync(source, profile);
+        if (waitForEnter && (!ready || host.Asked))
+        {
+            host.Pause("Press ↵ to return to HermitCrab.");
+        }
+
+        return ready;
+    }
+
     private static SetupOptions? Parse(IReadOnlyList<string> args)
     {
         string? repo = null, profile = null, source = null;
-        bool yes = false, manage = false, overwrite = false;
+        bool yes = false, manage = false, overwrite = false, onePassword = false;
         for (var i = 0; i < args.Count; i++)
         {
             switch (args[i])
@@ -100,6 +114,9 @@ internal static class SetupCommand
                     break;
                 case "--yes" or "-y":
                     yes = true;
+                    break;
+                case "--1password":
+                    onePassword = true;
                     break;
                 case "--manage-shell-profile":
                     manage = true;
@@ -117,11 +134,11 @@ internal static class SetupCommand
             }
         }
 
-        return new SetupOptions(repo, profile, source, yes, manage, overwrite);
+        return new SetupOptions(repo, profile, source, yes, manage, overwrite, onePassword);
 
         static SetupOptions? Fail(string error)
         {
-            Console.Error.WriteLine($"{error} usage: hermitcrab setup [REPO] [--profile NAME] [--source DIR] [--yes] [--manage-shell-profile] [--overwrite-local-changes]");
+            Console.Error.WriteLine($"{error} usage: hermitcrab setup [REPO] [--profile NAME] [--source DIR] [--yes] [--manage-shell-profile] [--overwrite-local-changes] [--1password]");
             return null;
         }
     }
@@ -157,8 +174,11 @@ internal static class SetupCommand
             Console.WriteLine(text);
         }
 
+        public bool Asked { get; private set; }
+
         public bool Confirm(string question)
         {
+            Asked = true;
             if (Console.IsInputRedirected)
             {
                 Console.WriteLine(_look.Wrap($"{question} No: there's no terminal to answer in; pass --yes."));

@@ -327,6 +327,23 @@ public sealed class ShellViewModelTests
     }
 
     [TestMethod]
+    public async Task Onepassword_after_onboarding_runs_on_its_own_and_waits_for_checks()
+    {
+        var rig = await Build();
+        var runs = 0;
+        var command = rig.Shell.Commands.Single(c => c.Id == "setup.1password");
+        command.CanRun().Should().BeFalse();
+        rig.Shell.SetUpOnePassword = () => runs++;
+        command.CanRun().Should().BeTrue();
+        await rig.Shell.ExecuteAsync("1password");
+        runs.Should().Be(1);
+        rig.Shell.Status.Find("git")!.IsBusy = true;
+        command.CanRun().Should().BeFalse();
+        await rig.Shell.ExecuteAsync("1password");
+        runs.Should().Be(1);
+    }
+
+    [TestMethod]
     public async Task Without_a_host_that_can_set_up_S_does_nothing()
     {
         var rig = await Build();

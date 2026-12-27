@@ -32,6 +32,9 @@ switch (args)
     case ["--run-in-pane", var request, var result]:
         return await PaneCommand.RunAsync(transport, request, result);
 
+    case ["1password"]:
+        return await SetupCommand.OnePasswordAsync(transport, waitForEnter: false) ? 0 : 1;
+
     case ["setup", .. var rest]:
         return await SetupCommand.RunAsync(transport, rest);
 
@@ -85,7 +88,8 @@ switch (args)
         Console.Error.WriteLine("""
             usage: hermitcrab [--source DIR]                 (opens the TUI)
                    hermitcrab setup [REPO] [--profile NAME] [--source DIR] [--yes] [--manage-shell-profile]
-                                    [--overwrite-local-changes]
+                                    [--overwrite-local-changes] [--1password]
+                   hermitcrab 1password                       (check access or sign in without applying a repo)
                    hermitcrab status [--source DIR] [--json [--verbose]]
                    hermitcrab prompt [--verbose]                (prints an audit prompt for an agent)
                    hermitcrab fix (ID... | --all) [--source DIR] [--dry-run] [--yes]
@@ -95,6 +99,7 @@ switch (args)
                    hermitcrab --version
                    hermitcrab validate [path/to/hermitcrab.yaml]
 
+            --1password guides interactive 1Password setup before loading the repo (macOS and Windows, without --yes).
             Verbose JSON can include sensitive file diffs, check commands and output.
             status exits 0 when nothing needs fixing, 1 when something is drifted, missing or couldn't be
             checked, and 2 when the spec repo can't be loaded. setup exits 0 when everything is set up but

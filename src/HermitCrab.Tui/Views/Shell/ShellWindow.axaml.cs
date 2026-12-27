@@ -202,7 +202,10 @@ public sealed partial class ShellWindow : Window
                     },
                     // A clone that failed while not signed in to GitHub: sign in with a terminal, in the pane, then come
                     // back here with the repo in the field.
-                    signIn: repo => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(GitHubSignIn: true, CloneAfterSignIn: repo), "Sign in to GitHub", "Signing in to GitHub")))
+                    signIn: repo => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(GitHubSignIn: true, CloneAfterSignIn: repo), "Sign in to GitHub", "Signing in to GitHub")),
+                    setUpOnePassword: () => StartOnePassword(),
+                    lead: TuiHost.CloneRepo is null ? _afterLoad : null,
+                    resumeInit: StartOnePassword)
                 : null;
             if (_welcome is { } welcome && TuiHost.CloneRepo is { } repo)
             {
@@ -257,6 +260,7 @@ public sealed partial class ShellWindow : Window
             // Undoing a setting goes the same way.
             PlanUndo = item => SettingUndo.PlanAsync(transport, workspace.Context.Target, item),
             Undo = plan => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(Undo: plan, ConfirmedByPerson: true), $"Undo {plan.ItemId}", $"Undoing {plan.ItemId}")),
+            SetUpOnePassword = OnePassword.Supported(workspace.Context.Target) ? () => StartOnePassword() : null,
             // Installers ask for a password, so setting up runs in the terminal pane too.
             SetUpMachine = () => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(SetupSource: workspace.Context.SourceDirectory), "Set up this machine", "Setting up this machine")),
             // The Enter menu's install or fix, with a terminal: an installer that needs a password runs rather than
@@ -554,6 +558,10 @@ public sealed partial class ShellWindow : Window
     private TerminalPane? Terminal => this.FindControl<TerminalPane>("TerminalPane");
 
     private TerminalWork? _work;
+
+    private void StartOnePassword(string? source = null, string? profile = null) =>
+        _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(OnePasswordSetup: true,
+            ResumeInitSource: source, ResumeProfile: profile), "Set up 1Password"));
 
     /// <summary>Runs what needs a terminal: in the pane, or handed over to the host.</summary>
     internal TerminalWork Work => _work ??= new TerminalWork(Terminal!, HandOver,

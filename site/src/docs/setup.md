@@ -17,6 +17,35 @@ TUI, for scripts and test VMs.
 5. **One `chezmoi apply`** of everything, with the terminal.
 6. **Every item is checked again**, and the status screen opens.
 
+## Using 1Password
+
+**Already set up?** Run `hermitcrab 1password` at any time, even without a repo. In the TUI, use
+`:1password` or press Ctrl+P and choose **Set up 1Password**. These actions check access and help you sign in
+without applying dotfiles. The same choice is on Welcome.
+
+On a local macOS or Windows desktop, interactive machine setup and Welcome look for 1Password template functions,
+`op://` references and common `op` commands in chezmoi templates and scripts. Listing the app in a Brewfile
+alone doesn't trigger setup. If the first clone stops at a 1Password template, HermitCrab can finish
+`chezmoi init` in the local checkout after checking access.
+
+Detection is a text search. It can miss dynamic references or match a template for another profile.
+Use `hermitcrab setup REPO --1password` to check access before cloning. Automatic detection is skipped
+with `--yes` or without a terminal, and `--1password` needs an interactive run.
+
+HermitCrab checks the current CLI account first with `op vault list` and discards the output. If that succeeds,
+HermitCrab skips its sign-in questions. 1Password itself may ask for system authentication during the check.
+If access isn't available, follow the prompts.
+
+1. Review the installation plan for any missing tools. HermitCrab asks before installing the app and CLI through
+   Homebrew or WinGet. It checks the standard app locations and looks for version 2 of `op` on PATH.
+2. Open 1Password when prompted, sign in or unlock it, and enable **Integrate with 1Password CLI** in
+   **Settings > Developer**. Follow [1Password's setup instructions](https://developer.1password.com/docs/cli/get-started/)
+   for system authentication and choosing an account.
+3. Confirm the retry and approve the request in 1Password if prompted.
+
+You can retry or stop. The check doesn't verify access to individual secrets. [chezmoi](https://www.chezmoi.io/user-guide/password-managers/1password/) resolves
+the secrets in your templates and may ask for approval again. Only use a trusted repo. Rendered diffs can contain secrets.
+
 ## The exception: HermitCrab's prerequisites
 
 HermitCrab can't do anything without chezmoi and git, or without the package manager its package scripts call. So, the one
@@ -82,7 +111,13 @@ repo is here, at the start of setting the machine up, and asked about the same w
 
 Without Homebrew the Brewfile's packages are left, and the check says why.
 
-**Two it can go on without** are offered only to a person, never with `--yes` or without a terminal (which ask nothing
+**Optional 1Password setup** is available on macOS and Windows during and after onboarding. When a repo uses
+1Password or you request setup, HermitCrab checks CLI access before offering sign-in. With your approval it can
+install missing tools through Homebrew (`1password` and `1password-cli` casks) or WinGet (`AgileBits.1Password`
+and `AgileBits.1Password.CLI`). This requires a local desktop and an interactive terminal. If access remains
+unverified, interactive setup stops before applying the repo. `hermitcrab 1password` checks access independently.
+
+**Two other optional prerequisites** are offered only to a person, never with `--yes` or without a terminal (which ask nothing
 new). WinGet's is asked about once per machine, and GitHub's until you're signed in or say no. A no, a failure or a
 cancelled sign-in never stops setup:
 `PrerequisitePlan.CanSetUp` is still git and chezmoi.

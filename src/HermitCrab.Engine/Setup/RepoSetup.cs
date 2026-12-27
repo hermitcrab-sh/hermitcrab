@@ -22,6 +22,8 @@ public sealed record SetupResult(string? Problem, string? Summary = null)
     public IReadOnlyList<string>? ProfileChoices { get; init; }
 
     public bool NeedsProfile => ProfileChoices is not null;
+
+    public bool NeedsOnePassword { get; init; }
 }
 
 /// <summary>What a scan of this machine found. Nothing here has been written anywhere.</summary>
@@ -95,7 +97,18 @@ public static class RepoSetup
         // environment (GitHub.Credentials), so nothing asks and nothing is written to ~/.gitconfig.
         var credentials = GitHub.IsHttps(repo) ? GitHub.Credentials(await GitHub.AccountAsync(transport, target, ct).ConfigureAwait(false)) : null;
         var run = await ChezmoiInitAsync(transport, target, sourceDirectory, ["--", repo], ct, credentials).ConfigureAwait(false);
-        var shown = Shown(repo);
+        return await InitResultAsync(transport, target, sourceDirectory, Shown(repo), run, ct).ConfigureAwait(false);
+    }
+
+    internal static async Task<SetupResult> ResumeInitAsync(ITransport transport, TargetInfo target, string sourceDirectory, CancellationToken ct)
+    {
+        var run = await ChezmoiInitAsync(transport, target, sourceDirectory, [], ct).ConfigureAwait(false);
+        return await InitResultAsync(transport, target, sourceDirectory, "the repo", run, ct).ConfigureAwait(false);
+    }
+
+    private static async Task<SetupResult> InitResultAsync(ITransport transport, TargetInfo target, string sourceDirectory,
+        string shown, CliResult run, CancellationToken ct)
+    {
         if (run.Ok)
         {
             return new SetupResult(null, $"Cloned {shown}. Nothing has been applied yet.");
@@ -115,7 +128,20 @@ public static class RepoSetup
                 : new SetupResult(null, $"Cloned {shown}.") { ProfileChoices = choices };
         }
 
-        return new SetupResult(Why(run, $"chezmoi couldn't clone {shown}."));
+        return InitFailure(run, $"chezmoi couldn't clone {shown}.");
+    }
+
+    private static SetupResult InitFailure(CliResult run, string fallback)
+    {
+        // Template errors can include the secret reference. Don't echo them or mistake them for a private GitHub repo.
+        if (run.Failure == CliFailure.ExitCode && (run.Stderr.Contains("error calling onepassword", StringComparison.OrdinalIgnoreCase)
+            || run.Stderr.Contains("<onepassword", StringComparison.OrdinalIgnoreCase)
+            || run.Stderr.Contains("exec: \"op\"", StringComparison.OrdinalIgnoreCase)))
+        {
+            return new SetupResult("chezmoi couldn't use 1Password during init.") { NeedsOnePassword = true };
+        }
+
+        return new SetupResult(Why(run, fallback));
     }
 
     /// <summary>Where chezmoi keeps its source on this machine (<c>chezmoi source-path</c>), whether or not anything is
@@ -172,7 +198,7 @@ public static class RepoSetup
         var run = await ChezmoiInitAsync(transport, target, sourceDirectory, ["--promptChoice", answer, .. answers ?? []], ct).ConfigureAwait(false);
         if (!run.Ok)
         {
-            return new SetupResult(Why(run, "chezmoi couldn't save the profile."));
+            return InitFailure(run, "chezmoi couldn't save the profile.");
         }
 
         var saved = await Profiles.ReadMachineProfileAsync(transport, target, sourceDirectory, ct).ConfigureAwait(false);
@@ -189,7 +215,7 @@ public static class RepoSetup
             run = await ChezmoiInitAsync(transport, target, sourceDirectory, ["--prompt", "--promptChoice", answer, .. others.Arguments], ct).ConfigureAwait(false);
             if (!run.Ok)
             {
-                return new SetupResult(Why(run, "chezmoi couldn't change the profile."));
+                return InitFailure(run, "chezmoi couldn't change the profile.");
             }
 
             saved = await Profiles.ReadMachineProfileAsync(transport, target, sourceDirectory, ct).ConfigureAwait(false);
