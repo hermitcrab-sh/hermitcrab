@@ -50,9 +50,10 @@ support (the binary links the build machine's glibc: Ubuntu 22.04 gives glibc 2.
 ```mermaid
 graph LR
   A["shiprig release (your Mac)"] -->|"version, commit, tag v1.2.3, push"| B["tag on GitHub"]
-  B --> C["test (macOS)"]
-  B --> D["build: AOT binary per Mac, archives, checksums"]
-  B --> W["build-windows: AOT exe per Windows, zips, checksums"]
+  B --> R["runners: Owlwatch's or GitHub's, per job"]
+  R --> C["test (macOS)"]
+  R --> D["build: AOT binary per Mac, archives, checksums"]
+  R --> W["build-windows: AOT exe per Windows, zips, checksums"]
   C --> E["release: GitHub Release v1.2.3 with the archives and SHA256SUMS"]
   D --> E
   W --> E
@@ -62,7 +63,9 @@ graph LR
   csproj, writes `src/HermitCrab.Cli/CHANGELOG.md`, commits, tags `v<version>` and pushes after asking. It builds and
   publishes nothing itself.
 - **The tag** starts `.github/workflows/release.yml`:
-  1. `version` checks that the tag is on `main` and matches the csproj's `<Version>`.
+  1. `version` checks that the tag is on `main` and matches the csproj's `<Version>`. Beside it, `runners` picks
+     Owlwatch's runner or GitHub's for each macOS and Windows job, when Owlwatch is switched on
+     ([Owlwatch runners](#owlwatch-runners)); otherwise it is skipped and they all run on GitHub's.
   2. `test` runs the whole suite on macOS.
   3. `build` runs `dotnet publish -r osx-arm64` and `-r osx-x64` on one macOS runner (Native AOT compiles only for
      the OS it runs on; the arm64 runner links x64 too). It smoke-tests the binaries (`--version` must say the
@@ -79,7 +82,8 @@ graph LR
   `release-assets-macos` and `release-assets-windows` workflow artifacts (each with its own `SHA256SUMS.<os>`), and
   releases nothing. With **preview** ticked it publishes a [preview build](#preview-builds) instead.
 
-No secrets are needed: the release job uses the workflow's own `GITHUB_TOKEN`.
+No secrets are needed: the release job uses the workflow's own `GITHUB_TOKEN`, and the runner picker shows Owlwatch
+nothing but the run's OIDC token.
 
 ## Cutting a release
 
@@ -141,15 +145,18 @@ A preview build is HermitCrab as it stands, before a release, built by the same 
 published so it can be installed on a real Mac or Windows PC:
 
 ```bash
-curl -fsSL https://hermitcrab.sh/install.sh | sh -s -- --preview
+curl -fsSL https://hermitcrab.sh/preview.sh | sh
 ```
 
 ```powershell
-& ([scriptblock]::Create((irm https://hermitcrab.sh/install.ps1))) -Preview
+irm https://hermitcrab.sh/preview.ps1 | iex
 ```
 
-The install page's [Preview builds](https://hermitcrab.sh/docs/install/#preview-builds) section has these, the
-downloads, and how to go back to the release (the ordinary install line).
+These are the short forms of `curl -fsSL https://hermitcrab.sh/install.sh | sh -s -- --preview` and
+`& ([scriptblock]::Create((irm https://hermitcrab.sh/install.ps1))) -Preview`: `preview.sh` and `preview.ps1`
+(`install/`) download the installer and run it with that flag. The preview's release notes give the short forms. The
+install page's [Preview builds](https://hermitcrab.sh/docs/install/#preview-builds) section has these, the downloads,
+and how to go back to the release (the ordinary install line).
 
 There is one preview at a time: the GitHub prerelease tagged `preview`, which each preview build replaces, with the
 same five asset names as a release, so `https://github.com/hermitcrab-sh/hermitcrab/releases/download/preview/<name>`
@@ -233,6 +240,104 @@ carried archive and no preview to carry from refused), and `tests/e2e/install-pr
 A `preview` tag can't start a release: the workflow's tag trigger is `v*`, the `release` job runs only for a pushed
 `v*` tag, and a tag made with the workflow's own token starts no workflow. shiprig tags `v<version>` only
 (`.changeset/config.json`), and its `status` and release plan come out the same with a `preview` tag at `HEAD`.
+
+## Owlwatch runners
+
+GitHub's macOS runners can keep a release or preview waiting: a run has failed after 15 minutes with no Mac runner
+free, and another sat with its Mac jobs queued. So the macOS and Windows jobs of `release.yml` can run on Owlwatch's
+runners instead, and fall back to GitHub's whenever Owlwatch can't take them. It is off until switched on (below),
+and while it is off the workflow runs exactly as it did before: on GitHub's runners, with nothing asked.
+
+| Job | Owlwatch label | Otherwise |
+| --- | --- | --- |
+| `test`, for a release or a rehearsal | `owlwatch-6vcpu-macos-latest` | `macos-latest` |
+| `build` | `owlwatch-12vcpu-macos-latest` | `macos-latest` |
+| `build-windows` | `owlwatch-8vcpu-windows-2025` | `windows-latest` |
+
+`version`, a preview's `test` (on Linux), `release` and `preview` always run on GitHub's `ubuntu-latest`. The only
+jobs with `contents: write` never run on Owlwatch. `ci.yml` stays on GitHub's runners too: it is one short Linux job,
+and it is the workflow fork pull requests run.
+
+### How each job gets its runner
+
+- **`runners`** runs only when the repository variable `OWLWATCH_BUILDS` is `true`. It runs on GitHub's
+  `ubuntu-latest`, beside `version`, and is the only job with `id-token: write`. Its one step is
+  [owlwatch-sh/runner-picker](https://github.com/owlwatch-sh/runner-picker), pinned to the commit of v1.0.4, which
+  sends Owlwatch the run's OIDC token (it names this repository and run, and is no secret) and gets an answer per
+  label. If Owlwatch is healthy and offers the label, the job gets Owlwatch's label, and otherwise GitHub's. When
+  Owlwatch's machines for a label are restarting, the picker waits up to Owlwatch's grace period first (never more
+  than 30 minutes). It asks only for the labels the run uses: a preview tests on Linux, and
+  [platforms=windows](#windows-only) builds nothing on macOS.
+- **A busy Owlwatch keeps the job.** The picker checks health; it doesn't schedule. A job given Owlwatch's label waits
+  for an Owlwatch machine, as it would wait for one of GitHub's.
+- **If the picker can't answer**, every job still runs on GitHub's runners, and the Mac archives are never skipped.
+  The picker itself chooses GitHub's label whenever Owlwatch is down, refuses or doesn't answer in time. Beyond that,
+  each job's `runs-on` ends with GitHub's label (`|| 'macos-latest'`, `|| 'windows-latest'`). The jobs run whether
+  `runners` succeeded, failed or was skipped (`!cancelled()`). `release` and `preview` name the result each needed
+  job must have, because a plain `if` would count the skipped `runners` job upstream and skip them too. The picker step
+  is `continue-on-error` with a 32-minute limit. So a broken, slow or skipped `runners` job leaves its outputs empty,
+  and the jobs fall back.
+- **Nothing else changes.** The tests, the smoke tests, the asset check and the checksums are the same steps in the
+  same jobs, whichever machine runs them, and `release` and `preview` still wait for all of them.
+- **Where it shows.** The picker step's summary has a table of the runner each job got and why. A fallback is also a
+  warning on the run. The picker's "Runner fallback used" issue is off (`alert: false`), because it would need
+  `issues: write`.
+
+### What the jobs need from a machine
+
+Each job checks first that the machine has what it needs, and fails in one `::error::` line naming what's missing,
+rather than deep in a link error:
+
+- **macOS** (`test` on macOS, and `build`): `.github/scripts/check-macos-toolchain.sh`. It checks that the Xcode
+  command line tools are there through `xcrun`: `clang` (the PortaPty shim on every macOS build, and the Native AOT
+  link), `libtool`, `lipo` and `otool`, and the macOS SDK. `build`'s smoke test runs the arm64 binary, so it needs an
+  Apple silicon Mac. It runs the x64 binary only under Rosetta, and without Rosetta checks only its architecture.
+- **Windows** (`build-windows`): its first step, in Windows PowerShell, checks for an x64 machine (the smoke test runs
+  the x64 exe) and PowerShell 7 (`pwsh`, which the other steps run in). It checks that `vswhere` finds Visual Studio
+  with the C++ tools for x64 (`Microsoft.VisualStudio.Component.VC.Tools.x86.x64`) and Arm64
+  (`…VC.Tools.ARM64`), the way ILCompiler looks for them, and that the Windows SDK's x64 and arm64 libraries are
+  there.
+- Every job also downloads the .NET SDK `global.json` names (`setup-dotnet`) and the NuGet packages.
+
+**None of this is confirmed for Owlwatch's images yet.** Owlwatch publishes no list of what its macOS and Windows
+images hold, nor of its labels: public sources show `owlwatch-4vcpu-ubuntu-latest` and
+`owlwatch-4vcpu-windows-2025`, as examples, and none of the three above. The first run with `OWLWATCH_BUILDS` on is
+the real test. A label Owlwatch doesn't offer is declined, and that job falls back to GitHub's. A machine that lacks a
+tool fails its job at the check, and the run fails. Then delete the variable (below) and start a new run, which builds
+on GitHub's runners. Re-running only the failed jobs keeps the runners `runners` already picked.
+
+### Switching it on
+
+In this order, by an owner of the `hermitcrab-sh` organization:
+
+1. **Install Owlwatch's runner app** on the organization: <https://github.com/apps/owlwatch-runners/installations/new>,
+   choose `hermitcrab-sh`, then **Only select repositories** → `hermitcrab`. It receives `workflow_job` events and
+   registers the runners for them.
+2. **In Owlwatch's dashboard, add the repository and turn its fallback on.** Until fallback is on, Owlwatch answers
+   "Owlwatch" for every label (the picker's README), so a Mac job would wait for an Owlwatch Mac even when there
+   isn't one.
+3. **Let its runners serve a public repository**, if Owlwatch registers them for the organization:
+   <https://github.com/organizations/hermitcrab-sh/settings/actions/runner-groups>, open the group they join, and tick
+   **Allow public repositories**. An organization's runner groups don't serve public repositories until that's ticked.
+4. **Hold fork pull requests for approval**: <https://github.com/hermitcrab-sh/hermitcrab/settings/actions>, under
+   **Approval for running fork pull request workflows from contributors**, choose **Require approval for all external
+   contributors** ([Forks](#forks), below).
+5. **Switch it on**: <https://github.com/hermitcrab-sh/hermitcrab/settings/variables/actions> → **New repository
+   variable**, named `OWLWATCH_BUILDS`, value `true`. Or from a terminal:
+   `gh variable set OWLWATCH_BUILDS --body true --repo hermitcrab-sh/hermitcrab`.
+6. **Run a preview** ([Publishing one](#publishing-one)) and read the **Pick runners** job's summary.
+
+To switch it off, delete the variable (`gh variable delete OWLWATCH_BUILDS --repo hermitcrab-sh/hermitcrab`), or set it
+to anything but `true`.
+
+### Forks
+
+`release.yml` never runs for a fork: a tag push and a manual run both need write access to this repository. `ci.yml`
+does run for a fork's pull request, and stays on GitHub's runners. But a pull request runs its own copy of a workflow,
+so a fork could write an Owlwatch label into its copy, and no condition in a workflow file can stop that. What keeps
+forks off Owlwatch is this repository's approval setting for fork pull requests ([step 4](#switching-it-on)): a
+maintainer approves each run and sees the changed workflow first. Owlwatch's own rules for which jobs its runners
+take, and the runner group's repository access, decide the rest.
 
 ## Signing and notarization
 

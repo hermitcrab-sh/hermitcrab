@@ -20,7 +20,12 @@ name: Release
 #   hermitcrab-win-arm64.zip      the same for Arm64 Windows
 #   SHA256SUMS                    the SHA-256 of every archive, which the installers check
 #
-# No secrets: the release and preview jobs write to this repository with the workflow's own GITHUB_TOKEN.
+# Runners: the macOS and Windows jobs (test on macOS, build, build-windows) run on Owlwatch's runners when the
+# repository variable OWLWATCH_BUILDS is `true` and Owlwatch can take them now, and on GitHub's otherwise; the `runners`
+# job decides (docs/releasing.md#owlwatch-runners). Every Linux job, and both jobs that write, run on GitHub's.
+#
+# No secrets: the release and preview jobs write to this repository with the workflow's own GITHUB_TOKEN, and the
+# runner picker shows Owlwatch nothing but the run's OIDC token.
 
 on:
   push:
@@ -112,15 +117,58 @@ jobs:
           { echo "version=$version"; echo "publish=$publish"; echo "preview=$preview"; echo "macos=$macos"; } >> "$GITHUB_OUTPUT"
           echo "Version=$version  Publish=$publish  Preview=$preview  macOS=$macos"
 
+  # Which runner each macOS and Windows job gets: Owlwatch's label when the owner has switched Owlwatch on (the
+  # repository variable OWLWATCH_BUILDS set to `true`) and Owlwatch is healthy and has that label, else GitHub's. Unset,
+  # this job is skipped and nothing is asked. The picker fails open (Owlwatch down, refusing or silent gives GitHub's
+  # label), and so does the workflow: each job's runs-on falls back to GitHub's label whenever this job's output is
+  # empty, and the jobs after it name the results they need, so this job failing, timing out or being skipped still
+  # builds and releases everything on GitHub's runners. It runs beside `version`, on GitHub's runner, and is the only
+  # job with id-token: write.
+  runners:
+    name: Pick runners
+    if: vars.OWLWATCH_BUILDS == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      id-token: write   # the picker's only credential: the run's OIDC token, which tells Owlwatch which repository asks
+    outputs:
+      test: ${{ steps.pick.outputs.test }}
+      build: ${{ steps.pick.outputs.build }}
+      build-windows: ${{ steps.pick.outputs.build-windows }}
+    steps:
+      # Only the routes this run uses: a preview tests on Linux, and platforms=windows builds nothing on macOS (the
+      # same conditions as test's runs-on and the version job's `macos`). The picker waits out Owlwatch's grace period
+      # for a label whose machines are restarting, so asking for an unused one could hold up the rest. No fallback
+      # issue (alert: false), which would need issues: write; a fallback shows as a warning on the run instead.
+      - id: pick
+        continue-on-error: true
+        timeout-minutes: 32   # the picker's own longest wait is 30 minutes; past this, every job falls back
+        uses: owlwatch-sh/runner-picker@ca2cb9b3d93e3238078b5d3100b935a248aed2ea # v1.0.4
+        with:
+          alert: false
+          routes: |
+            ${{ !(github.event_name == 'workflow_dispatch' && inputs.preview) && 'test: owlwatch-6vcpu-macos-latest -> macos-latest' || '' }}
+            ${{ !(github.event_name == 'workflow_dispatch' && inputs.preview && inputs.platforms == 'windows') && 'build: owlwatch-12vcpu-macos-latest -> macos-latest' || '' }}
+            build-windows: owlwatch-8vcpu-windows-2025 -> windows-latest
+
   # A release is what every new install downloads, so the suite runs here rather than trusting that main was green. On
   # macOS, where the suite is developed and known to pass; a tag push and a rehearsal always run it there. A preview
   # waits on it too, but runs it on Linux, as ci.yml does, so a preview never waits for a macOS runner to test.
   test:
     name: Test
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.preview && 'ubuntu-latest' || 'macos-latest' }}
+    needs: runners
+    # Whatever became of `runners` (skipped, failed): its output is then empty and runs-on falls back to GitHub's.
+    if: ${{ !cancelled() }}
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.preview && 'ubuntu-latest' || needs.runners.outputs.test || 'macos-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+
+      # A macOS build compiles the PortaPty shim with xcrun clang (PortaPty.targets), tests included.
+      - name: Check the Xcode command line tools
+        if: runner.os == 'macOS'
+        shell: bash
+        run: .github/scripts/check-macos-toolchain.sh
 
       - uses: actions/setup-dotnet@v6
         with:
@@ -142,16 +190,21 @@ jobs:
 
   build:
     name: Build macOS binaries
-    needs: version
-    # Skipped only for a preview run with platforms=windows; the preview job then carries the Mac archives over.
-    if: needs.version.outputs.macos == 'true'
+    needs: [version, runners]
+    # Skipped only for a preview run with platforms=windows; the preview job then carries the Mac archives over. Runs
+    # whatever became of `runners`, as test does.
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.version.outputs.macos == 'true' }}
     # One macOS job for both: the arm64 runner's Apple toolchain links x64 too, and macOS minutes cost the most.
-    runs-on: macos-latest
+    runs-on: ${{ needs.runners.outputs.build || 'macos-latest' }}
     timeout-minutes: 30
     env:
       RIDS: osx-arm64 osx-x64
     steps:
       - uses: actions/checkout@v7
+
+      - name: Check the Xcode command line tools
+        shell: bash
+        run: .github/scripts/check-macos-toolchain.sh
 
       - uses: actions/setup-dotnet@v6
         with:
@@ -228,10 +281,12 @@ jobs:
 
   build-windows:
     name: Build Windows binaries
-    needs: version
+    needs: [version, runners]
+    # Runs whatever became of `runners`, as test does.
+    if: ${{ !cancelled() && needs.version.result == 'success' }}
     # One Windows job for both, as on macOS: the x64 runner's Visual Studio has the C++ ARM64 build tools, so it links
     # win-arm64 too. Only the x64 binary can run here; the arm64 one is checked for its architecture.
-    runs-on: windows-latest
+    runs-on: ${{ needs.runners.outputs.build-windows || 'windows-latest' }}
     timeout-minutes: 30
     env:
       RIDS: win-x64 win-arm64
@@ -239,6 +294,33 @@ jobs:
       run:
         shell: pwsh
     steps:
+      # What this job needs from the machine, found the way the build finds it: Native AOT links with Visual Studio's
+      # C++ tools, which ILCompiler looks up with vswhere (the x86.x64 component for win-x64, ARM64 for win-arm64),
+      # against the Windows SDK's libraries for each; the steps below run in PowerShell 7; the smoke test runs the x64
+      # exe. GitHub's windows-latest has all of it. In Windows PowerShell, which every Windows has, so a missing pwsh is
+      # named too.
+      - name: Check the C++ build tools
+        shell: powershell
+        run: |
+          $missing = @()
+          if ($env:RUNNER_ARCH -ne 'X64') { $missing += "an x64 machine (this one is $env:RUNNER_ARCH)" }
+          if (-not (Get-Command pwsh -ErrorAction SilentlyContinue)) { $missing += 'PowerShell 7 (pwsh)' }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (-not (Test-Path $vswhere)) { $missing += 'Visual Studio (no vswhere.exe)' } else {
+            foreach ($tools in 'x86.x64', 'ARM64') {
+              $found = & $vswhere -latest -prerelease -products '*' -requires "Microsoft.VisualStudio.Component.VC.Tools.$tools" -property installationPath
+              if (-not $found) { $missing += "Microsoft.VisualStudio.Component.VC.Tools.$tools" }
+            }
+          }
+          $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Lib'
+          foreach ($arch in 'x64', 'arm64') {
+            if (-not (Get-ChildItem -Path (Join-Path $kits "*\um\$arch\kernel32.lib") -ErrorAction SilentlyContinue)) {
+              $missing += "the Windows SDK's $arch libraries"
+            }
+          }
+          if ($missing) { Write-Output "::error::$env:RUNNER_NAME cannot build the Windows binaries. Missing: $($missing -join '; ')"; exit 1 }
+          & $vswhere -latest -prerelease -products '*' -property displayName
+
       - uses: actions/checkout@v7
 
       - uses: actions/setup-dotnet@v6
@@ -334,7 +416,13 @@ jobs:
   release:
     name: Create the GitHub Release
     needs: [version, test, build, build-windows]
-    if: needs.version.outputs.publish == 'true'
+    # Every job it needs, by name: a job's `if` without a status function counts every job upstream, `runners` too,
+    # which is skipped unless Owlwatch is switched on and would skip this job with it. Any other result of any needed
+    # job (failed, cancelled, skipped) stops the release, and so does cancelling the run.
+    if: >-
+      !cancelled()
+      && needs.version.result == 'success' && needs.version.outputs.publish == 'true'
+      && needs.test.result == 'success' && needs.build.result == 'success' && needs.build-windows.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
