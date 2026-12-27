@@ -165,7 +165,7 @@ The spec (`hermitcrab.yaml`) lists eight kinds of item:
 any of them but dotfiles without editing a file by hand. Its kinds are in the order a new machine usually needs them:
 Package, Toolchain, Setting, Folder, Font, Manual, Wish, and it opens on Package. A setting has two paths, as a package's search
 does: first **Pick from the library**, which opens the settings library (ready-made settings for this OS, with their
-check and set commands, from `src/HermitCrab.Engine/Setup/tweaks.json`; `/` opens it too), and then **Write your own**,
+check and set commands, from the library, `src/HermitCrab.Engine/Library/library.json`; `/` opens it too), and then **Write your own**,
 the blank form with its check and set. What either saves is an ordinary `setting`. Linux has no library yet, so there
 it's only Write your own.
 
@@ -442,6 +442,35 @@ steps in the app and answer yes to check again, or answer no to defer. A later s
 reinstalling. Only a passing check clears the manual state. As with other manual work, pending setup
 doesn't fail the run. With `--yes`, over SSH or without a desktop or terminal, HermitCrab reports the
 instructions without launching or waiting. Status and fix never run the launcher.
+
+#### Recipes
+
+For an app the library has a recipe for, one line replaces the check and launch command. The recipe is named with the
+version it's pinned to:
+
+```yaml
+items:
+  - id: tailscale-app
+    kind: package
+    backend: brew
+    os: macos
+    recipe: tailscale@1
+  - id: Tailscale.Tailscale
+    kind: package
+    backend: winget
+    os: windows
+    recipe: tailscale@1
+```
+
+`recipe:` goes on `package` items only. It supplies `setup-check`, `setup-launch` and what to tell the person when the
+check prints nothing. Each comes from the recipe's entry for this package on this machine's OS. A `setup-check` or
+`setup-launch` written on the item wins over the recipe's, and `stage` and `setup-wait` work beside it as they do
+without one. A published version of a recipe never changes, so `tailscale@1` runs the same commands on every machine
+until you change the line to a newer version. The recipes are in `src/HermitCrab.Engine/Library/library.json` (its
+README says how they're written). A value that isn't `name@version` is an error in the spec. A recipe or version this
+HermitCrab's library doesn't have, or one with nothing for this package or OS, doesn't stop the spec loading: that item
+shows **check failed** with the reason, and never counts as set up. A HermitCrab older than recipes doesn't know
+`recipe:` and refuses a spec that uses it.
 
 Set **`setup-wait: true`** on a package when later setup depends on it. Without a stage, if installation is needed,
 HermitCrab first applies just the package's chezmoi targets. A shared WinGet or Homebrew script can
@@ -1929,7 +1958,7 @@ when the uninstall worked, offers to remove the item from the spec too: kept the
 
 ### Undoing a setting
 
-An ordinary per-user setting picked from the settings library (`tools/update-tweaks.py` generates `src/HermitCrab.Engine/Setup/tweaks.json`
+An ordinary per-user setting picked from the settings library (`tools/update-tweaks.py` generates the settings in `src/HermitCrab.Engine/Library/library.json`
 from the local Windows and macOS choices, yannbertrand/macos-defaults and ChrisTitusTech/winutil) can be undone, and only as a person's choice, the way an
 uninstall is: **Undo…** (`u`) in the Enter menu of that setting. Nothing else undoes one: apply, fix, setup, saving and
 taking it out of the spec never do, nothing in a pulled change to the spec leads to it, and there's no `hermitcrab` verb
@@ -1941,7 +1970,9 @@ app its `set` restarts (`killall Finder`); on Windows each registry value, with 
 digits, `.`, `-`, `_`, never `..`), so a saved value can't land outside HermitCrab's undo folder.
 
 HermitCrab knows a setting came from the library because the add screen records it: picking a tweak and adding it writes
-`tweak: <its id>` on the item. Only a setting that records a tweak, with that tweak's `check` still, offers Undo; one
+`tweak: <its id>@<version>` on the item, the version it was added from. A bare `tweak: <its id>` is version 1. Every
+published version stays in the library unchanged, and a change upstream becomes a new version, so a setting added from an
+earlier version keeps its link and its Undo. Only a setting that records a tweak, with that version's `check` still, offers Undo; one
 written by hand doesn't, even with a check copied from the library, and neither does a library setting whose check was
 changed, since it may no longer be the same setting.
 

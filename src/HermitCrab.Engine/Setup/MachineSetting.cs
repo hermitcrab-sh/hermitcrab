@@ -102,10 +102,11 @@ public sealed class MachineSetting
 
     public static bool Matches(SpecItem item, TargetOs os) =>
         os == TargetOs.Windows && item is { Kind: ItemKind.Setting, Apply: null, Stage: null, SetupWait: false, SetupLaunch: null }
-        && IsChoice(item.Tweak, item.Check);
+        && IsChoice(item.Tweak, item.TweakVersion, item.Check);
 
-    internal static bool IsChoice(string? id, string? check) =>
-        id is not null && Library.Any(t => t.Id == id && t.Check == check?.Trim());
+    // Administrator actions have one version, the one compiled in.
+    internal static bool IsChoice(string? id, int version, string? check) =>
+        id is not null && version == 1 && Library.Any(t => t.Id == id && t.Check == check?.Trim());
 
     internal string[] Arguments(int? value) => value switch
     {

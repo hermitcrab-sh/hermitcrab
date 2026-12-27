@@ -1,5 +1,5 @@
-using System.Text.Json;
 using System.Text.Json.Serialization;
+using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
 
@@ -18,10 +18,15 @@ namespace HermitCrab.Engine.Setup;
 /// <param name="Choice">The value named by this choice in a local setting's choices (Windows or macOS).</param>
 /// <param name="DefaultChoice">The choice that is the OS's usual default (Windows 11's, or macOS's), the same for each of the setting's choices.</param>
 /// <param name="MachineSlot">Only for built-in administrator actions. No editable set script.</param>
+/// <param name="Version">Which version of the tweak, from 1. A published version never changes; a change is a new version.</param>
 public sealed record Tweak(string Id, string Os, string Category, string Title, string Description, string? Tested, string Check, string Set,
-    TweakUndo? Undo = null, string? Choice = null, string? DefaultChoice = null, string? MachineSlot = null)
+    TweakUndo? Undo = null, string? Choice = null, string? DefaultChoice = null, string? MachineSlot = null, int Version = 1)
 {
     public string Slot => MachineSlot ?? Undo?.Slot ?? Id;
+
+    /// <summary>How a spec names this version (<c>tweak:</c>).</summary>
+    [JsonIgnore]
+    public LibraryRef Ref => new(Id, Version);
 }
 
 /// <summary>What a tweak writes, so the value before it can be saved and put back.</summary>
@@ -41,41 +46,42 @@ public sealed record TweakUndo(string Slot, string? Domain = null, string? Key =
 /// <param name="Original">Fallback for Undo without a snapshot. The local default or WinUtil's original value, null for removal.</param>
 public sealed record RegistryValue(string Path, string Name, string Type, string? Original);
 
-internal sealed record TweakFile(IReadOnlyList<Tweak> Tweaks);
-
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
-[JsonSerializable(typeof(TweakFile))]
-internal sealed partial class TweakJsonContext : JsonSerializerContext;
-
-/// <summary>The tweaks that ship with HermitCrab (<c>tools/update-tweaks.py</c> generates the file).</summary>
+/// <summary>The settings library: the <c>settings</c> in <see cref="LibraryLoader.Current"/> (<c>tools/update-tweaks.py</c>
+/// generates them), and on Windows the administrator actions built into HermitCrab (<see cref="MachineSetting"/>).</summary>
 public static class TweakCatalog
 {
-    private static readonly Lazy<IReadOnlyList<Tweak>> All = new(() =>
-    {
-        using var stream = typeof(TweakCatalog).Assembly.GetManifestResourceStream("HermitCrab.Engine.Setup.tweaks.json")!;
-        return JsonSerializer.Deserialize(stream, TweakJsonContext.Default.TweakFile)!.Tweaks;
-    });
+    /// <summary>The newest version of each tweak for <paramref name="os"/>: what the add screen offers. None yet for Linux.</summary>
+    public static IReadOnlyList<Tweak> For(TargetOs os) => For(os, LibraryLoader.Current);
 
-    /// <summary>The tweaks for <paramref name="os"/>; none yet for Linux.</summary>
-    public static IReadOnlyList<Tweak> For(TargetOs os)
-    {
-        var name = os.ToString().ToLowerInvariant();
-        return [.. All.Value.Where(t => t.Os == name)];
-    }
+    internal static IReadOnlyList<Tweak> For(TargetOs os, LibraryFile library) =>
+        [.. AllVersions(os, library).GroupBy(t => t.Id, StringComparer.Ordinal).Select(g => g.MaxBy(t => t.Version)!)];
 
     /// <summary>The picker adds administrator actions to the ordinary script-backed catalog on Windows.</summary>
-    public static IReadOnlyList<Tweak> LibraryFor(TargetOs os) =>
-        os == TargetOs.Windows ? [.. For(os), .. MachineSetting.Library] : For(os);
+    public static IReadOnlyList<Tweak> LibraryFor(TargetOs os) => LibraryFor(os, LibraryLoader.Current);
 
-    /// <summary>The tweak <paramref name="setting"/> was added from: the add screen records its id (<c>tweak:</c>) when it
-    /// adds one from the library. Null for a setting written by hand, even one that reuses a library check, and for one
-    /// whose check no longer is that tweak's, since then it may not be the same setting any more.</summary>
-    public static Tweak? ForSetting(SpecItem setting, TargetOs os) =>
+    internal static IReadOnlyList<Tweak> LibraryFor(TargetOs os, LibraryFile library) =>
+        os == TargetOs.Windows ? [.. For(os, library), .. MachineSetting.Library] : For(os, library);
+
+    /// <summary>The tweak <paramref name="setting"/> was added from: the add screen records its id and version
+    /// (<c>tweak: id@2</c>; a bare id is version 1) when it adds one from the library. Every published version stays in
+    /// the library unchanged, so a setting added from an earlier version keeps its link, and its Undo, when there's a
+    /// newer one. Null for a setting written by hand, even one that reuses a library check, and for one whose check no
+    /// longer is that version's, since then it may not be the same setting any more.</summary>
+    public static Tweak? ForSetting(SpecItem setting, TargetOs os) => ForSetting(setting, os, LibraryLoader.Current);
+
+    internal static Tweak? ForSetting(SpecItem setting, TargetOs os, LibraryFile library) =>
         setting.Kind == ItemKind.Setting && setting.Tweak is { Length: > 0 } id
-        && LibraryFor(os).FirstOrDefault(t => t.Id == id) is { } tweak
+        && (os == TargetOs.Windows ? AllVersions(os, library).Concat(MachineSetting.Library) : AllVersions(os, library))
+            .FirstOrDefault(t => t.Id == id && t.Version == setting.TweakVersion) is { } tweak
         && string.Equals(tweak.Check, setting.Check?.Trim(), StringComparison.Ordinal)
             ? tweak
             : null;
+
+    private static IEnumerable<Tweak> AllVersions(TargetOs os, LibraryFile library)
+    {
+        var name = os.ToString().ToLowerInvariant();
+        return library.Settings.Where(t => t.Os == name);
+    }
 
     /// <summary>Every word of <paramref name="query"/> appears in the tweak's category, title or description.</summary>
     public static bool Matches(Tweak tweak, string query) =>

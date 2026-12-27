@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Regenerates the tweak catalog the Add item screen offers, src/HermitCrab.Engine/Setup/tweaks.json.
+"""Updates the settings in the library, src/HermitCrab.Engine/Library/library.json, that the Add item screen offers.
 
-macOS comes from yannbertrand/macos-defaults and Windows from ChrisTitusTech/winutil (both MIT; see tweaks-NOTICE.txt)
+macOS comes from yannbertrand/macos-defaults and Windows from ChrisTitusTech/winutil (both MIT; see library-NOTICE.txt)
 and the per-user preferences in local_windows() and local_macos().
 Whatever lands in the file ends up running on someone's machine, so nothing is copied through on trust: a macOS command
 must be exactly one plain `defaults write` of a scalar, optionally restarting an app (best effort: no app to restart
@@ -14,18 +14,26 @@ domain and key the `defaults write` names and the app it restarts; on Windows ea
 `OriginalValue` (null where WinUtil removes the value), which is what Undo falls back to when nothing was saved. `slot`
 names the file the previous value is saved in, shared by the tweaks that write the same thing.
 
-Needs: gh, signed in. Usage: python3 -I tools/update-tweaks.py   (then review the diff of tweaks.json)
-       python3 -I tools/update-tweaks.py --same-sources   regenerates from the commits tweaks.json already records
+A published version of a setting never changes and never goes away, since a spec pins it (`tweak: id@2`) and Undo relies
+on its check: a tweak that comes out different from its newest version is added as the next version, one upstream no
+longer has keeps every version it had, and each new version gets its line in published.lock. The library's serial goes up
+whenever the file changes. See src/HermitCrab.Engine/Library/README.md.
+
+Needs: gh, signed in. Usage: python3 -I tools/update-tweaks.py   (then review the diff of library.json)
+       python3 -I tools/update-tweaks.py --same-sources   regenerates from the commits library.json already records
        python3 -I tools/update-tweaks.py --local-only     rebuilds just the local pairs without fetching upstream
 """
 import concurrent.futures
+import hashlib
 import json
 import pathlib
 import re
 import subprocess
 import sys
 
-OUT = pathlib.Path(__file__).resolve().parent.parent / "src/HermitCrab.Engine/Setup/tweaks.json"
+LIBRARY = pathlib.Path(__file__).resolve().parent.parent / "src/HermitCrab.Engine/Library"
+OUT = LIBRARY / "library.json"
+LOCK = LIBRARY / "published.lock"
 MACOS = "yannbertrand/macos-defaults"
 WINUTIL = "ChrisTitusTech/winutil"
 SAFE = r'[^"$`\\\n]'
@@ -312,11 +320,62 @@ def local_macos():
     return result
 
 
+def fingerprint(entry):
+    """What published.lock records of an entry: a SHA-256 of its JSON with sorted keys, no spaces and non-ASCII escaped.
+    PublishedLibraryTests computes the same."""
+    text = json.dumps(entry, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(text.encode("ascii")).hexdigest()
+
+
+def newest_versions(settings):
+    newest = {}
+    for t in settings:
+        if t["id"] not in newest or t["version"] > newest[t["id"]]["version"]:
+            newest[t["id"]] = t
+    return newest
+
+
+def unversioned(entry):
+    return {k: v for k, v in entry.items() if k != "version"}
+
+
+def merge(published, generated, sort_key):
+    """Every published version stays exactly as it is. A generated tweak that isn't its newest version becomes the next
+    version; one no longer generated keeps the versions it has, since a spec may pin one of them."""
+    newest = newest_versions(published)
+    added = []
+    for t in generated:
+        latest = newest.get(t["id"])
+        if latest is None or unversioned(latest) != t:
+            added.append({"id": t["id"], "version": latest["version"] + 1 if latest else 1, **{k: v for k, v in t.items() if k != "id"}})
+    settings = published + added
+    newest = newest_versions(settings)
+    settings.sort(key=lambda t: (sort_key(newest[t["id"]]), t["version"]))
+    dropped = sorted(set(newest) - {t["id"] for t in generated})
+    return settings, added, dropped
+
+
+def update_lock(library):
+    lines = LOCK.read_text(encoding="utf-8").splitlines() if LOCK.exists() else []
+    listed = {(kind, ref): digest for kind, ref, digest in (line.split() for line in lines if line and not line.startswith("#"))}
+    new = []
+    for kind in ("settings", "recipes"):
+        for entry in library[kind]:
+            ref, digest = f"{entry['id']}@{entry['version']}", fingerprint(entry)
+            if listed.get((kind, ref), digest) != digest:
+                sys.exit(f"{kind} {ref} is published and has changed; a published version never changes. Restore it and add a new version.")
+            if (kind, ref) not in listed:
+                new.append(f"{kind} {ref} {digest}")
+    if new:
+        LOCK.write_text("\n".join(lines + new) + "\n", encoding="utf-8")
+    return new
+
+
 def main():
     local_only = sys.argv[1:] == ["--local-only"]
+    library = json.loads(OUT.read_text(encoding="utf-8"))
     if local_only or sys.argv[1:] == ["--same-sources"]:
-        previous = json.loads(OUT.read_text(encoding="utf-8"))
-        shas = previous["sources"]
+        shas = library["sources"]
     elif sys.argv[1:]:
         sys.exit("usage: update-tweaks.py [--same-sources | --local-only]")
     else:
@@ -327,21 +386,33 @@ def main():
             return 0
 
     skipped = Count()
-    imported = ([t for t in previous["tweaks"] if "defaultChoice" not in t] if local_only
+    imported = ([unversioned(t) for t in newest_versions(library["settings"]).values() if "defaultChoice" not in t] if local_only
                 else macos(shas[MACOS], skipped) + windows(shas[WINUTIL], skipped))
     # A local macOS setting's choices stay in its sliders' order, slow to fast, rather than in the order of their names.
     mac = local_macos()
     position = {t["id"]: i for i, t in enumerate(mac)}
-    tweaks = sorted(imported + local_windows() + mac, key=lambda t: (
-        t["os"], t["category"], t["title"].split(" · ")[0] if t["id"] in position else t["title"], position.get(t["id"], 0)))
-    ids = [t["id"] for t in tweaks]
+    generated = imported + local_windows() + mac
+    ids = [t["id"] for t in generated]
     if len(ids) != len(set(ids)):
         sys.exit(f"duplicate ids: {sorted({i for i in ids if ids.count(i) > 1})}")
-    if missing := [t["id"] for t in tweaks if not t.get("undo")]:
+    if missing := [t["id"] for t in generated if not t.get("undo")]:
         sys.exit(f"no undo for: {missing}")
 
-    OUT.write_text(json.dumps({"sources": shas, "tweaks": tweaks}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"wrote {len(tweaks)} tweaks: {sum(t['os'] == 'macos' for t in tweaks)} macOS, {sum(t['os'] == 'windows' for t in tweaks)} Windows")
+    settings, added, dropped = merge(library["settings"], generated, lambda t: (
+        t["os"], t["category"], t["title"].split(" · ")[0] if t["id"] in position else t["title"], position.get(t["id"], 0)))
+    updated = {**library, "sources": shas, "settings": settings}
+    if updated != library:
+        updated["serial"] = library["serial"] + 1
+    OUT.write_text(json.dumps(updated, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    locked = update_lock(updated)
+
+    newest = newest_versions(settings).values()
+    print(f"{len(newest)} settings: {sum(t['os'] == 'macos' for t in newest)} macOS, {sum(t['os'] == 'windows' for t in newest)} Windows; serial {updated['serial']}")
+    for t in added:
+        print(f"added    {t['id']}@{t['version']}")
+    for i in dropped:
+        print(f"kept     {i}: no longer upstream, but a spec may pin it")
+    print(f"locked   {len(locked)} new versions in {LOCK.name}")
     for reason, count in sorted(skipped.items()):
         print(f"skipped {count:3}  {reason}")
 

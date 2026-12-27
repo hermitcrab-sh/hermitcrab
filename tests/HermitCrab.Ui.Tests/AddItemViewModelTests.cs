@@ -313,7 +313,7 @@ public sealed class AddItemViewModelTests
 
         await rig.Form.AddAsync();
 
-        rig.Yaml.Should().Contain($"id: \"{tweak.Id}\"").And.Contain("apply:").And.Contain($"tweak: \"{tweak.Id}\"", "the add screen records where it came from");
+        rig.Yaml.Should().Contain($"id: \"{tweak.Id}\"").And.Contain("apply:").And.Contain($"tweak: \"{tweak.Ref}\"", "the add screen records where it came from");
         rig.Status.Transport.Files[$"/repo/.chezmoiscripts/run_onchange_{tweak.Id}.sh.tmpl"].Should().Contain(tweak.Set).And.Contain("HermitCrab/undo");
     }
 

@@ -1,3 +1,4 @@
+using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Toolchains;
 using HermitCrab.Engine.Transport;
@@ -23,6 +24,21 @@ public sealed record CatalogItem(SpecItem Item, NativeEntry? Native)
     /// item on Windows. It has no item of its own in <see cref="ItemCatalogResult.Items"/>; null for an item with no
     /// link.</summary>
     public CatalogItem? Linked { get; init; }
+
+    /// <summary>What the package's recipe (<see cref="SpecItem.Recipe"/>) gives it on this machine's OS; null for an item
+    /// that names none, or whose recipe gives it nothing here (<see cref="RecipeProblem"/>).</summary>
+    public RecipeSetup? Recipe { get; init; }
+
+    /// <summary>Why the recipe the item names gives it nothing here, in words for the person: the library hasn't got that
+    /// recipe or version, or it has nothing for this package on this OS. Such an item can't be checked, and so never counts
+    /// as set up.</summary>
+    public string? RecipeProblem { get; init; }
+
+    /// <summary>The package's setup check: the spec's own <c>setup-check</c>, else its recipe's.</summary>
+    public string? SetupCheck => Item.SetupCheck ?? Recipe?.Check;
+
+    /// <summary>What opens the app for setup: the spec's own <c>setup-launch</c>, else its recipe's.</summary>
+    public string? SetupLaunch => Item.SetupLaunch ?? Recipe?.Launch;
 }
 
 /// <summary>Every item, merged, plus what didn't line up.</summary>
@@ -41,9 +57,11 @@ public static class ItemCatalog
     /// <param name="sources">The native files read, shared and profiles'.</param>
     /// <param name="profile">This machine's profile. Where several files list a package, its item is checked against
     /// this profile's file first, then the shared one.</param>
-    /// <param name="os">This machine's OS, which decides what a toolchain's "official" installer is here; null leaves
-    /// a toolchain only mise's entry (tests that don't care which OS).</param>
-    public static ItemCatalogResult Build(MachineSpec spec, IReadOnlyList<NativeSource> sources, string? profile = null, TargetOs? os = null)
+    /// <param name="os">This machine's OS, which decides what a toolchain's "official" installer is here and which part of
+    /// a recipe a package gets; null leaves a toolchain only mise's entry and recipes unread (tests that don't care which OS).</param>
+    /// <param name="library">Where recipes come from; null for <see cref="LibraryLoader.Current"/>.</param>
+    public static ItemCatalogResult Build(MachineSpec spec, IReadOnlyList<NativeSource> sources, string? profile = null, TargetOs? os = null,
+        LibraryFile? library = null)
     {
         var items = new List<CatalogItem>();
         var diagnostics = new List<SpecDiagnostic>();
@@ -138,6 +156,16 @@ public static class ItemCatalog
                 ? new SpecItem(entry.Id, kind) { Path = entry.Id, Os = entry.Os }
                 : new SpecItem(entry.Id, kind) { Backend = backend, Session = entry.Session, Profiles = ProfilesOf(entries), Os = entry.Os };
             items.Add(new CatalogItem(item, entry));
+        }
+
+        // A recipe's part is per OS, so it's read once the machine is known.
+        for (var i = 0; i < items.Count && os is { } target; i++)
+        {
+            if (items[i].Item.Recipe is not null)
+            {
+                var (setup, problem) = RecipeCatalog.Resolve(items[i].Item, target, library);
+                items[i] = items[i] with { Recipe = setup, RecipeProblem = problem };
+            }
         }
 
         return new ItemCatalogResult(Link(items, sources, os), diagnostics);

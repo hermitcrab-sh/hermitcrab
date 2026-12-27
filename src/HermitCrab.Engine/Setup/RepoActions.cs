@@ -527,7 +527,7 @@ public sealed partial class RepoActions(Workspace workspace)
     /// <paramref name="check"/> command, and is limited to this OS because its commands are written for this OS's
     /// shell; the others ignore both. <paramref name="set"/> becomes the chezmoi script that puts a setting in place.
     /// <paramref name="tweak"/> is the library tweak the add screen filled the form from: while the check is still that
-    /// tweak's, the item records it (<c>tweak:</c>) and its script first saves what was there, which is what makes it
+    /// tweak's, the item records it and its newest version (<c>tweak: id@2</c>) and its script first saves what was there, which is what makes it
     /// undoable. A setting written by hand, or one whose check was changed, records nothing and can't be undone.
     /// A <paramref name="stage"/> makes a setting a setup checkpoint instead: setup waits at that stage until the check
     /// passes, and nothing sets it, so it can't have a <paramref name="set"/>. <paramref name="launch"/> is what setup
@@ -559,8 +559,10 @@ public sealed partial class RepoActions(Workspace workspace)
         var path = BackendResults.Combine(Context.SourceDirectory, SpecLoader.FileName, Context.Target);
         var yaml = await Context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false) ?? "items: []\n";
         var script = kind == ItemKind.Setting && !string.IsNullOrWhiteSpace(set) ? ScriptPath(id, Context.Target.Os) : null;
-        var fromLibrary = kind == ItemKind.Setting && tweak is not null && stage is null
-            ? TweakCatalog.ForSetting(new SpecItem(id, kind) { Check = check, Tweak = tweak }, Context.Target.Os)
+        // The add screen offers each tweak's newest version, and the item records which it was.
+        var newest = TweakCatalog.LibraryFor(Context.Target.Os).FirstOrDefault(t => t.Id == tweak);
+        var fromLibrary = kind == ItemKind.Setting && newest is not null && stage is null
+            ? TweakCatalog.ForSetting(new SpecItem(id, kind) { Check = check, Tweak = newest.Id, TweakVersion = newest.Version }, Context.Target.Os)
             : null;
         if (kind == ItemKind.Setting && MachineSetting.Library.Any(t => t.Id == tweak)
             && (fromLibrary?.MachineSlot is null || script is not null || !string.IsNullOrWhiteSpace(launch)))
@@ -568,7 +570,7 @@ public sealed partial class RepoActions(Workspace workspace)
             return new SetupResult("Administrator settings require the original check and cannot have a script, launch command or stage.");
         }
 
-        var updated = WithItem(yaml, kind, id, note, check, kind == ItemKind.Setting ? Context.Target.Os : null, script, fromLibrary?.Id, stage, launch);
+        var updated = WithItem(yaml, kind, id, note, check, kind == ItemKind.Setting ? Context.Target.Os : null, script, fromLibrary?.Ref.ToString(), stage, launch);
         var parsed = SpecLoader.Parse(updated, path);
         if (parsed.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error) is { } error)
         {

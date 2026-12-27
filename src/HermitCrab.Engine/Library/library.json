@@ -1,11 +1,14 @@
 {
+ "format": 1,
+ "serial": 1,
  "sources": {
   "yannbertrand/macos-defaults": "ae534d931241dd8c62a813818bcb921c8c9313d8",
   "ChrisTitusTech/winutil": "2ef5e5dc7852634bc40ad789a3d1115ee3913c41"
  },
- "tweaks": [
+ "settings": [
   {
    "id": "desktop-createdesktop",
+   "version": 1,
    "os": "macos",
    "category": "Desktop",
    "title": "All icons: false",
@@ -23,6 +26,7 @@
   },
   {
    "id": "desktop-showmountedserversondesktop",
+   "version": 1,
    "os": "macos",
    "category": "Desktop",
    "title": "Connected servers: true",
@@ -40,6 +44,7 @@
   },
   {
    "id": "desktop-showharddrivesondesktop",
+   "version": 1,
    "os": "macos",
    "category": "Desktop",
    "title": "Disks: true",
@@ -57,6 +62,7 @@
   },
   {
    "id": "desktop-showexternalharddrivesondesktop",
+   "version": 1,
    "os": "macos",
    "category": "Desktop",
    "title": "External disks: false",
@@ -74,6 +80,7 @@
   },
   {
    "id": "desktop-fxsortfoldersfirstondesktop",
+   "version": 1,
    "os": "macos",
    "category": "Desktop",
    "title": "Keep folders on top: true",
@@ -91,6 +98,7 @@
   },
   {
    "id": "desktop-showremovablemediaondesktop",
+   "version": 1,
    "os": "macos",
    "category": "Desktop",
    "title": "Removable media: false",
@@ -108,6 +116,7 @@
   },
   {
    "id": "dock-static-only",
+   "version": 1,
    "os": "macos",
    "category": "Dock",
    "title": "Active applications only: true",
@@ -125,6 +134,7 @@
   },
   {
    "id": "dock-autohide-time-modifier-0",
+   "version": 1,
    "os": "macos",
    "category": "Dock",
    "title": "Autohide animation time: 0",
@@ -142,6 +152,7 @@
   },
   {
    "id": "dock-autohide-time-modifier-2",
+   "version": 1,
    "os": "macos",
    "category": "Dock",
    "title": "Autohide animation time: 2",
@@ -159,6 +170,7 @@
   },
   {
    "id": "dock-autohide-delay",
+   "version": 1,
    "os": "macos",
    "category": "Dock",
    "title": "Autohide delay: 0",
@@ -176,6 +188,7 @@
   },
   {
    "id": "dock-autohide",
+   "version": 1,
    "os": "macos",
    "category": "Dock",
    "title": "Autohide: true",
@@ -193,6 +206,7 @@
   },
   {
    "id": "dock-tilesize",
+   "version": 1,
    "os": "macos",
    "category": "Dock",
    "title": "Icon size: 36",
@@ -210,6 +224,7 @@
   },
   {
    "id": "dock-mineffect-scale",
+   "version": 1,
    "os": "macos",
    "category": "Dock",
    "title": "Minimize animation effect: scale",
@@ -227,6 +242,7 @@
   },
   {
    "id": "dock-mineffect-suck",
+   "version": 1,
    "os": "macos",
    "category": "Dock",
    "title": "Minimize animation effect: suck",
@@ -244,6 +260,7 @@
   },
   {
    "id": "dock-orientation-left",
+   "version": 1,
    "os": "macos",
    "category": "Dock",
    "title": "Position: left",
@@ -261,6 +278,7 @@
   },
   {
    "id": "dock-orientation-right",
+   "version": 1,
    "os": "macos",
    "category": "Dock",
    "title": "Position: right",
@@ -278,6 +296,7 @@
   },
   {
    "id": "dock-scroll-to-open",
+   "version": 1,
    "os": "macos",
    "category": "Dock",
    "title": "Scroll to Exposé app: true",
@@ -295,6 +314,7 @@
   },
   {
    "id": "dock-show-recents",
+   "version": 1,
    "os": "macos",
    "category": "Dock",
    "title": "Show recents: false",
@@ -312,6 +332,7 @@
   },
   {
    "id": "feedback-assistant-autogather",
+   "version": 1,
    "os": "macos",
    "category": "Feedback Assistant",
    "title": "Autogather: false",
@@ -329,6 +350,7 @@
   },
   {
    "id": "finder-fxenableextensionchangewarning",
+   "version": 1,
    "os": "macos",
    "category": "Finder",
    "title": "Changing file extension warning: false",
@@ -346,6 +368,7 @@
   },
   {
    "id": "finder-fxenablecolumnautosizing",
+   "version": 1,
    "os": "macos",
    "category": "Finder",
    "title": "Column auto sizing: true",
@@ -363,6 +386,7 @@
   },
   {
    "id": "finder-fxdefaultsearchscope-sccf",
+   "version": 1,
    "os": "macos",
    "category": "Finder",
    "title": "Default search scope: SCcf",
@@ -380,6 +404,7 @@
   },
   {
    "id": "finder-fxdefaultsearchscope-scsp",
+   "version": 1,
    "os": "macos",
    "category": "Finder",
    "title": "Default search scope: SCsp",
@@ -397,6 +422,7 @@
   },
   {
    "id": "finder-fxpreferredviewstyle-nlsv",
+   "version": 1,
    "os": "macos",
    "category": "Finder",
    "title": "Default view style: Nlsv",
@@ -414,6 +440,7 @@
   },
   {
    "id": "finder-fxpreferredviewstyle-clmv",
+   "version": 1,
    "os": "macos",
    "category": "Finder",
    "title": "Default view style: clmv",
@@ -431,6 +458,7 @@
   },
   {
    "id": "finder-fxpreferredviewstyle-glyv",
+   "version": 1,
    "os": "macos",
    "category": "Finder",
    "title": "Default view style: glyv",
@@ -448,6 +476,7 @@
   },
   {
    "id": "finder-fxremoveoldtrashitems",
+   "version": 1,
    "os": "macos",
    "category": "Finder",
    "title": "Empty bin items after 30 days: true",
@@ -465,6 +494,7 @@
   },
   {
    "id": "finder-fxsortfoldersfirst",
+   "version": 1,
    "os": "macos",
    "category": "Finder",
    "title": "Keep folders on top: true",
@@ -482,6 +512,7 @@
   },
   {
    "id": "finder-finderspawntab",
+   "version": 1,
    "os": "macos",
    "category": "Finder",
    "title": "Open folders destination: false",
@@ -499,6 +530,7 @@
   },
   {
    "id": "finder-showpathbar",
+   "version": 1,
    "os": "macos",
    "category": "Finder",
    "title": "Path bar: true",
@@ -516,6 +548,7 @@
   },
   {
    "id": "finder-quitmenuitem",
+   "version": 1,
    "os": "macos",
    "category": "Finder",
    "title": "Quit: true",
@@ -533,6 +566,7 @@
   },
   {
    "id": "finder-nsdocumentsavenewdocumentstocloud",
+   "version": 1,
    "os": "macos",
    "category": "Finder",
    "title": "Save to disk location: false",
@@ -550,6 +584,7 @@
   },
   {
    "id": "finder-appleshowallextensions",
+   "version": 1,
    "os": "macos",
    "category": "Finder",
    "title": "Show extensions: true",
@@ -567,6 +602,7 @@
   },
   {
    "id": "finder-appleshowallfiles",
+   "version": 1,
    "os": "macos",
    "category": "Finder",
    "title": "Show hidden files: true",
@@ -584,6 +620,7 @@
   },
   {
    "id": "finder-nstableviewdefaultsizemode-1",
+   "version": 1,
    "os": "macos",
    "category": "Finder",
    "title": "Sidebar icon size: 1",
@@ -601,6 +638,7 @@
   },
   {
    "id": "finder-nstableviewdefaultsizemode-3",
+   "version": 1,
    "os": "macos",
    "category": "Finder",
    "title": "Sidebar icon size: 3",
@@ -618,6 +656,7 @@
   },
   {
    "id": "finder-showstatusbar",
+   "version": 1,
    "os": "macos",
    "category": "Finder",
    "title": "Status bar: true",
@@ -635,6 +674,7 @@
   },
   {
    "id": "finder-showwindowtitlebaricons",
+   "version": 1,
    "os": "macos",
    "category": "Finder",
    "title": "Title bar icons: true",
@@ -652,6 +692,7 @@
   },
   {
    "id": "finder-nstoolbartitleviewrolloverdelay-0",
+   "version": 1,
    "os": "macos",
    "category": "Finder",
    "title": "Toolbar title rollover delay: 0",
@@ -669,6 +710,7 @@
   },
   {
    "id": "finder-nstoolbartitleviewrolloverdelay-1",
+   "version": 1,
    "os": "macos",
    "category": "Finder",
    "title": "Toolbar title rollover delay: 1",
@@ -686,6 +728,7 @@
   },
   {
    "id": "keyboard-repeat-delay-long",
+   "version": 1,
    "os": "macos",
    "category": "Keyboard",
    "title": "Delay until repeat · Long (1800 ms)",
@@ -705,6 +748,7 @@
   },
   {
    "id": "keyboard-repeat-delay-medium",
+   "version": 1,
    "os": "macos",
    "category": "Keyboard",
    "title": "Delay until repeat · Medium (1020 ms)",
@@ -724,6 +768,7 @@
   },
   {
    "id": "keyboard-repeat-delay-standard",
+   "version": 1,
    "os": "macos",
    "category": "Keyboard",
    "title": "Delay until repeat · Standard (375 ms)",
@@ -743,6 +788,7 @@
   },
   {
    "id": "keyboard-repeat-delay-short",
+   "version": 1,
    "os": "macos",
    "category": "Keyboard",
    "title": "Delay until repeat · Short (225 ms)",
@@ -762,6 +808,7 @@
   },
   {
    "id": "keyboard-repeat-delay-shorter-than-settings",
+   "version": 1,
    "os": "macos",
    "category": "Keyboard",
    "title": "Delay until repeat · Shorter than Settings (150 ms)",
@@ -781,6 +828,7 @@
   },
   {
    "id": "keyboard-applepressandholdenabled",
+   "version": 1,
    "os": "macos",
    "category": "Keyboard",
    "title": "Key held down behavior: false",
@@ -798,6 +846,7 @@
   },
   {
    "id": "keyboard-key-repeat-rate-slow",
+   "version": 1,
    "os": "macos",
    "category": "Keyboard",
    "title": "Key repeat rate · Slow (1800 ms)",
@@ -817,6 +866,7 @@
   },
   {
    "id": "keyboard-key-repeat-rate-medium",
+   "version": 1,
    "os": "macos",
    "category": "Keyboard",
    "title": "Key repeat rate · Medium (450 ms)",
@@ -836,6 +886,7 @@
   },
   {
    "id": "keyboard-key-repeat-rate-standard",
+   "version": 1,
    "os": "macos",
    "category": "Keyboard",
    "title": "Key repeat rate · Standard (90 ms)",
@@ -855,6 +906,7 @@
   },
   {
    "id": "keyboard-key-repeat-rate-fast",
+   "version": 1,
    "os": "macos",
    "category": "Keyboard",
    "title": "Key repeat rate · Fast (30 ms)",
@@ -874,6 +926,7 @@
   },
   {
    "id": "keyboard-key-repeat-rate-faster-than-settings",
+   "version": 1,
    "os": "macos",
    "category": "Keyboard",
    "title": "Key repeat rate · Faster than Settings (15 ms)",
@@ -893,6 +946,7 @@
   },
   {
    "id": "menubar-flashdateseparators",
+   "version": 1,
    "os": "macos",
    "category": "Menu Bar",
    "title": "Flash clock time separators: true",
@@ -910,6 +964,7 @@
   },
   {
    "id": "messages-show-subject-field",
+   "version": 1,
    "os": "macos",
    "category": "Messages",
    "title": "Show Subject Field: true",
@@ -927,6 +982,7 @@
   },
   {
    "id": "misc-nsclosealwaysconfirmschanges",
+   "version": 1,
    "os": "macos",
    "category": "Miscellaneous",
    "title": "Close confirm changes popup: false",
@@ -944,6 +1000,7 @@
   },
   {
    "id": "misc-lsquarantine",
+   "version": 1,
    "os": "macos",
    "category": "Miscellaneous",
    "title": "Disable application quarantine message: false",
@@ -961,6 +1018,7 @@
   },
   {
    "id": "misc-devmode",
+   "version": 1,
    "os": "macos",
    "category": "Miscellaneous",
    "title": "Help Menu position: true",
@@ -978,6 +1036,7 @@
   },
   {
    "id": "misc-nsquitalwayskeepwindows",
+   "version": 1,
    "os": "macos",
    "category": "Miscellaneous",
    "title": "Keep windows when quitting an application: false",
@@ -995,6 +1054,7 @@
   },
   {
    "id": "misc-userwantsplaybacknotifications",
+   "version": 1,
    "os": "macos",
    "category": "Miscellaneous",
    "title": "Show Music song notifications: false",
@@ -1012,6 +1072,7 @@
   },
   {
    "id": "misc-enable-spring-load-actions-on-all-items",
+   "version": 1,
    "os": "macos",
    "category": "Miscellaneous",
    "title": "Spring loading for all Dock items: true",
@@ -1029,6 +1090,7 @@
   },
   {
    "id": "misc-apple-intelligence",
+   "version": 1,
    "os": "macos",
    "category": "Miscellaneous",
    "title": "Toggle Apple Intelligence: false",
@@ -1046,6 +1108,7 @@
   },
   {
    "id": "mission-control-spans-displays",
+   "version": 1,
    "os": "macos",
    "category": "Mission Control",
    "title": "Displays have separate Spaces: true",
@@ -1063,6 +1126,7 @@
   },
   {
    "id": "mission-control-expose-group-apps",
+   "version": 1,
    "os": "macos",
    "category": "Mission Control",
    "title": "Group windows by application: true",
@@ -1080,6 +1144,7 @@
   },
   {
    "id": "mission-control-mru-spaces",
+   "version": 1,
    "os": "macos",
    "category": "Mission Control",
    "title": "Rearrange automatically: false",
@@ -1097,6 +1162,7 @@
   },
   {
    "id": "mission-control-applespacesswitchonactivate",
+   "version": 1,
    "os": "macos",
    "category": "Mission Control",
    "title": "Switch to Space with open windows: false",
@@ -1114,6 +1180,7 @@
   },
   {
    "id": "mouse-focusfollowsmouse",
+   "version": 1,
    "os": "macos",
    "category": "Mouse",
    "title": "Focus Follows Mouse: true",
@@ -1131,6 +1198,7 @@
   },
   {
    "id": "safari-showfullurlinsmartsearchfield",
+   "version": 1,
    "os": "macos",
    "category": "Safari",
    "title": "Show full URL: true",
@@ -1148,6 +1216,7 @@
   },
   {
    "id": "screenshots-type-heic",
+   "version": 1,
    "os": "macos",
    "category": "Screenshots",
    "title": "Choose screenshot format: heic",
@@ -1165,6 +1234,7 @@
   },
   {
    "id": "screenshots-type-jpg",
+   "version": 1,
    "os": "macos",
    "category": "Screenshots",
    "title": "Choose screenshot format: jpg",
@@ -1182,6 +1252,7 @@
   },
   {
    "id": "screenshots-disable-shadow",
+   "version": 1,
    "os": "macos",
    "category": "Screenshots",
    "title": "Disable shadow: true",
@@ -1199,6 +1270,7 @@
   },
   {
    "id": "screenshots-show-thumbnail",
+   "version": 1,
    "os": "macos",
    "category": "Screenshots",
    "title": "Display thumbnail: false",
@@ -1216,6 +1288,7 @@
   },
   {
    "id": "screenshots-include-date",
+   "version": 1,
    "os": "macos",
    "category": "Screenshots",
    "title": "Include date: false",
@@ -1233,6 +1306,7 @@
   },
   {
    "id": "screenshots-location",
+   "version": 1,
    "os": "macos",
    "category": "Screenshots",
    "title": "Location: ~/Pictures",
@@ -1250,6 +1324,7 @@
   },
   {
    "id": "simulator-screenshotsavelocation",
+   "version": 1,
    "os": "macos",
    "category": "Simulator",
    "title": "Screenshot location: ~/Pictures/Simulator Screenshots",
@@ -1267,6 +1342,7 @@
   },
   {
    "id": "textedit-richtext",
+   "version": 1,
    "os": "macos",
    "category": "TextEdit",
    "title": "Default document format: false",
@@ -1284,6 +1360,7 @@
   },
   {
    "id": "textedit-smartquotes",
+   "version": 1,
    "os": "macos",
    "category": "TextEdit",
    "title": "Smart quotes: false",
@@ -1301,6 +1378,7 @@
   },
   {
    "id": "timemachine-donotoffernewdisksforbackup",
+   "version": 1,
    "os": "macos",
    "category": "Time Machine",
    "title": "Don't offer new disks for Time Machine backup: true",
@@ -1318,6 +1396,7 @@
   },
   {
    "id": "trackpad-firstclickthreshold-0",
+   "version": 1,
    "os": "macos",
    "category": "Trackpad",
    "title": "Click weight (threshold): 0",
@@ -1335,6 +1414,7 @@
   },
   {
    "id": "trackpad-firstclickthreshold-2",
+   "version": 1,
    "os": "macos",
    "category": "Trackpad",
    "title": "Click weight (threshold): 2",
@@ -1352,6 +1432,7 @@
   },
   {
    "id": "trackpad-draglock",
+   "version": 1,
    "os": "macos",
    "category": "Trackpad",
    "title": "Dragging with drag lock: true",
@@ -1369,6 +1450,7 @@
   },
   {
    "id": "trackpad-trackpadthreefingerdrag",
+   "version": 1,
    "os": "macos",
    "category": "Trackpad",
    "title": "Dragging with three finger drag: true",
@@ -1386,6 +1468,7 @@
   },
   {
    "id": "trackpad-dragging",
+   "version": 1,
    "os": "macos",
    "category": "Trackpad",
    "title": "Dragging without drag lock: true",
@@ -1403,6 +1486,7 @@
   },
   {
    "id": "xcode-showbuildoperationduration",
+   "version": 1,
    "os": "macos",
    "category": "Xcode",
    "title": "Show Build Durations: true",
@@ -1420,6 +1504,7 @@
   },
   {
    "id": "windows-accent-borders-off",
+   "version": 1,
    "os": "windows",
    "category": "Appearance",
    "title": "Accent on title bars and borders · Off",
@@ -1443,6 +1528,7 @@
   },
   {
    "id": "windows-accent-borders-on",
+   "version": 1,
    "os": "windows",
    "category": "Appearance",
    "title": "Accent on title bars and borders · On",
@@ -1466,6 +1552,7 @@
   },
   {
    "id": "windows-app-theme-dark",
+   "version": 1,
    "os": "windows",
    "category": "Appearance",
    "title": "App theme · Dark",
@@ -1489,6 +1576,7 @@
   },
   {
    "id": "windows-app-theme-light",
+   "version": 1,
    "os": "windows",
    "category": "Appearance",
    "title": "App theme · Light",
@@ -1512,6 +1600,7 @@
   },
   {
    "id": "windows-transparency-off",
+   "version": 1,
    "os": "windows",
    "category": "Appearance",
    "title": "Transparency effects · Off",
@@ -1535,6 +1624,7 @@
   },
   {
    "id": "windows-transparency-on",
+   "version": 1,
    "os": "windows",
    "category": "Appearance",
    "title": "Transparency effects · On",
@@ -1558,6 +1648,7 @@
   },
   {
    "id": "windows-system-theme-dark",
+   "version": 1,
    "os": "windows",
    "category": "Appearance",
    "title": "Windows system theme · Dark",
@@ -1581,6 +1672,7 @@
   },
   {
    "id": "windows-system-theme-light",
+   "version": 1,
    "os": "windows",
    "category": "Appearance",
    "title": "Windows system theme · Light",
@@ -1603,11 +1695,12 @@
    }
   },
   {
+   "id": "windows-game-mode-off",
+   "version": 1,
    "os": "windows",
    "category": "Customize Preferences",
    "description": "Toggles Windows prioritizes gaming performance by allocating system resources to games.",
    "tested": null,
-   "id": "windows-game-mode-off",
    "title": "Game Mode: off",
    "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\GameBar' -ErrorAction SilentlyContinue).'AllowAutoGameMode' -eq 0) -and ((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\GameBar' -ErrorAction SilentlyContinue).'AutoGameModeEnabled' -eq 0)))",
    "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\GameBar')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name 'AllowAutoGameMode' -Value 0 -Type DWord -Force; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name 'AutoGameModeEnabled' -Value 0 -Type DWord -Force",
@@ -1630,11 +1723,12 @@
    }
   },
   {
+   "id": "windows-game-mode-on",
+   "version": 1,
    "os": "windows",
    "category": "Customize Preferences",
    "description": "Toggles Windows prioritizes gaming performance by allocating system resources to games.",
    "tested": null,
-   "id": "windows-game-mode-on",
    "title": "Game Mode: on",
    "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\GameBar' -ErrorAction SilentlyContinue).'AllowAutoGameMode' -eq 1) -and ((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\GameBar' -ErrorAction SilentlyContinue).'AutoGameModeEnabled' -eq 1)))",
    "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\GameBar')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name 'AllowAutoGameMode' -Value 1 -Type DWord -Force; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name 'AutoGameModeEnabled' -Value 1 -Type DWord -Force",
@@ -1657,11 +1751,12 @@
    }
   },
   {
+   "id": "windows-new-outlook-on",
+   "version": 1,
    "os": "windows",
    "category": "Customize Preferences",
    "description": "This will ensure the new Outlook application is used.",
    "tested": null,
-   "id": "windows-new-outlook-on",
    "title": "Microsoft Outlook New Version: on",
    "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\SOFTWARE\\Microsoft\\Office\\16.0\\Outlook\\Preferences' -ErrorAction SilentlyContinue).'UseNewOutlook' -eq 1) -and ((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Office\\16.0\\Outlook\\Options\\General' -ErrorAction SilentlyContinue).'HideNewOutlookToggle' -eq 0) -and ((Get-ItemProperty 'HKCU:\\Software\\Policies\\Microsoft\\Office\\16.0\\Outlook\\Options\\General' -ErrorAction SilentlyContinue).'DoNewOutlookAutoMigration' -eq 0) -and ((Get-ItemProperty 'HKCU:\\Software\\Policies\\Microsoft\\Office\\16.0\\Outlook\\Preferences' -ErrorAction SilentlyContinue).'NewOutlookMigrationUserSetting' -eq 0)))",
    "set": "if (-not (Test-Path 'HKCU:\\SOFTWARE\\Microsoft\\Office\\16.0\\Outlook\\Preferences')) { New-Item -Path 'HKCU:\\SOFTWARE\\Microsoft\\Office\\16.0\\Outlook\\Preferences' -Force | Out-Null }; if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Office\\16.0\\Outlook\\Options\\General')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Office\\16.0\\Outlook\\Options\\General' -Force | Out-Null }; if (-not (Test-Path 'HKCU:\\Software\\Policies\\Microsoft\\Office\\16.0\\Outlook\\Options\\General')) { New-Item -Path 'HKCU:\\Software\\Policies\\Microsoft\\Office\\16.0\\Outlook\\Options\\General' -Force | Out-Null }; if (-not (Test-Path 'HKCU:\\Software\\Policies\\Microsoft\\Office\\16.0\\Outlook\\Preferences')) { New-Item -Path 'HKCU:\\Software\\Policies\\Microsoft\\Office\\16.0\\Outlook\\Preferences' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\SOFTWARE\\Microsoft\\Office\\16.0\\Outlook\\Preferences' -Name 'UseNewOutlook' -Value 1 -Type DWord -Force; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Office\\16.0\\Outlook\\Options\\General' -Name 'HideNewOutlookToggle' -Value 0 -Type DWord -Force; Set-ItemProperty -Path 'HKCU:\\Software\\Policies\\Microsoft\\Office\\16.0\\Outlook\\Options\\General' -Name 'DoNewOutlookAutoMigration' -Value 0 -Type DWord -Force; Set-ItemProperty -Path 'HKCU:\\Software\\Policies\\Microsoft\\Office\\16.0\\Outlook\\Preferences' -Name 'NewOutlookMigrationUserSetting' -Value 0 -Type DWord -Force",
@@ -1696,11 +1791,12 @@
    }
   },
   {
+   "id": "windows-mouse-acceleration-off",
+   "version": 1,
    "os": "windows",
    "category": "Customize Preferences",
    "description": "Makes it so Cursor movement is affected by the speed of your physical mouse movements.",
    "tested": null,
-   "id": "windows-mouse-acceleration-off",
    "title": "Mouse Acceleration: off",
    "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Control Panel\\Mouse' -ErrorAction SilentlyContinue).'MouseSpeed' -eq '0') -and ((Get-ItemProperty 'HKCU:\\Control Panel\\Mouse' -ErrorAction SilentlyContinue).'MouseThreshold1' -eq '0') -and ((Get-ItemProperty 'HKCU:\\Control Panel\\Mouse' -ErrorAction SilentlyContinue).'MouseThreshold2' -eq '0')))",
    "set": "if (-not (Test-Path 'HKCU:\\Control Panel\\Mouse')) { New-Item -Path 'HKCU:\\Control Panel\\Mouse' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Mouse' -Name 'MouseSpeed' -Value '0' -Type String -Force; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Mouse' -Name 'MouseThreshold1' -Value '0' -Type String -Force; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Mouse' -Name 'MouseThreshold2' -Value '0' -Type String -Force",
@@ -1729,11 +1825,12 @@
    }
   },
   {
+   "id": "windows-mouse-acceleration-on",
+   "version": 1,
    "os": "windows",
    "category": "Customize Preferences",
    "description": "Makes it so Cursor movement is affected by the speed of your physical mouse movements.",
    "tested": null,
-   "id": "windows-mouse-acceleration-on",
    "title": "Mouse Acceleration: on",
    "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Control Panel\\Mouse' -ErrorAction SilentlyContinue).'MouseSpeed' -eq '1') -and ((Get-ItemProperty 'HKCU:\\Control Panel\\Mouse' -ErrorAction SilentlyContinue).'MouseThreshold1' -eq '6') -and ((Get-ItemProperty 'HKCU:\\Control Panel\\Mouse' -ErrorAction SilentlyContinue).'MouseThreshold2' -eq '10')))",
    "set": "if (-not (Test-Path 'HKCU:\\Control Panel\\Mouse')) { New-Item -Path 'HKCU:\\Control Panel\\Mouse' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Mouse' -Name 'MouseSpeed' -Value '1' -Type String -Force; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Mouse' -Name 'MouseThreshold1' -Value '6' -Type String -Force; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Mouse' -Name 'MouseThreshold2' -Value '10' -Type String -Force",
@@ -1762,11 +1859,12 @@
    }
   },
   {
+   "id": "windows-standby-fix-off",
+   "version": 1,
    "os": "windows",
    "category": "Customize Preferences",
    "description": "Toggles network connectivity during S0 Sleep which is low power idle in modern laptops.",
    "tested": null,
-   "id": "windows-standby-fix-off",
    "title": "S0 Sleep Network Connectivity: off",
    "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\SOFTWARE\\Policies\\Microsoft\\Power\\PowerSettings\\f15576e8-98b7-4186-b944-eafa664402d9' -ErrorAction SilentlyContinue).'ACSettingIndex' -eq 0)))",
    "set": "if (-not (Test-Path 'HKCU:\\SOFTWARE\\Policies\\Microsoft\\Power\\PowerSettings\\f15576e8-98b7-4186-b944-eafa664402d9')) { New-Item -Path 'HKCU:\\SOFTWARE\\Policies\\Microsoft\\Power\\PowerSettings\\f15576e8-98b7-4186-b944-eafa664402d9' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\SOFTWARE\\Policies\\Microsoft\\Power\\PowerSettings\\f15576e8-98b7-4186-b944-eafa664402d9' -Name 'ACSettingIndex' -Value 0 -Type DWord -Force",
@@ -1783,11 +1881,12 @@
    }
   },
   {
+   "id": "windows-standby-fix-on",
+   "version": 1,
    "os": "windows",
    "category": "Customize Preferences",
    "description": "Toggles network connectivity during S0 Sleep which is low power idle in modern laptops.",
    "tested": null,
-   "id": "windows-standby-fix-on",
    "title": "S0 Sleep Network Connectivity: on",
    "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\SOFTWARE\\Policies\\Microsoft\\Power\\PowerSettings\\f15576e8-98b7-4186-b944-eafa664402d9' -ErrorAction SilentlyContinue).'ACSettingIndex' -eq 1)))",
    "set": "if (-not (Test-Path 'HKCU:\\SOFTWARE\\Policies\\Microsoft\\Power\\PowerSettings\\f15576e8-98b7-4186-b944-eafa664402d9')) { New-Item -Path 'HKCU:\\SOFTWARE\\Policies\\Microsoft\\Power\\PowerSettings\\f15576e8-98b7-4186-b944-eafa664402d9' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\SOFTWARE\\Policies\\Microsoft\\Power\\PowerSettings\\f15576e8-98b7-4186-b944-eafa664402d9' -Name 'ACSettingIndex' -Value 1 -Type DWord -Force",
@@ -1804,11 +1903,12 @@
    }
   },
   {
+   "id": "windows-scrollbars-off",
+   "version": 1,
    "os": "windows",
    "category": "Customize Preferences",
    "description": "If enabled, scrollbars will always be visible. If disabled, Windows will automatically hide scrollbars when not in use.",
    "tested": null,
-   "id": "windows-scrollbars-off",
    "title": "Scrollbars Always Visible: off",
    "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Control Panel\\Accessibility' -ErrorAction SilentlyContinue).'DynamicScrollbars' -eq 1)))",
    "set": "if (-not (Test-Path 'HKCU:\\Control Panel\\Accessibility')) { New-Item -Path 'HKCU:\\Control Panel\\Accessibility' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Accessibility' -Name 'DynamicScrollbars' -Value 1 -Type DWord -Force",
@@ -1825,11 +1925,12 @@
    }
   },
   {
+   "id": "windows-scrollbars-on",
+   "version": 1,
    "os": "windows",
    "category": "Customize Preferences",
    "description": "If enabled, scrollbars will always be visible. If disabled, Windows will automatically hide scrollbars when not in use.",
    "tested": null,
-   "id": "windows-scrollbars-on",
    "title": "Scrollbars Always Visible: on",
    "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Control Panel\\Accessibility' -ErrorAction SilentlyContinue).'DynamicScrollbars' -eq 0)))",
    "set": "if (-not (Test-Path 'HKCU:\\Control Panel\\Accessibility')) { New-Item -Path 'HKCU:\\Control Panel\\Accessibility' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Accessibility' -Name 'DynamicScrollbars' -Value 0 -Type DWord -Force",
@@ -1846,11 +1947,12 @@
    }
   },
   {
+   "id": "windows-hide-settings-home-off",
+   "version": 1,
    "os": "windows",
    "category": "Customize Preferences",
    "description": "Toggles the Home Page in the Windows Settings app.",
    "tested": null,
-   "id": "windows-hide-settings-home-off",
    "title": "Settings Home Page: off",
    "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer' -ErrorAction SilentlyContinue).'SettingsPageVisibility' -eq 'hide:home')))",
    "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer' -Name 'SettingsPageVisibility' -Value 'hide:home' -Type String -Force",
@@ -1867,11 +1969,12 @@
    }
   },
   {
+   "id": "windows-hide-settings-home-on",
+   "version": 1,
    "os": "windows",
    "category": "Customize Preferences",
    "description": "Toggles the Home Page in the Windows Settings app.",
    "tested": null,
-   "id": "windows-hide-settings-home-on",
    "title": "Settings Home Page: on",
    "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer' -ErrorAction SilentlyContinue).'SettingsPageVisibility' -eq 'show:home')))",
    "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer' -Name 'SettingsPageVisibility' -Value 'show:home' -Type String -Force",
@@ -1888,11 +1991,12 @@
    }
   },
   {
+   "id": "windows-bing-search-off",
+   "version": 1,
    "os": "windows",
    "category": "Customize Preferences",
    "description": "Toggles Bing web search results in Windows Search.",
    "tested": null,
-   "id": "windows-bing-search-off",
    "title": "Start Menu Bing Search: off",
    "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -ErrorAction SilentlyContinue).'BingSearchEnabled' -eq 0)))",
    "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -Name 'BingSearchEnabled' -Value 0 -Type DWord -Force",
@@ -1909,11 +2013,12 @@
    }
   },
   {
+   "id": "windows-bing-search-on",
+   "version": 1,
    "os": "windows",
    "category": "Customize Preferences",
    "description": "Toggles Bing web search results in Windows Search.",
    "tested": null,
-   "id": "windows-bing-search-on",
    "title": "Start Menu Bing Search: on",
    "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -ErrorAction SilentlyContinue).'BingSearchEnabled' -eq 1)))",
    "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -Name 'BingSearchEnabled' -Value 1 -Type DWord -Force",
@@ -1930,11 +2035,12 @@
    }
   },
   {
+   "id": "windows-sticky-keys-off",
+   "version": 1,
    "os": "windows",
    "category": "Customize Preferences",
    "description": "Toggles the Sticky Keys, which activate when clicking shift rapidly.",
    "tested": null,
-   "id": "windows-sticky-keys-off",
    "title": "Sticky Keys: off",
    "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -ErrorAction SilentlyContinue).'Flags' -eq 58)))",
    "set": "if (-not (Test-Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys')) { New-Item -Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -Name 'Flags' -Value 58 -Type DWord -Force",
@@ -1951,11 +2057,12 @@
    }
   },
   {
+   "id": "windows-sticky-keys-on",
+   "version": 1,
    "os": "windows",
    "category": "Customize Preferences",
    "description": "Toggles the Sticky Keys, which activate when clicking shift rapidly.",
    "tested": null,
-   "id": "windows-sticky-keys-on",
    "title": "Sticky Keys: on",
    "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -ErrorAction SilentlyContinue).'Flags' -eq 506)))",
    "set": "if (-not (Test-Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys')) { New-Item -Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -Name 'Flags' -Value 506 -Type DWord -Force",
@@ -1972,11 +2079,12 @@
    }
   },
   {
+   "id": "windows-battery-percentage-on",
+   "version": 1,
    "os": "windows",
    "category": "Customize Preferences",
    "description": "Shows numeric battery percentage next to the battery icon in the system tray.",
    "tested": null,
-   "id": "windows-battery-percentage-on",
    "title": "System Tray Battery Percentage: on",
    "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'IsBatteryPercentageEnabled' -eq 1)))",
    "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'IsBatteryPercentageEnabled' -Value 1 -Type DWord -Force",
@@ -1993,11 +2101,12 @@
    }
   },
   {
+   "id": "windows-taskbar-search-off",
+   "version": 1,
    "os": "windows",
    "category": "Customize Preferences",
    "description": "Toggles the Search Button on the Taskbar.",
    "tested": null,
-   "id": "windows-taskbar-search-off",
    "title": "Taskbar Search Icon: off",
    "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -ErrorAction SilentlyContinue).'SearchboxTaskbarMode' -eq 0)))",
    "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -Name 'SearchboxTaskbarMode' -Value 0 -Type DWord -Force",
@@ -2014,11 +2123,12 @@
    }
   },
   {
+   "id": "windows-taskbar-search-on",
+   "version": 1,
    "os": "windows",
    "category": "Customize Preferences",
    "description": "Toggles the Search Button on the Taskbar.",
    "tested": null,
-   "id": "windows-taskbar-search-on",
    "title": "Taskbar Search Icon: on",
    "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -ErrorAction SilentlyContinue).'SearchboxTaskbarMode' -eq 1)))",
    "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -Name 'SearchboxTaskbarMode' -Value 1 -Type DWord -Force",
@@ -2035,11 +2145,12 @@
    }
   },
   {
+   "id": "windows-task-view-off",
+   "version": 1,
    "os": "windows",
    "category": "Customize Preferences",
    "description": "Toggles the Task View Button in the Taskbar.",
    "tested": null,
-   "id": "windows-task-view-off",
    "title": "Taskbar Task View Icon: off",
    "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'ShowTaskViewButton' -eq 0)))",
    "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'ShowTaskViewButton' -Value 0 -Type DWord -Force",
@@ -2056,11 +2167,12 @@
    }
   },
   {
+   "id": "windows-task-view-on",
+   "version": 1,
    "os": "windows",
    "category": "Customize Preferences",
    "description": "Toggles the Task View Button in the Taskbar.",
    "tested": null,
-   "id": "windows-task-view-on",
    "title": "Taskbar Task View Icon: on",
    "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'ShowTaskViewButton' -eq 1)))",
    "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'ShowTaskViewButton' -Value 1 -Type DWord -Force",
@@ -2077,11 +2189,12 @@
    }
   },
   {
+   "id": "windows-window-snapping-off",
+   "version": 1,
    "os": "windows",
    "category": "Customize Preferences",
    "description": "Toggles the window snapping feature when dragging windows.",
    "tested": null,
-   "id": "windows-window-snapping-off",
    "title": "Window Snapping: off",
    "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Control Panel\\Desktop' -ErrorAction SilentlyContinue).'WindowArrangementActive' -eq '0')))",
    "set": "if (-not (Test-Path 'HKCU:\\Control Panel\\Desktop')) { New-Item -Path 'HKCU:\\Control Panel\\Desktop' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name 'WindowArrangementActive' -Value '0' -Type String -Force",
@@ -2098,11 +2211,12 @@
    }
   },
   {
+   "id": "windows-window-snapping-on",
+   "version": 1,
    "os": "windows",
    "category": "Customize Preferences",
    "description": "Toggles the window snapping feature when dragging windows.",
    "tested": null,
-   "id": "windows-window-snapping-on",
    "title": "Window Snapping: on",
    "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Control Panel\\Desktop' -ErrorAction SilentlyContinue).'WindowArrangementActive' -eq '1')))",
    "set": "if (-not (Test-Path 'HKCU:\\Control Panel\\Desktop')) { New-Item -Path 'HKCU:\\Control Panel\\Desktop' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Desktop' -Name 'WindowArrangementActive' -Value '1' -Type String -Force",
@@ -2119,11 +2233,12 @@
    }
   },
   {
+   "id": "windows-end-task-on-taskbar",
+   "version": 1,
    "os": "windows",
    "category": "Essential Tweaks",
    "description": "Enables option to end task when right-clicking a program in the taskbar.",
    "tested": null,
-   "id": "windows-end-task-on-taskbar",
    "title": "End Task With Right Click - Enable",
    "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings' -ErrorAction SilentlyContinue).'TaskbarEndTask' -eq 1)))",
    "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings' -Name 'TaskbarEndTask' -Value 1 -Type DWord -Force",
@@ -2141,6 +2256,7 @@
   },
   {
    "id": "windows-hidden-files-hidden",
+   "version": 1,
    "os": "windows",
    "category": "File Explorer",
    "title": "Hidden files and folders · Hidden",
@@ -2164,6 +2280,7 @@
   },
   {
    "id": "windows-hidden-files-shown",
+   "version": 1,
    "os": "windows",
    "category": "File Explorer",
    "title": "Hidden files and folders · Shown",
@@ -2187,6 +2304,7 @@
   },
   {
    "id": "windows-item-checkboxes-hidden",
+   "version": 1,
    "os": "windows",
    "category": "File Explorer",
    "title": "Item checkboxes · Hidden",
@@ -2210,6 +2328,7 @@
   },
   {
    "id": "windows-item-checkboxes-shown",
+   "version": 1,
    "os": "windows",
    "category": "File Explorer",
    "title": "Item checkboxes · Shown",
@@ -2233,6 +2352,7 @@
   },
   {
    "id": "windows-file-extensions-hidden",
+   "version": 1,
    "os": "windows",
    "category": "File Explorer",
    "title": "Known file extensions · Hidden",
@@ -2256,6 +2376,7 @@
   },
   {
    "id": "windows-file-extensions-shown",
+   "version": 1,
    "os": "windows",
    "category": "File Explorer",
    "title": "Known file extensions · Shown",
@@ -2279,6 +2400,7 @@
   },
   {
    "id": "windows-open-to-home",
+   "version": 1,
    "os": "windows",
    "category": "File Explorer",
    "title": "Open File Explorer to · Home",
@@ -2302,6 +2424,7 @@
   },
   {
    "id": "windows-open-to-this-pc",
+   "version": 1,
    "os": "windows",
    "category": "File Explorer",
    "title": "Open File Explorer to · This PC",
@@ -2325,6 +2448,7 @@
   },
   {
    "id": "windows-protected-files-hidden",
+   "version": 1,
    "os": "windows",
    "category": "File Explorer",
    "title": "Protected operating system files · Hidden",
@@ -2348,6 +2472,7 @@
   },
   {
    "id": "windows-protected-files-shown",
+   "version": 1,
    "os": "windows",
    "category": "File Explorer",
    "title": "Protected operating system files · Shown",
@@ -2371,6 +2496,7 @@
   },
   {
    "id": "windows-restore-folders-off",
+   "version": 1,
    "os": "windows",
    "category": "File Explorer",
    "title": "Restore folders at sign-in · Off",
@@ -2394,6 +2520,7 @@
   },
   {
    "id": "windows-restore-folders-on",
+   "version": 1,
    "os": "windows",
    "category": "File Explorer",
    "title": "Restore folders at sign-in · On",
@@ -2417,6 +2544,7 @@
   },
   {
    "id": "windows-status-bar-hidden",
+   "version": 1,
    "os": "windows",
    "category": "File Explorer",
    "title": "Status bar · Hidden",
@@ -2440,6 +2568,7 @@
   },
   {
    "id": "windows-status-bar-shown",
+   "version": 1,
    "os": "windows",
    "category": "File Explorer",
    "title": "Status bar · Shown",
@@ -2463,6 +2592,7 @@
   },
   {
    "id": "windows-full-path-folder-name",
+   "version": 1,
    "os": "windows",
    "category": "File Explorer",
    "title": "Title bar path · Folder name",
@@ -2486,6 +2616,7 @@
   },
   {
    "id": "windows-full-path-full-path",
+   "version": 1,
    "os": "windows",
    "category": "File Explorer",
    "title": "Title bar path · Full path",
@@ -2509,6 +2640,7 @@
   },
   {
    "id": "windows-typing-search",
+   "version": 1,
    "os": "windows",
    "category": "File Explorer",
    "title": "Typing in a folder · Search",
@@ -2532,6 +2664,7 @@
   },
   {
    "id": "windows-typing-select-item",
+   "version": 1,
    "os": "windows",
    "category": "File Explorer",
    "title": "Typing in a folder · Select item",
@@ -2555,6 +2688,7 @@
   },
   {
    "id": "windows-snap-assist-hidden",
+   "version": 1,
    "os": "windows",
    "category": "Multitasking",
    "title": "Snap Assist suggestions · Hidden",
@@ -2578,6 +2712,7 @@
   },
   {
    "id": "windows-snap-assist-shown",
+   "version": 1,
    "os": "windows",
    "category": "Multitasking",
    "title": "Snap Assist suggestions · Shown",
@@ -2601,6 +2736,7 @@
   },
   {
    "id": "windows-snap-bar-hidden",
+   "version": 1,
    "os": "windows",
    "category": "Multitasking",
    "title": "Snap bar at top of screen · Hidden",
@@ -2624,6 +2760,7 @@
   },
   {
    "id": "windows-snap-bar-shown",
+   "version": 1,
    "os": "windows",
    "category": "Multitasking",
    "title": "Snap bar at top of screen · Shown",
@@ -2647,6 +2784,7 @@
   },
   {
    "id": "windows-snap-flyout-hidden",
+   "version": 1,
    "os": "windows",
    "category": "Multitasking",
    "title": "Snap layouts on maximize hover · Hidden",
@@ -2670,6 +2808,7 @@
   },
   {
    "id": "windows-snap-flyout-shown",
+   "version": 1,
    "os": "windows",
    "category": "Multitasking",
    "title": "Snap layouts on maximize hover · Shown",
@@ -2693,6 +2832,7 @@
   },
   {
    "id": "windows-run-dialog-classic",
+   "version": 1,
    "os": "windows",
    "category": "System",
    "title": "Run dialog (Win+R) · Classic",
@@ -2716,6 +2856,7 @@
   },
   {
    "id": "windows-run-dialog-modern",
+   "version": 1,
    "os": "windows",
    "category": "System",
    "title": "Run dialog (Win+R) · Modern",
@@ -2739,6 +2880,7 @@
   },
   {
    "id": "windows-taskbar-badges-hidden",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "App badges · Hidden",
@@ -2762,6 +2904,7 @@
   },
   {
    "id": "windows-taskbar-badges-shown",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "App badges · Shown",
@@ -2785,6 +2928,7 @@
   },
   {
    "id": "windows-clock-seconds-hidden",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "Clock seconds · Hidden",
@@ -2808,6 +2952,7 @@
   },
   {
    "id": "windows-clock-seconds-shown",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "Clock seconds · Shown",
@@ -2831,6 +2976,7 @@
   },
   {
    "id": "windows-taskbar-combine-always",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "Combine buttons and hide labels · Always",
@@ -2854,6 +3000,7 @@
   },
   {
    "id": "windows-taskbar-combine-never",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "Combine buttons and hide labels · Never",
@@ -2877,6 +3024,7 @@
   },
   {
    "id": "windows-taskbar-combine-when-full",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "Combine buttons and hide labels · When full",
@@ -2900,6 +3048,7 @@
   },
   {
    "id": "windows-taskbar-combine-other-always",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "Combine buttons on other taskbars · Always",
@@ -2923,6 +3072,7 @@
   },
   {
    "id": "windows-taskbar-combine-other-never",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "Combine buttons on other taskbars · Never",
@@ -2946,6 +3096,7 @@
   },
   {
    "id": "windows-taskbar-combine-other-when-full",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "Combine buttons on other taskbars · When full",
@@ -2969,6 +3120,7 @@
   },
   {
    "id": "windows-taskbar-flashing-off",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "Flashing apps · Off",
@@ -2992,6 +3144,7 @@
   },
   {
    "id": "windows-taskbar-flashing-on",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "Flashing apps · On",
@@ -3015,6 +3168,7 @@
   },
   {
    "id": "windows-taskbar-alignment-center",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "Icon alignment · Center",
@@ -3038,6 +3192,7 @@
   },
   {
    "id": "windows-taskbar-alignment-left",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "Icon alignment · Left",
@@ -3061,6 +3216,7 @@
   },
   {
    "id": "windows-taskbar-share-window-off",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "Share any window · Off",
@@ -3084,6 +3240,7 @@
   },
   {
    "id": "windows-taskbar-share-window-on",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "Share any window · On",
@@ -3107,6 +3264,7 @@
   },
   {
    "id": "windows-taskbar-show-desktop-off",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "Show desktop from far corner · Off",
@@ -3130,6 +3288,7 @@
   },
   {
    "id": "windows-taskbar-show-desktop-on",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "Show desktop from far corner · On",
@@ -3153,6 +3312,7 @@
   },
   {
    "id": "windows-taskbar-monitors-all-displays",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "Show taskbar on · All displays",
@@ -3176,6 +3336,7 @@
   },
   {
    "id": "windows-taskbar-monitors-main-display",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "Show taskbar on · Main display",
@@ -3199,6 +3360,7 @@
   },
   {
    "id": "windows-taskbar-small-buttons-always",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "Smaller buttons · Always",
@@ -3222,6 +3384,7 @@
   },
   {
    "id": "windows-taskbar-small-buttons-never",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "Smaller buttons · Never",
@@ -3245,6 +3408,7 @@
   },
   {
    "id": "windows-taskbar-small-buttons-when-full",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "Smaller buttons · When full",
@@ -3268,6 +3432,7 @@
   },
   {
    "id": "windows-taskbar-app-buttons-all-taskbars",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "Taskbar apps on multiple displays · All taskbars",
@@ -3291,6 +3456,7 @@
   },
   {
    "id": "windows-taskbar-app-buttons-main-and-windows-taskbar",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "Taskbar apps on multiple displays · Main and window's taskbar",
@@ -3314,6 +3480,7 @@
   },
   {
    "id": "windows-taskbar-app-buttons-windows-taskbar-only",
+   "version": 1,
    "os": "windows",
    "category": "Taskbar",
    "title": "Taskbar apps on multiple displays · Window's taskbar only",
@@ -3334,6 +3501,54 @@
      }
     ]
    }
+  }
+ ],
+ "recipes": [
+  {
+   "id": "tailscale",
+   "version": 1,
+   "title": "Tailscale",
+   "description": "Signed in to a tailnet counts as set up, even while Tailscale is turned off.",
+   "packages": [
+    {
+     "os": "macos",
+     "backend": "brew",
+     "id": "tailscale-app",
+     "check": [
+      "cli=$(command -v tailscale || echo /Applications/Tailscale.app/Contents/MacOS/Tailscale)",
+      "state=$(TAILSCALE_BE_CLI=1 \"$cli\" status --json 2>/dev/null | grep '\"BackendState\"')",
+      "case \"$state\" in",
+      "  *Running*|*Starting*|*Stopped*) exit 0 ;;",
+      "  *NeedsMachineAuth*) echo \"Signed in. Ask your tailnet's admin to approve this Mac.\"; exit 1 ;;",
+      "esac",
+      "echo \"In Tailscale, allow its network extension and VPN configuration when macOS asks, then sign in.\"",
+      "exit 1"
+     ],
+     "launch": [
+      "open -a Tailscale"
+     ],
+     "instructions": "Open Tailscale, allow its network extension and VPN configuration when macOS asks, then sign in."
+    },
+    {
+     "os": "windows",
+     "backend": "winget",
+     "id": "Tailscale.Tailscale",
+     "check": [
+      "$cli = (Get-Command tailscale -ErrorAction SilentlyContinue).Source",
+      "if (!$cli) { $cli = Join-Path $env:ProgramFiles 'Tailscale\\tailscale.exe' }",
+      "$state = ''",
+      "try { $state = \"$(& $cli status --json 2>$null | Select-String '\"BackendState\"')\" } catch { }",
+      "if ($state -match 'Running|Starting|Stopped') { exit 0 }",
+      "if ($state -match 'NeedsMachineAuth') { Write-Output \"Signed in. Ask your tailnet's admin to approve this PC.\"; exit 1 }",
+      "Write-Output 'Choose Log in from the Tailscale icon in the taskbar notification area.'",
+      "exit 1"
+     ],
+     "launch": [
+      "Start-Process -FilePath (Join-Path $env:ProgramFiles 'Tailscale\\tailscale-ipn.exe') -ErrorAction Stop"
+     ],
+     "instructions": "Choose Log in from the Tailscale icon in the taskbar notification area."
+    }
+   ]
   }
  ]
 }

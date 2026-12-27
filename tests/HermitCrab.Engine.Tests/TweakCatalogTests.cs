@@ -9,7 +9,7 @@ using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Tests;
 
-/// <summary>What ships in tweaks.json. These commands end up running on people's machines, so the shape of every one is
+/// <summary>The settings that ship in the library (library.json). These commands end up running on people's machines, so the shape of every one is
 /// checked here as well as when the file is generated.</summary>
 [TestClass]
 public sealed class TweakCatalogTests

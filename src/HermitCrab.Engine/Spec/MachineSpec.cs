@@ -106,6 +106,14 @@ public sealed record SpecItem(string Id, ItemKind Kind)
     /// it from there. Only a setting that records one, with that tweak's check, can be undone.</summary>
     public string? Tweak { get; init; }
 
+    /// <summary><see cref="ItemKind.Setting"/>: which version of <see cref="Tweak"/> (<c>tweak: id@2</c>); 1 when the spec
+    /// names none.</summary>
+    public int TweakVersion { get; init; } = 1;
+
+    /// <summary><see cref="ItemKind.Package"/>: the library recipe that supplies its setup check and launch command
+    /// (<c>recipe: tailscale@1</c>). Its own <see cref="SetupCheck"/> and <see cref="SetupLaunch"/> win over the recipe's.</summary>
+    public Library.LibraryRef? Recipe { get; init; }
+
     /// <summary><see cref="ItemKind.Package"/>: which package manager's file lists it. On a
     /// <see cref="ItemKind.Toolchain"/> the catalog sets it when the choice lives in one of those files (mise's config, the
     /// WinGet configuration), so that file's backend checks it; the spec never names it there.</summary>
@@ -114,7 +122,8 @@ public sealed record SpecItem(string Id, ItemKind Kind)
     /// <summary>Numbered machine setup stages run in ascending order before the ordinary apply.</summary>
     public int? Stage { get; init; }
 
-    /// <summary>After installation: 0 when configured, 1 when a person still has work to do.</summary>
+    /// <summary>After installation: 0 when configured, 1 when a person still has work to do. As the spec writes it: a
+    /// <see cref="Recipe"/>'s is on the catalog item (<see cref="Catalog.CatalogItem.SetupCheck"/>).</summary>
     public string? SetupCheck { get; init; }
 
     /// <summary>Optional command to open the app when the user accepts the setup prompt.</summary>

@@ -1547,7 +1547,7 @@ public sealed partial class RepoActions
 
     // Everything an item says, but where it is.
     private static string Fingerprint(SpecItem i) => string.Join("\u001f",
-        i.Id, i.Kind, string.Join(",", i.Os), i.Note, i.Check, i.Apply, i.Expected, i.Tweak, i.Backend, i.Stage, i.SetupCheck, i.SetupLaunch, i.SetupWait,
+        i.Id, i.Kind, string.Join(",", i.Os), i.Note, i.Check, i.Apply, i.Expected, i.Tweak, i.TweakVersion, i.Recipe, i.Backend, i.Stage, i.SetupCheck, i.SetupLaunch, i.SetupWait,
         i.SyncRoot, string.Join(",", i.SyncFirst), i.Runtime, i.Via, i.Version, i.Installer, i.Default, i.Path, i.Folder, i.Session, string.Join(",", i.Profiles));
 
     // A key's lines in an item's block: its own line, and for a value that goes on below it (a block list or mapping, a

@@ -100,9 +100,13 @@ public static class SettingUndo
 
     /// <summary>The plan for undoing <paramref name="item"/> on <paramref name="target"/>, or null when it isn't a
     /// setting the add screen recorded as from the library: one written by hand has no undo HermitCrab could know.</summary>
-    public static async Task<UndoPlan?> PlanAsync(ITransport transport, TargetInfo target, CatalogItem item, CancellationToken ct = default)
+    public static Task<UndoPlan?> PlanAsync(ITransport transport, TargetInfo target, CatalogItem item, CancellationToken ct = default) =>
+        PlanAsync(transport, target, item, Library.LibraryLoader.Current, ct);
+
+    internal static async Task<UndoPlan?> PlanAsync(ITransport transport, TargetInfo target, CatalogItem item, Library.LibraryFile library,
+        CancellationToken ct = default)
     {
-        if (TweakCatalog.ForSetting(item.Item, target.Os)?.Undo is not { } undo)
+        if (TweakCatalog.ForSetting(item.Item, target.Os, library)?.Undo is not { } undo)
         {
             return null;
         }
