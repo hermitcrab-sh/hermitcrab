@@ -50,6 +50,8 @@ public sealed class LayoutConverters : OneWayConverter
     {
         ItemViewModel item => item.Id,
         GroupViewModel group => group.Title,
+        NotInSetupItemViewModel package => package.Id,
+        NotInSetupGroupViewModel group => group.Title,
         _ => "",
     });
 

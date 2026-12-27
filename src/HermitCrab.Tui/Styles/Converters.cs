@@ -78,9 +78,15 @@ public sealed class ValueConverters : OneWayConverter
     {
         ItemViewModel item => $"[4] {item.Id}",
         GroupViewModel group => $"[4] {group.Title}",
+        NotInSetupItemViewModel package => $"[4] {package.Id}",
+        NotInSetupGroupViewModel group => $"[4] {group.Title}",
+        NotInSetupNoteViewModel => "[4] Not in setup",
         CleanupViewModel or CleanupAppRow => "[4] Windows cleanup",
         _ => "[4] Detail",
     });
+
+    /// <summary>A group header's fold mark: ▾ open, ▸ closed.</summary>
+    public static ValueConverters FoldMark { get; } = new((v, _) => v is true ? "▾" : "▸");
 
     /// <summary>Why the diff pane is empty, for the selected item.</summary>
     public static ValueConverters NoDiffReason { get; } = new((v, _) => v switch
@@ -207,6 +213,11 @@ public sealed class MultiConverters : OneWayMultiConverter
     public static MultiConverters AllClean { get; } = new(v =>
         v.Count == 5 && v.All(x => x is int) && (int)v[0]! == 0 && (int)v[1]! == 0 && v.Sum(x => (int)x!) > 0);
 
+    /// <summary>(status, row count) → the list has no row of the spec's: none at all, or only "not in setup"'s, which
+    /// follow the spec's groups. The count isn't read; it re-runs this as rows come and go.</summary>
+    public static MultiConverters NoSpecRows { get; } = new(v =>
+        v[0] is StatusViewModel status && status.Rows.All(r => r is NotInSetupGroupViewModel or NotInSetupItemViewModel or NotInSetupNoteViewModel));
+
     /// <summary>(status, rows count, filter, checking, spinner) → why the Items pane is empty.</summary>
     public static MultiConverters EmptyList { get; } = new(v =>
     {
@@ -215,7 +226,7 @@ public sealed class MultiConverters : OneWayMultiConverter
             return null;
         }
 
-        return !status.Filter.IsEmpty ? "Nothing matches the filter. Esc clears it."
+        return !status.Filter.IsEmpty ? (status.Rows.Count > 0 ? "Nothing in the spec matches the filter. Esc clears it." : "Nothing matches the filter. Esc clears it.")
             : status.IsChecking ? $"{v[4]} Checking {status.Items.Count} items…"
             : status.Items.Count == 0 ? "The spec lists nothing yet."
             : "Nothing checked yet. Press R to check.";

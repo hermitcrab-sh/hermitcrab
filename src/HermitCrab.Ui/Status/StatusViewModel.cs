@@ -184,6 +184,8 @@ public sealed partial class StatusViewModel : ObservableObject
         OnPropertyChanged(nameof(SelectedItem));
         OnPropertyChanged(nameof(SelectedGroup));
         OnPropertyChanged(nameof(SelectedListGroup));
+        OnPropertyChanged(nameof(SelectedStateLine));
+        OnPropertyChanged(nameof(SelectedNotInSetup));
         _ = Detail.ShowAsync(value as ItemViewModel);
     }
 
@@ -298,7 +300,7 @@ public sealed partial class StatusViewModel : ObservableObject
     {
         List<IStatusRow> rows = [.. ListGroups.Select(g => (Group: g, Items: Visible(g)))
             .Where(x => x.Items.Count > 0)
-            .SelectMany(x => x.Group.IsExpanded ? [x.Group, .. x.Items] : new IStatusRow[] { x.Group })];
+            .SelectMany(x => x.Group.IsExpanded ? [x.Group, .. x.Items] : new IStatusRow[] { x.Group }), .. NotInSetupRows()];
 
         // Cleanup is navigable, but never a catalog item, a fleet result or a target of Fix all.
         if (Filter.IsEmpty && Cleanup is { } cleanup)
@@ -409,6 +411,11 @@ public sealed partial class StatusViewModel : ObservableObject
     /// <summary><c>h</c>: collapse the selected group (or the selected item's), selecting its header.</summary>
     public void Collapse()
     {
+        if (FoldNotInSetup(open: false))
+        {
+            return;
+        }
+
         if (Selected is CleanupViewModel or CleanupAppRow)
         {
             Cleanup!.IsExpanded = false;
@@ -426,6 +433,11 @@ public sealed partial class StatusViewModel : ObservableObject
     /// <summary><c>l</c>: expand the selected group.</summary>
     public void Expand()
     {
+        if (FoldNotInSetup(open: true))
+        {
+            return;
+        }
+
         if (Selected is CleanupViewModel cleanup)
         {
             cleanup.IsExpanded = true;
@@ -597,6 +609,8 @@ public sealed partial class StatusViewModel : ObservableObject
                 OnPropertyChanged(nameof(CheckedAgo));
             });
         }
+
+        AfterCheckNotInSetup(which);
     }
 
     // Which check last started for each item. A check still running when a newer one covers the item (a whole-machine

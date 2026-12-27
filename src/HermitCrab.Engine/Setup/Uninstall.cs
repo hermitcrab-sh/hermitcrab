@@ -36,6 +36,10 @@ public sealed record UninstallPlan(
     /// <summary>There's something to run; otherwise the plan is only <see cref="ManualSteps"/>.</summary>
     [JsonIgnore]
     public bool CanRun => Commands.Count > 0;
+
+    /// <summary>The spec has the item, so the next apply would install it again; false for a package the Status view
+    /// lists as not in the setup (<see cref="Status.NotInSetup.UninstallPlan"/>).</summary>
+    public bool InSpec { get; init; } = true;
 }
 
 /// <summary>How an uninstall went, in plain words.</summary>

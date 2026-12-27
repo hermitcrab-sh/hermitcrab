@@ -95,6 +95,7 @@ public static class FleetFile
 
         var manual = new Dictionary<string, ManualTick>(StringComparer.Ordinal);
         var results = new Dictionary<string, RecordedResult>(StringComparer.Ordinal);
+        var leftOut = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var (keyNode, value) in root.Children)
         {
@@ -174,10 +175,28 @@ public static class FleetFile
 
                     break;
 
-                case "manual" or "results" or "checked" when value is YamlScalarNode { Value: null or "" }:
+                // What's left out of "not in setup" here: each kind (formula, cask, winget, mise) with its names.
+                case LeftOutKey when value is YamlMappingNode kinds:
+                    foreach (var (kindNode, namesNode) in kinds.Children)
+                    {
+                        if (kindNode is not YamlScalarNode { Value: { Length: > 0 } kind } || namesNode is not YamlSequenceNode names)
+                        {
+                            Warn($"`{LeftOutKey}` lists each kind with its names; ignoring what isn't.", kindNode);
+                            continue;
+                        }
+
+                        foreach (var name in names.Children.OfType<YamlScalarNode>().Select(n => n.Value).Where(n => !string.IsNullOrEmpty(n)))
+                        {
+                            leftOut.Add($"{kind}:{name}");
+                        }
+                    }
+
                     break;
 
-                case "manual" or "results" or "checked":
+                case "manual" or "results" or "checked" or LeftOutKey when value is YamlScalarNode { Value: null or "" }:
+                    break;
+
+                case "manual" or "results" or "checked" or LeftOutKey:
                     Warn($"`{((YamlScalarNode)keyNode).Value}` isn't in the shape HermitCrab writes; ignoring it.", value);
                     break;
 
@@ -187,7 +206,7 @@ public static class FleetFile
             }
         }
 
-        return new FleetLoadResult(source, state with { Manual = manual,Results = results }, diagnostics);
+        return new FleetLoadResult(source, state with { Manual = manual, Results = results, LeftOut = leftOut }, diagnostics);
     }
 
     public static string Serialize(FleetState state)
@@ -236,10 +255,39 @@ public static class FleetFile
             emitter.Emit(new MappingEnd());
         }
 
+        if (state.LeftOut.Count > 0)
+        {
+            emitter.Emit(new Scalar(LeftOutKey));
+            emitter.Emit(new MappingStart());
+            foreach (var kind in state.LeftOut.Select(Split).GroupBy(k => k.Kind, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
+            {
+                emitter.Emit(new Scalar(kind.Key));
+                emitter.Emit(new SequenceStart(null, null, true, SequenceStyle.Block));
+                foreach (var name in kind.Select(k => k.Name).Order(StringComparer.Ordinal))
+                {
+                    emitter.Emit(new Scalar(name));
+                }
+
+                emitter.Emit(new SequenceEnd());
+            }
+
+            emitter.Emit(new MappingEnd());
+        }
+
         emitter.Emit(new MappingEnd());
         emitter.Emit(new DocumentEnd(isImplicit: true));
         emitter.Emit(new StreamEnd());
         return writer.ToString();
+    }
+
+    /// <summary>The key for packages left out of "not in setup" on this machine. HermitCrab before it reads a file with
+    /// it as a warning (an unknown key, dropped when it next writes the file), never an error.</summary>
+    public const string LeftOutKey = "left-out";
+
+    private static (string Kind, string Name) Split(string key)
+    {
+        var colon = key.IndexOf(':', StringComparison.Ordinal);
+        return colon > 0 ? (key[..colon], key[(colon + 1)..]) : ("other", key);
     }
 
     private static void Scalar(IEmitter emitter, string key, string value)

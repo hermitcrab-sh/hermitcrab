@@ -36,6 +36,20 @@ public sealed record FleetState(string Host)
 
     public bool IsTicked(string id) => Manual.ContainsKey(id);
 
+    /// <summary>Packages installed here that the spec doesn't have and a person chose to leave out on this machine, each
+    /// as <c>NotInSetup.KeyOf</c> names it (<c>cask:firefox</c>). They don't count as "not in setup", and come back when
+    /// taken out of here.</summary>
+    public IReadOnlySet<string> LeftOut { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+
+    public FleetState LeaveOut(string key) => this with { LeftOut = new HashSet<string>(LeftOut, StringComparer.Ordinal) { key } };
+
+    public FleetState BringBack(string key)
+    {
+        var left = new HashSet<string>(LeftOut, StringComparer.Ordinal);
+        left.Remove(key);
+        return this with { LeftOut = left };
+    }
+
     public FleetState Tick(string id, DateOnly on) =>
         this with { Manual = new Dictionary<string, ManualTick>(Manual) { [id] = new ManualTick(on) } };
 
@@ -73,7 +87,8 @@ public sealed record FleetState(string Host)
     public bool SameAs(FleetState other) =>
         Host == other.Host
         && Same(Manual, other.Manual)
-        && Same(Results, other.Results);
+        && Same(Results, other.Results)
+        && LeftOut.SetEquals(other.LeftOut);
 
     private static bool Same<T>(IReadOnlyDictionary<string, T> a, IReadOnlyDictionary<string, T> b) =>
         a.Count == b.Count && a.All(pair => b.TryGetValue(pair.Key, out var v) && EqualityComparer<T>.Default.Equals(pair.Value, v));

@@ -143,7 +143,7 @@ public sealed partial class ShellViewModel
 
         if (Uninstall is not null && Uninstalls.For(item.Item, item.Result, s.Os) is { } plan)
         {
-            actions.Add(new("u", "Uninstall…", () => Do(() => AskUninstall(item, plan))));
+            actions.Add(new("u", "Uninstall…", () => Do(() => AskUninstall(item.Id, plan))));
         }
 
         // Under 60 columns there's no detail pane beside the list, and ↵ opens this menu: the detail is a row of it.
@@ -294,13 +294,13 @@ public sealed partial class ShellViewModel
         });
     }
 
-    /// <summary>Show exactly what uninstalling <paramref name="item"/> runs, and run it only on a yes. Where there's no
-    /// safe single command, say so and keep the steps behind i; nothing runs.</summary>
-    private void AskUninstall(ItemViewModel item, UninstallPlan plan)
+    /// <summary>Show exactly what uninstalling <paramref name="id"/> runs, and run it only on a yes. Where there's no
+    /// safe single command, say so and keep the steps behind i; nothing runs. An item's, or a package not in the setup.</summary>
+    private void AskUninstall(string id, UninstallPlan plan)
     {
         if (!plan.CanRun)
         {
-            Ask(new Question($"Uninstall {item.Id} yourself", plan.What, null, null)
+            Ask(new Question($"Uninstall {id} yourself", plan.What, null, null)
             {
                 Footer = "HermitCrab has no safe command for this; i shows the steps.",
                 Details = [.. Steps(plan.ManualSteps), .. plan.Notes],
@@ -310,7 +310,7 @@ public sealed partial class ShellViewModel
         }
 
         var hand = Uninstall!;
-        Ask(new Question($"Uninstall {item.Id}?", plan.What, "uninstall", () => Do(() => hand(plan)))
+        Ask(new Question($"Uninstall {id}?", plan.What, "uninstall", () => Do(() => hand(plan)))
         {
             Commands = [.. plan.Commands.Select(c => c.Display)],
             Footer = RunsInPane ? "Runs in a pane here; it may ask for a password." : "Runs in the terminal; it may ask for a password.",

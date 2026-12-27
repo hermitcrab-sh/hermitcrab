@@ -40,7 +40,7 @@ internal static class UninstallCommand
         }
 
         return outcome.Ok
-            ? ($"Uninstalled {plan.ItemId}. It's still in the spec, so the next apply would install it again.", true)
+            ? (plan.InSpec ? $"Uninstalled {plan.ItemId}. It's still in the spec, so the next apply would install it again." : $"Uninstalled {plan.ItemId}.", true)
             : (outcome.Summary, false);
     }
 }

@@ -176,6 +176,8 @@ public sealed partial class ShellWindow : Window
         var selected = _editedId ?? _shell?.Status.SelectedItem?.Id;
         var editedId = _editedId;
         _editedId = null;
+        // What the package managers last said is installed: "not in setup" shows it until they've been asked again.
+        var installed = _shell?.Status.InstalledScan;
         _failed = null;
         _welcome = null;
         _shell = null;
@@ -235,6 +237,7 @@ public sealed partial class ShellWindow : Window
         var status = new StatusViewModel(workspace, new AvaloniaDispatcher(), TimeProvider.System,
             new StatusOptions(prefs.ConfirmFixAll, prefs.ShowOkExpanded, prefs.GroupBy, prefs.CommitTicks));
         status.Detail.BrewIndex = BrewIndexWarmer.Shared;
+        status.EnableNotInSetup(ct => InstalledScan.ScanAsync(workspace.Context, ct), installed);
         foreach (var warning in status.LoadWarnings)
         {
             status.Log.Append(warning);
@@ -268,6 +271,7 @@ public sealed partial class ShellWindow : Window
             OpenSave = () => OpenGuide(actions, null, save: true),
             LeaveOut = item => LeaveOutAsync(actions, item),
             OpenAddItem = () => OpenAddItem(actions),
+            AddInstalled = package => OpenAddInstalled(actions, package),
             EditItem = item => EditAsync(actions, item),
             RemoveItem = item => RemoveAsync(actions, item),
             RemoveLinked = item => RemoveAsync(actions, item, withLinked: true),
@@ -373,7 +377,11 @@ public sealed partial class ShellWindow : Window
         // results until each check comes back. Off, they stay until R.
         if (prefs.CheckOnLaunch)
         {
-            await RunGuardedAsync(() => status.CheckAsync());
+            await RunGuardedAsync(() => status.CheckAsync());   // asks for "not in setup" when it's done
+        }
+        else
+        {
+            _ = RunGuardedAsync(() => status.RefreshNotInSetupAsync());
         }
     }
 
@@ -507,6 +515,15 @@ public sealed partial class ShellWindow : Window
     }
 
     private void OpenAddItem(RepoActions actions) => ShowAddItem(new AddItemViewModel(actions, FinishAddItem));
+
+    /// <summary>"Add to the setup" on a package that's installed but not in it: the Add screen at that package, as if
+    /// picked from its search, offering the other OS's package as an add does.</summary>
+    private void OpenAddInstalled(RepoActions actions, InstalledPackage package)
+    {
+        var form = new AddItemViewModel(actions, FinishAddItem) { Log = _shell is { } shell ? shell.Status.Log.Append : null };
+        ShowAddItem(form);
+        _ = RunGuardedAsync(() => form.AddInstalledAsync(package));
+    }
 
     /// <summary>The Add form filled in with what <paramref name="item"/> has, to edit it; or why it isn't edited here,
     /// offering the file to open instead.</summary>

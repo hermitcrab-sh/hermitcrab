@@ -1093,6 +1093,11 @@ public sealed partial class ShellViewModel : ObservableObject
 
     private void Enter()
     {
+        if (EnterNotInSetup())
+        {
+            return;
+        }
+
         switch (Status.Selected)
         {
             case GroupViewModel group:

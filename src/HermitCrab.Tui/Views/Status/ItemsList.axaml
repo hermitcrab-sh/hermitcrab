@@ -45,9 +45,15 @@
         </ItemsControl.ItemTemplate>
       </ItemsControl>
     </StackPanel>
-    <Panel>
-    <TextBlock Margin="1,0" Classes="muted" TextTrimming="CharacterEllipsis"
-               IsVisible="{Binding Status.Rows.Count, Converter={x:Static hs:ValueConverters.IsZero}}">
+    <!-- The message when the spec has no rows to list: above the list, so "not in setup" still shows under it. -->
+    <DockPanel>
+    <TextBlock DockPanel.Dock="Top" Margin="1,0,1,1" Classes="muted" TextTrimming="CharacterEllipsis">
+      <TextBlock.IsVisible>
+        <MultiBinding Converter="{x:Static hs:MultiConverters.NoSpecRows}">
+          <Binding Path="Status" />
+          <Binding Path="Status.Rows.Count" />
+        </MultiBinding>
+      </TextBlock.IsVisible>
       <TextBlock.Text>
         <MultiBinding Converter="{x:Static hs:MultiConverters.EmptyList}">
           <Binding Path="Status" />
@@ -129,8 +135,37 @@
             <TextBlock Classes="id" TextTrimming="CharacterEllipsis" Text="{Binding Id}" />
           </DockPanel>
         </DataTemplate>
+        <!-- Not in setup (StatusViewModel.NotInSetup.cs): its header, its packages in the items' columns, and its notes. -->
+        <DataTemplate DataType="st:NotInSetupGroupViewModel">
+          <TextBlock Foreground="{DynamicResource Hc.Accent200}" TextTrimming="CharacterEllipsis">
+            <TextBlock.Text>
+              <MultiBinding StringFormat="{}{0} {1}">
+                <Binding Path="IsExpanded" Converter="{x:Static hs:ValueConverters.FoldMark}" />
+                <Binding Path="Header" />
+              </MultiBinding>
+            </TextBlock.Text>
+          </TextBlock>
+        </DataTemplate>
+        <DataTemplate DataType="st:NotInSetupItemViewModel">
+          <DockPanel Classes="row">
+            <TextBlock DockPanel.Dock="Left" Width="2" Foreground="{DynamicResource Hc.Accent200}" Text="{Binding Glyph}" />
+            <TextBlock DockPanel.Dock="Right" Margin="1,0,0,0" Classes="meta" TextTrimming="CharacterEllipsis"
+                       Width="{Binding $parent[UserControl].((sh:ShellViewModel)DataContext).Status.BackendColumnWidth}"
+                       Text="{Binding BackendLabel}" />
+            <TextBlock DockPanel.Dock="Right" Width="9" Margin="1,0,0,0" Classes="meta" TextTrimming="CharacterEllipsis"
+                       Text="{Binding KindLabel}" IsVisible="{Binding $parent[vs:ItemsList].ShowKind}" />
+            <TextBlock Classes="id" TextTrimming="CharacterEllipsis" Text="{Binding Id}" />
+          </DockPanel>
+        </DataTemplate>
+        <DataTemplate DataType="st:NotInSetupNoteViewModel">
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Left" Width="2" Classes="dim"
+                       Text="{Binding Glyph, Converter={x:Static hs:ValueConverters.GlyphText}}" />
+            <TextBlock Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding Text}" />
+          </DockPanel>
+        </DataTemplate>
       </ListBox.DataTemplates>
     </ListBox>
-    </Panel>
+    </DockPanel>
   </DockPanel>
 </UserControl>

@@ -118,6 +118,62 @@ public sealed class FleetFileTests
     }
 
     [TestMethod]
+    public void What_was_left_out_here_is_written_by_kind_sorted_and_reads_back_the_same()
+    {
+        var state = new FleetState("test-mac").LeaveOut("formula:wget").LeaveOut("cask:zoom").LeaveOut("cask:firefox").LeaveOut("mise:node");
+
+        var yaml = FleetFile.Serialize(state);
+
+        yaml.Should().EndWith("""
+            host: test-mac
+            left-out:
+              cask:
+              - firefox
+              - zoom
+              formula:
+              - wget
+              mise:
+              - node
+
+            """.Replace("\r\n", "\n"));
+        var back = FleetFile.Parse(yaml, "test-mac");
+        back.Diagnostics.Should().BeEmpty();
+        back.State!.LeftOut.Should().BeEquivalentTo(["cask:firefox", "cask:zoom", "formula:wget", "mise:node"]);
+        back.State.SameAs(state).Should().BeTrue();
+        back.State.SameAs(state.BringBack("cask:zoom")).Should().BeFalse();
+        FleetFile.Serialize(state.BringBack("cask:zoom").BringBack("cask:firefox").BringBack("formula:wget").BringBack("mise:node"))
+            .Should().EndWith("host: test-mac\n", "nothing left out writes no key");
+    }
+
+    /// <summary>An older HermitCrab doesn't know <c>left-out</c>: any key it doesn't know, a mapping of lists included, is a
+    /// warning there, and the rest of the file loads.</summary>
+    [TestMethod]
+    public void A_key_this_version_doesnt_know_shaped_like_left_out_is_a_warning_and_the_rest_loads()
+    {
+        var result = FleetFile.Parse("""
+            host: test-mac
+            manual:
+              signin: 2026-10-01
+            left-later:
+              cask:
+              - firefox
+            """, "test-mac");
+
+        result.State!.IsTicked("signin").Should().BeTrue();
+        result.Diagnostics.Should().ContainSingle().Which.Severity.Should().Be(DiagnosticSeverity.Warning);
+    }
+
+    [TestMethod]
+    public void A_left_out_list_in_another_shape_is_a_warning()
+    {
+        var result = FleetFile.Parse("host: test-mac\nleft-out:\n  cask: firefox\n  formula:\n  - wget\n", "test-mac");
+
+        result.State!.LeftOut.Should().BeEquivalentTo(["formula:wget"]);
+        result.Diagnostics.Select(d => d.Message).Should().Equal("`left-out` lists each kind with its names; ignoring what isn't.");
+        FleetFile.Parse("host: test-mac\nleft-out:\n", "test-mac").Diagnostics.Should().BeEmpty();
+    }
+
+    [TestMethod]
     public void SameAs_ignores_only_the_timestamp()
     {
         var a = new FleetState("box").WithResults([Result("x", ItemState.Ok)], DateTimeOffset.UnixEpoch);
