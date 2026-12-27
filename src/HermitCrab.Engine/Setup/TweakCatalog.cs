@@ -15,7 +15,10 @@ namespace HermitCrab.Engine.Setup;
 /// <param name="Check">A command that exits 0 when it's in place.</param>
 /// <param name="Set">A command that puts it in place.</param>
 /// <param name="Undo">What it writes, as data, for saving the value before it's set and putting it back (<see cref="SettingUndo"/>).</param>
-public sealed record Tweak(string Id, string Os, string Category, string Title, string Description, string? Tested, string Check, string Set, TweakUndo? Undo = null);
+/// <param name="Choice">The value named by this choice in a local Windows pair.</param>
+/// <param name="DefaultChoice">The usual Windows 11 default for both choices in the pair.</param>
+public sealed record Tweak(string Id, string Os, string Category, string Title, string Description, string? Tested, string Check, string Set,
+    TweakUndo? Undo = null, string? Choice = null, string? DefaultChoice = null);
 
 /// <summary>What a tweak writes, so the value before it can be saved and put back.</summary>
 /// <param name="Slot">The name the previous value is saved under: tweaks that write the same thing share it.</param>
@@ -31,7 +34,7 @@ public sealed record TweakUndo(string Slot, string? Domain = null, string? Key =
 /// <param name="Path">The key, as PowerShell names it: <c>HKCU:\Software\…</c>.</param>
 /// <param name="Name">The value's name.</param>
 /// <param name="Type"><c>DWord</c> or <c>String</c>.</param>
-/// <param name="Original">What WinUtil records as Windows' own value, or null where it removes the value.</param>
+/// <param name="Original">Fallback for Undo without a snapshot. The local default or WinUtil's original value, null for removal.</param>
 public sealed record RegistryValue(string Path, string Name, string Type, string? Original);
 
 internal sealed record TweakFile(IReadOnlyList<Tweak> Tweaks);

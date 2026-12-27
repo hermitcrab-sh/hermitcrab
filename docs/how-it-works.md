@@ -106,6 +106,24 @@ check and set commands, from `src/HermitCrab.Engine/Setup/tweaks.json`; `/` open
 the blank form with its check and set. What either saves is an ordinary `setting`. Linux has no library yet, so there
 it's only Write your own.
 
+On Windows, the library counts separate settings and the choices available for each. Opening it reads the
+target's built-in registry checks together in one PowerShell call. **Current** shows the matching choice
+even when a search hides it. **Unknown** means no choice matched (for example, the value might be absent
+or managed by policy). **Unavailable** means the read failed. Reopen the library to refresh it.
+
+The picker compares that result with the usual Windows 11 default and explains when to pick each option.
+Defaults can vary by build, hardware and policy. They are independent of the value saved for Undo.
+For example, [Task View](https://winhance.net/docs/features/customizations/taskbar.html) is normally shown
+even though WinUtil's rollback hides it. Both Sticky Keys presets leave the feature and shortcut off.
+They differ in the [feedback, locking and two-key flags](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-stickykeys).
+
+The library also has 18 Windows preferences defined in `local_windows()` in `tools/update-tweaks.py`.
+Each writes a single DWORD under the current user's registry hive and has two choices sharing one Undo snapshot.
+These include File Explorer options, app and system colors, taskbar behavior and Snap layouts.
+Some depend on Windows 11, the display hardware or snapping being enabled. The check reads the stored preference.
+Explorer and open apps may take until the next sign-in or relaunch to show the change.
+Use `python3 -I tools/update-tweaks.py --local-only` to regenerate those choices without refreshing either upstream source.
+
 A setting's optional **Setup stage** makes it a checkpoint: **Set up this machine** stops at that numbered stage until the
 check exits 0, for something only a person can do, such as signing in to iCloud. The check has to exit 1 until then; any
 other code is a check that failed. Nothing sets a checkpoint, so Set gives way to **Open**, an optional command setup offers
@@ -1468,14 +1486,14 @@ when the uninstall worked, offers to remove the item from the spec too: kept the
 ### Undoing a setting
 
 A setting picked from the settings library (`tools/update-tweaks.py` generates `src/HermitCrab.Engine/Setup/tweaks.json`
-from yannbertrand/macos-defaults and ChrisTitusTech/winutil) can be undone, and only as a person's choice, the way an
+from the local Windows pairs, yannbertrand/macos-defaults and ChrisTitusTech/winutil) can be undone, and only as a person's choice, the way an
 uninstall is: **Undo…** (`u`) in the Enter menu of that setting. Nothing else undoes one: apply, fix, setup, saving and
 taking it out of the spec never do, nothing in a pulled change to the spec leads to it, and there's no `hermitcrab` verb
 or flag for it. A setting written by hand has no Undo, since HermitCrab can't know what it changed.
 
 Each tweak carries, as data beside its `check` and `set`, what it writes: on macOS the `defaults` domain and key and the
-app its `set` restarts (`killall Finder`); on Windows each registry value, with WinUtil's `OriginalValue`, Windows' own
-value (or none, where WinUtil removes it). Each slot, the name a saved value's file takes, is one plain file name (letters,
+app its `set` restarts (`killall Finder`); on Windows each registry value, with the local pair's default or WinUtil's
+`OriginalValue` (or none, where WinUtil removes it). Each slot, the name a saved value's file takes, is one plain file name (letters,
 digits, `.`, `-`, `_`, never `..`), so a saved value can't land outside HermitCrab's undo folder.
 
 HermitCrab knows a setting came from the library because the add screen records it: picking a tweak and adding it writes
@@ -1497,7 +1515,7 @@ there before HermitCrab.
 | A value | `defaults write <domain> <key> -<type> <value>`, its own type (boolean, integer, float or string) | `Set-ItemProperty` with its own kind (DWord, QWord, String, ExpandString) |
 | A value it can't write back exactly | Nothing: a dictionary, array, data or date | Nothing: Binary, MultiString or another kind |
 | Not set before | `defaults delete <domain> <key>` | `Remove-ItemProperty`, if it's there |
-| Nothing (set before HermitCrab saved values, or on another machine) | `defaults delete <domain> <key>`: macOS's own default | WinUtil's `OriginalValue`, or `Remove-ItemProperty` where it has none |
+| Nothing (set before HermitCrab saved values, or on another machine) | `defaults delete <domain> <key>`: macOS's own default | The local default or WinUtil's `OriginalValue`, or `Remove-ItemProperty` where it has none |
 
 **A saved value is never lost.** One HermitCrab can't write back exactly refuses the undo: nothing runs, and the question
 says where the saved value is, to put back by hand. A saved file that can't be read is refused the same way. On Windows

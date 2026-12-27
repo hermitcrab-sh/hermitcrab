@@ -91,6 +91,84 @@ public sealed class AddItemViewModelTests
         rig.Form.SelectedTweak.Should().Be(rig.Form.Matches[0], "the highlight stays on something that's listed");
     }
 
+    private static AddItemViewModel WindowsLibrary(FakeTransport transport)
+    {
+        var rig = StatusRig.Build();
+        transport.Target = transport.Target with { Os = TargetOs.Windows };
+        var workspace = new HermitCrab.Engine.Workspace(rig.Workspace.Context with { Transport = transport, Target = transport.Target }, [], []);
+        return new AddItemViewModel(new RepoActions(workspace), _ => { });
+    }
+
+    [TestMethod]
+    public void Windows_reads_only_built_in_checks_once_and_search_keeps_the_current_choice_in_view()
+    {
+        var target = new FakeTransport().Expect("pwsh", [], Results.Ok("windows-task-view-off\r\nwindows-game-mode-on\r\n"));
+        var form = WindowsLibrary(target);
+        var tweaks = TweakCatalog.For(TargetOs.Windows);
+        form.LibraryText.Should().Contain($"{tweaks.DistinctBy(t => t.Undo!.Slot).Count()} Windows settings ({tweaks.Count} choices)");
+        form.Browse();
+        foreach (var row in form.Matches)
+        {
+            form.SelectedTweak = row;
+            form.SelectionFacts.Should().Contain("Windows 11 default");
+            form.SelectionAdvice.Should().NotBeNullOrWhiteSpace();
+        }
+
+        form.Query = "task view shown";
+        form.Matches.Should().ContainSingle();
+        form.SelectionFacts.Should().Be("Current Hidden  ·  Windows 11 default Shown");
+        form.SelectionAdvice.Should().Contain("Win+Tab");
+        form.UseSelected();
+        var choice = tweaks.Single(t => t.Id == "windows-task-view-on");
+        (form.Id, form.Check, form.Set).Should().Be((choice.Id, choice.Check, choice.Set));
+        target.Files.Should().BeEmpty();
+        var script = target.Calls.Single().Arguments.Last();
+        script.Should().NotContain("Set-ItemProperty").And.NotContain("New-Item").And.NotContain("exit ");
+        foreach (var tweak in tweaks)
+        {
+            script.Should().Contain(tweak.Check["exit ".Length..]).And.Contain($"'{tweak.Id}'");
+        }
+    }
+
+    [TestMethod]
+    public void Explorer_choices_show_the_actual_value_even_when_the_default_is_inverted()
+    {
+        var form = WindowsLibrary(new FakeTransport().Expect("pwsh", [], Results.Ok("windows-file-extensions-shown\n")));
+        form.Browse();
+        form.Query = "file extensions hidden";
+
+        form.Matches.Should().ContainSingle();
+        form.SelectionFacts.Should().Be("Current Shown  ·  Windows 11 default Hidden");
+        form.SelectionAdvice.Should().Contain("report.pdf");
+        form.UseSelected();
+        form.Set.Should().Contain("-Name 'HideFileExt' -Value 1");
+        form.Note.Should().Contain("Known file extensions · Hidden");
+    }
+
+    [TestMethod]
+    public void Unknown_and_unavailable_are_distinct_and_reopening_refreshes_the_target()
+    {
+        var answer = Results.Ok();
+        var target = new FakeTransport().Expect("pwsh", [], _ => answer);
+        var form = WindowsLibrary(target);
+        form.Browse();
+        form.Query = "game mode";
+        form.SelectionFacts.Should().Be("Current Unknown  ·  Windows 11 default On");
+        form.CloseBrowser();
+
+        answer = Results.TimedOut();
+        form.Browse();
+        form.Query = "game mode";
+        form.SelectionFacts.Should().Contain("Current Unavailable");
+        form.CloseBrowser();
+
+        answer = Results.Ok("windows-game-mode-off\n");
+        form.Browse();
+        form.Query = "game mode";
+        form.SelectionFacts.Should().Contain("Current Off");
+        target.Calls.Should().HaveCount(3);
+    }
+
     [TestMethod]
     public void A_search_with_no_matches_leaves_nothing_to_use()
     {

@@ -197,7 +197,7 @@ public static class SettingUndo
 
         if (values is null)
         {
-            notes.Insert(0, "HermitCrab didn't save what it was before: it was set before HermitCrab saved values, or on another machine. So this puts back what WinUtil records as Windows' own values.");
+            notes.Insert(0, "There is no saved value on this machine. Undo will use the fallback recorded in the settings library.");
             values = [.. registry.Select(r => new Saved(r.Path, r.Name, r.Original is null ? Absent : r.Type, r.Original))];
         }
 

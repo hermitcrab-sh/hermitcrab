@@ -42,6 +42,32 @@ public sealed class TweakCatalogTests
     }
 
     [TestMethod]
+    public void Local_windows_choices_are_pairs_with_one_shared_dword_and_a_matching_fallback()
+    {
+        var pairs = Windows.Where(t => t.DefaultChoice is not null).GroupBy(t => t.Undo!.Slot).ToList();
+        pairs.Should().HaveCount(18);
+        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in pairs)
+        {
+            pair.Should().HaveCount(2);
+            pair.Select(t => t.Choice).Should().OnlyHaveUniqueItems();
+            pair.Select(t => t.DefaultChoice).Distinct().Should().ContainSingle();
+            var fallback = pair.Single(t => t.Choice == t.DefaultChoice);
+            var value = fallback.Undo!.Registry!.Single();
+            keys.Add($"{value.Path}\\{value.Name}").Should().BeTrue(pair.Key);
+            value.Type.Should().Be("DWord");
+            value.Path.Should().NotContain("Policies");
+            fallback.Set.Should().Contain($"-Value {value.Original} -Type DWord");
+            foreach (var choice in pair)
+            {
+                choice.Undo!.Registry!.Single().Should().Be(value);
+                choice.Description.Should().NotBeNullOrWhiteSpace();
+                choice.Title.Should().Contain(choice.Choice!);
+            }
+        }
+    }
+
+    [TestMethod]
     public void Every_windows_tweak_stays_in_hkcu_and_its_check_sets_the_exit_code()
     {
         Windows.Should().OnlyContain(t => t.Check.StartsWith("exit [int](-not (", StringComparison.Ordinal), "a bare -eq always exits 0");

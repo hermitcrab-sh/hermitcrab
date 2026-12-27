@@ -125,6 +125,8 @@ public sealed partial class AddItemViewModel : ObservableObject
     private readonly RepoActions _actions;
     private readonly Action<string?> _finished;
     private readonly IReadOnlyList<Tweak> _tweaks;
+    private CancellationTokenSource? _readingSettings;
+    private IReadOnlySet<string>? _currentChoices;
 
     // The library tweak the form was last filled from; the add records it only while the check is still that tweak's.
     private string? _tweak;
@@ -157,7 +159,7 @@ public sealed partial class AddItemViewModel : ObservableObject
         _finished = finished;
         _newSearch = search ?? actions.NewPackageSearch;
         _newPairs = pairs ?? (search is null ? actions.NewPackagePairing : _ => null);
-        _tweaks = TweakCatalog.For(actions.TargetOs);
+        _tweaks = [.. TweakCatalog.For(actions.TargetOs).Select(WindowsSetting.Describe)];
         _taken = actions.SpecIds;
         Stages = [.. actions.Stages.Select(s => new StageRow(s))];
 
@@ -240,7 +242,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     private string _query = "";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasSelectedTweak), nameof(SelectedTested))]
+    [NotifyPropertyChangedFor(nameof(HasSelectedTweak), nameof(SelectionFacts), nameof(SelectionAdvice))]
     private Tweak? _selectedTweak;
 
     [ObservableProperty]
@@ -290,7 +292,11 @@ public sealed partial class AddItemViewModel : ObservableObject
     public bool ShowsLibrary => IsSetting && HasCatalog;
 
     /// <summary>The library's line: how many ready-made settings it has for this OS.</summary>
-    public string LibraryText => $"Browse {_tweaks.Count} ready-made {OsName} settings…";
+    public string LibraryText => OnWindows
+        ? $"Browse {_tweaks.DistinctBy(t => t.Undo?.Slot ?? t.Id).Count()} Windows settings ({_tweaks.Count} choices)…"
+        : $"Browse {_tweaks.Count} ready-made {OsName} settings…";
+
+    public string LibraryPlaceholder => OnWindows ? "Search Windows settings, e.g. taskbar or mouse" : "search the settings library: dock, finder, screenshots…";
 
     /// <summary>What setup can run in numbered stages: a setting it waits for, or a package brew or WinGet installs.</summary>
     public bool ShowsStage => IsSetting || IsPackage && Package is { Ref.Backend: not PackageBackend.Mise };
@@ -372,7 +378,22 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     public bool HasSelectedTweak => SelectedTweak is not null;
 
-    public string? SelectedTested => SelectedTweak?.Tested is { } tested ? $"Last tested on {tested}" : null;
+    public string? SelectionAdvice => SelectedTweak is { } tweak ? WindowsSetting.For(tweak)?.Advice ?? tweak.Description : null;
+
+    public string? SelectionFacts
+    {
+        get
+        {
+            if (SelectedTweak is not { DefaultChoice: { } fallback } tweak)
+            {
+                return SelectedTweak?.Tested is { } tested ? $"Last tested on {tested}" : null;
+            }
+
+            var current = _readingSettings is not null ? "Checking…" : _currentChoices is null ? "Unavailable"
+                : _tweaks.FirstOrDefault(t => t.Undo?.Slot == tweak.Undo?.Slot && _currentChoices.Contains(t.Id))?.Choice ?? "Unknown";
+            return $"Current {current}  ·  Windows 11 default {fallback}";
+        }
+    }
 
     public string Title => List is { } list ? list.Title
         : IsBrowsing ? "Settings library"
@@ -654,10 +675,35 @@ public sealed partial class AddItemViewModel : ObservableObject
             Query = "";
             Filter();
             IsBrowsing = true;
+            if (OnWindows)
+            {
+                _ = ReadSettingsAsync();
+            }
         }
     }
 
-    public void CloseBrowser() => IsBrowsing = false;
+    private async Task ReadSettingsAsync()
+    {
+        _readingSettings?.Cancel();
+        using var reading = new CancellationTokenSource();
+        _readingSettings = reading;
+        _currentChoices = null;
+        OnPropertyChanged(nameof(SelectionFacts));
+        var choices = await _actions.CurrentWindowsChoicesAsync(reading.Token);
+        if (!reading.IsCancellationRequested)
+        {
+            _currentChoices = choices;
+            _readingSettings = null;
+            OnPropertyChanged(nameof(SelectionFacts));
+        }
+    }
+
+    public void CloseBrowser()
+    {
+        _readingSettings?.Cancel();
+        _readingSettings = null;
+        IsBrowsing = false;
+    }
 
     /// <summary>↑↓ and PgUp/PgDn on the picker's list.</summary>
     public void MoveMatch(int delta)
@@ -681,20 +727,23 @@ public sealed partial class AddItemViewModel : ObservableObject
         Kind = Kinds.Single(k => k.Kind == ItemKind.Setting);
         _tweak = tweak.Id;
         Id = tweak.Id;
-        Note = tweak.Description;
+        Note = OnWindows ? tweak.Title : tweak.Description;
         Check = tweak.Check;
         Set = tweak.Set;
         Problem = null;
-        IsBrowsing = false;
+        CloseBrowser();
         Focus = AddItemField.Id;
     }
 
     private void Filter()
     {
         Matches.Clear();
-        foreach (var tweak in _tweaks.Where(t => TweakCatalog.Matches(t, Query)))
+        foreach (var tweak in _tweaks)
         {
-            Matches.Add(tweak);
+            if (TweakCatalog.Matches(tweak, Query))
+            {
+                Matches.Add(tweak);
+            }
         }
 
         SelectedTweak = Matches.FirstOrDefault();
@@ -817,6 +866,7 @@ public sealed partial class AddItemViewModel : ObservableObject
             _searching?.Cancel();
             _pairing?.Cancel();
             _looking?.Cancel();
+            CloseBrowser();
             List?.Close();
             _finished(null);
         }

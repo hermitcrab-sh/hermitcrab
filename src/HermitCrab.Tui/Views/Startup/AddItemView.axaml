@@ -81,7 +81,7 @@
     <!-- The picker: the search, the matches, and what the highlighted one will run. -->
     <Grid Margin="1,0" RowDefinitions="3,1,*,9" IsVisible="{Binding IsBrowsing}">
       <Border Classes="field editing" BorderThickness="1">
-        <TextBox Name="QueryBox" Classes="field" Margin="1,0" Text="{Binding Query, Mode=TwoWay}" PlaceholderText="search the settings library: dock, finder, screenshots…" />
+        <TextBox Name="QueryBox" Classes="field" Margin="1,0" Text="{Binding Query, Mode=TwoWay}" PlaceholderText="{Binding LibraryPlaceholder}" />
       </Border>
       <TextBlock Grid.Row="1" Classes="dim" Text="↑↓ move · ↵ use this · esc back" />
       <ListBox Grid.Row="2" ItemsSource="{Binding Matches}" SelectedItem="{Binding SelectedTweak, Mode=TwoWay}" Focusable="False">
@@ -101,8 +101,8 @@
         </ListBox.ItemTemplate>
       </ListBox>
       <StackPanel Grid.Row="3" Margin="0,1,0,0" IsVisible="{Binding HasSelectedTweak}">
-        <TextBlock Classes="wrap" Text="{Binding SelectedTweak.Description, FallbackValue=''}" Height="2" />
-        <TextBlock Classes="dim" Text="{Binding SelectedTested}" Height="1" />
+        <TextBlock Foreground="{DynamicResource Hc.Accent200}" Text="{Binding SelectionFacts}" Height="1" />
+        <TextBlock Classes="wrap" Text="{Binding SelectionAdvice}" Height="2" />
         <TextBlock Classes="wrap" Foreground="{DynamicResource Hc.Accent100}" Height="2" Text="{Binding SelectedTweak.Set, FallbackValue=''}" />
         <TextBlock Classes="wrap dim" Height="2" Text="{Binding SelectedTweak.Check, FallbackValue=''}" />
       </StackPanel>
