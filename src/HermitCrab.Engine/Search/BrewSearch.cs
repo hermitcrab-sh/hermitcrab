@@ -40,7 +40,8 @@ internal sealed record BrewApiAnalytics(IReadOnlyList<BrewApiAnalyticsItem>? Ite
 /// <param name="Others">Other names a Brewfile may use: aliases, old names, the tap's full name.</param>
 /// <param name="Deprecated">Homebrew has deprecated it.</param>
 /// <param name="Source">Where it's downloaded from: a formula's source (its stable release, else its repository), a
-/// cask's download. Kept for the repository it names (<see cref="PackageMatcher.SameProject"/>).</param>
+/// cask's download. Kept for the repository it names (<see cref="PackageMatcher.SameProject"/>) and for pairing, by
+/// that repository and the download host (<see cref="PackagePairing"/>).</param>
 internal sealed record BrewIndexEntry(
     string Name, string? Title, string? Description, string? Version, string? Homepage, IReadOnlyList<string> Others, bool Deprecated, string? Source = null);
 
@@ -80,7 +81,8 @@ internal sealed partial class BrewIndexJsonContext : JsonSerializerContext;
 /// cask (names, descriptions, versions, homepages), downloaded once and kept in <see cref="HermitCrabCache"/>. A cache
 /// older than <see cref="MaxAge"/> is refreshed with its ETags, so an unchanged index costs a 304; when that fails
 /// (offline) the old one is searched and the results say how old. With no cache at all, <c>brew search</c> and
-/// <c>brew info --json=v2</c> answer instead, from Homebrew's own copy of the index. Casks only on a Mac.
+/// <c>brew info --json=v2</c> answer instead, from Homebrew's own copy of the index. Casks are searched only on a Mac,
+/// but kept on every OS, so Windows can pair a WinGet package with its cask (<see cref="PackagePairing"/>).
 /// Homebrew's public install analytics are cached the same way beside it, to put the packages people install first
 /// (<see cref="SearchText.Score"/>); when they can't be had, results keep the order the names alone give them.
 /// </summary>
@@ -97,8 +99,9 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
 
     internal const string CacheName = "brew-index.json";
 
-    /// <summary>What the cache keeps, by number: 1 added each package's <see cref="BrewIndexEntry.Source"/>.</summary>
-    internal const int IndexFormat = 1;
+    /// <summary>What the cache keeps, by number: 1 added each package's <see cref="BrewIndexEntry.Source"/>; 2 keeps
+    /// casks on every OS, not only a Mac.</summary>
+    internal const int IndexFormat = 2;
     internal const string AnalyticsCacheName = "brew-analytics.json";
 
     /// <summary>Results per kind: enough to scroll through, few enough to read.</summary>
@@ -127,7 +130,8 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
     /// <summary>Long enough for the first download, which waits on two files of 5 and 3 MB.</summary>
     public TimeSpan Timeout => TimeSpan.FromSeconds(90);
 
-    private bool WithCasks => target.Os == TargetOs.MacOS;
+    /// <summary>Casks are offered only where they install; the cache keeps them everywhere.</summary>
+    private bool SearchesCasks => target.Os == TargetOs.MacOS;
 
     public string CachePath => BackendResults.Combine(HermitCrabCache.Directory(target), CacheName, target);
 
@@ -149,7 +153,7 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
         IReadOnlyList<PackageHit> hits;
         if (file is not null)
         {
-            hits = Find(file, query, analytics);
+            hits = Find(SearchesCasks ? file : file with { Casks = null }, query, analytics);
         }
         else
         {
@@ -243,20 +247,18 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
         // An older cache isn't asked about by its ETags: the index hasn't changed, but what the cache keeps of it has.
         // Offline, it's still searched.
         var current = cached?.Format == IndexFormat;
-        if (cached is not null && current && now - cached.Fetched < MaxAge && (cached.Casks is not null || !WithCasks))
+        if (cached is not null && current && now - cached.Fetched < MaxAge && cached.Casks is not null)
         {
             return (cached, null);
         }
 
         var (formulae, formulaETag, formulaProblem) = await FetchAsync(FormulaUrl, current ? cached?.FormulaETag : null, cached?.Formulae, ReadFormulaeAsync, ct).ConfigureAwait(false);
-        var (casks, caskETag, caskProblem) = WithCasks
-            ? await FetchAsync(CaskUrl, current ? cached?.CaskETag : null, cached?.Casks, ReadCasksAsync, ct).ConfigureAwait(false)
-            : ([], null, null);
+        var (casks, caskETag, caskProblem) = await FetchAsync(CaskUrl, current ? cached?.CaskETag : null, cached?.Casks, ReadCasksAsync, ct).ConfigureAwait(false);
         var problem = formulaProblem ?? caskProblem;
 
         if (problem is null)
         {
-            var fresh = new BrewIndexFile(now, formulaETag, caskETag, formulae!, WithCasks ? casks : null, IndexFormat);
+            var fresh = new BrewIndexFile(now, formulaETag, caskETag, formulae!, casks, IndexFormat);
             try
             {
                 await transport.WriteFileAsync(CachePath, JsonSerializer.Serialize(fresh, BrewIndexJsonContext.Default.BrewIndexFile), ct).ConfigureAwait(false);
@@ -272,13 +274,22 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
         // Not saved, so the next search box tries again. What there is gets searched meanwhile: an old cache, or one half.
         if (formulae is not null)
         {
-            var partial = new BrewIndexFile(cached?.Fetched ?? now, null, null, formulae, WithCasks ? casks ?? [] : null);
+            // Its format is the current one only when nothing in it came from an older cache.
+            var partial = new BrewIndexFile(cached?.Fetched ?? now, null, null, formulae, casks ?? [], cached is null || current ? IndexFormat : 0);
             return (partial, cached is not null
                 ? $"Homebrew's index from {cached.Fetched.ToLocalTime().ToString("d MMM yyyy", CultureInfo.InvariantCulture)}: couldn't refresh it ({problem})."
-                : $"Only Homebrew's formulae downloaded; its casks didn't ({problem}).");
+                : SearchesCasks || formulaProblem is not null ? $"Only Homebrew's formulae downloaded; its casks didn't ({problem})." : null);
         }
 
         return (null, $"Couldn't download Homebrew's index ({problem}).");
+    }
+
+    /// <summary>The index for pairing a package with its counterpart on another OS: null unless every entry in it was
+    /// read in the current <see cref="IndexFormat"/>, since an older cache has no <see cref="BrewIndexEntry.Source"/>.</summary>
+    internal async Task<BrewIndexFile?> PairingIndexAsync(CancellationToken ct)
+    {
+        var (file, _) = await Index().WaitAsync(ct).ConfigureAwait(false);
+        return file?.Format == IndexFormat ? file : null;
     }
 
     /// <summary>The install analytics, cached and refreshed as the index is; the old ones when a refresh fails, and what
@@ -288,19 +299,19 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
     {
         var cached = await ReadAnalyticsCacheAsync(ct).ConfigureAwait(false);
         var now = clock.GetUtcNow();
-        if (cached is not null && now - cached.Fetched < MaxAge && (cached.Casks is not null || !WithCasks))
+        if (cached is not null && now - cached.Fetched < MaxAge && (cached.Casks is not null || !SearchesCasks))
         {
             return cached;
         }
 
         var (formulae, formulaETag, formulaProblem) = await FetchAsync(FormulaAnalyticsUrl, cached?.FormulaETag, cached?.Formulae, ReadAnalyticsAsync, ct).ConfigureAwait(false);
-        var (casks, caskETag, caskProblem) = WithCasks
+        var (casks, caskETag, caskProblem) = SearchesCasks
             ? await FetchAsync(CaskAnalyticsUrl, cached?.CaskETag, cached?.Casks, ReadAnalyticsAsync, ct).ConfigureAwait(false)
             : (null, null, null);
 
         if (formulaProblem is null && caskProblem is null)
         {
-            var fresh = new BrewAnalyticsFile(now, formulaETag, caskETag, formulae!, WithCasks ? casks : null);
+            var fresh = new BrewAnalyticsFile(now, formulaETag, caskETag, formulae!, SearchesCasks ? casks : null);
             try
             {
                 await transport.WriteFileAsync(AnalyticsCachePath, JsonSerializer.Serialize(fresh, BrewIndexJsonContext.Default.BrewAnalyticsFile), ct).ConfigureAwait(false);
@@ -316,7 +327,7 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
         // Not saved, so the next search box tries again.
         return formulae is null && casks is null
             ? null
-            : new BrewAnalyticsFile(cached?.Fetched ?? now, null, null, formulae, WithCasks ? casks : null);
+            : new BrewAnalyticsFile(cached?.Fetched ?? now, null, null, formulae, SearchesCasks ? casks : null);
     }
 
     // The entries downloaded, or the cached ones when the server says they're current; null with why when neither.
@@ -464,7 +475,7 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
             return ([], null);
         }
 
-        PackageSourceKind[] kinds = WithCasks ? [PackageSourceKind.BrewFormula, PackageSourceKind.BrewCask] : [PackageSourceKind.BrewFormula];
+        PackageSourceKind[] kinds = SearchesCasks ? [PackageSourceKind.BrewFormula, PackageSourceKind.BrewCask] : [PackageSourceKind.BrewFormula];
         var hits = new List<PackageHit>();
         foreach (var kind in kinds)
         {
@@ -510,7 +521,7 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
     private async Task<(IReadOnlySet<string>?, IReadOnlySet<string>?)> ListInstalledAsync(CancellationToken ct)
     {
         var formulae = BrewAsync(["list", "--formula", "--versions"], ct);
-        var casks = WithCasks ? BrewAsync(["list", "--cask", "--versions"], ct) : null;
+        var casks = SearchesCasks ? BrewAsync(["list", "--cask", "--versions"], ct) : null;
         return (Names(await formulae.ConfigureAwait(false)), casks is null ? null : Names(await casks.ConfigureAwait(false)));
 
         static IReadOnlySet<string>? Names(CliResult run) =>

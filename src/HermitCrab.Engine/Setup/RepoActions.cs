@@ -586,6 +586,45 @@ public sealed partial class RepoActions(Workspace workspace)
     /// <summary>A search across this machine's package managers, for <see cref="AddPackageAsync"/> to add what it finds.</summary>
     public PackageSearch NewPackageSearch() => PackageSearch.For(workspace);
 
+    /// <summary>What finds a package's counterpart on the other OS, sharing <paramref name="search"/>'s Homebrew index
+    /// when it has one (<see cref="PackagePairing.For"/>).</summary>
+    public IPackagePairs NewPackagePairing(PackageSearch? search = null) => PackagePairing.For(workspace, search);
+
+    /// <summary>The OS <paramref name="package"/> is for when it isn't this machine's: <c>Windows</c> for a WinGet
+    /// package off Windows, <c>macOS</c> for a cask off a Mac, <c>macOS and Linux</c> for a formula on Windows; null
+    /// when it installs here.</summary>
+    public string? OtherOs(PackageRef package) => OtherOs(package, TargetOs);
+
+    private static string? OtherOs(PackageRef package, TargetOs os) => package.Kind switch
+    {
+        PackageSourceKind.Winget when os != TargetOs.Windows => "Windows",
+        PackageSourceKind.BrewCask when os != TargetOs.MacOS => "macOS",
+        PackageSourceKind.BrewFormula when os == TargetOs.Windows => "macOS and Linux",
+        _ => null,
+    };
+
+    /// <summary>Where the other OS's <paramref name="pair"/> goes when its package goes in <paramref name="main"/>: its
+    /// own package manager's file for the same machines (the shared file for the shared file, <c>work</c>'s for
+    /// <c>work</c>'s), never installed here. A profile's file needs the shared one beside it, which the install script
+    /// reads first, so with none the pair can't go in and the problem says why rather than writing it elsewhere.</summary>
+    public async Task<(PackageDestination? Destination, string? Problem)> PairDestinationAsync(PackageRef pair, PackageDestination main, CancellationToken ct = default) =>
+        PairDestination(pair, main, await PackageDestinationsAsync(pair, ct).ConfigureAwait(false));
+
+    /// <summary><see cref="PairDestinationAsync"/> from <paramref name="options"/>, the pair's own
+    /// <see cref="PackageDestinationsAsync"/>, for a screen that has them already.</summary>
+    public static (PackageDestination? Destination, string? Problem) PairDestination(PackageRef pair, PackageDestination main, IReadOnlyList<PackageDestination> options)
+    {
+        if (main.Profile is not { } profile)
+        {
+            return (options[0] with { ThisMachine = false }, null);
+        }
+
+        return options.FirstOrDefault(d => d.Profile == profile) is { } same
+            ? (same with { ThisMachine = false }, null)
+            : (null, $"{pair.Id} can't go in {(pair.Backend == PackageBackend.Brew ? Profiles.BrewfileName(profile) : Profiles.WingetConfigurationName(profile))} yet: "
+                + $"the repo has no {options[0].File}, which the install script reads first. Choose every machine to add both.");
+    }
+
     /// <summary>Where a package a search found can go: the shared file first, then, when the repo has the shared file
     /// beside them (the install script runs both), this machine's profile's file and each of the repo's other profiles'.
     /// A repo with no profiles has only the shared file. mise's config has no profile files: a template's <c>if</c> does that.</summary>
@@ -633,8 +672,9 @@ public sealed partial class RepoActions(Workspace workspace)
     private static readonly string[] PythonInstallManagerMsix = ["9NQ7512CXL7T", "Python.PythonInstallManager"];
 
     /// <summary>Why a WinGet package a search found can't be a unit of the WinGet configuration, or null when it can.
-    /// One failing unit stops the whole <c>winget configure</c>, on every machine, so what's known to fail there is
-    /// refused, saying how to add it instead:
+    /// One failing unit fails the whole <c>winget configure</c>, on every machine: the units after it still apply (seen
+    /// with winget 1.30, December 2026), but the run exits with an error, so its chezmoi script fails and runs again on
+    /// every apply. What's known to fail there is refused, saying how to add it instead:
     /// <list type="bullet">
     /// <item>a tool whose own script installs it (<see cref="InstallTool.WingetByScript"/>: mise, whose VC++ dependency
     /// fails inside <c>winget configure</c>);</item>
@@ -840,13 +880,41 @@ public sealed partial class RepoActions(Workspace workspace)
             await Context.Transport.WriteFileAsync(specPath, spec, ct).ConfigureAwait(false);
         }
 
-        return new SetupResult(null, AddedSummary(additions, versions, (withNotes, withStages), extras, notesLeftOut));
+        return new SetupResult(null, AddedSummary(additions, versions, (withNotes, withStages), extras, notesLeftOut, TargetOs));
     }
 
     // "Added brew "ripgrep" to Brewfile." for one; "Added 3 packages: brew "ripgrep", cask "firefox" to Brewfile;
     // ripgrep = "latest" to mise's config." for several. Then what else was written, and whether f has anything to do.
+    // Another OS's package (a pair's) is named apart: "Mozilla.Firefox is for Windows, so nothing installs it here."
     private static string AddedSummary(
-        IReadOnlyList<PackageAddition> additions, IReadOnlyList<string> versions, (int Notes, int Stages) items, IReadOnlyList<string> also, IReadOnlyList<string> notesLeftOut)
+        IReadOnlyList<PackageAddition> additions, IReadOnlyList<string> versions, (int Notes, int Stages) items, IReadOnlyList<string> also, IReadOnlyList<string> notesLeftOut,
+        TargetOs os)
+    {
+        var otherOs = additions.Where(a => OtherOs(a.Package.Ref, os) is not null).ToList();
+        var here = additions.Where(a => OtherOs(a.Package.Ref, os) is null).ToList();
+        var summary = new StringBuilder(AddedHere(additions, versions, items, also, here));
+        foreach (var group in otherOs.GroupBy(a => (Os: OtherOs(a.Package.Ref, os)!, a.Destination.Profile)))
+        {
+            var ids = group.Select(a => a.Package.Id).ToList();
+            var machines = group.Key.Profile is { } profile ? $"{profile} machines on {group.Key.Os}" : group.Key.Os;
+            summary.Append($" {Join(ids)} {(ids.Count == 1 ? "is" : "are")} for {machines}, so nothing installs {(ids.Count == 1 ? "it" : "them")} here.");
+        }
+
+        if (notesLeftOut.Count > 0)
+        {
+            summary.Append(notesLeftOut.Count == 1
+                ? $" {SpecLoader.FileName} already has an item called {notesLeftOut[0]}, so the note wasn't added."
+                : $" {SpecLoader.FileName} already has items called {string.Join(", ", notesLeftOut)}, so their notes weren't added.");
+        }
+
+        return summary.ToString();
+
+        static string Join(IReadOnlyList<string> ids) => ids.Count == 1 ? ids[0] : $"{string.Join(", ", ids.Take(ids.Count - 1))} and {ids[^1]}";
+    }
+
+    // What was added and written, then whether what installs here is installed: the summary before its other OS's part.
+    private static string AddedHere(
+        IReadOnlyList<PackageAddition> additions, IReadOnlyList<string> versions, (int Notes, int Stages) items, IReadOnlyList<string> also, IReadOnlyList<PackageAddition> here)
     {
         var one = additions.Count == 1;
         var summary = new StringBuilder(one
@@ -862,21 +930,28 @@ public sealed partial class RepoActions(Workspace workspace)
             summary.Append($" Also wrote {string.Join(", ", also)}.");
         }
 
-        var elsewhere = additions.Where(a => !a.Destination.ThisMachine).Select(a => a.Destination.Profile).Distinct().ToList();
-        if (one)
+        if (here.Count == 0)
         {
-            summary.Append(elsewhere.Count > 0
-                ? $" Nothing is installed here: it's for {elsewhere[0]} machines, so here it shows as \"can't check here\"."
-                : additions[0].Package.Installed == true ? " It's installed here already." : " It shows as missing until f installs it.");
+            return summary.ToString();
         }
-        else if (elsewhere.Count > 0 && additions.All(a => !a.Destination.ThisMachine))
+
+        var elsewhere = here.Where(a => !a.Destination.ThisMachine).Select(a => a.Destination.Profile).Distinct().ToList();
+        if (here.Count == 1)
+        {
+            // "It" is the one package when it's the only one; beside another OS's, it's named.
+            var it = one ? "It" : here[0].Package.Id;
+            summary.Append(elsewhere.Count > 0
+                ? $" Nothing is installed here: {(one ? "it's" : $"{it} is")} for {elsewhere[0]} machines, so here it shows as \"can't check here\"."
+                : here[0].Package.Installed == true ? $" {it}{(one ? "'s" : " is")} installed here already." : $" {it} shows as missing until f installs it.");
+        }
+        else if (elsewhere.Count > 0 && here.All(a => !a.Destination.ThisMachine))
         {
             summary.Append($" Nothing is installed here: they're for {string.Join(" and ", elsewhere)} machines, so here they show as \"can't check here\".");
         }
         else
         {
-            var installed = additions.Count(a => a.Destination.ThisMachine && a.Package.Installed == true);
-            var missing = additions.Count(a => a.Destination.ThisMachine) - installed;
+            var installed = here.Count(a => a.Destination.ThisMachine && a.Package.Installed == true);
+            var missing = here.Count(a => a.Destination.ThisMachine) - installed;
             summary.Append(missing == 0 ? " They're installed here already."
                 : installed == 0 ? " They show as missing until f installs them."
                 : $" {installed} {(installed == 1 ? "is" : "are")} installed here already; the rest show as missing until f installs them.");
@@ -884,13 +959,6 @@ public sealed partial class RepoActions(Workspace workspace)
             {
                 summary.Append($" The ones for {string.Join(" and ", elsewhere)} machines aren't installed here.");
             }
-        }
-
-        if (notesLeftOut.Count > 0)
-        {
-            summary.Append(notesLeftOut.Count == 1
-                ? $" {SpecLoader.FileName} already has an item called {notesLeftOut[0]}, so the note wasn't added."
-                : $" {SpecLoader.FileName} already has items called {string.Join(", ", notesLeftOut)}, so their notes weren't added.");
         }
 
         return summary.ToString();

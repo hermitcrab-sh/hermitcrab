@@ -233,9 +233,16 @@
             </ListBox.ItemTemplate>
           </ListBox>
           <Panel Grid.Row="3">
-            <StackPanel Height="3" IsVisible="{Binding ShowsRowDetails}">
+            <!-- Then its pair, when it has one: on or off with its name, its publisher and homepage, and its reason. -->
+            <StackPanel Height="5" IsVisible="{Binding ShowsRowDetails}">
               <TextBlock Height="1" Foreground="{DynamicResource Hc.Accent100}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text="{Binding SelectedTitle, FallbackValue=''}" />
               <TextBlock Height="1" Classes="dim" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text="{Binding SelectedDetail, FallbackValue=''}" />
+              <TextBlock Height="1" Foreground="{DynamicResource Hc.Accent200}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text="{Binding SelectedPair, FallbackValue=''}" />
+              <TextBlock Height="1" Classes="dim" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text="{Binding SelectedPairDetail, FallbackValue=''}" />
+              <Panel Height="1">
+                <TextBlock Foreground="{DynamicResource Hc.Accent100}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text="{Binding SelectedPairReason, FallbackValue=''}" IsVisible="{Binding !SelectedPairBlocked}" />
+                <TextBlock Foreground="{DynamicResource Hc.DriftedFg}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text="{Binding SelectedPairReason, FallbackValue=''}" IsVisible="{Binding SelectedPairBlocked}" />
+              </Panel>
             </StackPanel>
             <Border Classes="field editing" BorderThickness="1" IsVisible="{Binding IsRenaming}">
               <TextBox Name="RenameBox" Classes="field" Margin="1,0" Text="{Binding RenameText, Mode=TwoWay}" PlaceholderText="the name to search for" />
@@ -260,7 +267,7 @@
           <TextBlock Grid.Row="6" Classes="wrap" Foreground="{DynamicResource Hc.DriftedFg}" Text="{Binding Unused}"
                      IsVisible="{Binding Unused, Converter={x:Static ObjectConverters.IsNotNull}}" />
           <Panel Grid.Row="7">
-            <TextBlock Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding Hint}" IsVisible="{Binding ShowsHint}" />
+            <TextBlock Classes="wrap dim" TextTrimming="CharacterEllipsis" Text="{Binding Hint}" IsVisible="{Binding ShowsHint}" />
             <TextBlock Classes="wrap" Foreground="{DynamicResource Hc.MissingFg}" Text="{Binding Problem}"
                        IsVisible="{Binding Problem, Converter={x:Static ObjectConverters.IsNotNull}}" />
           </Panel>
@@ -377,7 +384,8 @@
       </StackPanel>
 
       <!-- The package picked, what it writes where, and which file when the repo has profiles: one a line, as there can be
-           several. -->
+           several. Then, once its lookup answers, the other OS's package: ticked to add it too, who publishes it and
+           its homepage, and why it's offered (or, dimmed, why it can't go in). Nothing shows when there's none. -->
       <StackPanel IsVisible="{Binding IsPackage}">
         <TextBlock Name="PackageLabel" Classes="label" Text="Package" />
         <Border Name="PackageFrame" Classes="field" BorderThickness="1">
@@ -401,7 +409,16 @@
             </ItemsControl.ItemTemplate>
           </ItemsControl>
         </StackPanel>
-        <TextBlock Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding PackageWrites}" />
+        <TextBlock Classes="wrap dim" MaxHeight="3" Text="{Binding PackageWrites}" />
+        <StackPanel IsVisible="{Binding ShowsPair}">
+          <CheckBox Classes="kind" Focusable="False" IsChecked="{Binding PairOn, Mode=TwoWay}" IsEnabled="{Binding !PairBlocked}">
+            <TextBlock Name="PairLabel" Classes="label" TextTrimming="CharacterEllipsis" Text="{Binding PairHeading}" />
+          </CheckBox>
+          <TextBlock Classes="dim" Margin="4,0,0,0" TextTrimming="CharacterEllipsis" Text="{Binding PairDetail}"
+                     IsVisible="{Binding PairDetail, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <TextBlock Margin="4,0,0,0" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Hc.Accent100}" Text="{Binding PairReason}" IsVisible="{Binding !PairBlocked}" />
+          <TextBlock Margin="4,0,0,0" Classes="wrap" MaxHeight="2" Foreground="{DynamicResource Hc.DriftedFg}" Text="{Binding PairReason}" IsVisible="{Binding PairBlocked}" />
+        </StackPanel>
       </StackPanel>
 
       <StackPanel IsVisible="{Binding ShowsVersion}">

@@ -300,6 +300,10 @@ public static class PackageMatcher
         }
     }
 
+    /// <summary>The code repository one address is in, read as <see cref="Repositories"/> reads a homepage: for
+    /// addresses that aren't a search result's, such as a WinGet manifest's.</summary>
+    public static string? Repository(string? url) => FromUrl(url);
+
     private static string? FromUrl(string? url)
     {
         if (url is null || !Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http"))

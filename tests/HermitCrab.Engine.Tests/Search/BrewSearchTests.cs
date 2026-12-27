@@ -227,16 +227,52 @@ public sealed class BrewSearchTests
     }
 
     [TestMethod]
-    public async Task On_linux_only_formulae_are_downloaded_and_searched()
+    [DataRow(TargetOs.Linux)]
+    [DataRow(TargetOs.Windows)]
+    public async Task Off_a_mac_casks_are_kept_for_pairing_but_only_formulae_are_searched(TargetOs os)
     {
         var downloader = Online();
         var transport = Mac();
+        var source = Source(transport, downloader, os);
 
-        var result = await Source(transport, downloader, TargetOs.Linux).SearchAsync("fire");
+        var result = await source.SearchAsync("fire");
 
-        downloader.Requests.Select(r => r.Url).Should().BeEquivalentTo([BrewSearchSource.FormulaUrl, BrewSearchSource.FormulaAnalyticsUrl]);
+        downloader.Requests.Select(r => r.Url).Should().BeEquivalentTo([BrewSearchSource.FormulaUrl, BrewSearchSource.CaskUrl, BrewSearchSource.FormulaAnalyticsUrl]);
         result.Hits.Should().NotContain(h => h.Ref.Kind == PackageSourceKind.BrewCask);
+        result.Message.Should().BeNull();
         transport.Calls.Should().NotContain(c => c.Arguments.Contains("--cask"));
+        (await source.PairingIndexAsync(default))!.Casks!.Select(c => c.Name).Should().Contain("firefox");
+    }
+
+    [TestMethod]
+    public async Task Each_entry_keeps_where_it_downloads_from()
+    {
+        var file = await Source(Mac(), Online()).PairingIndexAsync(default);
+
+        file!.Casks!.Single(e => e.Name == "firefox").Source.Should().StartWith("https://download-installer.cdn.mozilla.net/");
+        BrewSearchSource.Entry(new BrewApiFormula("jq", null, null, null, null, null, null, false, false,
+            new BrewApiUrls(new BrewApiUrl("https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-1.8.2.tar.gz"), new BrewApiUrl("https://github.com/jqlang/jq.git"))))!
+            .Source.Should().Be("https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-1.8.2.tar.gz");
+        BrewSearchSource.Entry(new BrewApiFormula("x", null, null, null, null, null, null, false, false, new BrewApiUrls(null, new BrewApiUrl("https://github.com/o/x.git"))))!
+            .Source.Should().Be("https://github.com/o/x.git", "with no stable release, the repository it's built from");
+    }
+
+    [TestMethod]
+    public async Task A_cache_in_an_older_format_is_downloaded_again_in_full_and_not_used_for_pairing_offline()
+    {
+        var old = new BrewIndexFile(Now, "W/\"f0\"", "W/\"c0\"", [new BrewIndexEntry("git", null, null, "2.0", null, [], false)], [], Format: 1);
+        var transport = Mac().WithFile(Cache, JsonSerializer.Serialize(old, BrewIndexJsonContext.Default.BrewIndexFile));
+
+        var offline = new BrewSearchSource(transport, transport.Target, new FakeDownloader(), new FixedClock(Now.AddHours(1)));
+        (await offline.SearchAsync("git")).Hits.Select(h => h.Id).Should().Contain("git", "offline, the old cache is still searched");
+        (await offline.PairingIndexAsync(default)).Should().BeNull("an older cache has no download URLs to pair by");
+
+        var downloader = Online();
+        await Source(transport, downloader).SearchAsync("git");
+
+        downloader.Requests.Where(r => r.Url == BrewSearchSource.FormulaUrl || r.Url == BrewSearchSource.CaskUrl)
+            .Should().AllSatisfy(r => r.ETag.Should().BeNull("its ETags describe what the old cache kept"));
+        JsonSerializer.Deserialize(transport.Files[Cache], BrewIndexJsonContext.Default.BrewIndexFile)!.Format.Should().Be(BrewSearchSource.IndexFormat);
     }
 
     [TestMethod]

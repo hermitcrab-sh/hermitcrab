@@ -130,6 +130,7 @@ public sealed partial class AddItemView : UserControl
         Mark(VersionLabel, VersionFrame, at == AddItemField.Version);
         Mark(PackageLabel, PackageFrame, at == AddItemField.Package);
         DestinationLabel.Classes.Set("editing", at == AddItemField.Destination);
+        PairLabel.Classes.Set("editing", at == AddItemField.Pair);
         Mark(LibraryLabel, LibraryFrame, at == AddItemField.Library);
         FolderLabel.Classes.Set("editing", at == AddItemField.Folder);
         Mark(FolderPathLabel, FolderPathFrame, at == AddItemField.FolderPath);
