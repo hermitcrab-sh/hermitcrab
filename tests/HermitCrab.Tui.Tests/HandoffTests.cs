@@ -34,6 +34,8 @@ public sealed class HandoffTests
         [new HandoffRequest(Edit: Edit)],
         [new HandoffRequest(MiseInstallSource: "/Users/x/.local/share/chezmoi")],
         [new HandoffRequest(Fix: new HandoffFix("/Users/x/.local/share/chezmoi", ["ripgrep", "fd"]))],
+        [new HandoffRequest(GitHubSignIn: true)],
+        [new HandoffRequest(GitHubSignIn: true, CloneAfterSignIn: "octocat/dotfiles")],
     ];
 
     private string _folder = null!;
@@ -235,6 +237,12 @@ public sealed class HandoffTests
             Ran.Add($"fix {string.Join(",", fix.Items)} from {fix.Source}");
             return Task.FromResult("Fixed.");
         }
+
+        public Task<string> SignInToGitHubAsync(bool forClone = false)
+        {
+            Ran.Add(forClone ? "github sign-in for a clone" : "github sign-in");
+            return Task.FromResult("Signed in to GitHub as tester.");
+        }
     }
 
     private static async Task<(int Code, ScriptedTui Tui, RecordingHandoffs Handoffs, string Error)> RunLoopAsync(params (int, HandoffRequest?)[] runs)
@@ -266,11 +274,13 @@ public sealed class HandoffTests
             (0, new HandoffRequest(Undo: Undo, ConfirmedByPerson: true)),
             (0, new HandoffRequest(MiseInstallSource: "/repo")),
             (0, new HandoffRequest(Fix: new HandoffFix("/repo", ["ripgrep"]))),
+            (0, new HandoffRequest(GitHubSignIn: true)),
+            (0, new HandoffRequest(GitHubSignIn: true, CloneAfterSignIn: "octocat/dotfiles")),
             (3, null));
 
         code.Should().Be(3);
         handoffs.Ran.Should().Equal("uninstall ripgrep", "setup /repo", "edit /repo/hermitcrab.yaml", "undo desktop-createdesktop", "mise /repo",
-            "fix ripgrep from /repo");
+            "fix ripgrep from /repo", "github sign-in", "github sign-in for a clone");
         tui.Starts.Should().Equal(
             new TuiStart("/src"),
             new TuiStart("/src", "Uninstalled ripgrep.", OfferRemove: "ripgrep"),
@@ -278,7 +288,9 @@ public sealed class HandoffTests
             new TuiStart("/src", "Back from the editor.", ShowSpec: "hermitcrab.yaml"),
             new TuiStart("/src", "Undid desktop-createdesktop.", OfferRemove: null),
             new TuiStart("/src", "mise is installed.", OpenSettings: true),
-            new TuiStart("/src", "Fixed."));
+            new TuiStart("/src", "Fixed."),
+            new TuiStart("/src", "Signed in to GitHub as tester.", OpenSave: true),
+            new TuiStart("/src", "Signed in to GitHub as tester.", CloneRepo: "octocat/dotfiles"));
     }
 
     [TestMethod]

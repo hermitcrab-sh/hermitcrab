@@ -70,12 +70,12 @@ public sealed partial class PrerequisiteScreenTests
 
     private sealed record Run(string Screen, string Log, bool Ready, List<string> Asked, FakeTransport Transport);
 
-    private static async Task<Run> SetUp(TerminalLook look, FakeTransport? transport = null)
+    private static async Task<Run> SetUp(TerminalLook look, FakeTransport? transport = null, TargetOs os = TargetOs.MacOS)
     {
         transport ??= CleanMac();
         var terminal = new StringWriter();
         var log = new StringWriter();
-        using var screen = new PrerequisiteScreen(terminal, look, TargetOs.MacOS, "0.1.0",
+        using var screen = new PrerequisiteScreen(terminal, look, os, "0.1.0",
             () => new SetupLog(log, "~/Library/Logs/hermitcrab/setup-20261204-101500.log"), "Next, HermitCrab opens.", time: new Stepping(), ticking: false);
         var host = new Host(screen, terminal);
 
@@ -274,6 +274,43 @@ public sealed partial class PrerequisiteScreenTests
         text.Should().Contain("Everything the installers said is in ~/Library/Logs/hermitcrab/setup-20261204-101500.log");
         text.Should().NotContain("All set");
         run.Log.Should().Contain("==> installer line 1\n", "the log has all of it");
+    }
+
+    /// <summary>A Windows with WinGet, git and chezmoi and WinGet's configuration off. <c>winget configure --enable</c>
+    /// ends with E_ABORT, as it can; it turns the feature on when <paramref name="turnsOn"/>.</summary>
+    private static FakeTransport WindowsWithConfigureOff(bool turnsOn)
+    {
+        var on = false;
+        var transport = new FakeTransport
+        {
+            Target = new TargetInfo(TargetOs.Windows, "Windows 11", "x64", "winbox", "tester", @"C:\Users\tester", SessionKind.Desktop, "Fake."),
+        };
+        return transport
+            .Expect("winget", ["configure", "list"], _ => on ? Results.Ok() : Results.Fail("Extended features are not enabled.", Prerequisites.WingetPackageIsStub))
+            .Expect("winget", ["configure", "--enable"], _ => { on = turnsOn; return Results.Fail("Operation aborted", unchecked((int)0x80004004)); })
+            .Expect(c => c.Arguments is ["--version"], Results.Ok("1.0\n"))
+            .Expect("powershell", [], Results.Ok(@"C:\Windows" + "\n"));
+    }
+
+    [TestMethod]
+    public async Task Winget_configure_is_turned_on_not_installed()
+    {
+        var run = await SetUp(TerminalLook.Fixed(100), WindowsWithConfigureOff(turnsOn: true), TargetOs.Windows);
+
+        run.Ready.Should().BeTrue();
+        run.Asked.Should().Equal("Turn on WinGet configure now? Turning on WinGet configure can take several minutes.");
+        Lines(run.Screen).Should().Contain(l => l.Contains("○ WinGet configure") && l.Contains("to turn on") && l.EndsWith("checks and installs your WinGet packages", StringComparison.Ordinal));
+        Shown(run.Screen).Should().Contain(l => l.StartsWith("  ✓ WinGet configure", StringComparison.Ordinal) && l.EndsWith("turned on", StringComparison.Ordinal));
+        Plain(run.Screen).Should().NotContain("WinGet configure didn't", "E_ABORT with the feature on is a success");
+    }
+
+    [TestMethod]
+    public async Task Winget_configure_that_stays_off_says_so_and_setup_goes_on()
+    {
+        var run = await SetUp(TerminalLook.Fixed(200), WindowsWithConfigureOff(turnsOn: false), TargetOs.Windows);
+
+        run.Ready.Should().BeTrue("git and chezmoi are here");
+        Plain(run.Screen).Should().Contain("  WinGet configure didn't turn on: `winget configure --enable` ended with: Operation aborted, and it still isn't on.");
     }
 
     [TestMethod]

@@ -20,10 +20,12 @@ namespace HermitCrab.Engine.Setup;
 /// <param name="Remote">The <c>origin</c> remote's URL, or null when there isn't one.</param>
 public sealed record RepoState(bool IsRepo, int Changed, string? Remote);
 
-/// <summary>Whether the GitHub CLI can create a repo here.</summary>
-/// <param name="Installed"><c>gh</c> is on this machine.</param>
-/// <param name="Login">The account it's signed in to, or null when it isn't.</param>
-public sealed record GitHubAccount(bool Installed, string? Login);
+/// <summary>Who git says makes the spec repo's commits: <c>user.name</c> and <c>user.email</c> from any of its config
+/// files, each null when none sets it.</summary>
+public sealed record GitIdentity(string? Name, string? Email)
+{
+    public bool IsComplete => Name is not null && Email is not null;
+}
 
 /// <summary>A file a package can be added to.</summary>
 /// <param name="File">Its name in the repo (<c>Brewfile</c>, <c>Brewfile.work</c>), or "mise's config".</param>
@@ -373,16 +375,51 @@ public sealed partial class RepoActions(Workspace workspace)
             }
         }
 
-        var push = await GitAsync(["push", "-u", "origin", "HEAD"], ct, PushTimeout).ConfigureAwait(false);
+        // A private repo on github.com over HTTPS, through gh's sign-in when there is one, with nothing written to ~/.gitconfig.
+        var credentials = GitHub.IsHttps(state.Remote ?? remote!) ? GitHub.Credentials(await GitHubAccountAsync(ct).ConfigureAwait(false)) : null;
+        var push = await GitAsync(["push", "-u", "origin", "HEAD"], ct, PushTimeout, credentials).ConfigureAwait(false);
         return push.Ok
             ? new SetupResult(null, $"Pushed to {state.Remote ?? remote}. Clone it from the welcome screen on your next machine.")
             : new SetupResult(BackendResults.FirstLine(push.Message("git push failed.")));
     }
 
-    public async Task<GitHubAccount> GitHubAccountAsync(CancellationToken ct = default)
+    public Task<GitHubAccount> GitHubAccountAsync(CancellationToken ct = default) => GitHub.AccountAsync(Context.Transport, Context.Target, ct);
+
+    /// <summary>Who git says commits here, from every config file it reads (<c>git config --get</c>).</summary>
+    public async Task<GitIdentity> IdentityAsync(CancellationToken ct = default)
     {
-        var run = await GhAsync(["api", "user", "--jq", ".login"], GitTimeout, ct).ConfigureAwait(false);
-        return new GitHubAccount(run.Failure != CliFailure.NotStarted, run.Ok && run.Stdout.Trim() is { Length: > 0 } login ? login : null);
+        var name = await GitAsync(["config", "--get", "user.name"], ct).ConfigureAwait(false);
+        var email = await GitAsync(["config", "--get", "user.email"], ct).ConfigureAwait(false);
+        return new GitIdentity(name.Ok && name.Stdout.Trim() is { Length: > 0 } n ? n : null, email.Ok && email.Stdout.Trim() is { Length: > 0 } e ? e : null);
+    }
+
+    /// <summary>Give the spec repo the name and email git is missing, in its own <c>.git/config</c> (<c>git config
+    /// --local</c>): never <c>~/.gitconfig</c>, which the repo may manage, so the next apply finds it as chezmoi left it.
+    /// One git already has, from any config file, is never replaced: only what's still missing when this runs is set.</summary>
+    public async Task<SetupResult> SetIdentityAsync(string? name, string? email, CancellationToken ct = default)
+    {
+        name = name?.Trim();
+        email = email?.Trim();
+        var have = await IdentityAsync(ct).ConfigureAwait(false);
+        if (have.Name is null && (string.IsNullOrEmpty(name) || name.Contains('\n') || name.Contains('\r') || name.StartsWith('-')))
+        {
+            return new SetupResult(string.IsNullOrEmpty(name) ? "Type your name first." : $"{name} can't be a name for git: it can't start with a dash or have more than one line.");
+        }
+
+        if (have.Email is null && (string.IsNullOrEmpty(email) || !email.Contains('@') || email.Any(char.IsWhiteSpace) || email.StartsWith('-')))
+        {
+            return new SetupResult(string.IsNullOrEmpty(email) ? "Type your email first." : $"{email} isn't an email address.");
+        }
+
+        foreach (var (key, value) in new[] { ("user.name", have.Name is null ? name : null), ("user.email", have.Email is null ? email : null) })
+        {
+            if (value is not null && await GitAsync(["config", "--local", key, value], ct).ConfigureAwait(false) is { Ok: false } set)
+            {
+                return new SetupResult(BackendResults.FirstLine(set.Message($"git config {key} failed.")));
+            }
+        }
+
+        return new SetupResult(null, "Saved your name and email in this repo's git settings.");
     }
 
     /// <summary>Create a private GitHub repo called <paramref name="name"/>, make it <c>origin</c> and push. Private
@@ -395,7 +432,9 @@ public sealed partial class RepoActions(Workspace workspace)
             return new SetupResult(name.Length == 0 ? "Give the repo a name first." : $"{name} can't be a repo name: use letters, digits, dots, dashes and underscores.");
         }
 
-        var run = await GhAsync(["repo", "create", name, "--private", "--source", Context.SourceDirectory, "--remote", "origin", "--push"], PushTimeout, ct).ConfigureAwait(false);
+        // gh's own git push gets its helper through the environment too, so the push asks nothing and writes nothing.
+        var credentials = GitHub.Credentials(await GitHubAccountAsync(ct).ConfigureAwait(false));
+        var run = await GhAsync(["repo", "create", name, "--private", "--source", Context.SourceDirectory, "--remote", "origin", "--push"], PushTimeout, ct, credentials).ConfigureAwait(false);
         return run.Ok
             ? new SetupResult(null, $"Created {name}, a private repo on GitHub, and pushed to it.")
             : new SetupResult(BackendResults.FirstLine(run.Message("gh repo create failed.")));
@@ -1316,14 +1355,14 @@ public sealed partial class RepoActions(Workspace workspace)
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._:+@/-]*$")]
     private static partial Regex MiseVersion();
 
-    private Task<Processes.CliResult> GhAsync(IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken ct) =>
+    private Task<Processes.CliResult> GhAsync(IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken ct, IReadOnlyDictionary<string, string>? extra = null) =>
         ToolLocator.RunAsync(Context.Transport, ToolLocator.Gh(Context.Target),
-            exe => new CommandRequest(exe, arguments) { Timeout = timeout, Environment = NoPrompts }, ct);
+            exe => new CommandRequest(exe, arguments) { Timeout = timeout, Environment = GitHub.With(NoPrompts, extra) }, ct);
 
-    private Task<Processes.CliResult> GitAsync(IReadOnlyList<string> arguments, CancellationToken ct, TimeSpan? timeout = null) =>
+    private Task<Processes.CliResult> GitAsync(IReadOnlyList<string> arguments, CancellationToken ct, TimeSpan? timeout = null, IReadOnlyDictionary<string, string>? extra = null) =>
         Context.Transport.RunAsync(new CommandRequest("git", ["-C", Context.SourceDirectory, .. arguments])
         {
             Timeout = timeout ?? GitTimeout,
-            Environment = NoPrompts,
+            Environment = GitHub.With(NoPrompts, extra),
         }, ct);
 }
