@@ -23,6 +23,7 @@
   <ItemGroup>
     <!-- The engine tests' fake target, shared rather than copied. -->
     <Compile Include="..\HermitCrab.Engine.Tests\FakeTransport.cs" Link="FakeTransport.cs" />
+    <Compile Include="..\HermitCrab.Engine.Tests\Setup\FakeMachineRegistry.cs" Link="FakeMachineRegistry.cs" />
     <Compile Include="..\HermitCrab.Engine.Tests\Setup\OlderPackageScripts.cs" Link="OlderPackageScripts.cs" />
   </ItemGroup>
 

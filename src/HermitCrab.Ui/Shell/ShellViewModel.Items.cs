@@ -81,12 +81,17 @@ public sealed partial class ShellViewModel
 
         if (PlanMachineSetting is not null && MachineSetting.Matches(item.Item.Item, s.Os))
         {
-            actions.Add(new("a", "Apply as administrator…", () => AskMachineSettingAsync(item, undo: false)));
+            // Not in place, it's the fix, on f, as everywhere else; a does the same.
+            actions.Add(item.IsFixable
+                ? new("f", "Fix · apply as administrator…", () => AskMachineSettingAsync(item, undo: false)) { Also = 'a' }
+                : new("a", "Apply as administrator…", () => AskMachineSettingAsync(item, undo: false)));
             actions.Add(new("u", "Undo as administrator…", () => AskMachineSettingAsync(item, undo: true)));
         }
-        else if (item.IsFixable && planned)
+        else if (item.IsFixable && (planned || (FixWithTerminal is not null && item.Fix is { InTerminal: true })))
         {
-            var how = s.Detail.Item == item && s.Detail.FixPath is { } path ? path : "through chezmoi apply";
+            // One f refused for want of a terminal (an installer that asks for a password) goes there.
+            var how = !planned ? (RunsInPane ? "in a terminal pane here" : "in the terminal")
+                : s.Detail.Item == item && s.Detail.FixPath is { } path ? path : "through chezmoi apply";
             actions.Add(new("f", $"{(item.Result?.State == ItemState.Missing ? "Fix (install)" : "Fix")} · {how}",
                 () => FixWithTerminal is { } withTerminal ? withTerminal([item]) : s.FixItemsAsync([item])));
             actions.Add(new("d", "Dry run · what the fix would do, into the Log", () => s.DryRunItemsAsync([item])));
@@ -311,29 +316,63 @@ public sealed partial class ShellViewModel
         });
     }
 
+    /// <summary><c>f</c>: the selected item's fix. A built-in administrator setting's opens its own question, as <c>a</c>
+    /// does; nothing else ever elevates.</summary>
+    private Task FixSelectedAsync() =>
+        Status.SelectedItem is { IsFixable: true } item && PlanMachineSetting is not null && Status.NeedsAdministrator(item)
+            ? AskMachineSettingAsync(item, undo: false)
+            : Status.FixSelectedAsync();
+
     private async Task AskMachineSettingAsync(ItemViewModel item, bool undo)
     {
+        // Windows' approval prompt shows on the desktop, which an SSH session or a headless one doesn't have.
+        if (!Status.Workspace.Context.Target.HasDesktopSession)
+        {
+            Status.CantFix(item, "Open HermitCrab on this PC's Windows desktop: only there can it ask Windows for administrator approval.");
+            return;
+        }
+
+        // Asking again while its fix waits on Windows or is being checked does nothing more: no second question.
+        if (item.Fix is { IsActive: true })
+        {
+            Status.Message = $"{item.Id} is already being fixed.";
+            return;
+        }
+
         var plan = await PlanMachineSetting!(item.Item.Item, undo);
         if (plan.Execute is not { } execute || plan.Command is not { } command)
         {
-            Status.Message = plan.What;
+            if (undo)
+            {
+                Status.Message = plan.What;
+            }
+            else
+            {
+                // Nothing to run ("already in that state"): the row may be out of date, so it's checked again.
+                await Status.FixAsAdministratorAsync(item, plan);
+            }
+
             return;
         }
 
         var verb = undo ? "Undo" : "Apply";
         Ask(new Question($"{verb} for all users?", plan.What, undo ? "undo" : "apply", async () =>
         {
-            var result = await execute();
-            if (result.Ok)
+            if (!undo)
             {
-                await Status.CheckAsync([item]);
+                // As any fix: the row spins, it's checked again, and how it went stays on the item.
+                await Status.FixAsAdministratorAsync(item, execute);
+                return;
             }
 
+            var result = await execute();
+            await Status.CheckAsync([item]);
             Status.Message = result.Problem ?? result.Summary;
         })
         {
             Commands = [command],
-            Footer = "Windows may ask for administrator approval. This affects all users.",
+            Footer = plan.Caveat is { } caveat ? $"{caveat} This affects all users."
+                : "Windows may ask for administrator approval. This affects all users.",
         });
     }
 

@@ -228,3 +228,33 @@ public sealed class MultiConverters : OneWayMultiConverter
     public override object? Convert(IList<object?> values, Type targetType, object? parameter, CultureInfo culture) =>
         _convert(values);
 }
+
+/// <summary>How a fix's stage reads (<see cref="FixProgress"/>): its colour, and the glyph it ends with. While it lasts the
+/// shared spinner stands in for the glyph.</summary>
+public sealed class FixConverters : OneWayConverter
+{
+    public static FixConverters Brush { get; } = new(s => Theme.Brush(s switch
+    {
+        FixStage.Fixed => Tokens.OkFg,
+        FixStage.StillWrong => Tokens.DriftedFg,
+        FixStage.Failed => Tokens.MissingFg,
+        FixStage.CantFix => Tokens.CantCheckFg,
+        _ => Tokens.Neutral300,
+    }));
+
+    public static FixConverters Glyph { get; } = new(s => s switch
+    {
+        FixStage.Fixed => DisplayGroup.Ok.Glyph(),
+        FixStage.StillWrong => DisplayGroup.Drifted.Glyph(),
+        FixStage.Failed => DisplayGroup.Missing.Glyph(),
+        FixStage.CantFix => DisplayGroup.CantCheck.Glyph(),
+        _ => "",
+    });
+
+    private readonly Func<FixStage, object?> _convert;
+
+    private FixConverters(Func<FixStage, object?> convert) => _convert = convert;
+
+    public override object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        value is FixStage stage ? _convert(stage) : null;
+}

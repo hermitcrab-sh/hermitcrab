@@ -12,8 +12,12 @@ internal interface IMachineRegistry
     const int UnsupportedType = -1;
 
     int? Read(MachineSetting setting);
-    Task<SetupResult> WriteAsync(MachineSetting setting, int? value);
+    Task<RegistryWrite> WriteAsync(MachineSetting setting, int? value);
 }
+
+/// <summary>How a write went: reg.exe's exit code once Windows' approval was given and it ran, or why it never ran (the
+/// approval refused, the tool not started).</summary>
+internal sealed record RegistryWrite(int? ExitCode, string? NotRun = null);
 
 [SupportedOSPlatform("windows")]
 internal sealed class WindowsMachineRegistry : IMachineRegistry
@@ -32,7 +36,7 @@ internal sealed class WindowsMachineRegistry : IMachineRegistry
             : IMachineRegistry.UnsupportedType;
     }
 
-    public async Task<SetupResult> WriteAsync(MachineSetting setting, int? value)
+    public async Task<RegistryWrite> WriteAsync(MachineSetting setting, int? value)
     {
         // Elevate only Windows' registry tool. Never pass a shell command, the spec directory or a PATH lookup.
         var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "reg.exe"))
@@ -51,15 +55,15 @@ internal sealed class WindowsMachineRegistry : IMachineRegistry
             using var process = await Task.Run(() => Process.Start(start)).ConfigureAwait(false);
             if (process is null)
             {
-                return new("Windows could not start the registry tool.");
+                return new(null, "Windows could not start the registry tool.");
             }
 
             await process.WaitForExitAsync().ConfigureAwait(false);
-            return process.ExitCode == 0 ? new(null) : new($"Windows could not change {setting.Name} (exit {process.ExitCode}).");
+            return new(process.ExitCode);
         }
         catch (Win32Exception ex)
         {
-            return new(ex.NativeErrorCode == 1223 ? "Administrator approval cancelled. Nothing changed." : ex.Message);
+            return new(null, ex.NativeErrorCode == 1223 ? "Windows approval was refused. Nothing changed." : ex.Message);
         }
     }
 }

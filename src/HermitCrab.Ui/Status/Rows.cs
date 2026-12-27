@@ -77,9 +77,21 @@ public sealed partial class ItemViewModel(CatalogItem item) : ObservableObject, 
     [NotifyPropertyChangedFor(nameof(Group), nameof(Glyph), nameof(Summary), nameof(IsFixable), nameof(HasUpdate), nameof(VersionText))]
     private ItemResult? _result;
 
-    /// <summary>A check or fix of this item is running: the view shows a spinner in place of the glyph.</summary>
+    /// <summary>A check or fix of this item is running, or a fix of it is waiting its turn: the view shows a spinner in
+    /// place of the glyph. Setting it says whether a check is running; a fix keeps it set while <see cref="Fix"/> lasts.</summary>
+    public bool IsBusy
+    {
+        get => _isChecking || Fix?.IsActive == true;
+        set => SetProperty(ref _isChecking, value);
+    }
+
+    private bool _isChecking;
+
+    /// <summary>Where a fix of this item has got to, or how the last one ended; null when no fix has run since its last
+    /// check.</summary>
     [ObservableProperty]
-    private bool _isBusy;
+    [NotifyPropertyChangedFor(nameof(IsBusy))]
+    private FixProgress? _fix;
 
     [ObservableProperty]
     private bool _isSelected;

@@ -10,27 +10,6 @@ namespace HermitCrab.Engine.Tests.Setup;
 [TestClass]
 public sealed class MachineSettingTests
 {
-    private sealed class Registry : IMachineRegistry
-    {
-        public int? Current { get; set; }
-        public bool Declined { get; set; }
-        public int Writes { get; private set; }
-
-        public int? Read(MachineSetting setting) => Current;
-
-        public Task<SetupResult> WriteAsync(MachineSetting setting, int? value)
-        {
-            Writes++;
-            if (Declined)
-            {
-                return Task.FromResult(new SetupResult("Administrator approval cancelled."));
-            }
-
-            Current = value;
-            return Task.FromResult(new SetupResult(null));
-        }
-    }
-
     private static FakeTransport Windows() => new()
     {
         Target = new FakeTransport().Target with { Os = TargetOs.Windows, HomeDirectory = @"C:\Users\tester" },
@@ -40,7 +19,7 @@ public sealed class MachineSettingTests
         new("custom-id", ItemKind.Setting) { Tweak = tweak.Id, Check = tweak.Check, Os = [TargetOs.Windows] };
 
     [TestMethod]
-    public async Task Each_approved_choice_is_manual_and_restores_an_absent_value()
+    public async Task Each_approved_choice_not_in_place_is_drifted_waiting_on_an_administrator_and_restores_an_absent_value()
     {
         var choices = MachineSetting.Library.ToList();
         choices.Should().HaveCount(12);
@@ -49,10 +28,12 @@ public sealed class MachineSettingTests
         foreach (var choice in choices)
         {
             var target = Windows().Expect("pwsh", [], Results.Fail("not set"));
-            var registry = new Registry();
+            var registry = new FakeMachineRegistry();
             var spec = Setting(choice);
             var result = (await new SettingBackend().CheckAsync([Item(spec)], Context(target))).Single();
-            result.State.Should().Be(ItemState.Manual);
+            result.State.Should().Be(ItemState.Drifted, "a fix sets it, as for any setting");
+            result.NeedsPerson.Should().Be(PersonNeeded.Administrator, "only an administrator's approval does");
+            result.Summary.Should().Be(MachineSetting.NotInPlace);
             target.Calls.Single().Arguments.Last().Should().Be(choice.Check);
             var plan = await MachineSetting.PlanAsync(target, target.Target, spec, false, registry);
             plan.Command.Should().StartWith(@"reg.exe add HKLM\").And.EndWith("/f /reg:64");
@@ -87,7 +68,7 @@ public sealed class MachineSettingTests
             choice.Set.Should().BeEmpty();
             var target = Windows();
             var desired = choice.Choice == "Allowed" ? 1 : 0;
-            var registry = new Registry { Current = 1 - desired };
+            var registry = new FakeMachineRegistry { Current = 1 - desired };
             var plan = await MachineSetting.PlanAsync(target, target.Target, Setting(choice), false, registry);
             plan.Command.Should().Be($@"reg.exe add HKLM\{key} /v {name} /t REG_DWORD /d {desired} /f /reg:64");
             (await plan.Execute!()).Ok.Should().BeTrue();
@@ -107,7 +88,7 @@ public sealed class MachineSettingTests
     {
         var target = Windows();
         var spec = Setting(MachineSetting.Library.Single(t => t.Id == "windows-long-paths-on"));
-        var registry = new Registry { Current = 0, Declined = true };
+        var registry = new FakeMachineRegistry { Current = 0, Declined = true };
         Task<MachineSettingPlan> Plan(bool undo) => MachineSetting.PlanAsync(target, target.Target, spec, undo, registry);
 
         (await (await Plan(false)).Execute!()).Ok.Should().BeFalse();
@@ -128,7 +109,7 @@ public sealed class MachineSettingTests
     public async Task Only_an_unchanged_builtin_on_a_local_desktop_can_request_elevation()
     {
         var target = Windows();
-        var registry = new Registry();
+        var registry = new FakeMachineRegistry();
         var spec = Setting(MachineSetting.Library.First());
         foreach (var other in new[] { spec with { Check = "other" }, spec with { Tweak = null }, spec with { Apply = "other" },
             spec with { SetupLaunch = "other" }, spec with { SetupWait = true }, spec with { Stage = 20 } })
@@ -152,7 +133,7 @@ public sealed class MachineSettingTests
     public async Task Unsupported_registry_types_are_refused_before_confirmation_and_if_the_type_changes_afterwards()
     {
         var target = Windows();
-        var registry = new Registry { Current = IMachineRegistry.UnsupportedType };
+        var registry = new FakeMachineRegistry { Current = IMachineRegistry.UnsupportedType };
         var spec = Setting(MachineSetting.Library.Single(t => t.Id == "windows-long-paths-on"));
         Task<MachineSettingPlan> Plan() => MachineSetting.PlanAsync(target, target.Target, spec, false, registry);
 
@@ -173,7 +154,7 @@ public sealed class MachineSettingTests
     {
         var target = Windows();
         var spec = Setting(MachineSetting.Library.First());
-        var registry = new Registry { Current = 42 };
+        var registry = new FakeMachineRegistry { Current = 42 };
         Task<MachineSettingPlan> Plan(bool undo) => MachineSetting.PlanAsync(target, target.Target, spec, undo, registry);
         (await Plan(false)).Execute.Should().BeNull();
         registry.Current = null;
@@ -182,5 +163,65 @@ public sealed class MachineSettingTests
         (await Plan(true)).Execute.Should().BeNull();
         (await Plan(false)).Execute.Should().BeNull();
         registry.Writes.Should().Be(1);
+    }
+
+    private const string WidgetsByHand = "Windows doesn't let apps change this one. Set it yourself: Edit group policy › Computer "
+        + "Configuration › Administrative Templates › Windows Components › Widgets › Allow widgets: {0}. Then press r.";
+
+    /// <summary>Current Windows 11 refuses apps AllowNewsAndInterests even elevated: reg.exe, approved, exits non-zero. The
+    /// item is told the policy to set by hand, for either choice, and nothing is left saved as if it had been set.</summary>
+    [TestMethod]
+    [DataRow("windows-widgets-blocked", 1, "Disabled")]
+    [DataRow("windows-widgets-allowed", 0, "Enabled")]
+    public async Task Widgets_refused_even_as_an_administrator_names_the_group_policy_to_set(string id, int before, string policy)
+    {
+        var target = Windows();
+        var registry = new FakeMachineRegistry { Current = before, Exit = 1 };
+        var plan = await MachineSetting.PlanAsync(target, target.Target, Setting(MachineSetting.Library.Single(t => t.Id == id)), false, registry);
+
+        var result = await plan.Execute!();
+
+        result.Problem.Should().Be(string.Format(WidgetsByHand, policy));
+        registry.Writes.Should().Be(1, "the write is still tried: it works where Windows allows it");
+        registry.Current.Should().Be(before);
+        target.Files.Should().BeEmpty("a value saved for undo goes again when nothing changed");
+
+        registry.Exit = 0;
+        registry.Keeps = false;
+        (await plan.Execute!()).Problem.Should().Be(string.Format(WidgetsByHand, policy), "a value Windows didn't keep is the same refusal");
+    }
+
+    /// <summary>The other administrator settings have no policy to name: they say Windows refused, with reg.exe's exit code,
+    /// or that the value wasn't kept, and that Group Policy or device management may still set it.</summary>
+    [TestMethod]
+    public async Task Another_setting_refused_or_not_kept_says_so_with_the_exit_code()
+    {
+        var target = Windows();
+        var registry = new FakeMachineRegistry { Current = 0, Exit = 5 };
+        var plan = await MachineSetting.PlanAsync(target, target.Target, Setting(MachineSetting.Library.Single(t => t.Id == "windows-long-paths-on")), false, registry);
+
+        (await plan.Execute!()).Problem.Should().Be("Windows refused the change even as an administrator: reg.exe exited 5. "
+            + "Group Policy or device management may still be able to set it.");
+
+        registry.Exit = 0;
+        registry.Keeps = false;
+        (await plan.Execute!()).Problem.Should().Be("reg.exe finished, but Windows didn't keep the value. Group Policy or device management may be setting it.");
+        registry.Current.Should().Be(0);
+        target.Files.Should().BeEmpty();
+
+        registry.Declined = true;
+        (await plan.Execute!()).Problem.Should().Be("Windows approval was refused. Nothing changed.");
+    }
+
+    [TestMethod]
+    public async Task A_value_already_in_place_is_a_plan_with_nothing_to_run()
+    {
+        var target = Windows();
+        var plan = await MachineSetting.PlanAsync(target, target.Target, Setting(MachineSetting.Library.Single(t => t.Id == "windows-widgets-blocked")), false,
+            new FakeMachineRegistry { Current = 0 });
+
+        plan.What.Should().Be("Widgets is already in that state.");
+        plan.InPlace.Should().BeTrue();
+        plan.Execute.Should().BeNull();
     }
 }

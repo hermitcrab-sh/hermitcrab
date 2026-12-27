@@ -595,7 +595,7 @@ public sealed partial class RepoActions(Workspace workspace)
 
         await Context.Transport.WriteFileAsync(path, updated, ct).ConfigureAwait(false);
         return new SetupResult(null, fromLibrary?.MachineSlot is not null
-            ? $"Added {id}. Press Enter on it and choose Apply as administrator."
+            ? $"Added {id}. Press f on it to set it; Windows asks for administrator approval."
             : stage is not null
             ? $"Added {id} to {SpecLoader.FileName}. Setup waits at stage {stage} until its check passes."
             : script is null

@@ -157,7 +157,18 @@ public sealed partial class ShellViewModel : ObservableObject
 
     /// <summary>The Enter menu's install or fix, with a terminal (the host's terminal pane), so an installer that needs a
     /// password runs rather than being refused. Null when the host has none: the fix then runs here, as <c>f</c> does.</summary>
-    public Func<IReadOnlyList<ItemViewModel>, Task>? FixWithTerminal { get; set; }
+    public Func<IReadOnlyList<ItemViewModel>, Task>? FixWithTerminal
+    {
+        get => _fixWithTerminal;
+        set
+        {
+            _fixWithTerminal = value;
+            Status.TerminalFixHint = value is null ? null
+                : () => RunsInPane ? "↵ f fixes it in a terminal pane here." : "↵ f fixes it in the terminal, then comes back here.";
+        }
+    }
+
+    private Func<IReadOnlyList<ItemViewModel>, Task>? _fixWithTerminal;
 
     public CommandLineViewModel CommandLine { get; }
 
@@ -597,7 +608,7 @@ public sealed partial class ShellViewModel : ObservableObject
         return
         [
             new("fix.selected", () => $"Fix selected · {s.SelectedItem?.Id}", "f",
-                () => s.SelectedItem is { IsFixable: true }, s.FixSelectedAsync) { Hint = "fix" },
+                () => s.SelectedItem is { IsFixable: true }, FixSelectedAsync) { Hint = "fix" },
             new("fix.group", () => $"Fix all {Bulk()?.Label} · {Items(Fixable(Bulk()?.Items ?? []))}", "F",
                 () => Fixable(Bulk()?.Items ?? []) > 0, () => s.FixGroupAsync(Bulk())) { Hint = "fix all" },
             new("fix.all", () => $"Fix all · {Items(Fixable(s.Items))}, confirms first", "⇧A",
@@ -696,7 +707,7 @@ public sealed partial class ShellViewModel : ObservableObject
                         return;
                     }
 
-                    await Status.FixItemsAsync([.. group.Items]);
+                    await Status.FixItemsAsync([.. group.Items], named: false);
                 }
                 else if (items.Count > 0)
                 {
@@ -1205,6 +1216,12 @@ public sealed partial class ShellViewModel : ObservableObject
         if (command is null)
         {
             return Task.CompletedTask;
+        }
+
+        // f on an item a fix can't help says why on the item itself, not only here.
+        if (command.Id == "fix.selected" && Status.SelectedItem is not null)
+        {
+            return Guard(command.Run);
         }
 
         if (!command.CanRun())
