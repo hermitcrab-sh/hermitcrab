@@ -1,10 +1,10 @@
 #!/bin/bash
 # shellcheck disable=SC2016 # check() evals its test, written in single quotes on purpose
-# Tests which release install/install.sh downloads for each HERMITCRAB_VERSION, the preview build above all, without
-# GitHub: a fake curl first on PATH serves https://github.com/hermitcrab-sh/hermitcrab/releases/... from a local folder
-# (a 404 for what isn't there, as GitHub answers) and records each URL and the protocols it was allowed. Everything
-# after the download (the checksum check, unpacking, installing, --version) is the installer's own. Into a throwaway
-# HOME and install folder; it changes nothing else.
+# Tests which release install/install.sh downloads for each option and HERMITCRAB_VERSION, the preview build above
+# all, without GitHub: a fake curl first on PATH serves https://github.com/hermitcrab-sh/hermitcrab/releases/... from a
+# local folder (a 404 for what isn't there, as GitHub answers) and records each URL and the protocols it was allowed.
+# Everything after the download (the checksum check, unpacking, installing, --version) is the installer's own. Into a
+# throwaway HOME and install folder; it changes nothing else.
 #
 #   1. HERMITCRAB_VERSION=preview: downloads from releases/download/preview, over https only, installs that build and
 #      says it's a preview and how to go back.
@@ -13,6 +13,10 @@
 #   4. No HERMITCRAB_VERSION: releases/latest/download, and no preview note. 1.2.3 and v1.2.3: releases/download/v1.2.3.
 #   5. HERMITCRAB_RELEASE_BASE with HERMITCRAB_VERSION=preview: the base wins, as documented.
 #   6. Going back: the plain install over a preview installs the release.
+#   7. sh -s -- --preview: the preview, as 1, with the plain line to go back; and it wins over HERMITCRAB_VERSION.
+#      --version 1.2.3 and v1.2.3, as 4, winning over HERMITCRAB_VERSION=preview.
+#   8. An unknown option, --version with no version, and --preview with --version: exit 1, says why, downloads
+#      nothing and leaves the installed build alone.
 #
 # Needs: macOS (the installer is for Macs), tar, shasum.
 # Usage: tests/e2e/install-preview.sh [hermitcrab binary to pack as the preview]   (exit 0 pass, 1 fail)
@@ -90,14 +94,19 @@ preview_version=$("$preview_bin" --version) || { echo "$preview_bin doesn't run"
 echo "Preview build: $preview_version"
 release_bin=$(stand_in 0.2.1)
 
-# install_with <out file> [VAR=value...]: runs the installer as `curl ... | sh` would, with a fresh log of URLs.
+# install_with <out file> [VAR=value...] [-- option...]: runs the installer as `curl ... | sh` would, or with options
+# as `curl ... | sh -s -- option...` would, with a fresh log of URLs.
 dir="$work/home/.local/bin"
 install_with() {
     out=$1; shift
+    vars=()
+    while [ $# -gt 0 ] && [ "$1" != -- ]; do vars+=("$1"); shift; done
+    sh_args=()
+    if [ $# -gt 0 ]; then shift; sh_args=(-s -- "$@"); fi
     : >"$FAKE_LOG"
     env -u HERMITCRAB_VERSION -u HERMITCRAB_RELEASE_BASE PATH="$work/bin:/usr/bin:/bin:/usr/sbin" HOME="$work/home" \
-        HERMITCRAB_INSTALL_DIR="$dir" HERMITCRAB_SETUP=0 HERMITCRAB_NO_MODIFY_PATH=1 "$@" sh "$installer" \
-        >"$out" 2>&1 </dev/null
+        HERMITCRAB_INSTALL_DIR="$dir" HERMITCRAB_SETUP=0 HERMITCRAB_NO_MODIFY_PATH=1 ${vars[@]+"${vars[@]}"} \
+        sh ${sh_args[@]+"${sh_args[@]}"} <"$installer" >"$out" 2>&1
 }
 installed() { "$dir/hermitcrab" --version 2>/dev/null; }
 # shellcheck disable=SC2034 # used by the checks below
@@ -129,6 +138,18 @@ check '[ "$(cat "$FAKE_LOG")" = "=https $releases/latest/download/SHA256SUMS
 =https $releases/latest/download/$asset" ]' "no variable: downloads from releases/latest"
 check '! grep -q "preview" "$work/out-back"' "no variable: no preview note"
 
+# 7. The preview by option, then back to the release for 3.
+if install_with "$work/out-opt-preview" -- --preview; then pass "--preview: exits 0"; else fail "--preview: exited non-zero"; cat "$work/out-opt-preview"; fi
+check '[ "$(installed)" = "$preview_version" ] && [ "$(cat "$FAKE_LOG")" = "=https $releases/download/preview/SHA256SUMS
+=https $releases/download/preview/$asset" ]' "--preview: installs the preview from releases/download/preview, https only"
+check 'grep -qxF "This is a preview build, not a release. To go back to the latest release: curl -fsSL https://hermitcrab.sh/install.sh | sh" "$work/out-opt-preview"' \
+    "--preview: says to go back with the plain line"
+install_with "$work/out-back"
+install_with "$work/out-opt-wins" HERMITCRAB_VERSION=1.2.3 -- --preview
+check '[ "$(installed)" = "$preview_version" ] && ! grep -q v1.2.3 "$FAKE_LOG"' "--preview wins over HERMITCRAB_VERSION=1.2.3"
+install_with "$work/out-back"
+check '[ "$(installed)" = "hermitcrab 0.2.1" ]' "the plain line after --preview installs the release again"
+
 # 3. A preview being replaced: the new SHA256SUMS beside an old archive.
 mkdir -p "$work/github/download/preview-old"
 pack "$work/github/download/preview-old" "$release_bin"
@@ -143,13 +164,32 @@ for v in 1.2.3 v1.2.3; do
     install_with "$work/out-$v" HERMITCRAB_VERSION=$v
     check '[ "$(installed)" = "hermitcrab 1.2.3" ] && [ "$(head -n 1 "$FAKE_LOG")" = "=https $releases/download/v1.2.3/SHA256SUMS" ]' \
         "HERMITCRAB_VERSION=$v: installs from releases/download/v1.2.3"
+    install_with "$work/out-opt-$v" -- --version "$v"
+    check '[ "$(installed)" = "hermitcrab 1.2.3" ] && [ "$(head -n 1 "$FAKE_LOG")" = "=https $releases/download/v1.2.3/SHA256SUMS" ]' \
+        "--version $v: installs from releases/download/v1.2.3"
 done
+install_with "$work/out-opt-version-wins" HERMITCRAB_VERSION=preview -- --version 1.2.3
+check '[ "$(installed)" = "hermitcrab 1.2.3" ] && ! grep -q preview "$FAKE_LOG" "$work/out-opt-version-wins"' \
+    "--version 1.2.3 wins over HERMITCRAB_VERSION=preview"
 
 # 5. A release base for testing wins over the variable.
 pack "$work/local" "$(stand_in 9.9.9)"
 install_with "$work/out-base" HERMITCRAB_VERSION=preview HERMITCRAB_RELEASE_BASE="file://$work/local"
 check '[ "$(installed)" = "hermitcrab 9.9.9" ] && ! grep -q preview "$FAKE_LOG"' \
     "HERMITCRAB_RELEASE_BASE with HERMITCRAB_VERSION=preview: the base is used"
+
+# 8. Refused before anything is downloaded.
+refused() { # refused <name> <message> option...
+    name=$1 message=$2; shift 2
+    if install_with "$work/out-refused" -- "$@"; then fail "$name: exited 0"; else pass "$name: exits non-zero"; fi
+    if grep -qxF "hermitcrab install: $message" "$work/out-refused"; then pass "$name: says '$message'"; else fail "$name: says '$message' (said: $(cat "$work/out-refused"))"; fi
+    check '[ ! -s "$FAKE_LOG" ] && [ "$(installed)" = "hermitcrab 9.9.9" ]' "$name: downloads nothing, installs nothing"
+}
+refused "an unknown option" "unknown option --bogus. The options are --preview and --version VERSION." --bogus
+refused "a value with no option" "unknown option 1.2.3. The options are --preview and --version VERSION." 1.2.3
+refused "--version with no version" "--version needs a version, e.g. --version 1.2.3." --version
+refused "--version followed by an option" "--version needs a version, e.g. --version 1.2.3." --version --preview
+refused "--preview with --version" "--preview and --version can't be used together." --preview --version 1.2.3
 
 echo
 if [ "$failures" -eq 0 ]; then echo "All passed."; else echo "$failures failed."; fi

@@ -362,7 +362,7 @@ jobs:
 
   # The rolling prerelease tagged `preview`, replaced by each preview build, under the same asset names as a release, so
   # https://github.com/hermitcrab-sh/hermitcrab/releases/download/preview/<name> is always the newest preview and
-  # `HERMITCRAB_VERSION=preview` installs it. Gated like a release: on the tests, the smoke tests, the asset check and
+  # the installers' `--preview` installs it. Gated like a release: on the tests, the smoke tests, the asset check and
   # the checksums. publish-preview.sh has the order of the swap, which keeps the old preview whole until the new one is
   # uploaded and checked, and lets a failed run be re-run.
   preview:

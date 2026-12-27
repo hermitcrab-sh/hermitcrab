@@ -141,11 +141,11 @@ A preview build is HermitCrab as it stands, before a release, built by the same 
 published so it can be installed on a real Mac or Windows PC:
 
 ```bash
-curl -fsSL https://hermitcrab.sh/install.sh | HERMITCRAB_VERSION=preview sh
+curl -fsSL https://hermitcrab.sh/install.sh | sh -s -- --preview
 ```
 
 ```powershell
-try { $env:HERMITCRAB_VERSION = 'preview'; irm https://hermitcrab.sh/install.ps1 | iex } finally { $env:HERMITCRAB_VERSION = $null }
+& ([scriptblock]::Create((irm https://hermitcrab.sh/install.ps1))) -Preview
 ```
 
 The install page's [Preview builds](https://hermitcrab.sh/docs/install/#preview-builds) section has these, the
@@ -154,7 +154,7 @@ downloads, and how to go back to the release (the ordinary install line).
 There is one preview at a time: the GitHub prerelease tagged `preview`, which each preview build replaces, with the
 same five asset names as a release, so `https://github.com/hermitcrab-sh/hermitcrab/releases/download/preview/<name>`
 is always the newest. It is always a prerelease and never the latest release, so `releases/latest`, the website's
-ordinary links and an install without `HERMITCRAB_VERSION=preview` never see it.
+ordinary links and an install without `--preview` (or `HERMITCRAB_VERSION=preview`) never see it.
 
 ### Publishing one
 

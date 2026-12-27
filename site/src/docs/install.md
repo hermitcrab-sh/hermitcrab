@@ -140,9 +140,9 @@ On Windows, in PowerShell:
 ```
 
 These run the same installers as above, with the same checksum check, but download from the
-[preview release]({{ site.preview.releaseUrl }}) instead of the latest one. The Windows line sets
-`HERMITCRAB_VERSION` only while it runs, so the ordinary install line still installs the release afterwards. When
-there's no preview build, the installer says so and installs nothing.
+[preview release]({{ site.preview.releaseUrl }}) instead of the latest one. Neither line sets anything that stays,
+so the ordinary install line still installs the release afterwards. When there's no preview build, the installer
+says so and installs nothing.
 
 To see which build you have:
 

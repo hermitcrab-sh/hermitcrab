@@ -2,28 +2,41 @@
 #
 #   irm https://hermitcrab.sh/install.ps1 | iex
 #
+# or, for the newest preview build, an untested build from before a release:
+#
+#   & ([scriptblock]::Create((irm https://hermitcrab.sh/install.ps1))) -Preview
+#
 # It downloads the archive for this PC (hermitcrab-win-x64.zip or hermitcrab-win-arm64.zip) from HermitCrab's GitHub
 # Releases, checks it against the release's SHA256SUMS, puts hermitcrab.exe and the ConPTY files beside it in
 # %LOCALAPPDATA%\Programs\HermitCrab, adds that folder to the user's PATH if it isn't on it, and offers to set the PC up
 # (opening HermitCrab, or `hermitcrab setup` with HERMITCRAB_SETUP_ARGS). Running it again upgrades in place, even
 # while hermitcrab is running. See docs/installing.md.
 #
+# Parameters, given as above or after -File install.ps1:
+#   -Preview                   install the newest preview build instead of the latest release
+#   -Version VERSION           install this version (1.2.3, or v1.2.3) instead of the latest release
+#
 # Environment:
-#   HERMITCRAB_VERSION         a version to install (1.2.3, or v1.2.3) instead of the latest release, or preview: the
-#                              newest preview build, an untested build from before a release. A variable set in the
-#                              session stays set; the installer says how to clear it when it installs a preview
+#   HERMITCRAB_VERSION         a version to install, as -Version, or preview, as -Preview; a parameter wins over it. A
+#                              variable set in the session stays set; the installer says how to clear it when it
+#                              installs a preview
 #   HERMITCRAB_INSTALL_DIR     the folder for hermitcrab.exe and its files (default %LOCALAPPDATA%\Programs\HermitCrab)
 #   HERMITCRAB_SETUP           1: run `hermitcrab setup` without asking; 0: don't offer to set the PC up
 #   HERMITCRAB_SETUP_ARGS      arguments for `hermitcrab setup`, e.g. the spec repo to clone; without them, a yes
 #                              opens HermitCrab, whose first run asks for the repo
 #   HERMITCRAB_NO_MODIFY_PATH  1: don't change the user's PATH
 #   HERMITCRAB_RELEASE_BASE    for testing: a folder URL (http:, https: or file:) holding the archives and SHA256SUMS
-#                              directly, used instead of GitHub; HERMITCRAB_VERSION is then ignored
+#                              directly, used instead of GitHub; -Preview, -Version and HERMITCRAB_VERSION are then
+#                              ignored
 #
-# Everything is inside one script block, run on the last line: `iex` parses the whole download first, so one cut short
-# runs nothing, and nothing it defines is left behind in the session. It never calls `exit` when run through `iex`,
-# which would close the window; run as a file (powershell -ExecutionPolicy Bypass -File install.ps1) it exits non-zero
-# on failure.
+# Everything is inside one script block, run on the last line: `iex` and [scriptblock]::Create parse the whole download
+# first, so one cut short runs nothing, and nothing it defines is left behind in the session. It never calls `exit`
+# when run from a prompt, through `iex` or the -Preview line, which would close the window; run as a file
+# (powershell -ExecutionPolicy Bypass -File install.ps1) it exits non-zero on failure.
+
+# `iex` runs this in the session's own scope, where a parameter's variable would replace the user's variable of that
+# name: so these have names of their own, and the block below removes them before anything else.
+param([Alias('Preview')] [switch] $HermitCrabPreview, [Alias('Version')] [string] $HermitCrabVersion)
 
 & {
     Set-StrictMode -Version 3.0
@@ -31,9 +44,20 @@
     # Windows PowerShell's progress bar makes Invoke-WebRequest and Expand-Archive many times slower.
     $ProgressPreference = 'SilentlyContinue'
 
+    # The parameters, and whatever else was given (which is refused), from the scope this script was run in. -Version
+    # given an empty value is refused too, so it's told apart from no -Version.
+    $bound = Get-Variable -Name PSBoundParameters -Scope 1 -ValueOnly -ErrorAction Ignore
+    $option = @{
+        Preview = [bool] (Get-Variable -Name HermitCrabPreview -Scope 1 -ValueOnly -ErrorAction Ignore)
+        Version = "$(Get-Variable -Name HermitCrabVersion -Scope 1 -ValueOnly -ErrorAction Ignore)"
+        VersionGiven = $bound -is [Collections.IDictionary] -and @($bound.Keys) -contains 'HermitCrabVersion'
+        Unknown = @(foreach ($given in (Get-Variable -Name args -Scope 1 -ValueOnly -ErrorAction Ignore)) { $given })
+    }
+    Remove-Variable -Name HermitCrabPreview, HermitCrabVersion -Scope 1 -ErrorAction Ignore
+
     $releases = 'https://github.com/hermitcrab-sh/hermitcrab/releases'
-    # Empty when iex runs it from a prompt; the script's path when it runs as a file (or the calling script's, when
-    # a script runs it through iex, which then stops that script on a failure too).
+    # Empty when iex or the -Preview line runs it from a prompt; the script's path when it runs as a file (or the
+    # calling script's, when a script runs it one of those ways, which then stops that script on a failure too).
     $runAsFile = [bool] $PSCommandPath
     # The exit code, kept here rather than returned: a function's output is captured by whatever assigns it, and that
     # would capture hermitcrab's own screen too.
@@ -196,6 +220,12 @@
     }
 
     function Install-HermitCrab {
+        if ($option.Unknown.Count) { Fail "unknown parameter $($option.Unknown[0]). The parameters are -Preview and -Version VERSION." }
+        if ($option.VersionGiven -and -not $option.Version) { Fail "-Version needs a version, e.g. -Version 1.2.3." }
+        if ($option.Preview -and $option.VersionGiven) { Fail "-Preview and -Version can't be used together." }
+        $version = "$env:HERMITCRAB_VERSION"
+        if ($option.Preview) { $version = 'preview' } elseif ($option.Version) { $version = $option.Version }
+
         $target = Get-Rid
         if (-not $env:LOCALAPPDATA) { Fail "LOCALAPPDATA isn't set." }
 
@@ -208,7 +238,7 @@
         }
 
         $asset = "hermitcrab-$target.zip"
-        $version = "$env:HERMITCRAB_VERSION" -replace '^v', ''
+        $version = $version -replace '^v', ''
         $schemes = @('https')
         $preview = $false
         if ($env:HERMITCRAB_RELEASE_BASE) {
@@ -229,13 +259,17 @@
             $what = 'the latest HermitCrab'
         }
 
+        # The line that installs the latest release, clearing HERMITCRAB_VERSION first when it's set in this window.
+        $latestLine = 'irm https://hermitcrab.sh/install.ps1 | iex'
+        if ($env:HERMITCRAB_VERSION) { $latestLine = "`$env:HERMITCRAB_VERSION = `$null; $latestLine" }
+
         $work = Join-Path ([IO.Path]::GetTempPath()) "hermitcrab-$([Guid]::NewGuid().ToString('N'))"
         New-Item -ItemType Directory -Path $work | Out-Null
         try {
             $missing = "there's no $asset in $base; see $releases for the releases there are."
             $mismatch = ''
             if ($preview) {
-                $missing = "there's no preview build to install right now. To install the latest release instead: `$env:HERMITCRAB_VERSION = `$null; irm https://hermitcrab.sh/install.ps1 | iex"
+                $missing = "there's no preview build to install right now. To install the latest release instead: $latestLine"
                 # Each preview build replaces the last; an install that catches the swap gets one file of each.
                 $mismatch = ' A preview being replaced can do this: try again in a minute.'
             }
@@ -280,8 +314,7 @@
         if ($LASTEXITCODE -ne 0) { Fail "$bin was installed but doesn't run: $installed" }
         Say "Installed $installed to $bin"
         if ($preview) {
-            # $env:HERMITCRAB_VERSION may still be set in this window, so going back clears it first.
-            Say "This is a preview build, not a release. To go back to the latest release: `$env:HERMITCRAB_VERSION = `$null; irm https://hermitcrab.sh/install.ps1 | iex"
+            Say "This is a preview build, not a release. To go back to the latest release: $latestLine"
         }
         Add-ToPath $dir
         Invoke-Setup $bin

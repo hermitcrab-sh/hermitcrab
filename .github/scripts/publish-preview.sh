@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Publishes a checked dist folder (check-release-assets.sh) as the rolling GitHub prerelease tagged `preview`, which
-# `HERMITCRAB_VERSION=preview` installs (docs/releasing.md#preview-builds). Each preview replaces the one before, under
+# the installers' --preview installs (docs/releasing.md#preview-builds). Each preview replaces the one before, under
 # the same five asset names a release has, so .../releases/download/preview/<name> is always the newest preview. It is
 # always a prerelease and never latest, so .../releases/latest/... and an ordinary install never see it.
 #
@@ -81,13 +81,13 @@ cat >"$notes" <<EOF
 To install it, on a Mac:
 
 \`\`\`sh
-curl -fsSL https://hermitcrab.sh/install.sh | HERMITCRAB_VERSION=preview sh
+curl -fsSL https://hermitcrab.sh/install.sh | sh -s -- --preview
 \`\`\`
 
 On Windows, in PowerShell:
 
 \`\`\`powershell
-try { \$env:HERMITCRAB_VERSION = 'preview'; irm https://hermitcrab.sh/install.ps1 | iex } finally { \$env:HERMITCRAB_VERSION = \$null }
+& ([scriptblock]::Create((irm https://hermitcrab.sh/install.ps1))) -Preview
 \`\`\`
 
 To go back to the released version, run the ordinary install line from https://hermitcrab.sh/docs/install/.

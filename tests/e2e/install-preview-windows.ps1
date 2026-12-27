@@ -1,6 +1,6 @@
-# Tests which release install/install.ps1 downloads for each HERMITCRAB_VERSION, the preview build above all, without
-# GitHub, in each PowerShell there is (Windows PowerShell 5.1, PowerShell 7). In a new PowerShell per run, a function
-# named Invoke-WebRequest (which PowerShell calls before the cmdlet of that name) serves
+# Tests which release install/install.ps1 downloads for each parameter and HERMITCRAB_VERSION, the preview build above
+# all, without GitHub, in each PowerShell there is (Windows PowerShell 5.1, PowerShell 7). In a new PowerShell per run,
+# a function named Invoke-WebRequest (which PowerShell calls before the cmdlet of that name) serves
 # https://github.com/hermitcrab-sh/hermitcrab/releases/... from a local folder, failing with a 404 for what isn't there
 # as the cmdlet does, and records each URL. Everything after the download (the checksum check, unpacking, installing,
 # --version) is the installer's own. The archives hold a stand-in hermitcrab.exe, compiled here with the .NET
@@ -8,12 +8,22 @@
 #
 #   1. No preview there: $LASTEXITCODE 1, says there's no preview build and how to install the release; nothing
 #      installed; the session goes on.
-#   2. The install page's line, try { $env:HERMITCRAB_VERSION = 'preview'; ... | iex } finally { ... = $null }:
-#      downloads from releases/download/preview, installs that build, says how to go back, and leaves the variable unset.
+#   2. The preview line from before -Preview, still in release notes,
+#      try { $env:HERMITCRAB_VERSION = 'preview'; ... | iex } finally { ... = $null }: downloads from
+#      releases/download/preview, installs that build, says how to go back, and leaves the variable unset.
 #   3. Going back: the plain line in the same window installs the latest release.
 #   4. A preview whose archive doesn't match SHA256SUMS (as one being replaced can): exit 1, nothing changed.
 #   5. 1.2.3 and v1.2.3: releases/download/v1.2.3.
 #   6. HERMITCRAB_RELEASE_BASE with HERMITCRAB_VERSION=preview: the base wins, as documented.
+#   7. The install page's line, & ([scriptblock]::Create(...)) -Preview: the preview, as 2, saying to go back with the
+#      plain line; nothing left in the session (no $HermitCrabPreview or $HermitCrabVersion, the session's own $Version
+#      untouched); the plain line then installs the release. -Preview wins over HERMITCRAB_VERSION=1.2.3, and the line
+#      to go back then clears the variable. As a script file, -Preview and -Version 1.2.3; -Version wins over the
+#      variable. The plain line run by a script or a function that was given arguments of its own (-Preview among
+#      them) still installs the release, and those arguments are still there afterwards.
+#   8. An unknown parameter, -Preview with -Version, -Version '' or $undefined, and -Version with no value:
+#      $LASTEXITCODE 1 (or PowerShell's own refusal), says why, downloads nothing; the session goes on.
+# Every run checks the session's own $Version is untouched afterwards.
 # Into throwaway folders with HERMITCRAB_NO_MODIFY_PATH=1, so the user's PATH isn't touched.
 #
 # Needs: Windows. Usage: powershell -ExecutionPolicy Bypass -File tests/e2e/install-preview-windows.ps1  (exit 0 pass)
@@ -83,24 +93,38 @@ $shells = @('powershell') + @(if (Get-Command pwsh -ErrorAction SilentlyContinue
 $log = Join-Path $root 'requests.log'
 
 # Run <shell> <lines>: a new PowerShell with the fake, the test's variables, and <lines>, where INSTALL stands for
-# `irm https://hermitcrab.sh/install.ps1 | iex` (the installer read from disk instead). Returns the output, the requests
-# it made, and what it printed as its last lines: $LASTEXITCODE and HERMITCRAB_VERSION after it ran.
+# `irm https://hermitcrab.sh/install.ps1 | iex`, SCRIPTBLOCK for `& ([scriptblock]::Create((irm .../install.ps1)))`
+# (the installer read from disk instead), and FILE for the script file run in this session. Returns the output, the
+# requests it made, and what it printed as its last lines: $LASTEXITCODE, HERMITCRAB_VERSION after it ran, and what
+# the session has of the parameters' variables and of its own $Version.
 function Run([string] $shell, [string] $dir, [string] $lines) {
-    $installLine = "(Get-Content -Raw -LiteralPath '$Installer') | iex"
+    $stands = @{
+        INSTALL = "(Get-Content -Raw -LiteralPath '$Installer') | iex"
+        SCRIPTBLOCK = "& ([scriptblock]::Create((Get-Content -Raw -LiteralPath '$Installer')))"
+        FILE = "& '$Installer'"
+    }
+    # In one pass, so a word in the installer's path isn't replaced in turn.
+    $expanded = [regex]::Replace($lines, '\b(INSTALL|SCRIPTBLOCK|FILE)\b', [Text.RegularExpressions.MatchEvaluator] { param($m) $stands[$m.Value] })
     $script = @"
 $fake
 `$env:HERMITCRAB_INSTALL_DIR = '$dir'; `$env:HERMITCRAB_SETUP = '0'; `$env:HERMITCRAB_NO_MODIFY_PATH = '1'
 `$env:HERMITCRAB_VERSION = `$null; `$env:HERMITCRAB_RELEASE_BASE = `$null
-$($lines.Replace('INSTALL', $installLine))
+`$Version = 'mine'
+$expanded
 "code=`$LASTEXITCODE"
 "after=[`$env:HERMITCRAB_VERSION]"
+"left=[`$(@(Get-Variable -Name HermitCrabPreview, HermitCrabVersion -ErrorAction Ignore | ForEach-Object Name) -join ',')] version=[`$Version]"
 "@
     $file = Join-Path $root 'run.ps1'
     Set-Content -LiteralPath $file -Value $script -Encoding UTF8
     if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log }
     $env:FAKE_ROOT = $github; $env:FAKE_LOG = $log
-    $out = (& $shell -NoProfile -ExecutionPolicy Bypass -File $file 2>&1 | Out-String)
+    # Windows PowerShell makes a child's stderr, with 2>&1, a terminating error under Stop.
+    $ErrorActionPreference = 'Continue'
+    try { $out = (& $shell -NoProfile -ExecutionPolicy Bypass -File $file 2>&1 | Out-String) }
+    finally { $ErrorActionPreference = 'Stop' }
     $requests = @(if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log })
+    Check ($out.Contains('left=[] version=[mine]')) "$shell, ${lines}: nothing left in the session, its own `$Version untouched"
     @{ Out = $out; Requests = $requests; Code = if ($out -match 'code=(\d+)') { [int] $Matches[1] } else { -1 } }
 }
 function Installed([string] $dir) {
@@ -111,7 +135,7 @@ function Installed([string] $dir) {
 try {
     Pack (Join-Path $github 'latest\download') '0.2.1'
     Pack (Join-Path $github 'download\v1.2.3') '1.2.3'
-    # The site's line for a preview, word for word but for INSTALL.
+    # The preview line from before -Preview, word for word but for INSTALL: release notes and people's notes have it.
     $previewLine = "try { `$env:HERMITCRAB_VERSION = 'preview'; INSTALL } finally { `$env:HERMITCRAB_VERSION = `$null }"
 
     foreach ($shell in $shells) {
@@ -164,6 +188,63 @@ try {
         Pack $local '9.9.9'
         $r = Run $shell $dir "`$env:HERMITCRAB_RELEASE_BASE = '$(([Uri] $local).AbsoluteUri)'; `$env:HERMITCRAB_VERSION = 'preview'; INSTALL"
         Check ((Installed $dir) -eq 'hermitcrab 9.9.9' -and $r.Requests.Count -eq 0) "$shell, HERMITCRAB_RELEASE_BASE with HERMITCRAB_VERSION=preview: the base is used"
+
+        Write-Host "== $shell 7. the parameters"
+        # 4 left a mismatched archive there.
+        Pack $previewDir '0.2.2-preview.57'
+        $plainBack = 'To go back to the latest release: irm https://hermitcrab.sh/install.ps1 | iex'
+        $r = Run $shell $dir 'SCRIPTBLOCK -Preview'
+        Write-Host $r.Out
+        Check ($r.Code -eq 0) "$shell, -Preview: `$LASTEXITCODE 0 (got $($r.Code))"
+        Check ((Installed $dir) -eq 'hermitcrab 0.2.2-preview.57') "$shell, -Preview: installs the preview ($(Installed $dir))"
+        Check (($r.Requests -join ' ') -eq "$releases/download/preview/SHA256SUMS $releases/download/preview/$asset") "$shell, -Preview: downloads from releases/download/preview ($($r.Requests -join ' '))"
+        Check ($r.Out.Contains($plainBack)) "$shell, -Preview: says to go back with the plain line"
+        Check ($r.Out -match 'after=\[\]') "$shell, -Preview: HERMITCRAB_VERSION is still unset"
+        $r = Run $shell $dir 'SCRIPTBLOCK -Preview; INSTALL'
+        Check ((Installed $dir) -eq 'hermitcrab 0.2.1' -and $r.Requests[-1] -eq "$releases/latest/download/$asset") "$shell, the plain line after -Preview installs the release ($(Installed $dir))"
+        $r = Run $shell $dir "`$env:HERMITCRAB_VERSION = '1.2.3'; SCRIPTBLOCK -Preview"
+        Check ((Installed $dir) -eq 'hermitcrab 0.2.2-preview.57' -and -not ($r.Requests -match 'v1\.2\.3')) "$shell, -Preview wins over HERMITCRAB_VERSION=1.2.3"
+        Check ($r.Out.Contains('To go back to the latest release: $env:HERMITCRAB_VERSION = $null; irm https://hermitcrab.sh/install.ps1 | iex')) "$shell, -Preview with the variable set: the line to go back clears it"
+        $r = Run $shell $dir 'FILE -Preview'
+        Check ($r.Code -eq 0 -and (Installed $dir) -eq 'hermitcrab 0.2.2-preview.57' -and $r.Out.Contains($plainBack)) "$shell, as a file, -Preview: installs the preview (got $($r.Code))"
+        $r = Run $shell $dir "`$env:HERMITCRAB_VERSION = 'preview'; FILE -Version 1.2.3"
+        Check ($r.Code -eq 0 -and (Installed $dir) -eq 'hermitcrab 1.2.3' -and $r.Requests[0] -eq "$releases/download/v1.2.3/SHA256SUMS") "$shell, as a file, -Version 1.2.3 wins over HERMITCRAB_VERSION=preview (got $($r.Code))"
+        # iex can't pass arguments: those of the script or function running the plain line must not reach the
+        # installer, and must still be there after it.
+        $withArgs = Join-Path $root 'with-args.ps1'
+        Set-Content -LiteralPath $withArgs -Value @"
+param([string] `$Version)
+(Get-Content -Raw -LiteralPath '$Installer') | iex
+"script still has version=[`$Version] args=[`$(`$args -join ' ')]"
+"@
+        foreach ($case in @(
+                @{ Name = 'a script'; Line = "& '$withArgs' -Version 9 -Preview extra"; Kept = 'script still has version=[9] args=[-Preview extra]' },
+                @{ Name = 'a function'; Line = 'function Test-It { INSTALL; "function still has args=[$($args -join '' '')]" }; Test-It -Preview -Version 1.2.3'; Kept = 'function still has args=[-Preview -Version 1.2.3]' })) {
+            # From the preview, so installing the release shows.
+            $r = Run $shell $dir 'SCRIPTBLOCK -Preview'
+            $r = Run $shell $dir $case.Line
+            Write-Host $r.Out
+            Check ($r.Code -eq 0 -and (Installed $dir) -eq 'hermitcrab 0.2.1' -and $r.Requests[-1] -eq "$releases/latest/download/$asset") "$shell, the plain line in $($case.Name) given arguments of its own: installs the release (got $($r.Code))"
+            Check ($r.Out -notmatch 'unknown parameter') "$shell, the plain line in $($case.Name) given arguments of its own: not refused"
+            Check ($r.Out.Contains($case.Kept)) "$shell, the plain line in $($case.Name) given arguments of its own: they are still there"
+        }
+
+        Write-Host "== $shell 8. refused"
+        foreach ($case in @(
+                @{ Line = 'SCRIPTBLOCK -Bogus'; Says = 'hermitcrab install: unknown parameter -Bogus. The parameters are -Preview and -Version VERSION.' },
+                @{ Line = 'SCRIPTBLOCK -Preview -Version 1.2.3'; Says = "hermitcrab install: -Preview and -Version can't be used together." },
+                @{ Line = 'FILE -Preview -Version 1.2.3'; Says = "hermitcrab install: -Preview and -Version can't be used together." },
+                @{ Line = "SCRIPTBLOCK -Version ''"; Says = 'hermitcrab install: -Version needs a version, e.g. -Version 1.2.3.' },
+                @{ Line = 'SCRIPTBLOCK -Version $undefined'; Says = 'hermitcrab install: -Version needs a version, e.g. -Version 1.2.3.' },
+                @{ Line = "FILE -Version ''"; Says = 'hermitcrab install: -Version needs a version, e.g. -Version 1.2.3.' })) {
+            $r = Run $shell $dir "$($case.Line); 'session alive'"
+            Check ($r.Code -eq 1 -and $r.Out.Contains($case.Says) -and $r.Out -match 'session alive') "$shell, $($case.Line): `$LASTEXITCODE 1, says so, the session goes on (got $($r.Code)): $($case.Says)"
+            Check ($r.Requests.Count -eq 0 -and (Installed $dir) -eq 'hermitcrab 0.2.1') "$shell, $($case.Line): downloads nothing, installs nothing"
+        }
+        # PowerShell's own binder refuses a missing value, before the installer runs.
+        $r = Run $shell $dir "SCRIPTBLOCK -Version; 'session alive'"
+        Check ($r.Out -match "Missing an argument for parameter 'HermitCrabVersion'" -and $r.Out -match 'session alive') "$shell, -Version with no version: refused, the session goes on"
+        Check ($r.Requests.Count -eq 0 -and (Installed $dir) -eq 'hermitcrab 0.2.1') "$shell, -Version with no version: downloads nothing, installs nothing"
     }
 } finally {
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
