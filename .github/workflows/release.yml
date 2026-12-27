@@ -4,7 +4,9 @@ name: Release
 #
 # Trigger: `shiprig release` bumps <Version> in src/HermitCrab.Cli/HermitCrab.Cli.csproj, commits, tags v<version>
 # and pushes (.changeset/release.jsonc); the tag lands here. Run by hand (workflow_dispatch) it builds, smoke-tests and
-# uploads the archives as a workflow artifact, and releases nothing: a rehearsal.
+# uploads the archives as a workflow artifact, and releases nothing: a rehearsal. Run by hand with `preview` ticked, from
+# any branch, it builds the same way, stamped <patch+1>-preview.<run number>, and replaces the rolling prerelease tagged
+# `preview` (docs/releasing.md#preview-builds), which never becomes the latest release.
 #
 # What a release carries, under names with no version in them, so that
 # https://github.com/hermitcrab-sh/hermitcrab/releases/latest/download/<name> always serves the newest (the website's
@@ -16,12 +18,17 @@ name: Release
 #   hermitcrab-win-arm64.zip      the same for Arm64 Windows
 #   SHA256SUMS                    the SHA-256 of every archive, which the installers check
 #
-# No secrets: the release job writes to this repository with the workflow's own GITHUB_TOKEN.
+# No secrets: the release and preview jobs write to this repository with the workflow's own GITHUB_TOKEN.
 
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      preview:
+        description: 'Publish this build as the preview prerelease (from any branch). Unticked: a rehearsal that publishes nothing.'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -43,6 +50,7 @@ jobs:
     outputs:
       version: ${{ steps.cfg.outputs.version }}
       publish: ${{ steps.cfg.outputs.publish }}
+      preview: ${{ steps.cfg.outputs.preview }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -63,26 +71,31 @@ jobs:
             echo "::error::tag $GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main"; exit 1; }
 
       # The csproj is the version's only home; the tag has to agree with it, or the binaries would report one version
-      # while the release is named for another.
+      # while the release is named for another. A preview is stamped from it (0.2.1 gives 0.2.2-preview.<run>), and
+      # the stamp is passed to every publish rather than committed.
       - name: Read the version, check the tag
         id: cfg
         shell: bash
+        env:
+          PREVIEW: ${{ github.event_name == 'workflow_dispatch' && inputs.preview }}
         run: |
           version="$(dotnet msbuild "$CLI_PROJECT" -getProperty:Version)"
           [ -n "$version" ] || { echo "::error::no <Version> in $CLI_PROJECT"; exit 1; }
+          publish=false
+          preview=false
           if [ "$GITHUB_EVENT_NAME" = "push" ]; then
             [ "$GITHUB_REF_NAME" = "v$version" ] || {
               echo "::error::tag $GITHUB_REF_NAME does not match <Version>$version</Version> in $CLI_PROJECT"; exit 1; }
             publish=true
-          else
-            publish=false
+          elif [ "$PREVIEW" = "true" ]; then
+            version="$(.github/scripts/preview-version.sh "$version" "$GITHUB_RUN_NUMBER")"
+            preview=true
           fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "publish=$publish" >> "$GITHUB_OUTPUT"
-          echo "Version=$version  Publish=$publish"
+          { echo "version=$version"; echo "publish=$publish"; echo "preview=$preview"; } >> "$GITHUB_OUTPUT"
+          echo "Version=$version  Publish=$publish  Preview=$preview"
 
   # A release is what every new install downloads, so the suite runs here rather than trusting that main was green. On
-  # macOS, where the suite is developed and known to pass.
+  # macOS, where the suite is developed and known to pass. A preview waits on it too.
   test:
     name: Test
     runs-on: macos-latest
@@ -115,12 +128,16 @@ jobs:
         with:
           global-json-file: global.json
 
-      # Native AOT compiles only for the OS it runs on; PublishAot is set in the csproj.
+      # Native AOT compiles only for the OS it runs on; PublishAot is set in the csproj. The version job's version is
+      # the csproj's for a release, and the stamped one for a preview.
       - name: Publish
         shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           for rid in $RIDS; do
-            dotnet publish "$CLI_PROJECT" --configuration Release --runtime "$rid" -p:ContinuousIntegrationBuild=true
+            dotnet publish "$CLI_PROJECT" --configuration Release --runtime "$rid" -p:ContinuousIntegrationBuild=true \
+              "-p:Version=$VERSION"
           done
 
       - name: Smoke test
@@ -200,11 +217,14 @@ jobs:
           global-json-file: global.json
 
       # WindowsAot.targets lets Vanara's two known trim warnings through, as warnings (docs/windows.md); any other
-      # trim warning still fails the publish.
+      # trim warning still fails the publish. Stamped with the version job's version, as on macOS.
       - name: Publish
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           foreach ($rid in $env:RIDS -split ' ') {
-            dotnet publish $env:CLI_PROJECT --configuration Release --runtime $rid -p:ContinuousIntegrationBuild=true
+            dotnet publish $env:CLI_PROJECT --configuration Release --runtime $rid -p:ContinuousIntegrationBuild=true `
+              "-p:Version=$env:VERSION"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
 
@@ -289,7 +309,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write   # to create the release and upload its assets; the only job that writes
+      contents: write   # to create the release and upload its assets; with the preview job, the only jobs that write
     steps:
       # For the changelog, which holds the release notes.
       - uses: actions/checkout@v7
@@ -301,22 +321,10 @@ jobs:
           path: dist
 
       # Exactly the asset contract, and checksums that match what was built: each build job's lines, joined into the
-      # one SHA256SUMS the installers read.
+      # one SHA256SUMS the installers read. The preview job runs the same check.
       - name: Check the assets
         shell: bash
-        run: |
-          ls -l dist
-          for name in SHA256SUMS.macos SHA256SUMS.windows; do
-            [ -f "dist/$name" ] || { echo "::error::missing $name"; exit 1; }
-          done
-          cat dist/SHA256SUMS.macos dist/SHA256SUMS.windows > dist/SHA256SUMS
-          rm dist/SHA256SUMS.macos dist/SHA256SUMS.windows
-          cat dist/SHA256SUMS
-          for name in hermitcrab-osx-arm64.tar.gz hermitcrab-osx-x64.tar.gz hermitcrab-win-x64.zip hermitcrab-win-arm64.zip; do
-            [ -f "dist/$name" ] || { echo "::error::missing $name"; exit 1; }
-            grep -q "  $name\$" dist/SHA256SUMS || { echo "::error::SHA256SUMS has no line for $name"; exit 1; }
-          done
-          (cd dist && sha256sum -c SHA256SUMS)
+        run: .github/scripts/check-release-assets.sh dist
 
       # The version's section of the changelog shiprig wrote, else a plain line.
       - name: Release notes
@@ -351,3 +359,48 @@ jobs:
           fi
           gh release edit "$TAG" --draft=false
           gh release view "$TAG"
+
+  # The rolling prerelease tagged `preview`, replaced by each preview build, under the same asset names as a release, so
+  # https://github.com/hermitcrab-sh/hermitcrab/releases/download/preview/<name> is always the newest preview and
+  # `HERMITCRAB_VERSION=preview` installs it. Gated like a release: on the tests, the smoke tests, the asset check and
+  # the checksums. publish-preview.sh has the order of the swap, which keeps the old preview whole until the new one is
+  # uploaded and checked, and lets a failed run be re-run.
+  preview:
+    name: Publish the preview
+    needs: [version, test, build, build-windows]
+    if: needs.version.outputs.preview == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write   # to replace the preview release and move its tag; the only other job that writes
+    # One preview publishes at a time, whatever branch it was built from. A group of its own, so a preview never waits
+    # on a release or cancels one, nor a release a preview. GitHub keeps one waiting job per group: a third preview
+    # replaces the second while it waits, and the newest wins.
+    concurrency:
+      group: release-preview
+      cancel-in-progress: false
+    steps:
+      # For the scripts.
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-assets-*
+          merge-multiple: true
+          path: dist
+
+      - name: Check the assets
+        shell: bash
+        run: .github/scripts/check-release-assets.sh dist
+
+      - name: Publish the preview
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          REF_NAME: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: .github/scripts/publish-preview.sh dist
