@@ -16,7 +16,7 @@ public sealed class AddItemSettingsViewTests
         var rig = StatusRig.Build();
         var target = rig.Transport;
         target.Target = target.Target with { Os = TargetOs.Windows };
-        target.Expect("pwsh", [], Results.Ok("windows-task-view-off\r\n"));
+        target.Expect("pwsh", [], Results.Ok("windows-task-view-off\r\nwindows-clipboard-sync\r\n"));
         var workspace = new HermitCrab.Engine.Workspace(rig.Workspace.Context with { Target = target.Target }, [], []);
         var form = new AddItemViewModel(new RepoActions(workspace), _ => { });
         await using var window = await XamlHost.OpenContent(() =>
@@ -38,5 +38,12 @@ public sealed class AddItemSettingsViewTests
         screen.Find("Win+Tab").Should().NotBeNull();
         screen.Find("Test-Path").Should().NotBeNull();
         screen.Find("Get-ItemProperty").Should().NotBeNull();
+
+        await XamlHost.Ui(() => { form.Query = "clipboard sync blocked"; });
+        screen = await window.WaitFor("Current Not configured");
+        screen.Find("Cross-device clipboard sync · Blocked").Should().NotBeNull();
+        screen.Find("Windows 11 default Allowed").Should().NotBeNull();
+        screen.Find("on this PC.").Should().NotBeNull();
+        screen.Find("Administrator approval").Should().NotBeNull();
     }
 }
