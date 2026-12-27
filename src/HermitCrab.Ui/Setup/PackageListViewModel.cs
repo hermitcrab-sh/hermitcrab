@@ -36,6 +36,13 @@ public enum PackageRowState
 
     /// <summary>The person dropped it: x brings it back.</summary>
     Skipped,
+
+    /// <summary>Another OS's package whose look couldn't finish (offline, or a source that failed), so finding nothing
+    /// isn't proof there's nothing: never marked with the ones not found.</summary>
+    CouldNotLook,
+
+    /// <summary>Another OS's package to mark as having no version for this OS when the list is added: n takes it back.</summary>
+    Marked,
 }
 
 /// <summary>One name of the list in the review: what it matched, and whether that's added.</summary>
@@ -115,13 +122,15 @@ public sealed partial class PackageListRow(string name) : ObservableObject
         PackageRowState.Refused => "refused",
         PackageRowState.NotFound => "not found",
         PackageRowState.Duplicate => $"same as {SameAs}",
+        PackageRowState.CouldNotLook => "couldn't look",
+        PackageRowState.Marked => "to mark",
         _ => "skipped",
     };
 
     public bool IsReady => State == PackageRowState.Ready;
 
     /// <summary>Shown as a problem: refused, or nothing found.</summary>
-    public bool IsTrouble => State is PackageRowState.Refused or PackageRowState.NotFound;
+    public bool IsTrouble => State is PackageRowState.Refused or PackageRowState.NotFound or PackageRowState.CouldNotLook;
 
     /// <summary>Waiting on the person: a match to choose, or a search to run again.</summary>
     public bool IsOpen => State is PackageRowState.NeedsChoice or PackageRowState.NotSearched;
@@ -254,9 +263,10 @@ public sealed partial class PackageListViewModel : ObservableObject
 
     public bool ShowsHint => !IsBusy && Problem is null;
 
-    public bool ShowsDestinations => Destinations.Count > 1;
+    /// <summary>The For row: not for another OS's packages, whose counterparts go in the same machines' file each.</summary>
+    public bool ShowsDestinations => !IsCounterparts && Destinations.Count > 1;
 
-    public string Title => IsReviewing ? "Add packages from a list" : "List the packages to add";
+    public string Title => IsCounterparts ? CounterpartTitle : IsReviewing ? "Add packages from a list" : "List the packages to add";
 
     public string ChoiceTitle => SelectedRow is { } row ? $"What \"{row.Name}\" means: ↵ picks one" : "";
 
@@ -281,6 +291,11 @@ public sealed partial class PackageListViewModel : ObservableObject
     {
         get
         {
+            if (IsCounterparts)
+            {
+                return CounterpartHint;
+            }
+
             var pairs = Rows.Any(r => r.OffersPair);
             var rows = string.Join(" · ", new[] { "↑↓ move", "↵ choose", "e edit", "x skip", pairs ? "p pair · P all pairs" : null }.OfType<string>());
             var rest = string.Join(" · ", new[] { ShowsDestinations ? "←→ for" : null, $"a add {ReadyCount}", IsSearching ? "esc stop" : "esc back" }.OfType<string>());
@@ -295,9 +310,11 @@ public sealed partial class PackageListViewModel : ObservableObject
         {
             var ready = Rows.Where(r => r.IsReady).SelectMany(r => r.Packages.Select(p => (Package: p, Row: r))).ToList();
             var files = ready.Select(x => DestinationFor(x.Row, x.Package).File).Distinct().ToList();
-            var left = Rows.Count(r => !r.IsReady && r.State is not (PackageRowState.Skipped or PackageRowState.Duplicate or PackageRowState.AlreadyListed));
-            var text = ready.Count == 0 ? "Nothing is ready to add yet."
-                : $"Adds {(ready.Count == 1 ? "1 package" : $"{ready.Count} packages")} to {string.Join(" and ", files)}.";
+            var left = Rows.Count(r => !r.IsReady && r.State is not (PackageRowState.Skipped or PackageRowState.Duplicate or PackageRowState.AlreadyListed or PackageRowState.Marked));
+            var marks = Rows.Count(r => r.State == PackageRowState.Marked);
+            var adds = ready.Count == 0 ? null : $"Adds {(ready.Count == 1 ? "1 package" : $"{ready.Count} packages")} to {string.Join(" and ", files)}.";
+            var text = marks == 0 ? adds ?? "Nothing is ready to add yet."
+                : $"{(adds is null ? "" : adds + " ")}Marks {marks} in {SpecLoader.FileName}.";
             if (Profile is not null && ready.Any(x => x.Package.Ref.Backend == PackageBackend.Mise))
             {
                 text += " mise's config is every machine's.";
@@ -315,7 +332,12 @@ public sealed partial class PackageListViewModel : ObservableObject
         { Packages: [var hit, ..] } => string.Join(" · ", new[] { hit.Name.Equals(hit.Id, StringComparison.OrdinalIgnoreCase) ? hit.Id : $"{hit.Name} ({hit.Id})",
             hit.Ref.SourceLabel, hit.Version, AddItemViewModel.Popularity(hit.Installs), hit.State }.OfType<string>()),
         { State: PackageRowState.NeedsChoice } row => $"No clear match for \"{row.Name}\": ↵ shows what was found.",
+        { State: PackageRowState.NotFound, Original: not null } row => $"Nothing called \"{row.Name}\" for {OsName}: e edits the name, n marks it.",
         { State: PackageRowState.NotFound } row => $"Nothing called \"{row.Name}\": e edits the name, x skips it.",
+        { State: PackageRowState.CouldNotLook } row when row.Name.Trim().Length < PackageSearch.MinimumQuery
+            => $"\"{row.Name}\" is too short to search for: n marks it by hand.",
+        { State: PackageRowState.CouldNotLook } row => $"Couldn't look for {row.Label}'s {OsName} package: ↵ looks again, r all of them.",
+        { State: PackageRowState.Marked } => $"Marked as having no {OsName} version when you add: n takes it back.",
         { State: PackageRowState.NotSearched } => "Not searched: ↵ searches for it.",
         { State: PackageRowState.Skipped } => "Skipped: x brings it back.",
         _ => null,
@@ -327,10 +349,12 @@ public sealed partial class PackageListViewModel : ObservableObject
         : null;
 
     /// <summary>Its third line, when it has a pair: on or off, and the pair's name, id, source and version.</summary>
-    public string? SelectedPair => SelectedRow?.Pair is { } pair ? $"{(SelectedRow.AddsPair ? "[x]" : "[ ]")} {pair.Heading}" : null;
+    public string? SelectedPair => SelectedRow is { Original: { } original } ? $"Beside {original.Entry} in {original.Where.File}, which stays as it is"
+        : SelectedRow?.Pair is { } pair ? $"{(SelectedRow.AddsPair ? "[x]" : "[ ]")} {pair.Heading}" : null;
 
-    /// <summary>Its fourth: who publishes the pair, and its homepage.</summary>
-    public string? SelectedPairDetail => SelectedRow?.Pair?.Detail;
+    /// <summary>Its fourth: who publishes the pair, and its homepage; for another OS's package, why its match is it.</summary>
+    public string? SelectedPairDetail => SelectedRow is { Original: not null } row ? row.Main is null ? null : row.Why ?? "picked by you"
+        : SelectedRow?.Pair?.Detail;
 
     /// <summary>Its fifth: why the pair is offered, why it can't go in, or which earlier name writes it.</summary>
     public string? SelectedPairReason => SelectedRow is { Pair: { } pair } row
@@ -453,10 +477,11 @@ public sealed partial class PackageListViewModel : ObservableObject
         }
     }
 
+    // Another OS's package's name search picks nothing: only pairing's match is picked without asking.
     private void Found(PackageListRow row, PackageMatch match)
     {
         row.Match = match;
-        Use(row, match.Clear);
+        Use(row, row.Original is null ? match.Clear : null);
     }
 
     // The row adds hit (or nothing yet), and its pair is looked for: a name that needs a choice gets one once it's made.
@@ -464,7 +489,7 @@ public sealed partial class PackageListViewModel : ObservableObject
     {
         row.Main = hit;
         Refresh();
-        if (hit is not null && row.Pair is null && _pairs is { } pairs)
+        if (hit is not null && row.Original is null && row.Pair is null && _pairs is { } pairs)
         {
             _lookups.Add(FindPairAsync(pairs, row, hit));
         }
@@ -539,10 +564,12 @@ public sealed partial class PackageListViewModel : ObservableObject
         {
             (PackageRowState.Ready, "ready"), (PackageRowState.NeedsChoice, "need a choice"), (PackageRowState.AlreadyListed, "already listed"),
             (PackageRowState.Duplicate, "repeated"), (PackageRowState.Refused, "refused"), (PackageRowState.NotFound, "not found"),
+            (PackageRowState.CouldNotLook, "couldn't look"), (PackageRowState.Marked, "to mark"),
             (PackageRowState.NotSearched, "not searched"), (PackageRowState.Skipped, "skipped"),
         }.Select(c => (c.State, c.Label, Count: Rows.Count(r => r.State == c.State))).Where(c => c.Count > 0)
             .Select(c => $"{c.Count} {(c is { State: PackageRowState.NeedsChoice, Count: 1 } ? "needs a choice" : c.Label)}");
-        Progress = $"{Rows.Count} {(Rows.Count == 1 ? "name" : "names")}: {string.Join(" · ", counts)}";
+        var noun = IsCounterparts ? Rows.Count == 1 ? "package" : "packages" : Rows.Count == 1 ? "name" : "names";
+        Progress = $"{Rows.Count} {noun}: {string.Join(" · ", counts.Concat(LeftOutCounts))}";
     }
 
     /// <summary>Every row's state, from its match, who the packages are for, and the rows above it: a package two names
@@ -558,8 +585,10 @@ public sealed partial class PackageListViewModel : ObservableObject
             row.SameAs = null;
             row.PairWith = null;
             row.State = row.Skipped ? PackageRowState.Skipped
+                : row.Marked ? PackageRowState.Marked
                 : row.Match is null ? IsSearching ? PackageRowState.Searching : PackageRowState.NotSearched
-                : row.Main is null ? row.Match.Candidates.Count > 0 ? PackageRowState.NeedsChoice : PackageRowState.NotFound
+                : row.Main is null ? row.Match.Candidates.Count > 0 ? PackageRowState.NeedsChoice
+                    : row is { Original: not null, FoundNothing: false } ? PackageRowState.CouldNotLook : PackageRowState.NotFound
                 : PackageRowState.Ready;
             if (row.State == PackageRowState.Ready)
             {
@@ -578,7 +607,12 @@ public sealed partial class PackageListViewModel : ObservableObject
                     }
 
                     var where = row.Packages.Select(p => (Package: p, Destination: DestinationFor(row, p))).ToList();
-                    if (where.Select(w => _actions.AlreadyListed(w.Package, w.Destination)).OfType<string>().FirstOrDefault() is { } listed)
+                    if (row.Original is { } original && Placement(original, row.Main!).Problem is { } unplaced)
+                    {
+                        row.State = PackageRowState.Refused;
+                        row.Problem = unplaced;
+                    }
+                    else if (where.Select(w => _actions.AlreadyListed(w.Package, w.Destination)).OfType<string>().FirstOrDefault() is { } listed)
                     {
                         row.State = PackageRowState.AlreadyListed;
                         row.Problem = listed;
@@ -624,7 +658,8 @@ public sealed partial class PackageListViewModel : ObservableObject
     /// <summary>The file one of <paramref name="row"/>'s packages goes in: its pair's own (the same machines', never
     /// the shared file in place of a profile's), or <see cref="DestinationFor(PackageHit)"/>.</summary>
     private PackageDestination DestinationFor(PackageListRow row, PackageHit package) =>
-        row.Pair is { Destination: { } pairs } pair && ReferenceEquals(package, pair.Hit) ? pairs : DestinationFor(package);
+        row.Original is { } original ? Placement(original, package).Destination ?? DestinationFor(package)
+        : row.Pair is { Destination: { } pairs } pair && ReferenceEquals(package, pair.Hit) ? pairs : DestinationFor(package);
 
     partial void OnDestinationChanged(AddItemOption? value)
     {
@@ -691,6 +726,16 @@ public sealed partial class PackageListViewModel : ObservableObject
             return;
         }
 
+        if (row.State == PackageRowState.CouldNotLook)
+        {
+            if (!IsSearching)
+            {
+                await LookAsync([row]);
+            }
+
+            return;
+        }
+
         if (row.Match.Candidates.Count == 0)
         {
             Rename();
@@ -713,6 +758,7 @@ public sealed partial class PackageListViewModel : ObservableObject
         if (SelectedRow is { } row && SelectedChoice is { } hit)
         {
             row.Skipped = false;
+            row.Marked = false;
             IsChoosing = false;
             Use(row, hit);
         }
@@ -740,6 +786,7 @@ public sealed partial class PackageListViewModel : ObservableObject
         if (SelectedRow is { } row)
         {
             row.Skipped = !row.Skipped;
+            row.Marked = false;
             Refresh();
         }
     }
@@ -786,7 +833,8 @@ public sealed partial class PackageListViewModel : ObservableObject
             return;
         }
 
-        if (IsReviewing)
+        // Another OS's packages have no list to go back to: esc closes.
+        if (IsReviewing && !IsCounterparts)
         {
             IsReviewing = false;
             return;
@@ -802,6 +850,12 @@ public sealed partial class PackageListViewModel : ObservableObject
     {
         if (IsBusy)
         {
+            return;
+        }
+
+        if (IsCounterparts)
+        {
+            await AddCounterpartsAsync();
             return;
         }
 

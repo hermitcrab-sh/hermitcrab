@@ -21,6 +21,9 @@ public sealed record ForeignPackage(CatalogItem Item, PackageRef Package, Packag
     /// (<c>tursodatabase/tap/turso</c> is <c>turso</c>), a WinGet id without its publisher (<c>Mozilla.Firefox</c> is
     /// <c>Firefox</c>, <c>JetBrains.Toolbox.Beta</c> is <c>Toolbox Beta</c>).</summary>
     public string PlainName => Counterparts.PlainName(Package);
+
+    /// <summary>Its key in <see cref="CounterpartCache"/>.</summary>
+    public string Key => Counterparts.Key(Package);
 }
 
 /// <summary>
@@ -112,5 +115,32 @@ public static class Counterparts
 
         var dot = id.IndexOf('.');
         return dot > 0 && dot < id.Length - 1 ? id[(dot + 1)..].Replace('.', ' ') : id;
+    }
+
+    /// <summary>A package's key in <see cref="CounterpartCache"/>: <c>cask:firefox</c>, <c>winget:mozilla.firefox</c>.</summary>
+    public static string Key(PackageRef package) => $"{package.KindLabel switch
+    {
+        "formula" or "cask" or "mise" => package.KindLabel,
+        _ => "winget",
+    }}:{package.Id.ToLowerInvariant()}";
+
+    /// <summary>The package a <see cref="Key"/> names; null when it isn't one.</summary>
+    public static PackageRef? FromKey(string key)
+    {
+        var colon = key.IndexOf(':');
+        if (colon <= 0 || colon == key.Length - 1)
+        {
+            return null;
+        }
+
+        var id = key[(colon + 1)..];
+        return key[..colon] switch
+        {
+            "formula" => new PackageRef(PackageSourceKind.BrewFormula, id),
+            "cask" => new PackageRef(PackageSourceKind.BrewCask, id),
+            "winget" => new PackageRef(PackageSourceKind.Winget, id) { Channel = "winget" },
+            "mise" => new PackageRef(PackageSourceKind.Mise, id),
+            _ => null,
+        };
     }
 }

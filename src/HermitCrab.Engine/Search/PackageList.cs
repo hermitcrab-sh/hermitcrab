@@ -110,7 +110,10 @@ public static partial class PackageList
 /// null when there's none, or more than one could be it.</param>
 /// <param name="Note">Why the results may be short (a source that failed or timed out, a name too short to search), or
 /// why nothing was chosen when one result looked likely.</param>
-public sealed record PackageMatch(string Name, IReadOnlyList<PackageHit> Candidates, PackageHit? Clear, string? Note = null);
+/// <param name="Complete">Every source that matters answered: false when one failed or timed out, when this OS's
+/// package manager isn't here (mise's absence doesn't count), or when the name was too short to search, so finding
+/// nothing isn't proof there's nothing.</param>
+public sealed record PackageMatch(string Name, IReadOnlyList<PackageHit> Candidates, PackageHit? Clear, string? Note = null, bool Complete = true);
 
 /// <summary>
 /// Looks up each name of a list in this machine's sources, and says which result a name clearly means. A clear match
@@ -129,9 +132,10 @@ public static class PackageMatcher
     /// <summary>Search for <paramref name="name"/> in every source, and wait for them all.</summary>
     public static async Task<PackageMatch> MatchAsync(PackageSearch search, string name, CancellationToken ct = default)
     {
+        // Nothing was searched, so finding nothing proves nothing.
         if (name.Trim().Length < PackageSearch.MinimumQuery)
         {
-            return new PackageMatch(name, [], null, $"Too short to search: at least {PackageSearch.MinimumQuery} letters.");
+            return new PackageMatch(name, [], null, $"Too short to search: at least {PackageSearch.MinimumQuery} letters.", Complete: false);
         }
 
         var answers = new Dictionary<string, SourceResult>(StringComparer.Ordinal);
@@ -145,9 +149,18 @@ public static class PackageMatcher
             .Where(a => a?.Outcome is SearchOutcome.Failed or SearchOutcome.TimedOut)
             .Select(a => a!.Outcome == SearchOutcome.TimedOut ? $"{a.Source} timed out" : $"{a.Source} failed")
             .ToList();
-        return trouble.Count > 0
+        var match = trouble.Count > 0
             ? Classify(name, hits, $"{string.Join(", ", trouble)}, so this may not be all and nothing was chosen.", complete: false)
             : Classify(name, hits);
+
+        // This OS's package manager not being here doesn't stop a clear match from mise, but nothing found is no proof
+        // there's nothing. mise not being here says nothing about Homebrew's or WinGet's packages, so it doesn't count.
+        var missing = search.Sources.Select(s => answers.GetValueOrDefault(s.Name))
+            .Where(a => a is { Outcome: SearchOutcome.Unavailable } && a.Source != "mise")
+            .Select(a => a!.Message ?? $"{a.Source} isn't on this machine.")
+            .ToList();
+        return missing.Count == 0 ? match
+            : match with { Note = string.Join(" ", new[] { match.Note }.Concat(missing).OfType<string>()), Complete = false };
     }
 
     /// <summary>Every name's match, as each comes in, with at most <paramref name="parallel"/> searching at once.
@@ -191,7 +204,7 @@ public static class PackageMatcher
             note = note is null ? unproven : $"{note} {unproven}";
         }
 
-        return new PackageMatch(name, candidates, clear, note);
+        return new PackageMatch(name, candidates, clear, note, complete);
     }
 
     /// <summary>

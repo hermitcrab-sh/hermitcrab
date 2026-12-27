@@ -789,6 +789,23 @@ in the search is the person's own key. Marked, the package's entry makes it a sp
 the spec doesn't mention) no longer offers it. The detail pane's fix line says it's marked,
 with `n` to look again; for one that isn't, it points at `e`.
 
+**All of them at once.** With more than one left, the Enter menu also has **Find Windows packages for all N…** (`E`, also
+a status-screen key and a What's next step with the real count). It opens the list review
+(`PackageListViewModel.FindCounterpartsAsync`) on every other OS's package, less two kinds that are counted and never
+looked up: marked ones (a hand-written `os` list counts), and ones whose counterpart this machine found before and the repo
+lists now ("already there"). What was found is kept in `counterparts.json` in HermitCrab's cache (`CounterpartCache`), a
+fact about two packages rather than about a repo, so What's next (`RepoActions.CounterpartsLeftAsync`) counts what's left
+without looking anything up. Pairing then looks up every row at once (`IPackagePairs.LookUpAllAsync`), each row taking its
+answer as it comes, with the progress on the first line and nothing else held up. Only pairing's match is picked; the rest
+are searched for by their plain names (`PackageMatcher.MatchAllAsync`) with nothing picked, even a name a typed list would
+pick, so each row is ready, needs a choice, or wasn't found. A row pairing couldn't look up, or whose search had a source
+fail (`PackageMatch.Complete`), is "couldn't look" instead: never "not found". Those go together at the end, and `r` (or `↵`
+on one) looks again. In the review, `x` leaves one out, `n` marks one, and `N` marks every row not found, never one that
+couldn't look. Nothing is written until `a`, which sends the ready ones and the marks to `RepoActions.AddPackagesAsync`
+together, so a refusal leaves every file as it was, and reports how many were found, to choose from, not found and
+skipped. Each counterpart goes in the file for its original's machines, so there's no For row. Opening the review puts
+What's next's step aside until HermitCrab starts again; `E` and the Enter menu still open it.
+
 ## Item states
 
 Every item ends in one of six states, listed here in the order a status list shows them:

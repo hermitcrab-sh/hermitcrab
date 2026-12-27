@@ -126,6 +126,22 @@ public sealed partial class AddItemViewModel
         }
     }
 
+    /// <summary>
+    /// Open on every one of the repo's packages for another OS at once (<see cref="PackageListViewModel.FindCounterpartsAsync"/>):
+    /// the review shows at once, with each row's lookup answering as it comes. esc there closes the Add screen.
+    /// </summary>
+    public Task FindAllCounterpartsAsync()
+    {
+        StartSearch();
+        Kind = Kinds.Single(k => k.Kind == ItemKind.Package);
+        _searching?.Cancel();
+        IsSearchingPackages = false;
+        Problem = null;
+        List?.Close();
+        var list = List = new PackageListViewModel(_actions, _search!, "", summary => _finished(summary), Cancel, _pairs);
+        return Looking = list.FindCounterpartsAsync();
+    }
+
     /// <summary><c>^n</c> in the search: mark <see cref="Original"/> as having no version for this OS
     /// (<see cref="RepoActions.MarkNoCounterpartAsync"/>), so it isn't looked for again, and close. Only
     /// <c>hermitcrab.yaml</c> changes, uncommitted until the person saves it.</summary>

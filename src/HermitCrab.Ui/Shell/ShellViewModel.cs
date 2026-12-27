@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Ui.Palette;
 using HermitCrab.Ui.Settings;
@@ -624,6 +625,8 @@ public sealed partial class ShellViewModel : ObservableObject
                 () => OpenAddItem is not null, () => Do(OpenAddItem!)),
             new("setup.1password", () => "Set up 1Password · check access or sign in", "",
                 () => SetUpOnePassword is not null && !s.Items.Any(i => i.IsBusy), () => Do(SetUpOnePassword!)),
+            new("find-counterparts", () => $"Find {Counterparts.OsName(s.Os)} packages · for {CounterpartsToFind} of another OS's packages", "E",
+                () => FindAllCounterparts is not null && CounterpartsToFind > 0, () => Do(FindAllCounterparts!)),
             new("setup.machine", () => $"Set up this machine · chezmoi apply for everything, {(RunsInPane ? "in a terminal pane here" : "in the terminal, then back here")}", "S",
                 () => SetUpMachine is not null && !s.Items.Any(i => i.IsBusy), () => Do(SetUpMachine!)),
             new("view.settings", () => View == ShellView.Settings ? "Back to Status" : "Settings", ",",

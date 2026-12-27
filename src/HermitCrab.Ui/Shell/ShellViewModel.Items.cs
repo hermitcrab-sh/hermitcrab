@@ -37,6 +37,19 @@ public sealed partial class ShellViewModel
     /// loads the repo again. Null when the host can't. Marking asks first (<see cref="AskMarkNone"/>).</summary>
     public Func<ForeignPackage, bool, Task>? MarkNoCounterpart { get; set; }
 
+    /// <summary>Opens the Add screen's review of every one of the repo's packages for another OS
+    /// (<see cref="Setup.AddItemViewModel.FindAllCounterpartsAsync"/>). Null when the host can't.</summary>
+    public Action? FindAllCounterparts { get; set; }
+
+    /// <summary>How many of the repo's packages for another OS are left to look for, as What's next and the review count
+    /// them (<see cref="RepoActions.CounterpartsLeftAsync"/>): the host sets it once it's read. Until then, the ones not
+    /// marked as having no version for this one.</summary>
+    public int? CounterpartsLeft { get; set; }
+
+    /// <summary>What <c>E</c> looks for: <see cref="CounterpartsLeft"/>.</summary>
+    public int CounterpartsToFind => CounterpartsLeft
+        ?? Status.Items.Count(i => Counterparts.Of(i.Item, Status.Os) is not null && !Counterparts.IsMarked(i.Item, Status.Os));
+
     /// <summary>The open Enter menu, or null.</summary>
     public ItemMenuViewModel? Menu { get; private set; }
 
@@ -77,6 +90,11 @@ public sealed partial class ShellViewModel
                 actions.Add(Counterparts.IsMarked(item.Item, s.Os)
                     ? new("n", $"Look for a {os} version again", () => mark(foreign, false))
                     : new("n", $"No {os} version…", () => Do(() => AskMarkNone(foreign, mark))));
+            }
+
+            if (FindAllCounterparts is { } findAll && CounterpartsToFind is var count and > 1)
+            {
+                actions.Add(new("E", $"Find {os} packages for all {count}…", () => Do(findAll)));
             }
         }
 

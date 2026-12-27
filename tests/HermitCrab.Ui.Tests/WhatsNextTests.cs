@@ -1,4 +1,5 @@
 using HermitCrab.Engine.Setup;
+using HermitCrab.Engine.Transport;
 using HermitCrab.Ui.Setup;
 
 namespace HermitCrab.Ui.Tests;
@@ -70,9 +71,21 @@ public sealed class WhatsNextTests
     }
 
     [TestMethod]
+    public void Another_oses_packages_have_a_step_with_the_real_count_even_when_all_else_is_done_and_none_at_zero()
+    {
+        WhatsNext.For(0, true, Pushed, notRightHere: 0, WhatsNext.Counterpart(3, TargetOs.Windows))
+            .Should().Equal(new WhatsNextRow("E", "Find Windows packages", "for 3 Homebrew packages in the repo", false));
+        WhatsNext.Counterpart(1, TargetOs.MacOS)!.Detail.Should().Be("for 1 WinGet package in the repo");
+        WhatsNext.Counterpart(0, TargetOs.MacOS).Should().BeNull();
+        WhatsNext.For(0, true, Pushed, notRightHere: 0, WhatsNext.Counterpart(0, TargetOs.Windows)).Should().BeNull("none left: the step goes");
+        WhatsNext.For(3, false, new RepoState(true, 5, null), notRightHere: 2, WhatsNext.Counterpart(3, TargetOs.Windows))!
+            .Select(r => r.Key).Should().StartWith(["S", "E"], "after setting up, before the rest");
+    }
+
+    [TestMethod]
     public void Save_is_s_dotfiles_are_g_and_no_two_rows_share_a_letter()
     {
-        var rows = WhatsNext.For(3, false, new RepoState(true, 5, null), notRightHere: 2)!;
+        var rows = WhatsNext.For(3, false, new RepoState(true, 5, null), notRightHere: 2, WhatsNext.Counterpart(3, TargetOs.Windows))!;
 
         rows.Single(r => r.Text == "Save this repo").Key.Should().Be("s");
         rows.Single(r => r.Text == "Add your dotfiles").Key.Should().Be("g");
