@@ -69,6 +69,21 @@ public sealed class WingetSearchTests
         result.Hits.Select(h => (h.Id, h.Installed)).Should().Equal(("Git.Git", true), ("GitLab.cli", false));
     }
 
+    /// <summary>winget lists the Store's VLC before VideoLAN's: the search puts winget's own source first, each source
+    /// in winget's order, so the result highlighted first is one that can be added.</summary>
+    [TestMethod]
+    public async Task Results_from_wingets_own_source_come_before_the_stores()
+    {
+        static string Row(params string[] cells) => $"{cells[0],-17}{cells[1],-15}{cells[2],-8}{cells[3]}\n";
+        var table = Row("Name", "Id", "Version", "Source") + new string('-', 46) + "\n" + Row("VLC", "XPDM1ZW6815MQM", "Unknown", "msstore")
+            + Row("VLC media player", "VideoLAN.VLC", "3.0.21", "winget") + Row("VLC skins", "Someone.VLCSkin", "1.0", "winget");
+        var transport = Windows().Expect(c => c.Arguments is ["search", ..], Results.Ok(table));
+
+        var result = await new WingetSearchSource(transport).SearchAsync("vlc");
+
+        result.Hits.Select(h => (h.Id, h.Ref.Channel)).Should().Equal(("VideoLAN.VLC", "winget"), ("Someone.VLCSkin", "winget"), ("XPDM1ZW6815MQM", "msstore"));
+    }
+
     [TestMethod]
     public async Task No_winget_is_unavailable_and_a_header_in_another_language_is_a_failure_that_says_why()
     {

@@ -537,17 +537,21 @@ public static class RepoSetup
     // run_onchange_: chezmoi re-runs it when the hash in its comment changes, which is what a package fix relies on.
     // brew may not be on the PATH chezmoi was started with (Homebrew's installer doesn't change the profile), so its
     // places go on it, as for mise.
-    // The shared file, then this machine's profile's when there is one; its hash is in the script too, so a change to
-    // either runs it again. `and` stops at a machine with no profile, before `.profile` would be an error. Both run
-    // even when the first fails, and either failing fails the script: chezmoi records a script that exits 0 as done,
-    // and a run_onchange_ one wouldn't run again until a file changed.
+    // The shared file, then this machine's profile's when there is one, each only when the repo has it (stat): a
+    // profile's file needs no shared one beside it, and with neither the script does nothing and succeeds. Each file's
+    // hash is in the script, so a change to either, or either appearing, runs it again. `and` stops at a machine with no
+    // profile, before `.profile` would be an error. Both run even when the first fails, and either failing fails the
+    // script: chezmoi records a script that exits 0 as done, and a run_onchange_ one wouldn't run again until a file
+    // changed. Scripts drafted before the shared file had its stat include it whatever (RepoActions.ReadsSharedFile).
     internal const string BrewScript = """
         {{ if ne .chezmoi.os "windows" -}}
         #!/bin/sh
-        # Runs again whenever the Brewfile changes: {{ include "Brewfile" | sha256sum }}
         command -v brew >/dev/null 2>&1 || PATH="/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin:$PATH"
         status=0
+        {{ if stat (joinPath .chezmoi.sourceDir "Brewfile") -}}
+        # Runs again whenever the Brewfile changes: {{ include "Brewfile" | sha256sum }}
         brew bundle --file="{{ .chezmoi.sourceDir }}/Brewfile" --no-upgrade || status=1
+        {{ end -}}
         {{ if and (hasKey . "profile") (stat (joinPath .chezmoi.sourceDir (printf "Brewfile.%s" .profile))) -}}
         # And this machine's profile, {{ .profile }}: {{ include (printf "Brewfile.%s" .profile) | sha256sum }}
         brew bundle --file="{{ .chezmoi.sourceDir }}/Brewfile.{{ .profile }}" --no-upgrade || status=1
@@ -559,10 +563,12 @@ public static class RepoSetup
 
     internal const string WingetScript = """
         {{ if eq .chezmoi.os "windows" -}}
-        # Runs again whenever the configuration changes: {{ include "configuration.dsc.yaml" | sha256sum }}
         $failed = $false
+        {{ if stat (joinPath .chezmoi.sourceDir "configuration.dsc.yaml") -}}
+        # Runs again whenever the configuration changes: {{ include "configuration.dsc.yaml" | sha256sum }}
         winget configure -f "{{ .chezmoi.sourceDir }}\configuration.dsc.yaml" --accept-configuration-agreements
         if ($LASTEXITCODE -ne 0) { $failed = $true }
+        {{ end -}}
         {{ if and (hasKey . "profile") (stat (joinPath .chezmoi.sourceDir (printf "configuration.%s.dsc.yaml" .profile))) -}}
         # And this machine's profile, {{ .profile }}: {{ include (printf "configuration.%s.dsc.yaml" .profile) | sha256sum }}
         winget configure -f "{{ .chezmoi.sourceDir }}\configuration.{{ .profile }}.dsc.yaml" --accept-configuration-agreements

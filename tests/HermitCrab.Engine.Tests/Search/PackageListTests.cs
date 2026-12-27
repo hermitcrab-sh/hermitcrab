@@ -1,4 +1,5 @@
 using HermitCrab.Engine.Search;
+using HermitCrab.Engine.Setup;
 
 namespace HermitCrab.Engine.Tests.Search;
 
@@ -189,6 +190,42 @@ public sealed class PackageListTests
         var match = PackageMatcher.Classify("chrome", [Hit(PackageSourceKind.BrewFormula, "chrome-cli"), chrome]);
         match.Clear.Should().BeNull();
         match.Candidates.Should().HaveCount(2, "what was found is still offered to choose from");
+    }
+
+    private static PackageHit Winget(string id, string name, string source = "winget") => new(new PackageRef(PackageSourceKind.Winget, id) { Channel = source }, name);
+
+    /// <summary>"vlc" as winget search answered it on a clean Windows machine: the Store's VLC first, VideoLAN's second.
+    /// The Store's can't be added (RepoActions.WingetRefusal), so it neither ranks first nor stops VideoLAN.VLC being
+    /// clear; it, and one from a company's own source, stay in the choices after everything that can be added.</summary>
+    [TestMethod]
+    public void A_store_match_never_ranks_above_one_that_can_be_added_or_stops_it_being_clear()
+    {
+        var store = Winget("XPDM1ZW6815MQM", "VLC", "msstore");
+        var vlc = Winget("VideoLAN.VLC", "VLC media player");
+        var skin = Winget("Someone.VLCSkins", "VLC skins");
+        var company = Winget("Contoso.VLC", "VLC", "contoso");
+
+        var match = PackageMatcher.Classify("vlc", [store, company, skin, vlc]);
+
+        match.Clear.Should().Be(vlc);
+        match.Candidates.Should().Equal([vlc, skin, store, company], "what can be added first, exact matches first within each");
+        match.Note.Should().BeNull();
+        PackageMatcher.ClearMatch("vlc", [store, vlc, Winget("VideoLAN.VLC.Nightly", "VLC")]).Should().BeNull("two that can be added still need a choice");
+    }
+
+    /// <summary>A name only the Store has stays its Store match, so the list says it's refused and why, rather than "not
+    /// found" or a choice among packages that can't be added.</summary>
+    [TestMethod]
+    public void A_name_only_the_store_has_is_matched_so_it_can_say_why_it_cant_be_added()
+    {
+        var store = Winget("9NKSQGP7F2NH", "WhatsApp", "msstore");
+        var tray = Winget("Someone.WhatsAppTray", "WhatsApp tray");
+        var match = PackageMatcher.Classify("whatsapp", [store, tray]);
+
+        match.Clear.Should().Be(store);
+        match.Candidates.Should().Equal([tray, store], "one that can be added still comes first");
+        RepoActions.WingetRefusal(store.Ref).Should().StartWith("9NKSQGP7F2NH comes from the Microsoft Store");
+        PackageMatcher.ClearMatch("whatsapp", [store, Winget("9WZDNCRDFWBS", "WhatsApp", "msstore")]).Should().BeNull("two in the Store need a choice too");
     }
 
     /// <summary>As Homebrew's index and mise's registry have them: <c>task</c> is Taskwarrior in Homebrew and

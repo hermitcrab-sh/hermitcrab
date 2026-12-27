@@ -24,10 +24,10 @@ The review shows each name with its match, source and state:
 
 | State | What it means |
 | --- | --- |
-| ready | One clear match: the name is the package's id, name or alias (`rg` for `ripgrep`). When mise has a tool of the same name too, it's only ready if they're plainly the same project, such as both installing from the same GitHub repository; then Homebrew's or WinGet's is picked. |
+| ready | One clear match: the name is the package's id, name or alias (`rg` for `ripgrep`). When mise has a tool of the same name too, it's only ready if they're plainly the same project, such as both installing from the same GitHub repository; then Homebrew's or WinGet's is picked. A Microsoft Store match, or one from any WinGet source but `winget`'s, can't be added, so it doesn't stand in the way: `vlc` is ready with `VideoLAN.VLC`, and the Store's VLC is still among the choices, after everything that can be added. |
 | needs a choice | Something was found, but nothing the name clearly means (`chrome` for the `google-chrome` cask), or two packages share the name and may be different software (Homebrew's `task` is Taskwarrior, mise's is go-task). It's also never picked for you when a package manager didn't answer. `↵` lists what was found, with the highlighted one in full under them, as the search shows it: its installs, its description and its page (`^o` opens it). |
 | already listed | The repo has it already, in the file chosen. |
-| refused | It can't be added; the reason is shown under the rows. |
+| refused | It can't be added; the reason is shown under the rows. A name only the Microsoft Store has is refused, saying so, rather than not found. |
 | not found | Nothing by that name. `e` edits the name and searches again. |
 | same as … | An earlier name has the same match: it's added once. |
 | skipped | `x` leaves it out; `x` again brings it back. |
@@ -45,7 +45,7 @@ holds nothing up. A query needs two letters; a leading `-` is dropped, so it nev
 | Source | Searched with | Notes |
 | --- | --- | --- |
 | Homebrew | https://formulae.brew.sh/api/formula.json and `cask.json`, cached | Names, descriptions, versions and homepages without running brew. Cut down to what a search needs and kept in HermitCrab's cache (`~/Library/Caches/hermitcrab/brew-index.json`, `~/.cache/hermitcrab/` on Linux): about 4.4 MB, from 53 MB of JSON that's 7.7 MB gzipped. A cache older than a day is refreshed with its ETags, so an unchanged index costs a 304. Offline, the old cache is searched and the results say how old it is; with no cache at all, `brew search --formula` / `--cask` and `brew info --json=v2` answer from Homebrew's own copy of the index. Disabled packages aren't offered; deprecated ones say so. |
-| WinGet | `winget search --query <q> --count 50` | Every source winget has, the Microsoft Store's (`msstore`) too, though a Store package can't be added (below). A text table, read as `winget list`'s is. No description: the row says what matched (`Tag: ripgrep`). |
+| WinGet | `winget search --query <q> --count 50` | Every source winget has, the Microsoft Store's (`msstore`) too, though a Store package can't be added (below), so `winget`'s own come first. A text table, read as `winget list`'s is. No description: the row says what matched (`Tag: ripgrep`). |
 | mise | `mise registry --json`, read once and searched here | Every tool mise knows by a short name, with its description and backends. A mise without `--json` is read through its plain table (names and backends only). No mise: the results say it isn't installed. |
 
 Each result shows its name and id, the newest version its index knows, the source, and whether the repo lists it already
@@ -86,8 +86,10 @@ A staged cask is written with `os: macos`, since casks don't install on Linux an
 
 In a repo with profiles, the For row lists every machine (the shared file), then this machine's profile's file
 (`Brewfile.work`, `configuration.work.dsc.yaml`), marked as this one and chosen, then each of the repo's other profiles'. A
-profile's file is created with its `.chezmoiignore` pattern when the repo has none, and is offered only when the repo has the
-shared file, which the install script runs first. Another profile's file installs nothing here: its package shows as "can't
+profile's file is created with its `.chezmoiignore` pattern when the repo has none, and needs no shared file beside it: the
+install script runs the shared file and this machine's profile's, each only when the repo has it, and with neither it
+does nothing. An install script written before HermitCrab did that reads the shared file whatever, so beside one of
+those, with no shared file, only every machine is offered. Another profile's file installs nothing here: its package shows as "can't
 check here", and the confirmation says so. mise's config has no profile files. A repo with no
 Brewfile or WinGet configuration yet gets one, with its `.chezmoiignore` line and the
 `run_onchange_before_install-packages` script, so packages install before the rest of an apply.
@@ -120,10 +122,11 @@ written. The confirmation names both, and says the other OS's package installs n
 nothing extra shows.
 
 - **Which file.** The pair goes in the same machines' file on its OS: the Brewfile's pair in `configuration.dsc.yaml`,
-  `Brewfile.work`'s in `configuration.work.dsc.yaml`. A profile's file needs the shared file beside it, which the install
-  script reads first, so when the repo doesn't have the other OS's shared file yet the pair says so and can't be turned
-  on: choose every machine to add both. A repo with no WinGet configuration (or no Brewfile) gets one, with its install
-  script and `.chezmoiignore` line, exactly as adding on that OS would.
+  `Brewfile.work`'s in `configuration.work.dsc.yaml`, so only that profile's machines get it, even in a new repo that
+  has no shared file for the other OS yet: nothing is put in a shared file it wasn't chosen for. A repo with no file
+  for the other OS gets the one chosen, with its install script and `.chezmoiignore` line, exactly as adding on that OS
+  would. Only beside an install script written before profiles' files could go without the shared one does a profile's
+  pair say it can't go in yet; choose every machine to add both there.
 - **Note and stage.** Both go with the pair too, and the form says so (`…, each with the note and stage in
   hermitcrab.yaml.`): it's the same app, and setup orders every OS's packages by the same stage numbers, so a pair without
   the stage would install after every stage on its OS. A staged cask is still `os: macos`.

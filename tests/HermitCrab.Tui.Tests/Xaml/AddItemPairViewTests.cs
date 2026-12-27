@@ -47,7 +47,7 @@ public sealed class AddItemPairViewTests
         ["jq"] = new PackagePair(new PackageRef(PackageSourceKind.Winget, "jqlang.jq"), "jq") { Publisher = "jqlang", Why = "The same name, and both come from github.com/jqlang/jq." },
     };
 
-    private static async Task<(StatusRig.Rig Rig, AddItemViewModel Form, XamlHost.OpenWindow Window)> Open()
+    private static async Task<(StatusRig.Rig Rig, AddItemViewModel Form, XamlHost.OpenWindow Window)> Open(ushort width = 80, ushort height = 26)
     {
         var rig = StatusRig.Build(profile: "work");
         rig.Transport.WithFile("/repo/hermitcrab.yaml", "items: []\n").WithFile("/repo/Brewfile", "brew \"git\"\n")
@@ -58,7 +58,7 @@ public sealed class AddItemPairViewTests
         {
             SearchDelay = TimeSpan.Zero,
         };
-        var window = await XamlHost.Open(new ShellViewModel(rig.Status, () => { }), 80, 26);
+        var window = await XamlHost.Open(new ShellViewModel(rig.Status, () => { }), width, height);
         await XamlHost.Ui(() =>
         {
             ((ShellWindow)window.Window).ShowAddItem(form);
@@ -114,6 +114,29 @@ public sealed class AddItemPairViewTests
         rig.Transport.Files["/repo/Brewfile.work"].Should().Be("cask \"firefox\"\n");
         rig.Transport.Files["/repo/configuration.work.dsc.yaml"].Should().Contain("id: Mozilla.Firefox");
         SpecLoader.Parse(rig.Transport.Files["/repo/hermitcrab.yaml"]).Spec!.Items.Select(i => $"{i.Id} {i.Note} {i.Stage}").Should().Equal("firefox Browser 10", "Mozilla.Firefox Browser 10");
+    }
+
+    /// <summary>At 110 columns, as reported: with the pair on, "↵ add to" names both files, too long for one line, so
+    /// the hint takes its two lines, broken between keys, and nothing is cut off.</summary>
+    [TestMethod]
+    public async Task At_110_columns_a_long_hint_breaks_between_keys_and_is_whole()
+    {
+        var (_, form, window) = await Open(110, 30);
+        await using var _ = window;
+        await XamlHost.Ui(() =>
+        {
+            form.SearchPackages();
+            form.PackageQuery = "firefox";
+        });
+        await window.WaitFor("Web browser");
+        await (await XamlHost.Ui(form.UseResultAsync));
+        await window.WaitFor("[ ] Also for Windows");
+        await XamlHost.Ui(form.TogglePair);
+
+        var screen = await window.WaitFor("↵ add to Brewfile.work and configuration.work.dsc.yaml");
+        var at = screen.Find("↵ add to Brewfile.work and configuration.work.dsc.yaml")!.Value;
+        screen.Row(at.Y + 1).Should().Contain("/ search again · tab move · esc cancel", "the rest of the keys, whole, on the next line");
+        screen.Row(at.Y).Should().NotContain("/ search");
     }
 
     [TestMethod]

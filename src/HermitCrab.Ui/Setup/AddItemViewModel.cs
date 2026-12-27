@@ -395,13 +395,28 @@ public sealed partial class AddItemViewModel : ObservableObject
         AddItemField.Stage => "/ pick a stage · setup waits there · tab move · ↵ add · esc cancel",
         AddItemField.Destination => "←→ choose · tab move · ↵ add · esc cancel",
         AddItemField.Pair => $"space or ←→ {(PairOn ? "leave it out" : "add it too")} · tab move · ↵ add · esc cancel",
-        _ when IsPackage => $"↵ add to {AddsTo} · / search again · tab move · esc cancel",
+        _ when IsPackage => PackageHint,
         AddItemField.Library => "↵ or / open the settings library · tab move · esc cancel",
         AddItemField.Kind when ShowsLibrary => "/ settings library · tab move · ←→ kind · ↵ add · esc cancel",
         AddItemField.Runtime or AddItemField.Installer or AddItemField.Folder => "←→ choose · tab move · ↵ add to hermitcrab.yaml · esc cancel",
         AddItemField.FnmDefault => "space or ←→ tick · tab move · ↵ add to hermitcrab.yaml · esc cancel",
         _ => "tab move · ←→ kind · ↵ add to hermitcrab.yaml · esc cancel",
     };
+
+    /// <summary>The columns the form's hint line has in an 80-column terminal, the narrowest the box is drawn whole at.</summary>
+    internal const int HintColumns = 74;
+
+    // "↵ add to <files>" and the other keys, on two lines when one would be cut off: long file names, or a pair's file
+    // beside the package's. The hint has two lines' room, and breaks between keys, never inside one.
+    private string PackageHint
+    {
+        get
+        {
+            var add = $"↵ add to {AddsTo}";
+            const string rest = "/ search again · tab move · esc cancel";
+            return add.Length + " · ".Length + rest.Length <= HintColumns ? $"{add} · {rest}" : $"{add}\n{rest}";
+        }
+    }
 
     // The file ↵ writes the package to, and its pair's when that's on.
     private string? AddsTo => (Destination?.Value as PackageDestination)?.File is { } file && AddsPair && Pair?.Destination is { } pair ? $"{file} and {pair.File}"

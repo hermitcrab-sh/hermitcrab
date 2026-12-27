@@ -618,7 +618,7 @@ holds nothing up. A query needs two letters; a leading `-` is dropped, so it nev
 | Source | Searched with | Notes |
 | --- | --- | --- |
 | Homebrew | https://formulae.brew.sh/api/formula.json and `cask.json`, cached | Names, descriptions, versions and homepages without running brew. Cut down to what a search needs and kept in HermitCrab's cache (`~/Library/Caches/hermitcrab/brew-index.json`, `~/.cache/hermitcrab/` on Linux): about 4.4 MB, from 53 MB of JSON that's 7.7 MB gzipped. A cache older than a day is refreshed with its ETags, so an unchanged index costs a 304. Offline, the old cache is searched and the results say how old it is; with no cache at all, `brew search --formula` / `--cask` and `brew info --json=v2` answer from Homebrew's own copy of the index. Disabled packages aren't offered; deprecated ones say so. |
-| WinGet | `winget search --query <q> --count 50` | Every source winget has, the Microsoft Store's (`msstore`) too, though a Store package can't be added (below). A text table, read as `winget list`'s is. No description: the row says what matched (`Tag: ripgrep`). |
+| WinGet | `winget search --query <q> --count 50` | Every source winget has, the Microsoft Store's (`msstore`) too, though a Store package can't be added (below), so `winget`'s own results come first and the rest after them. A text table, read as `winget list`'s is. No description: the row says what matched (`Tag: ripgrep`). |
 | mise | `mise registry --json`, read once and searched here | Every tool mise knows by a short name, with its description and backends. A mise without `--json` is read through its plain table (names and backends only). No mise: the results say it isn't installed. |
 
 Each result shows its name and id, the newest version its index knows, the source, and whether the repo lists it already
@@ -640,8 +640,11 @@ mention Firefox.
 
 In a repo with profiles, the For row lists every machine (the shared file), then this machine's profile's file
 (`Brewfile.work`, `configuration.work.dsc.yaml`), marked as this one and chosen, then each of the repo's other profiles'. A
-profile's file is created with its `.chezmoiignore` pattern when the repo has none, and is offered only when the repo has the
-shared file, which the install script runs first. Another profile's file installs nothing here: its package shows as "can't
+profile's file is created with its `.chezmoiignore` pattern when the repo has none, and needs no shared file beside it: the
+install script checks for each file (chezmoi's `stat`) and runs only those the repo has, the shared one first, so a script
+with neither does nothing and succeeds. An install script drafted before that check includes the shared file whatever, and
+fails to render without it; beside one of those (`RepoActions.ReadsSharedFile`), a profile's file is offered only once
+the repo has the shared file, and is refused until then rather than written. Another profile's file installs nothing here: its package shows as "can't
 check here", and the confirmation says so. mise's config has no profile files. A repo with no
 Brewfile or WinGet configuration yet gets one, with its `.chezmoiignore` line and the
 `run_onchange_before_install-packages` script, so packages install before the rest of an apply.
@@ -704,6 +707,9 @@ searched" for ↵ to search again. A name's match is picked for the person only 
   `python`, `go`) are the language they're named for. Descriptions don't count: different tools can be described alike.
   When it's clear, this OS's package manager's is the one picked and mise's stays offered; when it isn't, both are offered
   and the review says why;
+- a WinGet result from the Microsoft Store, or any source but `winget`'s, can't be added, so it doesn't count here and
+  comes after those that can: `vlc` is clear with `VideoLAN.VLC` though the Store has a VLC too. A name whose only exact
+  match is one of those is matched with it, so the review says why it can't be added rather than "not found";
 - with none from this OS's package manager, exactly one exact match from mise's is clear;
 - when any source failed or timed out for a name, nothing is clear for it: the one that didn't answer may have had another
   match. A source that isn't on the machine (WinGet on a Mac) doesn't count against it;
