@@ -12,8 +12,9 @@ var transport = new LocalTransport();
 
 // Library updates, before anything reads the library: for every command, and the TUI. A command says what they say on
 // stderr, out of the way of output a script reads. With no command, the TUI child writes it in its Log, and the TUI's
-// host says nothing: a line from a check finishing late would land on top of a TUI on the same terminal.
-var libraryUpdates = LibraryUpdater.Start(HermitCrabPreferences.Peek().Status.LibraryUpdates);
+// host only while its child isn't running (TuiCommand): a line from a check finishing late would land on top of a TUI.
+var (libraryUpdatesOn, libraryUpdatesNote) = HermitCrabPreferences.PeekLibraryUpdates();
+var libraryUpdates = LibraryUpdater.Start(libraryUpdatesOn, libraryUpdatesNote);
 if (args is not ([] or ["--source", _]))
 {
     libraryUpdates.Report(note => Console.Error.WriteLine(note));

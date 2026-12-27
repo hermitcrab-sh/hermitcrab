@@ -26,37 +26,61 @@ public static class LibrarySigning
     /// signed: what follows taking a lost or leaked key out of <see cref="LibraryKeys"/>.</summary>
     public const string ReplaceUntrusted = "--replace-untrusted";
 
-    /// <summary>Why a new private key can't be written to <paramref name="path"/>; null when it can. Never over a file
-    /// (or a link) that's there, and never inside a git repository, links resolved, so it can't be committed. Only on a
-    /// Mac or Linux, where the file can be made readable only by its owner.</summary>
-    public static string? KeyPathProblem(string path, bool onWindows)
+    /// <summary>Where to write a new private key asked for at <paramref name="path"/>: its folder as the system sees it,
+    /// every link followed (<c>/bin/pwd -P</c> there), so the key is made where it was checked; or why it can't be. Never
+    /// over a file (or a link) that's there, and never inside a git repository, so it can't be committed. Only on a Mac
+    /// or Linux, where the file can be made readable only by its owner.</summary>
+    public static (string? Path, string? Problem) KeyPath(string path, bool onWindows)
     {
         if (onWindows)
         {
-            return "Make the key on the Mac: on Windows this tool can't make the key file readable only by you. Nothing was written.";
+            return (null, "Make the key on the Mac: on Windows this tool can't make the key file readable only by you. Nothing was written.");
+        }
+
+        // Not Path.GetFullPath: it takes "link/.." away before the system follows the link.
+        var given = Path.IsPathRooted(path) ? path : Path.Combine(Environment.CurrentDirectory, path);
+        var (parent, name) = (Path.GetDirectoryName(given), Path.GetFileName(given));
+        if (parent is null || name is "" or "." or "..")
+        {
+            return (null, $"{path} isn't a path to a new file. Nothing was written.");
+        }
+
+        if (!Directory.Exists(parent) || Physical(parent) is not { } folder)
+        {
+            return (null, $"{parent} doesn't exist. Make the folder first.");
         }
 
         // File.Exists is true for a link, even one that leads nowhere, so a link is never written through.
-        var full = Path.GetFullPath(path);
+        var full = Path.Combine(folder, name);
         if (File.Exists(full) || Directory.Exists(full))
         {
-            return $"{full} already exists. Nothing was written: choose a new path.";
+            return (null, $"{full} already exists. Nothing was written: choose a new path.");
         }
 
-        if (Path.GetDirectoryName(full) is not { } parent || !Directory.Exists(parent))
+        if (RepositoryHolding(folder) is { } repository)
         {
-            return $"{Path.GetDirectoryName(full)} doesn't exist. Make the folder first.";
+            var followed = folder == parent ? "" : $" (it's {full} once links are followed)";
+            return (null, $"{given} is inside the git repository at {repository}{followed}. Keep the key outside every repository, so it can't be committed. Nothing was written.");
         }
 
-        foreach (var folder in new[] { parent, Resolve(parent) }.Distinct())
+        return (full, null);
+    }
+
+    // The folder with every link followed, as the system resolves it; null when pwd couldn't run there.
+    private static string? Physical(string folder)
+    {
+        try
         {
-            if (RepositoryHolding(folder) is { } repository)
-            {
-                return $"{full} is inside the git repository at {repository}{(folder == parent ? "" : $" (it's {Path.Combine(folder, Path.GetFileName(full))} once links are followed)")}. Keep the key outside every repository, so it can't be committed. Nothing was written.";
-            }
+            var psi = new System.Diagnostics.ProcessStartInfo("/bin/pwd", "-P") { WorkingDirectory = folder, RedirectStandardOutput = true, UseShellExecute = false };
+            using var pwd = System.Diagnostics.Process.Start(psi)!;
+            var output = pwd.StandardOutput.ReadToEnd();
+            pwd.WaitForExit();
+            return pwd.ExitCode == 0 && output.EndsWith('\n') ? output[..^1] : null;
         }
-
-        return null;
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException)
+        {
+            return null;
+        }
     }
 
     /// <summary>What signing <paramref name="library"/> over <paramref name="published"/> (the committed signed file, or
@@ -226,28 +250,5 @@ public static class LibrarySigning
         }
 
         return null;
-    }
-
-    /// <summary><paramref name="folder"/> with every link along it followed, as realpath does.</summary>
-    internal static string Resolve(string folder, int depth = 0)
-    {
-        if (depth > 40)
-        {
-            throw new IOException($"{folder} has too many links in it.");
-        }
-
-        var full = Path.GetFullPath(folder);
-        var root = Path.GetPathRoot(full)!;
-        var at = root;
-        foreach (var part in full[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
-        {
-            at = Path.Combine(at, part);
-            if (new DirectoryInfo(at).LinkTarget is { } target)
-            {
-                at = Resolve(Path.IsPathRooted(target) ? target : Path.Combine(Path.GetDirectoryName(at)!, target), depth + 1);
-            }
-        }
-
-        return at;
     }
 }

@@ -39,10 +39,49 @@ public sealed class LibrarySigningTests
 
     // --- Where a key may be written ---
 
-    [TestMethod]
-    public void A_new_path_outside_any_repository_is_fine()
+    /// <summary>Where the key would go, or why not, on a Mac or Linux: inconclusive on Windows, where the tool makes no
+    /// key and there's no <c>/bin/pwd</c>.</summary>
+    private static (string? Path, string? Problem) KeyPath(string path)
     {
-        LibrarySigning.KeyPathProblem(Path.Combine(_folder, "key.pem"), onWindows: false).Should().BeNull();
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Inconclusive("Keys are made on a Mac or Linux.");
+        }
+
+        return LibrarySigning.KeyPath(path, onWindows: false);
+    }
+
+    /// <summary>A link to <paramref name="target"/> at <paramref name="link"/>; inconclusive where this account can't make
+    /// one (Windows without Developer Mode), as in LocalTransportTests.</summary>
+    private static void Link(string link, string target, bool file = false)
+    {
+        try
+        {
+            if (file)
+            {
+                File.CreateSymbolicLink(link, target);
+            }
+            else
+            {
+                Directory.CreateSymbolicLink(link, target);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Assert.Inconclusive($"Can't make a link here: {ex.Message}");
+        }
+    }
+
+    // The folder as the system sees it: a temp folder is behind a link on a Mac.
+    private string Real => KeyPath(Path.Combine(_folder, "probe.pem")).Path is { } probe ? Path.GetDirectoryName(probe)! : _folder;
+
+    [TestMethod]
+    public void A_new_path_outside_any_repository_is_fine_and_the_key_goes_where_it_was_checked()
+    {
+        var (path, problem) = KeyPath(Path.Combine(_folder, "key.pem"));
+
+        problem.Should().BeNull();
+        path.Should().Be(Path.Combine(Real, "key.pem"));
     }
 
     [TestMethod]
@@ -50,8 +89,7 @@ public sealed class LibrarySigningTests
     {
         var repo = Repo();
 
-        LibrarySigning.KeyPathProblem(Path.Combine(repo, "docs", "key.pem"), onWindows: false)
-            .Should().Contain($"inside the git repository at {repo}");
+        KeyPath(Path.Combine(repo, "docs", "key.pem")).Problem.Should().Contain($"inside the git repository at {Path.Combine(Real, "repo")}");
     }
 
     /// <summary>A folder outside the repo that's a link into it: following the link, the key would be in the repo.</summary>
@@ -60,9 +98,9 @@ public sealed class LibrarySigningTests
     {
         var repo = Repo();
         var outside = Directory.CreateDirectory(Path.Combine(_folder, "outside")).FullName;
-        Directory.CreateSymbolicLink(Path.Combine(outside, "keys"), Path.Combine(repo, "docs"));
+        Link(Path.Combine(outside, "keys"), Path.Combine(repo, "docs"));
 
-        var problem = LibrarySigning.KeyPathProblem(Path.Combine(outside, "keys", "key.pem"), onWindows: false);
+        var problem = KeyPath(Path.Combine(outside, "keys", "key.pem")).Problem;
 
         problem.Should().Contain("inside the git repository").And.Contain("once links are followed");
     }
@@ -71,31 +109,47 @@ public sealed class LibrarySigningTests
     public void A_relative_link_into_a_repository_is_followed_too()
     {
         Repo();
-        Directory.CreateSymbolicLink(Path.Combine(_folder, "keys"), Path.Combine("repo", "docs"));
+        Link(Path.Combine(_folder, "keys"), Path.Combine("repo", "docs"));
 
-        LibrarySigning.KeyPathProblem(Path.Combine(_folder, "keys", "key.pem"), onWindows: false).Should().Contain("inside the git repository");
+        KeyPath(Path.Combine(_folder, "keys", "key.pem")).Problem.Should().Contain("inside the git repository");
+    }
+
+    /// <summary><c>keys/..</c> where keys is a link into the repo: the system goes to the folder the link leads to and
+    /// then up, into the repo, though the path read as text would end up outside it.</summary>
+    [TestMethod]
+    public void A_link_followed_by_dot_dot_is_resolved_as_the_system_does()
+    {
+        var repo = Repo();
+        var outside = Directory.CreateDirectory(Path.Combine(_folder, "outside")).FullName;
+        Link(Path.Combine(outside, "keys"), Path.Combine(repo, "docs"));
+
+        KeyPath(Path.Combine(outside, "keys", "..", "key.pem")).Problem.Should().Contain("inside the git repository");
+
+        var away = Directory.CreateDirectory(Path.Combine(_folder, "away", "deep")).FullName;
+        Link(Path.Combine(outside, "safe"), away);
+        KeyPath(Path.Combine(outside, "safe", "..", "key.pem")).Path.Should().Be(Path.Combine(Real, "away", "key.pem"));
     }
 
     [TestMethod]
     public void An_existing_file_or_a_dangling_link_is_never_written_over()
     {
         File.WriteAllText(Path.Combine(_folder, "there.pem"), "");
-        File.CreateSymbolicLink(Path.Combine(_folder, "dangling.pem"), Path.Combine(_folder, "nowhere"));
+        Link(Path.Combine(_folder, "dangling.pem"), Path.Combine(_folder, "nowhere"), file: true);
 
-        LibrarySigning.KeyPathProblem(Path.Combine(_folder, "there.pem"), onWindows: false).Should().Contain("already exists");
-        LibrarySigning.KeyPathProblem(Path.Combine(_folder, "dangling.pem"), onWindows: false).Should().Contain("already exists");
+        KeyPath(Path.Combine(_folder, "there.pem")).Problem.Should().Contain("already exists");
+        KeyPath(Path.Combine(_folder, "dangling.pem")).Problem.Should().Contain("already exists");
     }
 
     [TestMethod]
     public void A_missing_folder_is_refused()
     {
-        LibrarySigning.KeyPathProblem(Path.Combine(_folder, "none", "key.pem"), onWindows: false).Should().Contain("doesn't exist");
+        KeyPath(Path.Combine(_folder, "none", "key.pem")).Problem.Should().Contain("doesn't exist");
     }
 
     [TestMethod]
     public void On_Windows_it_says_to_make_the_key_on_the_Mac()
     {
-        LibrarySigning.KeyPathProblem(Path.Combine(_folder, "key.pem"), onWindows: true).Should().StartWith("Make the key on the Mac");
+        LibrarySigning.KeyPath(Path.Combine(_folder, "key.pem"), onWindows: true).Problem.Should().StartWith("Make the key on the Mac");
     }
 
     // --- Signing over the published file ---

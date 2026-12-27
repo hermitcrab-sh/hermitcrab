@@ -2076,20 +2076,23 @@ makes one).
 
 **A recipe the library hasn't got.** When the spec names a `recipe:` (a version of one included) that the library in use
 lacks, a newer library may have it, so this run doesn't wait for tomorrow: before the items are built
-(`Workspace.LoadAsync`), HermitCrab waits for the background check if it's still going, and when that didn't run (it
-ran earlier today, or another HermitCrab is checking) it checks at once, ignoring the daily limit. The waiting is over
-in 10 seconds whatever happens. A library it accepts is used in the same run, adding to the built-in library exactly
-as one loaded at startup does, and the Log says so. A missing recipe is asked about at most once an hour (the state
-remembers each one asked, `id@version`, up to 32), so a typo in the spec doesn't make every run download. Only
-`recipe:` does this; a setting's `tweak:` never does. Updates off, it doesn't happen, and the item's problem says to turn
+(`Workspace.LoadAsync`), HermitCrab waits for the background check if it's still going, and uses what it got when it
+ran. When it didn't run (it ran earlier today, or another HermitCrab is checking), and every later time the run loads
+the spec (a TUI reload), it checks at once, ignoring the daily limit. When another HermitCrab holds the lock, it waits
+for that one to finish and looks at the copy it saved before downloading. After any such check it looks at the copy
+again, whatever came of the check. The waiting is over in about 10 seconds whatever happens. A library it accepts is
+used in the same run, adding to the built-in library exactly as one loaded at startup does, and the Log says so. The
+same missing recipes are asked about at most once an hour (the state keeps when it last asked, and a SHA-256 of the
+sorted `id@version` list it asked for; another list asks at once), so a typo in the spec doesn't make every run
+download. Only `recipe:` does this; a setting's `tweak:` never does. Updates off, it doesn't happen, and the item's problem says to turn
 them on (unless the binary trusts no key, when turning them on would fetch nothing); a failed download says so in the
 problem too.
 
 **What it sends.** One GET of
 `https://github.com/hermitcrab-sh/hermitcrab/releases/download/library/hermitcrab-library.signed`, through the same
-downloader as the package indexes (`HttpIndexDownloader`): HermitCrab's version in the User-Agent and, when it has a
-whole copy, that copy's ETag, so an unchanged file isn't downloaded again. Nothing about the person, the machine or the
-repo.
+downloader as the package indexes (`HttpIndexDownloader`), with HermitCrab's version in the User-Agent. The file is
+small and fetched at most once a day, so it's downloaded whole each time, with no ETag. Nothing about the person, the
+machine or the repo.
 
 **The file** is one line, `hermitcrab-library-signed 1 <signature>`, then the library's exact bytes. The signature is
 ECDSA P-256 with SHA-256 (IEEE P1363, base64), over a fixed context string followed by those bytes, so it means only
@@ -2100,42 +2103,45 @@ so a download never pairs one version's library with another's signature.
 
 1. HTTPS only, redirects included: the address the body came from after redirects (`IndexFetch.From`) must be HTTPS.
    .NET doesn't follow a redirect from HTTPS to HTTP in the first place; this is the second lock.
-2. At most 4 MB: the download stops reading one byte past that.
+2. At most 4 MB: the download stops reading within one buffer past that.
 3. The header line, exactly as above, and a signature that verifies with one of the public keys built into the binary.
    Each must be a P-256 key; another curve or a malformed entry verifies nothing.
 4. Only then, the library's top-level `format` and `serial`: whole numbers, each named once, in a JSON object with
    nothing after it.
-5. A `format` this HermitCrab reads, and a `serial` higher than both the built-in library's and the highest accepted
-   here before: the copy's, or the one remembered in `library-updates.json`, so losing the copy doesn't let an older
-   signed file be served again. The remembered serial counts only while the key that signed it is still trusted, so a
-   huge serial signed with a key a release has since dropped doesn't hold good libraries off. The one file that may
-   come back at the same serial is the very one accepted before (the state keeps its SHA-256), after the copy was lost;
-   a different file with the same serial is refused.
+5. A `format` this HermitCrab reads, and a `serial` higher than both the built-in library's and the copy's, when the
+   copy verifies. Nothing else is remembered. **If the copy is lost** (deleted, damaged, or the cache cleared), an older
+   signed library can be accepted again. That's harmless: published versions of settings and recipes never change, and
+   specs pin them, so an older library can only lack newer entries for a while, never change one.
 
 Every sentence below goes to the TUI's Log, or to stderr for a headless command, out of the way of output a script
 reads. A refused file changes nothing and leaves one sentence, such as "A library update was refused, and nothing
 changed: its signature doesn't match any key this HermitCrab trusts." A file no newer than the built-in library (a
-release has caught up with it) is passed over without a word. Offline or a server error is a failed check, said once
-in the Log, and tried again the next day; so is a check that hasn't finished, body and all, within 60 seconds (the HTTP
-client's own timeout stops counting once the headers are in), and a 304 to a request that didn't send an ETag.
+release has caught up with it) is passed over without a word. The same bytes as the copy are unchanged, and nothing is
+said. Offline or a server error is a failed check, said once in the Log, and tried again the next day; so is a check
+that hasn't finished, body and all, within 60 seconds (the HTTP client's own timeout stops counting once the headers
+are in), and any 304, since nothing asked whether the file had changed. The time of a check is written as it starts,
+so one that stalls waits for its next turn like any other.
 
 **One at a time.** A check holds `library-updates.lock` in the cache folder (opened so no other process can open it)
-from reading the copy and the state to writing them. A second HermitCrab that finds it held skips its check: the one
-holding it is checking already.
+from reading the copy and the state to writing them. A second HermitCrab's daily check that finds it held skips: the
+one holding it is checking already. A missing-recipe check waits for it instead, as above. A lock file that can't be
+created at all is a failed check, said in the Log.
 
 **The last good copy** is `library.signed` in HermitCrab's cache folder, the whole signed file, written to a temp file
 and renamed over the old one, so it's never half written. Any program can write to the cache, so it's **verified again
-every time it's loaded**, the same way as a download. With no copy, the built-in library is used. An unreadable,
-corrupt or tampered copy is set aside with a sentence in the Log and the built-in library is used; the next check, whatever
-the day, deletes it and downloads again. (Deleted, rather than kept, so a refused download doesn't bring the check back
-at every start.) A copy no
-newer than the built-in library (after updating HermitCrab) is ignored quietly, and one older than the highest serial
-accepted before is set aside. Turned off in Settings, the copy isn't used, even though it stays.
-`library-updates.json` beside it holds when it last checked, the server's ETag with the SHA-256 of the copy it was saved
-with (the ETag is sent only beside that copy), the highest serial accepted with the id of its key, and when each
-missing recipe was last asked about. Over 8 KB, or
-damaged, it counts as no state, which only means checking again. `hermitcrab reset` deletes the whole cache folder,
-both files with it.
+every time it's loaded**, the same way as a download. With no copy, the built-in library is used. A corrupt, tampered or
+oversized copy is set aside with a sentence in the Log and the built-in library is used; the next check, whatever the
+day, deletes it and downloads again. (Deleted, rather than kept, so a refused download doesn't bring the check back at
+every start.) A copy that can't be read at all is set aside the same way but left alone, and checks keep to the daily
+schedule. A copy no newer than the built-in library (after updating HermitCrab) is ignored quietly. Turned off in
+Settings, the copy isn't used, even though it stays. `library-updates.json` beside it holds when it last checked, and
+when it last checked for missing recipes with the hash of their list. Over 8 KB, or damaged, it counts as no state,
+which only means checking again. `hermitcrab reset` deletes the whole cache folder, all three files with it: the
+folder updates use is found from the same home as everything else on the machine (`LocalTargetProbe.ResolveHome`).
+
+**The setting itself** is read before every command, `--version` included, and that read never stops one. With no
+`preferences.json`, updates are on. A preferences file that can't be read or parsed turns them off for that run, since
+the person may have turned them off, and the Log says so.
 
 ## Where things live
 

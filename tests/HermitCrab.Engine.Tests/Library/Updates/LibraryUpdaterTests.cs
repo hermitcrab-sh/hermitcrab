@@ -105,7 +105,7 @@ public sealed class LibraryUpdaterTests
         item.Recipe!.Recipe.Should().Be(new LibraryRef("app", 1));
         item.SetupCheck.Should().Be("exit 0");
         run.Current.Serial.Should().Be(11);
-        _server.SentETags.Should().HaveCount(1, "the background check brought it; a second download would only repeat it");
+        _server.Requests.Should().Be(1, "the background check brought it; a second download would only repeat it");
         var id = SignedLibrary.KeyId(SignedLibrary.PublicKey(_key));
         run.Notes.Should().Equal(
             $"Downloaded library 11, signed by key {id}; HermitCrab uses it from the next time it starts.",
@@ -122,37 +122,95 @@ public sealed class LibraryUpdaterTests
 
         _clock.Now += TimeSpan.FromMinutes(5);
         _server.File = Signed(12, LibraryFileTests.Recipe);
-        _server.ETag = "\"two\"";
         var second = NewRun();
         var item = await second.LoadAsync(AppSpec);
 
         (await second.BackgroundAsync()).Outcome.Should().Be(LibraryUpdateOutcome.NotDue);
         item.RecipeProblem.Should().BeNull();
         second.Current.Serial.Should().Be(12);
-        _server.SentETags.Should().HaveCount(2);
+        _server.Requests.Should().Be(2);
     }
 
     [TestMethod]
-    public async Task The_same_missing_recipe_is_checked_for_at_most_once_an_hour()
+    public async Task The_same_missing_recipes_are_checked_for_at_most_once_an_hour()
     {
         _server.File = Signed(11);
         await NewRun().LoadAsync(AppSpec);
-        _server.SentETags.Should().HaveCount(1, "the first run's background check");
+        _server.Requests.Should().Be(1, "the first run's background check");
 
         _clock.Now += TimeSpan.FromMinutes(1);
         await NewRun().LoadAsync(AppSpec);
-        _server.SentETags.Should().HaveCount(2, "checked today, so this one asks about app@1");
+        _server.Requests.Should().Be(2, "checked today, so this one asks about app@1");
 
         _clock.Now += TimeSpan.FromMinutes(30);
         await NewRun().LoadAsync(AppSpec);
-        _server.SentETags.Should().HaveCount(2, "app@1 was asked about within the hour");
+        _server.Requests.Should().Be(2, "app@1 was asked about within the hour");
 
         await NewRun().LoadAsync(AppSpec.Replace("app@1", "app@2", StringComparison.Ordinal));
-        _server.SentETags.Should().HaveCount(3, "app@2 hasn't been asked about");
+        _server.Requests.Should().Be(3, "app@2 is another set of missing recipes");
 
-        _clock.Now += TimeSpan.FromMinutes(31);
-        await NewRun().LoadAsync(AppSpec);
-        _server.SentETags.Should().HaveCount(4, "an hour has passed since app@1 was asked about");
+        _clock.Now += TimeSpan.FromMinutes(1);
+        await NewRun().LoadAsync(AppSpec.Replace("app@1", "app@2", StringComparison.Ordinal));
+        _server.Requests.Should().Be(3, "app@2 was asked about within the hour");
+
+        _clock.Now += TimeSpan.FromMinutes(60);
+        await NewRun().LoadAsync(AppSpec.Replace("app@1", "app@2", StringComparison.Ordinal));
+        _server.Requests.Should().Be(4, "an hour has passed since app@2 was asked about");
+    }
+
+    /// <summary>A TUI reload loads the spec again in the same run: the background check that ran at the start doesn't
+    /// stand in for a check then; the hourly limit does.</summary>
+    [TestMethod]
+    public async Task Only_the_first_look_in_a_run_counts_the_background_check()
+    {
+        _server.File = Signed(11);
+        var run = NewRun();
+        (await run.LoadAsync(AppSpec)).RecipeProblem.Should().NotBeNull("library 11 hasn't got it");
+        _server.Requests.Should().Be(1, "the background check ran, so the first look didn't repeat it");
+
+        _server.File = Signed(12, LibraryFileTests.Recipe);
+        var item = await run.LoadAsync(AppSpec);
+
+        item.RecipeProblem.Should().BeNull();
+        run.Current.Serial.Should().Be(12);
+        _server.Requests.Should().Be(2);
+    }
+
+    /// <summary>Another HermitCrab is checking, its download held up: this run doesn't download too, but uses the copy
+    /// that one saves.</summary>
+    [TestMethod]
+    public async Task While_another_HermitCrab_checks_this_run_uses_the_copy_that_one_saves()
+    {
+        _server.File = Signed(11, LibraryFileTests.Recipe);
+        var release = new TaskCompletionSource();
+        var gate = new LibraryUpdatesTests.GatedServer(_server, release.Task);
+        var other = NewRun(downloader: gate);
+        _ = other.Current;   // its background check, holding the lock while its download waits
+        await gate.Started.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var run = NewRun();
+        var loading = run.LoadAsync(AppSpec);
+        release.SetResult();
+        var item = await loading.WaitAsync(TimeSpan.FromSeconds(10));
+
+        (await other.BackgroundAsync()).Outcome.Should().Be(LibraryUpdateOutcome.Saved);
+        item.RecipeProblem.Should().BeNull();
+        run.Current.Serial.Should().Be(11);
+        _server.Requests.Should().Be(1, "only the other HermitCrab downloaded");
+    }
+
+    /// <summary>The same folder <c>hermitcrab reset</c> deletes: from the home the local target gets, which follows
+    /// <c>HOME</c> (<c>USERPROFILE</c> on Windows) over what the OS says.</summary>
+    [TestMethod]
+    public void The_cache_folder_follows_the_home_the_local_target_gets()
+    {
+        var home = Path.Combine(_folder, "home");
+        var osProfile = Path.Combine(_folder, "os-profile");
+
+        var folder = LibraryUpdater.CacheFolder(name => name is "HOME" or "USERPROFILE" ? home : null, osProfile);
+
+        folder.Should().StartWith(home);
+        LibraryUpdater.CacheFolder(_ => null, osProfile).Should().StartWith(osProfile);
     }
 
     [TestMethod]
@@ -161,14 +219,14 @@ public sealed class LibraryUpdaterTests
         _server.File = Signed(11);
         await NewRun().LoadAsync(AppSpec);
         _clock.Now += TimeSpan.FromMinutes(1);
-        _server.SentETags.Clear();
+        _server.Requests = 0;
 
         var run = NewRun();
         SpecItem[] items = [new("x", ItemKind.Setting) { Tweak = "not-in-any-library", TweakVersion = 1 }];
         (await run.Updater.FindMissingAsync(items)).Should().BeEmpty();
         await run.BackgroundAsync();
 
-        _server.SentETags.Should().BeEmpty("checked today, and a tweak never asks");
+        _server.Requests.Should().Be(0, "checked today, and a tweak never asks");
     }
 
     [TestMethod]
@@ -179,7 +237,7 @@ public sealed class LibraryUpdaterTests
 
         var item = await run.LoadAsync(AppSpec);
 
-        _server.SentETags.Should().BeEmpty();
+        _server.Requests.Should().Be(0);
         item.Recipe.Should().BeNull();
         RecipeCatalog.Resolve(item.Item, TargetOs.MacOS, run.Current, run.Updater.Advice).Problem
             .Should().EndWith("Check the name after recipe: in hermitcrab.yaml, or turn on Download library updates in Settings.");
@@ -242,7 +300,7 @@ public sealed class LibraryUpdaterTests
     }
 
     [TestMethod]
-    public void Notes_said_before_the_Log_is_there_reach_it_and_each_is_said_once()
+    public void Notes_said_before_the_Log_is_there_reach_it_and_every_new_Log_and_each_is_said_once()
     {
         File.WriteAllText(Path.Combine(_folder, LibraryUpdates.CopyName), "not a signed file");
         _server.Offline = true;
@@ -258,6 +316,14 @@ public sealed class LibraryUpdaterTests
         notes.Should().HaveCount(2);
         notes[0].Should().StartWith("The library update downloaded earlier was set aside");
         notes[1].Should().StartWith("Couldn't check for a library update");
+
+        // A TUI reload makes a new Log: it gets everything said in this run.
+        var reloaded = new List<string>();
+        updater.Report(reloaded.Add);
+        reloaded.Should().Equal(notes);
+        updater.Report(null);
+        updater.LoadNewer();
+        reloaded.Should().HaveCount(2, "no sink, nothing passed on");
     }
 }
 

@@ -23,10 +23,10 @@ public sealed class LibraryUpdater
     private readonly Func<LibraryFile> _current;
     private readonly Func<ReadOnlyMemory<byte>, bool> _advance;
     private readonly Lock _gate = new();
-    private readonly List<string> _waiting = [];
-    private readonly HashSet<string> _said = new(StringComparer.Ordinal);
+    private readonly List<string> _said = [];
     private Action<string>? _sink;
     private Task<LibraryUpdate>? _background;
+    private int _finds;
     private volatile bool _failed;
 
     /// <param name="updates">The machine's library updates.</param>
@@ -49,22 +49,27 @@ public sealed class LibraryUpdater
 
     /// <summary>Make this process's updater for the machine it runs on, and plug it into <see cref="LibraryLoader.Newer"/>
     /// and <see cref="RecipeCatalog.UpdateAdvice"/>. Once, before anything reads the library.</summary>
-    public static LibraryUpdater Start(bool enabled)
+    /// <param name="enabled">The off switch.</param>
+    /// <param name="note">A sentence for the Log about the switch itself, such as settings that couldn't be read.</param>
+    public static LibraryUpdater Start(bool enabled, string? note = null)
     {
-        var updates = new LibraryUpdates(CacheFolder(), HttpIndexDownloader.Shared, TimeProvider.System, LibraryKeys.Trusted,
+        var folder = CacheFolder(Environment.GetEnvironmentVariable, Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        var updates = new LibraryUpdates(folder, HttpIndexDownloader.Shared, TimeProvider.System, LibraryKeys.Trusted,
             new LibraryBaseline(LibraryLoader.BuiltIn.Serial, [LibraryFile.SupportedFormat]));
         var updater = new LibraryUpdater(updates, enabled, () => LibraryLoader.Current, LibraryLoader.Advance);
+        updater.Say(note);
         LibraryLoader.Newer = updater.LoadNewer;
         RecipeCatalog.UpdateAdvice = () => updater.Advice;
         Shared = updater;
         return updater;
     }
 
-    // HermitCrabCache's folder for this machine, without asking the transport: this runs before anything else.
-    private static string CacheFolder()
+    /// <summary>HermitCrabCache's folder for this machine, with the home <see cref="LocalTargetProbe"/> gives the local
+    /// target, so <c>hermitcrab reset</c> deletes this same folder. Without asking the transport: this runs first.</summary>
+    internal static string CacheFolder(Func<string, string?> variable, string osProfile)
     {
         var os = OperatingSystem.IsWindows() ? TargetOs.Windows : OperatingSystem.IsMacOS() ? TargetOs.MacOS : TargetOs.Linux;
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var home = LocalTargetProbe.ResolveHome(OperatingSystem.IsWindows(), variable("USERPROFILE"), variable("HOME"), osProfile);
         return HermitCrabCache.Directory(new TargetInfo(os, "", "", "", "", home, default, ""));
     }
 
@@ -99,45 +104,39 @@ public sealed class LibraryUpdater
         return load.Newer is { } newer ? (ReadOnlyMemory<byte>?)newer.Library : null;
     }
 
-    /// <summary>Send every sentence for the Log to <paramref name="sink"/>: those said already, then each as it comes.
-    /// A later call replaces the sink. Each sentence is said once.</summary>
-    public void Report(Action<string> sink)
+    /// <summary>Send every sentence for the Log to <paramref name="sink"/>: all those said so far in this run, since each
+    /// TUI reload makes a new Log, then each as it comes. A later call replaces the sink; null holds sentences until the
+    /// next. A sentence said twice in a run is passed on once.</summary>
+    public void Report(Action<string>? sink)
     {
-        List<string> waiting;
+        List<string> said;
         lock (_gate)
         {
             _sink = sink;
-            waiting = [.. _waiting];
-            _waiting.Clear();
+            said = [.. _said];
         }
 
-        waiting.ForEach(sink);
+        if (sink is not null)
+        {
+            said.ForEach(sink);
+        }
     }
 
     private void Say(string? note)
     {
-        if (note is null)
-        {
-            return;
-        }
-
         Action<string>? sink;
         lock (_gate)
         {
-            if (!_said.Add(note))
+            if (note is null || _said.Contains(note))
             {
                 return;
             }
 
+            _said.Add(note);
             sink = _sink;
-            if (sink is null)
-            {
-                _waiting.Add(note);
-                return;
-            }
         }
 
-        sink(note);
+        sink?.Invoke(note);
     }
 
     /// <summary>The <c>recipe:</c> refs in <paramref name="items"/> the library in use hasn't got.</summary>
@@ -153,12 +152,14 @@ public sealed class LibraryUpdater
     }
 
     /// <summary>When <paramref name="items"/> name recipes the library in use hasn't got and updates are on, get a newer
-    /// library now and use it in this run: wait for the background check if it's still going and use what it got, or,
-    /// when it didn't run (checked today already, or another HermitCrab is checking), check at once
-    /// (<see cref="LibraryUpdates.CheckForAsync"/>), all within <see cref="MissingWait"/>. Only <c>recipe:</c> does this;
-    /// a setting's tweak never does. Returns the refs still missing. Only <paramref name="ct"/> being cancelled throws.</summary>
+    /// library now and use it in this run, all within <see cref="MissingWait"/>. The first time in a run, wait for the
+    /// background check if it's still going, and when it ran, use what it got; otherwise, and every later time (a TUI
+    /// reload), check at once (<see cref="LibraryUpdates.CheckForAsync"/>, at most hourly for the same recipes). Only
+    /// <c>recipe:</c> does this; a setting's tweak never does. Returns the refs still missing. Only <paramref name="ct"/>
+    /// being cancelled throws.</summary>
     public async Task<IReadOnlyList<LibraryRef>> FindMissingAsync(IEnumerable<SpecItem> items, CancellationToken ct = default)
     {
+        var first = Interlocked.Increment(ref _finds) == 1;
         var listed = items as IReadOnlyCollection<SpecItem> ?? [.. items];
         var missing = Missing(listed);
         if (!_enabled || missing.Count == 0)
@@ -167,11 +168,11 @@ public sealed class LibraryUpdater
         }
 
         var started = Stopwatch.GetTimestamp();
-        if (_background is { IsCompleted: false } running)
+        if (first && _background is { } background)
         {
             try
             {
-                await running.WaitAsync(Wait, ct).ConfigureAwait(false);
+                await background.WaitAsync(Wait, ct).ConfigureAwait(false);
             }
             catch (TimeoutException)
             {
@@ -179,38 +180,35 @@ public sealed class LibraryUpdater
                 Say($"Couldn't check for a library update with the recipes the spec names: it didn't finish within {Wait.TotalSeconds:0.#} seconds.");
                 return missing;
             }
+
+            // A check that ran just now, however it went, would only be repeated.
+            var outcome = background.Result.Outcome;
+            _failed = outcome is LibraryUpdateOutcome.Failed or LibraryUpdateOutcome.Refused;
+            if (outcome is not (LibraryUpdateOutcome.NotDue or LibraryUpdateOutcome.Off))
+            {
+                UseNewest(missing);
+                return Missing(listed);
+            }
         }
 
-        var background = _background is { IsCompletedSuccessfully: true } done ? done.Result.Outcome : LibraryUpdateOutcome.NotDue;
-        _failed = background is LibraryUpdateOutcome.Failed or LibraryUpdateOutcome.Refused;
-        if (UseNewest(missing) && (missing = Missing(listed)).Count == 0)
-        {
-            return missing;
-        }
-
-        // A check that ran just now, however it went, would only be repeated.
         var left = Wait - Stopwatch.GetElapsedTime(started);
-        if (background is not (LibraryUpdateOutcome.NotDue or LibraryUpdateOutcome.Off) || left <= TimeSpan.Zero)
+        if (left > TimeSpan.Zero)
         {
-            return missing;
+            var check = await _updates.CheckForAsync(_enabled, missing, () => UseNewest(missing) && Missing(listed).Count == 0, left, ct).ConfigureAwait(false);
+            _failed = check.Outcome switch
+            {
+                LibraryUpdateOutcome.Failed or LibraryUpdateOutcome.Refused => true,
+                LibraryUpdateOutcome.Saved or LibraryUpdateOutcome.Unchanged => false,
+                _ => _failed,   // not checked again: the last word stands
+            };
+            if (check.Outcome != LibraryUpdateOutcome.Saved)
+            {
+                Say(check.Note);
+            }
         }
 
-        var check = await _updates.CheckForAsync(_enabled, missing, left, ct).ConfigureAwait(false);
-        _failed = check.Outcome switch
-        {
-            LibraryUpdateOutcome.Failed or LibraryUpdateOutcome.Refused => true,
-            LibraryUpdateOutcome.Saved or LibraryUpdateOutcome.Unchanged => false,
-            _ => _failed,   // not checked again: the background check's word stands
-        };
-        if (check.Outcome == LibraryUpdateOutcome.Saved)
-        {
-            UseNewest(missing);
-        }
-        else
-        {
-            Say(check.Note);
-        }
-
+        // Whatever happened, another HermitCrab may have saved a newer copy meanwhile.
+        UseNewest(missing);
         return Missing(listed);
     }
 

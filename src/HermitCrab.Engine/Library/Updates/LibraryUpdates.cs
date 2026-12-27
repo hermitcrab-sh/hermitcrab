@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using HermitCrab.Engine.Search;
@@ -10,7 +11,8 @@ public enum LibraryUpdateOutcome
     /// <summary>Updates are turned off, or this HermitCrab trusts no key: nothing was fetched.</summary>
     Off,
 
-    /// <summary>The last check was less than a day ago.</summary>
+    /// <summary>Not checked: the last check was too recent, another HermitCrab is checking, or the copy here already has
+    /// the missing recipes.</summary>
     NotDue,
 
     /// <summary>The download didn't happen: offline, a server error, or the cache couldn't be written.</summary>
@@ -42,9 +44,10 @@ public sealed record LibraryLoad(VerifiedLibrary? Newer, string? Note = null);
 /// because any program can write to the cache. Nothing here throws for a network or file problem: a failure leaves
 /// the built-in library, and a sentence for the Log.
 ///
-/// The cache holds <see cref="CopyName"/>, the whole signed file; <see cref="StateName"/>, when it last checked, the
-/// server's ETag with the SHA-256 of the copy it stands for, and the highest serial accepted with the key that signed
-/// it; and <see cref="LockName"/>, held while a check runs, so two HermitCrabs never check at once.
+/// The cache holds <see cref="CopyName"/>, the whole signed file; <see cref="StateName"/>, when it last checked and when
+/// it last checked for missing recipes; and <see cref="LockName"/>, held while a check runs, so two HermitCrabs never
+/// check at once. A download must be newer than the copy, but nothing else is remembered: with the copy lost, an older
+/// signed library can be accepted again, which can only lack newer entries, since published versions never change.
 /// </summary>
 public sealed class LibraryUpdates
 {
@@ -62,20 +65,18 @@ public sealed class LibraryUpdates
     /// <summary>The longest a whole check may take, body included: the HTTP client's own timeout stops at the headers.</summary>
     public static readonly TimeSpan DefaultDeadline = TimeSpan.FromSeconds(60);
 
-    /// <summary>How often <see cref="CheckForAsync"/> may check again for the same missing recipe.</summary>
+    /// <summary>How often <see cref="CheckForAsync"/> may check again for the same missing recipes.</summary>
     public static readonly TimeSpan AskInterval = TimeSpan.FromHours(1);
-
-    /// <summary>The most missing recipes the state remembers asking about; the oldest go first.</summary>
-    internal const int MaxAsked = 32;
 
     /// <summary>The largest state file read; a bigger one counts as no state.</summary>
     internal const int MaxStateSize = 8 * 1024;
+
+    private static readonly TimeSpan LockPoll = TimeSpan.FromMilliseconds(100);
 
     private readonly string _folder;
     private readonly IIndexDownloader _downloader;
     private readonly TimeProvider _clock;
     private readonly IReadOnlyList<string> _trustedKeys;
-    private readonly HashSet<string> _trustedKeyIds;
     private readonly LibraryBaseline _builtIn;
     private readonly Uri _address;
 
@@ -92,7 +93,6 @@ public sealed class LibraryUpdates
         _downloader = downloader;
         _clock = clock;
         _trustedKeys = trustedKeys;
-        _trustedKeyIds = [.. trustedKeys.Select(SignedLibrary.KeyId).OfType<string>()];
         _builtIn = builtIn;
         _address = address ?? Address;
         if (_address.Scheme != Uri.UriSchemeHttps)
@@ -114,16 +114,15 @@ public sealed class LibraryUpdates
     internal TimeSpan Deadline { get; init; } = DefaultDeadline;
 
     /// <summary>The library to use instead of the built-in one, if any: the last good copy, verified again now, when
-    /// updates are on and it's newer than the built-in library and no older than the highest accepted before. Reads
-    /// only; never downloads.</summary>
+    /// updates are on and it's newer than the built-in library. Reads only; never downloads.</summary>
     public LibraryLoad Load(bool enabled)
     {
-        if (!enabled || _trustedKeys.Count == 0)
+        if (!enabled || !CanUpdate)
         {
             return new(null);
         }
 
-        var (file, problem) = ReadCopy();
+        var (file, problem, _) = ReadCopy();
         if (problem is not null)
         {
             return new(null, SetAside(problem));
@@ -135,11 +134,6 @@ public sealed class LibraryUpdates
         }
 
         var check = SignedLibrary.Accept(file, _trustedKeys, _builtIn, lastAccepted: null);
-        if (check.Library is { } library && TrustedHighest(ReadState()) is { } highest && library.Serial < highest)
-        {
-            return new(null, SetAside($"it's library {library.Serial}, older than library {highest}, which HermitCrab accepted before"));
-        }
-
         return check switch
         {
             { Library: { } accepted } => new(accepted),
@@ -167,21 +161,27 @@ public sealed class LibraryUpdates
 
     /// <summary>Download the published library if a day has passed since the last check (or the copy here is
     /// damaged), and keep it if <see cref="SignedLibrary.Accept"/> passes it. A new copy is used from the next
-    /// <see cref="Load"/>. It sends nothing the package-index downloads don't: a GET, HermitCrab's version in the
-    /// User-Agent, and the ETag of the copy it has. It gives up after <see cref="Deadline"/>; only
-    /// <paramref name="ct"/> being cancelled throws.</summary>
-    public Task<LibraryUpdate> CheckAsync(bool enabled, CancellationToken ct = default) => CheckWithAsync(enabled, asking: null, Deadline, ct);
+    /// <see cref="Load"/>. It sends nothing the package-index downloads don't: a GET, with HermitCrab's version in the
+    /// User-Agent. Another HermitCrab holding the lock means it's checking already, so this doesn't. It gives up after
+    /// <see cref="Deadline"/>; only <paramref name="ct"/> being cancelled throws.</summary>
+    public Task<LibraryUpdate> CheckAsync(bool enabled, CancellationToken ct = default) => CheckWithAsync(enabled, null, null, Deadline, ct);
 
     /// <summary><see cref="CheckAsync"/> now, a day since the last check or not, because the spec names recipes the
-    /// library in use hasn't got (<paramref name="missing"/>): but no sooner than <see cref="AskInterval"/> after the last
-    /// time any of them was asked about, so a recipe no library has doesn't make every run download. It gives up after
-    /// <paramref name="deadline"/>.</summary>
-    public Task<LibraryUpdate> CheckForAsync(bool enabled, IReadOnlyCollection<LibraryRef> missing, TimeSpan deadline, CancellationToken ct = default) =>
-        CheckWithAsync(enabled, [.. missing.Select(m => m.ToString())], deadline, ct);
+    /// library in use hasn't got (<paramref name="missing"/>): but not for the same recipes again within
+    /// <see cref="AskInterval"/>, so a recipe no library has doesn't make every run download. When another HermitCrab
+    /// holds the lock, it waits for it; then, before downloading, <paramref name="found"/> looks at the copy here and says
+    /// whether that has them. It gives up after <paramref name="deadline"/>, waiting included.</summary>
+    public Task<LibraryUpdate> CheckForAsync(bool enabled, IReadOnlyCollection<LibraryRef> missing, Func<bool> found, TimeSpan deadline,
+        CancellationToken ct = default) =>
+        CheckWithAsync(enabled, AskedFor(missing), found, deadline, ct);
 
-    private async Task<LibraryUpdate> CheckWithAsync(bool enabled, IReadOnlyCollection<string>? asking, TimeSpan limit, CancellationToken ct)
+    // The missing recipes as one short value for the state, the same whatever their order.
+    private static string AskedFor(IEnumerable<LibraryRef> missing) =>
+        Sha256(Encoding.UTF8.GetBytes(string.Join('\n', missing.Select(m => m.ToString()).Distinct().Order(StringComparer.Ordinal))));
+
+    private async Task<LibraryUpdate> CheckWithAsync(bool enabled, string? asking, Func<bool>? found, TimeSpan limit, CancellationToken ct)
     {
-        if (!enabled || _trustedKeys.Count == 0)
+        if (!enabled || !CanUpdate)
         {
             return new(LibraryUpdateOutcome.Off);
         }
@@ -190,7 +190,16 @@ public sealed class LibraryUpdates
         deadline.CancelAfter(limit);
         try
         {
-            return await CheckLockedAsync(asking, deadline.Token).ConfigureAwait(false);
+            var held = await LockAsync(wait: asking is not null, deadline.Token).ConfigureAwait(false);
+            if (held is null)
+            {
+                return new(LibraryUpdateOutcome.NotDue);
+            }
+
+            await using (held.ConfigureAwait(false))
+            {
+                return found?.Invoke() == true ? new(LibraryUpdateOutcome.NotDue) : await CheckCoreAsync(asking, deadline.Token).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -204,50 +213,48 @@ public sealed class LibraryUpdates
 
     private static LibraryUpdate Failed(string why) => new(LibraryUpdateOutcome.Failed, $"Couldn't check for a library update: {why}");
 
-    // One check at a time on the machine: another HermitCrab holding the lock is checking already.
-    private async Task<LibraryUpdate> CheckLockedAsync(IReadOnlyCollection<string>? asking, CancellationToken ct)
+    // The lock, so one check runs at a time on the machine; null when another HermitCrab holds it and this one doesn't
+    // wait. A lock file that can't be created at all throws, and so fails the check.
+    private async Task<FileStream?> LockAsync(bool wait, CancellationToken ct)
     {
         Directory.CreateDirectory(_folder);
-        FileStream held;
-        try
+        while (true)
         {
-            held = new FileStream(LockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        }
-        catch (IOException)
-        {
-            return new(LibraryUpdateOutcome.NotDue);
-        }
+            try
+            {
+                return new FileStream(LockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException) when (File.Exists(LockPath))
+            {
+                if (!wait)
+                {
+                    return null;
+                }
+            }
 
-        await using (held.ConfigureAwait(false))
-        {
-            return await CheckCoreAsync(asking, ct).ConfigureAwait(false);
+            await Task.Delay(LockPoll, ct).ConfigureAwait(false);
         }
     }
 
-    private async Task<LibraryUpdate> CheckCoreAsync(IReadOnlyCollection<string>? asking, CancellationToken ct)
+    private async Task<LibraryUpdate> CheckCoreAsync(string? asking, CancellationToken ct)
     {
         var now = _clock.GetUtcNow();
         var state = ReadState();
-        var (had, problem) = ReadCopy();
+        var (had, _, tooLarge) = ReadCopy();
         var copy = had is null ? null : SignedLibrary.Open(had, _trustedKeys).Library;
-        var damaged = problem is not null || (had is not null && copy is null);
-        var due = asking is null
-            ? !(state.Checked is { } last && last <= now && now - last < Interval)
-            : asking.Any(recipe => !(state.Asked?.GetValueOrDefault(recipe) is { } at && at <= now && now - at < AskInterval));
+        var damaged = tooLarge || (had is not null && copy is null);
+        var due = asking is null ? !Recent(state.Checked, now, Interval) : asking != state.AskedFor || !Recent(state.Asked, now, AskInterval);
         if (!damaged && !due)
         {
             return new(LibraryUpdateOutcome.NotDue);
         }
 
-        // Written before the download, so one that hangs till the deadline isn't tried again within the hour.
-        if (asking is not null)
-        {
-            state = state with { Asked = Asked(state.Asked, asking, now) };
-            WriteState(state);
-        }
+        // Written before the download, so one that stalls till the deadline waits for its next turn like any other.
+        ct.ThrowIfCancellationRequested();
+        WriteState(asking is null ? state with { Checked = now } : new(now, now, asking));
 
-        // A copy that doesn't verify is never used, so it goes: kept, it would make every start check again, even when
-        // the download is refused too (a key taken out of the list, say).
+        // A copy that was read and doesn't verify is never used, so it goes: kept, it would make every start check
+        // again, even when the download is refused too (a key taken out of the list, say). One that can't be read stays.
         if (damaged)
         {
             try
@@ -259,92 +266,68 @@ public sealed class LibraryUpdates
                 // Still never used; the next check tries again.
             }
 
-            had = null;
+            (had, copy) = (null, null);
         }
 
-        // The ETag stands only for the copy it was saved with; with any other copy, or none, a 304 would mislead.
-        var sentETag = copy is not null && state.ETag is not null && state.ETagFor == Sha256(had!) ? state.ETag : null;
         byte[]? body = null;
-        var tooLarge = false;
-        var fetch = await _downloader.GetAsync(_address, sentETag, async (stream, token) =>
+        var bodyTooLarge = false;
+        var fetch = await _downloader.GetAsync(_address, etag: null, async (stream, token) =>
         {
             body = (await WingetIndex.ReadAtMostAsync(stream, SignedLibrary.MaxSize, token).ConfigureAwait(false))?.ToArray();
-            tooLarge = body is null;
+            bodyTooLarge = body is null;
         }, ct).ConfigureAwait(false);
 
-        var (result, next) = Judge(fetch, sentETag, body, tooLarge, had, copy, state with { Checked = now });
-        WriteState(next);
-        return result;
+        return Judge(fetch, body, bodyTooLarge, had, copy);
     }
 
-    private (LibraryUpdate Result, LibraryUpdateState Next) Judge(IndexFetch fetch, string? sentETag, byte[]? body, bool tooLarge, byte[]? had,
-        VerifiedLibrary? copy, LibraryUpdateState state)
+    private static bool Recent(DateTimeOffset? at, DateTimeOffset now, TimeSpan within) => at is { } then && then <= now && now - then < within;
+
+    private LibraryUpdate Judge(IndexFetch fetch, byte[]? body, bool tooLarge, byte[]? had, VerifiedLibrary? copy)
     {
-        switch (fetch.Status)
+        if (fetch.Status != IndexFetchStatus.Downloaded)
         {
-            case IndexFetchStatus.NotModified when sentETag is null:
-                return (Failed($"{_address.Host} said nothing had changed, though HermitCrab didn't say what it had"), state);
-            case IndexFetchStatus.NotModified:
-                return (new(LibraryUpdateOutcome.Unchanged), state);
-            case not IndexFetchStatus.Downloaded:
-                return (Failed(fetch.Problem ?? "the download failed"), state);
+            // Nothing asked whether it had changed, so a 304 is the server misbehaving, not news.
+            return Failed(fetch.Status == IndexFetchStatus.NotModified
+                ? $"{_address.Host} answered 304 Not Modified, though HermitCrab didn't ask whether anything had changed"
+                : fetch.Problem ?? "the download failed");
         }
 
         if (fetch.From is not { } from || from.Scheme != Uri.UriSchemeHttps)
         {
-            return (Refused($"it was served from {fetch.From?.ToString() ?? "an address the download didn't report"}, not over HTTPS"), state);
+            return Refused($"it was served from {fetch.From?.ToString() ?? "an address the download didn't report"}, not over HTTPS");
         }
 
         if (tooLarge)
         {
-            return (Refused(SignedLibrary.TooLargeReason), state);
+            return Refused(SignedLibrary.TooLargeReason);
         }
 
         if (body is null)
         {
-            return (Refused("the download was empty"), state);
+            return Refused("the download was empty");
         }
 
-        if (had is not null && copy is not null && body.AsSpan().SequenceEqual(had))
+        if (copy is not null && body.AsSpan().SequenceEqual(had))
         {
-            return (new(LibraryUpdateOutcome.Unchanged), state with { ETag = fetch.ETag, ETagFor = Sha256(had) });
+            return new(LibraryUpdateOutcome.Unchanged);
         }
 
-        // The very file accepted before, with the copy lost since, comes back; anything else must be higher than it.
         var opened = SignedLibrary.Open(body, _trustedKeys);
-        var restoring = opened.Library is { } served && served.Serial == TrustedHighest(state) && state.HighestSha == Sha256(body);
-        var floor = restoring ? copy?.Serial : new[] { copy?.Serial, TrustedHighest(state) }.Max();
-        var check = SignedLibrary.Admit(opened, _builtIn, floor);
+        var check = SignedLibrary.Admit(opened, _builtIn, copy?.Serial);
         if (check.Library is not { } library)
         {
-            // No newer than the built-in library: a release has it already, which is how it should end. The ETag is
-            // kept only beside a copy it can stand with.
+            // No newer than the built-in library: a release has it already, which is how it should end.
             return check.Refusal == LibraryRefusal.NotNewer && opened.Library!.Serial <= _builtIn.Serial
-                ? (new(LibraryUpdateOutcome.Unchanged), had is null ? state with { ETag = null, ETagFor = null } : state with { ETag = fetch.ETag, ETagFor = Sha256(had) })
-                : (Refused(check.Reason!), state);
+                ? new(LibraryUpdateOutcome.Unchanged)
+                : Refused(check.Reason!);
         }
 
         WriteAtomically(CopyPath, body);
-        return (new(LibraryUpdateOutcome.Saved, $"Downloaded library {library.Serial}, signed by key {library.KeyId}; HermitCrab uses it from the next time it starts."),
-            state with { ETag = fetch.ETag, ETagFor = Sha256(body), Highest = library.Serial, HighestKey = library.KeyId, HighestSha = Sha256(body) });
+        return new(LibraryUpdateOutcome.Saved, $"Downloaded library {library.Serial}, signed by key {library.KeyId}; HermitCrab uses it from the next time it starts.");
     }
-
-    // Only asks still within the hour count, and only the latest MaxAsked of them are kept, so the state stays small.
-    private static Dictionary<string, DateTimeOffset> Asked(Dictionary<string, DateTimeOffset>? before, IReadOnlyCollection<string> asking, DateTimeOffset now) =>
-        (before ?? [])
-            .Where(a => a.Value <= now && now - a.Value < AskInterval && !asking.Contains(a.Key))
-            .Concat(asking.Distinct().Select(recipe => KeyValuePair.Create(recipe, now)))
-            .OrderByDescending(a => a.Value)
-            .Take(MaxAsked)
-            .ToDictionary(StringComparer.Ordinal);
 
     private static LibraryUpdate Refused(string reason) =>
         new(LibraryUpdateOutcome.Refused, $"A library update was refused, and nothing changed: {reason}.");
-
-    /// <summary>The highest serial accepted here, while the key that signed it is still trusted. A key taken out of the
-    /// list (after a leak) takes its serial with it, so an enormous one it signed can't hold good libraries off.</summary>
-    private long? TrustedHighest(LibraryUpdateState state) =>
-        state is { Highest: { } highest, HighestKey: { } key } && _trustedKeyIds.Contains(key) ? highest : null;
 
     private static string Sha256(byte[] bytes) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
 
@@ -402,37 +385,33 @@ public sealed class LibraryUpdates
         }
     }
 
-    /// <summary>The copy's bytes; neither when there's none; or why there are none to check though there's a file:
-    /// unreadable, or larger than <see cref="SignedLibrary.MaxSize"/>.</summary>
-    private (byte[]? Bytes, string? Problem) ReadCopy()
+    /// <summary>The copy's bytes; none and no problem when there's no copy; or why there are none to check though there's
+    /// a file, with <c>TooLarge</c> when it was read and is larger than <see cref="SignedLibrary.MaxSize"/> rather than
+    /// unreadable.</summary>
+    private (byte[]? Bytes, string? Problem, bool TooLarge) ReadCopy()
     {
         try
         {
             using var stream = new FileStream(CopyPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             var kept = WingetIndex.ReadAtMostAsync(stream, SignedLibrary.MaxSize, CancellationToken.None).GetAwaiter().GetResult();
-            return kept is null ? (null, SignedLibrary.TooLargeReason) : (kept.ToArray(), null);
+            return kept is null ? (null, SignedLibrary.TooLargeReason, true) : (kept.ToArray(), null, false);
         }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
-            return (null, null);
+            return (null, null, false);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            return (null, $"it couldn't be read ({e.Message})");
+            return (null, $"it couldn't be read ({e.Message})", false);
         }
     }
 }
 
-/// <param name="Checked">When the last check ran.</param>
-/// <param name="ETag">The server's ETag for <see cref="ETagFor"/>.</param>
-/// <param name="ETagFor">The SHA-256 of the copy the ETag was saved with; sent only beside that copy.</param>
-/// <param name="Highest">The highest serial accepted here, and <see cref="HighestKey"/> the id of the key that signed it.</param>
-/// <param name="HighestKey">See <see cref="Highest"/>.</param>
-/// <param name="HighestSha">The SHA-256 of the file that brought <see cref="Highest"/>, so that same file, and only it,
-/// can come back after the copy is lost.</param>
-/// <param name="Asked">When <see cref="LibraryUpdates.CheckForAsync"/> last checked for each missing recipe (<c>id@version</c>).</param>
-internal sealed record LibraryUpdateState(DateTimeOffset? Checked = null, string? ETag = null, string? ETagFor = null, long? Highest = null,
-    string? HighestKey = null, string? HighestSha = null, Dictionary<string, DateTimeOffset>? Asked = null);
+/// <param name="Checked">When the last check ran, written as it starts.</param>
+/// <param name="Asked">When <see cref="LibraryUpdates.CheckForAsync"/> last ran, and <see cref="AskedFor"/> a SHA-256 of
+/// the missing recipes it ran for.</param>
+/// <param name="AskedFor">See <see cref="Asked"/>.</param>
+internal sealed record LibraryUpdateState(DateTimeOffset? Checked = null, DateTimeOffset? Asked = null, string? AskedFor = null);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(LibraryUpdateState))]

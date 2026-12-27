@@ -269,8 +269,9 @@ have reviewed: `git status` shows nothing, and `git log origin/main..` shows not
 ### Making the key (once)
 
 1. Pick a folder **outside every git repository** and outside anything synced to a shared place, such as
-   `~/Keys`, and make it (`mkdir -m 700 ~/Keys`). The tool refuses a path inside a repository, links followed, and
-   never writes over a file (or a link) that's there.
+   `~/Keys`, and make it (`mkdir -m 700 ~/Keys`). The tool refuses a path inside a repository, with links followed as
+   the system follows them (`/bin/pwd -P` in the folder), writes the key at that resolved path, and never writes over
+   a file (or a link) that's there.
 2. Make the key pair:
 
    ```bash
@@ -311,7 +312,7 @@ GitHub account sign too, which is exactly what the key is there to prevent.
 ### Publishing a library
 
 1. Change the library, and raise its top-level `serial` by one: HermitCrab takes only a serial higher than both its
-   built-in library's and the last one it accepted, so an old signed file can't be replayed.
+   built-in library's and the copy it keeps, so an old signed file can't replace a newer one.
 2. Sign it over the published file:
 
    ```bash
@@ -332,7 +333,9 @@ GitHub account sign too, which is exactly what the key is there to prevent.
    that commit's `LibraryKeys.cs`, refuses a serial no higher than the published library's, and replaces the asset of
    the prerelease tagged `library`, the way the preview is replaced. It holds no secret but its `GITHUB_TOKEN`, runs
    only from `main`, publishes only the file on `main`'s tip (so re-running an old run can't put back an older
-   library), and never makes the release GitHub's latest, so the installers never see it.
+   library), and never makes the release GitHub's latest, so the installers never see it. When that same file is
+   published already, it changes nothing, but still checks that GitHub has it as a prerelease, not latest, under the
+   tag, and serves it byte for byte.
 
 **When a publish fails**, run the workflow again (Actions → Library → Re-run, or Run workflow on `main`). Every step is
 safe to repeat: a draft left behind is deleted, and if it failed between deleting the old release and publishing the
@@ -377,8 +380,8 @@ they also have to get their file served from this repository's `library` release
 so keep the account's sign-in and its tokens tight. Then:
 
 1. Take the leaked key out of `LibraryKeys.cs`, add the spare if it isn't there already (or a new key), and release
-   HermitCrab straight away. A copy that updates forgets the highest serial the leaked key signed, so an enormous one
-   published with it doesn't hold good libraries off.
+   HermitCrab straight away. A copy that updates no longer trusts the copy the leaked key signed, and deletes it at
+   its next check, so an enormous serial published with that key doesn't hold good libraries off.
 2. If a library you didn't sign may have been published, publish a good one with a serial above it, signed with a key
    installed copies already trust (the spare), so machines that took the bad one replace it at their next check. This
    doesn't stop the leaked key: whoever holds it can sign a higher serial still, for as long as installed copies trust

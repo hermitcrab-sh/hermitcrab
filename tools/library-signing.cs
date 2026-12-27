@@ -54,15 +54,16 @@ static int Usage()
 
 static int CreateKey(string path)
 {
-    var full = Path.GetFullPath(path);
-    if (LibrarySigning.KeyPathProblem(full, OperatingSystem.IsWindows()) is { } problem)
+    // Where it was checked: the folder with every link followed.
+    var (checkedPath, problem) = LibrarySigning.KeyPath(path, OperatingSystem.IsWindows());
+    if (checkedPath is not { } full)
     {
-        return Fail(problem);
+        return Fail(problem!);
     }
 
     if (OperatingSystem.IsWindows())
     {
-        return 1;   // KeyPathProblem said why; this tells the analyzer too
+        return 1;   // KeyPath said why; this tells the analyzer too
     }
 
     Console.Error.WriteLine("Choose a passphrase for the key, at least 12 characters. Keep it somewhere other than the key's backup.");

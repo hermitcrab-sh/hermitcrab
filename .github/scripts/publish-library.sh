@@ -17,7 +17,8 @@
 #      library. The file is compared, not the commit: a push of something else to main doesn't block a publish.
 #   2. Check the file against the keys in this commit's LibraryKeys.cs. Nothing signed by a key HermitCrab doesn't
 #      know is uploaded, though HermitCrab would refuse it anyway.
-#   3. If a library is published already: stop, having done nothing, when it's this same file; fail when this one's
+#   3. If a library is published already: when it's this same file, run the final checks of step 8 and stop, having
+#      changed nothing; fail when this one's
 #      serial isn't higher, since HermitCrab would refuse it; fail when the published one doesn't verify, unless
 #      REPLACE_UNTRUSTED. Only a release or asset GitHub confirms isn't there skips the comparison; any other failure
 #      to ask stops the run.
@@ -74,6 +75,28 @@ signing verify "$file"
 # doesn't list isn't there.
 releases() { gh api --paginate "repos/$REPO/releases?per_page=100" --jq '.[] | [.id, .tag_name, .draft, .name] | @tsv'; }
 
+# What GitHub says and serves: release $1 under the tag, published as a prerelease and not latest, the tag at a commit
+# holding this same file (at $2, when given), and the file served byte for byte. Sets latest.
+check_published() {
+    local release_id=$1 expected_sha=${2:-} published at status=0
+    published=$(gh api "repos/$REPO/releases/tags/$tag" --jq '[.id, .draft, .prerelease] | @tsv')
+    [ "$published" = "$release_id"$'\t'false$'\t'true ] || { echo "::error::the $tag release is '$published', not the published prerelease $release_id"; exit 1; }
+    at=$(gh api "repos/$REPO/git/ref/tags/$tag" --jq '.object.sha')
+    [ -z "$expected_sha" ] || [ "$at" = "$expected_sha" ] || { echo "::error::tag $tag is at $at, not $expected_sha"; exit 1; }
+    gh api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/$file?ref=$at" >"$work/tagged"
+    cmp -s "$file" "$work/tagged" || { echo "::error::tag $tag is at $at, whose $file isn't this one"; exit 1; }
+    latest=$(get_or_404 "repos/$REPO/releases/latest" --jq '.tag_name') || status=$?
+    case $status in
+        0) ;;
+        44) latest='' ;;   # no latest release at all
+        *) exit 1 ;;
+    esac
+    [ "$latest" != "$tag" ] || { echo "::error::GitHub marks the library as the latest release"; exit 1; }
+    rm -rf "$work/served" && mkdir "$work/served"
+    gh release download "$tag" --repo "$REPO" --pattern "$asset" --dir "$work/served"
+    cmp "$file" "$work/served/$asset" || { echo "::error::GitHub serves a different $asset from the one uploaded"; exit 1; }
+}
+
 # 3. What's published now, if anything.
 listing=$(releases)
 old_id=''
@@ -81,11 +104,12 @@ while IFS=$'\t' read -r id release_tag draft name; do
     if [ "$release_tag" = "$tag" ] && [ "$draft" = false ]; then old_id=$id; fi
 done <<<"$listing"
 if [ -n "$old_id" ]; then
-    asset_id=$(gh api "repos/$REPO/releases/$old_id/assets?per_page=100" --jq ".[] | select(.name == \"$asset\") | .id")
+    asset_id=$(gh api --paginate "repos/$REPO/releases/$old_id/assets?per_page=100" --jq ".[] | select(.name == \"$asset\") | .id")
     if [ -n "$asset_id" ]; then
         gh api -H 'Accept: application/octet-stream' "repos/$REPO/releases/assets/$asset_id" >"$work/published"
         if cmp -s "$file" "$work/published"; then
-            echo "This library is published already; nothing to do."
+            check_published "$old_id"
+            echo "This library is published already, and GitHub serves it as it should; nothing to do."
             exit 0
         fi
         if [ "$replace_untrusted" = true ]; then
@@ -145,19 +169,5 @@ fi
 gh api -X PATCH "repos/$REPO/releases/$draft_id" -f tag_name="$tag" -F draft=false -F prerelease=true -f make_latest=false >/dev/null
 
 # What GitHub now says, and serves.
-published=$(gh api "repos/$REPO/releases/tags/$tag" --jq '[.id, .draft, .prerelease] | @tsv')
-[ "$published" = "$draft_id"$'\t'false$'\t'true ] || { echo "::error::the $tag release is '$published', not the published prerelease $draft_id"; exit 1; }
-at=$(gh api "repos/$REPO/git/ref/tags/$tag" --jq '.object.sha')
-[ "$at" = "$SHA" ] || { echo "::error::tag $tag is at $at, not $SHA"; exit 1; }
-status=0
-latest=$(get_or_404 "repos/$REPO/releases/latest" --jq '.tag_name') || status=$?
-case $status in
-    0) ;;
-    44) latest='' ;;   # no latest release at all
-    *) exit 1 ;;
-esac
-[ "$latest" != "$tag" ] || { echo "::error::GitHub marks the library as the latest release"; exit 1; }
-mkdir "$work/served"
-gh release download "$tag" --repo "$REPO" --pattern "$asset" --dir "$work/served"
-cmp "$file" "$work/served/$asset" || { echo "::error::GitHub serves a different $asset from the one uploaded"; exit 1; }
+check_published "$draft_id" "$SHA"
 echo "Published the library ($summary) as the $tag prerelease, at $SHA. The latest release is still ${latest:-none}."

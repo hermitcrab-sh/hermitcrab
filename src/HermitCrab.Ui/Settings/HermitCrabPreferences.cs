@@ -25,19 +25,33 @@ public sealed class HermitCrabPreferences : IPreferencesModel
 
     public StatusPreferences Status { get; set; } = new();
 
-    /// <summary>The saved settings, read without writing or watching anything (a missing file isn't created): for a
-    /// command that only needs one of them, before anything else runs.</summary>
-    public static HermitCrabPreferences Peek()
-    {
-        var folder = PreferencesLocation.Resolve([], AppFolder, DirectoryVariable);
-        using var service = new PreferencesService<HermitCrabPreferences>(folder, JsonResolver, watch: false);
-        if (File.Exists(Path.Combine(folder, "preferences.json")))
-        {
-            service.Load();
-        }
+    /// <summary>Whether Download library updates is on, read before anything else runs (every command, <c>--version</c>
+    /// included), without writing or watching anything. It never throws. No preferences file means on, the default;
+    /// one that can't be found, read or parsed means off for this run, since the person may have turned it off, and the
+    /// note says so.</summary>
+    public static (bool On, string? Note) PeekLibraryUpdates() =>
+        PeekLibraryUpdates(() => PreferencesLocation.Resolve([], AppFolder, DirectoryVariable));
 
-        return service.Current;
+    internal static (bool On, string? Note) PeekLibraryUpdates(Func<string> folder)
+    {
+        try
+        {
+            using var service = new PreferencesService<HermitCrabPreferences>(folder(), JsonResolver, watch: false);
+            return service.Peek() switch
+            {
+                null => (true, null),
+                { Status: { } status } => (status.LibraryUpdates, null),
+                _ => (false, LibraryUpdatesOff("its status is null")),
+            };
+        }
+        catch (Exception e)
+        {
+            return (false, LibraryUpdatesOff(e.Message));
+        }
     }
+
+    private static string LibraryUpdatesOff(string why) =>
+        $"Library updates are off for this run: HermitCrab couldn't read its settings ({why}), and you may have turned them off.";
 
     public void RegisterMutationHandler(PropertyChangedEventHandler handler) => Status.PropertyChanged += handler;
 

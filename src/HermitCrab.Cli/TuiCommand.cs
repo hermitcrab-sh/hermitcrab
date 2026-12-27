@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using HermitCrab.Engine.Library.Updates;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Transport;
@@ -21,24 +22,46 @@ internal static class TuiCommand
 {
     public static async Task<int> RunAsync(ITransport transport, string? source)
     {
+        // What library updates say in this process (setting up or fixing here) goes to stderr, but never while the child
+        // has the terminal, and each sentence once, however often the sink comes back.
+        var shown = new HashSet<string>(StringComparer.Ordinal);
+        Action<string> stderr = note =>
+        {
+            lock (shown)
+            {
+                if (shown.Add(note))
+                {
+                    Console.Error.WriteLine(note);
+                }
+            }
+        };
+        LibraryUpdater.Shared?.Report(stderr);
         await SetupCommand.BeforeTuiAsync(transport, source);
         var terminal = TerminalModes.Save();
-        return await new HandoffLoop((start, requestFile) => RunChildAsync(start, requestFile, terminal), new Handoffs(transport, waitForEnter: true), Console.Error)
+        return await new HandoffLoop((start, requestFile) => RunChildAsync(start, requestFile, terminal, stderr), new Handoffs(transport, waitForEnter: true), Console.Error)
             .RunAsync(source);
     }
 
     /// <summary>This program again, as the TUI child, with the terminal. Run as <c>dotnet hermitcrab.dll</c>, the process
     /// is dotnet, which needs the assembly named again. However it ends, the terminal gets back the modes it had.</summary>
-    private static async Task<int> RunChildAsync(TuiStart start, string requestFile, TerminalModes terminal)
+    private static async Task<int> RunChildAsync(TuiStart start, string requestFile, TerminalModes terminal, Action<string> stderr)
     {
         var self = Environment.ProcessPath ?? "hermitcrab";
         string[] prefix = Path.GetFileNameWithoutExtension(self) == "dotnet" ? [Path.Combine(AppContext.BaseDirectory, "hermitcrab.dll")] : [];
         string[] source = start.Source is { } dir ? ["--source", dir] : [];
-        var run = await CliRunner.RunInteractiveAsync(self, null, [.. prefix, .. source], timeout: Timeout.InfiniteTimeSpan,
-            env: TuiHost.ChildEnvironment(start, requestFile));
-        var code = run.ExitCode ?? 1;
-        terminal.Restore(crashed: code != 0);
-        return code;
+        LibraryUpdater.Shared?.Report(null);
+        try
+        {
+            var run = await CliRunner.RunInteractiveAsync(self, null, [.. prefix, .. source], timeout: Timeout.InfiniteTimeSpan,
+                env: TuiHost.ChildEnvironment(start, requestFile));
+            var code = run.ExitCode ?? 1;
+            terminal.Restore(crashed: code != 0);
+            return code;
+        }
+        finally
+        {
+            LibraryUpdater.Shared?.Report(stderr);
+        }
     }
 }
 
