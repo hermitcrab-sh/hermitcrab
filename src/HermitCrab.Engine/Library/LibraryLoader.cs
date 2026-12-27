@@ -12,15 +12,27 @@ public static class LibraryLoader
         return parsed.Library ?? throw new InvalidOperationException($"The built-in library can't be read: {parsed.Refused}");
     });
 
-    private static readonly Lazy<LibraryFile> CurrentFile = new(() => Load(BuiltIn, ReadNewer()));
+    private static readonly Lock Gate = new();
+
+    private static LibraryFile? _current;
 
     private static Func<ReadOnlyMemory<byte>?>? _newer;
 
     /// <summary>The library built into this HermitCrab.</summary>
     public static LibraryFile BuiltIn => BuiltInFile.Value;
 
-    /// <summary>The library in use. Read once, the first time anything needs it.</summary>
-    public static LibraryFile Current => CurrentFile.Value;
+    /// <summary>The library in use. Read the first time anything needs it; after that it changes only by
+    /// <see cref="Advance"/>.</summary>
+    public static LibraryFile Current
+    {
+        get
+        {
+            lock (Gate)
+            {
+                return _current ??= Load(BuiltIn, ReadNewer());
+            }
+        }
+    }
 
     /// <summary>
     /// Where a newer library comes from: set once at startup, before anything reads <see cref="Current"/>, to a function
@@ -33,9 +45,32 @@ public static class LibraryLoader
     public static Func<ReadOnlyMemory<byte>?>? Newer
     {
         get => _newer;
-        set => _newer = CurrentFile.IsValueCreated
-            ? throw new InvalidOperationException("The library is already in use; set LibraryLoader.Newer before anything reads it.")
-            : value;
+        set
+        {
+            lock (Gate)
+            {
+                _newer = _current is not null
+                    ? throw new InvalidOperationException("The library is already in use; set LibraryLoader.Newer before anything reads it.")
+                    : value;
+            }
+        }
+    }
+
+    /// <summary>Move to a newer library while running: <paramref name="verified"/> is a library file whose signature has
+    /// already been verified, as <see cref="Newer"/> returns. It's used only when its serial is above the library's in
+    /// use, and it adds to the built-in library as <see cref="Newer"/>'s does. Returns whether the library in use changed.</summary>
+    public static bool Advance(ReadOnlyMemory<byte> verified)
+    {
+        lock (Gate)
+        {
+            if (Advanced(BuiltIn, Current, verified) is not { } next)
+            {
+                return false;
+            }
+
+            _current = next;
+            return true;
+        }
     }
 
     // A newer library is a nicety: whatever goes wrong fetching it, the built-in one still works.
@@ -50,6 +85,10 @@ public static class LibraryLoader
             return null;
         }
     }
+
+    /// <summary>What <see cref="Advance"/> moves to from <paramref name="current"/>; null to stay.</summary>
+    internal static LibraryFile? Advanced(LibraryFile builtIn, LibraryFile current, ReadOnlyMemory<byte> verified) =>
+        LibraryFile.Parse(verified).Library is { } newer && newer.Serial > current.Serial ? builtIn.With(newer) : null;
 
     internal static LibraryFile Load(LibraryFile builtIn, ReadOnlyMemory<byte>? newer) =>
         newer is { } bytes && LibraryFile.Parse(bytes).Library is { } downloaded ? builtIn.With(downloaded) : builtIn;

@@ -36,7 +36,8 @@ package manager, git, chezmoi) through their official installers, after showing 
 ## Library updates
 
 HermitCrab's library of settings and recipes is a list of commands that can run on your machine. Between releases,
-HermitCrab downloads a newer library from this repository's GitHub release tagged `library`, at most once a day
+HermitCrab downloads a newer library from this repository's GitHub release tagged `library`, at most once a day, and
+also when your spec names a recipe its library hasn't got, at most once an hour for each such recipe
 ([How it works: Library updates](docs/how-it-works.md#library-updates)). It uses one only when:
 
 - its signature matches a public key built into HermitCrab. The private key is kept by the maintainer, off GitHub and

@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Library.Updates;
 using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Tests.Search;
@@ -35,7 +36,7 @@ public sealed class LibraryUpdatesTests
     }
 
     /// <summary>A published file and how it's served: the address it came from (after redirects), and its ETag.</summary>
-    private sealed class Server : IIndexDownloader
+    internal sealed class Server : IIndexDownloader
     {
         public byte[]? File { get; set; }
 
@@ -576,7 +577,7 @@ public sealed class LibraryUpdatesTests
         _server.SentETags.Should().HaveCount(1);
     }
 
-    private sealed class GatedServer(IIndexDownloader inner, Task release) : IIndexDownloader
+    internal sealed class GatedServer(IIndexDownloader inner, Task release) : IIndexDownloader
     {
         private readonly TaskCompletionSource _started = new();
 
@@ -588,6 +589,40 @@ public sealed class LibraryUpdatesTests
             await release.WaitAsync(ct);
             return await inner.GetAsync(url, etag, read, ct);
         }
+    }
+
+    // --- Checking at once for a missing recipe ---
+
+    /// <summary>The ask is written before the download, so a check that hangs till its deadline doesn't hold every run
+    /// up for it again within the hour.</summary>
+    [TestMethod]
+    public async Task A_missing_recipe_asked_about_in_a_check_that_hung_is_not_asked_again_within_the_hour()
+    {
+        _server.File = Signed(11);
+        _server.Body = () => new StalledBody();
+        LibraryRef[] missing = [new("app", 1)];
+
+        var hung = await Updates().CheckForAsync(enabled: true, missing, TimeSpan.FromMilliseconds(200)).WaitAsync(TimeSpan.FromSeconds(10));
+        hung.Outcome.Should().Be(LibraryUpdateOutcome.Failed);
+
+        _server.Body = null;
+        _clock.Now += TimeSpan.FromMinutes(59);
+        (await Updates().CheckForAsync(enabled: true, missing, TimeSpan.FromSeconds(10))).Outcome.Should().Be(LibraryUpdateOutcome.NotDue);
+        _clock.Now += TimeSpan.FromMinutes(2);
+        (await Updates().CheckForAsync(enabled: true, missing, TimeSpan.FromSeconds(10))).Outcome.Should().Be(LibraryUpdateOutcome.Saved);
+    }
+
+    [TestMethod]
+    public async Task The_state_remembers_only_the_latest_asks()
+    {
+        _server.File = Signed(11);
+        LibraryRef[] many = [.. Enumerable.Range(1, LibraryUpdates.MaxAsked + 8).Select(v => new LibraryRef("app", v))];
+
+        await Updates().CheckForAsync(enabled: true, many, TimeSpan.FromSeconds(10));
+
+        using var state = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(StatePath));
+        state.RootElement.GetProperty("asked").EnumerateObject().Should().HaveCount(LibraryUpdates.MaxAsked);
+        new FileInfo(StatePath).Length.Should().BeLessThan(LibraryUpdates.MaxStateSize);
     }
 
     // --- The deadline, and what can't escape ---

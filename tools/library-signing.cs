@@ -23,6 +23,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
+using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Library.Updates;
 
 return args switch
@@ -133,7 +134,8 @@ static int PrintPublicKey(string path)
 static int Sign(string keyPath, string libraryPath, string signedPath, bool replaceUntrusted)
 {
     var library = File.ReadAllBytes(libraryPath);
-    var plan = LibrarySigning.Plan(library, File.Exists(signedPath) ? File.ReadAllBytes(signedPath) : null, LibraryKeys.Trusted, replaceUntrusted);
+    var plan = LibrarySigning.Plan(library, File.Exists(signedPath) ? File.ReadAllBytes(signedPath) : null, LibraryKeys.Trusted, replaceUntrusted,
+        LibraryLoader.BuiltIn);
     if (plan.Refusal is { } refusal)
     {
         return Fail(refusal);

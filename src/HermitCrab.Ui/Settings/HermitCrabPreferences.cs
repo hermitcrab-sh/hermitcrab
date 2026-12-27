@@ -25,6 +25,20 @@ public sealed class HermitCrabPreferences : IPreferencesModel
 
     public StatusPreferences Status { get; set; } = new();
 
+    /// <summary>The saved settings, read without writing or watching anything (a missing file isn't created): for a
+    /// command that only needs one of them, before anything else runs.</summary>
+    public static HermitCrabPreferences Peek()
+    {
+        var folder = PreferencesLocation.Resolve([], AppFolder, DirectoryVariable);
+        using var service = new PreferencesService<HermitCrabPreferences>(folder, JsonResolver, watch: false);
+        if (File.Exists(Path.Combine(folder, "preferences.json")))
+        {
+            service.Load();
+        }
+
+        return service.Current;
+    }
+
     public void RegisterMutationHandler(PropertyChangedEventHandler handler) => Status.PropertyChanged += handler;
 
     public void UnregisterMutationHandler(PropertyChangedEventHandler handler) => Status.PropertyChanged -= handler;

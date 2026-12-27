@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 namespace HermitCrab.Engine.Library.Updates;
 
@@ -59,10 +60,12 @@ public static class LibrarySigning
     }
 
     /// <summary>What signing <paramref name="library"/> over <paramref name="published"/> (the committed signed file, or
-    /// null for none) would mean. A published file must verify against <paramref name="trustedKeys"/>, and the new serial
-    /// be higher than its; with <paramref name="replaceUntrusted"/>, a published file that doesn't verify is shown as
-    /// unverified instead, and its serial isn't compared.</summary>
-    public static SigningPlan Plan(byte[] library, byte[]? published, IReadOnlyList<string> trustedKeys, bool replaceUntrusted)
+    /// null for none) would mean. HermitCrab must read all of the library, leaving nothing out, and it must keep every
+    /// setting and recipe version <paramref name="builtIn"/> has, and a published file that verifies has, as they are:
+    /// installed copies may use them. A published file must verify against <paramref name="trustedKeys"/>, and the new
+    /// serial be higher than its; with <paramref name="replaceUntrusted"/>, a published file that doesn't verify is shown
+    /// as unverified instead, and neither its serial nor its versions hold the new library to anything.</summary>
+    public static SigningPlan Plan(byte[] library, byte[]? published, IReadOnlyList<string> trustedKeys, bool replaceUntrusted, LibraryFile builtIn)
     {
         if (SignedLibrary.ReadNumbers(library) is not ({ } format, { } serial))
         {
@@ -74,6 +77,22 @@ public static class LibrarySigning
             return new($"The library is {library.Length} bytes, too close to the {SignedLibrary.MaxSize}-byte cap HermitCrab downloads. Nothing was signed.");
         }
 
+        var parsed = LibraryFile.Parse(library);
+        if (parsed.Library is not { } next)
+        {
+            return new($"HermitCrab would refuse this library. {parsed.Refused} Nothing was signed.");
+        }
+
+        if (next.Skipped.Count > 0)
+        {
+            return new($"HermitCrab would leave part of this library out: {string.Join(" ", next.Skipped)} Nothing was signed.");
+        }
+
+        if (VersionProblem(next, builtIn, "the library built into HermitCrab") is { } changedBuiltIn)
+        {
+            return new(changedBuiltIn);
+        }
+
         if (published is null)
         {
             return new(null, $"There's no published library yet. All of it (serial {serial}, format {format}):", [], serial);
@@ -82,9 +101,19 @@ public static class LibrarySigning
         var check = SignedLibrary.Open(published, trustedKeys);
         if (check.Library is { } old)
         {
-            return serial > old.Serial
-                ? new(null, $"What changed since the published library (serial {old.Serial} → {serial}, format {format}):", old.Library, serial)
-                : new($"The library has serial {serial}, and the published library has {old.Serial}. Raise the serial: HermitCrab takes only a higher one. Nothing was signed.");
+            if (serial <= old.Serial)
+            {
+                return new($"The library has serial {serial}, and the published library has {old.Serial}. Raise the serial: HermitCrab takes only a higher one. Nothing was signed.");
+            }
+
+            if (LibraryFile.Parse(old.Library).Library is not { } before)
+            {
+                return new("The published library verifies, but HermitCrab can't read it, so there's no telling which versions it has. Nothing was signed.");
+            }
+
+            return VersionProblem(next, before, "the published library") is { } changedPublished
+                ? new(changedPublished)
+                : new(null, $"What changed since the published library (serial {old.Serial} → {serial}, format {format}):", old.Library, serial);
         }
 
         if (!replaceUntrusted)
@@ -97,6 +126,36 @@ public static class LibrarySigning
         return new(null,
             $"The library published now isn't signed by a key this checkout trusts ({check.Reason}). It claims {claimed}, UNVERIFIED: nothing below is known to be what was published. What changed since it (→ serial {serial}, format {format}):",
             unverified, serial);
+    }
+
+    // A version, once out, stays as it is: a repo pins it, and a HermitCrab that has it keeps it. A change is a new version.
+    private static string? VersionProblem(LibraryFile next, LibraryFile before, string where)
+    {
+        var problem =
+            Changed(before.Settings, next.Settings, s => s.Ref, s => JsonSerializer.Serialize(s, LibraryJsonContext.Default.Tweak), "setting")
+            ?? Changed(before.Recipes, next.Recipes, r => r.Ref, r => JsonSerializer.Serialize(r, LibraryJsonContext.Default.Recipe), "recipe");
+        return problem is null
+            ? null
+            : $"The library {problem} that {where} has. A version never changes or goes once it's out: give the change a new version. Nothing was signed.";
+
+        static string? Changed<T>(IReadOnlyList<T> had, IReadOnlyList<T> has, Func<T, LibraryRef> key, Func<T, string> text, string kind)
+        {
+            foreach (var entry in had)
+            {
+                var now = has.FirstOrDefault(n => key(n) == key(entry));
+                if (now is null)
+                {
+                    return $"leaves out {kind} {key(entry)}";
+                }
+
+                if (text(now) != text(entry))
+                {
+                    return $"changes {kind} {key(entry)}";
+                }
+            }
+
+            return null;
+        }
     }
 
     /// <summary>Why <paramref name="key"/> mustn't sign: it isn't one of <paramref name="trustedKeys"/>, so no HermitCrab

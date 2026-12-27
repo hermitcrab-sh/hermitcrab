@@ -1,4 +1,5 @@
 using System.Text;
+using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Library.Updates;
 using static HermitCrab.Engine.Tests.Library.Updates.SignedLibraryTests;
 
@@ -10,6 +11,17 @@ namespace HermitCrab.Engine.Tests.Library.Updates;
 public sealed class LibrarySigningTests
 {
     private string _folder = null!;
+
+    private static readonly LibraryFile NoBuiltIn = LibraryFileTests.Parse(LibraryFileTests.File(1));
+
+    // A library as HermitCrab reads it, with these recipes.
+    private static byte[] Lib(long serial, string recipes = "") => Encoding.UTF8.GetBytes(LibraryFileTests.File(serial, recipes: recipes));
+
+    private const string AppV1 = LibraryFileTests.Recipe;
+
+    private static readonly string AppV1Changed = AppV1.Replace("\"Signed in.\"", "\"Signed in, and more.\"", StringComparison.Ordinal);
+
+    private static readonly string AppV2 = AppV1.Replace("\"version\": 1", "\"version\": 2", StringComparison.Ordinal);
 
     [TestInitialize]
     public void Before() => _folder = Directory.CreateTempSubdirectory("hermitcrab-signing-").FullName;
@@ -91,7 +103,7 @@ public sealed class LibrarySigningTests
     [TestMethod]
     public void With_nothing_published_all_of_the_library_is_shown()
     {
-        var plan = LibrarySigning.Plan(LibraryJson(11), published: null, [], replaceUntrusted: false);
+        var plan = LibrarySigning.Plan(Lib(11), published: null, [], replaceUntrusted: false, NoBuiltIn);
 
         plan.Refusal.Should().BeNull();
         plan.Previous.Should().BeEmpty();
@@ -103,21 +115,21 @@ public sealed class LibrarySigningTests
     {
         using var key = NewKey();
         string[] keys = [SignedLibrary.PublicKey(key)];
-        var published = SignedLibrary.Sign(key, LibraryJson(11));
+        var published = SignedLibrary.Sign(key, Lib(11));
 
-        var plan = LibrarySigning.Plan(LibraryJson(12), published, keys, replaceUntrusted: false);
-        var same = LibrarySigning.Plan(LibraryJson(11), published, keys, replaceUntrusted: false);
+        var plan = LibrarySigning.Plan(Lib(12), published, keys, replaceUntrusted: false, NoBuiltIn);
+        var same = LibrarySigning.Plan(Lib(11), published, keys, replaceUntrusted: false, NoBuiltIn);
 
         plan.Refusal.Should().BeNull();
         plan.Heading.Should().Be("What changed since the published library (serial 11 → 12, format 1):");
-        plan.Previous.Should().Equal(LibraryJson(11));
+        plan.Previous.Should().Equal(Lib(11));
         same.Refusal.Should().StartWith("The library has serial 11, and the published library has 11. Raise the serial");
     }
 
     [TestMethod]
     public void A_library_without_a_readable_serial_is_refused()
     {
-        LibrarySigning.Plan("{\"format\":1}"u8.ToArray(), null, [], replaceUntrusted: false).Refusal.Should().StartWith("The library isn't a JSON object");
+        LibrarySigning.Plan("{\"format\":1}"u8.ToArray(), null, [], replaceUntrusted: false, NoBuiltIn).Refusal.Should().StartWith("The library isn't a JSON object");
     }
 
     /// <summary>The whole path of replacing a key: sign with key 1, take key 1 out of the list, sign with key 2.</summary>
@@ -130,24 +142,24 @@ public sealed class LibrarySigningTests
         string[] after = [SignedLibrary.PublicKey(second)];
 
         // Key 1, trusted: the first library.
-        LibrarySigning.Plan(LibraryJson(11), null, before, replaceUntrusted: false).Refusal.Should().BeNull();
+        LibrarySigning.Plan(Lib(11), null, before, replaceUntrusted: false, NoBuiltIn).Refusal.Should().BeNull();
         LibrarySigning.KeyProblem(first, before).Should().BeNull();
-        var (published, signed) = LibrarySigning.Sign(first, LibraryJson(11), before);
+        var (published, signed) = LibrarySigning.Sign(first, Lib(11), before);
         signed.Library!.Serial.Should().Be(11);
 
         // Key 1 taken out, key 2 in: without the flag, the old file stops it, and the refusal names the flag.
-        var blocked = LibrarySigning.Plan(LibraryJson(12), published, after, replaceUntrusted: false);
+        var blocked = LibrarySigning.Plan(Lib(12), published, after, replaceUntrusted: false, NoBuiltIn);
         blocked.Refusal.Should().Contain("doesn't verify").And.Contain(LibrarySigning.ReplaceUntrusted);
 
         // With it: the old file is shown as unverified, with the serial it claims, and still diffed.
-        var plan = LibrarySigning.Plan(LibraryJson(12), published, after, replaceUntrusted: true);
+        var plan = LibrarySigning.Plan(Lib(12), published, after, replaceUntrusted: true, NoBuiltIn);
         plan.Refusal.Should().BeNull();
         plan.Heading.Should().Contain("isn't signed by a key this checkout trusts").And.Contain("It claims serial 11, UNVERIFIED");
-        plan.Previous.Should().Equal(LibraryJson(11), "the diff is against the library inside the old file");
+        plan.Previous.Should().Equal(Lib(11), "the diff is against the library inside the old file");
 
         LibrarySigning.KeyProblem(first, after).Should().Contain("isn't in src/HermitCrab.Engine/Library/Updates/LibraryKeys.cs");
         LibrarySigning.KeyProblem(second, after).Should().BeNull();
-        var (replacement, check) = LibrarySigning.Sign(second, LibraryJson(12), after);
+        var (replacement, check) = LibrarySigning.Sign(second, Lib(12), after);
         check.Library!.KeyId.Should().Be(SignedLibrary.KeyId(SignedLibrary.PublicKey(second)));
 
         // The workflow's check: refused against the old file unless told to go over it.
@@ -167,7 +179,7 @@ public sealed class LibrarySigningTests
         using var other = NewKey();
         string[] keys = [SignedLibrary.PublicKey(key)];
 
-        LibrarySigning.Verify(SignedLibrary.Sign(other, LibraryJson(12)), null, keys, replaceUntrusted: true).Problem
+        LibrarySigning.Verify(SignedLibrary.Sign(other, Lib(12)), null, keys, replaceUntrusted: true).Problem
             .Should().Be("it doesn't verify: its signature doesn't match any key this HermitCrab trusts");
     }
 
@@ -176,19 +188,85 @@ public sealed class LibrarySigningTests
     {
         using var key = NewKey();
         string[] keys = [SignedLibrary.PublicKey(key)];
-        var published = SignedLibrary.Sign(key, LibraryJson(12));
+        var published = SignedLibrary.Sign(key, Lib(12));
 
-        LibrarySigning.Verify(SignedLibrary.Sign(key, LibraryJson(12)), published, keys, replaceUntrusted: true).Problem
+        LibrarySigning.Verify(SignedLibrary.Sign(key, Lib(12)), published, keys, replaceUntrusted: true).Problem
             .Should().Be("its serial, 12, is no higher than the published library's 12; HermitCrab would refuse it");
-        LibrarySigning.Verify(SignedLibrary.Sign(key, LibraryJson(13)), published, keys, replaceUntrusted: false).Library!.Serial.Should().Be(13);
+        LibrarySigning.Verify(SignedLibrary.Sign(key, Lib(13)), published, keys, replaceUntrusted: false).Library!.Serial.Should().Be(13);
     }
 
     [TestMethod]
     public void An_unsigned_published_file_is_shown_whole_with_the_flag()
     {
-        var plan = LibrarySigning.Plan(LibraryJson(12), Encoding.UTF8.GetBytes("not a signed file"), [], replaceUntrusted: true);
+        var plan = LibrarySigning.Plan(Lib(12), Encoding.UTF8.GetBytes("not a signed file"), [], replaceUntrusted: true, NoBuiltIn);
 
         plan.Previous.Should().Equal(Encoding.UTF8.GetBytes("not a signed file"));
         plan.Heading.Should().Contain("It claims no serial that can be read, UNVERIFIED");
+    }
+
+    // --- What the library itself must be ---
+
+    [TestMethod]
+    [DataRow("""{"format": 2, "serial": 11, "recipes": []}""", "It's library format 2")]
+    [DataRow("""{"format": 1, "serial": 11, "recipes": {}}""", "Its recipes aren't a list.")]
+    public void A_library_HermitCrab_would_refuse_is_never_signed(string json, string why)
+    {
+        LibrarySigning.Plan(Encoding.UTF8.GetBytes(json), null, [], replaceUntrusted: false, NoBuiltIn).Refusal
+            .Should().StartWith("HermitCrab would refuse this library.").And.Contain(why).And.EndWith("Nothing was signed.");
+    }
+
+    [TestMethod]
+    [DataRow(""", "extra": []""", "", "extra: a kind of entry this HermitCrab doesn't know.")]
+    [DataRow("", """{"id": "Not An Id", "version": 1, "title": "T", "description": "d", "packages": [{"os": "macos", "backend": "brew", "id": "a", "check": ["exit 0"]}]}""", "its id isn't one.")]
+    [DataRow("", """{"id": "app", "version": 1, "surprise": true, "title": "T", "description": "d", "packages": [{"os": "macos", "backend": "brew", "id": "a", "check": ["exit 0"]}]}""", "recipes[0]")]
+    public void A_library_HermitCrab_would_read_only_part_of_is_never_signed(string extra, string recipes, string why)
+    {
+        var library = Encoding.UTF8.GetBytes(LibraryFileTests.File(11, recipes: recipes, extra: extra));
+
+        LibrarySigning.Plan(library, null, [], replaceUntrusted: false, NoBuiltIn).Refusal
+            .Should().StartWith("HermitCrab would leave part of this library out:").And.Contain(why);
+    }
+
+    [TestMethod]
+    public void A_published_version_can_be_kept_and_added_to_but_never_changed_or_left_out()
+    {
+        using var key = NewKey();
+        string[] keys = [SignedLibrary.PublicKey(key)];
+        var published = SignedLibrary.Sign(key, Lib(11, AppV1));
+
+        LibrarySigning.Plan(Lib(12, $"{AppV1}, {AppV2}"), published, keys, replaceUntrusted: false, NoBuiltIn).Refusal.Should().BeNull();
+        LibrarySigning.Plan(Lib(12, AppV1Changed), published, keys, replaceUntrusted: false, NoBuiltIn).Refusal
+            .Should().Be("The library changes recipe app@1 that the published library has. A version never changes or goes once it's out: give the change a new version. Nothing was signed.");
+        LibrarySigning.Plan(Lib(12, AppV2), published, keys, replaceUntrusted: false, NoBuiltIn).Refusal
+            .Should().StartWith("The library leaves out recipe app@1 that the published library has.");
+    }
+
+    [TestMethod]
+    public void A_built_in_version_can_never_be_changed_or_left_out_even_with_nothing_published()
+    {
+        var builtIn = LibraryFileTests.Parse(LibraryFileTests.File(1, settings: LibraryFileTests.Setting, recipes: AppV1));
+        var setting = LibraryFileTests.Setting;
+        var settingChanged = setting.Replace("\"title\": \"X\"", "\"title\": \"Y\"", StringComparison.Ordinal);
+
+        Plan(setting, AppV1).Refusal.Should().BeNull();
+        Plan(setting, AppV1Changed).Refusal.Should().StartWith("The library changes recipe app@1 that the library built into HermitCrab has.");
+        Plan(settingChanged, AppV1).Refusal.Should().StartWith("The library changes setting dock-x@1 that the library built into HermitCrab has.");
+        Plan("", AppV1).Refusal.Should().StartWith("The library leaves out setting dock-x@1 that the library built into HermitCrab has.");
+
+        SigningPlan Plan(string settings, string recipes) => LibrarySigning.Plan(
+            Encoding.UTF8.GetBytes(LibraryFileTests.File(11, settings, recipes)), null, [], replaceUntrusted: false, builtIn);
+    }
+
+    /// <summary>After a key is lost or leaked, its file isn't trusted: what it says it published can't hold the
+    /// replacement to anything, and a leaked key's own versions may have to go.</summary>
+    [TestMethod]
+    public void An_untrusted_published_file_holds_the_replacement_to_none_of_its_versions()
+    {
+        using var first = NewKey();
+        using var second = NewKey();
+        var published = SignedLibrary.Sign(first, Lib(11, AppV1));
+
+        LibrarySigning.Plan(Lib(12, AppV1Changed), published, [SignedLibrary.PublicKey(second)], replaceUntrusted: true, NoBuiltIn).Refusal
+            .Should().BeNull();
     }
 }

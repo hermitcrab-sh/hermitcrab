@@ -2067,10 +2067,22 @@ The library of settings and recipes ships inside the binary, and a newer one can
 the maintainer ([Releasing: Library updates](releasing.md#library-updates) has the signing side). Repos pin what they
 use to a version, so a newer library never changes by itself what a machine runs; it can only offer more.
 
-**When.** At most once a day, in the background: nothing waits for it, not the first screen, a check, setup or a fix,
-and a new library is used from the next time HermitCrab starts. It's skipped entirely when **Download library updates**
-is off in Settings (on by default, saved in `preferences.json` as `libraryUpdates`), or when the binary trusts no key
-(`LibraryKeys.Trusted` is empty until the maintainer makes one).
+**When.** At most once a day, in the background, started the first time a run of HermitCrab reads the library (the
+TUI and every command that loads the spec; not `--version`, `info` or `prompt`): nothing waits for it, not the first
+screen, a check, setup or a fix, and a new library is used from the next time HermitCrab starts. It's skipped entirely
+when **Download library updates** is off in Settings (on by default, saved in `preferences.json` as `libraryUpdates`;
+headless commands read it too), or when the binary trusts no key (`LibraryKeys.Trusted` is empty until the maintainer
+makes one).
+
+**A recipe the library hasn't got.** When the spec names a `recipe:` (a version of one included) that the library in use
+lacks, a newer library may have it, so this run doesn't wait for tomorrow: before the items are built
+(`Workspace.LoadAsync`), HermitCrab waits for the background check if it's still going, and when that didn't run (it
+ran earlier today, or another HermitCrab is checking) it checks at once, ignoring the daily limit. The waiting is over
+in 10 seconds whatever happens. A library it accepts is used in the same run, adding to the built-in library exactly
+as one loaded at startup does, and the Log says so. A missing recipe is asked about at most once an hour (the state
+remembers each one asked, `id@version`, up to 32), so a typo in the spec doesn't make every run download. Only
+`recipe:` does this; a setting's `tweak:` never does. Updates off, it doesn't happen, and the item's problem says to turn
+them on; a failed download says so in the problem too.
 
 **What it sends.** One GET of
 `https://github.com/hermitcrab-sh/hermitcrab/releases/download/library/hermitcrab-library.signed`, through the same
@@ -2099,7 +2111,8 @@ so a download never pairs one version's library with another's signature.
    come back at the same serial is the very one accepted before (the state keeps its SHA-256), after the copy was lost;
    a different file with the same serial is refused.
 
-A refused file changes nothing and leaves one sentence in the Log, such as "A library update was refused, and nothing
+Every sentence below goes to the TUI's Log, or to stderr for a headless command, out of the way of output a script
+reads. A refused file changes nothing and leaves one sentence, such as "A library update was refused, and nothing
 changed: its signature doesn't match any key this HermitCrab trusts." A file no newer than the built-in library (a
 release has caught up with it) is passed over without a word. Offline or a server error is a failed check, said once
 in the Log, and tried again the next day; so is a check that hasn't finished, body and all, within 60 seconds (the HTTP
@@ -2118,7 +2131,8 @@ at every start.) A copy no
 newer than the built-in library (after updating HermitCrab) is ignored quietly, and one older than the highest serial
 accepted before is set aside. Turned off in Settings, the copy isn't used, even though it stays.
 `library-updates.json` beside it holds when it last checked, the server's ETag with the SHA-256 of the copy it was saved
-with (the ETag is sent only beside that copy), and the highest serial accepted with the id of its key. Over 8 KB, or
+with (the ETag is sent only beside that copy), the highest serial accepted with the id of its key, and when each
+missing recipe was last asked about. Over 8 KB, or
 damaged, it counts as no state, which only means checking again. `hermitcrab reset` deletes the whole cache folder,
 both files with it.
 
@@ -2184,6 +2198,9 @@ HermitCrab warns when they aren't ignored, and leaves them out of the item list.
   **`WindowsSearchExclusions`** is it on Windows, over **`WindowsSearch`**. Those two are where the engine calls the OS
   itself rather than going through `ITransport`, since neither search has a command for it.
 - **`SignedLibrary`** is the signed library file: signing, and the checks a file must pass (`Accept`), against
-  **`LibraryKeys.Trusted`**. **`LibraryUpdates`** is the daily download and the last good copy in the cache. Both are in
-  `src/HermitCrab.Engine/Library/Updates/`; `tools/library-signing.cs` signs with the same code.
+  **`LibraryKeys.Trusted`**. **`LibraryUpdates`** is the daily download and the last good copy in the cache.
+  **`LibraryUpdater`** is one run's part: made in `Program.cs` before anything reads the library, it plugs the copy into
+  `LibraryLoader.Newer`, starts the background check, looks for missing recipes, and moves the run to a newer library
+  with `LibraryLoader.Advance`. **`LibrarySigning`** is what `tools/library-signing.cs` decides before it signs. All are in
+  `src/HermitCrab.Engine/Library/Updates/`, and the tool signs with the same code.
 - **`Workspace`** loads all of it for one machine; the CLI, and later the TUI, start there.

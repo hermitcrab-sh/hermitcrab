@@ -8,6 +8,7 @@ using Avalonia.VisualTree;
 using HermitCrab.Engine;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Library.Updates;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Setup;
@@ -242,6 +243,10 @@ public sealed partial class ShellWindow : Window
         {
             status.Log.Append(warning);
         }
+
+        // What library updates said, and say from here on, in this status screen's Log.
+        var ui = new AvaloniaDispatcher();
+        LibraryUpdater.Shared?.Report(note => ui.Post(() => status.Log.Append(note)));
 
         if (status.LoadWarnings.Count > 0)
         {

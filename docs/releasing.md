@@ -317,7 +317,12 @@ GitHub account sign too, which is exactly what the key is there to prevent.
    It checks the published `library/hermitcrab-library.signed` first, shows the serials and a diff of everything that
    changed since it, and signs only when you type `yes` and the passphrase. It refuses a serial that isn't higher, a
    published file that doesn't verify (see [If the key is lost](#if-the-key-is-lost)), and a key that isn't in
-   `LibraryKeys.cs`, and verifies what it signed before writing it.
+   `LibraryKeys.cs`, and verifies what it signed before writing it. It also refuses a library HermitCrab wouldn't read
+   whole (one it refuses, or one with any entry it would leave out), and one that changes or leaves out a setting or
+   recipe version the published file or the checkout's built-in library has: a version, once out, never changes, so
+   give a change a new version. (The built-in library is the checkout's own `library.json`, which is usually the file
+   being signed, so in practice the published file is the comparison that counts; `tools/check-library-published.py`
+   guards released versions in pull requests.)
 3. Commit `library/hermitcrab-library.signed` and push it to `main`. The **Library** workflow
    (`.github/workflows/library.yml`, `.github/scripts/publish-library.sh`) checks the signature against the keys in
    that commit's `LibraryKeys.cs`, refuses a serial no higher than the published library's, and replaces the asset of
