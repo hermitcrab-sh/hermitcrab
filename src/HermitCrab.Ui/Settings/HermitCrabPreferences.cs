@@ -44,6 +44,7 @@ public sealed partial class StatusPreferences : ObservableObject
         CheckOnLaunch = true;
         ConfirmFixAll = true;
         DisabledBackends = [];
+        LibraryUpdates = true;
     }
 
     /// <summary>"Run all checks on launch": otherwise the screen shows the fleet file's last results until R.</summary>
@@ -101,6 +102,11 @@ public sealed partial class StatusPreferences : ObservableObject
     /// starts on. Replaced whole, so the change is seen and saved.</summary>
     [ObservableProperty]
     public partial string[] DisabledBackends { get; set; }
+
+    /// <summary>"Download library updates": once a day, fetch the signed library of settings and recipes from
+    /// GitHub (Engine's <c>LibraryUpdates</c>). Off, nothing is fetched and a copy downloaded earlier isn't used.</summary>
+    [ObservableProperty]
+    public partial bool LibraryUpdates { get; set; }
 
     /// <summary>The spec repo, when it isn't where chezmoi says (<c>chezmoi source-path</c>). <c>--source</c>
     /// still wins.</summary>

@@ -1,0 +1,74 @@
+name: Library
+
+# Publishes the signed library (library/hermitcrab-library.signed, made with tools/library-signing.cs) as the one asset of
+# the rolling prerelease tagged `library`, so that
+# https://github.com/hermitcrab-sh/hermitcrab/releases/download/library/hermitcrab-library.signed is always the newest,
+# which is where installed copies of HermitCrab look once a day (docs/releasing.md#library-updates).
+#
+# The file was signed on the maintainer's machine, with a key that's never on GitHub. This workflow signs nothing and
+# can't: it checks the signature against the keys in the source, checks the serial goes up, and uploads. Each installed
+# HermitCrab checks the signature again against the keys built into it, which is what makes the file trusted; nothing
+# here is.
+#
+# The release is always a prerelease and never latest, so .../releases/latest/..., which the installers download from,
+# never sees it. With no signed file in the repository it does nothing.
+#
+# No secrets: the workflow's own GITHUB_TOKEN, with contents: write in the one job that publishes.
+
+on:
+  push:
+    branches: [main]
+    paths: ['library/hermitcrab-library.signed']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One publish at a time; a newer push waits for the one running, then runs on its own commit.
+concurrency:
+  group: library
+  cancel-in-progress: false
+
+env:
+  DOTNET_NOLOGO: 'true'
+  DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+
+jobs:
+  publish:
+    name: Publish the library
+    # Only from main: a branch can't publish, even run by hand.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write   # to replace the library release and move its tag
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Look for the signed library
+        id: file
+        shell: bash
+        run: |
+          if [ -f library/hermitcrab-library.signed ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "There's no library/hermitcrab-library.signed in the repository: nothing to publish."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # For tools/library-signing.cs, which verifies with HermitCrab's own code.
+      - uses: actions/setup-dotnet@v6
+        if: steps.file.outputs.present == 'true'
+        with:
+          global-json-file: global.json
+
+      - name: Check and publish
+        if: steps.file.outputs.present == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: .github/scripts/publish-library.sh library/hermitcrab-library.signed

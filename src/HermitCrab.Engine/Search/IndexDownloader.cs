@@ -24,6 +24,9 @@ public sealed record IndexFetch(IndexFetchStatus Status, string? ETag = null, st
     /// <summary>What failed, in full, for the Log: the address, and each exception's type and message, outermost
     /// first. Null when it didn't fail, or there's no more to say than <see cref="Problem"/>.</summary>
     public string? Detail { get; init; }
+
+    /// <summary>Where the body came from, after any redirects. Null when nothing was read, or the downloader can't say.</summary>
+    public Uri? From { get; init; }
 }
 
 /// <summary>An index, or why there isn't one: <paramref name="Problem"/> short enough for a note ("WinGet's index didn't
@@ -109,7 +112,7 @@ public sealed class HttpIndexDownloader : IIndexDownloader
 
             await using var body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
             await read(body, ct).ConfigureAwait(false);
-            return (new IndexFetch(IndexFetchStatus.Downloaded, response.Headers.ETag?.ToString()), false);
+            return (new IndexFetch(IndexFetchStatus.Downloaded, response.Headers.ETag?.ToString()) { From = response.RequestMessage?.RequestUri }, false);
         }
         catch (Exception e) when (e is HttpRequestException or IOException || e is TaskCanceledException && !ct.IsCancellationRequested)
         {

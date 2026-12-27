@@ -473,9 +473,15 @@ public sealed partial class SettingsViewModel : ObservableObject
                 Placeholder = $"{DefaultProfile}, or type another name",
             };
         }
+
+        yield return new SettingRow(SettingKind.Toggle, "General", LibraryUpdatesLabel,
+            "Once a day, in the background, download the newest library of settings and recipes from HermitCrab's GitHub releases. It's used only if it's signed with the HermitCrab maintainer's key and newer than the one here, and it changes nothing your repo has already pinned. It sends nothing about you, this machine or your repo. Off, nothing is downloaded and HermitCrab uses the library it was built with. Takes effect next launch.")
+        { Get = () => status.LibraryUpdates, Set = v => status.LibraryUpdates = v };
     }
 
     public const string EnableProfilesLabel = "Enable profiles";
+
+    public const string LibraryUpdatesLabel = "Download library updates";
 
     /// <summary>The name "Enable profiles" offers: this machine's profile if chezmoi's config has one already, else
     /// <see cref="Profiles.DefaultProfile"/>.</summary>
