@@ -50,6 +50,15 @@ public sealed class LibraryUpdatesTests
         /// <summary>How far the last body was read.</summary>
         public long Read { get; private set; }
 
+        /// <summary>Answer 304 whatever was sent.</summary>
+        public bool AlwaysNotModified { get; set; }
+
+        /// <summary>Serve this stream as the body instead of <see cref="File"/>: one that stalls, say.</summary>
+        public Func<Stream>? Body { get; set; }
+
+        /// <summary>Throw this from reading the body, as a damaged gzip stream does.</summary>
+        public Exception? ReadThrows { get; set; }
+
         public async Task<IndexFetch> GetAsync(Uri url, string? etag, Func<Stream, CancellationToken, Task> read, CancellationToken ct = default)
         {
             url.Should().Be(LibraryUpdates.Address);
@@ -59,9 +68,19 @@ public sealed class LibraryUpdatesTests
                 return new IndexFetch(IndexFetchStatus.Failed, Problem: Offline ? "couldn't find github.com: offline" : "github.com answered 404 Not Found.");
             }
 
-            if (etag == ETag)
+            if (etag == ETag || AlwaysNotModified)
             {
                 return new IndexFetch(IndexFetchStatus.NotModified, etag);
+            }
+
+            if (ReadThrows is { } thrown)
+            {
+                throw thrown;
+            }
+
+            if (Body is { } stalled)
+            {
+                await read(stalled(), ct);
             }
 
             var body = new MemoryStream(File);
@@ -71,8 +90,40 @@ public sealed class LibraryUpdatesTests
         }
     }
 
-    private LibraryUpdates Updates(IReadOnlyList<string>? keys = null) =>
-        new(_folder, _server, _clock, keys ?? [SignedLibrary.PublicKey(_key)], BuiltIn);
+    private LibraryUpdates Updates(IReadOnlyList<string>? keys = null, TimeSpan? deadline = null) =>
+        new(_folder, _server, _clock, keys ?? [SignedLibrary.PublicKey(_key)], BuiltIn) { Deadline = deadline ?? LibraryUpdates.DefaultDeadline };
+
+    private string StatePath => Path.Combine(_folder, LibraryUpdates.StateName);
+
+    /// <summary>A body that sends a few bytes, then nothing, ever.</summary>
+    private sealed class StalledBody : Stream
+    {
+        private bool _sent;
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            if (!_sent)
+            {
+                _sent = true;
+                buffer.Span[0] = (byte)'h';
+                return 1;
+            }
+
+            await Task.Delay(Timeout.Infinite, ct);
+            return 0;
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => 0; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
 
     private byte[] Signed(long serial, ECDsa? key = null) => SignedLibrary.Sign(key ?? _key, LibraryJson(serial));
 
@@ -101,7 +152,7 @@ public sealed class LibraryUpdatesTests
         load.Newer!.Serial.Should().Be(11);
         load.Newer.Library.Should().Equal(LibraryJson(11));
         load.Note.Should().BeNull();
-        Directory.GetFiles(_folder).Select(Path.GetFileName).Should().BeEquivalentTo([LibraryUpdates.CopyName, LibraryUpdates.StateName], "no temp file is left");
+        Directory.GetFiles(_folder).Select(Path.GetFileName).Should().BeEquivalentTo([LibraryUpdates.CopyName, LibraryUpdates.StateName, LibraryUpdates.LockName], "no temp file is left");
     }
 
     [TestMethod]
@@ -244,7 +295,7 @@ public sealed class LibraryUpdatesTests
         var check = await Updates().CheckAsync(enabled: true);
 
         check.Note.Should().Be("A library update was refused, and nothing changed: it's larger than 4 MB.");
-        _server.Read.Should().Be(SignedLibrary.MaxSize + 1);
+        _server.Read.Should().BeGreaterThan(SignedLibrary.MaxSize).And.BeLessThan(body.Length, "it stops soon after the cap");
         File.Exists(CopyPath).Should().BeFalse();
     }
 
@@ -415,5 +466,234 @@ public sealed class LibraryUpdatesTests
 
         check.Outcome.Should().Be(LibraryUpdateOutcome.Failed);
         check.Note.Should().StartWith("Couldn't check for a library update: ");
+    }
+
+    // --- The highest serial accepted, remembered apart from the copy ---
+
+    /// <summary>The copy lost (deleted, or damaged and removed): an older signed file served again is still refused,
+    /// because the state remembers the highest serial accepted.</summary>
+    [TestMethod]
+    public async Task With_the_copy_gone_an_older_signed_file_is_still_refused()
+    {
+        await SavedCopy(12);
+        File.Delete(CopyPath);
+        _clock.Now += TimeSpan.FromDays(1);
+        _server.File = Signed(11);
+        _server.ETag = "\"older\"";
+
+        var check = await Updates().CheckAsync(enabled: true);
+
+        check.Outcome.Should().Be(LibraryUpdateOutcome.Refused);
+        check.Note.Should().Contain("its serial, 11, isn't higher than 12");
+        File.Exists(CopyPath).Should().BeFalse();
+    }
+
+    /// <summary>The copy lost, the very file accepted before can come back, but not another with its serial.</summary>
+    [TestMethod]
+    public async Task With_the_copy_gone_only_the_same_file_may_come_back_at_the_same_serial()
+    {
+        var accepted = await SavedCopy(12);
+        File.Delete(CopyPath);
+        _clock.Now += TimeSpan.FromDays(1);
+        _server.File = SignedLibrary.Sign(_key, LibraryJson(12, rest: "\"entries\":[\"other\"]"));
+        _server.ETag = "\"other\"";
+
+        (await Updates().CheckAsync(enabled: true)).Outcome.Should().Be(LibraryUpdateOutcome.Refused);
+
+        _clock.Now += TimeSpan.FromDays(1);
+        _server.File = accepted;
+        (await Updates().CheckAsync(enabled: true)).Outcome.Should().Be(LibraryUpdateOutcome.Saved);
+        File.ReadAllBytes(CopyPath).Should().Equal(accepted);
+    }
+
+    /// <summary>A key taken out of the list takes the serial it signed with it: an enormous serial signed with a
+    /// leaked key doesn't hold good libraries off once a release has dropped that key.</summary>
+    [TestMethod]
+    public async Task A_serial_signed_by_a_key_no_longer_trusted_is_forgotten()
+    {
+        await SavedCopy(1_000_000);
+        using var replacement = NewKey();
+        _clock.Now += TimeSpan.FromDays(1);
+        _server.File = Signed(11, replacement);
+        _server.ETag = "\"replacement\"";
+
+        (await Updates(keys: [SignedLibrary.PublicKey(_key), SignedLibrary.PublicKey(replacement)]).CheckAsync(enabled: true))
+            .Outcome.Should().Be(LibraryUpdateOutcome.Refused, "while the old key is trusted, its serial stands");
+        _clock.Now += TimeSpan.FromDays(1);
+        var updates = Updates(keys: [SignedLibrary.PublicKey(replacement)]);
+
+        (await updates.CheckAsync(enabled: true)).Outcome.Should().Be(LibraryUpdateOutcome.Saved);
+        updates.Load(enabled: true).Newer!.Serial.Should().Be(11);
+    }
+
+    /// <summary>Another program puts back an older signed copy: it's no longer than the highest accepted, so loading
+    /// sets it aside.</summary>
+    [TestMethod]
+    public async Task A_copy_older_than_the_highest_accepted_is_set_aside_at_load()
+    {
+        var older = Signed(11);
+        await SavedCopy(12);
+        File.WriteAllBytes(CopyPath, older);
+
+        var load = Updates().Load(enabled: true);
+
+        load.Newer.Should().BeNull();
+        load.Note.Should().EndWith("it's library 11, older than library 12, which HermitCrab accepted before.");
+    }
+
+    // --- One check at a time ---
+
+    [TestMethod]
+    public async Task While_another_HermitCrab_holds_the_lock_the_check_is_not_due()
+    {
+        _server.File = Signed(11);
+        using (new FileStream(Path.Combine(_folder, LibraryUpdates.LockName), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            (await Updates().CheckAsync(enabled: true)).Outcome.Should().Be(LibraryUpdateOutcome.NotDue);
+            _server.SentETags.Should().BeEmpty();
+        }
+
+        (await Updates().CheckAsync(enabled: true)).Outcome.Should().Be(LibraryUpdateOutcome.Saved, "the lock is free again");
+    }
+
+    /// <summary>Two checks at once, as two HermitCrabs starting together: the second finds the first holding the lock.</summary>
+    [TestMethod]
+    public async Task Two_checks_at_once_download_once()
+    {
+        _server.File = Signed(11);
+        var release = new TaskCompletionSource();
+        var gate = new GatedServer(_server, release.Task);
+        var first = new LibraryUpdates(_folder, gate, _clock, [SignedLibrary.PublicKey(_key)], BuiltIn).CheckAsync(enabled: true);
+        await gate.Started;
+
+        // Bounded: a second check that took the lock too would wait on the gate for ever.
+        var second = await new LibraryUpdates(_folder, gate, _clock, [SignedLibrary.PublicKey(_key)], BuiltIn).CheckAsync(enabled: true)
+            .WaitAsync(TimeSpan.FromSeconds(10));
+        release.SetResult();
+
+        second.Outcome.Should().Be(LibraryUpdateOutcome.NotDue);
+        (await first).Outcome.Should().Be(LibraryUpdateOutcome.Saved);
+        _server.SentETags.Should().HaveCount(1);
+    }
+
+    private sealed class GatedServer(IIndexDownloader inner, Task release) : IIndexDownloader
+    {
+        private readonly TaskCompletionSource _started = new();
+
+        public Task Started => _started.Task;
+
+        public async Task<IndexFetch> GetAsync(Uri url, string? etag, Func<Stream, CancellationToken, Task> read, CancellationToken ct = default)
+        {
+            _started.TrySetResult();
+            await release.WaitAsync(ct);
+            return await inner.GetAsync(url, etag, read, ct);
+        }
+    }
+
+    // --- The deadline, and what can't escape ---
+
+    [TestMethod]
+    public async Task A_body_that_stalls_fails_at_the_deadline_and_changes_nothing()
+    {
+        var copy = await SavedCopy(11);
+        _clock.Now += TimeSpan.FromDays(1);
+        _server.ETag = "\"stalls\"";
+        _server.Body = () => new StalledBody();
+
+        var check = await Updates(deadline: TimeSpan.FromMilliseconds(200)).CheckAsync(enabled: true).WaitAsync(TimeSpan.FromSeconds(10));
+
+        check.Should().Be(new LibraryUpdate(LibraryUpdateOutcome.Failed, "Couldn't check for a library update: it didn't finish within 0.2 seconds"));
+        File.ReadAllBytes(CopyPath).Should().Equal(copy);
+    }
+
+    [TestMethod]
+    public async Task The_callers_own_cancellation_comes_through()
+    {
+        _server.Body = () => new StalledBody();
+        _server.File = Signed(11);
+        using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+
+        var check = () => Updates().CheckAsync(enabled: true, cancel.Token);
+
+        await check.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [TestMethod]
+    public async Task A_damaged_gzip_body_is_a_failed_check()
+    {
+        _server.File = Signed(11);
+        _server.ReadThrows = new InvalidDataException("The archive entry was compressed using an unsupported compression method.");
+
+        (await Updates().CheckAsync(enabled: true)).Outcome.Should().Be(LibraryUpdateOutcome.Failed);
+        (await Updates().CheckInBackground(enabled: true)).Outcome.Should().Be(LibraryUpdateOutcome.Failed);
+    }
+
+    [TestMethod]
+    public async Task The_background_check_never_faults_whatever_is_thrown()
+    {
+        _server.File = Signed(11);
+        _server.ReadThrows = new InvalidOperationException("something nobody foresaw");
+
+        var check = await Updates().CheckInBackground(enabled: true);
+
+        check.Should().Be(new LibraryUpdate(LibraryUpdateOutcome.Failed, "Couldn't check for a library update: InvalidOperationException: something nobody foresaw"));
+    }
+
+    // --- The ETag, the state file, and an unreadable copy ---
+
+    /// <summary>Another program swaps the copy for another signed file: the ETag saved with the old copy isn't sent.</summary>
+    [TestMethod]
+    public async Task The_ETag_is_sent_only_beside_the_copy_it_was_saved_with()
+    {
+        await SavedCopy(11);
+        File.WriteAllBytes(CopyPath, SignedLibrary.Sign(_key, LibraryJson(11, rest: "\"entries\":[2]")));
+        _clock.Now += TimeSpan.FromDays(1);
+
+        await Updates().CheckAsync(enabled: true);
+
+        _server.SentETags.Should().Equal(null, null);
+    }
+
+    [TestMethod]
+    public async Task A_304_to_a_request_without_an_ETag_is_a_failed_check()
+    {
+        _server.File = Signed(11);
+        _server.AlwaysNotModified = true;
+
+        var check = await Updates().CheckAsync(enabled: true);
+
+        check.Outcome.Should().Be(LibraryUpdateOutcome.Failed);
+        check.Note.Should().Be("Couldn't check for a library update: github.com said nothing had changed, though HermitCrab didn't say what it had");
+    }
+
+    [TestMethod]
+    public async Task A_state_file_over_the_cap_counts_as_no_state()
+    {
+        await SavedCopy(11);
+        var state = File.ReadAllText(StatePath);
+        state.Should().StartWith("{");
+        File.WriteAllText(StatePath, $"{{\"pad\":\"{new string('x', 9000)}\",{state[1..]}");
+        _clock.Now += TimeSpan.FromMinutes(5);
+
+        (await Updates().CheckAsync(enabled: true)).Outcome.Should().NotBe(LibraryUpdateOutcome.NotDue, "with no state, a check is due");
+        _server.SentETags.Should().Equal(null, null);
+    }
+
+    [TestMethod]
+    public async Task An_unreadable_copy_counts_as_damaged()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Inconclusive("Made unreadable with Unix permissions.");
+            return;
+        }
+
+        await SavedCopy(11);
+        File.SetUnixFileMode(CopyPath, UnixFileMode.None);
+        Updates().Load(enabled: true).Note.Should().StartWith("The library update downloaded earlier was set aside").And.Contain("it couldn't be read");
+        _clock.Now += TimeSpan.FromMinutes(5);
+
+        (await Updates().CheckAsync(enabled: true)).Outcome.Should().Be(LibraryUpdateOutcome.Saved, "it's due at once, removed and downloaded again");
+        Updates().Load(enabled: true).Newer!.Serial.Should().Be(11);
     }
 }

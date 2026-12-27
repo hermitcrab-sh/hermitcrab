@@ -257,19 +257,46 @@ public sealed class SignedLibraryTests
         notOnCurve[^1] ^= 0x01;
 
         SignedLibrary.KeyId(Convert.ToBase64String(p384.ExportSubjectPublicKeyInfo())).Should().BeNull();
+        SignedLibrary.KeyId(Convert.ToBase64String(notOnCurve)).Should().BeNull("its point isn't on P-256");
         SignedLibrary.Open(p384File, [Convert.ToBase64String(p384.ExportSubjectPublicKeyInfo())]).Library.Should().BeNull();
         SignedLibrary.Open(SignedLibrary.Sign(key, library), ["not base64", "", Convert.ToBase64String(notOnCurve), SignedLibrary.PublicKey(key)])
             .Library.Should().NotBeNull("the good key further down the list still verifies");
     }
 
-    /// <summary>What ships: every key in the list is a P-256 public key, and none is listed twice. Empty passes,
-    /// which is how it ships until a key is made.</summary>
+    /// <summary>The point is checked against the curve's equation, so every OS refuses the same keys: coordinates
+    /// past the prime, and a point moved off the curve by one bit of x, are refused; real keys all pass.</summary>
+    [TestMethod]
+    public void A_key_is_trusted_only_when_its_point_is_on_the_curve()
+    {
+        for (var i = 0; i < 20; i++)
+        {
+            using var key = NewKey();
+            SignedLibrary.KeyId(SignedLibrary.PublicKey(key)).Should().NotBeNull();
+        }
+
+        using var real = NewKey();
+        var der = Convert.FromBase64String(SignedLibrary.PublicKey(real));
+        var offCurve = der.ToArray();
+        offCurve[27] ^= 0x01;   // the first byte of x
+        var pastPrime = der.ToArray();
+        pastPrime.AsSpan(27, 32).Fill(0xff);
+
+        SignedLibrary.KeyId(Convert.ToBase64String(offCurve)).Should().BeNull();
+        SignedLibrary.KeyId(Convert.ToBase64String(pastPrime)).Should().BeNull();
+    }
+
+    /// <summary>What ships: every key in the list is a P-256 public key whose point is on the curve, one the platform
+    /// imports too, and none is listed twice. Empty passes, which is how it ships until a key is made.</summary>
     [TestMethod]
     public void The_shipped_keys_are_P256_public_keys()
     {
         foreach (var key in LibraryKeys.Trusted)
         {
-            SignedLibrary.KeyId(key).Should().NotBeNull($"{key} should be a P-256 SubjectPublicKeyInfo, base64");
+            SignedLibrary.KeyId(key).Should().NotBeNull($"{key} should be a P-256 SubjectPublicKeyInfo, base64, with its point on the curve");
+            using var imported = ECDsa.Create();
+            imported.ImportSubjectPublicKeyInfo(Convert.FromBase64String(key), out var read);
+            read.Should().Be(91);
+            imported.KeySize.Should().Be(256);
         }
 
         LibraryKeys.Trusted.Should().OnlyHaveUniqueItems();

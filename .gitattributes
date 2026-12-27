@@ -4,3 +4,6 @@
 
 # The installers run as served: a shell script with CRLF endings fails on a Mac.
 install/*.sh text eol=lf
+
+# The signed library is checked byte for byte: any line-ending conversion would break its signature.
+library/hermitcrab-library.signed -text

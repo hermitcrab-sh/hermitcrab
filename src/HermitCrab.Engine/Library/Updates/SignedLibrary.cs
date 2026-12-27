@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -53,6 +55,9 @@ public static class SignedLibrary
     /// <summary>The largest file accepted, downloaded or cached. The library is far smaller.</summary>
     public const int MaxSize = 4 * 1024 * 1024;
 
+    /// <summary>Why a file over <see cref="MaxSize"/> is refused.</summary>
+    public static string TooLargeReason => $"it's larger than {MaxSize / (1024 * 1024)} MB";
+
     /// <summary>What every signed file starts with, the signature after it.</summary>
     public const string Magic = "hermitcrab-library-signed 1 ";
 
@@ -105,7 +110,7 @@ public static class SignedLibrary
     {
         if (file.Length > MaxSize)
         {
-            return LibraryCheck.Refused(LibraryRefusal.TooLarge, $"it's larger than {MaxSize / (1024 * 1024)} MB");
+            return LibraryCheck.Refused(LibraryRefusal.TooLarge, TooLargeReason);
         }
 
         if (trustedKeys.Count == 0)
@@ -264,8 +269,30 @@ public static class SignedLibrary
     {
         var der = new byte[P256KeySize];
         return Convert.TryFromBase64String(publicKey.Trim(), der, out var written) && written == P256KeySize && der.AsSpan().StartsWith(P256KeyPrefix)
-            && Convert.ToBase64String(der) == publicKey.Trim()
+            && Convert.ToBase64String(der) == publicKey.Trim() && OnCurve(der.AsSpan(P256KeyPrefix.Length, 32), der.AsSpan(P256KeyPrefix.Length + 32, 32))
             ? der
             : null;
+    }
+
+    // P-256's prime and b (SEC 2, secp256r1); a is p - 3.
+    private static readonly BigInteger P = Big("ffffffff00000001000000000000000000000000ffffffffffffffffffffffff");
+    private static readonly BigInteger B = Big("5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b");
+
+    private static BigInteger Big(string hex) => BigInteger.Parse("0" + hex, NumberStyles.HexNumber);
+
+    /// <summary>The point (x, y) is on P-256: both below p, and y² = x³ − 3x + b (mod p). Checked here, not left to
+    /// the platform's import, so every OS refuses the same keys. P-256's cofactor is 1, so every point on it is in the
+    /// group.</summary>
+    private static bool OnCurve(ReadOnlySpan<byte> xBytes, ReadOnlySpan<byte> yBytes)
+    {
+        var x = new BigInteger(xBytes, isUnsigned: true, isBigEndian: true);
+        var y = new BigInteger(yBytes, isUnsigned: true, isBigEndian: true);
+        if (x >= P || y >= P)
+        {
+            return false;
+        }
+
+        var right = (BigInteger.ModPow(x, 3, P) - 3 * x + B) % P;
+        return BigInteger.ModPow(y, 2, P) == (right + P) % P;
     }
 }

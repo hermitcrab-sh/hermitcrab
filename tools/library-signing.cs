@@ -8,8 +8,13 @@
 // From the repository's root:
 //   dotnet run --file tools/library-signing.cs -- create-key <private key path, outside any repository>
 //   dotnet run --file tools/library-signing.cs -- public-key <private key path>
-//   dotnet run --file tools/library-signing.cs -- sign <private key path> <library.json> <signed file>
-//   dotnet run --file tools/library-signing.cs -- verify <signed file> [--newer-than <published signed file>]
+//   dotnet run --file tools/library-signing.cs -- sign <private key path> <library.json> <signed file> [--replace-untrusted]
+//   dotnet run --file tools/library-signing.cs -- verify <signed file> [--newer-than <published signed file> [--replace-untrusted]]
+//
+// --replace-untrusted is for after a lost or leaked key is taken out of LibraryKeys.cs: the published file then no
+// longer verifies, and this goes over it anyway, showing it as unverified (docs/releasing.md#if-the-key-leaks).
+//
+// It builds and runs the code in this checkout with the key open: sign only from a clean checkout of main you've read.
 //
 // The private key is written once, never over another file, readable only by you, and encrypted with a passphrase
 // (PKCS#8, AES-256, PBKDF2 with SHA-256 over 600,000 rounds). The passphrase is read from the terminal without echo,
@@ -24,9 +29,11 @@ return args switch
 {
     ["create-key", var path] => CreateKey(path),
     ["public-key", var path] => PrintPublicKey(path),
-    ["sign", var key, var library, var signed] => Sign(key, library, signed),
-    ["verify", var signed] => Verify(signed, null),
-    ["verify", var signed, "--newer-than", var published] => Verify(signed, published),
+    ["sign", var key, var library, var signed] => Sign(key, library, signed, replaceUntrusted: false),
+    ["sign", var key, var library, var signed, LibrarySigning.ReplaceUntrusted] => Sign(key, library, signed, replaceUntrusted: true),
+    ["verify", var signed] => Verify(signed, null, replaceUntrusted: false),
+    ["verify", var signed, "--newer-than", var published] => Verify(signed, published, replaceUntrusted: false),
+    ["verify", var signed, "--newer-than", var published, LibrarySigning.ReplaceUntrusted] => Verify(signed, published, replaceUntrusted: true),
     _ => Usage(),
 };
 
@@ -36,8 +43,10 @@ static int Usage()
         usage: dotnet run --file tools/library-signing.cs -- <command>
           create-key <private key path>                       make a key pair; the private half goes to the path
           public-key <private key path>                       print the public half again, to paste into LibraryKeys.cs
-          sign <private key path> <library.json> <signed file> show what changed since <signed file>, then sign over it
-          verify <signed file> [--newer-than <published file>] check it against the keys in LibraryKeys.cs
+          sign <private key path> <library.json> <signed file> [--replace-untrusted]
+                                                              show what changed since <signed file>, then sign over it
+          verify <signed file> [--newer-than <published file> [--replace-untrusted]]
+                                                              check it against the keys in LibraryKeys.cs
         """);
     return 2;
 }
@@ -45,9 +54,14 @@ static int Usage()
 static int CreateKey(string path)
 {
     var full = Path.GetFullPath(path);
-    if (KeyPathProblem(full) is { } problem)
+    if (LibrarySigning.KeyPathProblem(full, OperatingSystem.IsWindows()) is { } problem)
     {
         return Fail(problem);
+    }
+
+    if (OperatingSystem.IsWindows())
+    {
+        return 1;   // KeyPathProblem said why; this tells the analyzer too
     }
 
     Console.Error.WriteLine("Choose a passphrase for the key, at least 12 characters. Keep it somewhere other than the key's backup.");
@@ -64,11 +78,13 @@ static int CreateKey(string path)
 
     using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
     var pem = key.ExportEncryptedPkcs8PrivateKeyPem(passphrase, new PbeParameters(PbeEncryptionAlgorithm.Aes256Cbc, HashAlgorithmName.SHA256, 600_000));
-    var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
-    if (!OperatingSystem.IsWindows())
+    var options = new FileStreamOptions
     {
-        options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-    }
+        Mode = FileMode.CreateNew,
+        Access = FileAccess.Write,
+        Share = FileShare.None,
+        UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+    };
 
     try
     {
@@ -81,7 +97,7 @@ static int CreateKey(string path)
         return Fail($"Couldn't write {full}: {e.Message} Nothing was overwritten.");
     }
 
-    if (!OperatingSystem.IsWindows() && (File.GetUnixFileMode(full) & ~(UnixFileMode.UserRead | UnixFileMode.UserWrite)) != 0)
+    if ((File.GetUnixFileMode(full) & ~(UnixFileMode.UserRead | UnixFileMode.UserWrite)) != 0)
     {
         return Fail($"{full} was written, but others can read it ({File.GetUnixFileMode(full)}). Run chmod 600 on it.");
     }
@@ -114,54 +130,24 @@ static int PrintPublicKey(string path)
     }
 }
 
-static int Sign(string keyPath, string libraryPath, string signedPath)
+static int Sign(string keyPath, string libraryPath, string signedPath, bool replaceUntrusted)
 {
     var library = File.ReadAllBytes(libraryPath);
-    if (SignedLibrary.ReadNumbers(library) is not ({ } format, { } serial))
+    var plan = LibrarySigning.Plan(library, File.Exists(signedPath) ? File.ReadAllBytes(signedPath) : null, LibraryKeys.Trusted, replaceUntrusted);
+    if (plan.Refusal is { } refusal)
     {
-        return Fail($"{libraryPath} isn't a JSON object with a whole-number format and serial at its top level. Nothing was signed.");
+        return Fail(refusal);
     }
 
-    if (library.Length > SignedLibrary.MaxSize - 200)
-    {
-        return Fail($"{libraryPath} is {library.Length} bytes, too close to the {SignedLibrary.MaxSize}-byte cap HermitCrab downloads. Nothing was signed.");
-    }
-
-    // What's published now: the file this one replaces, checked like HermitCrab checks it.
-    byte[] before = [];
-    long? published = null;
-    if (File.Exists(signedPath))
-    {
-        var check = SignedLibrary.Open(File.ReadAllBytes(signedPath), LibraryKeys.Trusted);
-        if (check.Library is not { } old)
-        {
-            return Fail($"{signedPath}, the library published now, doesn't verify: {check.Reason}. Find out why before signing over it. Nothing was signed.");
-        }
-
-        before = old.Library;
-        published = old.Serial;
-        if (serial <= old.Serial)
-        {
-            return Fail($"{libraryPath} has serial {serial}, and the published library has {old.Serial}. Raise the serial: HermitCrab takes only a higher one. Nothing was signed.");
-        }
-    }
-
-    if (before.AsSpan().SequenceEqual(library))
-    {
-        return Fail("Nothing changed since the published library. Nothing was signed.");
-    }
-
-    Console.WriteLine(published is { } p
-        ? $"What changed since the published library (serial {p} → {serial}, format {format}):"
-        : $"There's no published library yet. All of it (serial {serial}, format {format}):");
+    Console.WriteLine(plan.Heading);
     Console.WriteLine();
-    if (ShowDiff(before, library) is { } diffProblem)
+    if (ShowDiff(plan.Previous!, library) is { } diffProblem)
     {
         return Fail(diffProblem);
     }
 
     Console.WriteLine();
-    Console.Write($"Every machine running HermitCrab with library updates on can download this. Sign serial {serial}? Type yes: ");
+    Console.Write($"Every machine running HermitCrab with library updates on can download this. Sign serial {plan.Serial}? Type yes: ");
     if (Console.ReadLine()?.Trim() != "yes")
     {
         Console.WriteLine("Nothing was signed.");
@@ -175,77 +161,42 @@ static int Sign(string keyPath, string libraryPath, string signedPath)
 
     using (key)
     {
-        var publicKey = SignedLibrary.PublicKey(key);
-        if (!LibraryKeys.Trusted.Contains(publicKey))
+        if (LibrarySigning.KeyProblem(key, LibraryKeys.Trusted) is { } keyProblem)
         {
-            return Fail($"That key ({SignedLibrary.KeyId(publicKey)}) isn't in src/HermitCrab.Engine/Library/Updates/LibraryKeys.cs, so no HermitCrab would accept what it signs. Nothing was signed.");
+            return Fail(keyProblem);
         }
 
-        var signed = SignedLibrary.Sign(key, library);
-        var check = SignedLibrary.Open(signed, LibraryKeys.Trusted);
-        if (check.Library?.Serial != serial)
+        var (signed, check) = LibrarySigning.Sign(key, library, LibraryKeys.Trusted);
+        if (signed is null)
         {
-            return Fail($"The file just signed doesn't verify: {check.Reason}. Nothing was written.");
+            return Fail(check.Problem!);
         }
 
         var temp = $"{Path.GetFullPath(signedPath)}.{Guid.NewGuid():N}.tmp";
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(signedPath))!);
         File.WriteAllBytes(temp, signed);
         File.Move(temp, signedPath, overwrite: true);
-        Console.WriteLine($"Signed library {serial} with key {check.Library.KeyId} into {signedPath}.");
+        Console.WriteLine($"Signed library {plan.Serial} with key {check.Library!.KeyId} into {signedPath}.");
         Console.WriteLine("Commit it and push it to main: the Library workflow checks it again and publishes it.");
         return 0;
     }
 }
 
-static int Verify(string signedPath, string? publishedPath)
+static int Verify(string signedPath, string? publishedPath, bool replaceUntrusted)
 {
-    var check = SignedLibrary.Open(File.ReadAllBytes(signedPath), LibraryKeys.Trusted);
-    if (check.Library is not { } library)
+    var check = LibrarySigning.Verify(File.ReadAllBytes(signedPath), publishedPath is null ? null : File.ReadAllBytes(publishedPath), LibraryKeys.Trusted, replaceUntrusted);
+    if (check.Note is { } note)
     {
-        return Fail($"{signedPath} doesn't verify: {check.Reason}.");
+        Console.WriteLine(note);
     }
 
-    if (publishedPath is not null)
+    if (check.Library is not { } library)
     {
-        var published = SignedLibrary.Open(File.ReadAllBytes(publishedPath), LibraryKeys.Trusted);
-        if (published.Library is { } old && library.Serial <= old.Serial)
-        {
-            return Fail($"{signedPath} has serial {library.Serial}, no higher than the published library's {old.Serial}; HermitCrab would refuse it.");
-        }
-
-        if (published.Library is null)
-        {
-            Console.WriteLine($"The published library doesn't verify against these keys ({published.Reason}), so there's no serial to compare.");
-        }
+        return Fail($"{signedPath}: {check.Problem}.");
     }
 
     Console.WriteLine($"{signedPath} verifies: format {library.Format}, serial {library.Serial}, signed by key {library.KeyId}.");
     return 0;
-}
-
-// A key belongs outside every repository, where nothing can commit it.
-static string? KeyPathProblem(string full)
-{
-    if (File.Exists(full) || Directory.Exists(full))
-    {
-        return $"{full} already exists. Nothing was written: choose a new path.";
-    }
-
-    if (Path.GetDirectoryName(full) is not { } parent || !Directory.Exists(parent))
-    {
-        return $"{Path.GetDirectoryName(full)} doesn't exist. Make the folder first.";
-    }
-
-    for (var at = new DirectoryInfo(parent); at is not null; at = at.Parent)
-    {
-        if (Directory.Exists(Path.Combine(at.FullName, ".git")) || File.Exists(Path.Combine(at.FullName, ".git")))
-        {
-            return $"{full} is inside the git repository at {at.FullName}. Keep the key outside every repository, so it can't be committed.";
-        }
-    }
-
-    return null;
 }
 
 static ECDsa? LoadKey(string path)

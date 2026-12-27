@@ -41,13 +41,18 @@ HermitCrab downloads a newer library from this repository's GitHub release tagge
 
 - its signature matches a public key built into HermitCrab. The private key is kept by the maintainer, off GitHub and
   off the website, and is never given to CI, so taking over the GitHub account alone can't get a library accepted;
-- it's newer than both the library HermitCrab was built with and the one it last accepted, so an old signed library
-  can't be served again;
-- it came over HTTPS, redirects included, and is under 4 MB.
+- it's newer than both the library HermitCrab was built with and the highest it accepted before, so an old signed
+  library can't be served again;
+- it came over HTTPS, redirects included, and is at most 4 MB.
 
-Anything else is refused, changes nothing, and is noted in the Log. The copy kept in HermitCrab's cache is checked
-again each time it's loaded. A program running as you could still swap it for an *older* signed library, or delete
-it; it can't make HermitCrab use one that isn't signed. Your repo pins the versions of what it uses, so a new library
+Anything else is refused, changes nothing, and is noted in the Log, except a library no newer than the one HermitCrab
+was built with, which is passed over without a word (that's how it ends once a release catches up). The copy kept in
+HermitCrab's cache is checked again each time it's loaded, and so is its serial against the highest accepted before.
+
+What HermitCrab remembers is kept in its cache folder, which any program running as you can change. Such a program
+can't make HermitCrab use a library that isn't signed. It can delete the cache, and then the machine is like a fresh
+install: it accepts any signed library newer than the one it was built with, an older published one included. So can
+`hermitcrab reset`, which deletes the cache. Your repo pins the versions of what it uses, so a new library
 doesn't change by itself what runs on your machines.
 
 The download sends nothing about you, the machine or your repo: a plain GET, with HermitCrab's version in the

@@ -2092,13 +2092,22 @@ so a download never pairs one version's library with another's signature.
    Each must be a P-256 key; another curve or a malformed entry verifies nothing.
 4. Only then, the library's top-level `format` and `serial`: whole numbers, each named once, in a JSON object with
    nothing after it.
-5. A `format` this HermitCrab reads, and a `serial` higher than both the built-in library's and the copy already here.
-   An older signed file served again is refused, so is a different file with the same serial.
+5. A `format` this HermitCrab reads, and a `serial` higher than both the built-in library's and the highest accepted
+   here before: the copy's, or the one remembered in `library-updates.json`, so losing the copy doesn't let an older
+   signed file be served again. The remembered serial counts only while the key that signed it is still trusted, so a
+   huge serial signed with a key a release has since dropped doesn't hold good libraries off. The one file that may
+   come back at the same serial is the very one accepted before (the state keeps its SHA-256), after the copy was lost;
+   a different file with the same serial is refused.
 
 A refused file changes nothing and leaves one sentence in the Log, such as "A library update was refused, and nothing
 changed: its signature doesn't match any key this HermitCrab trusts." A file no newer than the built-in library (a
 release has caught up with it) is passed over without a word. Offline or a server error is a failed check, said once
-in the Log, and tried again the next day.
+in the Log, and tried again the next day; so is a check that hasn't finished, body and all, within 60 seconds (the HTTP
+client's own timeout stops counting once the headers are in), and a 304 to a request that didn't send an ETag.
+
+**One at a time.** A check holds `library-updates.lock` in the cache folder (opened so no other process can open it)
+from reading the copy and the state to writing them. A second HermitCrab that finds it held skips its check: the one
+holding it is checking already.
 
 **The last good copy** is `library.signed` in HermitCrab's cache folder, the whole signed file, written to a temp file
 and renamed over the old one, so it's never half written. Any program can write to the cache, so it's **verified again
@@ -2106,9 +2115,11 @@ every time it's loaded**, the same way as a download. With no copy, the built-in
 corrupt or tampered copy is set aside with a sentence in the Log and the built-in library is used; the next check, whatever
 the day, deletes it and downloads again. (Deleted, rather than kept, so a refused download doesn't bring the check back
 at every start.) A copy no
-newer than the built-in library (after updating HermitCrab) is ignored quietly. Turned off in Settings, the copy isn't
-used, even though it stays. `library-updates.json` beside it holds when it last checked and the ETag; it decides
-nothing about trust, and a damaged one only means checking again. `hermitcrab reset` deletes the whole cache folder,
+newer than the built-in library (after updating HermitCrab) is ignored quietly, and one older than the highest serial
+accepted before is set aside. Turned off in Settings, the copy isn't used, even though it stays.
+`library-updates.json` beside it holds when it last checked, the server's ETag with the SHA-256 of the copy it was saved
+with (the ETag is sent only beside that copy), and the highest serial accepted with the id of its key. Over 8 KB, or
+damaged, it counts as no state, which only means checking again. `hermitcrab reset` deletes the whole cache folder,
 both files with it.
 
 ## Where things live

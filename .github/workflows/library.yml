@@ -20,6 +20,11 @@ on:
     branches: [main]
     paths: ['library/hermitcrab-library.signed']
   workflow_dispatch:
+    inputs:
+      replace_untrusted:
+        description: 'Publish over a library signed with a key taken out of LibraryKeys.cs (after a lost or leaked key; docs/releasing.md#if-the-key-leaks). Off: such a file stops the run.'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -71,4 +76,6 @@ jobs:
           SHA: ${{ github.sha }}
           RUN_NUMBER: ${{ github.run_number }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # Only ever true when ticked on a run by hand; a push never sets it.
+          REPLACE_UNTRUSTED: ${{ github.event_name == 'workflow_dispatch' && inputs.replace_untrusted }}
         run: .github/scripts/publish-library.sh library/hermitcrab-library.signed
