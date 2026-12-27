@@ -5,12 +5,12 @@
 # a temp directory: your real home and dotfiles are never read or written. The install script is harmless
 # (it mentions `brew bundle` only inside an echo, so the fixer finds it but nothing is installed).
 #
-# Needs: macOS or Linux with chezmoi, brew and the .NET 10 SDK. Takes about 20 seconds.
+# Needs: macOS or Linux with chezmoi, brew, Python 3 and the .NET 10 SDK.
 # Usage: tests/e2e/mac-smoke.sh
 set -uo pipefail
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
-for tool in chezmoi brew dotnet; do
+for tool in chezmoi brew dotnet python3; do
   command -v "$tool" > /dev/null || { echo "SKIP: $tool isn't installed"; exit 0; }
 done
 
@@ -58,6 +58,17 @@ check() { # check DESCRIPTION CONDITION
 run
 check "no command, no terminal: usage rather than the TUI" '[ $code -eq 2 ] && [[ "$out" == *"(opens the TUI)"* ]]'
 
+run prompt
+check "prompt requests the standard audit" '[ $code -eq 0 ] && [[ "$out" == *"hermitcrab status --json"* && "$out" != *"--verbose"* && "$out" == *"updateAvailable"* ]]'
+run prompt --verbose
+check "verbose prompt requests the detailed audit" '[ $code -eq 0 ] && [[ "$out" == *"hermitcrab status --json --verbose"* && "$out" == *"indexUpdatedAt"* && "$out" == *"toolchain.others"* ]]'
+run prompt --json
+check "prompt rejects unsupported options" '[ $code -eq 2 ]'
+run status --verbose
+check "verbose status requires JSON" '[ $code -eq 2 ] && [[ "$out" == *"--json"* ]]'
+run fix --all --verbose --dry-run
+check "fix rejects verbose" '[ $code -eq 2 ] && [[ "$out" == *"fix takes"* ]]'
+
 run status
 check "status: exit 1 while a package is missing" '[ $code -eq 1 ]'
 check "status: $missing is missing" '[[ "$out" == *"Missing (1)"* && "$out" == *"$missing"* ]]'
@@ -68,6 +79,46 @@ printf 'export EDITOR=nano\n' > "$home/.zshrc"
 rm "$home/caps-done"
 run status
 check "drift: the edited dotfile and the undone setting are drifted" '[[ "$out" == *"Drifted (2)"* ]]'
+
+run status --json
+check "standard JSON keeps the drift exit code" '[ $code -eq 1 ]'
+printf '%s' "$out" > "$work/standard.json"
+run status --json --verbose
+check "verbose JSON keeps the drift exit code" '[ $code -eq 1 ]'
+printf '%s' "$out" > "$work/verbose.json"
+if python3 - "$work/standard.json" "$work/verbose.json" <<'PY'
+import json, sys
+
+def unique_keys(pairs):
+    obj = dict(pairs)
+    assert len(obj) == len(pairs), "duplicate JSON property"
+    return obj
+
+def items(path):
+    with open(path) as report:
+        return {item["id"]: item for item in json.load(report, object_pairs_hook=unique_keys)["items"]}
+
+standard, verbose = map(items, sys.argv[1:])
+extra = {"detail", "diff", "pinned", "index", "indexUpdatedAt", "toolchain", "needsPerson"}
+assert all(extra.isdisjoint(item) for item in standard.values())
+assert standard.keys() == verbose.keys()
+for item in standard.values():
+    if "installed" in item:
+        assert isinstance(item["updatesItself"], bool)
+assert "+export EDITOR=vim" in verbose["zshrc"]["diff"]
+assert "caps-done" in verbose["caps-to-escape"]["detail"]
+assert extra.isdisjoint(verbose["signin"])
+for item in verbose.values():
+    if "installed" in item:
+        assert item["index"] == "Homebrew"
+        assert isinstance(item["pinned"], bool) and isinstance(item["updatesItself"], bool)
+PY
+then
+  echo "ok    verbose JSON adds findings only where available"
+else
+  echo "FAIL  standard and verbose JSON"
+  failures=$((failures + 1))
+fi
 
 run fix --all --dry-run
 check "dry run: exit 0 and shows the dotfile diff" '[ $code -eq 0 ] && [[ "$out" == *"+export EDITOR=vim"* ]]'

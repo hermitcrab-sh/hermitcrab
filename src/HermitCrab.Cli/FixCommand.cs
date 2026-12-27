@@ -14,7 +14,7 @@ internal static class FixCommand
 {
     public static async Task<int> RunAsync(ITransport transport, Options options)
     {
-        if (options.Error is { } error || options.Json || options.All == options.Ids.Count > 0)
+        if (options.Error is { } error || options.Json || options.Verbose || options.All == options.Ids.Count > 0)
         {
             Console.Error.WriteLine(options.Error ?? "fix takes item ids or --all (not both), plus --source, --dry-run and --yes.");
             return 2;

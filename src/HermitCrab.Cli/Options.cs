@@ -1,12 +1,12 @@
 namespace HermitCrab.Cli;
 
 /// <summary>The few flags the commands share, parsed by hand: there are too few to justify a parser dependency.</summary>
-internal sealed record Options(string? Source, bool Json, bool All, bool DryRun, bool Yes, IReadOnlyList<string> Ids, string? Error)
+internal sealed record Options(string? Source, bool Json, bool Verbose, bool All, bool DryRun, bool Yes, IReadOnlyList<string> Ids, string? Error)
 {
     public static Options Parse(IReadOnlyList<string> args)
     {
         string? source = null;
-        bool json = false, all = false, dryRun = false, yes = false;
+        bool json = false, verbose = false, all = false, dryRun = false, yes = false;
         var ids = new List<string>();
 
         for (var i = 0; i < args.Count; i++)
@@ -20,6 +20,9 @@ internal sealed record Options(string? Source, bool Json, bool All, bool DryRun,
                     return Fail("--source needs a directory.");
                 case "--json":
                     json = true;
+                    break;
+                case "--verbose":
+                    verbose = true;
                     break;
                 case "--all":
                     all = true;
@@ -38,8 +41,8 @@ internal sealed record Options(string? Source, bool Json, bool All, bool DryRun,
             }
         }
 
-        return new Options(source, json, all, dryRun, yes, ids, null);
+        return new Options(source, json, verbose, all, dryRun, yes, ids, null);
 
-        static Options Fail(string error) => new(null, false, false, false, false, [], error);
+        static Options Fail(string error) => new(null, false, false, false, false, false, [], error);
     }
 }

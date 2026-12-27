@@ -823,7 +823,8 @@ on Settings, where the profile row, "Add a profile" and the Spec view's `p` now 
 
 ```text
 hermitcrab setup [REPO] [--profile NAME] [--source DIR] [--yes] [--manage-shell-profile] [--overwrite-local-changes]
-hermitcrab status [--source DIR] [--json]
+hermitcrab status [--source DIR] [--json [--verbose]]
+hermitcrab prompt [--verbose]
 hermitcrab fix (ID... | --all) [--source DIR] [--dry-run] [--yes]
 hermitcrab exclude (check | add | remove) FOLDER... [--backup | --search]
 hermitcrab exclude list [--backup | --search] [--all]
@@ -835,6 +836,18 @@ hermitcrab exclude list [--backup | --search] [--all]
 - **`status`** checks every item and lists them grouped by state, with notes on anything that needs
   attention. It exits 0 when nothing needs fixing, 1 when something is drifted, missing or couldn't be
   checked, and 2 when the spec repo can't be loaded. `--json` puts the warnings and items on stdout.
+  Read the JSON on both exit 0 and exit 1. An `ok` package can still have `updateAvailable` set to true.
+  For apps that update themselves (`updatesItself`), `recorded` gives the package manager's version
+  when `installed` comes from the app itself.
+- **`status --json --verbose`** adds these fields to each item when available.
+  - `detail` holds check output or diagnostics. For drifted or missing dotfiles, HC also asks chezmoi
+    for a `diff`. **Check commands, output and diffs can contain secrets.** Review them before sharing.
+  - Packages with version data include `pinned`. Where known, `index` names the
+    version source and `indexUpdatedAt` gives its last refresh time.
+  - `toolchain.installer` gives the chosen installer's status. `toolchain.others` lists other installs
+    with `owner`, `what` and `remove` instructions. `needsPerson` identifies a required role such as `administrator`.
+- **`prompt`** prints instructions for an agent to run status, verify the findings and report discrepancies
+  without applying fixes. `prompt --verbose` asks for the detailed JSON report. Neither prompt runs checks.
 - **`fix`** checks, then shows what `chezmoi apply` will do and the diff for each dotfile, then asks before
   applying, then checks the fixed items again. `--dry-run` stops after showing the plan; `--yes` skips the
   question. Without a terminal and without `--yes`, it changes nothing.

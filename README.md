@@ -52,9 +52,13 @@ Homebrew and WinGet apps and waiting for Dropbox, OneDrive, Google Drive, Box Dr
 ```text
 hermitcrab [--source DIR]                       opens the TUI
 hermitcrab setup [REPO] [--profile NAME] ...    takes a clean machine to set up, without the TUI
-hermitcrab status [--source DIR] [--json]       checks every item; exits 1 when something needs fixing
+hermitcrab status [--source DIR] [--json [--verbose]]   checks every item
+hermitcrab prompt [--verbose]                  prints an audit prompt for an agent
 hermitcrab fix (ID... | --all) [--dry-run]      shows chezmoi's plan and diffs, asks, applies, checks again
 ```
+
+Status exits 1 when something needs fixing. Use `hermitcrab prompt --verbose` to ask an agent to verify
+the detailed report. Verbose JSON can contain secrets in dotfile diffs, check commands and output.
 
 The spec repo is chezmoi's source directory unless `--source` names another. See
 [Running it](docs/how-it-works.md#running-it) for the details.

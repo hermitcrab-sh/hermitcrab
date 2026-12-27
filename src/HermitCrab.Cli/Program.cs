@@ -27,6 +27,10 @@ switch (args)
     case ["status", .. var rest]:
         return await StatusCommand.RunAsync(transport, Options.Parse(rest));
 
+    case ["prompt"] or ["prompt", "--verbose"]:
+        Console.WriteLine(AuditPrompt.Create(verbose: args.Length == 2));
+        return 0;
+
     case ["fix", .. var rest]:
         return await FixCommand.RunAsync(transport, Options.Parse(rest));
 
@@ -71,7 +75,8 @@ switch (args)
             usage: hermitcrab [--source DIR]                 (opens the TUI)
                    hermitcrab setup [REPO] [--profile NAME] [--source DIR] [--yes] [--manage-shell-profile]
                                     [--overwrite-local-changes]
-                   hermitcrab status [--source DIR] [--json]
+                   hermitcrab status [--source DIR] [--json [--verbose]]
+                   hermitcrab prompt [--verbose]                (prints an audit prompt for an agent)
                    hermitcrab fix (ID... | --all) [--source DIR] [--dry-run] [--yes]
                    hermitcrab exclude (check | add | remove) FOLDER... [--backup | --search]   (macOS; Windows: --search only)
                    hermitcrab exclude list [--backup | --search] [--all]
@@ -79,6 +84,7 @@ switch (args)
                    hermitcrab --version
                    hermitcrab validate [path/to/hermitcrab.yaml]
 
+            Verbose JSON can include sensitive file diffs, check commands and output.
             status exits 0 when nothing needs fixing, 1 when something is drifted, missing or couldn't be
             checked, and 2 when the spec repo can't be loaded. setup exits 0 when everything is set up but
             manual steps, items for other machines, and items that wait on an administrator (which its summary

@@ -2,6 +2,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using HermitCrab.Engine;
 using HermitCrab.Engine.Backends;
+using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Transport;
@@ -15,7 +16,13 @@ internal static class StatusCommand
     {
         if (options.Error is { } error || options.Ids.Count > 0 || options.All || options.DryRun || options.Yes)
         {
-            Console.Error.WriteLine(options.Error ?? "status takes only --source and --json.");
+            Console.Error.WriteLine(options.Error ?? "status takes only --source and --json [--verbose].");
+            return 2;
+        }
+
+        if (options.Verbose && !options.Json)
+        {
+            Console.Error.WriteLine("status --verbose requires --json.");
             return 2;
         }
 
@@ -30,7 +37,7 @@ internal static class StatusCommand
 
         if (options.Json)
         {
-            WriteJson(workspace, results);
+            await WriteJsonAsync(workspace, results, options.Verbose);
         }
         else
         {
@@ -90,7 +97,7 @@ internal static class StatusCommand
         }
     }
 
-    private static void WriteJson(Workspace workspace, IReadOnlyList<ItemResult> results)
+    private static async Task WriteJsonAsync(Workspace workspace, IReadOnlyList<ItemResult> results, bool verbose)
     {
         using var stdout = Console.OpenStandardOutput();
         using var json = new Utf8JsonWriter(stdout, new JsonWriterOptions { Indented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
@@ -138,6 +145,11 @@ internal static class StatusCommand
                 }
             }
 
+            if (verbose)
+            {
+                await WriteFindingsAsync(json, result, workspace.Context);
+            }
+
             json.WriteEndObject();
         }
 
@@ -145,6 +157,57 @@ internal static class StatusCommand
         json.WriteEndObject();
         json.Flush();
         stdout.WriteByte((byte)'\n');
+    }
+
+    private static async Task WriteFindingsAsync(Utf8JsonWriter json, ItemResult result, CheckContext context)
+    {
+        if (result.Detail is { } detail)
+        {
+            json.WriteString("detail", detail);
+        }
+
+        if (result.Item.Kind == ItemKind.Dotfile && result.State.IsFixable()
+            && await ChezmoiBackend.DiffAsync(result.Item, context) is { } diff)
+        {
+            json.WriteString("diff", ToolText.Printable(diff));
+        }
+
+        if (result.Version is { } version)
+        {
+            json.WriteBoolean("pinned", version.Pinned);
+            if (version.Index.Length > 0)
+            {
+                json.WriteString("index", version.Index);
+            }
+
+            if (version.IndexUpdatedAt is { } updatedAt)
+            {
+                json.WriteString("indexUpdatedAt", updatedAt);
+            }
+        }
+
+        if (result.Toolchain is { } toolchain)
+        {
+            json.WriteStartObject("toolchain");
+            json.WriteString("installer", toolchain.Installer.Key());
+            json.WriteStartArray("others");
+            foreach (var other in toolchain.Others)
+            {
+                json.WriteStartObject();
+                json.WriteString("owner", other.Owner);
+                json.WriteString("what", other.What);
+                json.WriteString("remove", other.Remove);
+                json.WriteEndObject();
+            }
+
+            json.WriteEndArray();
+            json.WriteEndObject();
+        }
+
+        if (result.NeedsPerson is { } person)
+        {
+            json.WriteString("needsPerson", person.ToString().ToLowerInvariant());
+        }
     }
 
     private static string UpdateNote(PackageVersion? version) =>
