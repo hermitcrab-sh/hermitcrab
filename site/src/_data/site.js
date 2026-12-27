@@ -51,11 +51,12 @@ export default {
   checksums: { name: checksumsName, url: download(checksumsName) },
 
   // Preview builds: untested builds from before a release, which the installers fetch with --preview (-Preview on
-  // Windows). A parameter sets nothing in the window, so the ordinary line installs the release again afterwards.
+  // Windows), here through /preview.sh and /preview.ps1, which run them so. A parameter sets nothing in the window, so
+  // the ordinary line installs the release again afterwards.
   preview: {
     releaseUrl: `${repoUrl}/releases/tag/preview`,
-    command: `curl -fsSL ${origin}/install.sh | sh -s -- --preview`,
-    commandWindows: `& ([scriptblock]::Create((irm ${origin}/install.ps1))) -Preview`,
+    command: `curl -fsSL ${origin}/preview.sh | sh`,
+    commandWindows: `irm ${origin}/preview.ps1 | iex`,
     downloads: assets.map((a) => ({ ...a, url: previewDownload(a.name) })),
     checksums: { name: checksumsName, url: previewDownload(checksumsName) },
   },

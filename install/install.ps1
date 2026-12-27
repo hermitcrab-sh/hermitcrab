@@ -4,7 +4,9 @@
 #
 # or, for the newest preview build, an untested build from before a release:
 #
-#   & ([scriptblock]::Create((irm https://hermitcrab.sh/install.ps1))) -Preview
+#   irm https://hermitcrab.sh/preview.ps1 | iex
+#
+# which runs the longer form, `& ([scriptblock]::Create((irm https://hermitcrab.sh/install.ps1))) -Preview`.
 #
 # It downloads the archive for this PC (hermitcrab-win-x64.zip or hermitcrab-win-arm64.zip) from HermitCrab's GitHub
 # Releases, checks it against the release's SHA256SUMS, puts hermitcrab.exe and the ConPTY files beside it in

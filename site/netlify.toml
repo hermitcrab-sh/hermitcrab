@@ -4,9 +4,9 @@
 [build]
   command = "npm run build"  # Netlify runs npm ci first, from package-lock.json
   publish = "_site"
-  # Build when the site or an installer it serves (../install/install.sh and install.ps1, copied to /install.sh and
-  # /install.ps1) changes.
-  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- . ../install/install.sh ../install/install.ps1"
+  # Build when the site or an installer it serves (../install/install.sh, install.ps1, preview.sh and preview.ps1,
+  # copied to the site's root under the same names) changes.
+  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- . ../install/install.sh ../install/install.ps1 ../install/preview.sh ../install/preview.ps1"
 
 [build.environment]
   NODE_VERSION = "24"
@@ -33,6 +33,16 @@
 
 [[headers]]
   for = "/install.ps1"
+  [headers.values]
+    Content-Type = "text/plain; charset=utf-8"
+    Cache-Control = "public, max-age=300, must-revalidate"
+[[headers]]
+  for = "/preview.sh"
+  [headers.values]
+    Content-Type = "text/plain; charset=utf-8"
+    Cache-Control = "public, max-age=300, must-revalidate"
+[[headers]]
+  for = "/preview.ps1"
   [headers.values]
     Content-Type = "text/plain; charset=utf-8"
     Cache-Control = "public, max-age=300, must-revalidate"

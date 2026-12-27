@@ -5,7 +5,9 @@
 #
 # or, for the newest preview build, an untested build from before a release:
 #
-#   curl -fsSL https://hermitcrab.sh/install.sh | sh -s -- --preview
+#   curl -fsSL https://hermitcrab.sh/preview.sh | sh
+#
+# which runs the longer form, `curl -fsSL https://hermitcrab.sh/install.sh | sh -s -- --preview`.
 #
 # It downloads the archive for this Mac (hermitcrab-osx-arm64.tar.gz or hermitcrab-osx-x64.tar.gz) from HermitCrab's
 # GitHub Releases, checks it against the release's SHA256SUMS, puts its `hermitcrab` binary in ~/.local/bin, adds that

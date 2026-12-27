@@ -10,9 +10,15 @@ const assetUrl = (url) => {
   return `${url}?v=${hash}`;
 };
 
-// The one-line installers are the repo's own scripts, served as /install.sh (macOS) and /install.ps1 (Windows). They're
-// copied, never forked, so the site always serves what the repo holds.
-const installScripts = { "install.sh": "../install/install.sh", "install.ps1": "../install/install.ps1" };
+// The one-line installers are the repo's own scripts, served as /install.sh (macOS) and /install.ps1 (Windows), with
+// /preview.sh and /preview.ps1, which run them for a preview build. They're copied, never forked, so the site always
+// serves what the repo holds.
+const installScripts = {
+  "install.sh": "../install/install.sh",
+  "install.ps1": "../install/install.ps1",
+  "preview.sh": "../install/preview.sh",
+  "preview.ps1": "../install/preview.ps1",
+};
 
 // Words that mean a script still installs from the old private feed. A published installer must not carry them:
 // a Netlify build fails, a local build warns.
