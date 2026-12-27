@@ -13,7 +13,7 @@ version. If an entry needs to change, add the next version. Specs move to it onl
 `published.lock` lists every published version with a SHA-256 of its JSON. `PublishedLibraryTests` fails if a listed
 entry is changed or removed, or if `library.json` has an entry the lock doesn't list. Lines in the lock are only ever
 added, at the end. `tools/check-library-published.py origin/main` holds both files to the base branch, so a pull
-request that changes an entry and its lock line together still fails. Run it on every pull request that touches the library.
+request that changes an entry and its lock line together still fails. CI runs it on every pull request (`.github/workflows/ci.yml`).
 
 ## The file
 
