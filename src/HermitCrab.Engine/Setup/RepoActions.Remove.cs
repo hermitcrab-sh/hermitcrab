@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Fonts;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Toolchains;
@@ -21,6 +22,7 @@ public sealed partial class RepoActions
     /// chezmoi scripts its installer wrote when no toolchain left uses them. The tool an installer runs (fnm, mise) stays in
     /// the package file: something else may use it.</item>
     /// <item>A dotfile: <c>chezmoi forget</c>, which takes it out of the source and leaves the file where it is.</item>
+    /// <item>A font: its files in <c>fonts/</c>, and the scripts that install fonts when it was the last one.</item>
     /// <item>A setting, manual step or wish: just its entry. A setting's script stays.</item>
     /// </list>
     /// Removing never uninstalls or takes anything off the machine ("Nothing is removed automatically", and "Removing and
@@ -89,6 +91,12 @@ public sealed partial class RepoActions
             }
         }
 
+        if (item is { Kind: ItemKind.Font, Native: not null }
+            && !workspace.Items.Any(i => i is { Kind: ItemKind.Font, Native: not null } && !ReferenceEquals(i, item)))
+        {
+            await DeleteIfThereAsync(RepoFonts.Oses.Select(RepoFonts.SourcePath), removal, ct).ConfigureAwait(false);
+        }
+
         if (!withLinked && linked is not null && await UnlinkAsync(item, linked, removal, ct).ConfigureAwait(false) is { } unlinkable)
         {
             return new SetupResult(unlinkable);
@@ -139,6 +147,18 @@ public sealed partial class RepoActions
                 }
 
                 forgotten = "~/" + managed.Id;
+            }
+
+            // Last too: a font's files aren't text, so they aren't kept to be put back.
+            if (item.Kind == ItemKind.Font && item.Native is { } font)
+            {
+                if (await DeleteFontAsync(BackendResults.Combine(Context.SourceDirectory, font.Id, Context.Target)).ConfigureAwait(false) is { } kept)
+                {
+                    await RestoreAsync(changed).ConfigureAwait(false);
+                    return new SetupResult($"Couldn't take all of {font.Id} out of the repo: {kept}");
+                }
+
+                removal.From.Insert(0, $"{RepoFonts.DirectoryName}/");
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or OperationCanceledException)
@@ -215,6 +235,9 @@ public sealed partial class RepoActions
                 break;
             case ItemKind.Dotfile:
                 summary.Append(" The file stays on this machine as it is.");
+                break;
+            case ItemKind.Font:
+                summary.Append(" It stays installed on this machine.");
                 break;
             case ItemKind.Setting when item.Item.Apply is { } script:
                 summary.Append($" Its script {script} stays in the repo.");

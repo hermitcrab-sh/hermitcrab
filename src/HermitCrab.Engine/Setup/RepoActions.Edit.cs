@@ -432,6 +432,7 @@ public sealed partial class RepoActions
             ItemKind.Toolchain => await PlanToolchainAsync(editor, edit, spec, work, ct).ConfigureAwait(false),
             ItemKind.Setting => PlanSpecOnly(editor, edit, spec, work, check: editor.CanEditCheck),
             ItemKind.Folder => PlanFolder(editor, edit, spec, work),
+            ItemKind.Font => PlanFont(editor, edit, spec, work),
             _ => PlanSpecOnly(editor, edit, spec, work),
         };
         if (problem is not null)

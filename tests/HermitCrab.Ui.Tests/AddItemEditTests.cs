@@ -34,6 +34,7 @@ public sealed class AddItemEditTests
             var profile = file.Split('.') is [_, var p, ..] && p is not ("dsc" or "yaml") && profiles?.Contains(p) == true ? p : null;
             var source = file.StartsWith("Brewfile", StringComparison.Ordinal) ? BrewfileParser.Parse(text, file)
                 : file.EndsWith(".dsc.yaml", StringComparison.Ordinal) ? WingetConfigurationParser.Parse(text).ToNativeSource(file)
+                : file.StartsWith("fonts/", StringComparison.Ordinal) ? new NativeSource(NativeSourceKind.Fonts, "fonts/", [new NativeEntry(file) { Files = [file] }])
                 : null;
             if (source is not null)
             {
@@ -75,6 +76,26 @@ public sealed class AddItemEditTests
         }
 
         return seen;
+    }
+
+    [TestMethod]
+    public async Task A_font_offers_only_its_note_and_a_first_one_makes_its_entry()
+    {
+        var edit = await Open("fonts/Hack.ttf", "items: []\n", [("fonts/Hack.ttf", "hack")]);
+
+        edit.Form.Title.Should().Be("Edit fonts/Hack.ttf");
+        edit.Form.EditWhat.Should().Be("Font · fonts/Hack.ttf · in hermitcrab.yaml");
+        (edit.Form.ShowsFontPath, edit.Form.ShowsId).Should().Be((false, false));
+        Fields(edit.Form).Should().Equal(AddItemField.Note);
+
+        edit.Form.Note = "For code";
+        await edit.Form.Planning;
+        edit.Form.EditBlocked.Should().BeNull();
+        await edit.Form.AddAsync();
+
+        edit.Form.Problem.Should().BeNull();
+        edit.Edited.Should().ContainSingle().Which!.Id.Should().Be("hack-ttf-font");
+        edit.File("hermitcrab.yaml").Should().Contain("path: \"fonts/Hack.ttf\"").And.Contain("note: \"For code\"");
     }
 
     [TestMethod]

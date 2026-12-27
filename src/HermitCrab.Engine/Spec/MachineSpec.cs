@@ -31,6 +31,10 @@ public enum ItemKind
     /// home folder: <c>C:\Data\Documents</c>. Windows only. A chezmoi script moves a known folder; only a person moves
     /// Dropbox's. See <see cref="Folders.WindowsFolders"/>.</summary>
     Folder,
+
+    /// <summary>A font kept in the repo's <c>fonts/</c> folder, which lists it; the spec entry only adds a note, an
+    /// <c>os</c> or <c>profiles</c>. A chezmoi script installs it for this user. See <see cref="Fonts.RepoFonts"/>.</summary>
+    Font,
 }
 
 /// <summary>Which package manager owns a <see cref="ItemKind.Package"/> item.</summary>
@@ -142,7 +146,8 @@ public sealed record SpecItem(string Id, ItemKind Kind)
     public bool Default { get; init; }
 
     /// <summary><see cref="ItemKind.Dotfile"/>: the target path chezmoi manages, e.g. <c>~/.zshrc</c>.
-    /// <see cref="ItemKind.Folder"/>: where the folder goes, e.g. <c>C:\Data\Documents</c>.</summary>
+    /// <see cref="ItemKind.Folder"/>: where the folder goes, e.g. <c>C:\Data\Documents</c>.
+    /// <see cref="ItemKind.Font"/>: what it is in the repo, e.g. <c>fonts/JetBrains Mono</c>.</summary>
     public string? Path { get; init; }
 
     /// <summary><see cref="ItemKind.Folder"/>: which folder, as <see cref="Folders.WindowsFolders.Names"/> names it

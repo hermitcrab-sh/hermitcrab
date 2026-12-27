@@ -260,6 +260,7 @@ before you save.
 | Toolchain | its version, its installer, fnm's default, its id and note. Going from `dotnet-10` to .NET 11 is one edit: the id follows the version |
 | Setting | its note, and its check unless it came from the settings library |
 | Folder | its path and note |
+| Font | its note |
 | Manual step, wish | its note |
 
 A Brewfile has no versions, so a Homebrew package's form says so instead of showing a version box. A linked package

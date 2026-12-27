@@ -45,6 +45,12 @@ public static class RepoTree
             entries.Add(("mise", MiseConfigParser.TargetPath, mise, false));
         }
 
+        var fonts = status.Items.Where(i => i.Kind == ItemKind.Font).ToList();
+        if (fonts.Count > 0)
+        {
+            entries.Add(("fonts/", "fonts/", fonts, false));
+        }
+
         var dotfiles = status.Items.Where(i => i.Kind == ItemKind.Dotfile).ToList();
         var shown = dotfiles.Where(d => d.Group is DisplayGroup.Drifted or DisplayGroup.Missing or DisplayGroup.CantCheck || ReferenceEquals(d, selected)).ToList();
         if (dotfiles.Count > 0)

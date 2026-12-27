@@ -2,7 +2,7 @@
      the fields, each TextBox in a frame lit while it has the keys. Check and Set show for a setting only, and Open in
      Set's place once it has a stage; a toolchain's
      runtime is a row of RadioButtons too, its installer a list of them beside what tells them apart, then its version; a folder item's folder is
-     a row of them too, then its path. A package is picked from a search that takes
+     a row of them too, then its path; a font has only the path it's copied from. A package is picked from a search that takes
      the form's place, as the settings library's picker does; the form then says what it writes where. A list of packages
      takes its place too. The window takes the keys
      (ShellWindow.AddItemKey). -->
@@ -280,21 +280,25 @@
            it doesn't change; under the hint, what saving would change where, or why it can't. -->
       <TextBlock Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding EditWhat}" IsVisible="{Binding IsEditing}" />
       <StackPanel IsVisible="{Binding ShowsKinds}">
-      <TextBlock Name="KindLabel" Classes="label" Text="Kind" />
-      <ItemsControl ItemsSource="{Binding Kinds}">
-        <ItemsControl.ItemsPanel>
-          <ItemsPanelTemplate>
-            <StackPanel Orientation="Horizontal" />
-          </ItemsPanelTemplate>
-        </ItemsControl.ItemsPanel>
-        <ItemsControl.ItemTemplate>
-          <DataTemplate x:DataType="su:AddItemKind">
-            <RadioButton Classes="kind" Focusable="False" IsChecked="{Binding IsSelected, Mode=TwoWay}">
-              <TextBlock Text="{Binding Label}" />
-            </RadioButton>
-          </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
+      <!-- The label beside the kinds, not over them: seven don't fit on one line, and a second one would push a setting's
+           Check off a 24-line terminal. -->
+      <Grid ColumnDefinitions="11,*">
+        <TextBlock Name="KindLabel" Classes="label" Text="Kind" />
+        <ItemsControl Grid.Column="1" ItemsSource="{Binding Kinds}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <WrapPanel />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="su:AddItemKind">
+              <RadioButton Classes="kind" Focusable="False" IsChecked="{Binding IsSelected, Mode=TwoWay}">
+                <TextBlock Text="{Binding Label}" />
+              </RadioButton>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </Grid>
       <TextBlock Classes="dim" Text="{Binding Kind.Help}" />
       </StackPanel>
 
@@ -395,6 +399,14 @@
         <TextBlock Name="FolderPathLabel" Classes="label" Text="{Binding FolderPathLabel}" />
         <Border Name="FolderPathFrame" Classes="field" BorderThickness="1">
           <TextBox Name="FolderPathBox" Classes="field" Margin="1,0" Text="{Binding FolderPath, Mode=TwoWay}" PlaceholderText="{Binding FolderPathPlaceholder}" />
+        </Border>
+      </StackPanel>
+
+      <!-- A font: the file or folder to copy into the repo. -->
+      <StackPanel IsVisible="{Binding ShowsFontPath}">
+        <TextBlock Name="FontPathLabel" Classes="label" Text="Font: a font file, a folder of them, or a name ending in *" />
+        <Border Name="FontPathFrame" Classes="field" BorderThickness="1">
+          <TextBox Name="FontPathBox" Classes="field" Margin="1,0" Text="{Binding FontPath, Mode=TwoWay}" PlaceholderText="{Binding FontPathPlaceholder}" />
         </Border>
       </StackPanel>
 

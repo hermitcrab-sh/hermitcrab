@@ -417,6 +417,20 @@ public sealed class ItemMenuTests
         rig.Removed.Should().Equal(id);
     }
 
+    [TestMethod]
+    [DataRow("fonts/Hack.ttf", "It stays installed on this Mac.", "Its files are deleted from the repo: fonts/Hack.ttf.")]
+    [DataRow(null, "Nothing on this Mac changes.", "Only its entry goes: the repo has no fonts/Hack.ttf.")]
+    public void Removing_a_font_says_its_files_go_only_when_the_repo_has_them(string? native, string what, string more)
+    {
+        var status = StatusRig.Build(items: [StatusRig.Catalog(new SpecItem("hack", ItemKind.Font) { Path = "fonts/Hack.ttf" }, native)]);
+        var shell = new ShellViewModel(status.Status, () => { }) { RemoveItem = _ => Task.CompletedTask };
+
+        shell.AskRemove(status.Status.Find("hack")!);
+
+        shell.Question!.What.Should().Be(what);
+        shell.Question.Details.Should().Equal(more);
+    }
+
     /// <summary>With a host that runs it with a terminal (the TUI's terminal pane), the menu's install goes there, where an
     /// installer that needs a password can ask, and nothing is applied here.</summary>
     [TestMethod]

@@ -549,13 +549,11 @@ public sealed class StartupViewTests
         screen.Find("Add a package").Should().NotBeNull();
         screen.Find("Backends").Should().BeNull("this isn't Settings");
         screen.Find("(•) Package").Should().NotBeNull("packages come first");
-        screen.Find("(•) Package")!.Value.X.Should().BeLessThan(screen.Find("( ) Toolchain")!.Value.X);
-        screen.Find("( ) Toolchain")!.Value.X.Should().BeLessThan(screen.Find("( ) Setting")!.Value.X);
-        screen.Find("( ) Setting")!.Value.X.Should().BeLessThan(screen.Find("( ) Folder")!.Value.X);
-        screen.Find("( ) Folder")!.Value.X.Should().BeLessThan(screen.Find("( ) Manual")!.Value.X);
-        screen.Find("( ) Manual")!.Value.X.Should().BeLessThan(screen.Find("( ) Wish")!.Value.X);
+        new[] { "(•) Package", "( ) Toolchain", "( ) Setting", "( ) Folder", "( ) Font", "( ) Manual", "( ) Wish" }
+            .Select(kind => screen.Find(kind)!.Value).Select(at => (at.Y, at.X))
+            .Should().BeInAscendingOrder("the kinds read in this order, left to right and then on to the next line");
 
-        await Press(window, 'l', 'l', 'l', 'l');
+        await Press(window, 'l', 'l', 'l', 'l', 'l');
         await window.WaitFor("(•) Manual");
         await XamlHost.Ui(() => window.Console.Press(Key.Tab));
         await window.WaitFor(_ => XamlHost.Ui(() => TopLevel.GetTopLevel(window.Window)?.FocusManager?.GetFocusedElement() is TextBox).Result, "focus in the Id field");

@@ -17,6 +17,9 @@ public enum NativeSourceKind
 
     /// <summary>mise's global config, <c>~/.config/mise/config.toml</c>, as chezmoi renders it for this machine.</summary>
     MiseConfig,
+
+    /// <summary>The repo's <c>fonts/</c> folder (<see cref="Fonts.RepoFonts"/>).</summary>
+    Fonts,
 }
 
 /// <summary>One native file, read and parsed. A source that wasn't read on this machine (the WinGet YAML on a
@@ -32,6 +35,7 @@ public sealed record NativeSource(NativeSourceKind Kind, string Name, IReadOnlyL
         NativeSourceKind.Brewfile => (ItemKind.Package, PackageBackend.Brew),
         NativeSourceKind.WingetConfiguration => (ItemKind.Package, PackageBackend.Winget),
         NativeSourceKind.MiseConfig => (ItemKind.Package, PackageBackend.Mise),
+        NativeSourceKind.Fonts => (ItemKind.Font, null),
         _ => (ItemKind.Dotfile, null),
     };
 
@@ -43,7 +47,8 @@ public sealed record NativeSource(NativeSourceKind Kind, string Name, IReadOnlyL
 
 /// <summary>One thing a native file lists.</summary>
 /// <param name="Id">The package name (<c>git</c>, <c>homebrew/cask/ghostty</c>, <c>Microsoft.PowerToys</c>, <c>npm:prettier</c>), or for a
-/// dotfile its path relative to the home directory with forward slashes (<c>.config/ghostty/config</c>).</param>
+/// dotfile its path relative to the home directory with forward slashes (<c>.config/ghostty/config</c>), or for a font its
+/// path in the repo (<c>fonts/JetBrains Mono</c>).</param>
 public sealed record NativeEntry(string Id)
 {
     /// <summary>The entry's own type within its file: <c>brew</c>, <c>cask</c>, <c>mas</c>, <c>vscode</c>.</summary>
@@ -72,4 +77,7 @@ public sealed record NativeEntry(string Id)
     /// (<c>brew "awscli" # winget: Amazon.AWSCLI</c>); null when it names none, or one that isn't a plain WinGet id
     /// (<see cref="PackageLinks"/>).</summary>
     public string? Link { get; init; }
+
+    /// <summary>A font item's files, by path in the repo with forward slashes (<c>fonts/JetBrains Mono/JetBrainsMono-Regular.ttf</c>).</summary>
+    public IReadOnlyList<string> Files { get; init; } = [];
 }
