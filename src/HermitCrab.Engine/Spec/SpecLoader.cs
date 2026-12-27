@@ -202,6 +202,7 @@ public static class SpecLoader
             }
 
             CheckFnmDefaults(items);
+            CheckOfficialGo(items);
             CheckFolders(items);
             return new MachineSpec(items);
         }
@@ -241,6 +242,20 @@ public static class SpecLoader
             }
         }
 
+        private void CheckOfficialGo(List<SpecItem> items)
+        {
+            var go = items.Where(i => i is { Kind: ItemKind.Toolchain, Runtime: "go", Via: ToolchainInstaller.Official }).ToList();
+            for (var later = 1; later < go.Count; later++)
+            {
+                var item = go[later];
+                if (go.Take(later).FirstOrDefault(i => i.Version != item.Version && ProfilesOverlap(i, item)
+                    && Enum.GetValues<TargetOs>().Any(os => i.AppliesTo(os) && item.AppliesTo(os))) is { } first)
+                {
+                    Error($"Items `{first.Id}` and `{item.Id}` request different versions of the same system Go installation. Choose one version per machine or use mise.", item.Location);
+                }
+            }
+        }
+
         // A folder has one place per machine: two items for it that both apply to a machine of some profile (or of none)
         // would each move it back to its own, every apply.
         private void CheckFolders(List<SpecItem> items)
@@ -250,17 +265,17 @@ public static class SpecLoader
                 var folders = group.ToList();
                 for (var later = 1; later < folders.Count; later++)
                 {
-                    if (folders.Take(later).FirstOrDefault(earlier => Overlap(earlier, folders[later])) is { } first)
+                    if (folders.Take(later).FirstOrDefault(earlier => ProfilesOverlap(earlier, folders[later])) is { } first)
                     {
                         Error($"Items `{first.Id}` and `{folders[later].Id}` both put {WindowsFolders.Display(group.Key)} somewhere, on the same machines: "
                             + "give each its own `profiles`, or keep one.", folders[later].Location);
                     }
                 }
             }
-
-            static bool Overlap(SpecItem a, SpecItem b) =>
-                a.Profiles.Count == 0 || b.Profiles.Count == 0 || a.Profiles.Intersect(b.Profiles, StringComparer.Ordinal).Any();
         }
+
+        private static bool ProfilesOverlap(SpecItem a, SpecItem b) =>
+            a.Profiles.Count == 0 || b.Profiles.Count == 0 || a.Profiles.Intersect(b.Profiles, StringComparer.Ordinal).Any();
 
         private static string OsDisplay(TargetOs os) => RuntimeCatalog.DisplayOs(os);
 
@@ -570,6 +585,10 @@ public static class SpecLoader
             {
                 Error($"{label}: `{version}` can't be a version: use letters, digits, dots, dashes and underscores.", At(fields["version"].Value));
             }
+            else if (runtime?.Id == "go" && via == ToolchainInstaller.Official && !Regex.IsMatch(version, @"^[0-9]+\.[0-9]+(\.[0-9]+)?$"))
+            {
+                Error($"{label}: for official Go, give a release line or an exact version, such as `\"1.27\"` or `\"1.27.1\"`.", At(fields["version"].Value));
+            }
 
             // Which of the choice's installers, where it has more than one: a name the catalog gives one of them.
             var installer = OptionalScalar(fields, "installer", label);
@@ -755,7 +774,7 @@ public static class SpecLoader
 
         private static string Name(ItemKind kind) => kind.ToString().ToLowerInvariant();
 
-        // "node, python, dotnet or rust"
+        // "node, python, dotnet, rust or go"
         private static string Names(IEnumerable<string> names, string last = "or")
         {
             var all = names.ToList();
