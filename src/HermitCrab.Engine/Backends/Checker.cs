@@ -46,6 +46,13 @@ public sealed class Checker(IReadOnlyList<IBackend> backends)
                 continue;
             }
 
+            // A recipe the library hasn't got, or that has nothing for this package here, leaves its setup with no check.
+            if (item.RecipeProblem is { } noRecipe)
+            {
+                yield return new ItemResult(item, ItemState.CheckFailed, noRecipe);
+                continue;
+            }
+
             if (backends.FirstOrDefault(b => b.Handles(item)) is not { } backend)
             {
                 yield return new ItemResult(item, ItemState.CheckFailed, $"HermitCrab can't check {Name(item.Kind)} items yet.");
@@ -130,7 +137,7 @@ public sealed class Checker(IReadOnlyList<IBackend> backends)
         {
             if (items.Contains(result.Item, ReferenceEqualityComparer.Instance) && answered.Add(result.Item))
             {
-                if (result is { State: ItemState.Ok, Item.Kind: ItemKind.Package, Item.Item.SetupCheck: not null })
+                if (result is { State: ItemState.Ok, Item.Kind: ItemKind.Package, Item.SetupCheck: not null })
                 {
                     pending.Add(result);
                 }
@@ -159,7 +166,7 @@ public sealed class Checker(IReadOnlyList<IBackend> backends)
         Processes.CliResult check;
         try
         {
-            check = await ShellCommand.RunAsync(context, package.Item.Item.SetupCheck!, SettingBackend.CheckTimeout, ct).ConfigureAwait(false);
+            check = await ShellCommand.RunAsync(context, package.Item.SetupCheck!, SettingBackend.CheckTimeout, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -174,7 +181,7 @@ public sealed class Checker(IReadOnlyList<IBackend> backends)
 
         if (check.ExitCode == 1)
         {
-            var instruction = check.Message(package.Item.Item.Note ?? "Finish setup in the app.");
+            var instruction = check.Message(package.Item.Item.Note ?? package.Item.Recipe?.Instructions ?? "Finish setup in the app.");
             var prefix = package.Item.Kind == ItemKind.Package ? "Installed. " : "";
             return package with { State = ItemState.Manual, Summary = prefix + BackendResults.FirstLine(instruction) };
         }

@@ -109,7 +109,7 @@ spec repo can do to the machine it runs on.
 Some of the preferences, theme and command-palette code is copied from Avalloy, with its tests
 ([docs/avalloy-components.md](docs/avalloy-components.md)). The settings library comes from
 [macos-defaults](https://github.com/yannbertrand/macos-defaults) and [WinUtil](https://github.com/ChrisTitusTech/winutil)
-(both MIT; `src/HermitCrab.Engine/Setup/tweaks-NOTICE.txt`).
+(both MIT; `src/HermitCrab.Engine/Library/library-NOTICE.txt`).
 
 The Windows app catalog uses package IDs and names from [Win11Debloat by Raphire](https://github.com/Raphire/Win11Debloat)
 (MIT, `src/HermitCrab.Engine/Setup/windows-apps-NOTICE.txt`).

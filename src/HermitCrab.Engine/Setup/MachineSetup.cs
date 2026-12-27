@@ -237,7 +237,7 @@ public static class MachineSetup
     }
 
     internal static bool PendingSetup(ItemResult result) =>
-        result is { State: ItemState.Manual, Item.Item.SetupCheck: not null };
+        result is { State: ItemState.Manual, Item.SetupCheck: not null };
 
     // Even a configured app can have online-only files. Request them once per setup, never on status.
     internal static bool NeedsPreparation(ItemResult result) =>
@@ -301,7 +301,7 @@ public static class MachineSetup
     {
         ct.ThrowIfCancellationRequested();
         host.Say($"== {package.Id}. {package.Summary}");
-        if (package.Item.Item.SetupLaunch is { } launch)
+        if (package.Item.SetupLaunch is { } launch)
         {
             host.SayWhole(Processes.ToolText.Clean(launch.Trim()));
             if (host.Confirm($"Open {package.Id} with this command?"))

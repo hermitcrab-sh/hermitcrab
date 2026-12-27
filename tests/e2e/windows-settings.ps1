@@ -8,8 +8,8 @@ if (-not $IsWindows -or -not $DisposableVM) { throw 'Run only on a disposable Wi
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Use a standard user.' }
 
-$catalog = Get-Content -Raw (Join-Path $PSScriptRoot '..\..\src\HermitCrab.Engine\Setup\tweaks.json') | ConvertFrom-Json
-$windows = @($catalog.tweaks | Where-Object os -eq windows)
+$catalog = Get-Content -Raw (Join-Path $PSScriptRoot '..\..\src\HermitCrab.Engine\Library\library.json') | ConvertFrom-Json
+$windows = @($catalog.settings | Where-Object os -eq windows)
 $pairs = @($windows | Where-Object defaultChoice | Group-Object { $_.undo.slot })
 if ($pairs.Count -ne 28) { throw "Expected 28 settings, found $($pairs.Count)" }
 

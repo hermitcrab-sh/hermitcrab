@@ -8,6 +8,9 @@ name: CI
 # they look for it at fixed paths, /usr/local/bin among them, not on PATH. pwsh, sh and shasum, which the rest of
 # ToolchainScriptsTests runs, come with the runner.
 #
+# On a pull request it first checks that no published library version (src/HermitCrab.Engine/Library) was changed or
+# removed against the base branch, which it fetches for that: specs pin those versions, so they never change.
+#
 # No secrets, and nothing is written: the workflow only reads the repository.
 
 on:
@@ -36,6 +39,15 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+
+      # Specs pin library versions (recipe: tailscale@1), so one published on the base branch never changes or goes away.
+      - name: Published library versions are unchanged
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE_REF"
+          python3 -I tools/check-library-published.py FETCH_HEAD
 
       - uses: actions/setup-dotnet@v6
         with:

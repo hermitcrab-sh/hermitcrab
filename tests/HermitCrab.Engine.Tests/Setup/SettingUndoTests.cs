@@ -45,7 +45,7 @@ public sealed class SettingUndoTests
 
         await actions.AddItemAsync(ItemKind.Setting, Desktop.Id, null, Desktop.Check, Desktop.Set, tweak: Desktop.Id);
 
-        transport.Files["/repo/hermitcrab.yaml"].Should().Contain("tweak: \"desktop-createdesktop\"", "where it came from is recorded");
+        transport.Files["/repo/hermitcrab.yaml"].Should().Contain("tweak: \"desktop-createdesktop@1\"", "where it came from, and which version, is recorded");
         var script = transport.Files["/repo/.chezmoiscripts/run_onchange_desktop-createdesktop.sh.tmpl"];
         var save = script.IndexOf("defaults read-type com.apple.finder \"CreateDesktop\"", StringComparison.Ordinal);
         save.Should().BePositive();

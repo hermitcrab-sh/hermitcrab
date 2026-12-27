@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using HermitCrab.Engine.Folders;
 using HermitCrab.Engine.Fonts;
+using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Toolchains;
 using HermitCrab.Engine.Transport;
@@ -83,6 +84,7 @@ public static class SpecLoader
             ["expected"] = [ItemKind.Setting],
             ["tweak"] = [ItemKind.Setting],
             ["backend"] = [ItemKind.Package],
+            ["recipe"] = [ItemKind.Package],
             ["stage"] = [ItemKind.Package, ItemKind.Setting],
             ["sync-root"] = [ItemKind.Package, ItemKind.Setting],
             ["sync-first"] = [ItemKind.Package, ItemKind.Setting],
@@ -422,13 +424,30 @@ public static class SpecLoader
                 }
             }
 
-            if (kind == ItemKind.Package && (fields.ContainsKey("setup-check") || fields.ContainsKey("setup-launch")
+            // Well formed is all a spec can be held to: whether this HermitCrab's library has the recipe, and has it for the
+            // package on the machine checking it, is that item's to report, so a newer recipe never stops a spec loading.
+            LibraryRef? recipe = null;
+            if (OptionalScalar(fields, "recipe", label) is { } recipeText)
+            {
+                recipe = LibraryRef.Parse(recipeText);
+                if (recipe is null)
+                {
+                    Error($"{label}: `recipe` is a recipe's name and the version it's pinned to, such as `tailscale@1`.", At(fields["recipe"].Value));
+                }
+            }
+
+            if (kind == ItemKind.Package && !fields.ContainsKey("recipe") && (fields.ContainsKey("setup-check") || fields.ContainsKey("setup-launch")
                 || (setupWait == "true" && selections.Count == 0)))
             {
                 if (string.IsNullOrWhiteSpace(setupCheck))
                 {
                     Error($"{label}: package setup needs a `setup-check` command.", At(map));
                 }
+            }
+
+            if (fields.ContainsKey("setup-check") && string.IsNullOrWhiteSpace(setupCheck) && fields.ContainsKey("recipe"))
+            {
+                Error($"{label}: `setup-check` needs a command; leave it out to use the recipe's.", At(map));
             }
 
             if (fields.ContainsKey("setup-launch") && string.IsNullOrWhiteSpace(setupLaunch))
@@ -439,7 +458,14 @@ public static class SpecLoader
             var check = OptionalScalar(fields, "check", label);
             var apply = OptionalScalar(fields, "apply", label);
             var expected = OptionalScalar(fields, "expected", label);
-            var tweak = OptionalScalar(fields, "tweak", label);
+            // A bare id is version 1: what the add screen wrote before settings had versions.
+            var tweakText = OptionalScalar(fields, "tweak", label);
+            var tweak = LibraryRef.Parse(tweakText, bareIsFirst: true);
+            if (tweakText is not null && tweak is null)
+            {
+                Error($"{label}: `tweak` is a settings-library id, optionally with its version, such as `dock-autohide@2`.", At(fields["tweak"].Value));
+            }
+
             var path = OptionalScalar(fields, "path", label);
 
             PackageBackend? backend = null;
@@ -478,7 +504,7 @@ public static class SpecLoader
                     && (setupWait != "true" || apply is not null || string.IsNullOrWhiteSpace(check)):
                     Error($"{label}: a setup checkpoint needs `setup-wait: true`, a `check` and no `apply`.", At(map));
                     break;
-                case ItemKind.Setting when apply is null && setupWait != "true" && !MachineSetting.IsChoice(tweak, check):
+                case ItemKind.Setting when apply is null && setupWait != "true" && !MachineSetting.IsChoice(tweak?.Id, tweak?.Version ?? 1, check):
                     Warning($"{label}: no `apply` script, so HermitCrab can check this setting but not fix it.", At(map));
                     break;
                 case ItemKind.Package when backend is null && !fields.ContainsKey("backend"):
@@ -517,7 +543,9 @@ public static class SpecLoader
                 Check = check,
                 Apply = apply,
                 Expected = expected,
-                Tweak = tweak,
+                Tweak = tweak?.Id,
+                TweakVersion = tweak?.Version ?? 1,
+                Recipe = recipe,
                 Backend = backend,
                 Path = path,
                 Session = session,
