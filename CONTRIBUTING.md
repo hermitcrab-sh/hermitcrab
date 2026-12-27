@@ -12,6 +12,9 @@ runner options such as `--filter` go after `--`.
 The build treats warnings as errors and checks the code is Native AOT compatible, so a change that builds with
 warnings won't build here.
 
+Every pull request, and every push to `main`, is built and tested on Linux by `.github/workflows/ci.yml`. The suite is
+developed on macOS, and `release.yml` runs it there again before each release.
+
 ## Conventions
 
 - **Fixes go through chezmoi.** HermitCrab checks with each tool and fixes with `chezmoi apply`; it doesn't install

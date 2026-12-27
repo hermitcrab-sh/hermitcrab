@@ -94,7 +94,7 @@ public sealed class TerminalWorkTests
     {
         await using var window = await Open();
         var (work, recorded) = await Work(window, """
-            printf 'mode %s · ' "$(stat -f %Lp "$1")"
+            printf 'mode %s · ' "$(stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1")"
             grep -o '"ConfirmedByPerson":true' "$1"
             printf '{"Source":null,"Lead":"Uninstalled ripgrep.","OfferRemove":"ripgrep","ShowSpec":null,"OpenSettings":false}' > "$2"
             """);

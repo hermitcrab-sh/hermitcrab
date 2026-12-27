@@ -296,10 +296,23 @@ public sealed class ToolchainScriptsTests
             Commands(Render("profile = \"work\"\n")).Should().Equal("fnm install 24", "fnm install 22", "fnm default 22");
             Commands(Render("")).Should().Equal("fnm install 24", "fnm default 24");
 
+            // chezmoi renders for the OS it runs on. dotnet names no installer, so it gets that OS's default: the .pkg on
+            // a Mac, the per-user script on Linux, where the .pkg's script renders nothing.
             var pkg = Render("", For("dotnet", ToolchainInstaller.Official, TargetOs.MacOS).Single().Text);
-            pkg.Split('\n').Where(l => l.Contains("latest.version", StringComparison.Ordinal)).Should().ContainSingle().Which.Should().Contain("/Sdk/10.0/latest.version");
-            Render("", For("dotnet", ToolchainInstaller.Official, TargetOs.MacOS, "user").Single().Text).Split('\n')
-                .Where(l => l.Contains("--channel", StringComparison.Ordinal)).Should().ContainSingle().Which.Should().Contain("--channel 9.0");
+            var channels = Render("", For("dotnet", ToolchainInstaller.Official, TargetOs.MacOS, "user").Single().Text).Split('\n')
+                .Where(l => l.Contains("--channel", StringComparison.Ordinal)).ToList();
+            if (OperatingSystem.IsMacOS())
+            {
+                pkg.Split('\n').Where(l => l.Contains("latest.version", StringComparison.Ordinal)).Should().ContainSingle().Which.Should().Contain("/Sdk/10.0/latest.version");
+                channels.Should().ContainSingle().Which.Should().Contain("--channel 9.0");
+            }
+            else
+            {
+                pkg.Trim().Should().BeEmpty("the .pkg is for macOS only");
+                channels.Should().HaveCount(2);
+                channels[0].Should().Contain("--channel 10.0", "dotnet, which names no installer, gets Linux's default");
+                channels[1].Should().Contain("--channel 9.0");
+            }
 
             File.WriteAllText(Path.Combine(dir.FullName, "hermitcrab.yaml"), "items:\n  - id: signin\n    kind: manual\n");
             Render("").Trim().Should().BeEmpty("with no toolchain for it here the script renders empty, which chezmoi skips");

@@ -90,6 +90,10 @@ public sealed partial class TerminalPane : UserControl
 
             _askingToStop = false;
             _stopping = false;
+
+            // The surface draws output a frame at a time; without this, the caption could say exited over a screen still
+            // waiting for the command's last lines.
+            Surface.InvalidateVisual();
             ShowState($"exited {code} · ↵ closes", code == 0 ? Tokens.OkFg : Tokens.MissingFg);
             _exited?.Invoke(code);
         };
