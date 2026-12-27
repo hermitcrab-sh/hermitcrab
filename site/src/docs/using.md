@@ -111,3 +111,5 @@ winget's own message, "Extended features are not enabled". Turn it on once per m
 `winget configure --enable`. It updates App Installer from the Microsoft Store, which can take several
 minutes and may end with an "operation aborted" error (`0x80004004`) when the update closes winget itself;
 the feature is on all the same.
+Setup offers to turn it on with the other prerequisites, once per machine
+([Setting up a clean machine](/docs/setup/)).

@@ -33,8 +33,10 @@ internal static class ToolLocator
         : ["fnm", "/opt/homebrew/bin/fnm", "/usr/local/bin/fnm", "/home/linuxbrew/.linuxbrew/bin/fnm",
             $"{target.HomeDirectory}/.local/share/fnm/fnm", $"{target.HomeDirectory}/.cargo/bin/fnm"];
 
+    /// <summary>WinGet's GitHub.cli installs to Program Files, which is on a new shell's PATH but not on that of a process
+    /// started before it.</summary>
     public static IReadOnlyList<string> Gh(TargetInfo target) => target.Os == TargetOs.Windows
-        ? ["gh"]
+        ? ["gh", @"C:\Program Files\GitHub CLI\gh.exe"]
         : ["gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/home/linuxbrew/.linuxbrew/bin/gh"];
 
     public static async Task<CliResult> RunAsync(

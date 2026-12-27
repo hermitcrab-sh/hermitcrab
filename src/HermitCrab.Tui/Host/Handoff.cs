@@ -18,6 +18,10 @@ namespace HermitCrab.Tui.Host;
 /// without it.</param>
 /// <param name="PaneDidntStart">Handed over because the terminal pane couldn't start, not on purpose (the editor, or
 /// <c>HERMITCRAB_NO_PANE=1</c>): the TUI says so when it's back (<see cref="HandoffLoop.PaneDidntStartNote"/>).</param>
+/// <param name="GitHubSignIn">Sign in to GitHub from the save step: the GitHub CLI's install, if it needs one, and its
+/// sign-in, which both ask with the terminal.</param>
+/// <param name="CloneAfterSignIn">With <paramref name="GitHubSignIn"/>, from the welcome screen after a clone failed: the
+/// repo typed there, to come back to it in the clone's field rather than to the save step.</param>
 public sealed record HandoffRequest(
     string? SetupSource = null,
     UninstallPlan? Uninstall = null,
@@ -26,12 +30,14 @@ public sealed record HandoffRequest(
     string? MiseInstallSource = null,
     bool ConfirmedByPerson = false,
     HandoffFix? Fix = null,
-    bool PaneDidntStart = false)
+    bool PaneDidntStart = false,
+    bool GitHubSignIn = false,
+    string? CloneAfterSignIn = null)
 {
     /// <summary>One thing asked for, as the TUI only ever writes.</summary>
     [JsonIgnore]
     internal bool IsOne => (SetupSource is not null ? 1 : 0) + (Uninstall is not null ? 1 : 0) + (Undo is not null ? 1 : 0) + (Edit is not null ? 1 : 0)
-        + (MiseInstallSource is not null ? 1 : 0) + (Fix is not null ? 1 : 0) == 1;
+        + (MiseInstallSource is not null ? 1 : 0) + (Fix is not null ? 1 : 0) + (GitHubSignIn ? 1 : 0) == 1;
 
     /// <summary>No null inside a plan's lists: the serializer's nullable checks stop at a collection's elements.</summary>
     [JsonIgnore]

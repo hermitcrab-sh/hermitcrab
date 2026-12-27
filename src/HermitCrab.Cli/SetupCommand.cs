@@ -1,6 +1,8 @@
+using System.Runtime.InteropServices;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Transport;
 using HermitCrab.Tui.Plain;
+using HermitCrab.Ui.Settings;
 
 namespace HermitCrab.Cli;
 
@@ -25,17 +27,43 @@ internal static class SetupCommand
     }
 
     /// <summary>Before the TUI: install what's missing of HermitCrab's own prerequisites, in this terminal where their
-    /// installers can ask for a password. Says nothing when everything is there. Otherwise waits for ↵ once it's done,
-    /// so how it went, and what went wrong, is read before the TUI covers it.</summary>
-    public static async Task BeforeTuiAsync(ITransport transport)
+    /// installers can ask for a password, then, on a machine with no spec repo yet (at <paramref name="source"/>, or
+    /// chezmoi's), ask whether to keep the setup on GitHub and sign in, until the person is signed in or says no. Says
+    /// nothing when everything is there and nothing is asked. Otherwise waits for ↵ once it's done, so how it went, and
+    /// what went wrong, is read before the TUI covers it.</summary>
+    public static async Task BeforeTuiAsync(ITransport transport, string? source = null)
     {
         var target = await transport.DescribeAsync();
         using var host = new ConsoleSetupHost(target.Os, banner: true, next: "Next, HermitCrab opens and walks you through your first run.");
-        var ready = await new SetupRun(transport, host).PrerequisitesAsync(yes: false);
+        var run = new SetupRun(transport, host);
+        var ready = await run.PrerequisitesAsync(yes: false);
+        if (ready)
+        {
+            await run.GitHubAsync(source, yes: false);
+        }
+
         if (host.Said || host.Screen.ShowedAnything)
         {
             host.Pause(ready ? "Press ↵ to open HermitCrab." : "Press ↵ to open HermitCrab anyway.");
         }
+    }
+
+    /// <summary>What the guide's save step, or the welcome screen after a clone failed (<paramref name="forClone"/>), handed
+    /// the terminal over for: install the GitHub CLI if it isn't here, asking first, and sign in with it. Returns what the
+    /// screen it goes back to says first, and whether it's signed in.</summary>
+    public static async Task<(string Lead, bool SignedIn)> SignInForTuiAsync(ITransport transport, bool waitForEnter = true, bool forClone = false)
+    {
+        var target = await transport.DescribeAsync();
+        using var host = new ConsoleSetupHost(target.Os, banner: false, next: null);
+        var account = await new SetupRun(transport, host).SignInToGitHubAsync(firstRun: false);
+        if (waitForEnter)
+        {
+            host.Pause("Press ↵ to go back to HermitCrab.");
+        }
+
+        return account.Login is { } login
+            ? ($"Signed in to GitHub as {login}.", true)
+            : (forClone ? "Not signed in to GitHub." : "Not signed in to GitHub. Paste a URL instead, or tab to try again.", false);
     }
 
     /// <summary>What the TUI handed the terminal over for: set the machine up from the repo at <paramref name="source"/>,
@@ -152,6 +180,17 @@ internal static class SetupCommand
         }
 
         public bool HasTerminal => !Console.IsInputRedirected;
+
+        // Beside the TUI's settings, so HERMITCRAB_PREFS_DIR (a test's throwaway folder) moves it too.
+        private readonly SetupMemory _asked = new(System.IO.Path.Combine(
+            PreferencesLocation.Resolve([], HermitCrabPreferences.AppFolder, HermitCrabPreferences.DirectoryVariable), SetupMemory.FileName));
+
+        public bool WasAsked(string question) => _asked.Has(question);
+
+        public void RememberAsked(string question) => _asked.Add(question);
+
+        // Ctrl+C reaches every process on the terminal: the command that has it stops, and this one carries on.
+        public IDisposable? HoldInterrupts() => PosixSignalRegistration.Create(PosixSignal.SIGINT, context => context.Cancel = true);
 
         public void Pause(string prompt)
         {

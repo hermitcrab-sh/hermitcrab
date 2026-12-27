@@ -89,6 +89,21 @@ public sealed partial class ShellWindow : Window
                 return;
             }
 
+            // On the Add screen a paste is untrusted text: no escape or control character of it is drawn, and a list of
+            // names pasted into the package search opens the list with them.
+            if (!_delivering && e.Text is { Length: > 1 } text && _addItem is { } form)
+            {
+                var clean = ToolText.Printable(text.Replace("\r\n", "\n").Replace('\r', '\n'));
+                if (form.PasteIntoSearch(clean))
+                {
+                    e.Handled = true;
+                    Redraw();
+                    return;
+                }
+
+                e.Text = clean;
+            }
+
             e.Handled |= !_delivering
                 && !(e.Text is { Length: > 1 } && FocusManager?.GetFocusedElement() is TextBox { IsReadOnly: false });
         }, RoutingStrategies.Tunnel);
@@ -183,8 +198,20 @@ public sealed partial class ShellWindow : Window
                         _afterLoad = message;
                         _guideAfterLoad = guide;
                         return LoadAsync();
-                    })
+                    },
+                    // A clone that failed while not signed in to GitHub: sign in with a terminal, in the pane, then come
+                    // back here with the repo in the field.
+                    signIn: repo => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(GitHubSignIn: true, CloneAfterSignIn: repo), "Sign in to GitHub", "Signing in to GitHub")))
                 : null;
+            if (_welcome is { } welcome && TuiHost.CloneRepo is { } repo)
+            {
+                // Back from signing in to GitHub, at the clone it was started from.
+                TuiHost.CloneRepo = null;
+                var note = _afterLoad;
+                _afterLoad = null;
+                _ = RunGuardedAsync(() => welcome.ResumeCloneAsync(repo, note));
+            }
+
             Redraw();
             return;
         }
@@ -296,6 +323,12 @@ public sealed partial class ShellWindow : Window
             _guideAfterLoad = false;
             OpenGuide(actions, lead);
         }
+        else if (TuiHost.OpenSave)
+        {
+            // Back from signing in to GitHub, at the save step it was started from.
+            TuiHost.OpenSave = false;
+            OpenGuide(actions, lead, save: true);
+        }
 
         // "Run all checks on launch" (Settings, S1), on by default; the screen shows the fleet file's last
         // results until each check comes back. Off, they stay until R.
@@ -307,7 +340,9 @@ public sealed partial class ShellWindow : Window
 
     private void OpenGuide(RepoActions actions, string? lead, bool save = false)
     {
-        var guide = new GuideViewModel(actions, lead, (message, reload) => FinishGuide(actions, message, reload));
+        // Signing in installs the GitHub CLI if it needs to and runs its sign-in, both with a terminal: in the pane.
+        var guide = new GuideViewModel(actions, lead, (message, reload) => FinishGuide(actions, message, reload),
+            signIn: () => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(GitHubSignIn: true), "Sign in to GitHub", "Signing in to GitHub")));
         _guide = guide;
         this.FindControl<GuideView>("Guide")!.Show(guide);
         Redraw();
@@ -538,6 +573,13 @@ public sealed partial class ShellWindow : Window
             TuiHost.OpenSettings = true;
         }
 
+        if (start?.OpenSave == true)
+        {
+            TuiHost.OpenSave = true;
+        }
+
+        TuiHost.CloneRepo = start?.CloneRepo;
+
         await LoadAsync();
     }
 
@@ -610,6 +652,10 @@ public sealed partial class ShellWindow : Window
         else if (key.Key == KeyName.Enter)
         {
             _ = RunGuardedAsync(welcome.ActivateAsync);
+        }
+        else if (key.Key == KeyName.Tab && welcome.CanSignIn)
+        {
+            welcome.SignIn();
         }
         else if (welcome.IsEditing)
         {
@@ -707,6 +753,10 @@ public sealed partial class ShellWindow : Window
         {
             return;
         }
+        else if (form.List is { } list)
+        {
+            PackageListKey(list, key);
+        }
         else if (form.IsBrowsing)
         {
             BrowseKey(form, key);
@@ -754,6 +804,10 @@ public sealed partial class ShellWindow : Window
         else if (key.Char == '/' && form.IsPackage && form.Focus is AddItemField.Kind or AddItemField.Package)
         {
             form.SearchPackages();
+        }
+        else if (key.Char == '+' && form.IsPackage && form.Focus is AddItemField.Kind or AddItemField.Package)
+        {
+            form.OpenList();
         }
         else if (key.Char == '/' && form.Focus is AddItemField.Kind or AddItemField.Library)
         {
@@ -830,6 +884,133 @@ public sealed partial class ShellWindow : Window
             case { Key: KeyName.PageUp }:
                 form.MoveStage(-10);
                 break;
+        }
+    }
+
+    /// <summary>
+    /// The list of packages' keys. In its text, everything is typing and ↵ a new line, so a list pasted as keys (a
+    /// terminal without bracketed paste) arrives whole; ⇥ searches for the names, esc goes back to the form. In the
+    /// review, ↑↓ and j/k move, ↵ chooses a match, e edits a name, x or space skips it, ←→ and h/l choose who they're
+    /// for, a adds the ready ones, and esc stops the searches, then goes back to the text. Choosing and editing a name
+    /// take ↵ and esc for themselves.
+    /// </summary>
+    private void PackageListKey(PackageListViewModel list, KeyPress key)
+    {
+        if (list.IsBusy)
+        {
+            return;
+        }
+
+        if (list.IsEditing)
+        {
+            switch (key.Key)
+            {
+                case KeyName.Tab:
+                    _ = RunGuardedAsync(list.FindAsync);
+                    break;
+                case KeyName.Escape:
+                    list.Back();
+                    break;
+                case KeyName.Enter:
+                    Type("\n");
+                    break;
+                default:
+                    Deliver(key);
+                    break;
+            }
+        }
+        else if (list.IsRenaming)
+        {
+            switch (key.Key)
+            {
+                case KeyName.Enter:
+                    _ = RunGuardedAsync(list.RenameDoneAsync);
+                    break;
+                case KeyName.Escape:
+                    list.CancelRename();
+                    break;
+                default:
+                    Deliver(key);
+                    break;
+            }
+        }
+        else if (key.Key == KeyName.Enter)
+        {
+            if (list.IsChoosing)
+            {
+                list.UseChoice();
+            }
+            else
+            {
+                _ = RunGuardedAsync(list.ChooseAsync);
+            }
+        }
+        else if (key.Key == KeyName.Escape)
+        {
+            if (list.IsChoosing)
+            {
+                list.CloseChoices();
+            }
+            else
+            {
+                list.Back();
+            }
+        }
+        else if (key.Char == 'j' || key.Key == KeyName.Down)
+        {
+            list.Move(1);
+        }
+        else if (key.Char == 'k' || key.Key == KeyName.Up)
+        {
+            list.Move(-1);
+        }
+        else if (key.Key is KeyName.PageDown or KeyName.PageUp)
+        {
+            list.Move(key.Key == KeyName.PageDown ? 10 : -10);
+        }
+        else if (list.IsChoosing)
+        {
+            if (key is { Ctrl: true, Char: 'o' })
+            {
+                _ = RunGuardedAsync(list.OpenChoicePageAsync);
+            }
+        }
+        else if (key.Char == 'h' || key.Key == KeyName.Left)
+        {
+            list.MoveDestination(-1);
+        }
+        else if (key.Char == 'l' || key.Key == KeyName.Right)
+        {
+            list.MoveDestination(1);
+        }
+        else if (key.Char is 'x' or ' ')
+        {
+            list.ToggleSkip();
+        }
+        else if (key.Char == 'e')
+        {
+            list.Rename();
+        }
+        else if (key.Char == 'a')
+        {
+            _ = RunGuardedAsync(list.AddAsync);
+        }
+    }
+
+    /// <summary>Type <paramref name="text"/> into the focused text box, as a key would.</summary>
+    private void Type(string text)
+    {
+        if (FocusManager?.GetFocusedElement() is TextBox { IsReadOnly: false, IsEffectivelyVisible: true } box)
+        {
+            _delivering = true;
+            try
+            {
+                box.RaiseEvent(new TextInputEventArgs { RoutedEvent = TextInputEvent, Text = text });
+            }
+            finally
+            {
+                _delivering = false;
+            }
         }
     }
 

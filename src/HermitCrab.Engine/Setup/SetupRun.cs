@@ -27,6 +27,19 @@ public interface ISetupHost
 
     /// <summary>How the prerequisite step is shown; null says it as lines (<see cref="PrerequisiteLines"/>).</summary>
     IPrerequisiteView? PrerequisiteView => null;
+
+    /// <summary>This machine has been asked <paramref name="question"/> (<see cref="SetupRun.AskedGitHub"/>,
+    /// <see cref="SetupRun.AskedWingetConfigure"/>) before, at any start: it isn't asked again. False when nothing is kept.</summary>
+    bool WasAsked(string question) => false;
+
+    /// <summary>Keep that <paramref name="question"/> has been asked, for every start after this one.</summary>
+    void RememberAsked(string question)
+    {
+    }
+
+    /// <summary>While the result is held, Ctrl+C stops only the command that has the terminal, not HermitCrab: a sign-in
+    /// the person cancels is a no, and setup goes on. Null where there's no terminal to press it in.</summary>
+    IDisposable? HoldInterrupts() => null;
 }
 
 /// <summary>What <c>hermitcrab setup</c> was asked to do.</summary>
@@ -63,6 +76,13 @@ public sealed class SetupRun(ITransport transport, ISetupHost host)
     /// <summary>The last apply's outcome, for whoever shows the status screen next.</summary>
     public MachineSetupOutcome? Outcome { get; private set; }
 
+    /// <summary>Whether to keep the setup on GitHub, asked on a machine with no spec repo yet (<see cref="GitHubAsync"/>).
+    /// Kept only once the person says no: a sign-in that was cancelled or failed is offered again at the next start.</summary>
+    public const string AskedGitHub = "github";
+
+    /// <summary>Whether to turn on WinGet's configuration, offered once: declined or not turned on, it isn't offered again.</summary>
+    public const string AskedWingetConfigure = "winget-configure";
+
     /// <summary>Every step, in order. Returns one of the exit codes.</summary>
     public async Task<int> RunAsync(SetupOptions options, CancellationToken ct = default)
     {
@@ -89,8 +109,20 @@ public sealed class SetupRun(ITransport transport, ISetupHost host)
             }
             else
             {
+                // A private repo on GitHub needs the sign-in before the clone.
+                if (GitHub.IsHttps(repo))
+                {
+                    await GitHubAsync(source, options.Yes, ct).ConfigureAwait(false);
+                }
+
                 host.Say($"Cloning {RepoSetup.Shown(repo)} into {source}…");
                 var cloned = await RepoSetup.CloneAsync(transport, target, source, repo, ct).ConfigureAwait(false);
+                if (!cloned.Ok && await MaybePrivateAsync(repo, options.Yes, ct).ConfigureAwait(false))
+                {
+                    host.Say($"Cloning {RepoSetup.Shown(repo)} into {source} again…");
+                    cloned = await RepoSetup.CloneAsync(transport, target, source, repo, ct).ConfigureAwait(false);
+                }
+
                 if (!cloned.Ok)
                 {
                     host.Say(cloned.Problem!);
@@ -133,13 +165,23 @@ public sealed class SetupRun(ITransport transport, ISetupHost host)
     public async Task<bool> PrerequisitesAsync(bool yes, CancellationToken ct = default)
     {
         var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
-        var plan = await Prerequisites.DetectAsync(transport, target, ct).ConfigureAwait(false);
+        // What setup can go on without is offered only to a person, once: never with --yes or without a terminal, which
+        // behave as they always have.
+        var optional = !yes && host.HasTerminal && !host.WasAsked(AskedWingetConfigure);
+        var plan = await Prerequisites.DetectAsync(transport, target, ct, optional).ConfigureAwait(false);
         if (plan.IsComplete)
         {
             return true;
         }
 
-        plan = await OfferAsync(plan, "== What HermitCrab needs first", yes, c => Prerequisites.DetectAsync(transport, target, c), ct).ConfigureAwait(false);
+        var offered = plan.ToInstall.Any(i => i.Name == Prerequisites.WingetConfigure);
+        plan = await OfferAsync(plan, "== What HermitCrab needs first", yes, c => Prerequisites.DetectAsync(transport, target, c, optional), ct).ConfigureAwait(false);
+        if (offered && plan.Items.Any(i => i.Name == Prerequisites.WingetConfigure && i.State != PrerequisiteState.Present))
+        {
+            // Declined, or it didn't turn on: the WinGet packages' own check says what to run, and setup doesn't ask at
+            // every start.
+            host.RememberAsked(AskedWingetConfigure);
+        }
         if (!plan.CanSetUp)
         {
             host.Say($"HermitCrab needs {string.Join(" and ", plan.Items.Where(i => i.Name is Prerequisites.Git or Prerequisites.Chezmoi && i.State != PrerequisiteState.Present).Select(i => i.Name))} before it can set this machine up.");
@@ -180,7 +222,133 @@ public sealed class SetupRun(ITransport transport, ISetupHost host)
         var password = !plan.NeedsPassword ? ""
             : target.Os == TargetOs.MacOS ? " Your Mac will ask for your password once."
             : " You'll be asked for your password once.";
-        return $"Install {Prerequisites.Listed(plan.ToInstall.Select(i => i.Name))} now?{password}";
+        var installs = Prerequisites.Listed(plan.ToInstall.Where(i => !i.Feature).Select(i => i.Name));
+        var features = Prerequisites.Listed(plan.ToInstall.Where(i => i.Feature).Select(i => i.Name));
+        var slow = plan.ToInstall.Any(i => i.Name == Prerequisites.WingetConfigure) ? $" Turning on {Prerequisites.WingetConfigure} can take several minutes." : "";
+        var what = (installs, features) switch
+        {
+            ({ Length: > 0 }, { Length: > 0 }) => $"Install {installs} and turn on {features}",
+            (_, { Length: > 0 }) => $"Turn on {features}",
+            _ => $"Install {installs}",
+        };
+        return $"{what} now?{password}{slow}";
+    }
+
+    /// <summary>Step 1b, on a machine with no spec repo yet (none at <paramref name="source"/>, or at chezmoi's source
+    /// when null): ask whether to keep the setup on GitHub, and on yes install the GitHub CLI and sign in with it
+    /// (<see cref="SignInToGitHubAsync"/>). Never with <paramref name="yes"/> or without a terminal; never on a machine
+    /// that has a repo, is signed in already or said no before. A sign-in that was cancelled or failed is asked about
+    /// again at the next start, so a second machine is never left unable to clone a private repo. Whatever the answer or
+    /// the outcome, setup goes on.</summary>
+    public async Task GitHubAsync(string? source, bool yes, CancellationToken ct = default)
+    {
+        if (yes || !host.HasTerminal || host.WasAsked(AskedGitHub))
+        {
+            return;
+        }
+
+        var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
+        source ??= await RepoSetup.SourceDirectoryAsync(transport, target, ct).ConfigureAwait(false);
+        if (source is null || await RepoSetup.IsRepoAsync(transport, target, source, ct).ConfigureAwait(false)
+            || await transport.ReadFileAsync(BackendResults.Combine(source, SpecLoader.FileName, target), ct).ConfigureAwait(false) is not null
+            || (await GitHub.AccountAsync(transport, target, ct).ConfigureAwait(false)).Login is not null)
+        {
+            return;
+        }
+
+        if ((await SignInAsync(firstRun: true, ct).ConfigureAwait(false)).Declined)
+        {
+            host.RememberAsked(AskedGitHub);
+        }
+    }
+
+    /// <summary>A github.com clone over HTTPS failed while gh isn't signed in. GitHub answers a private repo as it does one
+    /// that doesn't exist, so it may be private: in a terminal, without <paramref name="yes"/>, offer to sign in, and say
+    /// whether it did (the clone is worth trying again); otherwise say what to do, and ask nothing.</summary>
+    private async Task<bool> MaybePrivateAsync(string repo, bool yes, CancellationToken ct)
+    {
+        var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
+        if (!GitHub.IsHttps(repo) || (await GitHub.AccountAsync(transport, target, ct).ConfigureAwait(false)).Login is not null)
+        {
+            return false;
+        }
+
+        if (yes || !host.HasTerminal)
+        {
+            host.Say("If it's private, sign in to GitHub first: run hermitcrab setup again in a terminal without --yes, which offers to sign you in, or run gh auth login.");
+            return false;
+        }
+
+        return host.Confirm("If it's private, HermitCrab can sign you in to GitHub and try again. Sign in now?")
+            && (await SignInToGitHubAsync(firstRun: false, ct).ConfigureAwait(false)).Login is not null;
+    }
+
+    /// <summary>Install the GitHub CLI if it isn't here, through the OS's package manager as a prerequisite is (the plan
+    /// with its command, then a yes), and run its own sign-in with the terminal (<see cref="GitHub.SignIn"/>).
+    /// <paramref name="firstRun"/> asks first whether to keep the setup on GitHub at all; otherwise (the save step's sign
+    /// in, which the person asked for) it asks only before installing. Returns the account signed in to afterwards;
+    /// a no, a failed install or a cancelled sign-in leaves it not signed in, and nothing else changes.</summary>
+    public async Task<GitHubAccount> SignInToGitHubAsync(bool firstRun, CancellationToken ct = default) =>
+        (await SignInAsync(firstRun, ct).ConfigureAwait(false)).Account;
+
+    // SignInToGitHubAsync, and whether the person said no, which is all the first run's question keeps.
+    private async Task<(GitHubAccount Account, bool Declined)> SignInAsync(bool firstRun, CancellationToken ct)
+    {
+        var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
+        var plan = await Prerequisites.DetectGitHubCliAsync(transport, target, ct).ConfigureAwait(false);
+        var view = host.PrerequisiteView ?? new PrerequisiteLines(host);
+        host.Say("");
+        view.Plan("== GitHub, to keep your setup there", plan);
+        // Not signed in, so the first run's question comes again at the next start while there's still no repo.
+        var again = firstRun ? " HermitCrab offers it again at the next start." : "";
+        if (plan.Items.Any(i => i.State == PrerequisiteState.CantInstall))
+        {
+            host.Say($"The GitHub CLI can't be installed from here, so you're not signed in to GitHub.{(firstRun ? " Install it, and HermitCrab offers the sign-in at the next start." : "")}");
+            return (new GitHubAccount(false, null), false);
+        }
+
+        var install = plan.ToInstall.Count > 0;
+        var question = firstRun
+            ? $"Keep your setup on GitHub? HermitCrab {(install ? "installs the GitHub CLI and signs you in with it" : "signs you in with the GitHub CLI")}, in your browser, "
+                + $"so it can make a private repo for your setup and clone it on your next machine.{(plan.NeedsPassword ? " You'll be asked for your password once." : "")}"
+                + " Say no to skip it: HermitCrab offers the sign-in again if a clone needs it, and when you save your repo."
+            : install ? Question(plan, target) : null;
+        if (question is not null && !host.Confirm(question))
+        {
+            host.Say(firstRun ? "Not signed in to GitHub. HermitCrab offers the sign-in again if a clone needs it, and when you save your repo." : "Not signed in to GitHub.");
+            return (new GitHubAccount(!install, null), true);
+        }
+
+        if (install)
+        {
+            var outcome = await Prerequisites.InstallAsync(transport, target, plan, host.Path, view, ct,
+                c => Prerequisites.DetectGitHubCliAsync(transport, target, c), usePath: p => host.Path = p).ConfigureAwait(false);
+            view.Finished(plan, outcome);
+            if (!outcome.After.IsComplete)
+            {
+                host.Say($"The GitHub CLI didn't install, so you're not signed in to GitHub.{again}");
+                return (new GitHubAccount(false, null), false);
+            }
+        }
+
+        var account = await GitHub.AccountAsync(transport, target, ct).ConfigureAwait(false);
+        if (account.Login is not null || account.Gh is not { } gh)
+        {
+            return (account, false);
+        }
+
+        host.Say("gh signs you in: it shows a one-time code, then opens github.com in your browser (or go to github.com/login/device"
+            + " on any device) to type it in. Ctrl+C stops it, and HermitCrab carries on.");
+        using (host.HoldInterrupts())
+        {
+            await transport.RunAsync(GitHub.SignIn(gh), ct).ConfigureAwait(false);
+        }
+
+        account = await GitHub.AccountAsync(transport, target, ct).ConfigureAwait(false);
+        host.Say(account.Login is { } login
+            ? $"Signed in to GitHub as {login}."
+            : $"Not signed in to GitHub, so setup carries on without it.{again}");
+        return (account, false);
     }
 
     /// <summary>Steps 3 and 4, then the status: put the package scripts first, add the shell's lines, check, show the

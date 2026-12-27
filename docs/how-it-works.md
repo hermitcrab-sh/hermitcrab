@@ -4,9 +4,9 @@ The short version: **chezmoi does all the fixing; each tool does its own checkin
 installs a package or writes a dotfile itself. It asks each tool whether the machine is right, and when
 something isn't, it asks chezmoi to put it right.
 
-The one exception is HermitCrab's own prerequisites on a clean machine: the package manager, git and chezmoi,
-each through its official installer and only after you've said yes. See
-[Setting up a clean machine](#setting-up-a-clean-machine).
+The one exception is HermitCrab's own prerequisites on a clean machine: the package manager, git and chezmoi, and two
+it can go on without, WinGet's configuration switch and the GitHub CLI, each through its official installer or switch
+and only after you've said yes. See [Setting up a clean machine](#setting-up-a-clean-machine).
 
 ```mermaid
 graph LR
@@ -660,9 +660,77 @@ Every file is worked out and read back before any is written, as the other adds 
   whose apps are mostly MSIX and install only while someone is signed in at the desktop, or from any source but
   `winget`'s, which the configuration installs from. Each says so as soon as it's picked.
 
-A result is one package for one package manager. Adding the same app for several OSes at once (the cask `firefox` with
-WinGet's `Mozilla.Firefox`) isn't built yet; the search hands back each source's results separately so that pairing can be
-added on top.
+### Adding a list of packages
+
+Someone who knows what they want can give the Add screen a list instead of one query: `+` on the Package kind opens it,
+and so does typing a comma into the search or pasting lines into it. The names are separated by commas or new lines,
+never spaces, since a name can have them (`visual studio code`). A line with a comma is read as a sentence lists things:
+its last name may follow a separate `and` or `&`, with or without a comma before it (`chrome, ripgrep, node and task`),
+and a full stop at the end of the line goes, while dots inside a name (`Google.Chrome`) stay. A name on a line of its
+own is kept whole, since an app's name can have `and` or `&` in it, and only a separate word counts (`pandoc` is
+untouched). Blank entries, list bullets (`-`, `*`, `•`, `1.`, `[ ]`), quotes and repeats (compared without case, spaces
+or hyphens) are dropped. The text is untrusted: a paste on the Add screen has its escape sequences and control
+characters taken out before it's shown, each name again before it's searched, and a leading `-` goes too. In the list's
+box ↵ is a new line, so a terminal that sends a paste as keys (no bracketed paste) still gives the whole list; ⇥
+searches. At most 100 names are searched.
+
+```mermaid
+graph LR
+  L[names: commas or lines] --> S["each searched in every source, 3 names at once"]
+  S --> C{clear match?}
+  C -->|yes| R[ready]
+  C -->|no| N[needs a choice / not found]
+  R --> V["review: refused? already listed? same as another name?"]
+  N --> V
+  V --> A["a: one write for every ready row"]
+```
+
+**Matching.** Each name is searched as a query is, in every source at once, with at most three names searching at a time
+(`winget search` is a process a query); the review shows how many are done, and esc stops the rest, which stay as "not
+searched" for ↵ to search again. A name's match is picked for the person only when it's clear
+(`PackageMatcher.ClearMatch`):
+
+- a result is an *exact* match when the name is its id, its own name or another of its names (an alias, an old name), with
+  case, spaces, hyphens and underscores not counting, so `Visual Studio Code` is `visual-studio-code`; a tap's formula
+  counts by its short name, and a WinGet id by what follows the publisher (`Google.Chrome` for `chrome`);
+- exactly one exact match from this OS's package manager (Homebrew, WinGet), and none from mise's, is clear;
+- one from this OS's package manager and one from mise's is clear only when something shows they're the same project
+  (`PackageMatcher.SameProject`). A shared name isn't enough: Homebrew's `task` is Taskwarrior and mise's is go-task, and
+  `air`, `nu`, `grok` and `coreutils` differ the same way. What counts is a repository both name
+  (`PackageMatcher.Repositories`): for Homebrew, the GitHub or GitLab repository in the formula's homepage or source
+  download (kept in HermitCrab's copy of the index for this), for mise, the one its `aqua:`, `ubi:`, `github:`,
+  `gitlab:` or `go:` backend installs from. On Windows, `winget search` gives no homepage, so a WinGet id's publisher
+  being the repository's owner counts (`sharkdp.bat`, `jqlang.jq`). mise's own tools (a `core:` backend: `node`,
+  `python`, `go`) are the language they're named for. Descriptions don't count: different tools can be described alike.
+  When it's clear, this OS's package manager's is the one picked and mise's stays offered; when it isn't, both are offered
+  and the review says why;
+- with none from this OS's package manager, exactly one exact match from mise's is clear;
+- when any source failed or timed out for a name, nothing is clear for it: the one that didn't answer may have had another
+  match. A source that isn't on the machine (WinGet on a Mac) doesn't count against it;
+- anything else needs a choice: no exact match (`chrome` only appears in the `google-chrome` cask's name) or more than one
+  (a formula and a cask both answering to `docker`). Picking a doubtful match would install the wrong software.
+
+**Review.** One screen lists every name with its match, its source and its state: ready, needs a choice (↵ shows what
+was found, exact matches first, with the highlighted one in full under them as the search shows its results: name,
+source, version and installs, the description over two lines, and the page, which ^o opens), already listed (by the same
+rule as one package, for the file chosen), refused (the reason is under the rows), not found (e edits the name and
+searches again), the same package as an earlier name (it's added once), or skipped (x, and x again brings it back). Who
+they're for is chosen once, from the For choices of this OS's package manager; each package then goes to its own package
+manager's file for that choice, and mise's config, which has no profile files, is every machine's whichever is chosen.
+`a` adds every ready row; the rest are left out, and the confirmation names them. A list has no Setup stage or note: a
+package that needs one is added on its own. A stage or note already typed on the form when the list opens isn't applied
+to the list's packages; the list says so, and they stay on the form for esc.
+
+**Writing.** Adding one package and adding a list are the same call, `RepoActions.AddPackagesAsync`, which takes any mix
+of package managers and files (`PackageAddition`: a search result and its destination). Every addition is checked first
+(the refusals above, a mise version, the same package twice, a stage its `hermitcrab.yaml` item already has otherwise),
+then every file is worked out on top of the ones before it (the second mise tool goes into the config the first one
+created) and read back, then each staged package is checked against its file as the whole batch leaves it, and only then
+is anything written. So one that fails, even the last, leaves every file as it was, and the review stays open saying
+why. chezmoi is asked where mise's config is once for the whole list, and the repo is reloaded once.
+
+A review row holds a list of packages, one today. Adding the same app for several OSes at once (the cask `firefox` with
+WinGet's `Mozilla.Firefox`) isn't built yet; when it is, that's a second package in the row, written in the same call.
 
 ## Item states
 
@@ -882,6 +950,8 @@ winget's own message, "Extended features are not enabled". Turn it on once per m
 `winget configure --enable`. It updates App Installer from the Microsoft Store, which can take several
 minutes and may end with an "operation aborted" error (`0x80004004`) when the update closes winget itself;
 the feature is on all the same.
+Setup offers to turn it on with the other prerequisites, once per machine
+([The exception](#the-exception-hermitcrabs-prerequisites)).
 
 ## Keeping folders out of backups and search
 
@@ -954,7 +1024,7 @@ TUI, for scripts and test VMs.
 
 ```mermaid
 graph TD
-  P["1. Prerequisites, in the plain terminal<br/>(the package manager, git, chezmoi)"] --> R["2. The repo<br/>(clone with a profile, draft, or a folder)"]
+  P["1. Prerequisites, in the plain terminal<br/>(the package manager, git, chezmoi;<br/>GitHub, if you want it)"] --> R["2. The repo<br/>(clone with a profile, draft, or a folder)"]
   R --> O["3a. The order: package scripts become before_"]
   O --> S["3b. The shell's lines, into the profile's chezmoi source"]
   S --> A["3c. One chezmoi apply of everything, with the terminal"]
@@ -1025,7 +1095,81 @@ repo is here, at the start of setting the machine up, and asked about the same w
 
 Without Homebrew the Brewfile's packages are left, and the check says why.
 
+**Two it can go on without** are offered only to a person, never with `--yes` or without a terminal (which ask nothing
+new). WinGet's is asked about once per machine, and GitHub's until you're signed in or say no. A no, a failure or a
+cancelled sign-in never stops setup:
+`PrerequisitePlan.CanSetUp` is still git and chezmoi.
+
+- **WinGet's configuration feature, on Windows.** Every WinGet package's check runs `winget configure test`, which needs
+  it. HermitCrab asks `winget configure list --disable-interactivity`, which needs no file and, while the feature is off,
+  fails at once with `APPINSTALLER_CLI_ERROR_PACKAGE_IS_STUB` (`0x8A150069`, "Extended features are not enabled"): App
+  Installer is still its stub package (`VerifyIsFullPackage` in winget-cli's `MSStoreInstallerHandler.cpp`, read
+  2026-12-26). Then the checklist offers to turn it on with `winget configure --enable`, beside the other prerequisites,
+  and the question says it can take several minutes: it updates App Installer from the Microsoft Store. It can end with
+  "operation aborted" (`0x80004004`) when the update closes winget itself, with the feature on all the same, so how it went
+  is judged by asking again, not by its exit code (`InstallCommand.JudgedByDetecting`). A no, or a feature still off
+  afterwards, is kept, so it isn't offered at every start; the WinGet packages' own check then says what to run. A winget
+  that answers neither way (one too old to have the feature) is offered nothing.
+- **The GitHub CLI, to keep your setup on GitHub** ([Keeping the setup on GitHub](#keeping-the-setup-on-github)), through
+  the OS's package manager, shown with its command as the others are: `brew install gh` on a Mac; `winget install --id
+  GitHub.cli -e --source winget …` on Windows; on Linux the distribution's own package (`gh` through `apt-get`, `dnf` or
+  `zypper`, `github-cli` through `pacman` or `apk`), with `sudo` unless HermitCrab runs as root. Other distributions need
+  GitHub's own package repository (https://github.com/cli/cli#installation), which HermitCrab leaves to you.
+
+What's been answered is kept in `first-run.txt` beside the TUI's `preferences.json`, a line per question and nothing else,
+so `HERMITCRAB_PREFS_DIR` moves it too.
+
 Everything after this goes through chezmoi, as always.
+
+### Keeping the setup on GitHub
+
+A spec repo is only any use on the next machine if that machine can clone it. So when there's no spec repo here yet (none
+at chezmoi's source, or at `--source`), `hermitcrab` and `hermitcrab setup` ask, in the plain terminal after the
+prerequisites, whether to keep the setup on GitHub. Only a no is kept: a sign-in that's cancelled, whose code expires or
+whose GitHub CLI didn't install is offered again at the next start, while there's still no spec repo, so a new machine
+can't be left unable to clone a private repo. On yes, HermitCrab installs the GitHub CLI if it isn't here (above),
+then runs gh's own sign-in with the terminal:
+
+```
+gh auth login --hostname github.com --git-protocol https --web
+```
+
+gh shows a one-time code and opens github.com/login/device in the browser, where you type it (or on any other device).
+Its output is yours to read and goes nowhere else: it isn't collected, so neither the setup log nor the checklist has
+the code, and HermitCrab never reads, prints or keeps a token. gh keeps it, and gives it to git itself. Ctrl+C stops only
+the sign-in, and setup carries on without GitHub.
+
+Someone who said no, or isn't signed in, is offered it again where it's needed:
+
+- **When a clone fails.** GitHub answers a private repo and one that doesn't exist alike, so when a github.com repo over
+  HTTPS doesn't clone and gh isn't signed in, HermitCrab says it may be private. On the welcome screen, `tab` runs the
+  sign-in in a terminal and comes back to the welcome screen with what you typed still in the field, for `↵` to try
+  again. `hermitcrab setup REPO` asks whether to sign in and clones again on yes; with `--yes` or without a terminal it
+  asks nothing and says what to run instead.
+- **At the save step.** `tab`, while it asks for a URL, runs the same sign-in and comes back to the save step, which
+  can then create a private repo there.
+
+Both ask first before installing the GitHub CLI.
+
+**Nothing writes `~/.gitconfig`.** `gh auth login` offers to set itself up as git's credential helper, which is
+`gh auth setup-git`: `git config --global` for `credential.https://github.com.helper`. On a machine whose spec repo
+manages `~/.gitconfig`, that file would then be one "here before chezmoi managed it", which setup asks before replacing
+and which stops `setup --yes`. So HermitCrab gives the helper to its own commands through their environment, for that
+one command and written nowhere: `GIT_CONFIG_COUNT`, with github.com's helpers emptied first (so Git Credential Manager
+or the macOS keychain doesn't answer instead), then `!gh auth git-credential` (`GitHub.HelperEnvironment`; git 2.31 and
+later). The sign-in gets it too, and gh, finding its own helper there, skips the question and writes nothing (`IsOurs` in
+cli/cli's `gitcredentials/helper_config.go`, read 2026-12-26). The commands that get it are those that reach github.com
+over HTTPS: the welcome screen's clone (`chezmoi init`, which uses the system git when there is one), the save step's
+push, and its `gh repo create --push`. They get it only while gh is signed in, so a machine using another helper keeps
+it. That's how **a private repo clones on the next machine with no prompt**, once it's signed in. Your own shell's `git`
+isn't changed: run `gh auth setup-git` yourself, or put the helper in the `.gitconfig` your repo manages.
+
+**Your name and email for git.** Every commit carries them, and on a clean machine git has neither. When the save step's
+commit finds one missing (`git config --get`, from any config git reads), it asks for it first, filled in from the
+GitHub account when gh is signed in: the account's name (or its login), and its public email or, when the account keeps
+its email private, GitHub's noreply address (`ID+login@users.noreply.github.com`), which still links the commits to it.
+One git already has is never asked for or replaced. They're kept in the spec repo's own `.git/config` (`git config
+--local`), not in `~/.gitconfig`, for the same reason as the helper.
 
 ### Where commands run
 

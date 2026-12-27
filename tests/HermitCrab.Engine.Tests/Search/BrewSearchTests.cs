@@ -56,6 +56,45 @@ public sealed class BrewSearchTests
     }
 
     [TestMethod]
+    public async Task A_formula_keeps_where_its_source_comes_from_and_a_cask_its_download()
+    {
+        const string formulae = """
+            [{"name":"jq","urls":{"stable":{"url":"https://github.com/jqlang/jq/releases/download/jq-1.8.1/jq-1.8.1.tar.gz","checksum":"x"},"head":{"url":"https://github.com/jqlang/jq.git"}}},
+             {"name":"tip","urls":{"head":{"url":"https://github.com/owner/tip.git","branch":"main"}}},
+             {"name":"bare"}]
+            """;
+        await using var body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(formulae));
+
+        var entries = await BrewSearchSource.ReadFormulaeAsync(body, default);
+
+        entries.Select(e => e.Source).Should().Equal("https://github.com/jqlang/jq/releases/download/jq-1.8.1/jq-1.8.1.tar.gz", "https://github.com/owner/tip.git", null);
+        BrewSearchSource.Entry(new BrewApiCask("tool", null, null, null, null, null, "1", false, false, "https://github.com/owner/tool/releases/download/v1/Tool.dmg"))!
+            .Source.Should().Be("https://github.com/owner/tool/releases/download/v1/Tool.dmg");
+    }
+
+    /// <summary>A cache written before it kept each package's source has none of them: however fresh, it's
+    /// downloaded again in full, not asked about by its ETags, which would only say the index hasn't changed.</summary>
+    [TestMethod]
+    public async Task A_cache_from_before_it_kept_sources_is_downloaded_again_in_full()
+    {
+        var transport = Mac();
+        var old = new BrewIndexFile(Now, "W/\"f0\"", "W/\"c0\"", [new BrewIndexEntry("git", null, null, "2.0", null, [], false)], []);
+        transport.WithFile(Cache, JsonSerializer.Serialize(old, BrewIndexJsonContext.Default.BrewIndexFile));
+        var online = Online();
+
+        var (file, message) = await Source(transport, online).LoadIndexAsync(default);
+
+        online.Requests.Should().BeEquivalentTo([(BrewSearchSource.FormulaUrl, (string?)null), (BrewSearchSource.CaskUrl, (string?)null)]);
+        message.Should().BeNull();
+        file!.Format.Should().Be(BrewSearchSource.IndexFormat);
+        JsonSerializer.Deserialize(transport.Files[Cache], BrewIndexJsonContext.Default.BrewIndexFile)!.Format.Should().Be(BrewSearchSource.IndexFormat);
+
+        var (offline, why) = await Source(Mac().WithFile(Cache, JsonSerializer.Serialize(old, BrewIndexJsonContext.Default.BrewIndexFile)), new FakeDownloader()).LoadIndexAsync(default);
+        offline!.Formulae.Select(e => e.Name).Should().Equal("git");
+        why.Should().Contain("couldn't refresh it", "offline, the old cache is still searched");
+    }
+
+    [TestMethod]
     [DataRow("ripgrep", new[] { "ripgrep", "ripgrep-all" })]
     [DataRow("rg", new[] { "ripgrep", "ripgrep-all" })]
     [DataRow("silver searcher", new[] { "ripgrep" })]

@@ -74,6 +74,20 @@ public static class TuiHost
     /// <summary>Open on Settings rather than the status screen. Once.</summary>
     internal static bool OpenSettings { get; set; }
 
+    /// <summary>Where the host asks the TUI it starts again to open the guide's save step (<c>1</c>), after signing in to
+    /// GitHub from it.</summary>
+    public const string OpenSaveVariable = "HERMITCRAB_OPEN_SAVE";
+
+    /// <summary>Open the guide's save step once the spec is loaded. Once.</summary>
+    internal static bool OpenSave { get; set; }
+
+    /// <summary>Where the host gives the TUI it starts again the repo typed into the welcome screen's clone field, after
+    /// signing in to GitHub from there.</summary>
+    public const string CloneRepoVariable = "HERMITCRAB_CLONE_REPO";
+
+    /// <summary>The repo to put back in the welcome screen's clone field. Once.</summary>
+    internal static string? CloneRepo { get; set; }
+
     /// <summary>Where the host names the file this process, the TUI child, writes its <see cref="HandoffRequest"/> to.
     /// Set, this process runs the TUI and nothing else (<see cref="RunChild"/>).</summary>
     public const string RequestVariable = "HERMITCRAB_TUI_REQUEST";
@@ -88,6 +102,8 @@ public static class TuiHost
             [OfferRemoveVariable] = start.OfferRemove ?? "",
             [ShowSpecVariable] = start.ShowSpec ?? "",
             [OpenSettingsVariable] = start.OpenSettings ? "1" : "",
+            [OpenSaveVariable] = start.OpenSave ? "1" : "",
+            [CloneRepoVariable] = start.CloneRepo ?? "",
         };
 
     /// <summary>The TUI as the host's child: run it with how the host said to start it (<see cref="LeadVariable"/>,
@@ -100,6 +116,8 @@ public static class TuiHost
         var lead = Take(LeadVariable);
         var offerRemove = Take(OfferRemoveVariable);
         var openSettings = Take(OpenSettingsVariable) == "1";
+        OpenSave = Take(OpenSaveVariable) == "1";
+        CloneRepo = Take(CloneRepoVariable);
         Take(RequestVariable);
         var code = Run(source, lead, offerRemove, openSettings);
         if (Requested is { } request)

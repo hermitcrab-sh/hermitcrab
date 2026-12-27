@@ -520,7 +520,7 @@ public sealed class StartupViewTests
         fake.Expect(c => c.Arguments.Contains("bundle"), Results.Ok("brew \"git\"\n"))
             .Expect(c => c.Arguments.Contains("status"), Results.Ok(""))
             .Expect(c => c.Arguments.Contains("get-url"), Results.Fail("no remote"))
-            .Expect(c => c.Arguments.Contains("api"), Results.Ok("octo\n"));
+            .Expect(c => c.Arguments.Contains("api"), Results.Ok("""{"login":"octo","id":7}""" + "\n"));
         await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/empty", Prefs()), columns: 100, rows: 30);
         await DraftFrom(window);
         await KeepAllPackages(window);

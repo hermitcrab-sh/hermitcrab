@@ -355,7 +355,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     public bool ShowsHint => !IsBusy && Problem is null;
 
     /// <summary>No picker is showing in its place.</summary>
-    public bool ShowsForm => !IsBrowsing && !IsSearchingPackages && !IsPickingStage;
+    public bool ShowsForm => !IsBrowsing && !IsSearchingPackages && !IsPickingStage && List is null;
 
     public bool IsTyping => Focus is not (AddItemField.Kind or AddItemField.Runtime or AddItemField.Installer or AddItemField.FnmDefault
         or AddItemField.Package or AddItemField.Destination or AddItemField.Library or AddItemField.Folder);
@@ -366,7 +366,8 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     public string? SelectedTested => SelectedTweak?.Tested is { } tested ? $"Last tested on {tested}" : null;
 
-    public string Title => IsBrowsing ? "Settings library"
+    public string Title => List is { } list ? list.Title
+        : IsBrowsing ? "Settings library"
         : IsSearchingPackages ? "Find a package"
         : IsPickingStage ? "Setup stages"
         : Kind.Kind switch
@@ -381,7 +382,7 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     public string Hint => Focus switch
     {
-        _ when IsPackage && Package is null => "↵ or / search packages · tab move · ←→ kind · esc cancel",
+        _ when IsPackage && Package is null => "↵ or / search packages · + a list · tab move · ←→ kind · esc cancel",
         AddItemField.Stage when IsPackage => "/ pick a stage · lower ones install first · tab move · ↵ add · esc cancel",
         AddItemField.Stage => "/ pick a stage · setup waits there · tab move · ↵ add · esc cancel",
         AddItemField.Destination => "←→ choose · tab move · ↵ add · esc cancel",
@@ -781,6 +782,7 @@ public sealed partial class AddItemViewModel : ObservableObject
         if (!IsBusy)
         {
             _searching?.Cancel();
+            List?.Close();
             _finished(null);
         }
     }

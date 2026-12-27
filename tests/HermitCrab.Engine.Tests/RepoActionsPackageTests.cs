@@ -407,4 +407,144 @@ public sealed class RepoActionsPackageTests
         transport.Files[Spec].Should().Be("items:\n  - id: jq\n    kind: manual\n");
         transport.Files[Brewfile].Should().EndWith("brew \"jq\"\n");
     }
+
+    private static PackageAddition Add(PackageSourceKind kind, string id, string? file = null, string? note = null) =>
+        new(Hit(kind, id), kind == PackageSourceKind.Mise ? new PackageDestination("mise's config", null) : Shared(file ?? "Brewfile")) { Note = note };
+
+    [TestMethod]
+    public async Task Several_packages_for_several_package_managers_are_added_in_one_go_each_on_top_of_the_last()
+    {
+        var transport = Repo();
+
+        var result = await Build(transport).AddPackagesAsync(
+        [
+            Add(PackageSourceKind.BrewFormula, "ripgrep", note: "Search code"),
+            Add(PackageSourceKind.BrewCask, "firefox"),
+            Add(PackageSourceKind.Mise, "usage"),
+            Add(PackageSourceKind.Mise, "go"),
+        ]);
+
+        result.Problem.Should().BeNull();
+        transport.Files[Brewfile].Should().Be("brew \"git\"\nbrew \"ripgrep\"\ncask \"firefox\"\nbrew \"mise\"\n");
+        transport.Files["/repo/dot_config/mise/config.toml"].Should().Be("[tools]\ngo = \"latest\"\nusage = \"latest\"\n", "the second tool goes in the config the first created");
+        SpecLoader.Parse(transport.Files[Spec]).Spec!.Items.Single().Should().BeEquivalentTo(new { Id = "ripgrep", Note = "Search code" });
+        result.Summary.Should().StartWith("Added 4 packages: brew \"ripgrep\", cask \"firefox\" to Brewfile; usage = \"latest\", go = \"latest\" to mise's config, with one note in hermitcrab.yaml.")
+            .And.Contain("mise in the Brewfile").And.EndWith(" They show as missing until f installs them.");
+        transport.Calls.Count(c => c.Arguments.Contains("source-path")).Should().Be(1, "chezmoi is asked where mise's config is once for the batch");
+    }
+
+    /// <summary>The third package can't go in (the Brewfile has git as a formula, and one name is one item), which is
+    /// found only once the first two are worked out: nothing at all is written, not even their files.</summary>
+    [TestMethod]
+    public async Task A_failure_part_way_through_a_batch_leaves_every_file_as_it_was()
+    {
+        var transport = Repo();
+        var before = transport.Files.ToDictionary(f => f.Key, f => f.Value);
+
+        var result = await Build(transport).AddPackagesAsync(
+        [
+            Add(PackageSourceKind.BrewFormula, "ripgrep", note: "Search code"),
+            Add(PackageSourceKind.Mise, "usage"),
+            Add(PackageSourceKind.BrewCask, "git"),
+            Add(PackageSourceKind.BrewFormula, "jq"),
+        ]);
+
+        result.Problem.Should().Be("the Brewfile has brew \"git\" already, and HermitCrab keeps one item per name, so cask \"git\" can't go beside it.");
+        transport.Files.Should().BeEquivalentTo(before, "no file was written or created");
+    }
+
+    [TestMethod]
+    public async Task In_a_batch_a_staged_package_gets_its_item_without_a_note_and_a_staged_cask_is_for_macs()
+    {
+        var transport = Repo();
+
+        var result = await Build(transport).AddPackagesAsync(
+        [
+            Add(PackageSourceKind.BrewFormula, "ripgrep", note: "Search code") with { Stage = 10 },
+            Add(PackageSourceKind.BrewCask, "firefox") with { Stage = 20 },
+            Add(PackageSourceKind.BrewFormula, "jq"),
+        ]);
+
+        result.Problem.Should().BeNull();
+        transport.Files[Brewfile].Should().Be("brew \"git\"\nbrew \"ripgrep\"\ncask \"firefox\"\nbrew \"jq\"\n");
+        var items = SpecLoader.Parse(transport.Files[Spec]).Spec!.Items;
+        items.Select(i => (i.Id, i.Stage, i.Note)).Should().Equal(("ripgrep", 10, "Search code"), ("firefox", 20, null));
+        items.Single(i => i.Id == "firefox").Os.Should().Equal(TargetOs.MacOS);
+        items.Single(i => i.Id == "ripgrep").Os.Should().BeEmpty();
+        result.Summary.Should().StartWith("Added 3 packages: brew \"ripgrep\", cask \"firefox\", brew \"jq\" to Brewfile, with one note and 2 stages in hermitcrab.yaml.");
+    }
+
+    /// <summary>The staged package comes last, after a note and a mise tool are worked out: a stage the spec's item
+    /// already has otherwise, or one its Brewfile can't be split for, stops the whole batch with nothing written.</summary>
+    [TestMethod]
+    [DataRow("items:\n  - id: ripgrep\n    kind: package\n    backend: brew\n    stage: 5\n", "brew \"git\"\n",
+        "hermitcrab.yaml already has an item called ripgrep. Set its stage there, or leave Stage empty here.")]
+    [DataRow("items: []\n", "if OS.mac?\n  brew \"git\"\nend\n", "ripgrep can't have a stage in Brewfile: Can't safely separate Brewfile line 1.")]
+    public async Task A_stage_that_cant_go_in_anywhere_in_a_batch_leaves_every_file_as_it_was(string spec, string brewfile, string problem)
+    {
+        var transport = Repo().WithFile(Spec, spec).WithFile(Brewfile, brewfile);
+        var before = transport.Files.ToDictionary(f => f.Key, f => f.Value);
+
+        var result = await Build(transport).AddPackagesAsync(
+        [
+            Add(PackageSourceKind.BrewFormula, "jq", note: "JSON"),
+            Add(PackageSourceKind.Mise, "usage"),
+            Add(PackageSourceKind.BrewFormula, "ripgrep") with { Stage = 20 },
+        ]);
+
+        result.Problem.Should().StartWith(problem);
+        transport.Files.Should().BeEquivalentTo(before, "no file was written or created");
+    }
+
+    [TestMethod]
+    public async Task A_refused_package_anywhere_in_a_batch_stops_it_before_anything_is_worked_out()
+    {
+        var transport = Repo();
+        var before = transport.Files.ToDictionary(f => f.Key, f => f.Value);
+        var store = new PackageAddition(Hit(PackageSourceKind.Winget, "9NBLGGH4NNS1", "msstore"), Shared(Workspace.WingetConfigurationName));
+
+        var result = await Build(transport).AddPackagesAsync([Add(PackageSourceKind.BrewFormula, "ripgrep"), store]);
+
+        result.Problem.Should().StartWith("9NBLGGH4NNS1 comes from the Microsoft Store");
+        transport.Files.Should().BeEquivalentTo(before);
+    }
+
+    /// <summary>A mise tool puts mise itself in the Brewfile; Homebrew's mise later in the same list is that line, not
+    /// a package the Brewfile has already.</summary>
+    [TestMethod]
+    public async Task A_mise_tool_before_homebrews_mise_in_one_list_adds_both_and_mise_once()
+    {
+        var transport = Repo();
+
+        var result = await Build(transport).AddPackagesAsync([Add(PackageSourceKind.Mise, "usage"), Add(PackageSourceKind.BrewFormula, "mise")]);
+
+        result.Problem.Should().BeNull();
+        transport.Files[Brewfile].Should().Be("brew \"git\"\nbrew \"mise\"\n");
+        transport.Files["/repo/dot_config/mise/config.toml"].Should().Be("[tools]\nusage = \"latest\"\n");
+    }
+
+    [TestMethod]
+    public async Task The_same_package_twice_in_a_batch_is_refused()
+    {
+        var transport = Repo();
+
+        var result = await Build(transport).AddPackagesAsync([Add(PackageSourceKind.BrewFormula, "ripgrep"), Add(PackageSourceKind.BrewFormula, "RipGrep")]);
+
+        result.Problem.Should().Be("ripgrep is in the list twice; add it once.");
+        transport.Files[Brewfile].Should().Be("brew \"git\"\n");
+    }
+
+    [TestMethod]
+    public async Task One_package_is_a_batch_of_one_and_says_what_it_always_has()
+    {
+        var single = Repo();
+        var batch = Repo();
+
+        var one = await Build(single).AddPackageAsync(Hit(PackageSourceKind.BrewFormula, "ripgrep"), Shared(), "Search code");
+        var many = await Build(batch).AddPackagesAsync([Add(PackageSourceKind.BrewFormula, "ripgrep", note: "Search code")]);
+
+        many.Should().Be(one);
+        batch.Files.Should().BeEquivalentTo(single.Files);
+        one.Summary.Should().Be("Added brew \"ripgrep\" to Brewfile, with its note in hermitcrab.yaml. It shows as missing until f installs it.");
+    }
 }
