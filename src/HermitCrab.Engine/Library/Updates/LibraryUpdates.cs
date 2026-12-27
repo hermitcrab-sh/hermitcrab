@@ -101,6 +101,9 @@ public sealed class LibraryUpdates
         }
     }
 
+    /// <summary>Whether this HermitCrab trusts any key, and so can take a library update at all.</summary>
+    public bool CanUpdate => _trustedKeys.Count > 0;
+
     public string CopyPath => Path.Combine(_folder, CopyName);
 
     public string StatePath => Path.Combine(_folder, StateName);

@@ -185,6 +185,16 @@ public sealed class LibraryUpdaterTests
             .Should().EndWith("Check the name after recipe: in hermitcrab.yaml, or turn on Download library updates in Settings.");
     }
 
+    /// <summary>As HermitCrab ships until a key is made: turning updates on would fetch nothing, so it isn't offered.</summary>
+    [TestMethod]
+    public void With_no_trusted_key_the_recipe_problem_never_says_to_turn_updates_on()
+    {
+        var updater = new LibraryUpdater(new LibraryUpdates(_folder, _server, _clock, [], BuiltIn), enabled: false,
+            () => BuiltInLibrary, _ => false);
+
+        updater.Advice.Should().BeNull();
+    }
+
     [TestMethod]
     public async Task When_the_download_failed_the_recipe_problem_says_so()
     {

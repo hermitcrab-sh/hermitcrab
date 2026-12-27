@@ -2082,7 +2082,8 @@ in 10 seconds whatever happens. A library it accepts is used in the same run, ad
 as one loaded at startup does, and the Log says so. A missing recipe is asked about at most once an hour (the state
 remembers each one asked, `id@version`, up to 32), so a typo in the spec doesn't make every run download. Only
 `recipe:` does this; a setting's `tweak:` never does. Updates off, it doesn't happen, and the item's problem says to turn
-them on; a failed download says so in the problem too.
+them on (unless the binary trusts no key, when turning them on would fetch nothing); a failed download says so in the
+problem too.
 
 **What it sends.** One GET of
 `https://github.com/hermitcrab-sh/hermitcrab/releases/download/library/hermitcrab-library.signed`, through the same

@@ -284,8 +284,9 @@ have reviewed: `git status` shows nothing, and `git log origin/main..` shows not
    built with the key trust it, so a library signed with it reaches people as they update HermitCrab.
 
 A **spare key** is worth making at the same time: run `create-key` again with another path and another passphrase,
-back it up separately, and paste both lines into `LibraryKeys.cs`. Any listed key is trusted, so if the first is lost
-or leaks, the spare already works on every installed copy. `public-key` prints a key's public line again:
+back it up separately in the same way (its file and its passphrase never in the same place), and paste both lines
+into `LibraryKeys.cs`. Any listed key is trusted, so if the first is lost or leaks, the spare already works on every
+installed copy. `public-key` prints a key's public line again:
 
 ```bash
 dotnet run --file tools/library-signing.cs -- public-key ~/Keys/hermitcrab-library.pem
@@ -293,12 +294,15 @@ dotnet run --file tools/library-signing.cs -- public-key ~/Keys/hermitcrab-libra
 
 ### Backing the key up
 
-The key file is useless without its passphrase, and the passphrase without the file, so keep them apart:
+The key file is useless without its passphrase, and the passphrase without the file, so the two are never kept in the
+same place: whoever gets one place then has only half.
 
-- The key file: copy `~/Keys/hermitcrab-library.pem` to two places that aren't this Mac, such as an encrypted USB
-  drive kept at home and a password manager item's attachment.
-- The passphrase: in the password manager, in a different item from the file, or written down and kept with the USB
-  drive's.
+- The key file: copy `~/Keys/hermitcrab-library.pem` to two places that aren't this Mac and hold no passphrase: an
+  encrypted USB drive kept at home, and a secret store of its own (not the password manager that holds the
+  passphrase). That store must not be one CI or any GitHub workflow can read, and you shouldn't sign in to it with
+  GitHub: taking over the GitHub account would open it too.
+- The passphrase: in the password manager only. Not on paper beside the USB drive, and not in the store that holds the
+  file.
 - Check a backup works once: `public-key` on the copy prints the same line.
 
 Never commit it, put it in a repository secret, or copy it to a CI machine: signing in CI would let whoever controls the

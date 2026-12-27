@@ -69,9 +69,11 @@ public sealed class LibraryUpdater
     }
 
     /// <summary>What <see cref="RecipeCatalog"/> tells a person whose spec names a recipe the library hasn't got, as the
-    /// end of a sentence; null for its default.</summary>
+    /// end of a sentence; null for its default. With no trusted key, turning updates on would fetch nothing, so that
+    /// isn't offered.</summary>
     public string? Advice =>
-        !_enabled ? "turn on Download library updates in Settings"
+        !_updates.CanUpdate ? null
+        : !_enabled ? "turn on Download library updates in Settings"
         : _failed ? "update HermitCrab, which couldn't download a newer library just now"
         : null;
 
