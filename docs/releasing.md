@@ -168,6 +168,26 @@ gh run list --workflow release.yml --limit 1    # then watch it in the Actions t
 
 Unticked (or `-f preview=false`, the default), a manual run stays a rehearsal that publishes nothing.
 
+### Windows only
+
+When only the Windows build matters, or GitHub has no macOS runners free, pick **platforms: windows** as well (the
+default is `all`):
+
+```bash
+gh workflow run release.yml --ref <branch> -f preview=true -f platforms=windows
+```
+
+Nothing then runs on macOS: the tests run on Linux, `build` is skipped, and `build-windows` builds and smoke-tests the
+Windows archives as usual. The `preview` job carries the two Mac archives over from the preview published now
+(`.github/scripts/carry-macos-assets.sh`): it downloads them with that preview's `SHA256SUMS`, checks each archive
+against its line, and stages them and their lines for the usual asset check, so the new preview still has all five
+assets, the Mac install line keeps working, and `SHA256SUMS` covers all four archives. The notes say the Mac archives
+were not built by this run and name the preview that built them (on a Mac, `hermitcrab --version` prints that
+preview's version). A re-run after a failure that left no preview takes them from the run's own draft
+(`preview-staging-<run>`), which already holds them. With no preview to carry from, the job fails and says so; run
+with `platforms=all` once first.
+`platforms=windows` without `preview` ticked is refused.
+
 ### What the run does
 
 - **`version`** stamps the build without committing anything: the csproj's `<Version>` with the patch raised by one,
@@ -175,10 +195,13 @@ Unticked (or `-f preview=false`, the default), a manual run stays a rehearsal th
   `dotnet publish` gets it as `-p:Version`, and `hermitcrab --version` prints it (the smoke tests check that it
   does). It sorts after the release it was built on and before the next one. The `main` check is for `v*` tags only,
   so any branch can be built.
-- **`test`**, **`build`** and **`build-windows`** run as for a release: the suite, the smoke tests, the one-file and
-  architecture checks.
-- **`preview`**, the only job besides `release` with `contents: write`, runs the asset check a release runs
-  (`.github/scripts/check-release-assets.sh`), then `.github/scripts/publish-preview.sh`:
+- **`test`** runs the suite on Linux, as CI does (a release and a rehearsal run it on macOS), so a preview never waits
+  for a macOS runner to test. **`build`** and **`build-windows`** run as for a release: the smoke tests, the one-file
+  and architecture checks. With [platforms=windows](#windows-only), `build` is skipped.
+- **`preview`**, the only job besides `release` with `contents: write`, runs only when `version`, `test` and
+  `build-windows` succeeded and `build` succeeded or was skipped for platforms=windows: a failed or cancelled job stops
+  it. It runs the asset check a release runs (`.github/scripts/check-release-assets.sh`), then
+  `.github/scripts/publish-preview.sh`:
   1. deletes any draft a failed run left (tag `preview-staging-<run>`);
   2. stops if the preview there now comes from a later run, so a slow older run never replaces a newer one;
   3. creates the new preview as a draft under the tag `preview-staging-<run>`, with all five assets and notes naming the
@@ -195,7 +218,8 @@ Unticked (or `-f preview=false`, the default), a manual run stays a rehearsal th
   preview never waits on a release or cancels it, and the other way round.
 
 `tests/e2e/preview-release.sh` runs the version, asset-check and publish scripts against a stub `gh` (a first preview,
-a replacement, re-runs after failures, an older run refused), and `tests/e2e/install-preview.sh` and
+a replacement, re-runs after failures, an older run refused, a Windows-only preview carrying the Mac archives, a damaged
+carried archive and no preview to carry from refused), and `tests/e2e/install-preview.sh` and
 `tests/e2e/install-preview-windows.ps1` the installers' preview path against a local folder.
 
 ### When a preview fails
