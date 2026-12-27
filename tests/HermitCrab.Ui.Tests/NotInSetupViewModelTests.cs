@@ -256,6 +256,35 @@ public sealed class NotInSetupViewModelTests
         rig.S.Rows.Should().NotContain(r => r is NotInSetupGroupViewModel, "a group none of whose packages match isn't shown");
     }
 
+    /// <summary>Seen with "jq" and three apps in the group: the header said "(3)" while one row matched. Both groups say
+    /// it as the state groups do, "(1 of 3)", while looking again too, and go back to the plain count without a filter.</summary>
+    [TestMethod]
+    public async Task With_a_filter_both_headers_count_what_it_leaves_as_the_state_groups_do()
+    {
+        var rig = new Rig(Installed(Formula("jq"), Formula("python@3.10")));
+        rig.Enable();
+        await rig.CheckAsync();
+        rig.Open();
+        await rig.S.SetLeftOutAsync(rig.Row("firefox"), leave: true);
+        rig.Group.Header.Should().Be("Not in setup (3)");
+
+        rig.S.Filter = ItemFilter.Parse("jq");
+        rig.Group.Header.Should().Be("Not in setup (1 of 3)");
+        rig.S.Rows.OfType<NotInSetupItemViewModel>().Select(r => r.Id).Should().Equal("jq");
+
+        rig.S.Filter = ItemFilter.Parse("fire");
+        rig.S.LeftOutGroup!.Header.Should().Be("Left out here (1 of 1)");
+        rig.Group.Header.Should().Be("Not in setup (0 of 3)");
+
+        rig.S.Filter = ItemFilter.Parse("p");
+        rig.Group.IsLooking = true;
+        rig.Group.Header.Should().Be("Not in setup (2 of 3, looking again…)");
+
+        rig.S.Filter = ItemFilter.None;
+        rig.Group.Header.Should().Be("Not in setup (3, looking again…)");
+        rig.S.LeftOutGroup.Header.Should().Be("Left out here (1)");
+    }
+
     [TestMethod]
     public async Task F_and_c_on_one_fix_and_edit_nothing_and_say_so_plainly()
     {

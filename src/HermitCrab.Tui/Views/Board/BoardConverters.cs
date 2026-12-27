@@ -84,9 +84,6 @@ public sealed class LayoutMultiConverters : OneWayMultiConverter
     /// <summary>(view, board, layout) → the tab bar shows: everywhere but the board, which has its own header.</summary>
     public static LayoutMultiConverters ShowsTabs { get; } = new((v, _) => Screen(v) != StatusScreen.Board);
 
-    /// <summary>(check output, summary) → what the narrow split says the check said: its output, else the summary.</summary>
-    public static LayoutMultiConverters FirstText { get; } = new((v, _) => v.OfType<string>().FirstOrDefault());
-
     /// <summary>(kind, backend) → <c>  dotfile · chezmoi</c>, the narrow split's title line's end.</summary>
     public static LayoutMultiConverters KindAndBackend { get; } = new((v, _) =>
         v[1] is string { Length: > 0 } backend ? $"  {v[0]} · {backend}" : $"  {v[0]}");

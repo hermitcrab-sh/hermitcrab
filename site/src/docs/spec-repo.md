@@ -42,6 +42,17 @@ restart, and the value is written all the same. A setting added before that (unt
 person's file: its check still shows the value in place, and changing that line to the new form, keeping its own app,
 fixes the script.
 
+On Windows, the library's settings that need an administrator are approved one at a time: select one on the PC's
+desktop and press `f`, and Windows asks for approval before `reg.exe` sets it. All but one are for everyone on the PC;
+**Settings Home Page**, which shows or hides the Home page of the Settings app, is for your account only, and its
+question says so. Until 2026-12 the library offered three settings whose scripts write Windows policies a normal
+account can't change, so they can only fail: Settings Home Page, S0 Sleep Network Connectivity and Microsoft Outlook
+New Version. They're no longer offered, but a spec that has one still loads, and `f`, `F` and `hermitcrab fix` say why
+instead of running it. Remove the Settings Home Page item (`del`) and add "Settings Home Page" again from the library
+to get the one that asks for approval. The other two have no replacement, since Microsoft documents the standby policy
+only for the whole PC and the Outlook values as turning the move to the new Outlook off: remove them (`del`). Setup
+still runs their scripts, which fail as before.
+
 Packages, dotfiles and fonts stay in their own files, so there's never a second list to keep in sync. Anything the
 Brewfile lists shows up as an item even if the spec never mentions it.
 

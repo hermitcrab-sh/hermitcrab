@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.Versioning;
+using System.Security.Principal;
 using HermitCrab.Engine.Setup;
 using Microsoft.Win32;
 
@@ -11,6 +12,11 @@ internal interface IMachineRegistry
     // Null means absent, so an unsupported type must produce a value outside the accepted 0/1 range.
     const int UnsupportedType = -1;
 
+    /// <summary>The signed-in user's SID, whose hive a setting of their own is written in (as <c>HKU\&lt;SID&gt;</c>), or null
+    /// when it can't be told.</summary>
+    string? UserSid { get; }
+
+    /// <summary>The value: a DWORD's number, 1 for a REG_SZ setting's own string, null when there's none.</summary>
     int? Read(MachineSetting setting);
     Task<RegistryWrite> WriteAsync(MachineSetting setting, int? value);
 }
@@ -22,13 +28,24 @@ internal sealed record RegistryWrite(int? ExitCode, string? NotRun = null);
 [SupportedOSPlatform("windows")]
 internal sealed class WindowsMachineRegistry : IMachineRegistry
 {
+    // This process's own account: HermitCrab runs unelevated, as the person signed in.
+    public string? UserSid => WindowsIdentity.GetCurrent().User?.Value;
+
     public int? Read(MachineSetting setting)
     {
-        using var hive = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
-        using var key = hive.OpenSubKey(setting.Key);
+        // A user's setting is read where it's written, HKU\<SID>, which is that account's HKCU.
+        using var hive = RegistryKey.OpenBaseKey(setting.ForUser ? RegistryHive.Users : RegistryHive.LocalMachine, RegistryView.Registry64);
+        using var key = hive.OpenSubKey(setting.ForUser ? $"{UserSid}\\{setting.Key}" : setting.Key);
         if (key is null || !key.GetValueNames().Contains(setting.Name, StringComparer.OrdinalIgnoreCase))
         {
             return null;
+        }
+
+        if (setting.Text is { } text)
+        {
+            // Another string (other pages hidden too) is someone else's choice: not one to overwrite.
+            return key.GetValueKind(setting.Name) == RegistryValueKind.String && key.GetValue(setting.Name) is string s
+                && string.Equals(s, text, StringComparison.OrdinalIgnoreCase) ? 1 : IMachineRegistry.UnsupportedType;
         }
 
         return key.GetValueKind(setting.Name) == RegistryValueKind.DWord && key.GetValue(setting.Name) is int value
@@ -45,7 +62,7 @@ internal sealed class WindowsMachineRegistry : IMachineRegistry
             UseShellExecute = true,
             Verb = "runas",
         };
-        foreach (var argument in setting.Arguments(value))
+        foreach (var argument in setting.Arguments(value, setting.ForUser ? UserSid : null))
         {
             start.ArgumentList.Add(argument);
         }

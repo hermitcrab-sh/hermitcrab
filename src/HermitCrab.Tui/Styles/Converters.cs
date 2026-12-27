@@ -144,16 +144,24 @@ public sealed record FactLine(string Key, string Value, IBrush Foreground);
 public sealed class MultiConverters : OneWayMultiConverter
 {
     /// <summary>(facts, group, has update) → <see cref="FactLine"/>s.</summary>
-    public static MultiConverters Facts { get; } = new(v =>
+    public static MultiConverters Facts { get; } = new(v => FactLines(v, f => f));
+
+    /// <summary><see cref="Facts"/>' first line, the state, which the item's summary and a fix of it follow.</summary>
+    public static MultiConverters StateFact { get; } = new(v => FactLines(v, f => f.Take(1)));
+
+    /// <summary><see cref="Facts"/> after the state: kind, os and on to a setting's long check and apply.</summary>
+    public static MultiConverters FactsAfterState { get; } = new(v => FactLines(v, f => f.Skip(1)));
+
+    private static List<FactLine>? FactLines(IList<object?> v, Func<IEnumerable<(string Key, string Value)>, IEnumerable<(string Key, string Value)>> which)
     {
-        if (v[0] is not IReadOnlyList<(string Key, string Value)> facts)
+        if (v[0] is not IReadOnlyList<(string Key, string Value)> all)
         {
             return null;
         }
 
         var group = v[1] as DisplayGroup?;
         var update = v.Count > 2 && v[2] is true;
-        return facts.Select(f => new FactLine(
+        return which(all).Select(f => new FactLine(
             f.Key,
             f.Key == "state" && group is { } g ? $"{g.Glyph()} {f.Value}"
                 : f.Key == "newest" && update ? $"↑ {f.Value}"
@@ -161,7 +169,7 @@ public sealed class MultiConverters : OneWayMultiConverter
             Theme.Brush(f.Key is "state" or "got" ? Tokens.Fg(group)
                 : f.Key == "newest" && update ? Tokens.UpdateFg
                 : Tokens.Neutral400))).ToList();
-    });
+    }
 
     /// <summary>(group, isExpanded, count, filter) → <c>▾ Drifted (3)</c>, or <c>▾ Drifted (1 of 3)</c> while a
     /// filter hides some.</summary>

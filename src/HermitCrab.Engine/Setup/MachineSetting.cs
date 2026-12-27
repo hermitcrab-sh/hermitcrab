@@ -6,7 +6,7 @@ namespace HermitCrab.Engine.Setup;
 
 /// <summary>A machine preference is always selected from this fixed list. Neither repository text nor
 /// an Undo file can name a program, a key or a value name to run as administrator.</summary>
-public sealed class MachineSetting
+public sealed partial class MachineSetting
 {
     private MachineSetting(string slug, string title, string key, string name, int on, bool defaultOn, string advice,
         bool permission = false, string? policy = null)
@@ -17,6 +17,7 @@ public sealed class MachineSetting
         Title = title;
         On = on;
         Policy = policy;
+        ForUser = false;
         var positive = permission ? "Allowed" : "On";
         var negative = permission ? "Blocked" : "Off";
         if (permission)
@@ -24,11 +25,7 @@ public sealed class MachineSetting
             PolicyRead = $"[Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\\{key}', '{name}', $null)";
         }
 
-        Choices = new Dictionary<int, Tweak>
-        {
-            [1 - on] = Choice(1 - on),
-            [on] = Choice(on),
-        };
+        Choices = [(1 - on, Choice(1 - on)), (on, Choice(on))];
 
         Tweak Choice(int value)
         {
@@ -60,11 +57,51 @@ public sealed class MachineSetting
             "Windows Pro or higher. Allow users to opt into Win+V history or block it on shared PCs. Ordinary paste still works.", permission: true),
         new("clipboard-sync", "Cross-device clipboard sync", @"SOFTWARE\Policies\Microsoft\Windows\System", "AllowCrossDeviceClipboard", 1, true,
             "Windows Pro or higher. Allow users to opt into syncing copied text or block sync to keep it on this PC.", permission: true),
+        // The signed-in user's own policy (Settings Page Visibility, User Configuration): Windows lets only administrators
+        // write under HKCU's Policies keys. Microsoft documents "hide:" and "showonly:", not "show:", so On takes the value
+        // out rather than writing one.
+        // Its own ids: the library's published windows-hide-settings-home-on and -off are the old script settings, and a pin
+        // must mean one thing (RetiredScripts).
+        new("settings-home-page", "Settings Home Page", @"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer", "SettingsPageVisibility",
+            text: "hide:home", present: "Off", absent: "On",
+            advice: "Show or hide the Home page of the Settings app for your account. Windows keeps it as a policy, so changing it needs administrator approval."),
     ];
 
+    // One REG_SZ value of the signed-in user's own hive: `text` (as 1) for the `present` choice, no value at all for the
+    // `absent` one, which is the default.
+    private MachineSetting(string slug, string title, string key, string name, string text, string present, string absent, string advice)
+    {
+        Slot = "windows-" + slug;
+        Key = key;
+        Name = name;
+        Title = title;
+        Text = text;
+        ForUser = true;
+        Choices = [(null, Choice(null, absent)), (1, Choice(1, present))];
+
+        Tweak Choice(int? value, string label)
+        {
+            var read = $"(Get-ItemProperty 'HKCU:\\{key}' -ErrorAction SilentlyContinue).'{name}'";
+            var check = value is null ? $"exit [int]($null -ne {read})" : $"exit [int](-not ({read} -eq '{text}'))";
+            return new Tweak($"{Slot}-{label.ToLowerInvariant()}", "windows", "Administrator", $"{title} · {label}",
+                advice, null, check, "", Choice: label, DefaultChoice: absent, MachineSlot: Slot);
+        }
+    }
+
     internal string Slot { get; }
+
+    /// <summary>The key, under HKLM, or for <see cref="ForUser"/> under the signed-in user's own hive.</summary>
     internal string Key { get; }
+
     internal string Name { get; }
+
+    /// <summary>The value is in the signed-in user's own hive (<c>HKU\&lt;their SID&gt;</c>, never HKCU: an elevated reg.exe may
+    /// run as another account, the administrator whose password was typed), and it's for that account alone.</summary>
+    internal bool ForUser { get; }
+
+    /// <summary>A REG_SZ setting's one string, which reads as 1; null for a DWORD setting.</summary>
+    internal string? Text { get; }
+
     private string Title { get; }
     private int On { get; }
 
@@ -72,9 +109,44 @@ public sealed class MachineSetting
     // list has one: nothing from a repository can supply what the person is told to do.
     private string? Policy { get; }
     private string? PolicyRead { get; }
-    private Dictionary<int, Tweak> Choices { get; }
+    private IReadOnlyList<(int? Value, Tweak Choice)> Choices { get; }
 
-    internal static IEnumerable<Tweak> Library => Settings.SelectMany(s => s.Choices.Values);
+    internal static IEnumerable<Tweak> Library => Settings.SelectMany(s => s.Choices.Select(c => c.Choice));
+
+    /// <summary>Who a built-in setting is for, as its question and outcome say it: <c>all users</c>, or <c>your account</c>
+    /// for one in the signed-in user's own hive.</summary>
+    public static string Who(SpecItem item) => For(item)?.ForUser == true ? "your account" : "all users";
+
+    private static MachineSetting? For(SpecItem item) => Settings.FirstOrDefault(s => s.Choices.Any(c => c.Choice.Id == item.Tweak));
+
+    /// <summary>Library settings, all published at version 1, whose scripts write a Policies key, which Windows lets only
+    /// administrators change, so for everyone else they fail with "Access to the registry key … is denied". They stay in the
+    /// library, since a published version never goes away and specs pin them, but the Add screen no longer offers them
+    /// (<see cref="TweakCatalog.For(TargetOs)"/>), and a fix says this instead of running one.</summary>
+    internal static readonly IReadOnlyDictionary<string, string> RetiredScripts = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["windows-hide-settings-home-on"] = HomePageMoved,
+        ["windows-hide-settings-home-off"] = HomePageMoved,
+        ["windows-standby-fix-on"] = StandbyGone,
+        ["windows-standby-fix-off"] = StandbyGone,
+        ["windows-new-outlook-on"] = "This writes Outlook policies only an administrator can change, and Microsoft documents those two values as "
+            + "turning the move to the new Outlook off, so HermitCrab's library no longer offers it. Remove it from the spec (press del on it).",
+    };
+
+    private const string HomePageMoved = "Windows keeps the Settings Home Page as a policy, which only an administrator can change, so this "
+        + "setting's script fails for a normal account. Remove it from the spec (press del on it) and add \"Settings Home Page\" again from "
+        + "the library, where it's now an Administrator setting (windows-settings-home-page-on or -off): pressing f on it then asks "
+        + "Windows for administrator approval.";
+
+    private const string StandbyGone = "This writes a power policy under your account's Policies key, which only an administrator can "
+        + "change, and Microsoft documents that policy only for the whole PC, so HermitCrab's library no longer offers it. Remove it "
+        + "from the spec (press del on it).";
+
+    /// <summary>Why a setting from <see cref="RetiredScripts"/> isn't fixed, whichever version it pins; null for any other.</summary>
+    public static string? Retired(SpecItem item, TargetOs os) =>
+        os == TargetOs.Windows && item.Kind == ItemKind.Setting && item.Tweak is { } id && RetiredScripts.TryGetValue(id, out var why)
+            ? why
+            : null;
 
     /// <summary>What a check says of one that isn't in place.</summary>
     public const string NotInPlace = "Not set as the spec says. It needs administrator approval: on the Windows desktop, press f on it in HermitCrab.";
@@ -108,12 +180,25 @@ public sealed class MachineSetting
     internal static bool IsChoice(string? id, int version, string? check) =>
         id is not null && version == 1 && Library.Any(t => t.Id == id && t.Check == check?.Trim());
 
-    internal string[] Arguments(int? value) => value switch
+    /// <summary>reg.exe's arguments: the value set, or deleted for null. <paramref name="sid"/> is the signed-in user's, for
+    /// a setting of their own hive.</summary>
+    internal string[] Arguments(int? value, string? sid = null)
     {
-        null => ["delete", @"HKLM\" + Key, "/v", Name, "/f", "/reg:64"],
-        0 or 1 => ["add", @"HKLM\" + Key, "/v", Name, "/t", "REG_DWORD", "/d", value == 1 ? "1" : "0", "/f", "/reg:64"],
-        _ => throw new ArgumentOutOfRangeException(nameof(value)),
-    };
+        var path = !ForUser ? @"HKLM\" + Key
+            : sid is not null && UserSid().IsMatch(sid) ? $@"HKU\{sid}\{Key}"
+            : throw new ArgumentException("Not a user's SID.", nameof(sid));
+        return (value, Text) switch
+        {
+            (null, _) => ["delete", path, "/v", Name, "/f", "/reg:64"],
+            (1, { } text) => ["add", path, "/v", Name, "/t", "REG_SZ", "/d", text, "/f", "/reg:64"],
+            (0 or 1, null) => ["add", path, "/v", Name, "/t", "REG_DWORD", "/d", value == 1 ? "1" : "0", "/f", "/reg:64"],
+            _ => throw new ArgumentOutOfRangeException(nameof(value)),
+        };
+    }
+
+    // A user's SID as Windows writes it: S-1-5-21-…, digits and dashes only, so it can only name a hive under HKU.
+    [System.Text.RegularExpressions.GeneratedRegex(@"^S-1-5-21(-[0-9]+){1,14}$")]
+    private static partial System.Text.RegularExpressions.Regex UserSid();
 
     public static Task<MachineSettingPlan> PlanAsync(ITransport transport, TargetInfo target, SpecItem item, bool undo) =>
         transport is LocalTransport && OperatingSystem.IsWindows()
@@ -127,8 +212,14 @@ public sealed class MachineSetting
             return new("This action requires an unchanged built-in setting and a local Windows desktop.");
         }
 
-        var setting = Settings.Single(s => s.Choices.Values.Any(t => t.Id == item.Tweak));
-        var (value, choice) = setting.Choices.Single(pair => pair.Value.Id == item.Tweak);
+        var setting = For(item)!;
+        var (value, choice) = setting.Choices.Single(pair => pair.Choice.Id == item.Tweak);
+        var sid = setting.ForUser ? registry.UserSid : null;
+        if (setting.ForUser && (sid is null || !UserSid().IsMatch(sid)))
+        {
+            return new($"Couldn't tell which account is signed in, so {setting.Title} isn't changed.");
+        }
+
         var file = BackendResults.Combine(SettingUndo.Folder(target), setting.Slot + ".machine", target);
         var saved = await transport.ReadFileAsync(file).ConfigureAwait(false);
         if (saved is not (null or "0" or "1" or "absent"))
@@ -154,9 +245,11 @@ public sealed class MachineSetting
             return new($"{setting.Title} is already in that state.") { InPlace = true };
         }
 
-        var what = !undo ? choice.Title : desired is null ? $"Remove the {setting.Title} override"
-            : $"Restore {setting.Choices[desired.Value].Title}";
-        return new(what, "reg.exe " + string.Join(' ', setting.Arguments(desired)), async () =>
+        var what = !undo ? choice.Title
+            : setting.Choices.FirstOrDefault(c => c.Value == desired).Choice is { } restored ? $"Restore {restored.Title}"
+            : $"Remove the {setting.Title} override";
+        var who = setting.ForUser ? "your account" : "all users";
+        return new(what, "reg.exe " + string.Join(' ', setting.Arguments(desired, sid)), async () =>
         {
             if (registry.Read(setting) != before || await transport.ReadFileAsync(file).ConfigureAwait(false) != saved)
             {
@@ -185,10 +278,13 @@ public sealed class MachineSetting
                 await transport.DeleteFileAsync(file).ConfigureAwait(false);
             }
 
-            return new(null, $"{setting.Title} was {(undo ? "restored" : "applied")} for all users.");
+            return new(null, $"{setting.Title} was {(undo ? "restored" : "applied")} for {who}.");
         })
         {
-            Caveat = setting.Policy is null ? null : "Windows may refuse apps this one even with approval; if so, the item says which Group Policy to set.",
+            Caveat = setting.Policy is not null ? "Windows may refuse apps this one even with approval; if so, the item says which Group Policy to set."
+                : setting.ForUser ? "Windows keeps this as a policy, which only an administrator can change, so it asks for administrator approval."
+                : null,
+            AllUsers = !setting.ForUser,
         };
     }
 }
@@ -200,4 +296,7 @@ public sealed record MachineSettingPlan(string What, string? Command = null, Fun
 
     /// <summary>What the question says besides: a setting Windows may refuse apps even elevated.</summary>
     public string? Caveat { get; init; }
+
+    /// <summary>It's for everyone on the PC; false for one of the signed-in user's own.</summary>
+    public bool AllUsers { get; init; } = true;
 }

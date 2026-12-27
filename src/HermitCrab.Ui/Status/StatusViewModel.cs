@@ -383,6 +383,11 @@ public sealed partial class StatusViewModel : ObservableObject
         {
             if (SetProperty(ref _filter, value))
             {
+                foreach (var group in new[] { NotInSetupGroup, LeftOutGroup }.OfType<NotInSetupGroupViewModel>())
+                {
+                    group.Filter = value;
+                }
+
                 SyncRows();
                 var rows = Rows;
                 if (Selected is null || !rows.Contains(Selected))
@@ -1032,7 +1037,7 @@ public sealed partial class StatusViewModel : ObservableObject
                 {
                     _ui.Post(() =>
                     {
-                        item.Fix = new FixProgress(FixStage.Fixing, "Asking Windows for administrator approval; then reg.exe sets it for all users.");
+                        item.Fix = new FixProgress(FixStage.Fixing, $"Asking Windows for administrator approval; then reg.exe sets it for {MachineSetting.Who(item.Item.Item)}.");
                         Message = $"Fixing {item.Id}: Windows asks for administrator approval.";
                     });
                     try

@@ -3,12 +3,15 @@ using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Tests;
 
-/// <summary>The HKLM value an administrator setting reads and writes, without Windows: what reg.exe does once approved
+/// <summary>The value an administrator setting reads and writes (in HKLM, or the signed-in user's hive), without Windows: what reg.exe does once approved
 /// (exit 0 and keep the value, refuse with an exit code, exit 0 and not keep it), or the person refusing the approval.
 /// Shared by the engine's tests and the view models' tests.</summary>
 internal sealed class FakeMachineRegistry : IMachineRegistry
 {
     public int? Current { get; set; }
+
+    /// <summary>The signed-in user's SID, for a setting of their own hive.</summary>
+    public string? UserSid { get; set; } = "S-1-5-21-1004336348-1177238915-682003330-1001";
     public bool Declined { get; set; }
     public int Writes { get; private set; }
 

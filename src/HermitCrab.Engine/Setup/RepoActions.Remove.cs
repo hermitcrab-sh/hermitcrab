@@ -487,9 +487,9 @@ public sealed partial class RepoActions
 
         var text = string.Join('\n', lines);
         var after = SpecLoader.Parse(text);
-        if (after.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error) is { } error)
+        if (after.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error))
         {
-            return (null, $"Taking {id} out would leave {SpecLoader.FileName} with an error ({error.Message}); edit it by hand.");
+            return (null, RefusalFor(text, after, $"Taking {id} out", $"Taking {id} out would have left {SpecLoader.FileName} unreadable, so nothing was written; edit it by hand."));
         }
 
         return after.Spec!.Items.Select(i => i.Id).SequenceEqual(before.Spec.Items.Select(i => i.Id).Where(i => i != id), StringComparer.Ordinal)

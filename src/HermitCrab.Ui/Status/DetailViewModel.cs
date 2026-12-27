@@ -112,7 +112,7 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
             {
                 if (!loading.IsCancellationRequested)
                 {
-                    FixPath = AdministratorFix;
+                    FixPath = AdministratorFixFor(item.Item.Item);
                 }
             });
             return;
@@ -170,8 +170,10 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
     /// for the item if it's still the one shown. Null, as in tests, fetches nothing.</summary>
     public BrewIndexWarmer? BrewIndex { get; set; }
 
-    /// <summary>What fixing a built-in administrator setting does, as its fix line says it.</summary>
-    public const string AdministratorFix = "f asks Windows for administrator approval, then reg.exe sets it for all users.";
+    /// <summary>What fixing a built-in administrator setting does, as its fix line says it: for all users, or for a setting
+    /// of the signed-in user's own, their account.</summary>
+    public static string AdministratorFixFor(SpecItem item) =>
+        $"f asks Windows for administrator approval, then reg.exe sets it for {MachineSetting.Who(item)}.";
 
     /// <summary>Returns once no fix is planned, waiting or running (<see cref="StatusViewModel.WhenFixesIdleAsync"/>); null
     /// waits for nothing.</summary>

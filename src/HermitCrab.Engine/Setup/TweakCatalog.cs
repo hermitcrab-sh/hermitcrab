@@ -50,11 +50,13 @@ public sealed record RegistryValue(string Path, string Name, string Type, string
 /// generates them), and on Windows the administrator actions built into HermitCrab (<see cref="MachineSetting"/>).</summary>
 public static class TweakCatalog
 {
-    /// <summary>The newest version of each tweak for <paramref name="os"/>: what the add screen offers. None yet for Linux.</summary>
+    /// <summary>The newest version of each tweak for <paramref name="os"/>: what the add screen offers. None yet for Linux,
+    /// and none of <see cref="MachineSetting.RetiredScripts"/>, which stay in the library for the specs that pin them.</summary>
     public static IReadOnlyList<Tweak> For(TargetOs os) => For(os, LibraryLoader.Current);
 
     internal static IReadOnlyList<Tweak> For(TargetOs os, LibraryFile library) =>
-        [.. AllVersions(os, library).GroupBy(t => t.Id, StringComparer.Ordinal).Select(g => g.MaxBy(t => t.Version)!)];
+        [.. AllVersions(os, library).Where(t => !MachineSetting.RetiredScripts.ContainsKey(t.Id))
+            .GroupBy(t => t.Id, StringComparer.Ordinal).Select(g => g.MaxBy(t => t.Version)!)];
 
     /// <summary>The picker adds administrator actions to the ordinary script-backed catalog on Windows.</summary>
     public static IReadOnlyList<Tweak> LibraryFor(TargetOs os) => LibraryFor(os, LibraryLoader.Current);

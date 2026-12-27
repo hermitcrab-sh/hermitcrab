@@ -273,6 +273,18 @@ endings stay. If one of the files changed since the form opened, nothing is writ
 Saving with no change writes nothing. The repo reloads with the item still selected and checks it again. Nothing is
 installed or upgraded, and like every change to the repo it's uncommitted until `s` saves it.
 
+An entry written on one line, in braces, stays on one line:
+
+```yaml
+  - { id: Amazon.AWSCLI, kind: package, backend: winget, os: windows, stage: 10 } # the CLI
+```
+
+A note, stage, OS or link is written inside the braces (quoted when it needs to be), a value you clear takes its key
+out, and the comment stays after them. The same goes for marking it as having no version for an OS, and removing it
+takes its line out. A value that can't be written on one line, such as a check over several lines, rewrites just that
+entry as a block. Braces over several lines, or with a comment inside them, can't be edited here: the form says so, and
+nothing is written.
+
 Some things aren't edited here, and the form says why instead of opening, offering the file in the Spec view, where `e`
 opens your editor:
 

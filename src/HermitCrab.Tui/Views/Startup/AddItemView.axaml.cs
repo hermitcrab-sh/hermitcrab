@@ -58,6 +58,14 @@ public sealed partial class AddItemView : UserControl
         {
             form.PropertyChanged += OnFormChanged;
             Light();
+            // A form opened already filled in (an edit) set its first field before this subscribed: put the keys there.
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (ReferenceEquals(_form, form))
+                {
+                    MoveFocus();
+                }
+            }, DispatcherPriority.Loaded);
         }
     }
 

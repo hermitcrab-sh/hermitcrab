@@ -1,4 +1,5 @@
 using HermitCrab.Engine.Backends;
+using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
@@ -21,7 +22,8 @@ public sealed class MachineSettingTests
     [TestMethod]
     public async Task Each_approved_choice_not_in_place_is_drifted_waiting_on_an_administrator_and_restores_an_absent_value()
     {
-        var choices = MachineSetting.Library.ToList();
+        MachineSetting.Library.Should().HaveCount(14);
+        var choices = MachineSetting.Library.Where(t => t.MachineSlot != SettingsHome).ToList();
         choices.Should().HaveCount(12);
         TweakCatalog.LibraryFor(TargetOs.Windows).Select(t => t.Id).Should().OnlyHaveUniqueItems();
         TweakCatalog.LibraryFor(TargetOs.MacOS).Should().OnlyContain(t => t.MachineSlot == null);
@@ -51,6 +53,92 @@ public sealed class MachineSettingTests
             registry.Current.Should().BeNull();
             target.Files.Should().BeEmpty();
         }
+    }
+
+    private const string SettingsHome = "windows-settings-home-page";
+    private const string Sid = "S-1-5-21-1004336348-1177238915-682003330-1001";
+    private const string HomeKey = $@"HKU\{Sid}\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer";
+
+    /// <summary>The Settings Home Page is the signed-in user's own policy (HKCU's Policies key, which only an administrator
+    /// can write). The elevated reg.exe may run as the administrator whose password was typed, so it names the user's hive by
+    /// SID, never HKCU, and the question and outcome say it's for their account.</summary>
+    [TestMethod]
+    public async Task Settings_home_page_is_written_in_the_signed_in_users_own_hive_by_sid_never_hkcu()
+    {
+        var off = MachineSetting.Library.Single(t => t.Id == "windows-settings-home-page-off");
+        var on = MachineSetting.Library.Single(t => t.Id == "windows-settings-home-page-on");
+        on.DefaultChoice.Should().Be("On");
+        off.Check.Should().Be(@"exit [int](-not ((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer' -ErrorAction SilentlyContinue).'SettingsPageVisibility' -eq 'hide:home'))");
+        on.Check.Should().Be(@"exit [int]($null -ne (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer' -ErrorAction SilentlyContinue).'SettingsPageVisibility')",
+            "Microsoft documents hide: and showonly:, not show:, so On is no value at all");
+        MachineSetting.Who(Setting(off)).Should().Be("your account");
+
+        var target = Windows();
+        var registry = new FakeMachineRegistry();
+        var hide = await MachineSetting.PlanAsync(target, target.Target, Setting(off), false, registry);
+        hide.What.Should().Be("Settings Home Page · Off");
+        hide.Command.Should().Be($"reg.exe add {HomeKey} /v SettingsPageVisibility /t REG_SZ /d hide:home /f /reg:64");
+        hide.AllUsers.Should().BeFalse();
+        hide.Caveat.Should().Be("Windows keeps this as a policy, which only an administrator can change, so it asks for administrator approval.");
+        var done = await hide.Execute!();
+        done.Should().Be(new SetupResult(null, "Settings Home Page was applied for your account."));
+        registry.Current.Should().Be(1);
+        target.Files.Values.Single().Should().Be("absent");
+
+        var show = await MachineSetting.PlanAsync(target, target.Target, Setting(on), false, registry);
+        show.Command.Should().Be($"reg.exe delete {HomeKey} /v SettingsPageVisibility /f /reg:64");
+        var undo = await MachineSetting.PlanAsync(target, target.Target, Setting(off), true, registry);
+        undo.What.Should().Be("Restore Settings Home Page · On");
+        (await undo.Execute!()).Summary.Should().Be("Settings Home Page was restored for your account.");
+        registry.Current.Should().BeNull();
+        target.Files.Should().BeEmpty();
+
+        (await MachineSetting.PlanAsync(target, target.Target, Setting(on), false, registry)).InPlace.Should().BeTrue();
+        foreach (var sid in new string?[] { null, "S-1-5-18", @"S-1-5-21-1\..\..\HKLM" })
+        {
+            var unknown = await MachineSetting.PlanAsync(target, target.Target, Setting(off), false, new FakeMachineRegistry { UserSid = sid });
+            unknown.What.Should().Be("Couldn't tell which account is signed in, so Settings Home Page isn't changed.");
+            unknown.Execute.Should().BeNull();
+        }
+    }
+
+    /// <summary>The loader skips a library entry with an administrator action's id, so a pin would mean two things: no
+    /// administrator action may use an id any library setting has ever been published with (published.lock lists them all,
+    /// and lines there are never taken out).</summary>
+    [TestMethod]
+    public void No_administrator_action_has_an_id_a_library_setting_was_ever_published_with()
+    {
+        var published = File.ReadLines(Path.Combine(AppContext.BaseDirectory, "Fixtures", "published.lock"))
+            .Where(l => l.StartsWith("settings ", StringComparison.Ordinal))
+            .Select(l => l.Split(' ')[1].Split('@')[0])
+            .ToHashSet(StringComparer.Ordinal);
+        published.Should().Contain("windows-hide-settings-home-on", "the lock lists the published settings");
+
+        MachineSetting.Library.Select(t => t.Id).Should().NotIntersectWith(published);
+        LibraryLoader.BuiltIn.Settings.Select(t => t.Id).Should().NotIntersectWith(MachineSetting.Library.Select(t => t.Id));
+    }
+
+    /// <summary>The five published settings that write a Policies key stay in the library, every version, so a spec that
+    /// pins one keeps its link and its Undo; the Add screen just doesn't offer them, and Retired names each, bare or pinned.</summary>
+    [TestMethod]
+    public void Retired_settings_stay_in_the_library_but_the_add_screen_doesnt_offer_them()
+    {
+        var retired = new[] { "windows-hide-settings-home-on", "windows-hide-settings-home-off", "windows-standby-fix-on", "windows-standby-fix-off", "windows-new-outlook-on" };
+        MachineSetting.RetiredScripts.Keys.Should().BeEquivalentTo(retired);
+        LibraryLoader.BuiltIn.Settings.Where(t => retired.Contains(t.Id)).Select(t => t.Ref.ToString())
+            .Should().BeEquivalentTo(retired.Select(id => id + "@1"));
+        TweakCatalog.LibraryFor(TargetOs.Windows).Select(t => t.Id).Should().NotIntersectWith(retired);
+        TweakCatalog.LibraryFor(TargetOs.Windows).Should().Contain(t => t.Id == "windows-settings-home-page-off");
+
+        foreach (var id in retired)
+        {
+            var bare = new SpecItem("x", ItemKind.Setting) { Tweak = id };
+            MachineSetting.Retired(bare, TargetOs.Windows).Should().NotBeNull(id);
+            MachineSetting.Retired(bare with { TweakVersion = 2 }, TargetOs.Windows).Should().Be(MachineSetting.Retired(bare, TargetOs.Windows));
+            MachineSetting.Retired(bare, TargetOs.MacOS).Should().BeNull();
+        }
+
+        MachineSetting.Retired(Setting(MachineSetting.Library.Single(t => t.Id == "windows-settings-home-page-off")), TargetOs.Windows).Should().BeNull();
     }
 
     [TestMethod]
