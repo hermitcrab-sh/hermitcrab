@@ -65,7 +65,7 @@ public static class ItemCatalog
                 continue;
             }
 
-            if (item.Kind is not (ItemKind.Package or ItemKind.Dotfile))
+            if (item.Kind is not (ItemKind.Package or ItemKind.Dotfile or ItemKind.Font))
             {
                 items.Add(new CatalogItem(item, null) { InSpec = true });
                 continue;
@@ -134,6 +134,8 @@ public static class ItemCatalog
             var entry = entries.OrderBy(e => Preference(e, profile)).First();
             var item = kind == ItemKind.Dotfile
                 ? new SpecItem(entry.Id, kind) { Path = "~/" + entry.Id, Session = entry.Session }
+                : kind == ItemKind.Font
+                ? new SpecItem(entry.Id, kind) { Path = entry.Id, Os = entry.Os }
                 : new SpecItem(entry.Id, kind) { Backend = backend, Session = entry.Session, Profiles = ProfilesOf(entries), Os = entry.Os };
             items.Add(new CatalogItem(item, entry));
         }
@@ -271,6 +273,11 @@ public static class ItemCatalog
         if (item.Kind == ItemKind.Dotfile)
         {
             return item.Path is { } path && DotfilePaths.Normalize(path) == entry.Id;
+        }
+
+        if (item.Kind == ItemKind.Font)
+        {
+            return string.Equals(item.Path, entry.Id, StringComparison.OrdinalIgnoreCase);
         }
 
         // Package names are case-insensitive in both Homebrew and WinGet. A Brewfile may name a tap's package in

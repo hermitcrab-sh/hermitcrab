@@ -7,7 +7,7 @@ description: "hermitcrab.yaml, the item kinds, profiles, and where every file li
 
 ## The item kinds
 
-The spec (`hermitcrab.yaml`) lists six kinds of item:
+The spec (`hermitcrab.yaml`) lists eight kinds of item:
 
 | Kind | Listed in | Checked by | Fixed by |
 | --- | --- | --- | --- |
@@ -17,10 +17,12 @@ The spec (`hermitcrab.yaml`) lists six kinds of item:
 | `manual` | The spec | A tick in this machine's fleet file | A person |
 | `wish` | The spec | A tick in this machine's fleet file | A person, until it's automated and becomes a `setting` |
 | `toolchain` | The spec, plus mise's config or the WinGet configuration when that's who installs it | The installer's own tool, then a search for other installs | `chezmoi apply`, which runs the installer's script |
+| `folder` | The spec; Windows only | Where Windows records the folder, or Dropbox's `info.json` | `chezmoi apply`, which runs the folders script; Dropbox's, a person |
+| `font` | The repo's `fonts/` folder; the spec only adds a note, an `os` or `profiles` | Each file against the one in the user's fonts folder, and on Windows the registry | `chezmoi apply`, which runs the fonts script |
 
 `a` on the status screen, **Add packages, toolchains or settings** (also in What's next and the command palette), adds
 any of them but dotfiles without editing a file by hand. Its kinds are in the order a new machine usually needs them:
-Package, Toolchain, Setting, Manual, Wish, and it opens on Package. A setting has two paths, as a package's search
+Package, Toolchain, Setting, Folder, Font, Manual, Wish, and it opens on Package. A setting has two paths, as a package's search
 does: first **Pick from the library**, which opens the settings library (ready-made settings for this OS, with their
 check and set commands, built into HermitCrab; `/` opens it too), and then **Write your own**,
 the blank form with its check and set. What either saves is an ordinary `setting`. Linux has no library yet, so there
@@ -40,7 +42,7 @@ restart, and the value is written all the same. A setting added before that (unt
 person's file: its check still shows the value in place, and changing that line to the new form, keeping its own app,
 fixes the script.
 
-Packages and dotfiles stay in their own files, so there's never a second list to keep in sync. Anything the
+Packages, dotfiles and fonts stay in their own files, so there's never a second list to keep in sync. Anything the
 Brewfile lists shows up as an item even if the spec never mentions it.
 
 mise's config, `~/.config/mise/config.toml`, is different: it's itself a dotfile chezmoi manages
@@ -52,6 +54,63 @@ its item to those OSes, as a spec item's `os:` does. See [HermitCrab and mise](/
 A setting's `check` has to *compare*: `hidutil property --get UserKeyMapping` exits 0 whatever the mapping
 is, so it would always say ok. Something like `hidutil property --get UserKeyMapping | grep -q 0x700000029`
 does the job.
+
+## Fonts: kept in the repo, installed on Mac and Windows
+
+Fonts live in the repo's `fonts/` folder, and the folder is the list, as the Brewfile is for packages:
+
+```text
+fonts/
+  JetBrains Mono/                 one item, with every font file in it, however deep
+    JetBrainsMono-Regular.ttf
+    JetBrainsMono-Bold.ttf
+  Hack-Regular.ttf                one item
+```
+
+Nothing goes in `hermitcrab.yaml` unless a font needs a note, or is only for some machines:
+
+```yaml
+items:
+  - id: work-font
+    kind: font
+    path: fonts/Work Sans         # fonts/ and one name, as it's spelled in the repo
+    os: windows
+    profiles: [work]
+```
+
+HermitCrab installs `.ttf`, `.otf` and `.ttc` files, for this user only, so neither OS asks for an administrator. Names
+starting with a dot are left out, and so is any other file (a licence, a readme). Every file is installed under its own
+name into one folder, so two of the same name in `fonts/` are a warning. Linux has no script: a font is "can't check
+here" there, and an `os` that names it is an error.
+
+**A public repo shares its fonts with everyone.** Open fonts (the SIL Open Font License, for one) allow that; most
+bought ones don't, so keep those in a private repo, as far as their licence lets you copy them at all.
+
+**Checking.** Each file is compared by its contents with the one of the same name in `~/Library/Fonts`, or
+`%LOCALAPPDATA%\Microsoft\Windows\Fonts` on Windows. Windows also has to have it registered, as a value under
+`HKCU\Software\Microsoft\Windows NT\CurrentVersion\Fonts`, or no app sees it; one PowerShell run reads that for every font.
+A font with no file installed is missing, and one with some missing, changed or not registered is drifted. A copy
+installed for every user, or under another file name, doesn't count.
+
+**Fixing.** One chezmoi script per OS, `.chezmoiscripts/run_onchange_after_install-fonts.sh.tmpl` and `.ps1.tmpl`, installs
+them all. Each reads `fonts/` and the spec when chezmoi renders it and carries every file's hash, so adding or changing a
+font runs it again; on the other OS, or with no font for this machine, it renders empty. It copies only what differs. On
+Windows it registers each file, and tells the apps already open. A font an app has open there may not be replaceable:
+the script says which, installs the rest and fails. A repo whose `fonts/` was filled by hand has no script, so a fix
+writes it first, uncommitted, and its plan says so; Set up this machine does the same.
+
+**Adding one.** The Add screen's Font kind (`a`) copies a font from this machine into the repo, by its path:
+
+- a font file, which becomes `fonts/<file>`;
+- a folder, such as an unpacked download, which becomes `fonts/<folder>` with every font file in it and nothing else;
+- a name ending in `*`, such as `~/Library/Fonts/JetBrainsMono*`, for one family among other fonts: `fonts/JetBrainsMono`.
+
+It also writes both scripts and adds `fonts/**` to `.chezmoiignore`. The original stays where it was, and nothing is
+committed. A name the repo already has, or one Windows can't have, is refused before anything is written. Copying the
+files into `fonts/` yourself does the same, with `fonts/**` in `.chezmoiignore`; HermitCrab warns when it isn't there.
+
+**Removing one** takes it out of the repo, with its entry in the spec, and with the last font the two scripts. It stays
+installed on every machine: delete it in Font Book, or in Windows' Settings › Personalization › Fonts.
 
 ## Where things live
 
@@ -67,6 +126,8 @@ does the job.
   `mise install` when it changes.
 - `.chezmoiscripts/run_onchange_after_install-<runtime>-<installer>.sh.tmpl` (and `.ps1.tmpl` for fnm): the toolchain
   scripts, which read their versions from `hermitcrab.yaml`.
+- `fonts/`: the fonts, a folder or a file for each, and
+  `.chezmoiscripts/run_onchange_after_install-fonts.sh.tmpl` and `.ps1.tmpl`, which install them.
 - `fleet/<hostname>.yaml`: where one machine stands, meaning its manual-step ticks and the last check's
   states. It's committed beside the spec, and rewritten only when a state or tick changes.
 - `brew-index.json` in HermitCrab's cache directory (not the repo): the package search's copy of Homebrew's index. Deleting
@@ -82,6 +143,7 @@ configuration.dsc.yaml
 Brewfile.*
 configuration.*.dsc.yaml
 fleet/**
+fonts/**
 ```
 
 HermitCrab warns when they aren't ignored, and leaves them out of the item list.

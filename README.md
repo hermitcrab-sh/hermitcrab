@@ -3,7 +3,8 @@
 HermitCrab shows, on one screen, whether a machine matches how you want it set up, and fixes what has drifted.
 
 You describe the machine once, in a [chezmoi](https://www.chezmoi.io/) source repo: dotfiles, a Brewfile or WinGet
-configuration, dev toolchains, settings with their own check and apply commands, and the manual steps no tool can do.
+configuration, dev toolchains, fonts, settings with their own check and apply commands, and the manual steps no tool can
+do.
 HermitCrab asks each tool whether the machine is right, groups everything by state (drifted, missing, can't check,
 manual, ok), and when something isn't right, it asks chezmoi to put it right.
 

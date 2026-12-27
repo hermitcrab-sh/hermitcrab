@@ -71,7 +71,7 @@ public sealed class FolderSpecTests
     public void Path_is_for_dotfiles_and_folders_and_folder_only_for_folders()
     {
         Errors(Parse("  - id: s\n    kind: setting\n    check: 'true'\n    path: ~/.zshrc\n"))
-            .Should().Equal("Item `s`: `path` only applies to dotfile and folder items, not setting.");
+            .Should().Equal("Item `s`: `path` only applies to dotfile, folder and font items, not setting.");
         Errors(Parse("  - id: d\n    kind: dotfile\n    path: ~/.zshrc\n    folder: documents\n"))
             .Should().Equal("Item `d`: `folder` only applies to folder items, not dotfile.");
     }

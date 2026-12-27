@@ -41,6 +41,9 @@ public enum AddItemField
     /// <summary>Where a folder item puts it, on Windows.</summary>
     FolderPath,
 
+    /// <summary>The font file or folder to copy into the repo.</summary>
+    FontPath,
+
     /// <summary>The setup stage of a package or a setting.</summary>
     Stage,
 
@@ -115,7 +118,7 @@ public sealed record StageRow(SetupStage Stage)
     public string InUse => string.Join(", ", Stage.InUse);
 }
 
-/// <summary>The Add item screen: a package, toolchain, setting, Windows folder, manual step or wish, without editing <c>hermitcrab.yaml</c>
+/// <summary>The Add item screen: a package, toolchain, setting, Windows folder, font, manual step or wish, without editing <c>hermitcrab.yaml</c>
 /// or a package file by hand.</summary>
 public sealed partial class AddItemViewModel : ObservableObject
 {
@@ -171,6 +174,7 @@ public sealed partial class AddItemViewModel : ObservableObject
             new(this, ItemKind.Setting, OnWindows ? "Windows only. Administrator choices require approval from the item's Enter menu."
                 : $"{OsName} only. Set becomes a chezmoi script: f runs it, and so does chezmoi apply."),
             new(this, ItemKind.Folder, "Windows only: Documents, Downloads and the rest somewhere else; f moves them."),
+            new(this, ItemKind.Font, "Copied into the repo's fonts/, and installed on every Mac and Windows PC; f installs it."),
             new(this, ItemKind.Manual, "A step only you can do, ticked off per machine."),
             new(this, ItemKind.Wish, "Something you'd like set up some day."),
         ];
@@ -208,7 +212,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     public ObservableCollection<Tweak> Matches { get; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsSetting), nameof(ShowsMachineSetting), nameof(ShowsEditableSetting), nameof(ShowsLibrary), nameof(IsToolchain), nameof(IsPackage), nameof(IsFolder), nameof(ShowsId), nameof(ShowsVersion),
+    [NotifyPropertyChangedFor(nameof(IsSetting), nameof(ShowsMachineSetting), nameof(ShowsEditableSetting), nameof(ShowsLibrary), nameof(IsToolchain), nameof(IsPackage), nameof(IsFolder), nameof(IsFont), nameof(ShowsId), nameof(ShowsVersion),
         nameof(ShowsStage), nameof(ShowsSet), nameof(ShowsLaunch), nameof(CheckLabel), nameof(SetLabel),
         nameof(ShowsDestinations), nameof(VersionLabel), nameof(Title), nameof(IdPlaceholder), nameof(Hint))]
     private AddItemKind _kind;
@@ -222,6 +226,9 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     [ObservableProperty]
     private string _folderPath = "";
+
+    [ObservableProperty]
+    private string _fontPath = "";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(InstallerHelp), nameof(InstallerFacts), nameof(VersionLabel), nameof(IsFnm))]
@@ -325,6 +332,10 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     public bool IsFolder => Kind.Kind == ItemKind.Folder;
 
+    public bool IsFont => Kind.Kind == ItemKind.Font;
+
+    public string FontPathPlaceholder => OnWindows ? @"~\Downloads\JetBrainsMono, or a font file" : "~/Library/Fonts/JetBrainsMono*, or a folder or font file";
+
     private string ChosenFolder => (string)Folder.Value;
 
     private bool IsDropbox => ChosenFolder == WindowsFolders.Dropbox;
@@ -340,8 +351,8 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     public string FolderPathPlaceholder => $"C:\\Data\\{WindowsFolders.Display(ChosenFolder)}";
 
-    /// <summary>A package's id is its name in its file, so there's none to type.</summary>
-    public bool ShowsId => !IsPackage;
+    /// <summary>A package's id is its name in its file, and a font's its path in the repo, so there's none to type.</summary>
+    public bool ShowsId => !IsPackage && !IsFont;
 
     /// <summary>Why to choose the highlighted installer, or not.</summary>
     public string? InstallerHelp => ChosenInstall?.Why;
@@ -420,6 +431,7 @@ public sealed partial class AddItemViewModel : ObservableObject
             ItemKind.Package => "Add a package",
             ItemKind.Setting => "Add a setting",
             ItemKind.Folder => "Add a folder",
+            ItemKind.Font => "Add a font",
             ItemKind.Manual => "Add a manual step",
             _ => "Add a wish",
         };
@@ -432,6 +444,7 @@ public sealed partial class AddItemViewModel : ObservableObject
         AddItemField.Destination => "←→ choose · tab move · ↵ add · esc cancel",
         AddItemField.Pair => $"space or ←→ {(PairOn ? "leave it out" : "add it too")} · tab move · ↵ add · esc cancel",
         _ when IsPackage => PackageHint,
+        _ when IsFont => "tab move · ←→ kind · ↵ copy into the repo · esc cancel",
         AddItemField.Library => "↵ or / open the settings library · tab move · esc cancel",
         AddItemField.Kind when ShowsLibrary => "/ settings library · tab move · ←→ kind · ↵ add · esc cancel",
         AddItemField.Runtime or AddItemField.Installer or AddItemField.Folder => "←→ choose · tab move · ↵ add to hermitcrab.yaml · esc cancel",
@@ -507,7 +520,8 @@ public sealed partial class AddItemViewModel : ObservableObject
             || Focus == AddItemField.Version && !ShowsVersion
             || Focus is AddItemField.Package or AddItemField.Destination or AddItemField.Pair && !IsPackage
             || Focus is AddItemField.Folder or AddItemField.FolderPath && !IsFolder
-            || Focus == AddItemField.Id && IsPackage)
+            || Focus == AddItemField.FontPath && !IsFont
+            || Focus == AddItemField.Id && !ShowsId)
         {
             Focus = AddItemField.Note;
         }
@@ -778,6 +792,7 @@ public sealed partial class AddItemViewModel : ObservableObject
             : IsToolchain && IsFnm ? [AddItemField.Kind, AddItemField.Runtime, AddItemField.Installer, AddItemField.FnmDefault, AddItemField.Version, AddItemField.Id, AddItemField.Note]
             : IsToolchain ? [AddItemField.Kind, AddItemField.Runtime, AddItemField.Installer, AddItemField.Version, AddItemField.Id, AddItemField.Note]
             : IsFolder ? [AddItemField.Kind, AddItemField.Folder, AddItemField.FolderPath, AddItemField.Id, AddItemField.Note]
+            : IsFont ? [AddItemField.Kind, AddItemField.FontPath, AddItemField.Note]
             : IsPackage ? [AddItemField.Kind, AddItemField.Package, .. ShowsDestinations ? [AddItemField.Destination] : Array.Empty<AddItemField>(),
                 .. ShowsPair && !PairBlocked ? [AddItemField.Pair] : Array.Empty<AddItemField>(),
                 .. ShowsVersion ? [AddItemField.Version] : Array.Empty<AddItemField>(), AddItemField.Note,
@@ -855,6 +870,7 @@ public sealed partial class AddItemViewModel : ObservableObject
                 : IsToolchain && ChosenInstall is { } install
                 ? await _actions.AddToolchainAsync((string)Runtime.Value, Via(install), Version, Id, Note, install.Variant, IsFnm && FnmDefault)
                 : IsFolder ? await _actions.AddFolderAsync(ChosenFolder, FolderPath, Id, Note)
+                : IsFont ? await _actions.AddFontAsync(FontPath, Note)
                 : await _actions.AddItemAsync(Kind.Kind, Id, Note, Check, Set, _tweak, stage, Launch);
             if (result is null)
             {

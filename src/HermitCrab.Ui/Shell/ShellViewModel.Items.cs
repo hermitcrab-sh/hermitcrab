@@ -209,6 +209,8 @@ public sealed partial class ShellViewModel
             ItemKind.Dotfile => ($"~/{item.Item.Native?.Id ?? item.Id} stays on {here} as it is.", "chezmoi just stops managing it (chezmoi forget)."),
             ItemKind.Setting => ($"The setting stays as it is on {here}.", "HermitCrab just stops checking it."),
             ItemKind.Folder => ($"The folder stays where it is on {here}.", "HermitCrab just stops checking it."),
+            ItemKind.Font when item.Item.Native is { } font => ($"It stays installed on {here}.", $"Its files are deleted from the repo: {font.Id}."),
+            ItemKind.Font => ($"Nothing on {here} changes.", $"Only its entry goes: the repo has no {item.Item.Item.Path}."),
             _ => ($"Nothing on {here} changes.", "HermitCrab just stops listing it."),
         };
         if (afterUninstall)

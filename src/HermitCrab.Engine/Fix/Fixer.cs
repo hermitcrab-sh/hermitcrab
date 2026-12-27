@@ -1,6 +1,7 @@
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Folders;
+using HermitCrab.Engine.Fonts;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
@@ -92,6 +93,7 @@ public sealed record FixOutcome(bool Ok, string Summary, string Output)
 /// <item>A Windows folder: the folders script (<see cref="WindowsFolders.Script"/>), written into the source repo first
 /// when it isn't there, since it reads every folder from the spec and a spec written by hand has no other way to get it.
 /// Dropbox's folder is refused with the steps: only Dropbox moves it.</item>
+/// <item>A font: the fonts script (<see cref="RepoFonts.Script"/>), written first in the same way.</item>
 /// </list>
 /// A plan with both files and scripts is applied in separate chezmoi runs, <c>before_</c> scripts, then the files, then
 /// the other scripts, since chezmoi doesn't keep that order among targets it's named (<see cref="FixStep"/>); the plan's
@@ -169,14 +171,14 @@ public sealed class Fixer
             refused.Add(Refuse(dropbox, DropboxSteps(dropbox.Item.Item.Path!)));
         }
 
-        var scripted = fixable.Where(r => r.Item.Kind is ItemKind.Setting or ItemKind.Package or ItemKind.Toolchain
+        var scripted = fixable.Where(r => r.Item.Kind is ItemKind.Setting or ItemKind.Package or ItemKind.Toolchain or ItemKind.Font
             || r.Item.Item is { Kind: ItemKind.Folder } folder && folder.Folder != WindowsFolders.Dropbox).ToList();
         if (scripted.Count > 0)
         {
             await PlanScriptsAsync(scripted, context, actions, refused, ct).ConfigureAwait(false);
         }
 
-        foreach (var other in fixable.Where(r => r.Item.Kind is not (ItemKind.Dotfile or ItemKind.Setting or ItemKind.Package or ItemKind.Toolchain or ItemKind.Folder)))
+        foreach (var other in fixable.Where(r => r.Item.Kind is not (ItemKind.Dotfile or ItemKind.Setting or ItemKind.Package or ItemKind.Toolchain or ItemKind.Folder or ItemKind.Font)))
         {
             refused.Add(Refuse(other, "Only a person can fix this."));
         }
@@ -503,38 +505,65 @@ public sealed class Fixer
             actions.Add(Rerun(script, setting.Item));
         }
 
-        // Every folder is set by the one script, which reads them all from the spec. A repo without it gets it, written
-        // when the plan is applied.
+        // Every folder is set by the one script, which reads them all from the spec.
         var folders = scripted.Where(r => r.Item.Kind == ItemKind.Folder).ToList();
         if (folders.Count > 0)
         {
-            var target = BackendResults.Combine(context.Target.HomeDirectory, WindowsFolders.TargetName, context.Target);
             var moves = string.Join(", ", folders.Select(f => $"{WindowsFolders.Display(f.Item.Item.Folder)} to {f.Item.Item.Path}"));
-            var after = "Files in the old folders stay where they are; sign out and back in afterwards.";
-            if (scripts.FirstOrDefault(s => string.Equals(s.TargetName, WindowsFolders.TargetName, StringComparison.OrdinalIgnoreCase)) is { } script)
+            await PlanOwnScriptAsync(folders, WindowsFolders.SourcePath, WindowsFolders.TargetName, WindowsFolders.Script(),
+                $"moves {moves}. Files in the old folders stay where they are; sign out and back in afterwards.").ConfigureAwait(false);
+        }
+
+        // So is every font, from the repo's fonts/. One the spec names and fonts/ doesn't have, no script can install.
+        var fonts = new List<ItemResult>();
+        foreach (var font in scripted.Where(r => r.Item.Kind == ItemKind.Font))
+        {
+            if (font.Item.Native is null)
             {
-                actions.Add(Rerun(script, folders[0].Item) with
+                refused.Add(Refuse(font, $"There's no {font.Item.Item.Path} in the repo to install."));
+            }
+            else
+            {
+                fonts.Add(font);
+            }
+        }
+
+        if (fonts.Count > 0)
+        {
+            var os = context.Target.Os;
+            await PlanOwnScriptAsync(fonts, RepoFonts.SourcePath(os), RepoFonts.TargetName(os), RepoFonts.Script(os),
+                $"installs {string.Join(", ", fonts.Select(f => f.Item.Item.Path))} for this user.").ConfigureAwait(false);
+        }
+
+        // One action for items a script HermitCrab writes fixes together. A repo without the script gets it, written when
+        // the plan is applied.
+        async Task PlanOwnScriptAsync(List<ItemResult> items, string sourcePath, string targetName, string text, string does)
+        {
+            var path = BackendResults.Combine(context.SourceDirectory, sourcePath, context.Target);
+            if (scripts.FirstOrDefault(s => string.Equals(s.TargetName, targetName, StringComparison.OrdinalIgnoreCase)) is { } script)
+            {
+                actions.Add(Rerun(script, items[0].Item) with
                 {
-                    Description = $"Re-run {script.SourcePath}, which moves {moves}. {after}",
-                    Items = [.. folders.Select(f => f.Item)],
+                    Description = $"Re-run {script.SourcePath}, which {does}",
+                    Items = [.. items.Select(i => i.Item)],
                 });
             }
-            else if (await context.Transport.ReadFileAsync(BackendResults.Combine(context.SourceDirectory, WindowsFolders.SourcePath, context.Target), ct).ConfigureAwait(false) is not null)
+            else if (await context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false) is not null)
             {
                 // The file is there but chezmoi doesn't run it (ignored, most likely): it's the person's, never overwritten.
-                refused.AddRange(folders.Select(f => Refuse(f,
-                    $"{WindowsFolders.SourcePath} is in the repo, but chezmoi doesn't run it; is it in .chezmoiignore? HermitCrab doesn't write over it.")));
+                refused.AddRange(items.Select(i => Refuse(i,
+                    $"{sourcePath} is in the repo, but chezmoi doesn't run it; is it in .chezmoiignore? HermitCrab doesn't write over it.")));
             }
             else
             {
                 actions.Add(new FixAction(
-                    $"Add {WindowsFolders.SourcePath} to the repo (uncommitted) and run it: it moves {moves}. {after}",
-                    target,
+                    $"Add {sourcePath} to the repo (uncommitted) and run it: it {does}",
+                    BackendResults.Combine(context.Target.HomeDirectory, targetName, context.Target),
                     [],
-                    [.. folders.Select(f => f.Item)])
+                    [.. items.Select(i => i.Item)])
                 {
-                    Writes = [(BackendResults.Combine(context.SourceDirectory, WindowsFolders.SourcePath, context.Target), WindowsFolders.Script())],
-                    Step = StepOf(ChezmoiScript.FromSourcePath(WindowsFolders.SourcePath)!),
+                    Writes = [(path, text)],
+                    Step = StepOf(ChezmoiScript.FromSourcePath(sourcePath)!),
                 });
             }
         }
