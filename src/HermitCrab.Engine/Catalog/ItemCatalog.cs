@@ -17,9 +17,18 @@ public sealed record CatalogItem(SpecItem Item, NativeEntry? Native)
 
     /// <summary>The spec mentions this item (it may also be in a native file).</summary>
     public bool InSpec { get; init; }
+
+    /// <summary>The other OS's package for the same app, which the Brewfile links this one to
+    /// (<see cref="PackageLinks"/>): the WinGet package of a Homebrew item on a Mac or Linux, the Homebrew one of a WinGet
+    /// item on Windows. It has no item of its own in <see cref="ItemCatalogResult.Items"/>; null for an item with no
+    /// link.</summary>
+    public CatalogItem? Linked { get; init; }
 }
 
 /// <summary>Every item, merged, plus what didn't line up.</summary>
+/// <param name="Items">One per app: an item linked to another OS's package stands for both
+/// (<see cref="CatalogItem.Linked"/>).</param>
+/// <param name="Diagnostics">What didn't line up.</param>
 public sealed record ItemCatalogResult(IReadOnlyList<CatalogItem> Items, IReadOnlyList<SpecDiagnostic> Diagnostics);
 
 /// <summary>
@@ -129,7 +138,51 @@ public static class ItemCatalog
             items.Add(new CatalogItem(item, entry));
         }
 
-        return new ItemCatalogResult(items, diagnostics);
+        return new ItemCatalogResult(Link(items, sources, os), diagnostics);
+    }
+
+    /// <summary>
+    /// Folds each pair the Brewfile links (<see cref="PackageLinks"/>) into one item: this OS's package, with the other
+    /// OS's as its <see cref="CatalogItem.Linked"/>. On Windows that's the WinGet item, elsewhere the Homebrew one. Each
+    /// keeps its own id, so fleet files, notes and spec entries name it as before. Only a formula's or cask's link counts,
+    /// to a WinGet package the repo lists (a toolchain's WinGet resource isn't one), and each package is in one pair at
+    /// most, the first line's. Without an OS (tests that don't care which) nothing is folded.
+    /// </summary>
+    private static List<CatalogItem> Link(List<CatalogItem> items, IReadOnlyList<NativeSource> sources, TargetOs? os)
+    {
+        if (os is not { } here)
+        {
+            return items;
+        }
+
+        var winget = new Dictionary<string, CatalogItem>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in items.Where(i => i is { Kind: ItemKind.Package, Item.Backend: PackageBackend.Winget, Native: not null }))
+        {
+            winget.TryAdd(item.Native!.Id, item);
+        }
+
+        var brewfiles = sources.Where(s => s.Kind == NativeSourceKind.Brewfile).SelectMany(s => s.Entries).ToList();
+        var pairs = new Dictionary<CatalogItem, CatalogItem>(ReferenceEqualityComparer.Instance);
+        var folded = new HashSet<CatalogItem>(ReferenceEqualityComparer.Instance);
+        foreach (var brew in items.Where(i => i is { Kind: ItemKind.Package, Item.Backend: PackageBackend.Brew, Native.Subtype: null or "brew" or "cask" }))
+        {
+            // The line the item is checked against first, then any other file's line for it.
+            var link = brew.Native!.Link
+                ?? brewfiles.FirstOrDefault(e => e.Link is not null && e.Subtype == brew.Native.Subtype && Matches(brew.Item, e))?.Link;
+            if (link is null || !winget.TryGetValue(link, out var package) || folded.Contains(package))
+            {
+                continue;
+            }
+
+            var (main, other) = here == TargetOs.Windows ? (package, brew) : (brew, package);
+            pairs[main] = other;
+            folded.Add(package);
+            folded.Add(brew);
+        }
+
+        return [.. items
+            .Where(i => !folded.Contains(i) || pairs.ContainsKey(i))
+            .Select(i => pairs.TryGetValue(i, out var other) ? i with { Linked = other } : i)];
     }
 
     /// <summary>A toolchain whose choice is an entry in a native file stands for that entry, so the file's own backend

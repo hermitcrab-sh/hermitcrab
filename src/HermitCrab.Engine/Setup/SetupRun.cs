@@ -452,11 +452,11 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
 
         // Homebrew on Linux only when the Brewfile has something for it, which only the repo says. Without it the Brewfile's
         // packages are left, and the check says why.
-        if (await Prerequisites.DetectLinuxHomebrewAsync(transport, target, workspace.Items, workspace.Profile, ct).ConfigureAwait(false) is { IsComplete: false } brew)
+        if (await Prerequisites.DetectLinuxHomebrewAsync(transport, target, workspace.AllItems, workspace.Profile, ct).ConfigureAwait(false) is { IsComplete: false } brew)
         {
             host.Say("");
             await OfferAsync(brew, "== Homebrew, for the Brewfile's Linux packages", options.Yes,
-                async c => await Prerequisites.DetectLinuxHomebrewAsync(transport, target, workspace.Items, workspace.Profile, c).ConfigureAwait(false) ?? new PrerequisitePlan([]),
+                async c => await Prerequisites.DetectLinuxHomebrewAsync(transport, target, workspace.AllItems, workspace.Profile, c).ConfigureAwait(false) ?? new PrerequisitePlan([]),
                 ct).ConfigureAwait(false);
         }
         var renames = await ScriptOrder.FindAsync(transport, target, source, ct).ConfigureAwait(false);
@@ -638,7 +638,7 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
     private async Task<(string Note, ShellPlan Plan)?> ShellAsync(Workspace workspace, string source, SetupOptions options, CancellationToken ct)
     {
         var target = workspace.Context.Target;
-        var plan = await ShellSetup.PlanAsync(transport, target, source, workspace.Items, workspace.Profile, ct).ConfigureAwait(false);
+        var plan = await ShellSetup.PlanAsync(transport, target, source, workspace.AllItems, workspace.Profile, ct).ConfigureAwait(false);
         if (plan.IsEmpty)
         {
             return null;

@@ -27,6 +27,10 @@ public sealed record ItemPages(string? Page, string? Homepage)
     /// <summary>The package manager's page about the item (formulae.brew.sh, npm, mise's registry), when there is one;
     /// null when <see cref="Page"/> is the project's own site.</summary>
     public string? PackagePage => PageIsSite ? null : Page;
+
+    /// <summary>A Homebrew package's homepage isn't known only because HermitCrab has no cached copy of Homebrew's index:
+    /// <see cref="BrewIndexWarmer"/> can fetch it, and a lookup after that has the homepage.</summary>
+    public bool WantsBrewIndex { get; init; }
 }
 
 /// <summary>
@@ -80,13 +84,34 @@ public static class PackagePages
         var page = PageFor(item, os);
         var site = item.Kind == ItemKind.Toolchain
             || item is { Kind: ItemKind.Package, Item.Backend: PackageBackend.Mise } && page is not null && !IsMiseRegistryPage(page);
-        return new ItemPages(page, null) { PageIsSite = site };
+        var pages = new ItemPages(page, null) { PageIsSite = site };
+
+        // A WinGet package has no page of its own; the Homebrew package linked to it has one on formulae.brew.sh.
+        return page is null && item.Linked is { } other ? PagesFor(other, os) : pages;
     }
 
-    /// <summary><see cref="PageFor"/>, plus what needs asking: a WinGet package's homepage (<c>winget show</c>), which
-    /// becomes its <see cref="ItemPages.Page"/>, and a Homebrew package's homepage from HermitCrab's cached copy of
-    /// Homebrew's index, when there is one. Never throws for a lookup that fails: it returns what it has.</summary>
+    /// <summary><see cref="PageFor"/>, plus what needs asking: a WinGet package's homepage (its manifest as pairing cached
+    /// it, else <c>winget show</c> on Windows), which becomes its <see cref="ItemPages.Page"/>, and a Homebrew package's
+    /// homepage from HermitCrab's cached copy of Homebrew's index, when there is one. For an item linked to another OS's
+    /// package (<see cref="CatalogItem.Linked"/>) whose own homepage isn't known, the other's, from the same caches.
+    /// Nothing is downloaded. Never throws for a lookup that fails: it returns what it has.</summary>
     public static async Task<ItemPages> LookUpAsync(CatalogItem item, CheckContext context, CancellationToken ct = default)
+    {
+        var own = await OwnPagesAsync(item with { Linked = null }, context, ask: true, ct).ConfigureAwait(false);
+        if (item.Linked is not { } other || own.Site is not null)
+        {
+            return own;
+        }
+
+        // The other OS's side is only read from what's cached: winget show is this OS's, and may not be here at all.
+        var theirs = await OwnPagesAsync(other, context, ask: false, ct).ConfigureAwait(false);
+        var page = own.Page ?? theirs.PackagePage;
+        var homepage = theirs.Site is { } site && !Same(site, page ?? "") ? site : null;
+        return new ItemPages(page, homepage) { PageIsSite = own.Page is not null && own.PageIsSite, WantsBrewIndex = own.WantsBrewIndex || theirs.WantsBrewIndex };
+    }
+
+    // The item's own pages; `ask` lets a WinGet package's be asked of winget itself when the cache doesn't have it.
+    private static async Task<ItemPages> OwnPagesAsync(CatalogItem item, CheckContext context, bool ask, CancellationToken ct)
     {
         var pages = PagesFor(item, context.Target.Os);
         var page = pages.Page;
@@ -99,14 +124,14 @@ public static class PackagePages
         switch (item.Item.Backend)
         {
             case PackageBackend.Winget:
-                return await WingetHomepageAsync(name, context, ct).ConfigureAwait(false) is { } site
-                    ? new ItemPages(site, null) { PageIsSite = true }
-                    : ItemPages.None;
+                var site = await CachedWingetHomepageAsync(name, context, ct).ConfigureAwait(false)
+                    ?? (ask ? await WingetHomepageAsync(name, context, ct).ConfigureAwait(false) : null);
+                return site is not null ? new ItemPages(site, null) { PageIsSite = true } : ItemPages.None;
 
             // Only a package with a page on formulae.brew.sh is in the index: a third-party tap's may share a name with one.
             case PackageBackend.Brew when page?.StartsWith(FormulaPages, StringComparison.Ordinal) == true:
-                var homepage = await BrewHomepageAsync(ShortName(name), page.StartsWith(FormulaPages + "cask/", StringComparison.Ordinal), context, ct).ConfigureAwait(false);
-                return pages with { Homepage = Same(homepage, page) ? null : homepage };
+                var (homepage, cached) = await BrewHomepageAsync(ShortName(name), page.StartsWith(FormulaPages + "cask/", StringComparison.Ordinal), context, ct).ConfigureAwait(false);
+                return pages with { Homepage = Same(homepage, page) ? null : homepage, WantsBrewIndex = !cached };
 
             default:
                 return pages;
@@ -215,7 +240,8 @@ public static class PackagePages
     /// <summary>The homepage HermitCrab's cached copy of Homebrew's index gives the formula or cask, however old the
     /// cache; null when there's no cache or it doesn't list it. The cache is the search's (<see cref="BrewSearchSource"/>),
     /// read here and never downloaded or refreshed. It's read and parsed once per workspace, not on every selection.</summary>
-    private static async Task<string?> BrewHomepageAsync(string name, bool cask, CheckContext context, CancellationToken ct)
+    // The homepage, and whether there was a cached index to look in.
+    private static async Task<(string? Homepage, bool Cached)> BrewHomepageAsync(string name, bool cask, CheckContext context, CancellationToken ct)
     {
         var loading = BrewHomepages.GetValue(context, c => LoadBrewHomepagesAsync(c));
         var homepages = await loading.WaitAsync(ct).ConfigureAwait(false);
@@ -225,10 +251,59 @@ public static class PackagePages
             BrewHomepages.Remove(context);
         }
 
-        return homepages is not null && homepages.TryGetValue((cask, name), out var homepage) ? homepage : null;
+        return (homepages is not null && homepages.TryGetValue((cask, name), out var homepage) ? homepage : null, homepages is not null);
     }
 
     private static readonly ConditionalWeakTable<CheckContext, Task<Dictionary<(bool Cask, string Name), string>?>> BrewHomepages = new();
+
+    /// <summary>The homepage (WinGet's <c>PackageUrl</c>) of the newest manifest pairing has cached for <paramref name="id"/>
+    /// (<see cref="WingetManifests"/>), however old; null when there's no cache or it doesn't have one. Read once per
+    /// workspace, never downloaded, and held to what a downloaded manifest's URL is, since anyone could have edited it.</summary>
+    private static async Task<string?> CachedWingetHomepageAsync(string id, CheckContext context, CancellationToken ct)
+    {
+        var homepages = await WingetHomepages.GetValue(context, LoadWingetHomepagesAsync).WaitAsync(ct).ConfigureAwait(false);
+        if (homepages is null)
+        {
+            WingetHomepages.Remove(context);   // pairing may write the cache later in this session
+        }
+
+        return homepages is not null && homepages.TryGetValue(id, out var homepage) ? homepage : null;
+    }
+
+    private static readonly ConditionalWeakTable<CheckContext, Task<Dictionary<string, string>?>> WingetHomepages = new();
+
+    private static async Task<Dictionary<string, string>?> LoadWingetHomepagesAsync(CheckContext context)
+    {
+        var path = BackendResults.Combine(HermitCrabCache.Directory(context.Target), WingetManifests.CacheName, context.Target);
+        WingetManifestFile? file;
+        try
+        {
+            file = await context.Transport.ReadFileAsync(path).ConfigureAwait(false) is { } json
+                ? JsonSerializer.Deserialize(json, WingetManifestJsonContext.Default.WingetManifestFile)
+                : null;
+        }
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+
+        if (file is not { Format: WingetManifests.CacheFormat, Manifests: { } manifests })
+        {
+            return null;
+        }
+
+        // The cache keeps the newest last.
+        var homepages = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var manifest in manifests)
+        {
+            if (manifest?.Id is { } id && WingetManifests.WebUrl(manifest.Homepage) is { } homepage)
+            {
+                homepages[id] = homepage;
+            }
+        }
+
+        return homepages;
+    }
 
     // Every formula's and cask's homepage by its name, and by its other names where its own isn't taken: the first
     // listed wins, as a lookup by name and then by other names would find it.

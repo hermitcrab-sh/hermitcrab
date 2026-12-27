@@ -137,8 +137,14 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
         });
     }
 
-    // What only asking tells: a WinGet package's homepage (winget show), a formula's own homepage.
-    private async Task LoadPagesAsync(ItemViewModel item, CancellationToken ct)
+    /// <summary>Fetches Homebrew's index in the background, once a session, when a Homebrew package's homepage isn't
+    /// known only because nothing has cached it (<see cref="ItemPages.WantsBrewIndex"/>); then the homepage is filled in
+    /// for the item if it's still the one shown. Null, as in tests, fetches nothing.</summary>
+    public BrewIndexWarmer? BrewIndex { get; set; }
+
+    // What only asking tells: a WinGet package's homepage (winget show), a formula's own homepage. `warm` lets a miss
+    // for want of Homebrew's index start fetching it, and look again once it's here.
+    private async Task LoadPagesAsync(ItemViewModel item, CancellationToken ct, bool warm = true)
     {
         ItemPages pages;
         try
@@ -150,15 +156,39 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
             return;
         }
 
-        if (!ct.IsCancellationRequested)
+        if (ct.IsCancellationRequested)
         {
-            ui.Post(() =>
+            return;
+        }
+
+        ui.Post(() =>
+        {
+            if (!ct.IsCancellationRequested)
             {
-                if (!ct.IsCancellationRequested)
-                {
-                    Pages = pages;   // not a lookup for the item before, posted before the selection moved
-                }
-            });
+                Pages = pages;   // not a lookup for the item before, posted before the selection moved
+            }
+        });
+
+        // Started after that post, so the lookup it ends in is posted after this one.
+        if (warm && pages.WantsBrewIndex && BrewIndex is { } index)
+        {
+            _ = FillHomepageAsync(item, index, ct);
+        }
+    }
+
+    // The pane never waits for the index: it's shown as it is, and looked up again once the index is cached, for the
+    // same selection only (ct is cancelled when it moves on).
+    private async Task FillHomepageAsync(ItemViewModel item, BrewIndexWarmer index, CancellationToken ct)
+    {
+        try
+        {
+            if (await index.LoadAsync(workspace.Context).WaitAsync(ct).ConfigureAwait(false))
+            {
+                await LoadPagesAsync(item, ct, warm: false).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
         }
     }
 
@@ -200,7 +230,13 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
             ("os", spec.Os.Count == 0 ? "all" : string.Join(", ", spec.Os.Select(Name))),
         };
 
-        if (item.Item.Native is { } native)
+        if (item.Item.Linked is { } linked)
+        {
+            // The same app on each OS, this one's first: "windows  winget Amazon.AWSCLI · configuration.dsc.yaml".
+            facts.Add(Linked(item.Item));
+            facts.Add(Linked(linked));
+        }
+        else if (item.Item.Native is { } native)
         {
             facts.Add(("source", native.Id));
         }
@@ -250,6 +286,11 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
         var native = item.Item.Native;
         var version = item.Result?.Version;
         var plan = new List<(string, string)> { ("source", Source(item.Item)) };
+        if (item.Item.Linked is { } linked)
+        {
+            plan.Add(("linked", $"{Source(linked)}, for {(linked.Item.Backend == PackageBackend.Winget ? "Windows" : "macOS and Linux")}"));
+        }
+
         AddPages(plan);
         if (spec.Kind == ItemKind.Toolchain && RuntimeCatalog.Find(spec.Runtime)?.Installer(spec, workspace.Context.Target.Os) is { } install)
         {
@@ -397,10 +438,23 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
     private string Format(DateTimeOffset at) =>
         TimeZoneInfo.ConvertTime(at, clock.LocalTimeZone).ToString("MMM d HH:mm", CultureInfo.InvariantCulture);
 
+    // A WinGet package's page is its homepage (WinGet has no site of its own), and says so.
     private void AddPages(List<(string, string)> lines)
     {
-        AddIf(lines, "page", Pages.Page);
+        AddIf(lines, Pages.PageIsSite && Item?.Kind == ItemKind.Package ? "homepage" : "page", Pages.Page);
         AddIf(lines, "homepage", Pages.Homepage);
+    }
+
+    // One OS's package of a linked pair: the OS it's for, then the entry and its file.
+    private (string, string) Linked(CatalogItem package)
+    {
+        var os = package.Item.Backend == PackageBackend.Winget ? "windows" : workspace.Context.Target.Os == TargetOs.Linux ? "linux" : "mac";
+        var entry = package.Native is { } native
+            ? package.Item.Backend == PackageBackend.Winget
+                ? $"winget {native.Id} · {native.File ?? Workspace.WingetConfigurationName}"
+                : $"{native.Subtype ?? "brew"} \"{native.Id}\" · {native.File ?? Workspace.BrewfileName}"
+            : package.Id;
+        return (os, entry);
     }
 
     private static void AddIf(List<(string, string)> facts, string key, string? value)

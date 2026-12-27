@@ -53,6 +53,7 @@ public sealed partial class StatusViewModel : ObservableObject
         Groups = [.. DisplayGroups.Order.Select(g => new GroupViewModel(g, g != DisplayGroup.Ok || _options.ShowOkExpanded))];
         Rows = new ReadOnlyObservableCollection<IStatusRow>(_rows);
         Items = [.. workspace.Items.Select(i => new ItemViewModel(i))];
+        BackendColumnWidth = Items.Any(i => i.Item.Linked is not null) ? 13 : 9;
         foreach (var item in Items)
         {
             _byItem[item.Item] = item;
@@ -112,6 +113,10 @@ public sealed partial class StatusViewModel : ObservableObject
     public IReadOnlyList<GroupViewModel> Groups { get; }
 
     public IReadOnlyList<ItemViewModel> Items { get; }
+
+    /// <summary>The list's source column, in characters: 9, or 13 when an item is linked to another OS's package, for
+    /// its "winget + brew".</summary>
+    public double BackendColumnWidth { get; }
 
     public DetailViewModel Detail { get; }
 
@@ -826,7 +831,7 @@ public sealed partial class StatusViewModel : ObservableObject
     // The group is kept when the grouping changes, so one the user closed stays closed if they come back to it.
     private GroupViewModel ListGroupFor(ItemViewModel item)
     {
-        var (order, title, label) = Options.GroupBy == GroupBy.Kind ? KindGroup(item.Kind) : BackendGroup(item.BackendLabel);
+        var (order, title, label) = Options.GroupBy == GroupBy.Kind ? KindGroup(item.Kind) : BackendGroup(item.BackendName);
         var key = (Options.GroupBy, title);
         if (!_otherGroups.TryGetValue(key, out var group))
         {

@@ -771,8 +771,9 @@ is used only when it installs here (`RepoActions.OtherOs` is null for it), and g
 result would, with the original, the match's publisher and homepage, and its reason, and with no other-OS pair offered:
 the original is that. Its file is this OS's for the same machines as the original's (`RepoActions.CounterpartDestination`,
 the same rule as a pair's): the shared file's package goes in the shared file, a profile's in that profile's file, whatever
-this machine's profile is. The original stays. When the repo lists the match already, the form says which file has it,
-and the add refuses it as any listed package. With no match the search opens on `Counterparts.PlainName` (a tap's
+this machine's profile is. The original stays, and the two are linked (below), so they show as one item. When the repo
+lists the match already, the form says which file has it, and ↵ writes only the link (`RepoActions.LinksOnly`); the same
+when the person picks a listed package in that search. With no match the search opens on `Counterparts.PlainName` (a tap's
 formula by its own name, a WinGet id without its publisher) and says no package is clearly the same app, or that it
 couldn't look; esc there closes the Add screen, since the form was never shown. What the person does while it looks wins:
 a search they open or a package they pick isn't replaced by a late answer.
@@ -814,6 +815,62 @@ couldn't look. Nothing is written until `a`, which sends the ready ones and the 
 together, so a refusal leaves every file as it was, and reports how many were found, to choose from, not found and
 skipped. Each counterpart goes in the file for its original's machines, so there's no For row. Opening the review puts
 What's next's step aside until HermitCrab starts again; `E` and the Enter menu still open it.
+
+### Linked packages: one item for both OSes
+
+A Homebrew package and a WinGet package for the same app are linked by a comment on the Brewfile line:
+
+```ruby
+brew "awscli" # winget: Amazon.AWSCLI
+```
+
+It's a comment because both files are other tools' and the spec loader refuses keys it doesn't know: `brew bundle`
+ignores it, and every version of HermitCrab still reads the file. `BrewfileParser` reads it into `NativeEntry.Link` with
+`PackageLinks.Read`: a `winget:` token anywhere in the line's comment (after other text, or after a `;`), its id only when
+it's written like a package name (`PackageRef.IsWritable`, at most 128 characters), since the file is untrusted. A `#`
+inside the quotes isn't a comment.
+
+**Reading.** `ItemCatalog.Build` folds each linked pair into one `CatalogItem`, given the OS it's for. On Windows the
+WinGet item is the item and the Homebrew one its `Linked`; on a Mac or Linux the other way round. So the item has this OS's
+real state, and the other OS's package has no row of its own and isn't counted under "can't check here". A link whose
+WinGet package isn't in the repo is no link. A WinGet package links to one Homebrew package: when two lines name it, the
+first wins and the second is an ordinary item. Item ids don't change, so the fleet file and `hermitcrab status` key the
+item as before; the folded item isn't checked, and `FleetState.WithResults` leaves it out.
+
+`Workspace.Items` is the listed set, one per app. `Workspace.AllItems` adds the linked items, for questions about what the
+repo holds: whether a package is listed (`RepoActions.AlreadyListed`, the search's marks), the specs that removing an
+item leaves, profiles, setup's Linux Homebrew and shell lines. `ForeignPackages` reads `Items`, so a linked Homebrew
+package isn't offered `e` on Windows.
+
+What shows it: the source column says both (`winget + brew` on Windows, `brew + winget` on a Mac), and `backend:` in the
+filter matches either. The detail pane lists each side with its file (`windows  winget Amazon.AWSCLI · configuration.dsc.yaml`,
+`mac  brew "awscli" · Brewfile`) and the homepage. `PackagePages` looks up the item's own page as before; when it has no
+site, it takes the linked side's from caches only (Homebrew's index, `winget-manifests.json`), so the pane never waits.
+On a machine that has never cached Homebrew's index (a freshly set-up PC, where only the search would fetch it), the
+lookup says so (`ItemPages.WantsBrewIndex`), and the pane starts `BrewIndexWarmer`: the search's own download and cache,
+in the background, at most once a session. When it lands, the pane looks the item up again and fills in the homepage,
+only if that item is still the one shown. A download that fails shows nothing and isn't tried again that session. WinGet
+manifests are never fetched for browsing: the ones pairing cached are enough. The Repo pane keeps both files and marks the other side's. The Spec tab still shows each file as
+written, with both sides' lines on the band. `status --json` adds `"linked": {id, backend, file}`.
+
+**Writing.** A link is written only from something the person confirmed (`PackageAddition.Counterpart`): a package added
+with its other OS's pair, on the form or in a list; `e` on another OS's package and ↵; or `e` when the repo lists the
+match already, where ↵ writes only the link. `RepoActions.AddPackagesAsync` writes links after the packages
+(`RepoActions.LinkAsync`), on the Brewfile line as the batch leaves it, so a failed link leaves every file as it was. Both
+packages have to be in the repo once the batch is written. In a batch a link is one to one, as the catalog reads it: when
+two rows share a pair, only the first is linked.
+
+`PackageLinks.WithLink` edits the line's text, never the file around it: with no comment it appends ` # winget: <id>`; a
+link already there gets the new id; any other comment keeps its text and gets `; winget: <id>` after it. CRLF stays CRLF.
+The result is read back (the same declarations, and only that line's link changed) before it's written, and never
+committed. `PackageLinks.WithoutLink` takes it off again, dropping the comment when the link was all it held.
+
+**Removing.** Removing a linked item asks which: `y` takes out only this OS's package, `b` both, and no is the default as
+ever; the question names the package that would stay. `RepoActions.RemoveAsync(item, withLinked)` works out every file
+first and writes all of them or none, as any removal does. With both, each side leaves its own file, and its spec entry
+if it has one. With only this OS's on Windows, the Brewfile line stays and loses its link (`PackageLinks.WithoutLink`,
+which keeps the rest of the comment and the line endings); on a Mac or Linux, the Brewfile line goes and the link with
+it. Either way the other OS's package is an item of its own again, and the summary says where it stays and for which OS.
 
 ## Item states
 
@@ -1556,6 +1613,8 @@ HermitCrab warns when they aren't ignored, and leaves them out of the item list.
 - **`Fixer`** turns drifted and missing items into `chezmoi apply` runs.
 - **`Uninstalls.For`** says how one installed package or toolchain comes off the machine; **`Uninstaller`** runs that,
   with the terminal, only when a person has confirmed it. Nothing else calls them.
+- **`PackageLinks`** reads and writes the `# winget:` comment that links a Brewfile line to a WinGet package;
+  **`ItemCatalog`** folds the two into one item, `CatalogItem.Linked`.
 - **`PackageSearch`** runs each **`IPackageSource`** (`BrewSearchSource`, `WingetSearchSource`, `MiseSearchSource`) at
   once and marks what the repo lists; **`RepoActions.AddPackageAsync`** writes what was picked.
 - **`FolderExclusions`** is `hermitcrab exclude` on a Mac: `tmutil` for backups, and **`MacSpotlightPrivacy`** for search.

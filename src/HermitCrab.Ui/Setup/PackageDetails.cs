@@ -36,14 +36,23 @@ public sealed class PackageDetails(PackageHit package, TargetOs os, string pageK
     public string? Page => RepoActions.PageFor(package, os);
 
     /// <summary>The page without its scheme: <c>formulae.brew.sh/formula/ripgrep</c>.</summary>
-    public string? Link => Page is { } url
-        ? url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? url["https://".Length..]
-        : url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? url["http://".Length..] : url
-        : null;
+    public string? Link => Page is { } url ? Bare(url) : null;
+
+    /// <summary>The project's homepage as its index gives it, when that isn't <see cref="Page"/>: a formula's own site
+    /// beside its page on formulae.brew.sh. Null when the index has none (WinGet's search gives none) or it's the
+    /// page.</summary>
+    public string? Homepage => Uri.TryCreate(package.Homepage?.Trim(), UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http"
+        && package.Homepage!.Trim() is var home && !string.Equals(home.TrimEnd('/'), Page?.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)
+            ? home
+            : null;
 
     public bool HasPage => Page is not null;
 
     public string PageKey => pageKey;
+
+    private static string Bare(string url) =>
+        url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? url["https://".Length..]
+        : url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? url["http://".Length..] : url;
 
     /// <summary>
     /// <see cref="Title"/> in <paramref name="width"/> columns. The installs come last but are never what's cut: a long
@@ -61,8 +70,32 @@ public sealed class PackageDetails(PackageHit package, TargetOs os, string pageK
         return width - tail.Length is var room && room > 0 ? Trim(lead, room) + tail : Trim(installs, width);
     }
 
-    /// <summary>The page in <paramref name="width"/> columns, its middle cut out (<see cref="AddItemViewModel.TrimMiddle"/>).</summary>
-    public string FitLink(int width) => Link is { } link ? AddItemViewModel.TrimMiddle(link, Math.Max(0, width)) : "";
+    /// <summary>The page in <paramref name="width"/> columns, its middle cut out (<see cref="AddItemViewModel.TrimMiddle"/>),
+    /// then the homepage when there's one: <c>formulae.brew.sh/formula/awscli · aws.amazon.com/cli</c>. Short of room, each
+    /// loses its middle, the homepage keeping at least half.</summary>
+    public string FitLink(int width)
+    {
+        width = Math.Max(0, width);
+        if (Link is not { } link)
+        {
+            return "";
+        }
+
+        var home = Homepage is { } homepage ? Bare(homepage) : null;
+        var room = width - Separator.Length;
+        if (home is null || room < 2)
+        {
+            return AddItemViewModel.TrimMiddle(link, width);
+        }
+
+        if (link.Length + home.Length <= room)
+        {
+            return link + Separator + home;
+        }
+
+        var homeRoom = Math.Min(home.Length, Math.Max(room / 2, room - link.Length));
+        return AddItemViewModel.TrimMiddle(link, room - homeRoom) + Separator + AddItemViewModel.TrimMiddle(home, homeRoom);
+    }
 
     internal static string Named(PackageHit hit) => hit.Name.Equals(hit.Id, StringComparison.OrdinalIgnoreCase) ? hit.Id : $"{hit.Name} ({hit.Id})";
 

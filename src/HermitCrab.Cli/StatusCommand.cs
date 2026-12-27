@@ -139,6 +139,16 @@ internal static class StatusCommand
                 json.WriteString("note", note);
             }
 
+            // The other OS's package for the same app, which has no item of its own.
+            if (result.Item.Linked is { Native: { } linked } other)
+            {
+                json.WriteStartObject("linked");
+                json.WriteString("id", other.Id);
+                json.WriteString("backend", other.Item.Backend?.ToString().ToLowerInvariant());
+                json.WriteString("file", linked.File ?? (other.Item.Backend == PackageBackend.Winget ? Workspace.WingetConfigurationName : Workspace.BrewfileName));
+                json.WriteEndObject();
+            }
+
             if (result.Version is { } version)
             {
                 json.WriteString("installed", version.Installed);

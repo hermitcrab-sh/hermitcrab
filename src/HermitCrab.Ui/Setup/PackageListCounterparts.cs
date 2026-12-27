@@ -26,6 +26,11 @@ public sealed partial class PackageListRow
     /// <summary>To be marked as having no version for this OS when the list is added (n).</summary>
     public bool Marked { get; internal set; }
 
+    /// <summary>Already listed, and a links it to the original (<see cref="PackageAddition.Counterpart"/>): the repo has
+    /// this OS's package, so the two show as one item without either being added again.</summary>
+    internal bool Links => State == PackageRowState.AlreadyListed && Original is { } original && Main is { } main
+        && RepoActions.CanLink(main.Ref, original.Package);
+
     /// <summary>Nothing picked, and both pairing and the name search looked everywhere and found nothing: what N marks.</summary>
     internal bool FoundNothing => Main is null && Looked && Match is { Candidates.Count: 0, Complete: true };
 }
@@ -57,12 +62,17 @@ public sealed partial class PackageListViewModel
 
     private string CounterpartHint =>
         $"↑↓ move · ↵ choose · e edit · x skip · n no {OsName} version\n"
-        + string.Join(" · ", new[] { "N mark all not found", CouldntLook.Count > 0 && !IsSearching ? "r look again" : null, $"a add {ReadyCount}{MarkCount}", IsSearching ? "esc stop" : "esc close" }.OfType<string>());
+        + string.Join(" · ", new[] { "N mark all not found", CouldntLook.Count > 0 && !IsSearching ? "r look again" : null, $"a add {ReadyCount}{MarkCount}{LinkCount}", IsSearching ? "esc stop" : "esc close" }.OfType<string>());
 
     // The rows that couldn't be looked up, and aren't left out or marked: what r looks for again.
     private List<PackageListRow> CouldntLook => [.. Rows.Where(r => r.State == PackageRowState.CouldNotLook)];
 
     private string MarkCount => Rows.Count(r => r.State == PackageRowState.Marked) is var n and > 0 ? $", mark {n}" : "";
+
+    private string LinkCount => LinkRows.Count is var n and > 0 ? $", link {n}" : "";
+
+    // The rows a links to their originals without adding anything: this OS's package is in the repo already.
+    private List<PackageListRow> LinkRows => [.. Rows.Where(r => r.Links)];
 
     // Not rows: the packages left out before anything was looked up.
     private IEnumerable<string> LeftOutCounts => !IsCounterparts ? []
@@ -250,7 +260,8 @@ public sealed partial class PackageListViewModel
     {
         var ready = Rows.Where(r => r.IsReady).ToList();
         var marks = Rows.Where(r => r.State == PackageRowState.Marked).Select(r => r.Original!).ToList();
-        if (ready.Count == 0 && marks.Count == 0)
+        var links = LinkRows;
+        if (ready.Count == 0 && marks.Count == 0 && links.Count == 0)
         {
             Problem = Rows.Any(r => r.State == PackageRowState.NeedsChoice)
                 ? "Nothing is ready to add: ↵ on a package that needs a choice shows what was found."
@@ -258,7 +269,10 @@ public sealed partial class PackageListViewModel
             return;
         }
 
-        var additions = ready.SelectMany(r => r.Packages.Select(p => new PackageAddition(p, DestinationFor(r, p)))).ToList();
+        // Each found package is linked to its original, and one the repo lists already is only linked.
+        var additions = ready.SelectMany(r => r.Packages.Select(p => new PackageAddition(p, DestinationFor(r, p)) { Counterpart = LinkTo(r, p) }))
+            .Concat(links.Select(r => new PackageAddition(r.Main!, DestinationFor(r, r.Main!)) { Counterpart = r.Original!.Package }))
+            .ToList();
         Problem = null;
         IsBusy = true;
         try
@@ -306,6 +320,9 @@ public sealed partial class PackageListViewModel
         var left = LeftOutCounts.ToList();
         return $"Of {Rows.Count}: {string.Join(", ", parts)}{(left.Count == 0 ? "" : $"; {string.Join(", ", left)}")}.";
     }
+
+    private static PackageRef? LinkTo(PackageListRow row, PackageHit package) =>
+        row.Original is { } original && RepoActions.CanLink(package.Ref, original.Package) ? original.Package : null;
 
     // Where a counterpart goes: the original's machines' file for its package manager, or why it can't go there yet.
     private (PackageDestination? Destination, string? Problem) Placement(ForeignPackage original, PackageHit package) =>

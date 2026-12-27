@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.Input;
+using HermitCrab.Engine;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Setup;
@@ -16,6 +17,9 @@ public sealed partial class ShellViewModel
 {
     /// <summary>Takes an item out of the spec repo and loads it again; nothing on the machine changes. Null when the host can't.</summary>
     public Func<CatalogItem, Task>? RemoveItem { get; set; }
+
+    /// <summary>Takes a linked package out with the other OS's package it's linked to; null where the host can't.</summary>
+    public Func<CatalogItem, Task>? RemoveLinked { get; set; }
 
     /// <summary>Uninstalls with a terminal, where a password prompt can reach the person: the host's terminal pane, or the
     /// plain terminal it hands over. Null when the host can't. Only <see cref="AskUninstall"/>'s yes calls it.</summary>
@@ -206,11 +210,36 @@ public sealed partial class ShellViewModel
             what = item.Kind == ItemKind.Setting ? "Kept in the spec, the next apply sets it again." : "Kept in the spec, the next apply installs it again.";
         }
 
+        if (item.Item.Linked is { } linked && item.Kind == ItemKind.Package && RemoveLinked is { } removeBoth)
+        {
+            AskRemoveLinked(item, linked, what, more, afterUninstall, remove, removeBoth);
+            return;
+        }
+
         Ask(new Question(afterUninstall ? $"Also remove {item.Id} from the spec?" : $"Remove {item.Id} from your spec?", what, "remove",
             () => remove(item.Item))
         {
             Footer = "Only the spec changes, uncommitted until you save it.",
             Details = [more],
+        });
+    }
+
+    /// <summary>A package linked to another OS's: y takes out only this OS's, which unlinks the other; b both. No is the
+    /// default, as ever. The question names the one that stays.</summary>
+    private void AskRemoveLinked(ItemViewModel item, CatalogItem linked, string what, string more, bool afterUninstall,
+        Func<CatalogItem, Task> remove, Func<CatalogItem, Task> removeBoth)
+    {
+        var winget = linked.Item.Backend == PackageBackend.Winget;
+        var other = linked.Native is { } native ? (winget ? native.Id : $"{native.Subtype ?? "brew"} \"{native.Id}\"") : linked.Id;
+        var otherFile = linked.Native?.File ?? (winget ? Workspace.WingetConfigurationName : Workspace.BrewfileName);
+        var otherOs = winget ? "Windows" : "macOS and Linux";
+        Ask(new Question(afterUninstall ? $"Also remove {item.Id} from the spec?" : $"Remove {item.Id} from your spec?",
+            $"It's linked to {other}, for {otherOs}: y keeps it, unlinked.", $"only {item.Id}", () => remove(item.Item))
+        {
+            Both = "both",
+            OnBoth = () => removeBoth(item.Item),
+            Footer = "Only the spec changes, uncommitted until you save it.",
+            Details = [what, more, $"y keeps {other} in {otherFile}, without the link.", $"b takes {other} out of {otherFile} too, for every OS."],
         });
     }
 
@@ -303,6 +332,10 @@ public sealed partial class ShellViewModel
     [RelayCommand]
     private Task AnswerYesAsync() => Question is null ? Task.CompletedTask : QuestionKey(KeyPress.Of('y'));
 
+    /// <summary>The question's second yes button: as b.</summary>
+    [RelayCommand]
+    private Task AnswerBothAsync() => Question is null ? Task.CompletedTask : QuestionKey(KeyPress.Of('b'));
+
     /// <summary>The question's no button: as n.</summary>
     [RelayCommand]
     private Task AnswerNoAsync() => Question is null ? Task.CompletedTask : QuestionKey(KeyPress.Of('n'));
@@ -324,6 +357,9 @@ public sealed partial class ShellViewModel
             case { Char: 'y' or 'Y' } when question.OnYes is { } yes:
                 _ = Close();
                 return Guard(yes);
+            case { Char: 'b' or 'B' } when question.OnBoth is { } both:
+                _ = Close();
+                return Guard(both);
             case { Char: 'n' or 'N' } or { Key: KeyName.Escape or KeyName.Enter }:
                 _ = Close();
                 if (question.OnYes is not null)
