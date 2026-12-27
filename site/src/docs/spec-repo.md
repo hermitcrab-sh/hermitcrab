@@ -145,6 +145,16 @@ with `--promptChoice` keyed by the question it read from the template. "Start a 
 this machine's profile (`standard` unless changed), writes the template with that one profile, and answers it the same
 way. The status bar and Settings show the profile.
 
+**What a draft lists:** every package Homebrew or WinGet says is installed, all ticked on the guide's first page, where
+you untick what only this machine should have. On Windows, WinGet also lists parts of Windows itself, which come with
+Windows or are installed as other apps' dependencies, and nobody chose them, so the draft leaves them out: the VCLibs,
+Windows App Runtime and WinUI frameworks (`Microsoft.VCLibs.*`, `Microsoft.WindowsAppRuntime.*` and
+`Microsoft.UI.Xaml.*`, whatever their version), App Installer (`Microsoft.AppInstaller`), Edge (`Microsoft.Edge`)
+and the WebView2 runtime (`Microsoft.EdgeWebView2Runtime`). When some were, the guide's first page says so. Visual C++
+redistributables, .NET, PowerShell and Windows Terminal stay in: people install those. One added from the Add screen,
+or already in a repo, is checked like any other package. The guide numbers only the steps it will show, so with no
+dotfiles found, saving the repo is step 2 of 2.
+
 **Changing this machine's profile:** ↵ on Settings' "This machine's profile" picks one of the question's profiles. After
 a yes (no is the default), which names the profile-only packages and items that stop and start being checked,
 HermitCrab answers the question again the same way, with `--prompt` too when chezmoi kept the old value, and reads the

@@ -764,6 +764,7 @@ These came from recording real output (see `tests/HermitCrab.Engine.Tests/Fixtur
 | `brew bundle check` | Without `--no-upgrade`, an outdated package reads the same as a missing one. | Passes `--no-upgrade`, so outdated counts as ok: a Brewfile doesn't pin versions. |
 | `brew bundle check` | Everything goes to stderr, mixed with warnings about the machine's own packages. | Reads only the `→ … needs to be installed` lines. Exit 1 with none of those means brew itself failed. |
 | `winget configure test` | Says only "in" or "not in" the described state, so it can't tell missing from wrong-version. | When something isn't in state, also runs `winget export --include-versions` to see what's actually installed. |
+| `winget configure test` | With nobody signed in to the PC's desktop, every package fails with a COM error, `0x8000401A` ("the configured identity is incorrect"), and has no verdict. The output's first line is only the first package's header, and the reason comes after each package's Module and Settings and the agreement paragraph. | Says in plain words that WinGet can only check packages while someone is signed in to this PC's desktop. Any other failure shows the first line after the agreement paragraph that carries the error, past WinGet's generic "The configuration unit failed" and its pointer to the log. WinGet's whole output stays in the item's detail. |
 | `chezmoi status` | Exits 0 even when files have drifted; `chezmoi verify` exits 1 but names no file. | Reads each line's second letter (what `chezmoi apply` would do): `A` is missing, `M` or `D` is drifted, and a file not listed is ok. Scripts are excluded. |
 | `fnm list` | Every line starts with `*`; which version is current is only colour, on a terminal. `fnm current` fails without `fnm env` in the process. | Reads `fnm list`, whose `default` alias says the default. |
 | `which -a` | Lists every copy, including one per shell's `fnm_multishells` directory. | Groups copies by who owns them. |
@@ -851,6 +852,16 @@ So the welcome screen clones, and when chezmoi stops at the profile question, of
 with `--promptChoice` keyed by the question it read from the template. "Start a new repo from this machine" names
 this machine's profile (`standard` unless changed), writes the template with that one profile, and answers it the same
 way. The status bar and Settings show the profile.
+
+**What a draft lists:** every package Homebrew or WinGet says is installed, all ticked on the guide's first page, where
+you untick what only this machine should have. On Windows, WinGet also lists parts of Windows itself, which come with
+Windows or are installed as other apps' dependencies, and nobody chose them, so the draft leaves them out: the VCLibs,
+Windows App Runtime and WinUI frameworks (`Microsoft.VCLibs.*`, `Microsoft.WindowsAppRuntime.*` and
+`Microsoft.UI.Xaml.*`, whatever their version), App Installer (`Microsoft.AppInstaller`), Edge (`Microsoft.Edge`)
+and the WebView2 runtime (`Microsoft.EdgeWebView2Runtime`). When some were, the guide's first page says so. Visual C++
+redistributables, .NET, PowerShell and Windows Terminal stay in: people install those. One added from the Add screen,
+or already in a repo, is checked like any other package. The guide numbers only the steps it will show, so with no
+dotfiles found, saving the repo is step 2 of 2.
 
 **Changing this machine's profile:** ↵ on Settings' "This machine's profile" picks one of the question's profiles. After
 a yes (no is the default), which names the profile-only packages and items that stop and start being checked,
@@ -1064,7 +1075,10 @@ How it's run:
 - **The terminal:** colour only when the output is a terminal and `NO_COLOR` isn't set (`COLORTERM=truecolor` gets
   24-bit colour, anything else xterm's 256), every colour a theme token from `Themes/hermitcrab-nocturne.json`
   (`Styles/ThemeColors.cs` reads the embedded preset); ASCII marks and an ASCII crab without a UTF-8 locale; and with no
-  terminal (piped, `TERM=dumb`) no escapes at all, each change a line of its own.
+  terminal (piped, `TERM=dumb`) no escapes at all, each change a line of its own. What setup says and asks is wrapped
+  between words at the terminal's width, with a column to spare, so a long question never breaks inside a word; a line
+  that fits is left exactly as it is, and piped, every line is. A command or a shell profile's line is never wrapped, so
+  it pastes as the one line it is.
 - **Passwords:** `sudo -v` runs with the terminal (`InstallCommand.UsesTerminal`: nothing is redirected), so it asks for
   the password once, there. The installers after it run with their output collected (`IInstallProgress`), but they keep
   the terminal as their controlling terminal, so what they run through `sudo` uses the password `sudo -v` took, and a

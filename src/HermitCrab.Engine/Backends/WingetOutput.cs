@@ -51,6 +51,60 @@ public static partial class WingetConfigureTest
 
         return verdicts;
     }
+
+    /// <summary>What WinGet says about every package when it can't check them while nobody is signed in to the PC
+    /// (0x8000401A, "the configured identity is incorrect", seen on a machine reached with nobody at its desktop).</summary>
+    public const string NeedsSignedInDesktop = "WinGet can only check packages while someone is signed in to this PC's desktop.";
+
+    // Under a resource's header in the verdicts: the unit's generic failure, before the line that says why, and the
+    // pointer to WinGet's log after it. Neither says what went wrong.
+    private const string UnitFailed = "The configuration unit failed";
+    private const string SeeLog = "<See the log file";
+
+    // The paragraph between the resources' details and their verdicts.
+    private const string Agreement = "You are responsible for understanding the configuration settings";
+
+    /// <summary>Why <paramref name="output"/> has no verdicts, in a line: <see cref="NeedsSignedInDesktop"/> for
+    /// 0x8000401A, otherwise the first line that carries the error. Every resource is named first with its Module and
+    /// Settings, then the agreement paragraph, then each resource with what happened to it; only that last part is read,
+    /// past the headers, the unit's generic failure and the log pointer; without the agreement, every line but the details'
+    /// indented ones. The generic failure when nothing follows it; null when there's nothing at all.</summary>
+    public static string? Failure(string output)
+    {
+        if (output.Contains("0x8000401A", StringComparison.OrdinalIgnoreCase))
+        {
+            return NeedsSignedInDesktop;
+        }
+
+        var lines = output.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
+        var agreement = lines.FindIndex(l => l.StartsWith(Agreement, StringComparison.Ordinal));
+        string? generic = null;
+        foreach (var raw in lines.Skip(agreement + 1))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0 || Header().IsMatch(line) || line.StartsWith(SeeLog, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (line.StartsWith(UnitFailed, StringComparison.Ordinal))
+            {
+                generic ??= line;
+                continue;
+            }
+
+            // No agreement found (worded differently, or in another language): a resource's details, its Module and
+            // Settings, are the indented lines under its header, and the error that says why isn't indented.
+            if (agreement < 0 && char.IsWhiteSpace(raw[0]))
+            {
+                continue;
+            }
+
+            return line;
+        }
+
+        return generic;
+    }
 }
 
 /// <summary>Reads the JSON file <c>winget export --include-versions</c> writes: what's installed, at which version.

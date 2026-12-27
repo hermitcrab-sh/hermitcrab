@@ -46,7 +46,10 @@ How it's run:
   written (the folder can't be made), the install goes on without one, and the failure tail is still shown.
 - **The terminal:** colour only when the output is a terminal and `NO_COLOR` isn't set (24-bit for `COLORTERM=truecolor`
   or `24bit`, and in Windows Terminal; xterm's 256 only when `TERM` contains `256color`; otherwise none), every colour a token from the Nocturne theme; ASCII marks and an ASCII crab without a UTF-8 locale; and with no
-  terminal (piped, `TERM=dumb`) no escapes at all, each change a line of its own.
+  terminal (piped, `TERM=dumb`) no escapes at all, each change a line of its own. What setup says and asks is wrapped
+  between words at the terminal's width, with a column to spare, so a long question never breaks inside a word; a line
+  that fits is left exactly as it is, and piped, every line is. A command or a shell profile's line is never wrapped, so
+  it pastes as the one line it is.
 - **Passwords:** `sudo -v` runs with the terminal (nothing is redirected), so it asks for
   the password once, there. The installers after it run with their output collected, but they keep
   the terminal as their controlling terminal, so what they run through `sudo` uses the password `sudo -v` took, and a

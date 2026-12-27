@@ -85,3 +85,19 @@ The Python install manager (`9NQ7512CXL7T` from msstore, or `Python.PythonInstal
 install there: both are MSIX packages, which fail from a non-interactive session (0x80070520 "A specified logon
 session does not exist", then 0x80073d19). Its MSI from python.org did install there, as an administrator; the
 `pymanager` output recorded after that is in `../pymanager/` (see its README).
+
+## `winget configure test` with nobody signed in
+
+`configure-test-no-desktop-session.txt` is not a byte-for-byte capture. Its failure lines are as reported from a Windows
+machine reached while nobody was signed in to its desktop, and they're set in the shape `configure-test.txt` records:
+each resource's Module and Settings, the agreement paragraph, then each resource with what happened to it. The resources
+are the two a draft from a clean machine lists (Git.Git and twpayne.chezmoi), and they have no description line, since
+a draft writes none.
+
+What the report showed:
+
+- Every resource fails the same way: "The configuration unit failed while attempting to test the current system
+  state.", then the COM error that says why (0x8000401A, "the configured identity is incorrect"), then `<See the log
+  file for additional details>`. There's no verdict line for any of them.
+- The first line of the whole output is only the first resource's header, so the reason has to be looked for after the
+  agreement paragraph.

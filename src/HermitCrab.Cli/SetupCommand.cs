@@ -127,11 +127,17 @@ internal static class SetupCommand
     }
 
     /// <summary>The terminal. Questions need one: piped or scripted, each is a no. The prerequisite step is its
-    /// <see cref="PrerequisiteScreen"/>, whose installers' output goes to a <see cref="SetupLog"/>.</summary>
-    private sealed class ConsoleSetupHost(TargetOs os, bool banner, string? next) : ISetupHost, IDisposable
+    /// <see cref="PrerequisiteScreen"/>, whose installers' output goes to a <see cref="SetupLog"/>. What it says and asks
+    /// is wrapped between words at the terminal's width (<see cref="TerminalLook.Wrap"/>), and left whole when piped; a
+    /// command or a shell profile's line (<see cref="ISetupHost.SayWhole"/>) is never wrapped.</summary>
+    private sealed class ConsoleSetupHost : ISetupHost, IDisposable
     {
-        public PrerequisiteScreen Screen { get; } = new(Console.Out, TerminalLook.Detect(), os, AppVersion.Current,
-            () => SetupLog.Open(os, DateTimeOffset.Now), next, banner);
+        private readonly TerminalLook _look = TerminalLook.Detect();
+
+        public ConsoleSetupHost(TargetOs os, bool banner, string? next) =>
+            Screen = new(Console.Out, _look, os, AppVersion.Current, () => SetupLog.Open(os, DateTimeOffset.Now), next, banner);
+
+        public PrerequisiteScreen Screen { get; }
 
         /// <summary>Something was said through <see cref="Say"/>.</summary>
         public bool Said { get; private set; }
@@ -141,6 +147,13 @@ internal static class SetupCommand
         public void Say(string text)
         {
             Said = true;
+            Console.WriteLine(_look.Wrap(text));
+        }
+
+        // Too long for the terminal, it soft-wraps there and still copies as one line.
+        public void SayWhole(string text)
+        {
+            Said = true;
             Console.WriteLine(text);
         }
 
@@ -148,11 +161,11 @@ internal static class SetupCommand
         {
             if (Console.IsInputRedirected)
             {
-                Console.WriteLine($"{question} No: there's no terminal to answer in; pass --yes.");
+                Console.WriteLine(_look.Wrap($"{question} No: there's no terminal to answer in; pass --yes."));
                 return false;
             }
 
-            Console.Write($"{question} [y/N] ");
+            Console.Write($"{_look.Wrap($"{question} [y/N]")} ");
             return Console.ReadLine()?.Trim() is "y" or "Y" or "yes";
         }
 
@@ -163,10 +176,10 @@ internal static class SetupCommand
                 return null;
             }
 
-            Console.WriteLine(question);
+            Console.WriteLine(_look.Wrap(question));
             for (var i = 0; i < choices.Count; i++)
             {
-                Console.WriteLine($"  {i + 1}. {choices[i]}");
+                Console.WriteLine(_look.Wrap($"  {i + 1}. {choices[i]}"));
             }
 
             Console.Write($"Choose 1-{choices.Count}: ");
@@ -196,7 +209,7 @@ internal static class SetupCommand
         {
             if (!Console.IsInputRedirected)
             {
-                Console.Write(prompt);
+                Console.Write(_look.Wrap(prompt));
                 Console.ReadLine();
             }
         }

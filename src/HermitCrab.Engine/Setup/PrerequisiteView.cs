@@ -33,7 +33,7 @@ public sealed class PrerequisiteLines(ISetupHost host) : IPrerequisiteView
             });
             foreach (var command in item.State == PrerequisiteState.Missing ? item.Install : [])
             {
-                host.Say($"             {command.Shown}");
+                host.SayWhole($"             {command.Shown}");
             }
         }
     }

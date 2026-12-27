@@ -9,8 +9,12 @@ namespace HermitCrab.Engine.Setup;
 /// <summary>Where <see cref="SetupRun"/> talks to the user and runs its commands: a plain terminal (the CLI) or a test.</summary>
 public interface ISetupHost
 {
-    /// <summary>Show a line of progress or of the plan.</summary>
+    /// <summary>Show a line of progress or of the plan. A terminal may wrap it to fit.</summary>
     void Say(string text);
+
+    /// <summary>Show a line someone may copy, a command or a shell profile's line, exactly as it is: never wrapped, so it
+    /// pastes as the one line it is.</summary>
+    void SayWhole(string text) => Say(text);
 
     /// <summary>Ask a yes-or-no question; no is the default. False when there's no one to ask.</summary>
     bool Confirm(string question);
@@ -401,7 +405,7 @@ public sealed class SetupRun(ITransport transport, ISetupHost host)
             }
         }
 
-        var shellNote = await ShellAsync(workspace, source, options, ct).ConfigureAwait(false);
+        var shell = await ShellAsync(workspace, source, options, ct).ConfigureAwait(false);
 
         host.Say("");
         host.Say("== Setting up this machine");
@@ -491,9 +495,9 @@ public sealed class SetupRun(ITransport transport, ISetupHost host)
             code = outcome.Ok ? Done : Left;
         }
 
-        if (shellNote is not null)
+        if (shell is var (note, lines))
         {
-            host.Say($"  shell: {shellNote}");
+            SayWithLines($"  shell: {note}", lines);
         }
 
         return code;
@@ -554,8 +558,8 @@ public sealed class SetupRun(ITransport transport, ISetupHost host)
     }
 
     // Add the shell's lines to its profile's chezmoi source, before the apply, so the one apply writes it. What was done,
-    // or what to add by hand, for the summary; null when nothing needs a line.
-    private async Task<string?> ShellAsync(Workspace workspace, string source, SetupOptions options, CancellationToken ct)
+    // or what to add by hand, for the summary, with the plan the lines are in; null when nothing needs a line.
+    private async Task<(string Note, ShellPlan Plan)?> ShellAsync(Workspace workspace, string source, SetupOptions options, CancellationToken ct)
     {
         var target = workspace.Context.Target;
         var plan = await ShellSetup.PlanAsync(transport, target, source, workspace.Items, workspace.Profile, ct).ConfigureAwait(false);
@@ -569,7 +573,7 @@ public sealed class SetupRun(ITransport transport, ISetupHost host)
         host.Say($"{string.Join(", ", plan.Lines.Select(l => l.Tool))} need{(plan.Lines.Count == 1 ? "s" : "")} {(plan.Lines.Count == 1 ? "a line" : "lines")} in {plan.Profile}, or what they install isn't found there:");
         foreach (var line in plan.Lines)
         {
-            host.Say($"  {line.Line}");
+            host.SayWhole($"  {line.Line}");
         }
 
         var manage = plan.State switch
@@ -583,12 +587,31 @@ public sealed class SetupRun(ITransport transport, ISetupHost host)
         };
         if (plan.State == ProfileState.Managed && !manage)
         {
-            return $"left alone. Add to {plan.Profile} by hand:\n{plan.Text}";
+            return ($"left alone. Add to {plan.Profile} by hand:\n{plan.Text}", plan);
         }
 
         var result = await ShellSetup.ApplyAsync(transport, target, source, plan, manage, ct).ConfigureAwait(false);
-        host.Say(result.Problem ?? result.Summary!);
-        return result.Problem ?? result.Summary;
+        var said = result.Problem ?? result.Summary ?? "";
+        SayWithLines(said, plan);
+        return said.Length == 0 ? null : (said, plan);
+    }
+
+    // A message about the shell's lines that ends with them, for adding by hand (ShellSetup's and the note above): the
+    // sentence may wrap, and each line is said whole, so it pastes as one.
+    private void SayWithLines(string text, ShellPlan plan)
+    {
+        var lines = "\n" + plan.Text;
+        if (!text.EndsWith(lines, StringComparison.Ordinal))
+        {
+            host.Say(text);
+            return;
+        }
+
+        host.Say(text[..^lines.Length]);
+        foreach (var line in plan.Lines)
+        {
+            host.SayWhole(line.Line);
+        }
     }
 
     private static string Who(PersonNeeded person) => person switch

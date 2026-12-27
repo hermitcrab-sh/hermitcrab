@@ -20,9 +20,26 @@ public sealed class SetupRunTests
     {
         public List<string> Said { get; } = [];
 
+        /// <summary>What was said to be shown exactly as it is, never wrapped (<see cref="ISetupHost.SayWhole"/>); it's in
+        /// <see cref="Said"/> too.</summary>
+        public List<string> Whole { get; } = [];
+
+        /// <summary>What was said through <see cref="Say"/>, which a terminal may wrap.</summary>
+        public List<string> Wrappable { get; } = [];
+
         public List<string> Asked { get; } = [];
 
-        public void Say(string text) => Said.Add(text);
+        public void Say(string text)
+        {
+            Said.Add(text);
+            Wrappable.Add(text);
+        }
+
+        public void SayWhole(string text)
+        {
+            Said.Add(text);
+            Whole.Add(text);
+        }
 
         public bool Confirm(string question)
         {
@@ -503,7 +520,29 @@ public sealed class SetupRunTests
         await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions(Yes: true));
 
         transport.Calls.Should().NotContain(c => c.Arguments.Contains("add"));
-        host.Said.Should().Contain(s => s.StartsWith("  shell: chezmoi doesn't manage ~/.zshrc", StringComparison.Ordinal) && s.Contains("mise activate zsh"));
+        host.Said.Should().Contain("  shell: chezmoi doesn't manage ~/.zshrc, so it was left alone. Add to ~/.zshrc by hand:");
+        host.Whole.Should().Contain(MiseLine, "the line to add follows it");
+    }
+
+    private const string MiseLine = "command -v mise >/dev/null 2>&1 && eval \"$(mise activate zsh)\"";
+
+    /// <summary>Longer than a narrow terminal, a profile line a person copies must stay one line: wrapped, it would paste
+    /// as two commands.</summary>
+    [TestMethod]
+    public async Task A_shell_profile_line_is_said_whole_wherever_it_is_shown()
+    {
+        var (transport, workspace) = Machine();
+        transport.WithFile("/Users/tester/.zshrc", "export PATH\n")
+            .Expect(c => c.Arguments.Contains("source-path"), Results.Fail("not managed"));
+        var mise = Item(new SpecItem("ripgrep", ItemKind.Package) { Backend = PackageBackend.Mise });
+        workspace = new Workspace(workspace.Context, [.. workspace.Items, mise], [], checker: new Checker([new Answering(i => i.Kind == ItemKind.Manual ? ItemState.Manual : ItemState.Ok)]));
+        var host = new Host(mayAsk: false);
+
+        await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions(Yes: true));
+
+        MiseLine.Length.Should().BeGreaterThan(40, "it's longer than a 40-column terminal");
+        host.Whole.Should().Equal(["  " + MiseLine, MiseLine, MiseLine], "in the plan, in what happened to it, and in the summary at the end");
+        host.Wrappable.Should().NotContain(s => s.Contains("mise activate", StringComparison.Ordinal), "nothing that may wrap carries it");
     }
 
     // ~/.zshrc was edited since chezmoi wrote it; ~/.gitconfig was here before chezmoi managed it.

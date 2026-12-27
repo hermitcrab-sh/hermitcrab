@@ -303,7 +303,7 @@ public static class MachineSetup
         host.Say($"== {package.Id}. {package.Summary}");
         if (package.Item.Item.SetupLaunch is { } launch)
         {
-            host.Say(Processes.ToolText.Clean(launch.Trim()));
+            host.SayWhole(Processes.ToolText.Clean(launch.Trim()));
             if (host.Confirm($"Open {package.Id} with this command?"))
             {
                 var result = await ShellCommand.RunAsync(context, launch, SettingBackend.CheckTimeout, ct).ConfigureAwait(false);

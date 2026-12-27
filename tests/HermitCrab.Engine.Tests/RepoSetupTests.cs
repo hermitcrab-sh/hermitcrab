@@ -1,6 +1,7 @@
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Tests.Fixtures;
 using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Tests;
@@ -238,6 +239,55 @@ public sealed class RepoSetupTests
         transport.Files[@"C:\src\configuration.dsc.yaml"].Should().Contain("id: Git.Git");
         transport.Files.Keys.Should().Contain(k => k.EndsWith("run_onchange_before_install-packages.ps1.tmpl", StringComparison.Ordinal));
         transport.Files.Keys.Should().NotContain(k => k.Contains("hermitcrab-export"), "the export is a temporary file");
+    }
+
+    [TestMethod]
+    public void The_recorded_export_drafts_what_was_chosen_and_leaves_out_parts_of_windows()
+    {
+        var (chosen, parts) = RepoSetup.WithoutWindowsParts(RepoSetup.ParseWingetExport(Fixture.Read("winget/export.json")));
+
+        chosen.Select(p => p.Id).Should().Equal(
+            "Git.Git", "GitHub.cli", "Microsoft.PowerShell", "Tailscale.Tailscale", "Microsoft.DotNet.SDK.10",
+            "Microsoft.DotNet.Native.Runtime", "Microsoft.WindowsTerminal");
+        parts.Should().Equal(
+            "Microsoft.Edge", "Microsoft.EdgeWebView2Runtime", "Microsoft.AppInstaller", "Microsoft.UI.Xaml.2.8",
+            "Microsoft.VCLibs.Desktop.14", "Microsoft.VCLibs.14", "Microsoft.WindowsAppRuntime.1.8", "Microsoft.WindowsAppRuntime.2");
+    }
+
+    [TestMethod]
+    [DataRow("Microsoft.VCLibs.140.00.UWPDesktop", true, "a family, whatever its version")]
+    [DataRow("microsoft.windowsappruntime.1.6", true, "ids are case-insensitive")]
+    [DataRow("Microsoft.UI.Xaml.2.7", true, "")]
+    [DataRow("Microsoft.EDGE", true, "")]
+    [DataRow("Microsoft.Edge.Beta", false, "Edge's other channels are installed on purpose")]
+    [DataRow("Microsoft.VCRedist.2015+.x64", false, "a Visual C++ redistributable is installed on purpose")]
+    [DataRow("Microsoft.DotNet.Runtime.8", false, "")]
+    [DataRow("Microsoft.DotNet.SDK.10", false, "")]
+    [DataRow("Microsoft.PowerShell", false, "")]
+    [DataRow("Microsoft.WindowsTerminal", false, "")]
+    [DataRow("Microsoft.VCLibsExtra", false, "a family is the id and a dot")]
+    public void Only_the_listed_parts_of_windows_are_left_out(string id, bool left, string because) =>
+        RepoSetup.IsPartOfWindows(id).Should().Be(left, because);
+
+    [TestMethod]
+    public async Task A_windows_draft_leaves_out_parts_of_windows_and_says_so()
+    {
+        var transport = new FakeTransport();
+        transport.Target = transport.Target with { Os = TargetOs.Windows, HomeDirectory = @"C:\Users\t", TempDirectory = @"C:\t" };
+        transport.WithChezmoiProfiles(configFile: @"C:\Users\t\.config\chezmoi\chezmoi.toml")
+            .Expect(c => c.Executable == "winget", c =>
+            {
+                transport.WithFile(c.Arguments[2], Fixture.Read("winget/export.json"));
+                return Results.Ok();
+            });
+
+        var result = await RepoSetup.CreateFromMachineAsync(transport, transport.Target, @"C:\src");
+
+        result.Summary.Should().Be("Drafted from this machine, as the standard profile: 7 package(s). Parts of Windows itself were left out.");
+        var configuration = transport.Files[@"C:\src\configuration.dsc.yaml"];
+        configuration.Should().Contain("id: Microsoft.WindowsTerminal").And.Contain("id: Microsoft.DotNet.SDK.10");
+        configuration.Should().NotContain("Microsoft.Edge").And.NotContain("VCLibs").And.NotContain("WindowsAppRuntime")
+            .And.NotContain("UI.Xaml").And.NotContain("AppInstaller");
     }
 
     private const string Prompt = "Which profile is this machine";
