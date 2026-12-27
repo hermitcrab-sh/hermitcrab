@@ -190,7 +190,7 @@ public static class HelpTable
         "view.log" => "show the Log, or go back",
         "view.next" => "next view: Status, Spec, Log, Settings (when there are preferences), and round again",
         "view.prev" => "previous view",
-        "filter" => "filter the list: text, state:, kind:, backend:, -word",
+        "filter" => "filter the list: text, state:, kind:, backend:, stage: (a number, or none), -word",
         "view.settings" => "settings",
         "view.board" => "board view, or back to the list",
         "remove" => "remove the selected item from the spec (Delete or Backspace), after a yes; nothing is uninstalled or deleted",

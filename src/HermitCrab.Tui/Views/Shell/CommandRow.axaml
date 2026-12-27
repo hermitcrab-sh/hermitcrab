@@ -24,7 +24,7 @@
       <Panel>
         <TextBox Name="Filter" Classes="line" Text="{Binding FilterText, Mode=TwoWay}" />
         <TextBlock Margin="2,0,0,0" Classes="branch" IsHitTestVisible="False"
-                   Text="text, state:drifted, kind:dotfile, backend:brew; -word excludes · ↵ keep · esc clear"
+                   Text="text, state:drifted, kind:dotfile, backend:brew, stage:10; -word excludes · ↵ keep · esc clear"
                    IsVisible="{Binding FilterText, Converter={x:Static StringConverters.IsNullOrEmpty}}" />
       </Panel>
     </DockPanel>

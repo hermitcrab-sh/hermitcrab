@@ -55,6 +55,8 @@ public sealed partial class StatusViewModel : ObservableObject
         Rows = new ReadOnlyObservableCollection<IStatusRow>(_rows);
         Items = [.. workspace.Items.Select(i => new ItemViewModel(i))];
         BackendColumnWidth = Items.Any(i => i.Item.Linked is not null) ? 13 : 9;
+        StageColumnWidth = Items.Max(i => i.StageLabel?.Length) ?? 0;
+        ShortStageColumnWidth = Items.Max(i => i.ShortStageLabel?.Length) ?? 0;
         foreach (var item in Items)
         {
             _byItem[item.Item] = item;
@@ -123,6 +125,13 @@ public sealed partial class StatusViewModel : ObservableObject
     /// <summary>The list's source column, in characters: 9, or 13 when an item is linked to another OS's package, for
     /// its "winget + brew".</summary>
     public double BackendColumnWidth { get; }
+
+    /// <summary>The list's stage column, in characters: its longest <c>stage 10</c>, or 0 when no item has a stage, so
+    /// the column takes no room.</summary>
+    public double StageColumnWidth { get; }
+
+    /// <summary>The stage column where the list is narrow: its longest <c>s10</c>, or 0.</summary>
+    public double ShortStageColumnWidth { get; }
 
     public CleanupViewModel? Cleanup { get; }
 
@@ -863,7 +872,7 @@ public sealed partial class StatusViewModel : ObservableObject
         _ => StateGroupOf(row),
     };
 
-    // ── Grouping the list by kind or backend ─────────────────────────────────────────────────────────────
+    // ── Grouping the list by kind, backend or stage ──────────────────────────────────────────────────────
 
     private readonly Dictionary<(GroupBy By, string Key), GroupViewModel> _otherGroups = [];
     private readonly List<(int Order, GroupViewModel Group)> _listed = [];
@@ -875,7 +884,12 @@ public sealed partial class StatusViewModel : ObservableObject
     // The group is kept when the grouping changes, so one the user closed stays closed if they come back to it.
     private GroupViewModel ListGroupFor(ItemViewModel item)
     {
-        var (order, title, label) = Options.GroupBy == GroupBy.Kind ? KindGroup(item.Kind) : BackendGroup(item.BackendName);
+        var (order, title, label) = Options.GroupBy switch
+        {
+            GroupBy.Kind => KindGroup(item.Kind),
+            GroupBy.Stage => StageGroup(item.Stage),
+            _ => BackendGroup(item.BackendName),
+        };
         var key = (Options.GroupBy, title);
         if (!_otherGroups.TryGetValue(key, out var group))
         {
@@ -909,6 +923,11 @@ public sealed partial class StatusViewModel : ObservableObject
         "you" => (2, "you", "you"),
         _ => (0, backend, backend),
     };
+
+    // In the order setup runs them, with everything it doesn't stage last.
+    private static (int Order, string Title, string Label) StageGroup(int? stage) => stage is { } number
+        ? (number, $"Stage {number}", $"stage {number}")
+        : (int.MaxValue, "No stage", "items with no stage");
 
     private void Regroup()
     {

@@ -230,6 +230,11 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
             ("os", spec.Os.Count == 0 ? "all" : string.Join(", ", spec.Os.Select(Name))),
         };
 
+        if (StageFact(item) is { } stage)
+        {
+            facts.Add(("stage", stage));
+        }
+
         if (item.Item.Linked is { } linked)
         {
             // The same app on each OS, this one's first: "windows  winget Amazon.AWSCLI · configuration.dsc.yaml".
@@ -455,6 +460,21 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
                 : $"{native.Subtype ?? "brew"} \"{native.Id}\" · {native.File ?? Workspace.BrewfileName}"
             : package.Id;
         return (os, entry);
+    }
+
+    // The stage the row shows, and for a linked pair whose halves differ, the other OS's too: "10 · its windows package
+    // has 20", or when only that one has a stage "20, from its windows package; setup here doesn't stage it", since setup
+    // stages an item by its own stage.
+    private string? StageFact(ItemViewModel item)
+    {
+        var (own, other) = (item.Item.Item.Stage, item.Item.Linked?.Item.Stage);
+        if (own == other || other is null || item.Item.Linked is not { } linked)
+        {
+            return own?.ToString(CultureInfo.InvariantCulture);
+        }
+
+        var os = Linked(linked).Item1;
+        return own is null ? $"{other}, from its {os} package; setup here doesn't stage it" : $"{own} · its {os} package has {other}";
     }
 
     private static void AddIf(List<(string, string)> facts, string key, string? value)

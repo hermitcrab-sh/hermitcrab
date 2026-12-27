@@ -100,7 +100,7 @@ This is the reference for the spec's "honest status" principle and the macOS cav
   | `[ ]` | apt / dnf | — | later |
 
 - Then:
-  - Radios: `Group status by (•) state ( ) kind ( ) backend`.
+  - Radios: `Group status by (•) state ( ) kind ( ) backend ( ) stage`.
   - Checkboxes: Run all checks on launch; Confirm before Fix all; Commit manual ticks to fleet/<host>.yaml; Show ok items expanded.
   - A text field for the spec repo path.
 - `[x]` is green, `[ ]` is neutral-500, and the selected radio is accent-200.
@@ -123,7 +123,7 @@ This is the reference for the spec's "honest status" principle and the macOS cav
 - **Views:** `v` toggles list and board; the selection is kept.
 - **Command line:** `:` opens it. `Tab` accepts the ghost or highlighted completion; `Esc` closes it.
 - **Palette:** `^p` opens it and filters commands fuzzily; `Tab` previews a dry run.
-- **Filter:** `/` filters by text or `state:`/`kind:`/`backend:` tokens; prefix a token with `-` to negate it.
+- **Filter:** `/` filters by text or `state:`/`kind:`/`backend:`/`stage:` tokens (`stage:10`, `stage:none`); prefix a token with `-` to negate it.
 - **Responsive:** below 120 cols use the narrow layout. Below 60 cols, hide the detail pane and open it full-screen on `Enter`.
 - **Errors:** if a backend binary is missing, its items show `⊘` with the note "chezmoi not found at <path> — see Settings › Backends".
 

@@ -33,7 +33,7 @@ moves to a split below it. `v` switches the list to a board, one column per stat
 | `x` | Take the selected package out of its package file, so other machines don't get it; press `x` again to confirm. It stays installed here |
 | `del` | Remove the selected item from the spec (asks first) |
 | `o` / `i` | Open the item's homepage / its package page |
-| `/` | Filter the list |
+| `/` | Filter the list: text in the id, `state:`, `kind:`, `backend:`, `stage:10` or `stage:none`; `-` before a word leaves those out |
 | `:` | The command line, with completion |
 | `^p` | The command palette |
 | `v` | List or board view |
