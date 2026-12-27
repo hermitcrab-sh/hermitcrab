@@ -24,7 +24,7 @@ public sealed partial class ShellViewModel
     /// says why, and nothing changes.</summary>
     public async Task AskEnableProfilesAsync(string profile)
     {
-        if (PlanEnableProfiles is not { } planIt || EnableProfiles is not { } enable)
+        if (PlanEnableProfiles is not { } planIt || EnableProfiles is not { } enable || CleanupBlocksReload())
         {
             return;
         }
@@ -98,7 +98,7 @@ public sealed partial class ShellViewModel
     /// checked and which start. Only one of the repo's profiles: chezmoi saves any answer, so HermitCrab refuses the rest.</summary>
     public void AskSwitchProfile(string profile)
     {
-        if (SwitchProfile is not { } save)
+        if (SwitchProfile is not { } save || CleanupBlocksReload())
         {
             return;
         }

@@ -15,8 +15,8 @@ namespace HermitCrab.Engine.Setup;
 /// <param name="Check">A command that exits 0 when it's in place.</param>
 /// <param name="Set">A command that puts it in place.</param>
 /// <param name="Undo">What it writes, as data, for saving the value before it's set and putting it back (<see cref="SettingUndo"/>).</param>
-/// <param name="Choice">The value named by this choice in a local Windows pair.</param>
-/// <param name="DefaultChoice">The usual Windows 11 default for both choices in the pair.</param>
+/// <param name="Choice">The value named by this choice in a local setting's choices (Windows or macOS).</param>
+/// <param name="DefaultChoice">The choice that is the OS's usual default (Windows 11's, or macOS's), the same for each of the setting's choices.</param>
 /// <param name="MachineSlot">Only for built-in administrator actions. No editable set script.</param>
 public sealed record Tweak(string Id, string Os, string Category, string Title, string Description, string? Tested, string Check, string Set,
     TweakUndo? Undo = null, string? Choice = null, string? DefaultChoice = null, string? MachineSlot = null)

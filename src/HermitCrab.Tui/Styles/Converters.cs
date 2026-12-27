@@ -81,6 +81,7 @@ public sealed class ValueConverters : OneWayConverter
         NotInSetupItemViewModel package => $"[4] {package.Id}",
         NotInSetupGroupViewModel group => $"[4] {group.Title}",
         NotInSetupNoteViewModel => "[4] Not in setup",
+        CleanupViewModel or CleanupAppRow => "[4] Windows cleanup",
         _ => "[4] Detail",
     });
 

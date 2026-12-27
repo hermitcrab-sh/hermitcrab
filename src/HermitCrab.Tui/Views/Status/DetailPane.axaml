@@ -17,6 +17,12 @@
                  IsVisible="{Binding Status.Selected, Converter={x:Static ObjectConverters.IsNull}}" />
       <ContentControl Content="{Binding Status.Selected}">
         <ContentControl.DataTemplates>
+          <DataTemplate DataType="st:CleanupViewModel">
+            <TextBlock Classes="value wrap" Text="{Binding Detail}" />
+          </DataTemplate>
+          <DataTemplate DataType="st:CleanupAppRow">
+            <TextBlock Classes="value wrap" Text="{Binding Detail}" />
+          </DataTemplate>
           <DataTemplate DataType="st:GroupViewModel">
             <StackPanel>
               <TextBlock Foreground="{Binding Group, Converter={x:Static hs:GroupConverter.Brush}}">

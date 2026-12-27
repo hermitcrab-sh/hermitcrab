@@ -32,6 +32,14 @@ public sealed partial class ItemsList : UserControl
     public ItemsList()
     {
         InitializeComponent();
+        List.AddHandler(Button.ClickEvent, (_, e) =>
+        {
+            if (e.Source is CheckBox { DataContext: CleanupAppRow app } && DataContext is ShellViewModel shell)
+            {
+                shell.Focus = HermitCrab.Ui.Shell.Pane.Items;
+                shell.Status.Selected = app;
+            }
+        });
         List.ContainerPrepared += (_, e) => Space(e.Container, e.Index);
         List.ContainerIndexChanged += (_, e) => Space(e.Container, e.NewIndex);
         List.SizeChanged += (_, _) => FitStage();
@@ -80,5 +88,5 @@ public sealed partial class ItemsList : UserControl
     /// <summary>A blank line before every group header but the first: a margin outside the row, so a selected
     /// header's band stays one line.</summary>
     private void Space(Control container, int index) =>
-        container.Margin = index > 0 && index < List.ItemCount && List.Items[index] is GroupViewModel or NotInSetupGroupViewModel ? new Thickness(0, 1, 0, 0) : default;
+        container.Margin = index > 0 && index < List.ItemCount && List.Items[index] is GroupViewModel or CleanupViewModel or NotInSetupGroupViewModel ? new Thickness(0, 1, 0, 0) : default;
 }

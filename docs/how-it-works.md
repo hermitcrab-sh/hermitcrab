@@ -148,7 +148,8 @@ the blank form with its check and set. What either saves is an ordinary `setting
 it's only Write your own.
 
 On Windows, the library counts separate settings and the choices available for each. Opening it reads the
-target's built-in registry checks together in one PowerShell call. **Current** shows the matching choice
+target's built-in registry checks together in one PowerShell call (on macOS, the checks of the settings with named
+choices, below, in one `/bin/sh` call). **Current** shows the matching choice
 even when a search hides it. **Unknown** means no choice matched (for example, the value might be absent
 or managed by policy). **Unavailable** means the read failed. Reopen the library to refresh it.
 
@@ -176,6 +177,25 @@ A few need more than Windows 11:
 
 Automatic hiding of the taskbar isn't in the library: Windows keeps it inside a binary value (`StuckRects3`), not a DWORD.
 Use `python3 -I tools/update-tweaks.py --local-only` to regenerate those choices without refreshing either upstream source.
+
+On macOS, `local_macos()` adds two settings with named choices under Keyboard, **Key repeat rate** (`KeyRepeat`) and
+**Delay until repeat** (`InitialKeyRepeat`), found by searches such as "key repeat", "keyboard speed", "repeat rate" and
+"repeat delay". Each is one integer in `NSGlobalDomain`, in steps of 15 ms, written with `defaults write … -int`, and its
+choices are positions of the slider in System Settings › Keyboard, in the slider's order:
+
+| Setting | Choices (value, time) | macOS default |
+| --- | --- | --- |
+| Key repeat rate | Slow (120, 1800 ms), Medium (30), Standard (6, 90 ms), Fast (2, 30 ms), Faster than Settings (1, 15 ms) | Standard |
+| Delay until repeat | Long (120, 1800 ms), Medium (68), Standard (25, 375 ms), Short (15, 225 ms), Shorter than Settings (10, 150 ms) | Standard |
+
+The rate slider's other stops (90, 60, 12) and the delay's (94, 35) aren't offered, and neither is the rate's Off.
+The last choice of each goes one step past the slider, which System Settings can't set; a delay that short can repeat a
+key on an ordinary tap. A fresh Mac has neither key, and then uses the default, so opening the library (which reads these
+choices' checks in one `/bin/sh` call, and which keys aren't set) shows **Current Standard (not set)**; a value no choice
+names, such as one of the stops not offered, reads **Unknown**. Undo writes back what was saved, or deletes the key when
+it wasn't set. A new value applies from the next sign-in (apps opened after it's set may pick it up sooner). Where
+press-and-hold shows accents for a held letter, that letter doesn't repeat at any rate: **Key held down behavior**
+(`ApplePressAndHoldEnabled`), also under Keyboard, turns that off.
 
 **Administrator settings** affect everyone on the PC. Search the Windows library for "administrator" to find
 long paths for compatible apps, detailed startup and shutdown messages, sign-in screen blur and three device policies.
@@ -1687,10 +1707,11 @@ things, and HermitCrab keeps them apart:
   the repo, never leads to an uninstall.
 - **Uninstalling** is a person's explicit choice, for one item at a time, from the TUI's Enter menu on a package or
   toolchain HermitCrab has seen installed. Apply, fix, setup and sync never uninstall these items automatically.
-- **Windows app cleanup** uses a separate, opt-in list for the current account. Open the **Cleanup** tab or run
-  `hermitcrab debloat` to preview it. The picker asks before each removal. Setup can apply an approved profile
-  automatically, including with `--yes`. The app list and automatic mode follow the repo profile to new machines.
-  Higher-risk apps always need a person to confirm.
+- **Windows app cleanup** has a collapsed group in Status Items and a **Cleanup** tab. Space toggles the same
+  selection in both. Press `p` to preview removals for the current account, then `y` to apply. Fix all leaves
+  these apps alone. Saving for review (`s`) or opting into automatic setup (`a`) changes the repo profile
+  without removing anything now. Automatic setup includes `--yes` and skips manual-only apps. The standalone
+  `hermitcrab debloat` picker asks before each removal.
 
 Before a package or toolchain uninstall, the TUI shows exactly what will run: the command for each place the item came from, as the package
 manager's own documentation gives it. For a toolchain that's its chosen installer's command only: other copies of the
@@ -1727,7 +1748,7 @@ when the uninstall worked, offers to remove the item from the spec too: kept the
 ### Undoing a setting
 
 An ordinary per-user setting picked from the settings library (`tools/update-tweaks.py` generates `src/HermitCrab.Engine/Setup/tweaks.json`
-from the local Windows pairs, yannbertrand/macos-defaults and ChrisTitusTech/winutil) can be undone, and only as a person's choice, the way an
+from the local Windows and macOS choices, yannbertrand/macos-defaults and ChrisTitusTech/winutil) can be undone, and only as a person's choice, the way an
 uninstall is: **Undo…** (`u`) in the Enter menu of that setting. Nothing else undoes one: apply, fix, setup, saving and
 taking it out of the spec never do, nothing in a pulled change to the spec leads to it, and there's no `hermitcrab` verb
 or flag for it. A setting written by hand has no Undo, since HermitCrab can't know what it changed.

@@ -43,6 +43,36 @@ public sealed class WindowsAppCleanupTests
         }
     }
 
+    [TestMethod]
+    public async Task Snapshot_keeps_absent_choices_but_rejects_removing_them_or_using_another_scan()
+    {
+        var transport = Machine(Results.Ok($"{Weather}\nMicrosoft.BingNews_other12345678")).WithFile(ListPath, News);
+        var workspace = new Workspace(Context(transport), [], []);
+        var inventory = await WindowsAppCleanup.InspectAsync(workspace);
+        inventory.Apps.Should().HaveCount(2);
+        var absent = inventory.Apps.Single(a => a.Saved);
+        absent.Family.Should().Be(News);
+        absent.Installed.Should().BeFalse();
+        var fresh = await WindowsAppCleanup.InspectAsync(workspace);
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => inventory.RemoveAsync(absent));
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => inventory.RemoveAsync(fresh.Apps.Single(a => a.Installed)));
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => inventory.SaveAsync(fresh.Apps, false));
+        transport.WithFile(ListPath, "mode=automatic\n" + News);
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => inventory.SaveAsync(inventory.Apps, false));
+        transport.Files[ListPath].Should().Be("mode=automatic\n" + News);
+        transport.Calls.Where(IsRemoval).Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Snapshot_refuses_non_desktop_windows_before_scanning()
+    {
+        var transport = Machine();
+        transport.Target = transport.Target with { Session = SessionKind.Ssh };
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
+            WindowsAppCleanup.InspectAsync(new Workspace(Context(transport), [], [])));
+        transport.Calls.Should().BeEmpty();
+    }
+
     private static FakeTransport Machine(CliResult? scan = null, CliResult? remove = null)
     {
         var transport = new FakeTransport();

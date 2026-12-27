@@ -316,6 +316,11 @@ public sealed partial class ShellViewModel : ObservableObject
             return global;
         }
 
+        if (CleanupRowKey(key) is { } cleanup)
+        {
+            return cleanup;
+        }
+
         if (Board && BoardKey(key))
         {
             return Task.CompletedTask;
@@ -384,7 +389,7 @@ public sealed partial class ShellViewModel : ObservableObject
         switch (key)
         {
             case { Ctrl: true, Char: 'c' }:
-                _quit();
+                RequestQuit();
                 return Task.CompletedTask;
             case { Ctrl: false, Char: 'q' }:
                 // A fix still running would be cut off: say so, and quit on a second q.
@@ -395,7 +400,7 @@ public sealed partial class ShellViewModel : ObservableObject
                     return Task.CompletedTask;
                 }
 
-                _quit();
+                RequestQuit();
                 return Task.CompletedTask;
             case { Ctrl: true, Char: 'p' }:
                 OpenPalette();
@@ -641,7 +646,7 @@ public sealed partial class ShellViewModel : ObservableObject
             new("command-line", () => "Command line", ":", () => true, () => Do(() => Open(Overlay.CommandLine))) { Hint = "cmd" },
             new("palette", () => "Command palette", "^p", () => true, () => Do(OpenPalette)) { Hint = "palette" },
             new("help", () => "Keys and commands", "?", () => true, () => Do(() => Open(Overlay.Help))) { Hint = "keys" },
-            new("quit", () => "Quit", "q", () => true, () => Do(_quit)),
+            new("quit", () => "Quit", "q", () => true, () => Do(RequestQuit)),
         ];
 
         static string Items(int n) => n == 1 ? "1 item" : $"{n} items";
@@ -727,7 +732,7 @@ public sealed partial class ShellViewModel : ObservableObject
                 Open(Overlay.Help);
                 break;
             case "q" or "quit":
-                _quit();
+                RequestQuit();
                 break;
             case "debloat" when HasCleanup:
                 await ShowViewAsync(ShellView.Cleanup);
@@ -747,9 +752,21 @@ public sealed partial class ShellViewModel : ObservableObject
     /// <summary>The status bar's key hints, in the design's order, for the commands that have one.</summary>
     public IEnumerable<(string Key, string Label)> Hints(LayoutMode layout)
     {
+        if (View == ShellView.Status && OnCleanupRow)
+        {
+            yield return ("↵", Status.Selected is CleanupViewModel group ? (group.IsExpanded ? "collapse" : "expand") : "cleanup");
+            yield return ("␣", "toggle");
+            yield return ("s", "save");
+            yield return ("p", "preview");
+            yield return ("r", "check");
+            yield break;
+        }
+
         if (View == ShellView.Cleanup)
         {
-            yield return ("↵", "review apps");
+            yield return ("␣", "toggle");
+            yield return ("p", "preview");
+            yield return ("s", "save");
             yield return ("r", "refresh");
             yield return ("[ ]", "views");
             yield return ("esc", "back");
@@ -1194,6 +1211,12 @@ public sealed partial class ShellViewModel : ObservableObject
                 "setup.machine" when SetUpMachine is not null => "Wait for the check or fix that's running, then set up.",
                 _ => $"{command.Label()} isn't available right now.",
             };
+            return Task.CompletedTask;
+        }
+
+        if (command.Id is "setup.machine" or "setup.1password" or "add-item" or "guide" or "save" or "leave-out" or "remove" or "find-counterparts"
+            && CleanupBlocksReload())
+        {
             return Task.CompletedTask;
         }
 

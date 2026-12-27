@@ -5,6 +5,7 @@ using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Fix;
 using HermitCrab.Engine.Processes;
+using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Transport;
@@ -63,6 +64,10 @@ public sealed partial class StatusViewModel : ObservableObject
 
         Detail = new DetailViewModel(workspace, ui, clock);
         Repo = new RepoTreeViewModel(this);
+        if (WindowsAppCleanup.Supported(workspace))
+        {
+            Cleanup = new CleanupViewModel(this);
+        }
 
         // Until the first check finishes, show what the fleet file last recorded, so the screen isn't empty.
         foreach (var item in Items)
@@ -107,7 +112,8 @@ public sealed partial class StatusViewModel : ObservableObject
     {
         if (_selected is { } selected && !Rows.Contains(selected))
         {
-            Choose(ListGroupOf(selected) is { } group && Rows.Contains(group) ? group : FirstRow());
+            Choose(selected is CleanupAppRow && Cleanup is not null && Rows.Contains(Cleanup) ? Cleanup
+                : ListGroupOf(selected) is { } group && Rows.Contains(group) ? group : FirstRow());
         }
     }
 
@@ -126,6 +132,8 @@ public sealed partial class StatusViewModel : ObservableObject
 
     /// <summary>The stage column where the list is narrow: its longest <c>s10</c>, or 0.</summary>
     public double ShortStageColumnWidth { get; }
+
+    public CleanupViewModel? Cleanup { get; }
 
     public DetailViewModel Detail { get; }
 
@@ -164,6 +172,11 @@ public sealed partial class StatusViewModel : ObservableObject
 
         var old = _selected;
         _selected = value;
+        if (value is CleanupAppRow app)
+        {
+            Cleanup!.Current = app;
+        }
+
         old?.IsSelected = false;
         value?.IsSelected = true;
         _autoSelected = _choosing;
@@ -272,10 +285,24 @@ public sealed partial class StatusViewModel : ObservableObject
     private bool _syncing;
     private bool _selectionBounced;
 
-    private List<IStatusRow> WantedRows() =>
-        [.. ListGroups.Select(g => (Group: g, Items: Visible(g)))
+    private List<IStatusRow> WantedRows()
+    {
+        List<IStatusRow> rows = [.. ListGroups.Select(g => (Group: g, Items: Visible(g)))
             .Where(x => x.Items.Count > 0)
             .SelectMany(x => x.Group.IsExpanded ? [x.Group, .. x.Items] : new IStatusRow[] { x.Group }), .. NotInSetupRows()];
+
+        // Cleanup is navigable, but never a catalog item, a fleet result or a target of Fix all.
+        if (Filter.IsEmpty && Cleanup is { } cleanup)
+        {
+            rows.Add(cleanup);
+            if (cleanup.IsExpanded && cleanup.Error is null)
+            {
+                rows.AddRange(cleanup.Apps);
+            }
+        }
+
+        return rows;
+    }
 
     /// <summary>Make <see cref="Rows"/> what the groups, their expansion and the filter say, with the fewest
     /// removes, moves and inserts. Then raise <c>Rows</c> changed, for views that rebuild from the whole list (the
@@ -378,7 +405,13 @@ public sealed partial class StatusViewModel : ObservableObject
             return;
         }
 
-        if (ListGroupOf(Selected) is { } group)
+        if (Selected is CleanupViewModel or CleanupAppRow)
+        {
+            Cleanup!.IsExpanded = false;
+            Selected = Cleanup;
+            SyncRows();
+        }
+        else if (ListGroupOf(Selected) is { } group)
         {
             group.IsExpanded = false;
             Selected = group;
@@ -394,7 +427,12 @@ public sealed partial class StatusViewModel : ObservableObject
             return;
         }
 
-        if (Selected is GroupViewModel group)
+        if (Selected is CleanupViewModel cleanup)
+        {
+            cleanup.IsExpanded = true;
+            SyncRows();
+        }
+        else if (Selected is GroupViewModel group)
         {
             group.IsExpanded = true;
             SyncRows();
@@ -481,6 +519,7 @@ public sealed partial class StatusViewModel : ObservableObject
     /// arrives, then record every item's latest result in the fleet file.</summary>
     public async Task CheckAsync(IReadOnlyList<ItemViewModel>? which = null, CancellationToken ct = default)
     {
+        var cleanup = which is null ? Cleanup?.RefreshAsync(ct: ct) : null;
         var targets = which ?? Items;
         _ui.Post(() =>
         {
@@ -516,6 +555,10 @@ public sealed partial class StatusViewModel : ObservableObject
             }
 
             await _workspace.RecordAsync(snapshot, _clock.GetUtcNow(), ct).ConfigureAwait(false);
+            if (cleanup is not null)
+            {
+                await cleanup.ConfigureAwait(false);
+            }
         }
         finally
         {
@@ -535,7 +578,8 @@ public sealed partial class StatusViewModel : ObservableObject
     }
 
     public Task RecheckSelectedAsync() =>
-        SelectedItem is { } item ? CheckAsync([item]) : Task.CompletedTask;
+        Selected is CleanupViewModel or CleanupAppRow ? Cleanup!.RefreshAsync()
+        : SelectedItem is { } item ? CheckAsync([item]) : Task.CompletedTask;
 
     // ── Manual ticks ─────────────────────────────────────────────────────────────────────────────────────
 
