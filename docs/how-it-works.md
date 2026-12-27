@@ -4,9 +4,8 @@ The short version: **chezmoi does all the fixing; each tool does its own checkin
 installs a package or writes a dotfile itself. It asks each tool whether the machine is right, and when
 something isn't, it asks chezmoi to put it right.
 
-The one exception is HermitCrab's own prerequisites on a clean machine: the package manager, git and chezmoi, and two
-it can go on without, WinGet's configuration switch and the GitHub CLI, each through its official installer or switch
-and only after you've said yes. See [Setting up a clean machine](#setting-up-a-clean-machine).
+HermitCrab can install its own prerequisites directly with your approval. These include the package manager, git
+and chezmoi, plus optional WinGet configuration, the GitHub CLI and the 1Password desktop app and CLI. See [Setting up a clean machine](#setting-up-a-clean-machine).
 
 ```mermaid
 graph LR
@@ -1137,7 +1136,13 @@ repo is here, at the start of setting the machine up, and asked about the same w
 
 Without Homebrew the Brewfile's packages are left, and the check says why.
 
-**Two it can go on without** are offered only to a person, never with `--yes` or without a terminal (which ask nothing
+**Optional 1Password setup** is available on macOS and Windows during and after onboarding. When a repo uses
+1Password or you request setup, HermitCrab checks CLI access before offering sign-in. With your approval it can
+install missing tools through Homebrew (`1password` and `1password-cli` casks) or WinGet (`AgileBits.1Password`
+and `AgileBits.1Password.CLI`). This requires a local desktop and an interactive terminal. If access remains
+unverified, interactive setup stops before applying the repo. `hermitcrab 1password` checks access independently.
+
+**Two other optional prerequisites** are offered only to a person, never with `--yes` or without a terminal (which ask nothing
 new). WinGet's is asked about once per machine, and GitHub's until you're signed in or say no. A no, a failure or a
 cancelled sign-in never stops setup:
 `PrerequisitePlan.CanSetUp` is still git and chezmoi.

@@ -17,7 +17,8 @@ public static class OnePassword
             + @"|(^|[[:space:];(|])op(\.exe)?[[:space:]]+(read|inject|run|item|document|vault)[[:space:]]";
         var result = await transport.RunAsync(new CommandRequest("git",
             ["-C", source, "grep", "--no-index", "--exclude-standard", "-q", "-I", "-E", "-e", Pattern, "--",
-                "*.tmpl", ".chezmoitemplates/*", ".chezmoiscripts/*", "run_*", "*/run_*", "*.sh", "*.ps1"])
+                "*.tmpl", ".chezmoitemplates/*", "*/.chezmoitemplates/*", ".chezmoiscripts/*", "*/.chezmoiscripts/*",
+                "run_*", "*/run_*", "*.sh", "*.ps1"])
             { Timeout = TimeSpan.FromSeconds(10) }, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         return result.Ok;

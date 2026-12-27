@@ -111,7 +111,13 @@ repo is here, at the start of setting the machine up, and asked about the same w
 
 Without Homebrew the Brewfile's packages are left, and the check says why.
 
-**Two it can go on without** are offered only to a person, never with `--yes` or without a terminal (which ask nothing
+**Optional 1Password setup** is available on macOS and Windows during and after onboarding. When a repo uses
+1Password or you request setup, HermitCrab checks CLI access before offering sign-in. With your approval it can
+install missing tools through Homebrew (`1password` and `1password-cli` casks) or WinGet (`AgileBits.1Password`
+and `AgileBits.1Password.CLI`). This requires a local desktop and an interactive terminal. If access remains
+unverified, interactive setup stops before applying the repo. `hermitcrab 1password` checks access independently.
+
+**Two other optional prerequisites** are offered only to a person, never with `--yes` or without a terminal (which ask nothing
 new). WinGet's is asked about once per machine, and GitHub's until you're signed in or say no. A no, a failure or a
 cancelled sign-in never stops setup:
 `PrerequisitePlan.CanSetUp` is still git and chezmoi.

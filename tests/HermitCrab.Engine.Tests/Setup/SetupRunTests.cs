@@ -971,6 +971,8 @@ public sealed class SetupRunTests
     [DataRow(".chezmoi.toml.tmpl", "{{onepasswordRead .url}}", true)]
     [DataRow("dot_config/app.tmpl", "{{ (onepassword \"id\").title }}", true)]
     [DataRow(".chezmoitemplates/shared", "{{- $key := onepasswordItemFields \"item\" -}}", true)]
+    [DataRow("home/.chezmoitemplates/shared", "{{ onepasswordRead .url }}", true)]
+    [DataRow("home/.chezmoiscripts/bootstrap", "op read \"$ref\"", true)]
     [DataRow("run_once_login", "op read \"$ref\"", true)]
     [DataRow("tools/bootstrap.ps1", "$env:X = 'op://v/item/field'", true)]
     [DataRow("dot_gitconfig.tmpl", "# Set up 1Password first", false)]
