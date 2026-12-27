@@ -8,27 +8,38 @@ namespace HermitCrab.Engine.Setup;
 /// an Undo file can name a program, a key or a value name to run as administrator.</summary>
 public sealed class MachineSetting
 {
-    private MachineSetting(string slug, string title, string key, string name, int on, bool defaultOn, string advice)
+    private MachineSetting(string slug, string title, string key, string name, int on, bool defaultOn, string advice,
+        bool permission = false)
     {
         Slot = "windows-" + slug;
         Key = key;
         Name = name;
         Title = title;
-        Choices = [Choice(false), Choice(true)];
-
-        Tweak Choice(bool enabled)
+        var positive = permission ? "Allowed" : "On";
+        var negative = permission ? "Blocked" : "Off";
+        if (permission)
         {
-            var label = enabled ? "On" : "Off";
-            var value = enabled ? on : 1 - on;
-            var check = $"exit [int](-not ((Get-ItemProperty 'HKLM:\\{key}' -ErrorAction SilentlyContinue).'{name}' -eq {value}))";
-            return new Tweak($"{Slot}-{label.ToLowerInvariant()}", "windows", "Administrator", $"{title} · {label}",
-                advice, null, check, "", Choice: label, DefaultChoice: defaultOn ? "On" : "Off", MachineSlot: Slot);
+            PolicyRead = $"[Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\\{key}', '{name}', $null)";
         }
 
-        On = on;
+        Choices = new Dictionary<int, Tweak>
+        {
+            [1 - on] = Choice(1 - on),
+            [on] = Choice(on),
+        };
+
+        Tweak Choice(int value)
+        {
+            var label = value == on ? positive : negative;
+            var check = permission
+                ? $"exit [int](-not [object]::Equals({PolicyRead}, {value}))"
+                : $"exit [int](-not ((Get-ItemProperty 'HKLM:\\{key}' -ErrorAction SilentlyContinue).'{name}' -eq {value}))";
+            return new Tweak($"{Slot}-{label.ToLowerInvariant()}", "windows", "Administrator", $"{title} · {label}",
+                advice, null, check, "", Choice: label, DefaultChoice: defaultOn ? positive : negative, MachineSlot: Slot);
+        }
     }
 
-    // Reviewed WinUtil preferences. The blur policy uses an inverted flag.
+    // The blur policy uses an inverted flag. Device permissions allow the user to choose.
     private static readonly MachineSetting[] Settings =
     [
         new("long-paths", "Long paths", @"SYSTEM\CurrentControlSet\Control\FileSystem", "LongPathsEnabled", 1, false,
@@ -38,16 +49,26 @@ public sealed class MachineSetting
             "Turn on to see startup and shutdown progress in detail. Turn off for the usual short messages."),
         new("login-blur", "Sign-in screen blur", @"SOFTWARE\Policies\Microsoft\Windows\System", "DisableAcrylicBackgroundOnLogon", 0, true,
             "Turn off for a clear sign-in background or on to blur it. Organization policies may override this."),
+        new("widgets", "Widgets", @"SOFTWARE\Policies\Microsoft\Dsh", "AllowNewsAndInterests", 1, true,
+            "Windows 11 Pro or higher. Allow users to choose Widgets or block the board and taskbar entry for everyone.", permission: true),
+        new("clipboard-history", "Clipboard history", @"SOFTWARE\Policies\Microsoft\Windows\System", "AllowClipboardHistory", 1, true,
+            "Windows Pro or higher. Allow users to opt into Win+V history or block it on shared PCs. Ordinary paste still works.", permission: true),
+        new("clipboard-sync", "Cross-device clipboard sync", @"SOFTWARE\Policies\Microsoft\Windows\System", "AllowCrossDeviceClipboard", 1, true,
+            "Windows Pro or higher. Allow users to opt into syncing copied text or block sync to keep it on this PC.", permission: true),
     ];
 
     internal string Slot { get; }
     internal string Key { get; }
     internal string Name { get; }
     private string Title { get; }
-    private int On { get; }
-    private Tweak[] Choices { get; }
+    private string? PolicyRead { get; }
+    private Dictionary<int, Tweak> Choices { get; }
 
-    internal static IEnumerable<Tweak> Library => Settings.SelectMany(s => s.Choices);
+    internal static IEnumerable<Tweak> Library => Settings.SelectMany(s => s.Choices.Values);
+
+    // Report an absent policy by its slot alone. A failed read must not look like an unconfigured policy.
+    internal static IEnumerable<string> UnconfiguredChecks => Settings.Where(s => s.PolicyRead is not null)
+        .Select(s => $"try {{ if ($null -eq {s.PolicyRead}) {{ '{s.Slot}' }} }} catch {{ }}");
 
     public static bool Matches(SpecItem item, TargetOs os) =>
         os == TargetOs.Windows && item is { Kind: ItemKind.Setting, Apply: null, Stage: null, SetupWait: false, SetupLaunch: null }
@@ -75,8 +96,8 @@ public sealed class MachineSetting
             return new("This action requires an unchanged built-in setting and a local Windows desktop.");
         }
 
-        var setting = Settings.Single(s => s.Choices.Any(t => t.Id == item.Tweak));
-        var choice = setting.Choices.Single(t => t.Id == item.Tweak);
+        var setting = Settings.Single(s => s.Choices.Values.Any(t => t.Id == item.Tweak));
+        var (value, choice) = setting.Choices.Single(pair => pair.Value.Id == item.Tweak);
         var file = BackendResults.Combine(SettingUndo.Folder(target), setting.Slot + ".machine", target);
         var saved = await transport.ReadFileAsync(file).ConfigureAwait(false);
         if (saved is not (null or "0" or "1" or "absent"))
@@ -96,14 +117,14 @@ public sealed class MachineSetting
         }
 
         int? desired = undo ? saved switch { "1" => 1, "0" => 0, _ => null }
-            : choice.Choice == "On" ? setting.On : 1 - setting.On;
+            : value;
         if (desired == before)
         {
             return new($"{setting.Title} is already in that state.");
         }
 
         var what = !undo ? choice.Title : desired is null ? $"Remove the {setting.Title} override"
-            : $"Restore {setting.Title} · {(desired == setting.On ? "On" : "Off")}";
+            : $"Restore {setting.Choices[desired.Value].Title}";
         return new(what, "reg.exe " + string.Join(' ', setting.Arguments(desired)), async () =>
         {
             if (registry.Read(setting) != before || await transport.ReadFileAsync(file).ConfigureAwait(false) != saved)

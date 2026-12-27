@@ -125,7 +125,17 @@ Explorer and open apps may take until the next sign-in or relaunch to show the c
 Use `python3 -I tools/update-tweaks.py --local-only` to regenerate those choices without refreshing either upstream source.
 
 **Administrator settings** affect everyone on the PC. Search the Windows library for "administrator" to find
-long paths for compatible apps, detailed startup and shutdown messages, and sign-in screen blur.
+long paths for compatible apps, detailed startup and shutdown messages, sign-in screen blur and three device policies.
+
+- [Widgets](https://learn.microsoft.com/windows/client-management/mdm/policy-csp-newsandinterests#allownewsandinterests) controls the Widgets board and taskbar entry on Windows 11.
+- [Clipboard history](https://learn.microsoft.com/windows/client-management/mdm/policy-csp-experience#allowclipboardhistory) controls whether users can keep previous clips with Win+V. Blocking it leaves ordinary copy and paste available.
+- [Cross-device clipboard sync](https://learn.microsoft.com/windows/client-management/mdm/policy-csp-privacy#allowcrossdeviceclipboard) controls whether users can sync clipboard contents between devices.
+
+These policies require a supported edition (Pro, Enterprise, Education or IoT Enterprise). **Allowed** is the default
+and lets each person choose whether to use the feature. **Blocked** prevents everyone on the PC from using it.
+The picker shows the stored policy. **Not configured** means there is no explicit override. Undo restores that
+absence or the previous explicit value. It cannot recover clipboard contents.
+
 Adding one records a read-only check in the spec. If it doesn't match, the item shows as manual.
 Select it on a local Windows desktop, press Enter, then choose **Apply as administrator** or
 **Undo as administrator**. Review the proposed change and press `y` to approve. Enter cancels.

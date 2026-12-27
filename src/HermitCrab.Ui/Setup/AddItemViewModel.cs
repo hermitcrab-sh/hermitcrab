@@ -403,7 +403,8 @@ public sealed partial class AddItemViewModel : ObservableObject
             }
 
             var current = _readingSettings is not null ? "Checking…" : _currentChoices is null ? "Unavailable"
-                : _tweaks.FirstOrDefault(t => t.Slot == tweak.Slot && _currentChoices.Contains(t.Id))?.Choice ?? "Unknown";
+                : _tweaks.FirstOrDefault(t => t.Slot == tweak.Slot && _currentChoices.Contains(t.Id))?.Choice
+                    ?? (tweak.MachineSlot is { } slot && _currentChoices.Contains(slot) ? "Not configured" : "Unknown");
             return $"Current {current}  ·  Windows 11 default {fallback}";
         }
     }
