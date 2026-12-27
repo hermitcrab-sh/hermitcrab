@@ -257,6 +257,35 @@ public sealed class NotInSetupViewModelTests
     }
 
     [TestMethod]
+    public async Task F_and_c_on_one_fix_and_edit_nothing_and_say_so_plainly()
+    {
+        var rig = new Rig();
+        var edits = new List<CatalogItem>();
+        rig.Shell.EditItem = item =>
+        {
+            edits.Add(item);
+            return Task.CompletedTask;
+        };
+        rig.Enable();
+        await rig.CheckAsync();
+        rig.Open();
+        rig.S.Selected = rig.Row("ripgrep");
+        var calls = rig.Status.Transport.Calls.Count;
+
+        await rig.Press(KeyPress.Of('f'));
+        rig.S.Message.Should().Be("Nothing to fix there: only drifted and missing items can be fixed.");
+        await rig.Press(KeyPress.Of('c'));
+        rig.S.Message.Should().Be("Select an item in the repo to edit first.");
+
+        edits.Should().BeEmpty("no edit form opens");
+        rig.S.IsChecking.Should().BeFalse();
+        rig.S.PendingFix.Should().BeNull("no fix asks to start");
+        rig.Shell.Question.Should().BeNull();
+        rig.Status.Transport.Calls.Should().HaveCount(calls, "no fix ran a command");
+        rig.S.Selected.Should().BeSameAs(rig.Row("ripgrep"));
+    }
+
+    [TestMethod]
     public async Task Its_packages_have_no_stage_so_only_stage_none_finds_them()
     {
         var rig = new Rig(Installed(Formula("python@3.10")));
