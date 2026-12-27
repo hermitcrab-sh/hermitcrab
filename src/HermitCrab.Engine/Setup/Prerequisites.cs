@@ -547,7 +547,7 @@ public static class Prerequisites
     /// new login shell's <c>path_helper</c> puts on PATH, so its folders this process lacks go at the end. Linux has no
     /// such list to read again: a new shell's other folders come from profile scripts. Elsewhere,
     /// Homebrew's prefix (what its <c>shellenv</c> adds) and <c>~/.local/bin</c> go first when they're there.</summary>
-    internal static async Task<string?> PathAsync(ITransport transport, TargetInfo target, string? currentPath, CancellationToken ct)
+    public static async Task<string?> PathAsync(ITransport transport, TargetInfo target, string? currentPath, CancellationToken ct)
     {
         if (target.Os == TargetOs.Windows)
         {

@@ -85,7 +85,12 @@ The website serves `install/install.ps1` from this repository as it is. The inst
    ran in has it at once;
 5. runs `hermitcrab --version`, then, at a console, asks whether to set the PC up. A yes opens HermitCrab in the same
    window, which checks its prerequisites (WinGet, git, chezmoi) and then, on its first run, asks for the spec repo.
-   With `HERMITCRAB_SETUP_ARGS` it runs `hermitcrab setup` with those arguments instead.
+   With `HERMITCRAB_SETUP_ARGS` it runs `hermitcrab setup` with those arguments instead;
+6. once hermitcrab has run, whatever it exited with, reads the machine's and the user's `PATH` from the registry again
+   and adds to the end of this window's `PATH` the folders it doesn't have yet (with their `%VARIABLES%` expanded), so
+   what setup installed through WinGet, such as chezmoi and git, works in this window too. The window's own entries stay
+   as they are, in their order, the registry isn't written, and the exit code is setup's. Where hermitcrab isn't run
+   (`HERMITCRAB_SETUP=0`, or a no), the window's `PATH` gets only the HermitCrab folder.
 
 It takes the same variables as `install.sh`, except that `HERMITCRAB_INSTALL_DIR` names the folder for
 `hermitcrab.exe` and its files, and `HERMITCRAB_NO_MODIFY_PATH=1` leaves the user's `PATH` alone. Set them in the
@@ -220,8 +225,10 @@ HOME=/tmp/hc-home HERMITCRAB_RELEASE_BASE=file:///tmp/hc-release HERMITCRAB_SETU
 
 On Windows, `tests/e2e/install-windows.ps1` does the same from a `win-x64` or `win-arm64` publish: it packs the
 folder as the release does, then installs it with `install.ps1` into a throwaway folder, through `iex` and as a file,
-and checks the files, the version, an upgrade over a running `hermitcrab.exe`, the user's `PATH` and the failures. It
-puts the user's `PATH` back afterwards.
+and checks the files, the version, an upgrade over a running `hermitcrab.exe`, the user's `PATH` and the failures,
+and, with a stand-in `hermitcrab.exe` whose setup adds a folder to the user's `PATH` as WinGet does, that the window
+has that folder afterwards, once, after its own entries, and keeps setup's exit code. It puts the user's `PATH` back
+afterwards.
 
 `tests/e2e/install-preview.sh` checks which release the installer downloads for each option and `HERMITCRAB_VERSION`,
 the preview above all (a missing preview, a checksum mismatch, going back, the options that are refused), with a

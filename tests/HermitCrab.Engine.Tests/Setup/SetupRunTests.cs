@@ -640,6 +640,93 @@ public sealed class SetupRunTests
         host.Path.Should().Be($@"C:\Windows;{Links}");
     }
 
+    // Where WinGet puts chezmoi when Windows doesn't let it make a link in Links: its package's own folder, which goes on
+    // the user's PATH in the registry, so a window opened before the install doesn't have it.
+    private const string ChezmoiPackage = @"C:\Users\tester\AppData\Local\Microsoft\WinGet\Packages\twpayne.chezmoi_Microsoft.Winget.Source_8wekyb3d8bbwe";
+
+    /// <summary>Windows with WinGet and git, and chezmoi only through <see cref="ChezmoiPackage"/> on the host's PATH,
+    /// when <paramref name="installed"/>. The registry's PATH is <paramref name="registryPath"/>.</summary>
+    private static FakeTransport WindowsWithChezmoiInPackages(Host host, bool installed, string registryPath) => new FakeTransport { Target = WindowsTarget }
+        .Expect("winget", ["configure", "list"], Results.Ok())
+        .Expect("winget", ["--version"], Results.Ok("v1.12.350\n"))
+        .Expect("git", ["--version"], Results.Ok("git version 2.56.0.windows.1\n"))
+        .Expect("chezmoi", ["--version"], _ => installed && host.Path!.Contains(ChezmoiPackage, StringComparison.Ordinal)
+            ? Results.Ok("chezmoi version v2.73.1\n") : Results.NotStarted())
+        .Expect("powershell", [], Results.Ok(registryPath + "\n"))
+        .Expect(c => c.Arguments is ["--version"], Results.NotStarted());
+
+    /// <summary>HermitCrab started again in the window it installed chezmoi from: the PATH read again finds it, so it isn't
+    /// offered again, and what's started from here (the TUI) gets that PATH.</summary>
+    [TestMethod]
+    public async Task On_windows_chezmoi_on_the_path_read_again_isnt_offered()
+    {
+        var host = new Host(mayAsk: false) { Path = @"C:\Windows" };
+        var transport = WindowsWithChezmoiInPackages(host, installed: true, registryPath: $@"C:\Windows;{ChezmoiPackage}");
+
+        (await new SetupRun(transport, host).PrerequisitesAsync(yes: false)).Should().BeTrue();
+
+        host.Said.Should().BeEmpty("nothing was missing after all");
+        host.Path.Should().Be($@"C:\Windows;{ChezmoiPackage}");
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("install"));
+    }
+
+    [TestMethod]
+    public async Task On_windows_chezmoi_missing_from_the_path_read_again_too_is_offered()
+    {
+        var host = new Host(answer: false) { Path = @"C:\Windows" };
+        var transport = WindowsWithChezmoiInPackages(host, installed: false, registryPath: @"C:\Windows;C:\Tools");
+
+        (await new SetupRun(transport, host).PrerequisitesAsync(yes: false)).Should().BeFalse();
+
+        host.Asked.Should().Equal("Install chezmoi now?");
+        transport.Calls.Count(c => c.Executable == "powershell").Should().Be(1);
+    }
+
+    /// <summary>The ordinary start, with everything here, starts no PowerShell.</summary>
+    [TestMethod]
+    public async Task On_windows_with_nothing_missing_the_path_isnt_read()
+    {
+        var host = new Host(mayAsk: false) { Path = $@"C:\Windows;{ChezmoiPackage}" };
+        var transport = WindowsWithChezmoiInPackages(host, installed: true, registryPath: $@"C:\Windows;{ChezmoiPackage}");
+
+        (await new SetupRun(transport, host).PrerequisitesAsync(yes: false)).Should().BeTrue();
+
+        transport.Calls.Should().NotContain(c => c.Executable == "powershell");
+        host.Path.Should().Be($@"C:\Windows;{ChezmoiPackage}");
+    }
+
+    /// <summary>The window HermitCrab was started from by typing its name keeps the PATH it had, which only a new window
+    /// changes; when the new PATH isn't needed, nothing's said.</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task On_windows_an_install_found_only_on_the_new_path_says_to_open_a_new_window(bool newFolder)
+    {
+        var installed = false;
+        var host = new Host(answer: true) { Path = newFolder ? @"C:\Windows" : $@"C:\Windows;{ChezmoiPackage}" };
+        var transport = new FakeTransport { Target = WindowsTarget }
+            .Expect(c => c.Interactive || c.OnOutputLine != null, _ => { installed = true; return Results.Ok(); })
+            .Expect("winget", ["configure", "list"], Results.Ok())
+            .Expect("winget", ["--version"], Results.Ok("v1.12.350\n"))
+            .Expect("git", ["--version"], Results.Ok("git version 2.56.0.windows.1\n"))
+            .Expect("chezmoi", ["--version"], _ => installed && host.Path!.Contains(ChezmoiPackage, StringComparison.Ordinal)
+                ? Results.Ok("chezmoi version v2.73.1\n") : Results.NotStarted())
+            .Expect("powershell", [], _ => Results.Ok((installed || !newFolder ? $@"C:\Windows;{ChezmoiPackage}" : @"C:\Windows") + "\n"))
+            .Expect(c => c.Arguments is ["--version"], Results.NotStarted());
+
+        (await new SetupRun(transport, host).PrerequisitesAsync(yes: false)).Should().BeTrue();
+
+        const string Note = "chezmoi works here in HermitCrab now. If a PowerShell window opened before this can't find it, open a new one.";
+        if (newFolder)
+        {
+            host.Said.Should().Contain(Note);
+        }
+        else
+        {
+            host.Said.Should().NotContain(Note);
+        }
+    }
+
     private const string ChezmoiSource = "/Users/tester/.local/share/chezmoi";
 
     /// <summary>A Mac with Homebrew, git and chezmoi but no spec repo and no gh. <c>brew install gh</c> puts gh there;

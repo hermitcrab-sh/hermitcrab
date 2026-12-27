@@ -80,7 +80,8 @@ public sealed class Workspace
                 exe => new CommandRequest(exe, ["--no-tty", "source-path"]) { Timeout = TimeSpan.FromSeconds(30) }, ct).ConfigureAwait(false);
             if (!found.Ok || found.Stdout.Trim() is not { Length: > 0 } path)
             {
-                return Failed($"Couldn't find the spec repo: {(found.Failure == CliFailure.NotStarted ? "chezmoi isn't installed." : BackendResults.FirstLine(found.Message("chezmoi source-path gave no answer.")))} Pass --source to name it.");
+                return Failed($"Couldn't find the spec repo: {(found.Failure == CliFailure.NotStarted ? "chezmoi isn't installed." : BackendResults.FirstLine(found.Message("chezmoi source-path gave no answer.")))} Pass --source to name it.")
+                    with { ChezmoiNotFound = found.Failure == CliFailure.NotStarted };
             }
 
             sourceDirectory = path;
@@ -380,7 +381,11 @@ public sealed class Workspace
 }
 
 /// <summary>A workspace, or why there isn't one. <see cref="Source"/> names the file the diagnostics are about.</summary>
-public sealed record WorkspaceLoad(Workspace? Workspace, IReadOnlyList<SpecDiagnostic> Diagnostics, string Source);
+public sealed record WorkspaceLoad(Workspace? Workspace, IReadOnlyList<SpecDiagnostic> Diagnostics, string Source)
+{
+    /// <summary>It failed because chezmoi couldn't be started to say where the spec repo is.</summary>
+    public bool ChezmoiNotFound { get; init; }
+}
 
 /// <summary>What committing the fleet file did.</summary>
 /// <param name="Committed">A commit was made. False with no <paramref name="Problem"/> means there was nothing to commit.</param>

@@ -172,13 +172,15 @@ public sealed class SetupRun(ITransport transport, ISetupHost host)
         // What setup can go on without is offered only to a person, once: never with --yes or without a terminal, which
         // behave as they always have.
         var optional = !yes && host.HasTerminal && !host.WasAsked(AskedWingetConfigure);
-        var plan = await Prerequisites.DetectAsync(transport, target, ct, optional).ConfigureAwait(false);
+        var startPath = host.Path;
+        var plan = await DetectAsync(target, c => Prerequisites.DetectAsync(transport, target, c, optional), ct).ConfigureAwait(false);
         if (plan.IsComplete)
         {
             return true;
         }
 
         var offered = plan.ToInstall.Any(i => i.Name == Prerequisites.WingetConfigure);
+        var before = plan;
         plan = await OfferAsync(plan, "== What HermitCrab needs first", yes, c => Prerequisites.DetectAsync(transport, target, c, optional), ct).ConfigureAwait(false);
         if (offered && plan.Items.Any(i => i.Name == Prerequisites.WingetConfigure && i.State != PrerequisiteState.Present))
         {
@@ -186,12 +188,53 @@ public sealed class SetupRun(ITransport transport, ISetupHost host)
             // every start.
             host.RememberAsked(AskedWingetConfigure);
         }
+
+        if (NewWindowNote(target, before, plan, startPath) is { } note)
+        {
+            host.Say(note);
+        }
+
         if (!plan.CanSetUp)
         {
             host.Say($"HermitCrab needs {string.Join(" and ", plan.Items.Where(i => i.Name is Prerequisites.Git or Prerequisites.Chezmoi && i.State != PrerequisiteState.Present).Select(i => i.Name))} before it can set this machine up.");
         }
 
         return plan.CanSetUp;
+    }
+
+    // On Windows, what was just installed and is found only through a PATH this process didn't start with: the window it
+    // was started from by typing its name keeps the old PATH, and no program can change that. Worded to be true in the
+    // window install.ps1 ran it from too, which install.ps1 brings up to date afterwards.
+    private string? NewWindowNote(TargetInfo target, PrerequisitePlan before, PrerequisitePlan after, string? startPath)
+    {
+        if (target.Os != TargetOs.Windows || string.Equals(host.Path, startPath, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var installed = before.ToInstall
+            .Where(i => !i.Feature && after.Items.Any(a => a.Name == i.Name && a.State == PrerequisiteState.Present))
+            .Select(i => i.Name).ToList();
+        return installed.Count == 0 ? null
+            : $"{Prerequisites.Listed(installed)} {(installed.Count == 1 ? "works" : "work")} here in HermitCrab now. "
+                + $"If a PowerShell window opened before this can't find {(installed.Count == 1 ? "it" : "them")}, open a new one.";
+    }
+
+    // Detect; on Windows, when something other than a feature isn't found, read the PATH again as a new window would, put
+    // it on host.Path and detect again. WinGet often can't make its Links (no Developer Mode, not an administrator), and
+    // then puts its package's own folder on the user's PATH in the registry, which a window opened before it doesn't have.
+    // So what's here isn't offered again, and what's started from here on, the TUI child too, finds it.
+    private async Task<PrerequisitePlan> DetectAsync(TargetInfo target, Func<CancellationToken, Task<PrerequisitePlan>> detect, CancellationToken ct)
+    {
+        var plan = await detect(ct).ConfigureAwait(false);
+        if (target.Os == TargetOs.Windows && plan.NotPresent.Any(i => !i.Feature)
+            && await Prerequisites.PathAsync(transport, target, host.Path, ct).ConfigureAwait(false) is { } path)
+        {
+            host.Path = path;
+            plan = await detect(ct).ConfigureAwait(false);
+        }
+
+        return plan;
     }
 
     // Show what's here and what isn't; ask once; install, put what was installed on the PATH, and say how it went.
@@ -299,7 +342,7 @@ public sealed class SetupRun(ITransport transport, ISetupHost host)
     private async Task<(GitHubAccount Account, bool Declined)> SignInAsync(bool firstRun, CancellationToken ct)
     {
         var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
-        var plan = await Prerequisites.DetectGitHubCliAsync(transport, target, ct).ConfigureAwait(false);
+        var plan = await DetectAsync(target, c => Prerequisites.DetectGitHubCliAsync(transport, target, c), ct).ConfigureAwait(false);
         var view = host.PrerequisiteView ?? new PrerequisiteLines(host);
         host.Say("");
         view.Plan("== GitHub, to keep your setup there", plan);
