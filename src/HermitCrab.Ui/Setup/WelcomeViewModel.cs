@@ -12,6 +12,7 @@ public enum WelcomeAction
     Clone,
     Draft,
     UseFolder,
+    OnePassword,
 }
 
 /// <summary>One choice on the welcome screen.</summary>
@@ -39,9 +40,12 @@ public sealed record WelcomeChoice(WelcomeAction Action, string Label, string He
 /// <param name="signIn">Sign in to GitHub with a terminal (installing the GitHub CLI first if it needs to), then come
 /// back to this screen with the repo it takes in the clone's field (<see cref="ResumeCloneAsync"/>). Null when there's
 /// no terminal to do it in.</param>
+/// <param name="setUpOnePassword">Return to the host for optional setup before cloning.</param>
+/// <param name="resumeInit">Finish a clone locally after checking 1Password, keeping the selected profile.</param>
+/// <param name="lead">The host's result to show when returning to Welcome.</param>
 public sealed partial class WelcomeViewModel(
     ITransport transport, TargetInfo target, string sourceDirectory, IUiDispatcher ui, Action<string> useFolder, Func<string?, bool, Task> reload,
-    Action<string>? signIn = null) : ObservableObject
+    Action<string>? signIn = null, Action? setUpOnePassword = null, string? lead = null, Action<string, string?>? resumeInit = null) : ObservableObject
 {
     private static readonly IReadOnlyList<WelcomeChoice> AllChoices =
     [
@@ -61,7 +65,11 @@ public sealed partial class WelcomeViewModel(
     public const string ProfileHelp =
         "The repo has profiles. Which kind of machine is this? It decides which packages and items apply here; chezmoi keeps the answer in this machine's config.";
 
-    public IReadOnlyList<WelcomeChoice> Choices => AllChoices;
+    public IReadOnlyList<WelcomeChoice> Choices { get; } =
+        setUpOnePassword is not null && OnePassword.Supported(target)
+            ? [.. AllChoices, new(WelcomeAction.OnePassword, "Set up 1Password",
+                "Optional. If your dotfiles use 1Password, do this before cloning. Install the app and CLI if needed, sign in and check access.", null)]
+            : AllChoices;
 
     /// <summary>The cloned repo's profiles, while this machine's is being chosen; empty otherwise.</summary>
     [ObservableProperty]
@@ -126,7 +134,7 @@ public sealed partial class WelcomeViewModel(
 
     public string Hint => IsEditing
         ? $"{(_note is null ? "" : _note + " ")}↵ go{(CanSignIn ? " · tab sign in to GitHub" : "")} · esc back"
-        : IsChoosingProfile ? "j/k choose a profile · ↵ go · esc back" : "j/k choose · ↵ go";
+        : IsChoosingProfile ? "j/k choose a profile · ↵ go · esc back" : lead is null ? "j/k choose · ↵ go" : $"{lead} j/k choose · ↵ go";
 
     private WelcomeChoice Current => Selected ?? Choices[0];
 
@@ -225,9 +233,17 @@ public sealed partial class WelcomeViewModel(
         {
             switch (action)
             {
+                case WelcomeAction.OnePassword:
+                    setUpOnePassword?.Invoke();
+                    break;
                 case WelcomeAction.UseFolder:
-                    useFolder(text.StartsWith('~') ? target.HomeDirectory.TrimEnd('/', '\\') + text[1..] : text);
-                    await reload(null, false);
+                    var folder = text.StartsWith('~') ? target.HomeDirectory.TrimEnd('/', '\\') + text[1..] : text;
+                    Step = "Checking the folder…";
+                    useFolder(folder);
+                    if (!await PrepareOnePasswordAsync(folder))
+                    {
+                        await reload(null, false);
+                    }
                     break;
                 case WelcomeAction.Clone:
                     Step = $"Cloning {text}…";
@@ -237,6 +253,25 @@ public sealed partial class WelcomeViewModel(
                         _cloned = cloned.Summary;
                         ProfileChoices = cloned.ProfileChoices!;
                         SelectedProfile = ProfileChoices[0];
+                        break;
+                    }
+
+                    if (cloned.NeedsOnePassword)
+                    {
+                        if (resumeInit is not null && OnePassword.Supported(target) && await RepoSetup.IsRepoAsync(transport, target, sourceDirectory))
+                        {
+                            resumeInit(sourceDirectory, null);
+                        }
+                        else
+                        {
+                            Problem = cloned.Problem;
+                        }
+
+                        break;
+                    }
+
+                    if (cloned.Ok && await PrepareOnePasswordAsync(sourceDirectory))
+                    {
                         break;
                     }
 
@@ -267,6 +302,17 @@ public sealed partial class WelcomeViewModel(
         }
     }
 
+    private async Task<bool> PrepareOnePasswordAsync(string source)
+    {
+        if (setUpOnePassword is null || !OnePassword.Supported(target) || !await OnePassword.UsedAsync(transport, source))
+        {
+            return false;
+        }
+
+        setUpOnePassword();
+        return true;
+    }
+
     private async Task ChooseProfileAsync()
     {
         var profile = SelectedProfile ?? ProfileChoices[0];
@@ -275,8 +321,19 @@ public sealed partial class WelcomeViewModel(
         try
         {
             var chosen = await RepoSetup.ChooseProfileAsync(transport, target, sourceDirectory, profile);
+            if (chosen.NeedsOnePassword && resumeInit is not null && OnePassword.Supported(target))
+            {
+                resumeInit(sourceDirectory, profile);
+                return;
+            }
+
             if (chosen.Ok)
             {
+                if (await PrepareOnePasswordAsync(sourceDirectory))
+                {
+                    return;
+                }
+
                 ProfileChoices = [];
                 chosen = chosen with { Summary = $"{_cloned} {chosen.Summary} {SetUpNext}".Trim() };
             }

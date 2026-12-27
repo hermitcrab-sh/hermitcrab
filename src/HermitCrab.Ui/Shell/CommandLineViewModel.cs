@@ -28,6 +28,7 @@ public sealed partial class CommandLineViewModel(StatusViewModel status) : Obser
         ("dry-run", "what fix would do; changes nothing", true),
         ("tick", "tick or untick a manual step", true),
         ("setup", "set up this machine: chezmoi apply in the terminal", false),
+        ("1password", "check access or sign in to 1Password", false),
         ("log", "show the log", false),
         ("help", "keys and commands", false),
         ("quit", "leave hermitcrab", false),

@@ -28,6 +28,8 @@ public interface IHandoffs
     /// <summary>Install the GitHub CLI if needed, and sign in with it; returns what the save step says first, or the
     /// welcome screen when <paramref name="forClone"/>.</summary>
     Task<string> SignInToGitHubAsync(bool forClone = false);
+
+    Task<string> SetUpOnePasswordAsync(string? source, string? profile);
 }
 
 /// <summary>
@@ -97,6 +99,9 @@ public sealed class HandoffLoop(Func<TuiStart, string, Task<int>> runTui, IHando
     {
         switch (request)
         {
+            case { OnePasswordSetup: true }:
+                return new TuiStart(source, await handoffs.SetUpOnePasswordAsync(request.ResumeInitSource, request.ResumeProfile));
+
             case { SetupSource: { } setup }:
                 return new TuiStart(source, await handoffs.SetUpAsync(setup));
 

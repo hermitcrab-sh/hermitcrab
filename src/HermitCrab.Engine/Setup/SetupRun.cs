@@ -54,8 +54,10 @@ public interface ISetupHost
 /// <param name="ManageShellProfile">Start managing an unmanaged shell profile without asking, to add its lines.</param>
 /// <param name="OverwriteLocalChanges">Let the apply replace files changed here with the repo's version without asking
 /// (<c>chezmoi apply --force</c>). Without it nothing is ever replaced unasked: see <see cref="MachineSetup.LocalChangesAsync"/>.</param>
+/// <param name="OnePassword">Guide the user through 1Password before chezmoi reads the repo.</param>
 public sealed record SetupOptions(
-    string? Repo = null, string? Profile = null, string? Source = null, bool Yes = false, bool ManageShellProfile = false, bool OverwriteLocalChanges = false);
+    string? Repo = null, string? Profile = null, string? Source = null, bool Yes = false, bool ManageShellProfile = false, bool OverwriteLocalChanges = false,
+    bool OnePassword = false);
 
 /// <summary>
 /// A clean machine to set up, from a plain terminal: HermitCrab's prerequisites, the spec repo, the package scripts' order,
@@ -66,7 +68,7 @@ public sealed record SetupOptions(
 /// <para>Each step shows what it will do and asks once, unless <see cref="SetupOptions.Yes"/> says not to. Without a
 /// terminal and without it, nothing is installed or applied.</para>
 /// </summary>
-public sealed class SetupRun(ITransport transport, ISetupHost host)
+public sealed partial class SetupRun(ITransport transport, ISetupHost host)
 {
     /// <summary>Exit codes: everything is set up, apart from manual steps.</summary>
     public const int Done = 0;
@@ -90,7 +92,14 @@ public sealed class SetupRun(ITransport transport, ISetupHost host)
     /// <summary>Every step, in order. Returns one of the exit codes.</summary>
     public async Task<int> RunAsync(SetupOptions options, CancellationToken ct = default)
     {
-        if (!await PrerequisitesAsync(options.Yes, ct).ConfigureAwait(false))
+        if (options.OnePassword && options.Yes)
+        {
+            host.Say("1Password needs your approval. Run setup with --1password without --yes.");
+            return Left;
+        }
+
+        if (!await PrerequisitesAsync(options.Yes, ct).ConfigureAwait(false)
+            || options.OnePassword && !await SetUpOnePasswordAsync(ct).ConfigureAwait(false))
         {
             return Left;
         }
@@ -121,10 +130,16 @@ public sealed class SetupRun(ITransport transport, ISetupHost host)
 
                 host.Say($"Cloning {RepoSetup.Shown(repo)} into {source}…");
                 var cloned = await RepoSetup.CloneAsync(transport, target, source, repo, ct).ConfigureAwait(false);
-                if (!cloned.Ok && await MaybePrivateAsync(repo, options.Yes, ct).ConfigureAwait(false))
+                if (!cloned.Ok && !cloned.NeedsOnePassword && await MaybePrivateAsync(repo, options.Yes, ct).ConfigureAwait(false))
                 {
                     host.Say($"Cloning {RepoSetup.Shown(repo)} into {source} again…");
                     cloned = await RepoSetup.CloneAsync(transport, target, source, repo, ct).ConfigureAwait(false);
+                }
+
+                if (cloned.NeedsOnePassword && CanGuide(target, options))
+                {
+                    return await ResumeAfterOnePasswordAsync(source, options.Profile, ct).ConfigureAwait(false)
+                        ? await LoadMachineAsync(source, options, ct).ConfigureAwait(false) : Left;
                 }
 
                 if (!cloned.Ok)
@@ -144,6 +159,12 @@ public sealed class SetupRun(ITransport transport, ISetupHost host)
                     }
 
                     var chosen = await RepoSetup.ChooseProfileAsync(transport, target, source, profile, ct).ConfigureAwait(false);
+                    if (chosen.NeedsOnePassword && CanGuide(target, options))
+                    {
+                        return await ResumeAfterOnePasswordAsync(source, profile, ct).ConfigureAwait(false)
+                            ? await LoadMachineAsync(source, options, ct).ConfigureAwait(false) : Left;
+                    }
+
                     host.Say(chosen.Problem ?? chosen.Summary!);
                     if (!chosen.Ok)
                     {
@@ -401,6 +422,18 @@ public sealed class SetupRun(ITransport transport, ISetupHost host)
     /// <summary>Steps 3 and 4, then the status: put the package scripts first, add the shell's lines, check, show the
     /// plan, ask once, apply everything with the terminal, and check again. Returns one of the exit codes.</summary>
     public async Task<int> MachineAsync(string source, SetupOptions options, CancellationToken ct = default)
+    {
+        if (CanGuide(await transport.DescribeAsync(ct).ConfigureAwait(false), options)
+            && await OnePassword.UsedAsync(transport, source, ct).ConfigureAwait(false)
+            && !await SetUpOnePasswordAsync(ct).ConfigureAwait(false))
+        {
+            return Left;
+        }
+
+        return await LoadMachineAsync(source, options, ct).ConfigureAwait(false);
+    }
+
+    private async Task<int> LoadMachineAsync(string source, SetupOptions options, CancellationToken ct)
     {
         var load = await Workspace.LoadAsync(transport, source, ct).ConfigureAwait(false);
         foreach (var diagnostic in load.Diagnostics)

@@ -21,10 +21,10 @@ public static class TerminalRoute
     /// <summary>Whether <see cref="NoPaneVariable"/> turns the pane off in this process.</summary>
     public static bool PaneTurnedOff => Environment.GetEnvironmentVariable(NoPaneVariable) == "1";
 
-    /// <summary>The pane, but for an editor, which needs the whole terminal, and when the pane is turned off. (A pane that
-    /// then can't start hands over too: <see cref="TerminalWork"/>.)</summary>
+    /// <summary>The editor needs the whole terminal. 1Password setup runs in the parent so the next TUI and
+    /// chezmoi inherit the updated PATH after installing op.</summary>
     public static TerminalPlace For(HandoffRequest request, bool paneTurnedOff) =>
-        request.Edit is not null || paneTurnedOff ? TerminalPlace.Handoff : TerminalPlace.Pane;
+        request.Edit is not null || request.OnePasswordSetup || paneTurnedOff ? TerminalPlace.Handoff : TerminalPlace.Pane;
 }
 
 /// <summary>

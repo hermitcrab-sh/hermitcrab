@@ -734,12 +734,22 @@ public sealed class SetupRunTests
     /// held while it ran. <paramref name="installs"/> false makes brew install gh fail; <paramref name="signedIn"/>
     /// starts it signed in. <paramref name="clone"/> answers chezmoi init.</summary>
     private static FakeTransport NoRepoYet(Host host, bool signsIn = true, bool gh = false, List<bool>? holding = null, bool installs = true,
-        bool signedIn = false, CliResult? clone = null)
+        bool signedIn = false, CliResult? clone = null, bool onePassword = false, bool clonedLocally = false)
     {
         var installed = gh || signedIn;
-        return new FakeTransport()
+        var machine = new FakeTransport();
+        return machine
+            .Expect("op", ["--version"], onePassword ? Results.Ok("2.32.0") : Results.NotStarted())
             .Expect(c => c.Arguments.Contains("source-path"), Results.Ok(ChezmoiSource + "\n"))
-            .Expect(c => c.Arguments.Contains("init"), clone ?? Results.Fail("fatal: repository 'https://github.com/octo/private.git/' not found"))
+            .Expect(c => c.Arguments.Contains("init"), _ =>
+            {
+                if (clonedLocally)
+                {
+                    machine.WithFile(ChezmoiSource + "/.git/HEAD", "ref: refs/heads/main");
+                }
+
+                return clone ?? Results.Fail("fatal: repository 'https://github.com/octo/private.git/' not found");
+            })
             .Expect("xcode-select", ["-p"], Results.Ok("/Library/Developer/CommandLineTools\n"))
             .Expect("git", ["--version"], Results.Ok("git version 2.50.1\n"))
             .Expect(c => c.Executable.EndsWith("chezmoi", StringComparison.Ordinal) && c.Arguments is ["--version"], Results.Ok("chezmoi version v2.73.3\n"))
@@ -926,6 +936,172 @@ public sealed class SetupRunTests
         host.Said.Should().BeEmpty();
         host.Remembered.Should().HaveCount(asked ? 1 : 0);
         transport.Calls.Should().NotContain(c => c.Arguments.SequenceEqual(new[] { "install", "gh" }));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task An_explicit_check_accepts_working_access_without_login_or_installation(bool optedIn)
+    {
+        var host = new Host(mayAsk: false);
+        var transport = NoRepoYet(host, signedIn: true, onePassword: true)
+            .Expect("/bin/sh", ["-c"], Results.Fail("app missing"))
+            .Expect("op", ["vault", "list"], Results.Ok("private vault name"));
+
+        await new SetupRun(transport, host).RunAsync(new SetupOptions(Repo: "octo/private", OnePassword: optedIn));
+
+        var calls = transport.Calls.ToList();
+        var source = calls.FindIndex(c => c.Arguments.Contains("source-path"));
+        source.Should().BeGreaterThanOrEqualTo(0);
+        if (optedIn)
+        {
+            var check = calls.Single(c => c.Arguments is ["vault", "list"]);
+            calls.IndexOf(check).Should().BeLessThan(source);
+            check.Interactive.Should().BeFalse();
+            check.OnOutputLine.Should().BeNull();
+            host.Said.Should().NotContain(s => s.Contains("private vault name"));
+        }
+        else
+        {
+            calls.Should().NotContain(c => c.Executable == "op");
+        }
+    }
+
+    [TestMethod]
+    [DataRow(".chezmoi.toml.tmpl", "{{onepasswordRead .url}}", true)]
+    [DataRow("dot_config/app.tmpl", "{{ (onepassword \"id\").title }}", true)]
+    [DataRow(".chezmoitemplates/shared", "{{- $key := onepasswordItemFields \"item\" -}}", true)]
+    [DataRow("run_once_login", "op read \"$ref\"", true)]
+    [DataRow("tools/bootstrap.ps1", "$env:X = 'op://v/item/field'", true)]
+    [DataRow("dot_gitconfig.tmpl", "# Set up 1Password first", false)]
+    [DataRow("README.md", "op read op://v/item/field", false)]
+    [DataRow("Brewfile", "cask \"1password\"", false)]
+    [DataRow("hermitcrab.yaml", "note: Get secrets from op://v/item/field", false)]
+    public async Task Onepassword_detection_uses_git_on_source_files_without_rendering_them(string path, string content, bool expected)
+    {
+        var local = new LocalTransport();
+        var found = await local.WithTempDirectoryAsync(async source =>
+        {
+            var file = Path.Combine(source, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            await local.WriteFileAsync(file, content);
+            return await OnePassword.UsedAsync(local, source);
+        });
+
+        found.Should().Be(expected);
+    }
+
+    [TestMethod]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    [DataRow(false, true)]
+    [DataRow(false, false)]
+    public async Task Only_an_interactive_setup_of_a_matching_repo_checks_access(bool matches, bool yes)
+    {
+        var host = new Host(mayAsk: false);
+        var transport = new FakeTransport()
+            .WithFile("/repo/hermitcrab.yaml", "items: [")
+            .Expect("git", ["-C", "/repo", "grep"], matches ? Results.Ok() : Results.Fail(""))
+            .Expect("/bin/sh", ["-c"], Results.Ok())
+            .Expect("op", ["--version"], Results.Ok("2.32.0"))
+            .Expect("op", ["vault", "list"], Results.Ok("private vault"));
+
+        await new SetupRun(transport, host).MachineAsync("/repo", new SetupOptions(Yes: yes));
+
+        transport.Calls.Count(c => c.Arguments.Contains("vault")).Should().Be(matches && !yes ? 1 : 0);
+        host.Said.Should().NotContain(s => s.Contains("private vault"));
+    }
+
+    [TestMethod]
+    public async Task A_cloned_repo_that_needs_onepassword_resumes_init_locally_only_once()
+    {
+        var host = new Host(mayAsk: false);
+        var transport = NoRepoYet(host, signedIn: true, onePassword: true,
+                clone: Results.Fail("chezmoi: error calling onepasswordRead: op://private/item/field"), clonedLocally: true)
+            .Expect("/bin/sh", ["-c"], Results.Ok())
+            .Expect("op", ["vault", "list"], Results.Ok());
+        var source = ChezmoiSource;
+        var result = await new SetupRun(transport, host).RunAsync(new SetupOptions(Repo: "octo/private"));
+
+        result.Should().Be(SetupRun.Left);
+        var calls = transport.Calls.Where(c => c.Arguments.Contains("init")).ToList();
+        calls.Should().HaveCount(2);
+        calls.Last().Arguments.Should().Equal("--source", source, "--no-tty", "init");
+        transport.Calls.Count(c => c.Arguments.Contains("vault")).Should().Be(1);
+        host.Said.Should().NotContain(s => s.Contains("op://"));
+    }
+
+    [TestMethod]
+    public async Task Declining_a_retry_stops_before_the_repo_and_keeps_diagnostics_private()
+    {
+        var host = new Host(respond: q => q.StartsWith("Ready to check", StringComparison.Ordinal));
+        var transport = NoRepoYet(host, onePassword: true)
+            .Expect("/bin/sh", ["-c"], Results.Ok())
+            .Expect("op", ["vault", "list"], Results.Fail("private diagnostics"));
+
+        var code = await new SetupRun(transport, host).RunAsync(new SetupOptions(Repo: "octo/private", OnePassword: true));
+
+        code.Should().Be(SetupRun.Left);
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("source-path") || c.Arguments.Contains("init"));
+        host.Said.Should().NotContain(s => s.Contains("private diagnostics"));
+        host.Asked.Last().Should().EndWith("Try again?");
+    }
+
+    [TestMethod]
+    public async Task Only_confirmed_missing_casks_install_then_a_timed_out_check_can_be_retried()
+    {
+        var installed = new List<string>();
+        var checks = 0;
+        var host = new Host(respond: q => checks < 2);
+        var transport = new FakeTransport()
+            .Expect("/bin/sh", ["-c"], _ => installed.Contains("1password") ? Results.Ok() : Results.Fail(""))
+            .Expect("op", ["--version"], _ => installed.Contains("1password-cli") ? Results.Ok("2.32.0") : Results.NotStarted())
+            .Expect("brew", ["--version"], Results.Ok("Homebrew"))
+            .Expect("brew", ["install", "--cask"], c => { installed.Add(c.Arguments.Last()); return Results.Ok(); })
+            .Expect("/usr/bin/open", ["-a", "1Password"], Results.Ok())
+            .Expect("op", ["vault", "list"], _ => ++checks == 1 ? Results.TimedOut() : Results.Ok());
+
+        (await new SetupRun(transport, host).SetUpOnePasswordAsync()).Should().BeTrue();
+
+        host.Asked.First().Should().Be("Install 1Password and 1Password CLI now?");
+        installed.Should().Equal("1password", "1password-cli");
+        transport.Calls.Should().ContainSingle(c => c.Executable == "/usr/bin/open");
+        checks.Should().Be(2);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Windows_offers_only_the_missing_cli_and_checks_again_after_install(bool accept)
+    {
+        var installed = false;
+        var host = new Host(respond: q => accept && !q.Contains("Try again"));
+        var transport = new FakeTransport { Target = WindowsTarget }
+            .Expect(c => c.Executable == "powershell" && c.Arguments.Last().Contains("1Password.exe"), Results.Ok())
+            .Expect("powershell", [], Results.Ok(@"C:\Windows"))
+            .Expect("winget", ["--version"], Results.Ok("1.30"))
+            .Expect("winget", ["install", "--id", "AgileBits.1Password.CLI", "-e"], _ => { installed = true; return Results.Ok(); })
+            .Expect("op", ["--version"], _ => installed ? Results.Ok("2.32.0") : Results.NotStarted())
+            .Expect("op", ["vault", "list"], Results.Ok());
+
+        (await new SetupRun(transport, host).SetUpOnePasswordAsync()).Should().Be(accept);
+
+        host.Asked.First().Should().Be("Install 1Password CLI now?");
+        installed.Should().Be(accept);
+        transport.Calls.Count(c => c.Arguments.Contains("vault")).Should().Be(accept ? 1 : 0);
+    }
+
+    [TestMethod]
+    public async Task Onepassword_never_runs_unattended()
+    {
+        var host = new Host(mayAsk: false);
+        var transport = new FakeTransport();
+        var run = new SetupRun(transport, host);
+        (await run.RunAsync(new SetupOptions(Yes: true, OnePassword: true))).Should().Be(SetupRun.Left);
+        (await new SetupRun(transport, new Host(mayAsk: false, terminal: false)).SetUpOnePasswordAsync()).Should().BeFalse();
+        transport.Target = transport.Target with { Session = SessionKind.Ssh };
+        (await run.SetUpOnePasswordAsync()).Should().BeFalse();
+        transport.Calls.Should().BeEmpty();
     }
 
     private static readonly Engine.Transport.TargetInfo WindowsTarget = new(Engine.Transport.TargetOs.Windows, "Windows 11", "x64", "winbox", "tester",

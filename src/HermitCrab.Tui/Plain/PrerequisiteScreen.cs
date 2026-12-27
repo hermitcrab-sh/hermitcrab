@@ -140,11 +140,12 @@ public sealed partial class PrerequisiteScreen : IPrerequisiteView, IDisposable
             var row = Find(item);
             if (command.UsesTerminal)
             {
-                // sudo asks with the terminal: whatever's drawn stays as it is, and the prompt goes under it.
+                // Leave the checklist in place so installer prompts appear below it.
                 StopTicking();
                 _drawn = 0;
                 _current = null;
-                _out.WriteLine(Fit([(Tokens.Text, $"  To install {item.Name}, sudo asks for your password once:", false)]));
+                var message = item.NeedsPassword ? $"  To install {item.Name}, sudo asks for your password once:" : $"  {command.Shown}";
+                _out.WriteLine(Fit([(Tokens.Text, message, false)]));
                 _out.Flush();
                 return;
             }

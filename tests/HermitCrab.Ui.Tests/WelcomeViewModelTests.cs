@@ -1,4 +1,5 @@
 using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Transport;
 using HermitCrab.Engine.Tests;
 using HermitCrab.Ui.Setup;
 using HermitCrab.Ui.Status;
@@ -21,7 +22,7 @@ public sealed class WelcomeViewModelTests
         /// <summary>The repos signing in to GitHub was asked for.</summary>
         public List<string> SignIns { get; } = [];
 
-        public WelcomeViewModel Build() => new(Transport, Transport.Target, "/source", ImmediateDispatcher.Instance,
+        public WelcomeViewModel Build(Action? setUpOnePassword = null, string? lead = null, Action<string, string?>? resumeInit = null) => new(Transport, Transport.Target, "/source", ImmediateDispatcher.Instance,
             f => Folder = f,
             (m, guide) =>
             {
@@ -29,7 +30,68 @@ public sealed class WelcomeViewModelTests
                 Guides.Add(guide);
                 return Task.CompletedTask;
             },
-            SignIns.Add);
+            SignIns.Add, setUpOnePassword, lead, resumeInit);
+    }
+
+    [TestMethod]
+    [DataRow(TargetOs.MacOS, SessionKind.Desktop, true)]
+    [DataRow(TargetOs.Windows, SessionKind.Desktop, true)]
+    [DataRow(TargetOs.Linux, SessionKind.Desktop, false)]
+    [DataRow(TargetOs.Windows, SessionKind.Ssh, false)]
+    public async Task Onepassword_is_an_optional_desktop_action_and_never_starts_a_repo(TargetOs os, SessionKind session, bool available)
+    {
+        var rig = new Rig();
+        rig.Transport.Target = rig.Transport.Target with { Os = os, Session = session };
+        var runs = 0;
+        var welcome = rig.Build(() => runs++);
+        welcome.Selected!.Action.Should().Be(WelcomeAction.Clone);
+        welcome.Choices.Any(c => c.Action == WelcomeAction.OnePassword).Should().Be(available);
+        rig.Build().Choices.Should().NotContain(c => c.Action == WelcomeAction.OnePassword);
+        if (available)
+        {
+            welcome.Move(3);
+            welcome.ShowsField.Should().BeFalse();
+            runs.Should().Be(0);
+            await welcome.ActivateAsync();
+            runs.Should().Be(1);
+            rig.Build(() => runs++, "1Password CLI is ready.").Hint.Should().Contain("1Password CLI is ready.");
+        }
+
+        rig.Transport.Calls.Should().BeEmpty();
+        rig.Reloads.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task A_template_error_resumes_the_local_clone_without_offering_github_or_displaying_a_reference()
+    {
+        var rig = new Rig();
+        rig.Transport.WithFile("/source/.git/HEAD", "ref: refs/heads/main")
+            .Expect(c => c.Arguments.Contains("init"), Results.Fail("chezmoi: error calling onepassword: op://private/item/field"));
+        string? resume = null;
+        var welcome = rig.Build(resumeInit: (source, _) => resume = source);
+        await welcome.ActivateAsync();
+        welcome.Field = "octo/private";
+        await welcome.ActivateAsync();
+
+        resume.Should().Be("/source");
+        welcome.CanSignIn.Should().BeFalse();
+        welcome.Problem.Should().BeNull();
+    }
+
+    [TestMethod]
+    public async Task A_clone_with_onepassword_templates_checks_access_before_loading_the_repo()
+    {
+        var rig = new Rig();
+        rig.Transport.Expect(c => c.Arguments.Contains("init"), Results.Ok())
+            .Expect("git", ["-C", "/source", "grep"], Results.Ok());
+        var runs = 0;
+        var welcome = rig.Build(() => runs++);
+        await welcome.ActivateAsync();
+        welcome.Field = "octo/private";
+        await welcome.ActivateAsync();
+
+        runs.Should().Be(1);
+        rig.Reloads.Should().BeEmpty();
     }
 
     // gh signed in, or (null) installed but signed out.

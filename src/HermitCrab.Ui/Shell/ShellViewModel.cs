@@ -127,6 +127,8 @@ public sealed partial class ShellViewModel : ObservableObject
     /// can ask for a password, and comes back to the status screen. Null when the host can't.</summary>
     public Action? SetUpMachine { get; set; }
 
+    public Action? SetUpOnePassword { get; set; }
+
     /// <summary>The What's next panel's lines; null when there's nothing to suggest.</summary>
     public IReadOnlyList<WhatsNextRow>? NextSteps
     {
@@ -620,6 +622,8 @@ public sealed partial class ShellViewModel : ObservableObject
                 () => RemoveItem is not null && s.SelectedItem is not null, () => Do(() => AskRemove(s.SelectedItem!))) { Hint = "remove" },
             new("add-item", () => AddItemViewModel.EntryName, "a",
                 () => OpenAddItem is not null, () => Do(OpenAddItem!)),
+            new("setup.1password", () => "Set up 1Password · check access or sign in", "",
+                () => SetUpOnePassword is not null && !s.Items.Any(i => i.IsBusy), () => Do(SetUpOnePassword!)),
             new("setup.machine", () => $"Set up this machine · chezmoi apply for everything, {(RunsInPane ? "in a terminal pane here" : "in the terminal, then back here")}", "S",
                 () => SetUpMachine is not null && !s.Items.Any(i => i.IsBusy), () => Do(SetUpMachine!)),
             new("view.settings", () => View == ShellView.Settings ? "Back to Status" : "Settings", ",",
@@ -716,6 +720,9 @@ public sealed partial class ShellViewModel : ObservableObject
                 break;
             case "q" or "quit":
                 _quit();
+                break;
+            case "1password":
+                await Run(Commands.First(c => c.Id == "setup.1password"));
                 break;
             case "setup":
                 await Run(Commands.First(c => c.Id == "setup.machine"));
@@ -1157,6 +1164,7 @@ public sealed partial class ShellViewModel : ObservableObject
                 "remove" when RemoveItem is not null => "Select an item to remove first.",
                 "check.selected" or "check.all" when Status.IsChecking => "A check is already running.",
                 "view.board" => "The board needs at least 60 columns; widen the terminal.",
+                "setup.1password" when SetUpOnePassword is not null => "Wait for the check or fix that's running, then set up 1Password.",
                 "setup.machine" when SetUpMachine is not null => "Wait for the check or fix that's running, then set up.",
                 _ => $"{command.Label()} isn't available right now.",
             };

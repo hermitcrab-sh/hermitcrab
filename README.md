@@ -32,7 +32,7 @@ Expect the spec format and the screens to change before 1.0.
 ## How it works
 
 **chezmoi does all the fixing; each tool does its own checking.** HermitCrab never installs a package or writes a
-dotfile itself, except for its own prerequisites on a clean machine (the package manager, git and chezmoi), each
+dotfile itself, except for its own prerequisites on a clean machine (the package manager, git and chezmoi, plus optional GitHub and 1Password tools), each
 through its official installer and only after you've said yes.
 
 - `chezmoi status` and `diff` check dotfiles; `brew bundle check`, `winget configure test` and `mise ls` check
@@ -51,11 +51,17 @@ Homebrew and WinGet apps and waiting for Dropbox, OneDrive, Google Drive, Box Dr
 
 ```text
 hermitcrab [--source DIR]                       opens the TUI
-hermitcrab setup [REPO] [--profile NAME] ...    takes a clean machine to set up, without the TUI
+hermitcrab setup [REPO] [--1password] ...       sets up a machine without the TUI
+hermitcrab 1password                            checks access or helps you sign in at any time
 hermitcrab status [--source DIR] [--json [--verbose]]   checks every item
 hermitcrab prompt [--verbose]                  prints an audit prompt for an agent
 hermitcrab fix (ID... | --all) [--dry-run]      shows chezmoi's plan and diffs, asks, applies, checks again
 ```
+
+Interactive setup on macOS and Windows looks for 1Password use in your templates and scripts.
+To check access or sign in again, choose **Set up 1Password** on Welcome or in the command palette, or use
+`hermitcrab 1password` without a repo.
+[The setup guide](site/src/docs/setup.md#using-1password) covers installation and sign-in.
 
 Status exits 1 when something needs fixing. Use `hermitcrab prompt --verbose` to ask an agent to verify
 the detailed report. Verbose JSON can contain secrets in dotfile diffs, check commands and output.
