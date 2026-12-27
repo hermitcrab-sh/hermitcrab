@@ -102,6 +102,16 @@ public sealed partial class AddItemOption(Func<AddItemOption, bool> isSelected, 
 /// <summary>One line of the installer comparison: a fact's name and what the highlighted installer says to it.</summary>
 public sealed record InstallerFact(string Label, string Value);
 
+/// <summary>One row of the stage picker.</summary>
+public sealed record StageRow(SetupStage Stage)
+{
+    public string Number => Stage.Number?.ToString(CultureInfo.InvariantCulture) ?? "Final";
+
+    public string Purpose => Stage.Purpose ?? "";
+
+    public string InUse => string.Join(", ", Stage.InUse);
+}
+
 /// <summary>The Add item screen: a package, toolchain, setting, Windows folder, manual step or wish, without editing <c>hermitcrab.yaml</c>
 /// or a package file by hand.</summary>
 public sealed partial class AddItemViewModel : ObservableObject
@@ -141,6 +151,7 @@ public sealed partial class AddItemViewModel : ObservableObject
         _newSearch = search ?? actions.NewPackageSearch;
         _tweaks = TweakCatalog.For(actions.TargetOs);
         _taken = actions.SpecIds;
+        Stages = [.. actions.Stages.Select(s => new StageRow(s))];
 
         // What a new user most often comes here for first: John's order.
         Kinds =
@@ -169,6 +180,9 @@ public sealed partial class AddItemViewModel : ObservableObject
     }
 
     public IReadOnlyList<AddItemKind> Kinds { get; }
+
+    /// <summary>The stage picker's rows, the final apply last.</summary>
+    public IReadOnlyList<StageRow> Stages { get; }
 
     /// <summary>The runtimes this OS can have a toolchain for.</summary>
     public IReadOnlyList<AddItemOption> Runtimes { get; }
@@ -245,6 +259,14 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     [ObservableProperty]
     private string _launch = "";
+
+    /// <summary>The stage picker is showing in place of the form.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Title), nameof(ShowsForm))]
+    private bool _isPickingStage;
+
+    [ObservableProperty]
+    private StageRow? _selectedStage;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowsHint))]
@@ -332,8 +354,8 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     public bool ShowsHint => !IsBusy && Problem is null;
 
-    /// <summary>Neither picker is showing in its place.</summary>
-    public bool ShowsForm => !IsBrowsing && !IsSearchingPackages;
+    /// <summary>No picker is showing in its place.</summary>
+    public bool ShowsForm => !IsBrowsing && !IsSearchingPackages && !IsPickingStage;
 
     public bool IsTyping => Focus is not (AddItemField.Kind or AddItemField.Runtime or AddItemField.Installer or AddItemField.FnmDefault
         or AddItemField.Package or AddItemField.Destination or AddItemField.Library or AddItemField.Folder);
@@ -346,6 +368,7 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     public string Title => IsBrowsing ? "Settings library"
         : IsSearchingPackages ? "Find a package"
+        : IsPickingStage ? "Setup stages"
         : Kind.Kind switch
         {
             ItemKind.Toolchain => "Add a toolchain",
@@ -359,8 +382,8 @@ public sealed partial class AddItemViewModel : ObservableObject
     public string Hint => Focus switch
     {
         _ when IsPackage && Package is null => "↵ or / search packages · tab move · ←→ kind · esc cancel",
-        AddItemField.Stage when IsPackage => "setup installs lower stages first · tab move · ↵ add · esc cancel",
-        AddItemField.Stage => "setup waits here until the check passes · tab move · ↵ add · esc cancel",
+        AddItemField.Stage when IsPackage => "/ pick a stage · lower ones install first · tab move · ↵ add · esc cancel",
+        AddItemField.Stage => "/ pick a stage · setup waits there · tab move · ↵ add · esc cancel",
         AddItemField.Destination => "←→ choose · tab move · ↵ add · esc cancel",
         _ when IsPackage => $"↵ add to {(Destination?.Value as PackageDestination)?.File} · / search again · tab move · esc cancel",
         AddItemField.Library => "↵ or / open the settings library · tab move · esc cancel",
@@ -560,6 +583,26 @@ public sealed partial class AddItemViewModel : ObservableObject
         }
 
         Installer = Installers.FirstOrDefault(i => i.IsRecommended) ?? Installers.FirstOrDefault();
+    }
+
+    /// <summary>Open the stage picker on the stage typed, or its first row.</summary>
+    public void PickStage()
+    {
+        SelectedStage = Stages.FirstOrDefault(s => s.Number == Stage.Trim()) ?? Stages[0];
+        IsPickingStage = true;
+    }
+
+    public void CloseStages() => IsPickingStage = false;
+
+    public void MoveStage(int delta) =>
+        SelectedStage = Stages[Math.Clamp(Stages.ToList().IndexOf(SelectedStage!) + delta, 0, Stages.Count - 1)];
+
+    /// <summary>↵ on the picker: the highlighted stage goes in the box, which the final apply empties.</summary>
+    public void UseStage()
+    {
+        Stage = SelectedStage?.Stage.Number?.ToString(CultureInfo.InvariantCulture) ?? "";
+        Problem = null;
+        IsPickingStage = false;
     }
 
     // The box with the keys gave way to the other one.

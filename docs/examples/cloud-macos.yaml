@@ -7,7 +7,7 @@ items:
     kind: package
     backend: brew
     os: macos
-    stage: 20
+    stage: 30
     setup-wait: true
     # Optional. Uncomment both fields and choose existing paths to read before continuing.
     # For a specific account, use its exact folder in both the check and sync-root.
@@ -46,7 +46,7 @@ items:
     kind: package
     backend: brew
     os: macos
-    stage: 40
+    stage: 30
     setup-wait: true
     setup-check: |
       expected="$HOME/Library/CloudStorage/GoogleDrive-you@example.com/My Drive/Projects"
@@ -59,7 +59,7 @@ items:
     kind: package
     backend: brew
     os: macos
-    stage: 50
+    stage: 30
     setup-wait: true
     setup-check: |
       expected="$HOME/Library/CloudStorage/Box-Box/Projects"
@@ -71,7 +71,7 @@ items:
   - id: icloud-macos
     kind: setting
     os: macos
-    stage: 60
+    stage: 30
     setup-wait: true
     check: |
       expected="$HOME/Library/Mobile Documents/com~apple~CloudDocs/Projects"
@@ -80,4 +80,4 @@ items:
       exit 1
     setup-launch: open -a "System Settings"
 
-  - { id: visual-studio-code, kind: package, backend: brew, os: macos, stage: 70 }
+  - { id: visual-studio-code, kind: package, backend: brew, os: macos, stage: 40 }

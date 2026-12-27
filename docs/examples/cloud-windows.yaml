@@ -7,7 +7,7 @@ items:
     kind: package
     backend: winget
     os: windows
-    stage: 20
+    stage: 30
     setup-wait: true
     # Optional. Uncomment both fields and choose existing paths to read before continuing.
     # sync-root: 'D:\Dropbox'
@@ -83,7 +83,7 @@ items:
     kind: package
     backend: winget
     os: windows
-    stage: 40
+    stage: 30
     setup-wait: true
     setup-check: |
       $expected = 'G:\My Drive\Projects'
@@ -102,7 +102,7 @@ items:
     kind: package
     backend: winget
     os: windows
-    stage: 50
+    stage: 30
     setup-wait: true
     setup-check: |
       $expected = Join-Path $env:USERPROFILE 'Box\Projects'
@@ -115,7 +115,7 @@ items:
   - id: icloud-windows
     kind: setting
     os: windows
-    stage: 60
+    stage: 30
     setup-wait: true
     check: |
       $expected = Join-Path $env:USERPROFILE 'iCloudDrive\Projects'
@@ -127,4 +127,4 @@ items:
       if ($app) { Start-Process explorer.exe -ArgumentList "shell:AppsFolder\$($app.AppID)" }
       else { Start-Process 'ms-windows-store://search/?query=iCloud' }
 
-  - { id: Microsoft.VisualStudioCode, kind: package, backend: winget, os: windows, stage: 70 }
+  - { id: Microsoft.VisualStudioCode, kind: package, backend: winget, os: windows, stage: 40 }

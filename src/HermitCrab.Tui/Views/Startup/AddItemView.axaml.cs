@@ -87,7 +87,8 @@ public sealed partial class AddItemView : UserControl
             ShowLink();
         }
 
-        if (e.PropertyName is nameof(AddItemViewModel.Focus) or nameof(AddItemViewModel.IsBrowsing) or nameof(AddItemViewModel.IsSearchingPackages))
+        if (e.PropertyName is nameof(AddItemViewModel.Focus) or nameof(AddItemViewModel.IsBrowsing) or nameof(AddItemViewModel.IsSearchingPackages)
+            or nameof(AddItemViewModel.IsPickingStage))
         {
             Light();
             Dispatcher.UIThread.Post(MoveFocus, DispatcherPriority.Loaded);
@@ -123,7 +124,8 @@ public sealed partial class AddItemView : UserControl
 
     private void MoveFocus()
     {
-        var box = _form is { IsBrowsing: true } ? QueryBox : _form is { IsSearchingPackages: true } ? PackageQueryBox : _form?.Focus switch
+        var box = _form is { IsBrowsing: true } ? QueryBox : _form is { IsSearchingPackages: true } ? PackageQueryBox
+            : _form is { IsPickingStage: true } ? null : _form?.Focus switch
         {
             AddItemField.Id => IdBox,
             AddItemField.Note => NoteBox,

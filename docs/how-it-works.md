@@ -111,6 +111,7 @@ A setting's optional **Setup stage** makes it a checkpoint: **Set up this machin
 check exits 0, for something only a person can do, such as signing in to iCloud. The check has to exit 1 until then; any
 other code is a check that failed. Nothing sets a checkpoint, so Set gives way to **Open**, an optional command setup offers
 to run, such as `open -a "System Settings"`. It's written with `stage`, `setup-wait: true` and `setup-launch`.
+`/` in the Stage box lists suggested stages; see [Adding packages](../site/src/docs/adding-packages.md).
 
 A macOS setting from the library that needs an app restarted to take effect ends its set in
 `&& { killall <app> 2>/dev/null || true; }`, where `<app>` is the one that setting needs, such as Finder, Dock or
@@ -147,12 +148,12 @@ items:
     kind: package
     backend: brew
     os: macos
-    stage: 20
+    stage: 30
     setup-wait: true
     setup-launch: open -a OneDrive
     note: Sign in to OneDrive and wait for Projects to appear in Finder.
     setup-check: 'test -d "$HOME/Library/CloudStorage/OneDrive-Personal/Projects"'
-  - { id: visual-studio-code, kind: package, backend: brew, os: macos, stage: 30 }
+  - { id: visual-studio-code, kind: package, backend: brew, os: macos, stage: 40 }
 ```
 
 **Set up this machine** and `hermitcrab setup` run the numbered stages in ascending order. Equal numbers
@@ -205,7 +206,7 @@ items:
     kind: package
     backend: winget
     os: windows
-    stage: 20
+    stage: 30
     sync-root: 'D:\Dropbox'
     sync-first:
       - Projects/Settings.json

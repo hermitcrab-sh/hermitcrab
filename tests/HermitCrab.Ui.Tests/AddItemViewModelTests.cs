@@ -239,6 +239,42 @@ public sealed class AddItemViewModelTests
     }
 
     [TestMethod]
+    public void The_stage_picker_lists_the_suggested_stages_and_the_repos_own_in_the_order_setup_runs_them()
+    {
+        static CatalogItem Staged(string id, int stage) => StatusRig.Catalog(new SpecItem(id, ItemKind.Package) { Backend = PackageBackend.Brew, Stage = stage });
+        var rig = new Rig(Staged("work-vpn", 35), Staged("dropbox", 30), Staged("box-drive", 30));
+
+        rig.Form.Stages.Select(s => s.Number).Should().Equal("10", "20", "30", "35", "40", "50", "60", "Final");
+        (rig.Form.Stages[2].Purpose, rig.Form.Stages[2].InUse).Should().Be(("Install cloud sync", "dropbox, box-drive"));
+        (rig.Form.Stages[3].Purpose, rig.Form.Stages[3].InUse).Should().Be(("", "work-vpn"), "only the repo gives it a meaning");
+    }
+
+    [TestMethod]
+    public void Picking_a_stage_fills_the_box_final_empties_it_and_going_back_changes_nothing()
+    {
+        var rig = new Rig();
+        rig.Choose(ItemKind.Setting);
+        rig.Form.Focus = AddItemField.Stage;
+
+        rig.Form.PickStage();
+        (rig.Form.ShowsForm, rig.Form.Title, rig.Form.SelectedStage!.Number).Should().Be((false, "Setup stages", "10"));
+        rig.Form.MoveStage(2);
+        rig.Form.UseStage();
+        (rig.Form.ShowsForm, rig.Form.Stage, rig.Form.ShowsLaunch, rig.Form.Focus).Should().Be((true, "30", true, AddItemField.Stage));
+
+        rig.Form.PickStage();
+        rig.Form.SelectedStage!.Number.Should().Be("30", "it opens on the stage in the box");
+        rig.Form.MoveStage(100);
+        rig.Form.CloseStages();
+        rig.Form.Stage.Should().Be("30");
+
+        rig.Form.PickStage();
+        rig.Form.MoveStage(100);
+        rig.Form.UseStage();
+        (rig.Form.Stage, rig.Form.ShowsLaunch).Should().Be(("", false));
+    }
+
+    [TestMethod]
     public async Task A_stage_leaves_a_set_command_showing_until_its_cleared_and_refuses_both()
     {
         var rig = new Rig();

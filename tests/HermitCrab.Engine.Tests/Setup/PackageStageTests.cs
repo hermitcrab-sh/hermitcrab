@@ -225,8 +225,12 @@ public sealed class PackageStageTests
     [DataRow("macos")]
     public void Cloud_examples_have_five_checkpoints_between_essentials_and_editor(string platform)
     {
-        var checks = BuildCatalog(Fixture.Read($"cloud-{platform}.yaml")).Select(i => i.Item).Where(i => i.SetupWait).ToList();
-        checks.Select(i => i.Stage!.Value).Should().Equal(20, 30, 40, 50, 60);
+        var items = BuildCatalog(Fixture.Read($"cloud-{platform}.yaml")).Select(i => i.Item).ToList();
+        var checks = items.Where(i => i.SetupWait).ToList();
+        var cloud = SetupStages.With([]).Single(s => s.Purpose == "Install cloud sync").Number;
+        checks.Select(i => i.Stage).Should().Equal(Enumerable.Repeat(cloud, 5), "they're the stage the add screen suggests for cloud sync");
+        items.First().Stage.Should().BeLessThan(cloud!.Value);
+        items.Last().Stage.Should().BeGreaterThan(cloud.Value);
         checks.Should().OnlyContain(i => i.SetupCheck != null && i.SetupLaunch != null);
         checks.Last().Kind.Should().Be(ItemKind.Setting);
     }

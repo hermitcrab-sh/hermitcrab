@@ -30,6 +30,7 @@ A setting's optional **Setup stage** makes it a checkpoint: **Set up this machin
 check exits 0, for something only a person can do, such as signing in to iCloud. The check has to exit 1 until then; any
 other code is a check that failed. Nothing sets a checkpoint, so Set gives way to **Open**, an optional command setup offers
 to run, such as `open -a "System Settings"`. It's written with `stage`, `setup-wait: true` and `setup-launch`.
+`/` in the Stage box lists suggested stages; see [Adding packages](/docs/adding-packages/).
 
 A macOS setting from the library that needs an app restarted to take effect ends its set in
 `&& { killall <app> 2>/dev/null || true; }`, where `<app>` is the one that setting needs, such as Finder, Dock or

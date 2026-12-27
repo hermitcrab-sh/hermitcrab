@@ -44,7 +44,21 @@ mention Firefox.
 
 **Setup stage** is an optional whole number, for a Homebrew or WinGet package; mise's tools have none. **Set up this
 machine** and `hermitcrab setup` install lower stages first, each finished before the next, and everything without a stage
-after them. A staged cask is written with `os: macos`, since casks don't install on Linux and setup would stop there.
+after them. Type a number, or press `/` in the box to pick from a list that also shows what your repo has in each stage:
+
+| Stage | Suggested for |
+| --- | --- |
+| 10 | Install essential tools |
+| 20 | Set up passwords and sign-ins |
+| 30 | Install cloud sync |
+| 40 | Install apps that need synced files |
+| 50 | Install developer tools |
+| 60 | Sign in to other apps |
+| Final | Everything else: no stage |
+
+Only the order matters to setup, so any number works for anything.
+
+A staged cask is written with `os: macos`, since casks don't install on Linux and setup would stop there.
 
 In a repo with profiles, the For row lists every machine (the shared file), then this machine's profile's file
 (`Brewfile.work`, `configuration.work.dsc.yaml`), marked as this one and chosen, then each of the repo's other profiles'. A
