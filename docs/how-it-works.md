@@ -1432,6 +1432,15 @@ install missing tools through Homebrew (`1password` and `1password-cli` casks) o
 and `AgileBits.1Password.CLI`). This requires a local desktop and an interactive terminal. If access remains
 unverified, interactive setup stops before applying the repo. `hermitcrab 1password` checks access independently.
 
+In the TUI, Settings › **1Password** is a row after the backends (it isn't one: nothing is checked with it, and it
+can't be turned off). It shows what `OnePassword.FindAsync` found: the app's folder and `op --version`, never
+`op vault list` or anything else that could make 1Password ask for approval, so it says "access not checked". ↵ on it
+(or `i` while the app or op is missing, as on mise's row) runs the `setup.1password` command, the same as `:1password`,
+so it waits for a check or fix that's running. Over SSH or on Linux the row says why it can't set up there and offers
+no key. When `chezmoi status` fails because a template needs 1Password (`OnePassword.NeededBy`, the text `RepoSetup`
+recognises at init), each dotfile says so in plain words, with no detail (chezmoi's error can name the vault and item),
+and its Enter menu offers **Set up 1Password**. Spec loading, a fix's preview and apply say the same.
+
 **Two other optional prerequisites** are offered only to a person, never with `--yes` or without a terminal (which ask nothing
 new). WinGet's is asked about once per machine, and GitHub's until you're signed in or say no. A no, a failure or a
 cancelled sign-in never stops setup:

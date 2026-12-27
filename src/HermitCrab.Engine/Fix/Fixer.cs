@@ -2,6 +2,7 @@ using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Folders;
 using HermitCrab.Engine.Processes;
+using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Toolchains;
@@ -202,7 +203,8 @@ public sealed class Fixer
 
         var run = await RunAsync(context, ["apply", "--dry-run", "--verbose", "--force", .. TargetArguments(files)], QueryTimeout, ct).ConfigureAwait(false);
         // The user's own files, so printable but not redacted, as the TUI's fix confirmation and Log show it.
-        return run.Ok ? ToolText.Printable(run.Stdout) : $"(chezmoi couldn't preview the change: {BackendResults.FirstLine(run.Message("no output"))})";
+        return run.Ok ? ToolText.Printable(run.Stdout)
+            : $"(chezmoi couldn't preview the change: {(OnePassword.NeededBy(run) ? OnePassword.TemplateNeedsIt(context.Target) : BackendResults.FirstLine(run.Message("no output")))})";
     }
 
     /// <summary>What a person does to put Dropbox's folder at <paramref name="path"/>: Dropbox asks for the folder to put
@@ -232,8 +234,8 @@ public sealed class Fixer
         // whose descriptions say which files get overwritten, so HermitCrab's confirmation stands in for chezmoi's.
         return await ApplyRunsAsync(plan, context, Runs(plan.Actions), ApplyArguments,
             arguments => RunAsync(context, arguments, ApplyTimeout, ct, onOutputLine),
-            apply => apply.Failure == CliFailure.ExitCode
-                ? $"chezmoi apply failed: {BackendResults.FirstLine(apply.Message("no output"))}"
+            apply => OnePassword.NeededBy(apply) ? OnePassword.TemplateNeedsIt(context.Target)
+                : apply.Failure == CliFailure.ExitCode ? $"chezmoi apply failed: {BackendResults.FirstLine(apply.Message("no output"))}"
                 : BackendResults.Why(apply, "chezmoi"),
             ct).ConfigureAwait(false);
     }
@@ -458,7 +460,8 @@ public sealed class Fixer
         {
             var why = !listing.Ok ? listing : dump;
             refused.AddRange(scripted.Select(r => Refuse(r,
-                $"Couldn't read chezmoi's scripts or state: {BackendResults.FirstLine(why.Message("chezmoi gave no answer"))}")));
+                OnePassword.NeededBy(why) ? OnePassword.TemplateNeedsIt(context.Target)
+                    : $"Couldn't read chezmoi's scripts or state: {BackendResults.FirstLine(why.Message("chezmoi gave no answer"))}")));
             return;
         }
 

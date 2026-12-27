@@ -39,13 +39,15 @@ moves to a split below it. `v` switches the list to a board, one column per stat
 | `v` | List or board view |
 | `[` / `]` | Previous / next view |
 | `L` | The Log |
-| `,` | Settings |
+| `,` | Settings, including the **1Password** row: ↵ there sets up 1Password |
 | `g` | Get started with dotfiles |
 | `?` | Keys and commands |
 | `q` | Quit |
 
 ↵ on an item opens its menu, with the actions that need a terminal of their own: **Fix (install)**, **Uninstall…** and
-**Undo…** (see [Removing and undoing](/docs/removing/)).
+**Undo…** (see [Removing and undoing](/docs/removing/)). On a dotfile that couldn't be checked because a chezmoi
+template needs 1Password, ↵ opens this menu instead of the diff, with **Set up 1Password** (`p`) first, as Settings'
+1Password row has (see [Using 1Password](/docs/setup/#using-1password)).
 
 On a package for another OS (a Homebrew package on Windows, a WinGet package on a Mac or Linux), the menu also has
 **Find its Windows package…** (`e`, named for this OS), which adds this OS's version beside it and links the two so they

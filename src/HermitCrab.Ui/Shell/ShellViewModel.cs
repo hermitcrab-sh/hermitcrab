@@ -763,6 +763,13 @@ public sealed partial class ShellViewModel : ObservableObject
             {
                 yield return ("↵", "switch");
             }
+            else if (Settings is { Selected.IsTool: true })
+            {
+                foreach (var hint in OnePasswordSettingsHints())
+                {
+                    yield return hint;
+                }
+            }
             else
             {
                 yield return ("␣", "toggle");
@@ -899,6 +906,10 @@ public sealed partial class ShellViewModel : ObservableObject
 
         switch (key)
         {
+            case { Key: KeyName.Enter } when settings.Selected.IsTool:
+                return CanSetUpOnePasswordHere ? SetUpOnePasswordNow() : Task.CompletedTask;
+            case { Char: 'i' } when CanSetUpOnePasswordHere && settings.OnePasswordMissing:
+                return SetUpOnePasswordNow();
             case { Char: ' ' } or { Key: KeyName.Enter } when settings.OnProfile:
                 OpenProfilePicker();
                 break;
@@ -1067,6 +1078,10 @@ public sealed partial class ShellViewModel : ObservableObject
             // A package, toolchain or setting has no diff to go to: what can be done with it instead, in every layout, so
             // uninstall, undo and remove are there under 60 columns too.
             case ItemViewModel { Kind: ItemKind.Package or ItemKind.Toolchain or ItemKind.Setting } item:
+                OpenMenu(item);
+                break;
+            // A dotfile a template's 1Password stopped has no diff yet: its menu, with Set up 1Password.
+            case ItemViewModel item when OnePasswordAction(item) is not null:
                 OpenMenu(item);
                 break;
             case ItemViewModel when Layout == LayoutMode.Compact:

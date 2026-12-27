@@ -252,7 +252,12 @@ public sealed partial class ShellWindow : Window
         var shell = created = new ShellViewModel(status, Close)
         {
             Settings = new SettingsViewModel(_prefs.Current, _prefs.PreferencesPath, status,
-                ct => BackendProbe.ProbeAsync(transport, workspace.Context.Target, ct)),
+                ct => BackendProbe.ProbeAsync(transport, workspace.Context.Target, ct))
+            {
+                // What's installed only: no op command that asks 1Password for access runs until ↵ on its row.
+                FindOnePassword = ct => OnePassword.FindAsync(transport, workspace.Context.Target, ct),
+                OnePasswordUnsupported = OnePassword.Unsupported(workspace.Context.Target),
+            },
             OpenGuide = () => OpenGuide(actions, null),
             OpenSave = () => OpenGuide(actions, null, save: true),
             LeaveOut = item => LeaveOutAsync(actions, item),

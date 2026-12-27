@@ -62,9 +62,15 @@ the list. These changes follow the profile too. Cleanup does not run over SSH or
 
 ## Using 1Password
 
-**Already set up?** Run `hermitcrab 1password` at any time, even without a repo. In the TUI, use
-`:1password` or press Ctrl+P and choose **Set up 1Password**. These actions check access and help you sign in
-without applying dotfiles. The same choice is on Welcome.
+**Already set up?** Run `hermitcrab 1password` at any time, even without a repo. In the TUI, open Settings (`,`)
+and press ↵ on its **1Password** row, which shows whether the desktop app and `op` are installed and op's version.
+It says "access not checked": opening Settings never asks 1Password anything, so it can't make 1Password ask for
+your approval. `:1password` and Ctrl+P › **Set up 1Password** do the same. These actions check access and help you
+sign in without applying dotfiles. The same choice is on Welcome.
+
+When a chezmoi template needs 1Password and chezmoi can't use it, the dotfiles that couldn't be checked say so, and
+↵ on one offers **Set up 1Password** (`p`). Over SSH or on Linux, the Settings row says why HermitCrab can't set it up
+there.
 
 On a local macOS or Windows desktop, interactive machine setup and Welcome look for 1Password template functions,
 `op://` references and common `op` commands in chezmoi templates and scripts. Listing the app in a Brewfile

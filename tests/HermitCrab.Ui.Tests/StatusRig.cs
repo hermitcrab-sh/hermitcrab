@@ -28,13 +28,16 @@ internal static class StatusRig
         /// <summary>What a toolchain's check found, by id: its installer's state and the other installs.</summary>
         public Dictionary<string, ToolchainFindings> Toolchains { get; } = [];
 
+        /// <summary>The ids whose answer says a chezmoi template needed 1Password (<see cref="ItemResult.NeedsOnePassword"/>).</summary>
+        public HashSet<string> NeedOnePassword { get; } = [];
+
         public string Name => "scripted";
 
         public bool Handles(CatalogItem item) => item.Kind is not (ItemKind.Manual or ItemKind.Wish);
 
         public Task<IReadOnlyList<ItemResult>> CheckAsync(IReadOnlyList<CatalogItem> items, CheckContext context, CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<ItemResult>>([.. items.Select(i => Answers.TryGetValue(i.Id, out var a)
-                ? new ItemResult(i, a.State, a.Summary) { Detail = a.Detail, Version = Versions.GetValueOrDefault(i.Id), Toolchain = Toolchains.GetValueOrDefault(i.Id) }
+                ? new ItemResult(i, a.State, a.Summary) { Detail = a.Detail, Version = Versions.GetValueOrDefault(i.Id), Toolchain = Toolchains.GetValueOrDefault(i.Id), NeedsOnePassword = NeedOnePassword.Contains(i.Id) }
                 : new ItemResult(i, ItemState.Ok, "fine") { Version = Versions.GetValueOrDefault(i.Id), Toolchain = Toolchains.GetValueOrDefault(i.Id) })]);
     }
 

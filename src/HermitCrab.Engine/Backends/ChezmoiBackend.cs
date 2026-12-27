@@ -1,5 +1,6 @@
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Processes;
+using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Transport;
@@ -39,6 +40,13 @@ public sealed class ChezmoiBackend : IBackend
         }
 
         var run = await RunAsync(context, ["status", "--exclude=scripts"], ct).ConfigureAwait(false);
+        if (OnePassword.NeededBy(run))
+        {
+            // Its stderr can name the secret's vault and item, so it isn't kept as the detail.
+            results.AddRange(managed.Select(i => new ItemResult(i, ItemState.CheckFailed, OnePassword.TemplateNeedsIt(context.Target)) { NeedsOnePassword = true }));
+            return results;
+        }
+
         if (!run.Ok)
         {
             var why = run.Failure == CliFailure.ExitCode
@@ -80,7 +88,7 @@ public sealed class ChezmoiBackend : IBackend
         var run = await RunAsync(context, ["managed", "--include=files,symlinks"], ct).ConfigureAwait(false);
         return run.Ok
             ? (ChezmoiManagedParser.Parse(run.Stdout), null)
-            : (null, run.Failure == CliFailure.ExitCode ? BackendResults.FirstLine(run.Message("chezmoi managed failed.")) : BackendResults.Why(run, "chezmoi"));
+            : (null, Failure(run, context, "chezmoi managed failed."));
     }
 
     /// <summary>What chezmoi would write to a managed file here: <c>chezmoi cat</c>, with a template rendered for this
@@ -92,8 +100,14 @@ public sealed class ChezmoiBackend : IBackend
         var run = await RunAsync(context, ["cat", path], ct).ConfigureAwait(false);
         return run.Ok
             ? (run.Stdout, null)
-            : (null, run.Failure == CliFailure.ExitCode ? BackendResults.FirstLine(run.Message("chezmoi cat failed.")) : BackendResults.Why(run, "chezmoi"));
+            : (null, Failure(run, context, "chezmoi cat failed."));
     }
+
+    // chezmoi's own words, or, when a template needed 1Password, plain ones that don't repeat the secret's reference.
+    private static string Failure(CliResult run, CheckContext context, string fallback) =>
+        OnePassword.NeededBy(run) ? OnePassword.TemplateNeedsIt(context.Target)
+        : run.Failure == CliFailure.ExitCode ? BackendResults.FirstLine(run.Message(fallback))
+        : BackendResults.Why(run, "chezmoi");
 
     private static ItemResult Judge(CatalogItem item, char action) => action switch
     {
