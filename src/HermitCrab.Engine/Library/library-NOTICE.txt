@@ -6,6 +6,9 @@ Copyright (c) 2020 Yann Bertrand
 WinUtil, https://github.com/ChrisTitusTech/winutil
 Copyright (c) 2022 CT Tech Group LLC
 
+Win11Debloat, https://github.com/Raphire/Win11Debloat (revision 3d9cf0438b3a9e09cf2d86bd78e9cc974913a1d3)
+Copyright (c) 2020 Raphire (https://github.com/Raphire)
+
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
 documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
 rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit

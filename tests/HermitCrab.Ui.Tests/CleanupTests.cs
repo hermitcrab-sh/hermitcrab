@@ -161,6 +161,60 @@ public sealed class CleanupTests
     }
 
     [TestMethod]
+    public async Task Mixed_preview_and_automatic_setup_need_explicit_all_account_consent()
+    {
+        const string copilot = "Microsoft.Copilot_8wekyb3d8bbwe";
+        var rig = StatusRig.Build(os: TargetOs.Windows, profile: "work", items: []);
+        var products = "True\nO365HomePremRetail\nOneNoteFreeRetail";
+        var installed = copilot;
+        rig.Transport.Expect(c => c.ToString().Contains("/configure"), _ =>
+        {
+            products = "True\nOneNoteFreeRetail";
+            return Results.Ok();
+        }).Expect(c => c.ToString().Contains("ProductReleaseIds"), _ => Results.Ok(products))
+            .Expect(c => c.ToString().Contains("Remove-AppxPackage"), _ =>
+            {
+                installed = "";
+                return Results.Ok();
+            }).Expect("powershell.exe", [], _ => Results.Ok(installed));
+        var shell = new ShellViewModel(rig.Status, () => { });
+        var cleanup = rig.Status.Cleanup!;
+        Task Key(char c) => shell.HandleKeyAsync(KeyPress.Of(c));
+        rig.Status.Selected = cleanup;
+        await shell.HandleKeyAsync(KeyPress.Named(KeyName.Enter));
+        rig.Status.Rows.OfType<CleanupAppRow>().Should().HaveCount(3);
+        foreach (var row in rig.Status.Rows.OfType<CleanupAppRow>().Where(a => a.App.Family != "office:onenote"))
+        {
+            row.IsChecked = true;
+        }
+
+        await shell.ExecuteAsync("debloat");
+        cleanup.Counts.Should().Contain("2 selected");
+        await Key('p');
+        shell.Question!.What.Should().Contain("all accounts");
+        shell.Question.Details.Should().Contain(line => line.Contains("O365HomePremRetail") && line.Contains("Sync notebooks"));
+        shell.Question.Details.Should().Contain(line => line.Contains(copilot) && line.Contains("tester only"));
+        await Key('n');
+        await Key('a');
+        shell.Question!.Yes.Should().Be("Appx");
+        shell.Question.Both.Should().Be("both");
+        await Key('y');
+        rig.Transport.Files[File].Should().Be($"mode=automatic\n{copilot}\noffice:microsoft-365\n");
+        await Key('a');
+        shell.Question!.What.Should().Contain("all accounts");
+        await Key('b');
+        var saved = rig.Transport.Files[File];
+        saved.Should().Be($"mode=automatic-all-accounts\n{copilot}\noffice:microsoft-365\n");
+        rig.Transport.Calls.Should().NotContain(c => c.ToString().Contains("Invoke-WebRequest") || c.ToString().Contains("Remove-AppxPackage"));
+        await Key('p');
+        await Key('y');
+        cleanup.Counts.Should().Contain("0 pending");
+        cleanup.Apps.Single(a => a.App.Installed).App.Family.Should().Be("office:onenote");
+        rig.Transport.Files[File].Should().Be(saved);
+        rig.Transport.Calls.Single(c => c.ToString().Contains("/configure")).ToString().Should().NotContain("OneNoteFreeRetail");
+    }
+
+    [TestMethod]
     public async Task A_profile_switch_or_setup_cannot_lose_a_draft()
     {
         var rig = StatusRig.Build(os: TargetOs.Windows, profile: "work", repoProfiles: ["home", "work"]);

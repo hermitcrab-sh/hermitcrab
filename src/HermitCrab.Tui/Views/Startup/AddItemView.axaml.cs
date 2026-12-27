@@ -23,13 +23,8 @@ public sealed partial class AddItemView : UserControl
     public AddItemView()
     {
         InitializeComponent();
-        SizeChanged += (_, _) =>
-        {
-            Box.Width = Math.Max(0, Math.Min(BoxWidth, (int)Bounds.Width - 2));
-            var sideBySide = Box.Width >= SideBySideWidth;
-            Box.Height = Math.Max(0, Math.Min(sideBySide ? BoxHeight : StackedBoxHeight, (int)Bounds.Height - 1));
-            Arrange(sideBySide);
-        };
+        SizeChanged += (_, _) => SizeBox();
+        LibraryFrame.Tapped += (_, _) => _form?.Browse();
 
         // A click puts focus in a field without going through the keys.
         IdBox.GotFocus += (_, _) => Follow(AddItemField.Id);
@@ -44,6 +39,18 @@ public sealed partial class AddItemView : UserControl
         LinkBox.GotFocus += (_, _) => Follow(AddItemField.Link);
     }
 
+    private void SizeBox()
+    {
+        var windows = _form is { ShowsWindowsLibrary: true };
+        WindowsLibrary.IsVisible = windows;
+        Box.Width = Math.Max(0, Math.Min(windows ? 136 : BoxWidth, (int)Bounds.Width - 2));
+        var sideBySide = Box.Width >= SideBySideWidth;
+        Box.Height = Math.Max(0, Math.Min(windows ? 44 : sideBySide ? BoxHeight : StackedBoxHeight, (int)Bounds.Height - 1));
+        Arrange(sideBySide);
+    }
+
+    internal void ScrollSettingNotes(int lines) => WindowsLibrary.ScrollNotes(lines);
+
     public void Show(AddItemViewModel? form)
     {
         if (_form is not null)
@@ -53,6 +60,8 @@ public sealed partial class AddItemView : UserControl
 
         _form = form;
         DataContext = form;
+        WindowsLibrary.Show(form?.WindowsPicker);
+        SizeBox();
         Watch(form?.List);
         if (form is not null)
         {
@@ -111,6 +120,12 @@ public sealed partial class AddItemView : UserControl
 
     private void OnFormChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(AddItemViewModel.IsBrowsing))
+        {
+            WindowsLibrary.Show(_form is { IsBrowsing: true } ? _form.WindowsPicker : null);
+            SizeBox();
+        }
+
         if (e.PropertyName == nameof(AddItemViewModel.List))
         {
             Watch(_form?.List);
@@ -158,6 +173,12 @@ public sealed partial class AddItemView : UserControl
 
     private void MoveFocus()
     {
+        if (_form is { ShowsWindowsLibrary: true })
+        {
+            WindowsLibrary.FocusPicker();
+            return;
+        }
+
         var box = _form?.List is { } list ? list.IsEditing ? ListTextBox : list.IsRenaming ? RenameBox : null
             : _form is { IsBrowsing: true } ? QueryBox : _form is { IsSearchingPackages: true } ? PackageQueryBox
             : _form is { IsPickingStage: true } ? null : _form?.Focus switch

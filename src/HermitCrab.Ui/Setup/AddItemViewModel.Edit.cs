@@ -80,7 +80,11 @@ public sealed partial class AddItemViewModel
 
     /// <summary>Why a package's OSes, its file or a setting's check stay as they are, for the form to say.</summary>
     public string? EditNote => _editor is not { } editor ? null
-        : string.Join(" ", new[] { editor.OsNote, editor.ForNote, editor.Item.Kind == ItemKind.Setting ? editor.CheckNote : null, VersionNote, FontNote }.OfType<string>()) is { Length: > 0 } note ? note : null;
+        : string.Join(" ", new[] { SettingScopeNote, editor.OsNote, editor.ForNote, editor.Item.Kind == ItemKind.Setting ? editor.CheckNote : null, VersionNote, FontNote }.OfType<string>()) is { Length: > 0 } note ? note : null;
+
+    private string? SettingScopeNote => OnWindows && IsSetting && _editor?.Item.Item is { } item && _actions.SharedSetting(item)
+        ? item.Profiles.Count == 0 ? "Saving edits this setting for all profiles." : $"Saving edits this setting for {string.Join(", ", item.Profiles)}."
+        : null;
 
     private string? VersionNote => _editor is { Version: EditVersion.None, VersionNote: { } note } ? note : null;
 

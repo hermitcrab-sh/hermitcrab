@@ -22,8 +22,8 @@ public sealed class MachineSettingTests
     [TestMethod]
     public async Task Each_approved_choice_not_in_place_is_drifted_waiting_on_an_administrator_and_restores_an_absent_value()
     {
-        MachineSetting.Library.Should().HaveCount(14);
-        var choices = MachineSetting.Library.Where(t => t.MachineSlot != SettingsHome).ToList();
+        MachineSetting.Library.Count(t => t.MachineSlot == SettingsHome).Should().Be(2);
+        var choices = MachineSetting.Library.Where(t => t.Category == "Administrator" && t.MachineSlot != SettingsHome).ToList();
         choices.Should().HaveCount(12);
         TweakCatalog.LibraryFor(TargetOs.Windows).Select(t => t.Id).Should().OnlyHaveUniqueItems();
         TweakCatalog.LibraryFor(TargetOs.MacOS).Should().OnlyContain(t => t.MachineSlot == null);

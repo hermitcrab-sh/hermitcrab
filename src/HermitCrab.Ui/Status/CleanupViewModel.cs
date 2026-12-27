@@ -9,8 +9,9 @@ public sealed partial class CleanupAppRow(CleanupViewModel editor, App app, bool
 {
     public CleanupViewModel Editor => editor;
     public App App { get; } = app;
-    public string Presence => App.Installed ? "Installed" : "Absent";
-    public string Detail => $"{App.Title} · {App.Category} · {Presence}\n{App.Family}{(App.Warning.Length > 0 ? "\n" + App.Warning.Trim() : "")}";
+    public string Label => App.AllAccounts ? $"All accounts · {App.Title}" : App.Title;
+    public string Presence => App.Unknown ? "Unknown" : App.Installed ? "Installed" : "Absent";
+    public string Detail => $"{App.Title} · {App.Scope(Editor.User)} · {Presence}\n{App.Identity}{(App.Warning.Length > 0 ? "\n" + App.Warning.Trim() : "")}";
 
     [ObservableProperty]
     private bool _isSelected;
@@ -70,13 +71,14 @@ public sealed partial class CleanupViewModel(StatusViewModel status) : Observabl
     public bool Loaded => _inventory is not null;
     public bool CanEdit => Loaded && !IsBusy && Error is null;
     public bool Dirty => Apps.Any(a => a.IsChecked != a.App.Saved);
-    public string Mode => _inventory is null ? "Unchecked" : _inventory.Automatic ? "Automatic" : "Review only";
-    public string Profile => $"{_inventory?.File} · {Mode}";
+    public string Mode => _inventory?.Mode ?? "Unchecked";
+    public string Scope => Apps.Any(a => a.App.AllAccounts) ? "Office · all accounts" : $"for {User} only";
+    public string Profile => $"{_inventory?.File} · {Mode}" + (_inventory?.OfficeUnavailable == true ? " · Office unavailable" : "");
     public string Counts => $"{Apps.Count(a => a.IsChecked)} selected · {Apps.Count(a => a.IsChecked && a.App.Installed)} pending{(Dirty ? " · unsaved" : "")}";
     public string Header => $"{(IsExpanded ? "▾" : "▸")} Windows cleanup · "
         + (Activity ?? (Error is not null ? "Check failed · r retry" : Loaded ? $"{Mode} · {Counts}" : "r check"));
     public string Detail => Error ?? (Loaded
-        ? $"{Profile}\n{Counts}\n{(Apps.Length == 0 ? "No optional apps here. " : "")}Pending apps are selected and installed for {User}.\nSpace toggles an app. Enter on an app opens Cleanup.\ns save for review · a automatic · p preview"
+        ? $"{Profile}\n{Counts}\n{(Apps.Length == 0 ? "No optional apps here. " : "")}Appx for {User} only. Office for all accounts.\nSpace toggles an app. Enter on an app opens Cleanup.\ns save for review · a automatic · p preview"
         : "Press r to check Windows apps.");
 
     internal void Changed()
@@ -127,6 +129,7 @@ public sealed partial class CleanupViewModel(StatusViewModel status) : Observabl
 
             OnPropertyChanged(nameof(Loaded));
             OnPropertyChanged(nameof(Profile));
+            OnPropertyChanged(nameof(Scope));
             Changed();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -144,12 +147,12 @@ public sealed partial class CleanupViewModel(StatusViewModel status) : Observabl
 
     internal App[] Choices() => [.. Apps.Where(a => a.IsChecked).Select(a => a.App)];
 
-    internal async Task SaveAsync(App[] apps, bool automatic)
+    internal async Task SaveAsync(App[] apps, bool automatic, bool allAccounts)
     {
         Activity = "Saving cleanup preferences…";
         try
         {
-            await _inventory!.SaveAsync(apps, automatic);
+            await _inventory!.SaveAsync(apps, automatic, allAccounts: allAccounts);
             status.Say($"Saved {_inventory.File} for {(automatic ? "automatic setup" : "review")}. No apps removed.", MessageTone.Ok);
         }
         finally
@@ -168,7 +171,7 @@ public sealed partial class CleanupViewModel(StatusViewModel status) : Observabl
         {
             foreach (var app in apps.Where(a => a.Installed))
             {
-                Activity = $"Removing {app.Title} for {User}…";
+                Activity = $"Removing {app.Title} for {app.Scope(User)}…";
                 if (await _inventory!.RemoveAsync(app) is { } failure)
                 {
                     failed.Add(ToolText.Clean(failure));
@@ -177,11 +180,11 @@ public sealed partial class CleanupViewModel(StatusViewModel status) : Observabl
                 else
                 {
                     removed++;
-                    status.Log.Append($"Removed {app.Title} for {User}.");
+                    status.Log.Append($"Removed {app.Title} for {app.Scope(User)}.");
                 }
             }
 
-            status.Say(failed.Count == 0 ? $"Removed {removed} for {User}. Profile unchanged."
+            status.Say(failed.Count == 0 ? $"Removed {removed}. Profile unchanged."
                 : $"{failed.Count} failed. {failed[0]} See Log.", failed.Count == 0 ? MessageTone.Ok : MessageTone.Failed);
         }
         finally

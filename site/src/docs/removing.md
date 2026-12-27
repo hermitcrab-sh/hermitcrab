@@ -23,8 +23,9 @@ things, and HermitCrab keeps them apart:
 - **Uninstalling** is a person's explicit choice, for one item at a time, from the TUI's Enter menu on a package or
   toolchain HermitCrab has seen installed. Apply, fix, setup and sync never uninstall these items automatically.
 - **Windows app cleanup** has a collapsed group in Status Items and a **Cleanup** tab. Space toggles the same
-  selection in both. Press `p` to preview removals for the current account, then `y` to apply. Fix all leaves
-  these apps alone. Saving for review (`s`) or opting into automatic setup (`a`) changes the repo profile
+  selection in both. Press `p` to preview, then `y` to apply. Appx affects the current account. Desktop
+  Microsoft 365 (including bundled OneNote) and standalone desktop OneNote affect **all accounts and all
+  languages**. Sync notebooks first. Fix all leaves these apps alone. Saving for review (`s`) or opting into automatic setup (`a`) changes the repo profile
   without removing anything now. Automatic setup includes `--yes` and skips manual-only apps. The standalone
   `hermitcrab debloat` picker asks before each removal.
 
@@ -62,8 +63,8 @@ when the uninstall worked, offers to remove the item from the spec too: kept the
 
 ## Undoing a setting
 
-A setting picked from the settings library (generated from yannbertrand/macos-defaults and
-ChrisTitusTech/winutil) can be undone, and only as a person's choice, the way an
+A per-user setting picked from the settings library (including choices from macos-defaults, WinUtil
+and Win11Debloat) can be undone, and only as a person's choice, the way an
 uninstall is: **Undo…** (`u`) in the Enter menu of that setting. Nothing else undoes one: apply, fix, setup, saving and
 taking it out of the spec never do, nothing in a pulled change to the spec leads to it, and there's no `hermitcrab` verb
 or flag for it. A setting written by hand has no Undo, since HermitCrab can't know what it changed.

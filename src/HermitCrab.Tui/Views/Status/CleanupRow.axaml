@@ -14,7 +14,7 @@
   </UserControl.Styles>
   <Grid ColumnDefinitions="*,Auto,9">
     <CheckBox Focusable="False" IsChecked="{Binding IsChecked, Mode=TwoWay}" IsEnabled="{Binding Editor.CanEdit}">
-      <TextBlock Classes="id" Text="{Binding App.Title}" TextTrimming="CharacterEllipsis" />
+      <TextBlock Classes="id" Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
     </CheckBox>
     <TextBlock Grid.Column="1" Margin="1,0" Foreground="{DynamicResource Hc.Accent200}" Text="Manual only" IsVisible="{Binding App.Manual}" />
     <TextBlock Grid.Column="2" Classes="meta" Text="{Binding Presence}" />

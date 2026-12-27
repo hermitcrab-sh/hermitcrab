@@ -68,12 +68,12 @@ public sealed class TweakCatalogTests
     [TestMethod]
     public void Local_windows_settings_share_one_dword_between_their_choices_and_a_matching_fallback()
     {
-        var pairs = Windows.Where(t => t.DefaultChoice is not null).GroupBy(t => t.Undo!.Slot).ToList();
+        var pairs = Windows.Where(t => t.DefaultChoice is not null && t.Check.Contains("Get-ItemProperty", StringComparison.Ordinal)).GroupBy(t => t.Undo!.Slot).ToList();
         pairs.Should().HaveCount(28);
         var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var pair in pairs)
         {
-            pair.Count().Should().BeInRange(2, 3, pair.Key);
+            pair.Count().Should().BeInRange(2, 4, pair.Key);
             pair.Select(t => t.Choice).Should().OnlyHaveUniqueItems();
             pair.Select(t => t.Set).Should().OnlyHaveUniqueItems(pair.Key);
             pair.Select(t => t.DefaultChoice).Distinct().Should().ContainSingle();
@@ -343,12 +343,16 @@ public sealed class TweakCatalogTests
             registry.Should().NotBeNullOrEmpty(tweak.Id);
             foreach (var value in registry!)
             {
-                tweak.Set.Should().Contain($"Set-ItemProperty -Path '{value.Path}' -Name '{value.Name}' ", tweak.Id);
+                // Hide All apps snapshots the shared layout without replacing it.
+                if (tweak.Id != "windows-start-all-apps-hidden" || value.Name != "AllAppsViewMode")
+                {
+                    tweak.Set.Should().Contain($"-ItemProperty -Path '{value.Path}' -Name '{value.Name}' ", tweak.Id);
+                }
                 value.Path.Should().StartWith("HKCU:", tweak.Id);
             }
 
             // And the other way: every value the set writes has its undo entry, so none is left unrestored.
-            Regex.Matches(tweak.Set, @"Set-ItemProperty -Path '([^']+)' -Name '([^']+)' ")
+            Regex.Matches(tweak.Set, @"(?:Set|Remove)-ItemProperty -Path '([^']+)' -Name '([^']+)' ")
                 .Should().OnlyContain(m => registry.Any(value => value.Path == m.Groups[1].Value && value.Name == m.Groups[2].Value), tweak.Id);
 
             tweak.Undo!.Slot.Should().MatchRegex("^[A-Za-z0-9._-]+$", "it names a file");

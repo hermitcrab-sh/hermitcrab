@@ -2,7 +2,7 @@
 """Updates the settings in the library, src/HermitCrab.Engine/Library/library.json, that the Add item screen offers.
 
 macOS comes from yannbertrand/macos-defaults and Windows from ChrisTitusTech/winutil (both MIT; see library-NOTICE.txt)
-and the per-user preferences in local_windows() and local_macos().
+and Raphire/Win11Debloat (reviewed by hand in win11debloat()), plus the per-user preferences in local_windows() and local_macos().
 Whatever lands in the file ends up running on someone's machine, so nothing is copied through on trust: a macOS command
 must be exactly one plain `defaults write` of a scalar, optionally restarting an app (best effort: no app to restart
 isn't a failure), and Windows commands are written
@@ -232,8 +232,8 @@ def local_windows():
          "Show checkboxes to select several files without Ctrl. Hide them if you prefer keyboard selection.")
     pair("File Explorer", "restore-folders", "Restore folders at sign-in", advanced, "PersistBrowsers", ("Off", 0), ("On", 1),
          "Reopen your previous folders when you sign in or leave this off to start with a clear desktop.")
-    pair("File Explorer", "open-to", "Open File Explorer to", advanced, "LaunchTo", ("Home", 2), ("This PC", 1),
-         "Choose Home for recent files and pinned folders or This PC for drives and storage.")
+    choices("File Explorer", "open-to", "Open File Explorer to", advanced, "LaunchTo", ("Home", 2), ("This PC", 1),
+            ("Downloads", 3), ("OneDrive", 4), advice="Choose Home for recent files and pinned folders or This PC for drives and storage.")
     pair("File Explorer", "typing", "Typing in a folder", advanced, "TypeAhead", ("Select item", 0), ("Search", 1),
          "Select a matching name in the current folder or send what you type to the search box.")
 
@@ -283,6 +283,155 @@ def local_windows():
          "Show layouts over the maximize button on Windows 11 or hide the popup if you use Win+Z.")
     pair("Multitasking", "snap-bar", "Snap bar at top of screen", advanced, "EnableSnapBar", ("Shown", 1), ("Hidden", 0),
          "Show layouts when dragging to the top on Windows 11 or hide the bar to avoid accidental activation.")
+    return result
+
+
+def win11debloat():
+    """Reviewed HKCU data only. See docs/windows-settings.md for limits and upstream feature names."""
+    privacy, ads, ai = "Privacy & tracking", "Ads & recommendations", "AI & Copilot"
+    desktop, start, explorer = "Desktop & appearance", "Start & taskbar", "File Explorer"
+    system, apps, inputs = "System & performance", "Apps & defaults", "Input & accessibility"
+    ms = r"HKCU:\Software\Microsoft"
+    cv = ms + r"\Windows\CurrentVersion"
+    advanced = cv + r"\Explorer\Advanced"
+    delivery = cv + r"\ContentDeliveryManager"
+    notifications = cv + r"\Notifications\Settings\Windows.SystemToast."
+    result = []
+
+    def choice(category, slug, title, label, advice, *writes, default="Varies", suffix=None, original=None):
+        # Every value belongs to this slot, including values reset by deleting just the named override.
+        # Registry.GetValue preserves the distinction between a missing value and an explicit zero.
+        base = "windows-" + slug
+        registry, tests, steps = [], [], []
+        for key, name, value in writes:
+            assert key.startswith("HKCU:\\") and REG_SAFE.fullmatch(key) and REG_SAFE.fullmatch(name)
+            assert not re.search(r"\\Policies(\\|$)", key, re.I), "Policies require administrator approval"
+            kind = "String" if isinstance(value, str) else "DWord"
+            registry.append({"path": key, "name": name, "type": kind, "original": original})
+            read = f"[Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER{key[5:]}', '{name}', $null)"
+            if name == "InitialKeyboardIndicators":
+                tests.append(f"(({read} -is [string]) -and (([long][uint32]{read} -band 2L) -eq {value}))")
+                steps.append(f"$flags = [long][uint32]{read}; Set-ItemProperty -Path '{key}' -Name '{name}' "
+                             f"-Value ([string](($flags -band (-bnot 2L)) -bor {value}L)) -Type String -Force")
+            elif value is None:
+                tests.append(f"($null -eq {read})")
+                steps.append(f"if ($null -ne {read}) {{ Remove-ItemProperty -Path '{key}' -Name '{name}' -ErrorAction Stop }}")
+            else:
+                assert isinstance(value, int) or value.isdecimal()
+                entry = {"Path": key, "Name": name, "Value": str(value), "Type": kind}
+                tests.append(f"[object]::Equals({read}, {ps_value(entry, entry['Value'])})")
+                steps.append(ps_set([entry], "Value"))
+        result.append({
+            "id": base + "-" + (suffix or label.lower().replace(" ", "-")), "os": "windows",
+            "category": category, "title": f"{title} · {label}", "choice": label, "defaultChoice": default,
+            "description": advice, "tested": None, "check": f"exit [int](-not ({' -and '.join(tests)}))",
+            "set": "; ".join(steps), "undo": {"slot": base, "registry": registry},
+        })
+
+    def off(category, slug, title, advice, *writes):
+        choice(category, slug, title, "Off", advice, *writes)
+
+    off(privacy, "advertising-id", "Advertising ID", "Stop apps from using your Windows advertising ID.",
+        (cv + r"\AdvertisingInfo", "Enabled", 0))
+    off(privacy, "tailored-experiences", "Personalized experiences", "Stop tailoring suggestions using diagnostic data.",
+        (cv + r"\Privacy", "TailoredExperiencesWithDiagnosticDataEnabled", 0))
+    off(privacy, "online-speech", "Online speech recognition", "Turn off cloud speech recognition. Voice typing may stop working.",
+        (ms + r"\Speech_OneCore\Settings\OnlineSpeechPrivacy", "HasAccepted", 0))
+    off(privacy, "input-diagnostics", "Inking and typing diagnostics", "Stop contributing handwriting and typing samples.",
+        (ms + r"\Input\TIPC", "Enabled", 0))
+    off(privacy, "input-personalization", "Inking and typing personalization", "Limit learning from handwriting, typed text and contacts.",
+        (ms + r"\InputPersonalization", "RestrictImplicitInkCollection", 1),
+        (ms + r"\InputPersonalization", "RestrictImplicitTextCollection", 1),
+        (ms + r"\InputPersonalization\TrainedDataStore", "HarvestContacts", 0),
+        (ms + r"\Personalization\Settings", "AcceptedPrivacyPolicy", 0))
+    off(privacy, "app-tracking", "App launch tracking", "Stop using app launches to improve Start and search.", (advanced, "Start_TrackProgs", 0))
+    choice(privacy, "feedback-frequency", "Feedback frequency", "Never", "Set the number of feedback requests to zero and clear the interval.",
+           (ms + r"\Siuf\Rules", "NumberOfSIUFInPeriod", 0), (ms + r"\Siuf\Rules", "PeriodInNanoSeconds", None))
+    off(privacy, "language-sharing", "Language list for websites", "Opt out of sharing the Windows language list with websites.",
+        (r"HKCU:\Control Panel\International\User Profile", "HttpAcceptLanguageOptOut", 1))
+
+    off(ads, "welcome", "Windows welcome experience", "Skip suggestions at sign-in after updates.", (delivery, "SubscribedContent-310093Enabled", 0))
+    off(ads, "start-suggestions", "Start suggestions", "Hide suggested apps, shortcuts and tips in Start.",
+        (delivery, "SubscribedContent-338388Enabled", 0), (delivery, "SystemPaneSuggestionsEnabled", 0), (advanced, "Start_IrisRecommendations", 0))
+    off(ads, "tips", "Windows tips", "Hide tips and suggestions while using Windows.",
+        (delivery, "SubscribedContent-338389Enabled", 0), (delivery, "SoftLandingEnabled", 0))
+    off(ads, "settings-suggestions", "Settings suggestions", "Hide suggested content in Settings.",
+        *((delivery, f"SubscribedContent-{number}Enabled", 0) for number in (338393, 353694, 353696, 353698)))
+    off(ads, "settings-notifications", "Account notices in Settings", "Hide account notifications in Settings.",
+        (cv + r"\SystemSettings\AccountNotifications", "EnableAccountNotifications", 0))
+    off(ads, "finish-setup", "Finish setup prompts", "Skip reminders to finish setting up your device.",
+        (cv + r"\UserProfileEngagement", "ScoobeSystemSettingEnabled", 0))
+    off(ads, "sync-provider-ads", "Sync provider notifications", "Hide cloud provider notifications in File Explorer.",
+        (advanced, "ShowSyncProviderNotifications", 0))
+    off(ads, "promoted-apps", "Promoted app installation", "Limit silent installation of suggested and manufacturer apps. Keeps installed apps.",
+        *((delivery, name, 0) for name in ("SilentInstalledAppsEnabled", "PreInstalledAppsEnabled", "OemPreInstalledAppsEnabled")))
+    off(ads, "suggestion-toasts", "Suggested notifications", "Suppress suggestion banners.", (notifications + "Suggested", "Enabled", 0))
+    off(ads, "mobility", "Mobile device integration", "Opt out of Windows Mobility integration.", (cv + r"\Mobility", "OptedIn", 0))
+    off(ads, "start-account-notifications", "Start account notifications", "Hide notices on your Start account icon.", (advanced, "Start_AccountNotifications", 0))
+    off(ads, "backup-reminders", "Windows Backup reminders", "Silence Windows Backup reminders. Check backup status separately.",
+        (notifications + "BackupReminder", "Enabled", 0))
+    off(ads, "share-promotions", "Share suggestions", "Hide promoted apps in Share.", (cv + r"\CDP", "EnablePromotionalAppsForShare", 0))
+    off(ads, "lock-screen-tips", "Lock screen tips", "Hide suggestions and trivia on the lock screen.",
+        (delivery, "SubscribedContent-338387Enabled", 0), (delivery, "RotatingLockScreenOverlayEnabled", 0))
+    off(start, "store-suggestions", "Store search suggestions", "Request fewer Store suggestions in search. Leaves Store database permissions alone.",
+        (cv + r"\SearchSettings", "IsStoreSuggestionsEnabled", 0))
+    off(ai, "copilot", "Copilot taskbar buttons and prompts", "Hide Copilot buttons, pinning and prompts for this account. Keeps the app.",
+        *((advanced, name, 0) for name in ("ShowCopilotButton", "CopilotPWAPin", "TaskbarCompanion", "ShowCopilotNudges")))
+    choice(ai, "recall-pin", "Recall pin", "Hidden", "Suppress Recall pinning. This does not stop snapshot collection.",
+           (advanced, "RecallPin", 0))
+    choice(start, "chat", "Chat", "Hidden", "Hide Chat on older taskbars through build 22621.", (advanced, "TaskbarMn", 0))
+    for slug, title, guid in (("3d-objects", "3D Objects", "0DB7E03F-FC29-4DC6-9020-FF41B59E513A"),
+                              ("music", "Music", "3dfdf296-dbec-4fb4-81d1-6a3438bcf4de")):
+        choice(explorer, slug, title + " in This PC", "Hidden", "Hide the shortcut for this account on Windows 10. Keeps folders and files.",
+               (cv + r"\Explorer\HideMyComputerIcons", "{" + guid + "}", 1))
+
+    off(system, "notifications", "App notifications", "Turn off toast notifications for this account.", (cv + r"\PushNotifications", "ToastEnabled", 0))
+    off(apps, "background-apps", "Background apps", "Limit background activity for supported apps. Notifications may be delayed.",
+        (cv + r"\BackgroundAccessApplications", "GlobalUserDisabled", 1), (cv + r"\Search", "BackgroundAppGlobalToggle", 0))
+    off(apps, "game-recording", "Game recording", "Disable Game DVR and game capture for this account.",
+        (r"HKCU:\System\GameConfigStore", "GameDVR_Enabled", 0), (cv + r"\GameDVR", "AppCaptureEnabled", 0))
+    off(apps, "game-bar-controller", "Controller shortcut for Game Bar", "Keep the Xbox controller button from opening Game Bar.",
+        (ms + r"\GameBar", "UseNexusForGameBarEnabled", 0))
+    choice(desktop, "desktop-spotlight-icon", "Desktop Spotlight icon", "Hidden", "Hide the desktop icon without changing the collection.",
+           (cv + r"\Explorer\HideDesktopIcons\NewStartPanel", "{2cc5ca98-6485-489a-920e-b3e88a6ccce3}", 1))
+    off(start, "start-phone", "Phone Link in Start", "Hide the Phone Link panel in Start.", (cv + r"\Start\Companions\Microsoft.YourPhone_8wekyb3d8bbwe", "IsEnabled", 0))
+    choice(start, "start-user-info", "Start user information", "Hidden", "Hide account information in Start on build 26200 or later.",
+           (cv + r"\Start", "HideUserInformation", 1))
+    for label, mode in (("Category", 0), ("Grid", 1), ("List", 2)):
+        choice(start, "start-all-apps", "All apps layout in Start", label, "Choose a layout on build 26200 or later. Visibility is a separate policy.",
+               (cv + r"\Start", "AllAppsViewMode", mode))
+
+    for slug, title, guid in (("home", "Home", "f874310e-b6b7-47dc-bc84-b9e6b38f5903"),
+                              ("gallery", "Gallery", "e88865ea-0e1c-4e20-9aa6-edcd0212c87c"),
+                              ("onedrive", "OneDrive", "018D5C66-4533-4307-9B53-224DE2ED1FE6")):
+        choice(explorer, "nav-" + slug, title + " in navigation pane", "Hidden", "Unpin this entry for your account. Leaves files and syncing alone.",
+               ("HKCU:\\Software\\Classes\\CLSID\\{" + guid + "}", "System.IsPinnedToNameSpaceTree", 0))
+    off(explorer, "explorer-preload", "File Explorer preloading", "Stop File Explorer from preloading on build 26100 or later.",
+        (advanced, "ShouldPrelaunchFileExplorer", 0))
+    off(system, "storage-sense", "Storage Sense", "Turn off automatic storage cleanup for this account.", (cv + r"\StorageSense\Parameters\StoragePolicy", "01", 0))
+    off(system, "startup-delay", "Startup app delay", "Start apps without waiting for an idle period at sign-in.",
+        (cv + r"\Explorer\Serialize", "Startupdelayinmsec", 0), (cv + r"\Explorer\Serialize", "WaitForIdleState", 0))
+    choice(start, "last-active-click", "Last active window", "On", "Click a grouped taskbar button to open the last active window.",
+           (advanced, "LastActiveClick", 1))
+    for label, value in (("Windows only", 3), ("3 tabs", 2), ("5 tabs", 1), ("20 tabs", 0)):
+        choice(desktop, "alt-tab", "Browser tabs in Alt+Tab", label, "Choose how many recent browser tabs to include when switching windows.",
+               (advanced, "MultiTaskingAltTabFilter", value))
+    for label, value in (("First", 4), ("Last", 0), ("Network first", 1), ("Hidden", 2)):
+        choice(explorer, "drive-letters", "Drive letters", label, "Show letters before or after names, put network letters first or hide letters.",
+               (cv + r"\Explorer", "ShowDriveLettersFirst", value), default="Last", original="0")
+    for label, value in (("Icon and label", 3), ("Search box", 2)):
+        choice(start, "taskbar-search", "Search", label, "Choose the taskbar search control on Windows 11.",
+               (cv + r"\Search", "SearchboxTaskbarMode", value), default="Search box", original="2")
+
+    # WinUtil's v1 sets a DWORD. Preserve the id and slot but pin the corrected REG_SZ type in a new version.
+    for suffix, flags in (("on", "506"), ("off", "58")):
+        choice(inputs, "sticky-keys", "Sticky Keys", "Off with feedback" if suffix == "on" else "Off without feedback",
+               "Disable the five-Shift shortcut and Sticky Keys. The feedback choice sets the other flags to 506.",
+               (r"HKCU:\Control Panel\Accessibility\StickyKeys", "Flags", flags), suffix=suffix, default="Off")
+    for label, bit in (("On", 2), ("Off", 0)):
+        key, name = r"HKCU:\Control Panel\Keyboard", "InitialKeyboardIndicators"
+        choice(inputs, "num-lock", "Num Lock at sign-in", label, "Change just the Num Lock bit for your account. The sign-in screen is separate.",
+               (key, name, str(bit)))
     return result
 
 
@@ -398,7 +547,9 @@ def main():
     # A local macOS setting's choices stay in its sliders' order, slow to fast, rather than in the order of their names.
     mac = local_macos()
     position = {t["id"]: i for i, t in enumerate(mac)}
-    generated = imported + local_windows() + mac
+    shas = {**shas, "Raphire/Win11Debloat": "3d9cf0438b3a9e09cf2d86bd78e9cc974913a1d3"}
+    imported = [t for t in imported if t["id"] not in ("windows-sticky-keys-on", "windows-sticky-keys-off")]
+    generated = imported + local_windows() + win11debloat() + mac
     ids = [t["id"] for t in generated]
     if len(ids) != len(set(ids)):
         sys.exit(f"duplicate ids: {sorted({i for i in ids if ids.count(i) > 1})}")

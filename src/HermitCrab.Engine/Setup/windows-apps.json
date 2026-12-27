@@ -50,6 +50,7 @@
   {"category": "Gaming", "title": "Xbox Identity Provider", "names": ["Microsoft.XboxIdentityProvider"], "warning": "Games and services that depend on Xbox sign-in may stop working.", "manual": true},
   {"category": "Gaming", "title": "Xbox Live (TCUI)", "names": ["Microsoft.Xbox.TCUI"], "warning": "Xbox invitations and in-game profile screens may stop working.", "manual": true},
   {"category": "Microsoft apps", "title": "Clock", "names": ["Microsoft.WindowsAlarms"], "warning": "Alarms and timers set in Clock will stop."},
+  {"category": "Microsoft apps", "title": "Copilot (standalone)", "names": ["Microsoft.Copilot"]},
   {"category": "Microsoft apps", "title": "Copilot+ AI Hub", "names": ["Microsoft.Windows.AIHub"]},
   {"category": "Microsoft apps", "title": "Cortana", "names": ["Microsoft.549981C3F5F10"]},
   {"category": "Microsoft apps", "title": "Family", "names": ["MicrosoftCorporationII.MicrosoftFamily"], "warning": "The Family Safety dashboard will be unavailable."},

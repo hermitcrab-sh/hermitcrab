@@ -1,9 +1,10 @@
 {
  "format": 1,
- "serial": 1,
+ "serial": 2,
  "sources": {
   "yannbertrand/macos-defaults": "ae534d931241dd8c62a813818bcb921c8c9313d8",
-  "ChrisTitusTech/winutil": "2ef5e5dc7852634bc40ad789a3d1115ee3913c41"
+  "ChrisTitusTech/winutil": "2ef5e5dc7852634bc40ad789a3d1115ee3913c41",
+  "Raphire/Win11Debloat": "3d9cf0438b3a9e09cf2d86bd78e9cc974913a1d3"
  },
  "settings": [
   {
@@ -1503,6 +1504,462 @@
    }
   },
   {
+   "id": "windows-copilot-off",
+   "version": 1,
+   "os": "windows",
+   "category": "AI & Copilot",
+   "title": "Copilot taskbar buttons and prompts · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Hide Copilot buttons, pinning and prompts for this account. Keeps the app.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced', 'ShowCopilotButton', $null), 0) -and [object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced', 'CopilotPWAPin', $null), 0) -and [object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced', 'TaskbarCompanion', $null), 0) -and [object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced', 'ShowCopilotNudges', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'ShowCopilotButton' -Value 0 -Type DWord -Force; if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'CopilotPWAPin' -Value 0 -Type DWord -Force; if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'TaskbarCompanion' -Value 0 -Type DWord -Force; if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'ShowCopilotNudges' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-copilot",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "ShowCopilotButton",
+      "type": "DWord",
+      "original": null
+     },
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "CopilotPWAPin",
+      "type": "DWord",
+      "original": null
+     },
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "TaskbarCompanion",
+      "type": "DWord",
+      "original": null
+     },
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "ShowCopilotNudges",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-recall-pin-hidden",
+   "version": 1,
+   "os": "windows",
+   "category": "AI & Copilot",
+   "title": "Recall pin · Hidden",
+   "choice": "Hidden",
+   "defaultChoice": "Varies",
+   "description": "Suppress Recall pinning. This does not stop snapshot collection.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced', 'RecallPin', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'RecallPin' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-recall-pin",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "RecallPin",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-settings-notifications-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Ads & recommendations",
+   "title": "Account notices in Settings · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Hide account notifications in Settings.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\SystemSettings\\AccountNotifications', 'EnableAccountNotifications', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\SystemSettings\\AccountNotifications')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\SystemSettings\\AccountNotifications' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\SystemSettings\\AccountNotifications' -Name 'EnableAccountNotifications' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-settings-notifications",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\SystemSettings\\AccountNotifications",
+      "name": "EnableAccountNotifications",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-finish-setup-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Ads & recommendations",
+   "title": "Finish setup prompts · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Skip reminders to finish setting up your device.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\UserProfileEngagement', 'ScoobeSystemSettingEnabled', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\UserProfileEngagement')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\UserProfileEngagement' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\UserProfileEngagement' -Name 'ScoobeSystemSettingEnabled' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-finish-setup",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\UserProfileEngagement",
+      "name": "ScoobeSystemSettingEnabled",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-lock-screen-tips-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Ads & recommendations",
+   "title": "Lock screen tips · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Hide suggestions and trivia on the lock screen.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager', 'SubscribedContent-338387Enabled', $null), 0) -and [object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager', 'RotatingLockScreenOverlayEnabled', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Name 'SubscribedContent-338387Enabled' -Value 0 -Type DWord -Force; if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Name 'RotatingLockScreenOverlayEnabled' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-lock-screen-tips",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+      "name": "SubscribedContent-338387Enabled",
+      "type": "DWord",
+      "original": null
+     },
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+      "name": "RotatingLockScreenOverlayEnabled",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-mobility-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Ads & recommendations",
+   "title": "Mobile device integration · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Opt out of Windows Mobility integration.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Mobility', 'OptedIn', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Mobility')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Mobility' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Mobility' -Name 'OptedIn' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-mobility",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Mobility",
+      "name": "OptedIn",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-promoted-apps-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Ads & recommendations",
+   "title": "Promoted app installation · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Limit silent installation of suggested and manufacturer apps. Keeps installed apps.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager', 'SilentInstalledAppsEnabled', $null), 0) -and [object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager', 'PreInstalledAppsEnabled', $null), 0) -and [object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager', 'OemPreInstalledAppsEnabled', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Name 'SilentInstalledAppsEnabled' -Value 0 -Type DWord -Force; if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Name 'PreInstalledAppsEnabled' -Value 0 -Type DWord -Force; if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Name 'OemPreInstalledAppsEnabled' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-promoted-apps",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+      "name": "SilentInstalledAppsEnabled",
+      "type": "DWord",
+      "original": null
+     },
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+      "name": "PreInstalledAppsEnabled",
+      "type": "DWord",
+      "original": null
+     },
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+      "name": "OemPreInstalledAppsEnabled",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-settings-suggestions-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Ads & recommendations",
+   "title": "Settings suggestions · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Hide suggested content in Settings.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager', 'SubscribedContent-338393Enabled', $null), 0) -and [object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager', 'SubscribedContent-353694Enabled', $null), 0) -and [object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager', 'SubscribedContent-353696Enabled', $null), 0) -and [object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager', 'SubscribedContent-353698Enabled', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Name 'SubscribedContent-338393Enabled' -Value 0 -Type DWord -Force; if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Name 'SubscribedContent-353694Enabled' -Value 0 -Type DWord -Force; if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Name 'SubscribedContent-353696Enabled' -Value 0 -Type DWord -Force; if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Name 'SubscribedContent-353698Enabled' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-settings-suggestions",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+      "name": "SubscribedContent-338393Enabled",
+      "type": "DWord",
+      "original": null
+     },
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+      "name": "SubscribedContent-353694Enabled",
+      "type": "DWord",
+      "original": null
+     },
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+      "name": "SubscribedContent-353696Enabled",
+      "type": "DWord",
+      "original": null
+     },
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+      "name": "SubscribedContent-353698Enabled",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-share-promotions-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Ads & recommendations",
+   "title": "Share suggestions · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Hide promoted apps in Share.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\CDP', 'EnablePromotionalAppsForShare', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CDP')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CDP' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CDP' -Name 'EnablePromotionalAppsForShare' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-share-promotions",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\CDP",
+      "name": "EnablePromotionalAppsForShare",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-start-account-notifications-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Ads & recommendations",
+   "title": "Start account notifications · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Hide notices on your Start account icon.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced', 'Start_AccountNotifications', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'Start_AccountNotifications' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-start-account-notifications",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "Start_AccountNotifications",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-start-suggestions-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Ads & recommendations",
+   "title": "Start suggestions · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Hide suggested apps, shortcuts and tips in Start.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager', 'SubscribedContent-338388Enabled', $null), 0) -and [object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager', 'SystemPaneSuggestionsEnabled', $null), 0) -and [object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced', 'Start_IrisRecommendations', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Name 'SubscribedContent-338388Enabled' -Value 0 -Type DWord -Force; if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Name 'SystemPaneSuggestionsEnabled' -Value 0 -Type DWord -Force; if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'Start_IrisRecommendations' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-start-suggestions",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+      "name": "SubscribedContent-338388Enabled",
+      "type": "DWord",
+      "original": null
+     },
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+      "name": "SystemPaneSuggestionsEnabled",
+      "type": "DWord",
+      "original": null
+     },
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "Start_IrisRecommendations",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-suggestion-toasts-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Ads & recommendations",
+   "title": "Suggested notifications · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Suppress suggestion banners.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\Windows.SystemToast.Suggested', 'Enabled', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\Windows.SystemToast.Suggested')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\Windows.SystemToast.Suggested' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\Windows.SystemToast.Suggested' -Name 'Enabled' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-suggestion-toasts",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\Windows.SystemToast.Suggested",
+      "name": "Enabled",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-sync-provider-ads-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Ads & recommendations",
+   "title": "Sync provider notifications · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Hide cloud provider notifications in File Explorer.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced', 'ShowSyncProviderNotifications', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'ShowSyncProviderNotifications' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-sync-provider-ads",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "ShowSyncProviderNotifications",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-backup-reminders-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Ads & recommendations",
+   "title": "Windows Backup reminders · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Silence Windows Backup reminders. Check backup status separately.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\Windows.SystemToast.BackupReminder', 'Enabled', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\Windows.SystemToast.BackupReminder')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\Windows.SystemToast.BackupReminder' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\Windows.SystemToast.BackupReminder' -Name 'Enabled' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-backup-reminders",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings\\Windows.SystemToast.BackupReminder",
+      "name": "Enabled",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-tips-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Ads & recommendations",
+   "title": "Windows tips · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Hide tips and suggestions while using Windows.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager', 'SubscribedContent-338389Enabled', $null), 0) -and [object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager', 'SoftLandingEnabled', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Name 'SubscribedContent-338389Enabled' -Value 0 -Type DWord -Force; if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Name 'SoftLandingEnabled' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-tips",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+      "name": "SubscribedContent-338389Enabled",
+      "type": "DWord",
+      "original": null
+     },
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+      "name": "SoftLandingEnabled",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-welcome-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Ads & recommendations",
+   "title": "Windows welcome experience · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Skip suggestions at sign-in after updates.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager', 'SubscribedContent-310093Enabled', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager' -Name 'SubscribedContent-310093Enabled' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-welcome",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+      "name": "SubscribedContent-310093Enabled",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
    "id": "windows-accent-borders-off",
    "version": 1,
    "os": "windows",
@@ -1690,6 +2147,90 @@
       "name": "SystemUsesLightTheme",
       "type": "DWord",
       "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-background-apps-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Apps & defaults",
+   "title": "Background apps · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Limit background activity for supported apps. Notifications may be delayed.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\BackgroundAccessApplications', 'GlobalUserDisabled', $null), 1) -and [object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Search', 'BackgroundAppGlobalToggle', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\BackgroundAccessApplications')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\BackgroundAccessApplications' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\BackgroundAccessApplications' -Name 'GlobalUserDisabled' -Value 1 -Type DWord -Force; if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -Name 'BackgroundAppGlobalToggle' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-background-apps",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\BackgroundAccessApplications",
+      "name": "GlobalUserDisabled",
+      "type": "DWord",
+      "original": null
+     },
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search",
+      "name": "BackgroundAppGlobalToggle",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-game-bar-controller-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Apps & defaults",
+   "title": "Controller shortcut for Game Bar · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Keep the Xbox controller button from opening Game Bar.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\GameBar', 'UseNexusForGameBarEnabled', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\GameBar')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\GameBar' -Name 'UseNexusForGameBarEnabled' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-game-bar-controller",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\GameBar",
+      "name": "UseNexusForGameBarEnabled",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-game-recording-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Apps & defaults",
+   "title": "Game recording · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Disable Game DVR and game capture for this account.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\System\\GameConfigStore', 'GameDVR_Enabled', $null), 0) -and [object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR', 'AppCaptureEnabled', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\System\\GameConfigStore')) { New-Item -Path 'HKCU:\\System\\GameConfigStore' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\System\\GameConfigStore' -Name 'GameDVR_Enabled' -Value 0 -Type DWord -Force; if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' -Name 'AppCaptureEnabled' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-game-recording",
+    "registry": [
+     {
+      "path": "HKCU:\\System\\GameConfigStore",
+      "name": "GameDVR_Enabled",
+      "type": "DWord",
+      "original": null
+     },
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR",
+      "name": "AppCaptureEnabled",
+      "type": "DWord",
+      "original": null
      }
     ]
    }
@@ -2035,50 +2576,6 @@
    }
   },
   {
-   "id": "windows-sticky-keys-off",
-   "version": 1,
-   "os": "windows",
-   "category": "Customize Preferences",
-   "description": "Toggles the Sticky Keys, which activate when clicking shift rapidly.",
-   "tested": null,
-   "title": "Sticky Keys: off",
-   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -ErrorAction SilentlyContinue).'Flags' -eq 58)))",
-   "set": "if (-not (Test-Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys')) { New-Item -Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -Name 'Flags' -Value 58 -Type DWord -Force",
-   "undo": {
-    "slot": "windows-sticky-keys",
-    "registry": [
-     {
-      "path": "HKCU:\\Control Panel\\Accessibility\\StickyKeys",
-      "name": "Flags",
-      "type": "DWord",
-      "original": "58"
-     }
-    ]
-   }
-  },
-  {
-   "id": "windows-sticky-keys-on",
-   "version": 1,
-   "os": "windows",
-   "category": "Customize Preferences",
-   "description": "Toggles the Sticky Keys, which activate when clicking shift rapidly.",
-   "tested": null,
-   "title": "Sticky Keys: on",
-   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -ErrorAction SilentlyContinue).'Flags' -eq 506)))",
-   "set": "if (-not (Test-Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys')) { New-Item -Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -Name 'Flags' -Value 506 -Type DWord -Force",
-   "undo": {
-    "slot": "windows-sticky-keys",
-    "registry": [
-     {
-      "path": "HKCU:\\Control Panel\\Accessibility\\StickyKeys",
-      "name": "Flags",
-      "type": "DWord",
-      "original": "58"
-     }
-    ]
-   }
-  },
-  {
    "id": "windows-battery-percentage-on",
    "version": 1,
    "os": "windows",
@@ -2233,6 +2730,126 @@
    }
   },
   {
+   "id": "windows-alt-tab-20-tabs",
+   "version": 1,
+   "os": "windows",
+   "category": "Desktop & appearance",
+   "title": "Browser tabs in Alt+Tab · 20 tabs",
+   "choice": "20 tabs",
+   "defaultChoice": "Varies",
+   "description": "Choose how many recent browser tabs to include when switching windows.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced', 'MultiTaskingAltTabFilter', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'MultiTaskingAltTabFilter' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-alt-tab",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "MultiTaskingAltTabFilter",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-alt-tab-3-tabs",
+   "version": 1,
+   "os": "windows",
+   "category": "Desktop & appearance",
+   "title": "Browser tabs in Alt+Tab · 3 tabs",
+   "choice": "3 tabs",
+   "defaultChoice": "Varies",
+   "description": "Choose how many recent browser tabs to include when switching windows.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced', 'MultiTaskingAltTabFilter', $null), 2)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'MultiTaskingAltTabFilter' -Value 2 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-alt-tab",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "MultiTaskingAltTabFilter",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-alt-tab-5-tabs",
+   "version": 1,
+   "os": "windows",
+   "category": "Desktop & appearance",
+   "title": "Browser tabs in Alt+Tab · 5 tabs",
+   "choice": "5 tabs",
+   "defaultChoice": "Varies",
+   "description": "Choose how many recent browser tabs to include when switching windows.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced', 'MultiTaskingAltTabFilter', $null), 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'MultiTaskingAltTabFilter' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-alt-tab",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "MultiTaskingAltTabFilter",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-alt-tab-windows-only",
+   "version": 1,
+   "os": "windows",
+   "category": "Desktop & appearance",
+   "title": "Browser tabs in Alt+Tab · Windows only",
+   "choice": "Windows only",
+   "defaultChoice": "Varies",
+   "description": "Choose how many recent browser tabs to include when switching windows.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced', 'MultiTaskingAltTabFilter', $null), 3)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'MultiTaskingAltTabFilter' -Value 3 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-alt-tab",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "MultiTaskingAltTabFilter",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-desktop-spotlight-icon-hidden",
+   "version": 1,
+   "os": "windows",
+   "category": "Desktop & appearance",
+   "title": "Desktop Spotlight icon · Hidden",
+   "choice": "Hidden",
+   "defaultChoice": "Varies",
+   "description": "Hide the desktop icon without changing the collection.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel', '{2cc5ca98-6485-489a-920e-b3e88a6ccce3}', $null), 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel' -Name '{2cc5ca98-6485-489a-920e-b3e88a6ccce3}' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-desktop-spotlight-icon",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel",
+      "name": "{2cc5ca98-6485-489a-920e-b3e88a6ccce3}",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
    "id": "windows-end-task-on-taskbar",
    "version": 1,
    "os": "windows",
@@ -2248,6 +2865,174 @@
      {
       "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings",
       "name": "TaskbarEndTask",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-3d-objects-hidden",
+   "version": 1,
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "3D Objects in This PC · Hidden",
+   "choice": "Hidden",
+   "defaultChoice": "Varies",
+   "description": "Hide the shortcut for this account on Windows 10. Keeps folders and files.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideMyComputerIcons', '{0DB7E03F-FC29-4DC6-9020-FF41B59E513A}', $null), 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideMyComputerIcons')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideMyComputerIcons' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideMyComputerIcons' -Name '{0DB7E03F-FC29-4DC6-9020-FF41B59E513A}' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-3d-objects",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideMyComputerIcons",
+      "name": "{0DB7E03F-FC29-4DC6-9020-FF41B59E513A}",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-drive-letters-first",
+   "version": 1,
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Drive letters · First",
+   "choice": "First",
+   "defaultChoice": "Last",
+   "description": "Show letters before or after names, put network letters first or hide letters.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer', 'ShowDriveLettersFirst', $null), 4)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer' -Name 'ShowDriveLettersFirst' -Value 4 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-drive-letters",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer",
+      "name": "ShowDriveLettersFirst",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-drive-letters-hidden",
+   "version": 1,
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Drive letters · Hidden",
+   "choice": "Hidden",
+   "defaultChoice": "Last",
+   "description": "Show letters before or after names, put network letters first or hide letters.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer', 'ShowDriveLettersFirst', $null), 2)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer' -Name 'ShowDriveLettersFirst' -Value 2 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-drive-letters",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer",
+      "name": "ShowDriveLettersFirst",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-drive-letters-last",
+   "version": 1,
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Drive letters · Last",
+   "choice": "Last",
+   "defaultChoice": "Last",
+   "description": "Show letters before or after names, put network letters first or hide letters.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer', 'ShowDriveLettersFirst', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer' -Name 'ShowDriveLettersFirst' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-drive-letters",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer",
+      "name": "ShowDriveLettersFirst",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-drive-letters-network-first",
+   "version": 1,
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Drive letters · Network first",
+   "choice": "Network first",
+   "defaultChoice": "Last",
+   "description": "Show letters before or after names, put network letters first or hide letters.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer', 'ShowDriveLettersFirst', $null), 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer' -Name 'ShowDriveLettersFirst' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-drive-letters",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer",
+      "name": "ShowDriveLettersFirst",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-explorer-preload-off",
+   "version": 1,
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "File Explorer preloading · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Stop File Explorer from preloading on build 26100 or later.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced', 'ShouldPrelaunchFileExplorer', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'ShouldPrelaunchFileExplorer' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-explorer-preload",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "ShouldPrelaunchFileExplorer",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-nav-gallery-hidden",
+   "version": 1,
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Gallery in navigation pane · Hidden",
+   "choice": "Hidden",
+   "defaultChoice": "Varies",
+   "description": "Unpin this entry for your account. Leaves files and syncing alone.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}', 'System.IsPinnedToNameSpaceTree', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Classes\\CLSID\\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}')) { New-Item -Path 'HKCU:\\Software\\Classes\\CLSID\\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Classes\\CLSID\\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}' -Name 'System.IsPinnedToNameSpaceTree' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-nav-gallery",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Classes\\CLSID\\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}",
+      "name": "System.IsPinnedToNameSpaceTree",
       "type": "DWord",
       "original": null
      }
@@ -2298,6 +3083,30 @@
       "name": "Hidden",
       "type": "DWord",
       "original": "2"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-nav-home-hidden",
+   "version": 1,
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Home in navigation pane · Hidden",
+   "choice": "Hidden",
+   "defaultChoice": "Varies",
+   "description": "Unpin this entry for your account. Leaves files and syncing alone.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}', 'System.IsPinnedToNameSpaceTree', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Classes\\CLSID\\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}')) { New-Item -Path 'HKCU:\\Software\\Classes\\CLSID\\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Classes\\CLSID\\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}' -Name 'System.IsPinnedToNameSpaceTree' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-nav-home",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Classes\\CLSID\\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}",
+      "name": "System.IsPinnedToNameSpaceTree",
+      "type": "DWord",
+      "original": null
      }
     ]
    }
@@ -2399,6 +3208,78 @@
    }
   },
   {
+   "id": "windows-music-hidden",
+   "version": 1,
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Music in This PC · Hidden",
+   "choice": "Hidden",
+   "defaultChoice": "Varies",
+   "description": "Hide the shortcut for this account on Windows 10. Keeps folders and files.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideMyComputerIcons', '{3dfdf296-dbec-4fb4-81d1-6a3438bcf4de}', $null), 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideMyComputerIcons')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideMyComputerIcons' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideMyComputerIcons' -Name '{3dfdf296-dbec-4fb4-81d1-6a3438bcf4de}' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-music",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideMyComputerIcons",
+      "name": "{3dfdf296-dbec-4fb4-81d1-6a3438bcf4de}",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-nav-onedrive-hidden",
+   "version": 1,
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "OneDrive in navigation pane · Hidden",
+   "choice": "Hidden",
+   "defaultChoice": "Varies",
+   "description": "Unpin this entry for your account. Leaves files and syncing alone.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{018D5C66-4533-4307-9B53-224DE2ED1FE6}', 'System.IsPinnedToNameSpaceTree', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Classes\\CLSID\\{018D5C66-4533-4307-9B53-224DE2ED1FE6}')) { New-Item -Path 'HKCU:\\Software\\Classes\\CLSID\\{018D5C66-4533-4307-9B53-224DE2ED1FE6}' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Classes\\CLSID\\{018D5C66-4533-4307-9B53-224DE2ED1FE6}' -Name 'System.IsPinnedToNameSpaceTree' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-nav-onedrive",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Classes\\CLSID\\{018D5C66-4533-4307-9B53-224DE2ED1FE6}",
+      "name": "System.IsPinnedToNameSpaceTree",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-open-to-downloads",
+   "version": 1,
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Open File Explorer to · Downloads",
+   "choice": "Downloads",
+   "defaultChoice": "Home",
+   "description": "Choose Home for recent files and pinned folders or This PC for drives and storage.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'LaunchTo' -eq 3)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'LaunchTo' -Value 3 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-open-to",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "LaunchTo",
+      "type": "DWord",
+      "original": "2"
+     }
+    ]
+   }
+  },
+  {
    "id": "windows-open-to-home",
    "version": 1,
    "os": "windows",
@@ -2410,6 +3291,30 @@
    "tested": null,
    "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'LaunchTo' -eq 2)))",
    "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'LaunchTo' -Value 2 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-open-to",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "LaunchTo",
+      "type": "DWord",
+      "original": "2"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-open-to-onedrive",
+   "version": 1,
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Open File Explorer to · OneDrive",
+   "choice": "OneDrive",
+   "defaultChoice": "Home",
+   "description": "Choose Home for recent files and pinned folders or This PC for drives and storage.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'LaunchTo' -eq 4)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'LaunchTo' -Value 4 -Type DWord -Force",
    "undo": {
     "slot": "windows-open-to",
     "registry": [
@@ -2687,6 +3592,146 @@
    }
   },
   {
+   "id": "windows-num-lock-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Input & accessibility",
+   "title": "Num Lock at sign-in · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Change just the Num Lock bit for your account. The sign-in screen is separate.",
+   "tested": null,
+   "check": "exit [int](-not ((([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Control Panel\\Keyboard', 'InitialKeyboardIndicators', $null) -is [string]) -and (([long][uint32][Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Control Panel\\Keyboard', 'InitialKeyboardIndicators', $null) -band 2L) -eq 0))))",
+   "set": "$flags = [long][uint32][Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Control Panel\\Keyboard', 'InitialKeyboardIndicators', $null); Set-ItemProperty -Path 'HKCU:\\Control Panel\\Keyboard' -Name 'InitialKeyboardIndicators' -Value ([string](($flags -band (-bnot 2L)) -bor 0L)) -Type String -Force",
+   "undo": {
+    "slot": "windows-num-lock",
+    "registry": [
+     {
+      "path": "HKCU:\\Control Panel\\Keyboard",
+      "name": "InitialKeyboardIndicators",
+      "type": "String",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-num-lock-on",
+   "version": 1,
+   "os": "windows",
+   "category": "Input & accessibility",
+   "title": "Num Lock at sign-in · On",
+   "choice": "On",
+   "defaultChoice": "Varies",
+   "description": "Change just the Num Lock bit for your account. The sign-in screen is separate.",
+   "tested": null,
+   "check": "exit [int](-not ((([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Control Panel\\Keyboard', 'InitialKeyboardIndicators', $null) -is [string]) -and (([long][uint32][Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Control Panel\\Keyboard', 'InitialKeyboardIndicators', $null) -band 2L) -eq 2))))",
+   "set": "$flags = [long][uint32][Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Control Panel\\Keyboard', 'InitialKeyboardIndicators', $null); Set-ItemProperty -Path 'HKCU:\\Control Panel\\Keyboard' -Name 'InitialKeyboardIndicators' -Value ([string](($flags -band (-bnot 2L)) -bor 2L)) -Type String -Force",
+   "undo": {
+    "slot": "windows-num-lock",
+    "registry": [
+     {
+      "path": "HKCU:\\Control Panel\\Keyboard",
+      "name": "InitialKeyboardIndicators",
+      "type": "String",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-sticky-keys-on",
+   "version": 1,
+   "os": "windows",
+   "category": "Customize Preferences",
+   "description": "Toggles the Sticky Keys, which activate when clicking shift rapidly.",
+   "tested": null,
+   "title": "Sticky Keys: on",
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -ErrorAction SilentlyContinue).'Flags' -eq 506)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys')) { New-Item -Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -Name 'Flags' -Value 506 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-sticky-keys",
+    "registry": [
+     {
+      "path": "HKCU:\\Control Panel\\Accessibility\\StickyKeys",
+      "name": "Flags",
+      "type": "DWord",
+      "original": "58"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-sticky-keys-on",
+   "version": 2,
+   "os": "windows",
+   "category": "Input & accessibility",
+   "title": "Sticky Keys · Off with feedback",
+   "choice": "Off with feedback",
+   "defaultChoice": "Off",
+   "description": "Disable the five-Shift shortcut and Sticky Keys. The feedback choice sets the other flags to 506.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Control Panel\\Accessibility\\StickyKeys', 'Flags', $null), '506')))",
+   "set": "if (-not (Test-Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys')) { New-Item -Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -Name 'Flags' -Value '506' -Type String -Force",
+   "undo": {
+    "slot": "windows-sticky-keys",
+    "registry": [
+     {
+      "path": "HKCU:\\Control Panel\\Accessibility\\StickyKeys",
+      "name": "Flags",
+      "type": "String",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-sticky-keys-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Customize Preferences",
+   "description": "Toggles the Sticky Keys, which activate when clicking shift rapidly.",
+   "tested": null,
+   "title": "Sticky Keys: off",
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -ErrorAction SilentlyContinue).'Flags' -eq 58)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys')) { New-Item -Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -Name 'Flags' -Value 58 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-sticky-keys",
+    "registry": [
+     {
+      "path": "HKCU:\\Control Panel\\Accessibility\\StickyKeys",
+      "name": "Flags",
+      "type": "DWord",
+      "original": "58"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-sticky-keys-off",
+   "version": 2,
+   "os": "windows",
+   "category": "Input & accessibility",
+   "title": "Sticky Keys · Off without feedback",
+   "choice": "Off without feedback",
+   "defaultChoice": "Off",
+   "description": "Disable the five-Shift shortcut and Sticky Keys. The feedback choice sets the other flags to 506.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Control Panel\\Accessibility\\StickyKeys', 'Flags', $null), '58')))",
+   "set": "if (-not (Test-Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys')) { New-Item -Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -Name 'Flags' -Value '58' -Type String -Force",
+   "undo": {
+    "slot": "windows-sticky-keys",
+    "registry": [
+     {
+      "path": "HKCU:\\Control Panel\\Accessibility\\StickyKeys",
+      "name": "Flags",
+      "type": "String",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
    "id": "windows-snap-assist-hidden",
    "version": 1,
    "os": "windows",
@@ -2831,6 +3876,462 @@
    }
   },
   {
+   "id": "windows-advertising-id-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Privacy & tracking",
+   "title": "Advertising ID · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Stop apps from using your Windows advertising ID.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo', 'Enabled', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo' -Name 'Enabled' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-advertising-id",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo",
+      "name": "Enabled",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-app-tracking-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Privacy & tracking",
+   "title": "App launch tracking · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Stop using app launches to improve Start and search.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced', 'Start_TrackProgs', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'Start_TrackProgs' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-app-tracking",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "Start_TrackProgs",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-feedback-frequency-never",
+   "version": 1,
+   "os": "windows",
+   "category": "Privacy & tracking",
+   "title": "Feedback frequency · Never",
+   "choice": "Never",
+   "defaultChoice": "Varies",
+   "description": "Set the number of feedback requests to zero and clear the interval.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Siuf\\Rules', 'NumberOfSIUFInPeriod', $null), 0) -and ($null -eq [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Siuf\\Rules', 'PeriodInNanoSeconds', $null))))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Siuf\\Rules')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Siuf\\Rules' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Siuf\\Rules' -Name 'NumberOfSIUFInPeriod' -Value 0 -Type DWord -Force; if ($null -ne [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Siuf\\Rules', 'PeriodInNanoSeconds', $null)) { Remove-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Siuf\\Rules' -Name 'PeriodInNanoSeconds' -ErrorAction Stop }",
+   "undo": {
+    "slot": "windows-feedback-frequency",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Siuf\\Rules",
+      "name": "NumberOfSIUFInPeriod",
+      "type": "DWord",
+      "original": null
+     },
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Siuf\\Rules",
+      "name": "PeriodInNanoSeconds",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-input-diagnostics-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Privacy & tracking",
+   "title": "Inking and typing diagnostics · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Stop contributing handwriting and typing samples.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Input\\TIPC', 'Enabled', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Input\\TIPC')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Input\\TIPC' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Input\\TIPC' -Name 'Enabled' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-input-diagnostics",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Input\\TIPC",
+      "name": "Enabled",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-input-personalization-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Privacy & tracking",
+   "title": "Inking and typing personalization · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Limit learning from handwriting, typed text and contacts.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\InputPersonalization', 'RestrictImplicitInkCollection', $null), 1) -and [object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\InputPersonalization', 'RestrictImplicitTextCollection', $null), 1) -and [object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\InputPersonalization\\TrainedDataStore', 'HarvestContacts', $null), 0) -and [object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Personalization\\Settings', 'AcceptedPrivacyPolicy', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\InputPersonalization')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\InputPersonalization' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\InputPersonalization' -Name 'RestrictImplicitInkCollection' -Value 1 -Type DWord -Force; if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\InputPersonalization')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\InputPersonalization' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\InputPersonalization' -Name 'RestrictImplicitTextCollection' -Value 1 -Type DWord -Force; if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\InputPersonalization\\TrainedDataStore')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\InputPersonalization\\TrainedDataStore' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\InputPersonalization\\TrainedDataStore' -Name 'HarvestContacts' -Value 0 -Type DWord -Force; if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Personalization\\Settings')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Personalization\\Settings' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Personalization\\Settings' -Name 'AcceptedPrivacyPolicy' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-input-personalization",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\InputPersonalization",
+      "name": "RestrictImplicitInkCollection",
+      "type": "DWord",
+      "original": null
+     },
+     {
+      "path": "HKCU:\\Software\\Microsoft\\InputPersonalization",
+      "name": "RestrictImplicitTextCollection",
+      "type": "DWord",
+      "original": null
+     },
+     {
+      "path": "HKCU:\\Software\\Microsoft\\InputPersonalization\\TrainedDataStore",
+      "name": "HarvestContacts",
+      "type": "DWord",
+      "original": null
+     },
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Personalization\\Settings",
+      "name": "AcceptedPrivacyPolicy",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-language-sharing-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Privacy & tracking",
+   "title": "Language list for websites · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Opt out of sharing the Windows language list with websites.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Control Panel\\International\\User Profile', 'HttpAcceptLanguageOptOut', $null), 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Control Panel\\International\\User Profile')) { New-Item -Path 'HKCU:\\Control Panel\\International\\User Profile' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Control Panel\\International\\User Profile' -Name 'HttpAcceptLanguageOptOut' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-language-sharing",
+    "registry": [
+     {
+      "path": "HKCU:\\Control Panel\\International\\User Profile",
+      "name": "HttpAcceptLanguageOptOut",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-online-speech-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Privacy & tracking",
+   "title": "Online speech recognition · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Turn off cloud speech recognition. Voice typing may stop working.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Speech_OneCore\\Settings\\OnlineSpeechPrivacy', 'HasAccepted', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Speech_OneCore\\Settings\\OnlineSpeechPrivacy')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Speech_OneCore\\Settings\\OnlineSpeechPrivacy' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Speech_OneCore\\Settings\\OnlineSpeechPrivacy' -Name 'HasAccepted' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-online-speech",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Speech_OneCore\\Settings\\OnlineSpeechPrivacy",
+      "name": "HasAccepted",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-tailored-experiences-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Privacy & tracking",
+   "title": "Personalized experiences · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Stop tailoring suggestions using diagnostic data.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Privacy', 'TailoredExperiencesWithDiagnosticDataEnabled', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Privacy')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Privacy' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Privacy' -Name 'TailoredExperiencesWithDiagnosticDataEnabled' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-tailored-experiences",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Privacy",
+      "name": "TailoredExperiencesWithDiagnosticDataEnabled",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-start-all-apps-category",
+   "version": 1,
+   "os": "windows",
+   "category": "Start & taskbar",
+   "title": "All apps layout in Start · Category",
+   "choice": "Category",
+   "defaultChoice": "Varies",
+   "description": "Choose a layout on build 26200 or later. Visibility is a separate policy.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Start', 'AllAppsViewMode', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Start')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Start' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Start' -Name 'AllAppsViewMode' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-start-all-apps",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Start",
+      "name": "AllAppsViewMode",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-start-all-apps-grid",
+   "version": 1,
+   "os": "windows",
+   "category": "Start & taskbar",
+   "title": "All apps layout in Start · Grid",
+   "choice": "Grid",
+   "defaultChoice": "Varies",
+   "description": "Choose a layout on build 26200 or later. Visibility is a separate policy.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Start', 'AllAppsViewMode', $null), 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Start')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Start' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Start' -Name 'AllAppsViewMode' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-start-all-apps",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Start",
+      "name": "AllAppsViewMode",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-start-all-apps-list",
+   "version": 1,
+   "os": "windows",
+   "category": "Start & taskbar",
+   "title": "All apps layout in Start · List",
+   "choice": "List",
+   "defaultChoice": "Varies",
+   "description": "Choose a layout on build 26200 or later. Visibility is a separate policy.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Start', 'AllAppsViewMode', $null), 2)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Start')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Start' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Start' -Name 'AllAppsViewMode' -Value 2 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-start-all-apps",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Start",
+      "name": "AllAppsViewMode",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-chat-hidden",
+   "version": 1,
+   "os": "windows",
+   "category": "Start & taskbar",
+   "title": "Chat · Hidden",
+   "choice": "Hidden",
+   "defaultChoice": "Varies",
+   "description": "Hide Chat on older taskbars through build 22621.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced', 'TaskbarMn', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'TaskbarMn' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-chat",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "TaskbarMn",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-last-active-click-on",
+   "version": 1,
+   "os": "windows",
+   "category": "Start & taskbar",
+   "title": "Last active window · On",
+   "choice": "On",
+   "defaultChoice": "Varies",
+   "description": "Click a grouped taskbar button to open the last active window.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced', 'LastActiveClick', $null), 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'LastActiveClick' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-last-active-click",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "LastActiveClick",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-start-phone-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Start & taskbar",
+   "title": "Phone Link in Start · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Hide the Phone Link panel in Start.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Start\\Companions\\Microsoft.YourPhone_8wekyb3d8bbwe', 'IsEnabled', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Start\\Companions\\Microsoft.YourPhone_8wekyb3d8bbwe')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Start\\Companions\\Microsoft.YourPhone_8wekyb3d8bbwe' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Start\\Companions\\Microsoft.YourPhone_8wekyb3d8bbwe' -Name 'IsEnabled' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-start-phone",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Start\\Companions\\Microsoft.YourPhone_8wekyb3d8bbwe",
+      "name": "IsEnabled",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-taskbar-search-icon-and-label",
+   "version": 1,
+   "os": "windows",
+   "category": "Start & taskbar",
+   "title": "Search · Icon and label",
+   "choice": "Icon and label",
+   "defaultChoice": "Search box",
+   "description": "Choose the taskbar search control on Windows 11.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Search', 'SearchboxTaskbarMode', $null), 3)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -Name 'SearchboxTaskbarMode' -Value 3 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-search",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search",
+      "name": "SearchboxTaskbarMode",
+      "type": "DWord",
+      "original": "2"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-taskbar-search-search-box",
+   "version": 1,
+   "os": "windows",
+   "category": "Start & taskbar",
+   "title": "Search · Search box",
+   "choice": "Search box",
+   "defaultChoice": "Search box",
+   "description": "Choose the taskbar search control on Windows 11.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Search', 'SearchboxTaskbarMode', $null), 2)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search' -Name 'SearchboxTaskbarMode' -Value 2 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-search",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Search",
+      "name": "SearchboxTaskbarMode",
+      "type": "DWord",
+      "original": "2"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-start-user-info-hidden",
+   "version": 1,
+   "os": "windows",
+   "category": "Start & taskbar",
+   "title": "Start user information · Hidden",
+   "choice": "Hidden",
+   "defaultChoice": "Varies",
+   "description": "Hide account information in Start on build 26200 or later.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Start', 'HideUserInformation', $null), 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Start')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Start' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Start' -Name 'HideUserInformation' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-start-user-info",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Start",
+      "name": "HideUserInformation",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-store-suggestions-off",
+   "version": 1,
+   "os": "windows",
+   "category": "Start & taskbar",
+   "title": "Store search suggestions · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Request fewer Store suggestions in search. Leaves Store database permissions alone.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\SearchSettings', 'IsStoreSuggestionsEnabled', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\SearchSettings')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\SearchSettings' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\SearchSettings' -Name 'IsStoreSuggestionsEnabled' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-store-suggestions",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\SearchSettings",
+      "name": "IsStoreSuggestionsEnabled",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
    "id": "windows-run-dialog-classic",
    "version": 1,
    "os": "windows",
@@ -2874,6 +4375,84 @@
       "name": "Run",
       "type": "DWord",
       "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-notifications-off",
+   "version": 1,
+   "os": "windows",
+   "category": "System & performance",
+   "title": "App notifications · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Turn off toast notifications for this account.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications', 'ToastEnabled', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications' -Name 'ToastEnabled' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-notifications",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications",
+      "name": "ToastEnabled",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-startup-delay-off",
+   "version": 1,
+   "os": "windows",
+   "category": "System & performance",
+   "title": "Startup app delay · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Start apps without waiting for an idle period at sign-in.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Serialize', 'Startupdelayinmsec', $null), 0) -and [object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Serialize', 'WaitForIdleState', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Serialize')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Serialize' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Serialize' -Name 'Startupdelayinmsec' -Value 0 -Type DWord -Force; if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Serialize')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Serialize' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Serialize' -Name 'WaitForIdleState' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-startup-delay",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Serialize",
+      "name": "Startupdelayinmsec",
+      "type": "DWord",
+      "original": null
+     },
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Serialize",
+      "name": "WaitForIdleState",
+      "type": "DWord",
+      "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-storage-sense-off",
+   "version": 1,
+   "os": "windows",
+   "category": "System & performance",
+   "title": "Storage Sense · Off",
+   "choice": "Off",
+   "defaultChoice": "Varies",
+   "description": "Turn off automatic storage cleanup for this account.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\StorageSense\\Parameters\\StoragePolicy', '01', $null), 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\StorageSense\\Parameters\\StoragePolicy')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\StorageSense\\Parameters\\StoragePolicy' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\StorageSense\\Parameters\\StoragePolicy' -Name '01' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-storage-sense",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\StorageSense\\Parameters\\StoragePolicy",
+      "name": "01",
+      "type": "DWord",
+      "original": null
      }
     ]
    }
