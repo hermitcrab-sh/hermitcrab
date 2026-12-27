@@ -238,15 +238,18 @@ public sealed class Fixer
 
     /// <summary>Apply the plan as <see cref="ApplyAsync"/> does, with the terminal: chezmoi's and the scripts' output goes
     /// straight to it, and an installer's question or password prompt reaches the person there. Only from a plain
-    /// terminal, never the TUI, and only for a plan the person has already said yes to.</summary>
-    public Task<FixOutcome> ApplyInTerminalAsync(FixPlan plan, CheckContext context, CancellationToken ct = default) =>
+    /// terminal, never the TUI, and only for a plan the person has already said yes to. <paramref name="environment"/> is
+    /// layered over chezmoi's, and so its scripts': a PATH read again after an install, say.</summary>
+    public Task<FixOutcome> ApplyInTerminalAsync(
+        FixPlan plan, CheckContext context, CancellationToken ct = default, IReadOnlyDictionary<string, string>? environment = null) =>
         plan.IsEmpty
             ? Task.FromResult(new FixOutcome(true, "Nothing to apply.", ""))
-            : ApplyWithTerminalAsync(plan, context, ApplyArguments(plan.Actions.Select(a => a.Target).Distinct()), ct);
+            : ApplyWithTerminalAsync(plan, context, ApplyArguments(plan.Actions.Select(a => a.Target).Distinct()), ct, environment);
 
     // Clear the plan's scripts' state, then run chezmoi with the terminal: its output and any prompt are the person's, so
     // only the exit code comes back.
-    private static async Task<FixOutcome> ApplyWithTerminalAsync(FixPlan plan, CheckContext context, string[] arguments, CancellationToken ct)
+    private static async Task<FixOutcome> ApplyWithTerminalAsync(
+        FixPlan plan, CheckContext context, string[] arguments, CancellationToken ct, IReadOnlyDictionary<string, string>? environment = null)
     {
         if (await ClearStateAsync(plan, context, ct).ConfigureAwait(false) is { } failed)
         {
@@ -258,6 +261,7 @@ public sealed class Fixer
             {
                 Timeout = ApplyTimeout,
                 Interactive = true,
+                Environment = environment,
             }, ct).ConfigureAwait(false);
         return apply.Ok
             ? new FixOutcome(true, "chezmoi apply finished.", "")

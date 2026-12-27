@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using HermitCrab.Engine.Backends;
@@ -647,7 +648,10 @@ public static class RepoSetup
 
     // chezmoi starts a .ps1 with Windows PowerShell, so it hands itself to pwsh when that's installed, as a setting's
     // script does (RepoActions.SetScript). mise itself isn't in the WinGet configuration (InstallTool.WingetByScript), so
-    // the script installs it with a plain winget install when it isn't here, then finds it in WinGet's Links folder.
+    // the script installs it with a plain winget install when it isn't here. It looks in ~\.local\bin, WinGet's Links
+    // folder and the PATH in the registry (WindowsScriptPath) before installing and again after. winget's exit code
+    // decides nothing while mise is then found: a second run's winget says it's installed already and fails. Only when
+    // mise still isn't found does a real winget failure fail with its own code.
     internal const string MiseWindowsScript = $$$"""
         {{ if eq .chezmoi.os "windows" -}}
         {{{MiseConfigSource}}}
@@ -658,11 +662,19 @@ public static class RepoSetup
             & pwsh -NoProfile -File $PSCommandPath
             exit $LASTEXITCODE
         }
-        if (-not (Get-Command mise -ErrorAction SilentlyContinue)) { $env:PATH = "$HOME\.local\bin;$env:LOCALAPPDATA\Microsoft\WinGet\Links;$env:PATH" }
+        {{{WindowsScriptPath.Function}}}
+        if (-not (Get-Command mise -ErrorAction SilentlyContinue)) { Add-RegistryPath "$HOME\.local\bin", "$env:LOCALAPPDATA\Microsoft\WinGet\Links" }
         if (-not (Get-Command mise -ErrorAction SilentlyContinue)) {
             winget install --id jdx.mise -e --source winget --accept-package-agreements --accept-source-agreements
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            $env:PATH = "$env:LOCALAPPDATA\Microsoft\WinGet\Links;$env:PATH"
+            $winget = $LASTEXITCODE
+            Add-RegistryPath
+            if (-not (Get-Command mise -ErrorAction SilentlyContinue)) {
+                # 0x8A150061 and 0x8A15002B: installed already, and nothing newer to install.
+                if ($winget -notin 0, -1978335135, -1978335189) { exit $winget }
+                [Console]::Error.WriteLine("WinGet says mise is installed, but mise.exe isn't in any folder on PATH, with the registry's Machine and User PATH read again. It looked in:")
+                foreach ($dir in $env:PATH -split ';') { [Console]::Error.WriteLine("  $dir") }
+                exit 1
+            }
         }
         mise install
         exit $LASTEXITCODE
@@ -670,4 +682,18 @@ public static class RepoSetup
         {{ end -}}
 
         """;
+
+    /// <summary>The SHA-256 of each Windows mise script an earlier HermitCrab wrote, with LF line endings: the one before
+    /// it installed mise, then the one that looked only in WinGet's Links folder. A repo's script that is exactly one of
+    /// them is HermitCrab's to replace (<see cref="IsEarlierMiseWindowsScript"/>); one a person changed isn't.</summary>
+    private static readonly string[] EarlierMiseWindowsScripts =
+    [
+        "8fd25eba942070fa7299d7a09a19cff972cf6867ca06f4ef2e1af2f25a3941d2",
+        "5c4d8bf2ce1cf0f625a41d93d36c80020d0c93112bcf6af5518edba63b785d18",
+    ];
+
+    /// <summary>Whether <paramref name="text"/> is exactly a Windows mise script an earlier HermitCrab wrote, whatever its
+    /// line endings (a Windows checkout may have made them CRLF).</summary>
+    internal static bool IsEarlierMiseWindowsScript(string text) =>
+        EarlierMiseWindowsScripts.Contains(Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Lf(text)))));
 }

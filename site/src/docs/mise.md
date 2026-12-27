@@ -59,7 +59,11 @@ WinGet, not something HermitCrab copies. It works the way the Brewfile does:
   it's there already. Then it leaves the screen and runs that one item's fix in the plain terminal, so an installer's
   prompt reaches you, and comes back to Settings, where the backends are found again and mise's row shows whether it
   was found. If a new shell wouldn't find mise yet, or your shell profile doesn't activate it, it says where mise is
-  and the lines the profile needs.
+  and the lines the profile needs. On a Windows PC where you aren't an administrator, WinGet puts mise in its own
+  folder rather than its Links folder; the script finds it there, and pressing **i** again doesn't fail because
+  WinGet says mise is installed already. A repo with the script an earlier HermitCrab wrote, unchanged, gets the
+  current one when **i** installs mise (left for you to commit); if mise is installed but its tools fail, HermitCrab
+  says that, not that mise wasn't installed.
 - **Starting a repo from this machine:** when mise is installed and has a config, the draft names it among the
   dotfiles to `chezmoi add` (it can hold secrets in `[env]`, so it's never copied unasked) and writes the install
   scripts, which do nothing until the config is in the repo.

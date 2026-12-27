@@ -84,6 +84,19 @@ install script and a config for it to render beside, since `jdx.mise` fails insi
 fix of that one item in the terminal pane, as **Set up this machine** does ([Where commands run](#where-commands-run)),
 and comes back to Settings so the backends are found afresh. It asks first, showing each file it will add or change and the exact commands.
 
+On Windows, without an administrator or Developer Mode, WinGet can't link mise into `%LOCALAPPDATA%\Microsoft\WinGet\Links`;
+it puts the package's own folder (`WinGet\Packages\jdx.mise_…\mise\bin`) on the user's PATH in the registry instead,
+which a script already running doesn't see. So mise's script looks in `~\.local\bin`, the Links folder and the
+registry's Machine and User PATH (expanded, after the script's own PATH) before it decides to install, and again
+after. winget's exit code counts only when mise still isn't found: a second run's `winget install` exits
+-1978335189 (nothing newer to install), which is no failure once mise is found. If WinGet says mise is installed and
+it still can't be found, the script says so, lists every folder it looked in, and fails. A repo whose script is exactly
+one an earlier HermitCrab wrote gets the current one when **i** installs mise, uncommitted, and the question says so; a
+script someone changed is left alone. Either way, when the apply fails but mise is then found on the PATH a new shell
+gets, the apply runs once more with that PATH, once only, and a failure with mise there says its tools failed rather
+than that mise wasn't installed. fnm's toolchain script, the other tool WinGet installs as a portable package, reads
+the registry's PATH the same way before it gives up, and HermitCrab's own checks look in both packages' folders too.
+
 ## The item kinds
 
 The spec (`hermitcrab.yaml`) lists seven kinds of item:
@@ -481,7 +494,8 @@ Adding writes everything the choice needs, worked out and checked before anythin
 - and fnm or mise themselves in the Brewfile (`brew "fnm"`) or the WinGet configuration (`Schniz.fnm`): this
   OS's file, created with its install script and `.chezmoiignore` line when the repo has none, and the other OS's when
   the repo has it. On Windows mise isn't put in the WinGet configuration: mise's own script installs it with a plain
-  `winget install --id jdx.mise` when it isn't there. Its package depends on the Visual C++ redistributable
+  `winget install --id jdx.mise` when it isn't there, after looking on the registry's PATH as well as WinGet's Links
+  folder (without an administrator, WinGet puts mise in its package's own folder and that on the PATH). Its package depends on the Visual C++ redistributable
   (`Microsoft.VCRedist.2015+.x64`, in winget-pkgs' `jdx.mise` 2026.12.0 manifest), and inside `winget configure` that
   failed on two fresh Windows Server 2025 VMs with 0x8A150110, `APPINSTALLER_CLI_ERROR_INSTALL_DEPENDENCIES` ("Failed to
   install package dependencies"), while a plain `winget install` worked. A repo that already lists `jdx.mise` in its

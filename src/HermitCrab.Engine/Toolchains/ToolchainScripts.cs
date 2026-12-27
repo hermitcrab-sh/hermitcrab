@@ -1,4 +1,5 @@
 using System.Text;
+using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
 
@@ -161,6 +162,14 @@ public static class ToolchainScripts
         text.Append("}\n");
         if (script.Needs is { } needs)
         {
+            // A tool WinGet installs as a portable package (fnm) is in its Links folder only where WinGet could link it
+            // there; elsewhere its package folder is on the registry's PATH, which this script, started before, lacks.
+            var portable = script.SearchPathWindows.Contains(WingetLinks);
+            if (portable)
+            {
+                text.Append(WindowsScriptPath.Function).Append('\n');
+            }
+
             void Search()
             {
                 foreach (var dir in script.SearchPathWindows)
@@ -169,6 +178,11 @@ public static class ToolchainScripts
                         .Replace("{programfiles}", "$env:ProgramFiles", StringComparison.Ordinal)
                         .Replace("{home}", "$HOME", StringComparison.Ordinal);
                     text.Append($"if (-not (Get-Command {needs} -ErrorAction SilentlyContinue)) {{ $env:PATH = \"{path};$env:PATH\" }}\n");
+                }
+
+                if (portable)
+                {
+                    text.Append($"if (-not (Get-Command {needs} -ErrorAction SilentlyContinue)) {{ Add-RegistryPath }}\n");
                 }
             }
 
@@ -248,6 +262,8 @@ public static class ToolchainScripts
 
             """;
     }
+
+    private const string WingetLinks = "{localappdata}\\Microsoft\\WinGet\\Links";
 
     // A PowerShell string that means exactly text.
     private static string Literal(string text) => $"'{text.Replace("'", "''", StringComparison.Ordinal)}'";
