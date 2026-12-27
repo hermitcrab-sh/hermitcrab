@@ -126,7 +126,9 @@ check "status: the status bar names the profile" 'screen | grep -qF "minimal-dev
 
 key a
 check "add item: a opens its own screen, on packages" 'wait_for "Add a package" && ! screen | grep -qF "Group status by"'
-# Package, Toolchain, Setting, Manual, Wish: three to the right is a manual step.
+# Package, Toolchain, Setting, Folder, Font, Manual, Wish: five to the right is a manual step.
+key l
+key l
 key l
 key l
 key l
