@@ -1072,6 +1072,51 @@ public sealed class SetupRunTests
     }
 
     [TestMethod]
+    [DataRow("msix", false, true, "")]
+    [DataRow("msix", true, true, @"explorer.exe shell:AppsFolder\Agilebits.1Password_amwd9z03whsfe!Agilebits.OnePassword")]
+    [DataRow("classic", true, true, @"C:\Program Files\1Password\app\8\1Password.exe")]
+    [DataRow("missing", false, false, "")]
+    [DataRow("missing", true, false, "")]
+    [DataRow("helper-only", true, false, "")]
+    public async Task Windows_onepassword_recognizes_the_registered_app_and_launches_only_the_desktop_entry(
+        string installation, bool launch, bool found, string expected)
+    {
+        // Run the real PowerShell with simulated Windows registrations and an inert launcher.
+        var request = Prerequisites.OnePasswordApp(WindowsTarget, launch);
+        var script = $$"""
+            $ErrorActionPreference = 'Stop'
+            $env:ProgramFiles = 'C:\Program Files'
+            $env:LOCALAPPDATA = 'C:\Users\tester\AppData\Local'
+            function Test-Path($LiteralPath, $PathType) {
+                return '{{installation}}' -eq 'classic' -and $LiteralPath -eq 'C:\Program Files\1Password\app\8\1Password.exe'
+            }
+            function Get-AppxPackage($Name) {
+                if ('{{installation}}' -in 'msix','helper-only' -and $Name -eq 'Agilebits.1Password') {
+                    [pscustomobject]@{ PackageFamilyName = 'Agilebits.1Password_amwd9z03whsfe'; PackageFullName = 'installed'; Status = 'Ok' }
+                }
+            }
+            function Get-AppxPackageManifest($Package) {
+                if ($Package -ne 'installed') { throw 'Unexpected package' }
+                $apps = @([pscustomobject]@{ Executable = '1Password-BrowserSupport.exe'; Id = 'Helper' })
+                if ('{{installation}}' -eq 'msix') {
+                    $apps += [pscustomobject]@{ Executable = '1Password.exe'; Id = 'Agilebits.OnePassword' }
+                }
+                @{ Package = @{ Applications = @{ Application = $apps } } }
+            }
+            function Start-Process($FilePath, $ArgumentList) { "$FilePath $ArgumentList" }
+            {{request.Arguments[^1]}}
+            """;
+        var result = await new LocalTransport().RunAsync(CommandRequest.Of("pwsh", "-NoProfile", "-NonInteractive", "-Command", script));
+        if (result.Failure == CliFailure.NotStarted)
+        {
+            Assert.Inconclusive("The Windows 1Password check needs PowerShell.");
+        }
+
+        result.Ok.Should().Be(found, "PowerShell reported {0}", result.Stderr);
+        result.Stdout.Trim().Should().Be(expected);
+    }
+
+    [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
     public async Task Windows_offers_only_the_missing_cli_and_checks_again_after_install(bool accept)
