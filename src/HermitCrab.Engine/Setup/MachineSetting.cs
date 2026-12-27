@@ -1,3 +1,4 @@
+using System.Globalization;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
@@ -65,6 +66,7 @@ public sealed partial class MachineSetting
         new("settings-home-page", "Settings Home Page", @"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer", "SettingsPageVisibility",
             text: "hide:home", present: "Off", absent: "On",
             advice: "Show or hide the Home page of the Settings app for your account. Windows keeps it as a policy, so changing it needs administrator approval."),
+        .. WindowsPolicies(),
     ];
 
     // One REG_SZ value of the signed-in user's own hive: `text` (as 1) for the `present` choice, no value at all for the
@@ -116,6 +118,8 @@ public sealed partial class MachineSetting
     /// <summary>Who a built-in setting is for, as its question and outcome say it: <c>all users</c>, or <c>your account</c>
     /// for one in the signed-in user's own hive.</summary>
     public static string Who(SpecItem item) => For(item)?.ForUser == true ? "your account" : "all users";
+
+    public static bool IsUserPolicy(Tweak tweak) => Settings.Any(s => s.ForUser && s.Slot == tweak.MachineSlot);
 
     private static MachineSetting? For(SpecItem item) => Settings.FirstOrDefault(s => s.Choices.Any(c => c.Choice.Id == item.Tweak));
 
@@ -184,6 +188,11 @@ public sealed partial class MachineSetting
     /// a setting of their own hive.</summary>
     internal string[] Arguments(int? value, string? sid = null)
     {
+        if (!Permits(value))
+        {
+            throw new ArgumentOutOfRangeException(nameof(value));
+        }
+
         var path = !ForUser ? @"HKLM\" + Key
             : sid is not null && UserSid().IsMatch(sid) ? $@"HKU\{sid}\{Key}"
             : throw new ArgumentException("Not a user's SID.", nameof(sid));
@@ -191,7 +200,7 @@ public sealed partial class MachineSetting
         {
             (null, _) => ["delete", path, "/v", Name, "/f", "/reg:64"],
             (1, { } text) => ["add", path, "/v", Name, "/t", "REG_SZ", "/d", text, "/f", "/reg:64"],
-            (0 or 1, null) => ["add", path, "/v", Name, "/t", "REG_DWORD", "/d", value == 1 ? "1" : "0", "/f", "/reg:64"],
+            (int number, null) => ["add", path, "/v", Name, "/t", "REG_DWORD", "/d", number.ToString(CultureInfo.InvariantCulture), "/f", "/reg:64"],
             _ => throw new ArgumentOutOfRangeException(nameof(value)),
         };
     }
@@ -222,7 +231,8 @@ public sealed partial class MachineSetting
 
         var file = BackendResults.Combine(SettingUndo.Folder(target), setting.Slot + ".machine", target);
         var saved = await transport.ReadFileAsync(file).ConfigureAwait(false);
-        if (saved is not (null or "0" or "1" or "absent"))
+        int? previous = saved switch { "absent" or null => null, "0" => 0, "1" => 1, "2" => 2, "3" => 3, _ => IMachineRegistry.UnsupportedType };
+        if (saved is not null && !setting.Permits(previous))
         {
             return new($"Can't read the saved value for {setting.Title}. Nothing changed.");
         }
@@ -233,13 +243,17 @@ public sealed partial class MachineSetting
         }
 
         var before = registry.Read(setting);
-        if (before is not (null or 0 or 1))
+        if (setting.RequiresExistingService && before is null)
+        {
+            return new("Windows AI service startup is unavailable on this PC. Nothing changed.");
+        }
+
+        if (!setting.Permits(before))
         {
             return new($"Unexpected value for {setting.Title}. Nothing changed.");
         }
 
-        int? desired = undo ? saved switch { "1" => 1, "0" => 0, _ => null }
-            : value;
+        int? desired = undo ? previous : value;
         if (desired == before)
         {
             return new($"{setting.Title} is already in that state.") { InPlace = true };
@@ -247,7 +261,8 @@ public sealed partial class MachineSetting
 
         var what = !undo ? choice.Title
             : setting.Choices.FirstOrDefault(c => c.Value == desired).Choice is { } restored ? $"Restore {restored.Title}"
-            : $"Remove the {setting.Title} override";
+            : desired is null ? $"Remove the {setting.Title} override"
+            : $"Restore {setting.Title} to {desired.Value.ToString(CultureInfo.InvariantCulture)}";
         var who = setting.ForUser ? "your account" : "all users";
         return new(what, "reg.exe " + string.Join(' ', setting.Arguments(desired, sid)), async () =>
         {
@@ -258,7 +273,7 @@ public sealed partial class MachineSetting
 
             if (saved is null)
             {
-                await transport.WriteFileAsync(file, before switch { 0 => "0", 1 => "1", _ => "absent" }).ConfigureAwait(false);
+                await transport.WriteFileAsync(file, before?.ToString(CultureInfo.InvariantCulture) ?? "absent").ConfigureAwait(false);
             }
 
             var write = await registry.WriteAsync(setting, desired).ConfigureAwait(false);

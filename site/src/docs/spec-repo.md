@@ -66,6 +66,30 @@ A setting's `check` has to *compare*: `hidutil property --get UserKeyMapping` ex
 is, so it would always say ok. Something like `hidutil property --get UserKeyMapping | grep -q 0x700000029`
 does the job.
 
+## Windows settings
+
+Open **Add item → Setting → Pick from the library**. Search for a term such as `Bing` or `ads`, or use
+**Tab** to reach the category list. On narrow screens, use the arrows beside the category name.
+**Configured** shows saved settings. **Needs attention** highlights mismatches, protected settings
+and conflicts with a recommendation.
+
+1. Select a setting and use **←** or **→** to choose a value. Press **Space** to include it.
+   The checklist remembers your selections across searches.
+2. For a starting point, choose **Win11Debloat Recommended** and read the preview. **Customize**
+   selects new recommendations. A conflicting saved value stays in place unless you check its replacement.
+   **Esc** leaves the preset and restores your earlier selections.
+3. Choose **Review** to see every selected change, including any hidden by filters. **Save to profile**
+   records individual versioned settings in `hermitcrab.yaml`. In a repo with profiles, choose one first.
+   The checklist protects entries shared by multiple profiles. The single-setting form adds a shared entry.
+4. Sync your repo to share the choices with other machines using the profile. Saving does not change
+   Windows. Check **Status** for drift and use **Fix** to apply a change. Device settings affect all
+   accounts. Both device settings and protected account policies require individual administrator approval.
+
+HC adapts [Raphire’s Win11Debloat recommendations](https://github.com/Raphire/Win11Debloat)
+using its own settings engine. Hiding the Recall pin leaves snapshot capture unchanged.
+If you want a restore point, create one in Windows before applying changes.
+[App cleanup](/docs/setup/#optional-windows-app-cleanup) is separate.
+
 ## Fonts: kept in the repo, installed on Mac and Windows
 
 Fonts live in the repo's `fonts/` folder, and the folder is the list, as the Brewfile is for packages:

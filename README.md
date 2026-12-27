@@ -33,7 +33,8 @@ Expect the spec format and the screens to change before 1.0.
 ## How it works
 
 **Each tool checks its own part of the machine.** HermitCrab uses chezmoi to fix drift. It can also install
-prerequisites directly with your approval and run optional Windows app cleanup for the current account.
+prerequisites directly with your approval and run optional Windows cleanup. Appx removal affects the current
+account. Desktop Microsoft 365 and OneNote removal affects all accounts and requires administrator privileges.
 
 - `chezmoi status` and `diff` check dotfiles; `brew bundle check`, `winget configure test` and `mise ls` check
   packages; a setting's own `check` command checks it; manual steps are ticked off in a per-machine fleet file.
@@ -62,6 +63,11 @@ hermitcrab fix (ID... | --all) [--dry-run]      shows chezmoi's plan and diffs, 
 On a Windows desktop, expand **Windows cleanup** in Status Items or open **Cleanup**. Press Space to
 select apps, `s` to save for review, `a` to opt into automatic setup, or `p` to preview local removal.
 [Windows cleanup](site/src/docs/setup.md#optional-windows-app-cleanup) explains how the selection and automatic mode follow your profile.
+
+For Windows preferences, open **Add item → Setting → Pick from the library**. Browse by category or search,
+then choose **Win11Debloat Recommended** to preview and customize the preset. Saving records individual
+settings in your profile. It leaves Windows and installed apps unchanged.
+See the [coverage and limitations](docs/windows-settings.md).
 
 Interactive setup on macOS and Windows looks for 1Password use in your templates and scripts.
 To check access or sign in again, choose **Set up 1Password** on Welcome or in the command palette, or use
@@ -108,8 +114,9 @@ spec repo can do to the machine it runs on.
 
 Some of the preferences, theme and command-palette code is copied from Avalloy, with its tests
 ([docs/avalloy-components.md](docs/avalloy-components.md)). The settings library comes from
-[macos-defaults](https://github.com/yannbertrand/macos-defaults) and [WinUtil](https://github.com/ChrisTitusTech/winutil)
-(both MIT; `src/HermitCrab.Engine/Library/library-NOTICE.txt`).
+[macos-defaults](https://github.com/yannbertrand/macos-defaults), [WinUtil](https://github.com/ChrisTitusTech/winutil)
+and [Win11Debloat by Raphire](https://github.com/Raphire/Win11Debloat)
+([MIT notices](src/HermitCrab.Engine/Library/library-NOTICE.txt)).
 
 The Windows app catalog uses package IDs and names from [Win11Debloat by Raphire](https://github.com/Raphire/Win11Debloat)
 (MIT, `src/HermitCrab.Engine/Setup/windows-apps-NOTICE.txt`).

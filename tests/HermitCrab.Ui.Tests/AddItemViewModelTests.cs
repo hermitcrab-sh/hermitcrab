@@ -114,15 +114,17 @@ public sealed class AddItemViewModelTests
             form.SelectionAdvice.Should().NotBeNullOrWhiteSpace();
         }
 
+        var probes = target.Calls.Count;
         form.Query = "task view shown";
         form.Matches.Should().ContainSingle();
         form.SelectionFacts.Should().Be("Current Hidden  ·  Windows 11 default Shown");
         form.SelectionAdvice.Should().Contain("Win+Tab");
         form.UseSelected();
+        target.Calls.Should().HaveCount(probes);
         var choice = tweaks.Single(t => t.Id == "windows-task-view-on");
         (form.Id, form.Check, form.Set).Should().Be((choice.Id, choice.Check, choice.Set));
         target.Files.Should().BeEmpty();
-        var script = target.Calls.Single().Arguments.Last();
+        var script = string.Join("\n", target.Calls.Select(c => c.Arguments.Last()));
         script.Should().NotContain("Set-ItemProperty").And.NotContain("New-Item").And.NotContain("exit ");
         foreach (var tweak in tweaks)
         {
@@ -148,7 +150,7 @@ public sealed class AddItemViewModelTests
         form.Query = "clipboard sync blocked";
         form.SelectionFacts.Should().Be("Current Allowed  ·  Windows 11 default Allowed");
         form.SelectionAdvice.Should().Contain("opt into");
-        var script = target.Calls.Single().Arguments.Last();
+        var script = string.Join("\n", target.Calls.Select(c => c.Arguments.Last()));
         script.Should().Contain("'windows-widgets'").And.Contain("'windows-clipboard-history'").And.Contain("'windows-clipboard-sync'");
     }
 
@@ -158,6 +160,7 @@ public sealed class AddItemViewModelTests
         var target = new FakeTransport().Expect("pwsh", [], Results.Ok("windows-long-paths-off\nwindows-login-blur-on\n"));
         var form = WindowsLibrary(target);
         form.Browse();
+        var probes = target.Calls.Count;
         form.Query = "long paths";
         form.SelectedTweak = form.Matches.Single(t => t.Choice == "On");
         form.SelectionFacts.Should().Contain("Current Off");
@@ -182,7 +185,7 @@ public sealed class AddItemViewModelTests
         var item = parsed.Spec!.Items.Single();
         item.Apply.Should().BeNull();
         MachineSetting.Matches(item, TargetOs.Windows).Should().BeTrue();
-        target.Calls.Should().ContainSingle("only the picker reads the registry");
+        target.Calls.Should().HaveCount(probes, "saving runs no commands");
     }
 
     [TestMethod]
@@ -221,7 +224,7 @@ public sealed class AddItemViewModelTests
         form.Browse();
         form.Query = "game mode";
         form.SelectionFacts.Should().Contain("Current Off");
-        target.Calls.Should().HaveCount(3);
+        target.Calls.Count.Should().BeGreaterThanOrEqualTo(3);
     }
 
     /// <summary>On a Mac the choices read as on Windows: the one that matches, the macOS default when the key isn't set

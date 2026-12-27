@@ -903,6 +903,10 @@ public sealed partial class ShellWindow : Window
         {
             PackageListKey(list, key);
         }
+        else if (form.WindowsPicker is { } picker)
+        {
+            WindowsSettingsKey(picker, key);
+        }
         else if (form.IsBrowsing)
         {
             BrowseKey(form, key);
@@ -974,6 +978,87 @@ public sealed partial class ShellWindow : Window
         else if (key.Char == 'l' || key.Key == KeyName.Right)
         {
             form.MoveChoice(1);
+        }
+    }
+
+    private void WindowsSettingsKey(WindowsSettingsPicker picker, KeyPress key)
+    {
+        var move = key.Key switch
+        {
+            KeyName.Up => -1, KeyName.Down => 1, KeyName.PageUp => -8, KeyName.PageDown => 8, _ => 0,
+        };
+        if (key.Key == KeyName.Escape)
+        {
+            picker.Back();
+        }
+        else if (picker.ShowsNotes)
+        {
+            if (key.Key == KeyName.Enter)
+            {
+                picker.Customize();
+            }
+            else if (move != 0)
+            {
+                this.FindControl<AddItemView>("AddItem")!.ScrollSettingNotes(move);
+            }
+        }
+        else if (move != 0)
+        {
+            picker.Move(move);
+        }
+        else if (picker.IsReview)
+        {
+            if (key.Char is 'y' or 'Y')
+            {
+                _ = RunGuardedAsync(picker.ConfirmAsync);
+            }
+        }
+        else if (key.Key == KeyName.Tab)
+        {
+            picker.Focus = (PickerFocus)(((int)picker.Focus + (key.Shift ? 2 : 1)) % 3);
+        }
+        else if (key.Key == KeyName.Enter)
+        {
+            if (picker.CategoriesFocused)
+            {
+                picker.Focus = PickerFocus.Settings;
+            }
+            else
+            {
+                picker.Single();
+            }
+        }
+        else if (picker.SearchFocused)
+        {
+            Deliver(key);
+        }
+        else if (key.Char == '/')
+        {
+            picker.Focus = PickerFocus.Search;
+        }
+        else if (key.Char == 'p')
+        {
+            picker.Preview();
+        }
+        else if (key.Char == 'r')
+        {
+            picker.Review();
+        }
+        else if (key.Char == ' ' && !picker.CategoriesFocused && picker.Selected is { } row)
+        {
+            row.IsChecked = !row.IsChecked;
+        }
+        else if (key.Key is KeyName.Left or KeyName.Right)
+        {
+            var delta = key.Key == KeyName.Left ? -1 : 1;
+            if (picker.CategoriesFocused)
+            {
+                picker.MoveSection(delta);
+            }
+            else
+            {
+                picker.Choose(delta);
+            }
         }
     }
 

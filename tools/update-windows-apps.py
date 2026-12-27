@@ -63,7 +63,8 @@ WARNINGS = {
 
 def main():
     labels = fetch("Languages/en-US/Apps.json")
-    entries = []
+    # Upstream uses a special uninstaller. HC only targets Microsoft's current-user Appx family.
+    entries = [dict(category="Microsoft apps", title="Copilot (standalone)", names=["Microsoft.Copilot"])]
     for item in fetch("Apps.json")["Apps"]:
         if item["RemovalFunction"] != "Remove-AppxApp":
             print("Skipped special uninstaller:", item["AppId"])

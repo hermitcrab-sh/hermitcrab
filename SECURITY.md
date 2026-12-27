@@ -22,7 +22,10 @@ HermitCrab runs what your spec repo tells it to, so **only point it at a repo yo
 - Setup can read the files under `sync-first` in the configured `sync-root`, including hidden files. Check the
   selected paths and available disk space before running setup. These reads can trigger cloud downloads.
 - Brewfiles, WinGet configurations and mise configs install whatever they list.
-- A Windows cleanup profile can remove apps and their local data for the current account during setup.
+- A Windows cleanup profile can remove Appx packages and local data for the account running setup.
+  With `mode=automatic-all-accounts`, administrator setup can also remove selected desktop Microsoft 365
+  and OneNote products in every language for all accounts. HC downloads the Office Deployment Tool from
+  Microsoft's Office CDN and checks its Microsoft Authenticode signature before running it.
   Review the repo's Windows cleanup file before running setup. Automatic mode follows the profile to new
   machines and also runs during unattended setup. Higher-risk apps are always skipped in automatic mode.
 

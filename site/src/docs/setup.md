@@ -21,15 +21,15 @@ TUI, for scripts and test VMs.
 
 On a Windows desktop, expand **Windows cleanup** at the end of **Status → Items** with Enter or a click.
 The header shows the saved mode, the number selected and how many are pending. **Pending** means selected
-and installed for the current account. A checked **Absent** app stays in the profile for your other PCs.
+and installed in the scope shown. A checked **Absent** app stays in the profile for your other PCs.
 
 Use the arrows or `j` and `k` to move, then press Space or click a checkbox. Enter on an app opens the
 **Cleanup** tab at that app. The tab, Ctrl+P → **Windows app cleanup** and `:debloat` share the same
 checklist. On narrow screens use `[` or `]` to switch tabs. Press `r` to check again, `c` to clear the
 draft or `u` to discard edits after confirmation. Changing tabs and checking again keep your edits.
 
-**Removing an app can delete its local data.** Press `p` to preview the exact package families, impact
-warnings and skipped apps. Review the list, then press `y` to apply it to this account only. Enter, Escape
+**Removing an app can delete its local data.** Press `p` to preview exact package families and Office product IDs,
+scope, impact warnings and skipped apps. Review the list, then press `y` to apply it. Enter, Escape
 or `n` cancels. This does not save the list. Checking status, ticking a manual step and Fix all never
 remove these apps. The standalone `hermitcrab debloat` command still offers a category picker and asks
 before each removal. It accepts an optional `--source DIR`.
@@ -37,20 +37,40 @@ before each removal. It accepts an optional `--source DIR`.
 HC uses the [Win11Debloat catalog by Raphire](https://github.com/Raphire/Win11Debloat) and Windows PowerShell's
 Appx commands. It checks for exact package names and removes only the selected package family for the current
 account. Other accounts and apps provisioned for new users stay unchanged. HC skips packages Windows marks
-as non-removable. Some upstream names are partial and won't match. Edge, OneDrive and Copilot use separate
-uninstallers and are excluded. Higher-risk entries such as Microsoft Store and Terminal require manual confirmation.
+as non-removable. Some upstream names are partial and won't match. Edge and OneDrive are excluded.
+Higher-risk entries such as Microsoft Store and Terminal require manual confirmation.
+
+### Microsoft 365, OneNote and Copilot
+
+- **Copilot (standalone)** removes only [Microsoft.Copilot](https://learn.microsoft.com/en-us/windows/client-management/manage-windows-copilot)
+  for the current account. Microsoft 365 Copilot (the hub) and OneNote for Windows 10 are separate Appx choices.
+- **Microsoft 365 suite** removes the entire Click-to-Run suite, including Word, Excel, Outlook and bundled
+  OneNote where installed. HC matches the consumer/OEM product `O365HomePremRetail`, `O365BusinessRetail`,
+  `O365ProPlusRetail` and the Business and ProPlus `EEANoTeamsRetail` variants.
+- **OneNote desktop** targets [standalone OneNote](https://learn.microsoft.com/en-us/microsoft-365-apps/deploy/deployment-guide-onenote)
+  (`OneNoteFreeRetail`). If OneNote is bundled only, removing the suite covers it.
+
+**Both desktop choices affect all accounts and all installed languages, including English.** One choice covers
+the language entries in Installed Apps. Sync notebooks and close Office apps first. HC never forces them closed.
+Run HC as administrator for desktop removal. It does not request elevation. Discovery reads Click-to-Run product
+IDs locally. Only at removal does HC download the Office Deployment Tool from Microsoft's Office CDN, verify its
+Microsoft signature, recheck the IDs and [remove just those products](https://learn.microsoft.com/en-us/microsoft-365-apps/deploy/office-deployment-tool-configuration-options#remove-element).
+Visio, Project, perpetual Office and unknown products are excluded. If the IDs change, refresh and preview again.
+If inventory is unavailable, HC skips desktop products and can still clean up Appx apps.
 
 ### Saving and automating cleanup
 
 1. Press `s` to save for review only, or `a` to enable automatic removal of eligible apps during setup on
-   **every Windows machine using this profile**, including unattended setup. Read the prompt and confirm
-   with `y`. Neither save action removes apps now.
+   **every Windows machine using this profile**, including unattended setup. With both scopes selected,
+   `y` automates eligible Appx apps only and `b` includes Office for all accounts. With only Office eligible,
+   `y` confirms all-account automation. Neither save action removes apps now.
 2. HC writes `windows-cleanup.work.txt` for the work profile, or `windows-cleanup.txt` in a repo without
    profiles. The file appears in Spec.
 3. Sync the repo as usual. A new machine gets the choices and mode together. There is no separate approval file,
    machine preference or extra command-line flag.
 
-The first line is `mode=review` or `mode=automatic`, followed by one exact package family per line. For example,
+The first line sets the mode. Use `mode=review` for review only. With `mode=automatic` only eligible Appx
+families can run automatically, even if desktop choices are saved. For example,
 this profile removes Weather during successful Windows desktop setup, including with `--yes`.
 
 ```text
@@ -58,9 +78,20 @@ mode=automatic
 Microsoft.BingWeather_8wekyb3d8bbwe
 ```
 
-**Review changes to the file before using the repo.** Automatic mode skips missing and manual-only apps and
-keeps them in the profile for later. It runs for the account executing HC, even when setup has nothing else
-to apply. An unknown package family or invalid mode stops cleanup before any removals. Failed removals are
+Explicitly enabling Office automation saves `mode=automatic-all-accounts`. This example selects all three.
+Keep only the lines you want. HC resolves the desktop choices against each PC's own installed products.
+
+```text
+mode=automatic-all-accounts
+Microsoft.Copilot_8wekyb3d8bbwe
+office:microsoft-365
+office:onenote
+```
+
+**Review changes to the file before using the repo.** Automatic setup skips missing and manual-only apps and
+keeps them in the profile for later. It runs even when setup has nothing else to apply. An unknown entry or
+invalid mode stops cleanup before any removals. Missing administrator rights for selected, installed desktop
+products or unavailable inventory for automatic Office removal count as failures. Failed removals are
 reported by app and return exit code 1. Changes already made by setup stay in place.
 
 With review mode, interactive setup offers the picker and unattended setup skips cleanup. To turn automation off,

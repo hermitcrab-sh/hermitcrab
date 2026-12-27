@@ -180,7 +180,9 @@ public sealed partial class AddItemViewModel : ObservableObject
         [
             new(this, ItemKind.Package, "Found by searching, then written to the repo's package list; f installs it."),
             new(this, ItemKind.Toolchain, "A runtime and who installs it. The rest of the repo is written to match; f installs it."),
-            new(this, ItemKind.Setting, OnWindows ? "Windows only. f sets it; an administrator choice asks Windows for approval first."
+            new(this, ItemKind.Setting, OnWindows && actions.SettingsProfileProblem is { } problem ? problem
+                : OnWindows && actions.SettingsProfile is not null ? "Single form saves to all profiles. Use the checklist for this profile only."
+                : OnWindows ? "Windows only. f sets it; an administrator choice asks Windows for approval first."
                 : $"{OsName} only. Set becomes a chezmoi script: f runs it, and so does chezmoi apply."),
             new(this, ItemKind.Folder, "Windows only: Documents, Downloads and the rest somewhere else; f moves them."),
             new(this, ItemKind.Font, "Copied into the repo's fonts/, and installed on every Mac and Windows PC; f installs it."),
@@ -252,8 +254,16 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     /// <summary>The picker is showing in place of the form.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Title), nameof(ShowsForm))]
+    [NotifyPropertyChangedFor(nameof(Title), nameof(ShowsForm), nameof(ShowsClassicLibrary), nameof(ShowsWindowsLibrary))]
     private bool _isBrowsing;
+
+    public bool ShowsClassicLibrary => IsBrowsing && !OnWindows;
+    public bool ShowsWindowsLibrary => IsBrowsing && OnWindows;
+
+    [ObservableProperty]
+    private WindowsSettingsPicker? _windowsPicker;
+
+    public WindowsPreset Preset { get; init; } = new(WindowsRecommendations.TweakIds, WindowsRecommendations.Notes, WindowsRecommendations.Revision);
 
     [ObservableProperty]
     private string _query = "";
@@ -720,9 +730,14 @@ public sealed partial class AddItemViewModel : ObservableObject
     /// <summary>Open the picker over the whole catalog. Does nothing on an OS without one.</summary>
     public void Browse()
     {
-        if (HasCatalog)
+        if (HasCatalog && !IsEditing && WindowsPicker is null)
         {
             Query = "";
+            if (OnWindows)
+            {
+                WindowsPicker = new WindowsSettingsPicker(this, _actions, _tweaks, Preset);
+            }
+
             Filter();
             IsBrowsing = true;
             _ = ReadSettingsAsync();
@@ -736,10 +751,20 @@ public sealed partial class AddItemViewModel : ObservableObject
         _readingSettings = reading;
         _currentChoices = null;
         OnPropertyChanged(nameof(SelectionFacts));
-        var choices = await _actions.CurrentChoicesAsync(reading.Token);
+        IReadOnlySet<string>? choices;
+        try
+        {
+            choices = await _actions.CurrentChoicesAsync(reading.Token);
+        }
+        catch (OperationCanceledException) when (reading.IsCancellationRequested)
+        {
+            return;
+        }
+
         if (!reading.IsCancellationRequested)
         {
             _currentChoices = choices;
+            WindowsPicker?.Read(choices);
             _readingSettings = null;
             OnPropertyChanged(nameof(SelectionFacts));
         }
@@ -750,11 +775,18 @@ public sealed partial class AddItemViewModel : ObservableObject
         _readingSettings?.Cancel();
         _readingSettings = null;
         IsBrowsing = false;
+        WindowsPicker = null;
     }
 
     /// <summary>↑↓ and PgUp/PgDn on the picker's list.</summary>
     public void MoveMatch(int delta)
     {
+        if (WindowsPicker is { } picker)
+        {
+            picker.Move(delta);
+            return;
+        }
+
         if (Matches.Count > 0)
         {
             var at = SelectedTweak is null ? -1 : Matches.IndexOf(SelectedTweak);
@@ -801,6 +833,7 @@ public sealed partial class AddItemViewModel : ObservableObject
         }
 
         SelectedTweak = Matches.FirstOrDefault();
+        WindowsPicker?.Filter(Query);
     }
 
     /// <summary>Tab and ↑↓: to the next part of the form, wrapping round.</summary>
@@ -868,9 +901,38 @@ public sealed partial class AddItemViewModel : ObservableObject
         Kind = Kinds[Math.Clamp(at + delta, 0, Kinds.Count - 1)];
     }
 
+    internal async Task<string?> SaveReviewedAsync(IReadOnlyList<WindowsChoice> choices)
+    {
+        IsBusy = true;
+        try
+        {
+            var result = await _actions.SaveWindowsSettingsAsync(choices);
+            if (result.Ok)
+            {
+                CloseBrowser();
+                _finished(result.Summary);
+            }
+
+            return result.Problem;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
     public async Task AddAsync()
     {
         if (IsBusy)
+        {
+            return;
+        }
+
+        if (IsBrowsing)
         {
             return;
         }
@@ -879,6 +941,25 @@ public sealed partial class AddItemViewModel : ObservableObject
         {
             Browse();   // the library's path: nothing to add until a setting is picked
             return;
+        }
+
+        if (IsSetting && OnWindows)
+        {
+            if (_actions.SettingsProfileProblem is { } problem)
+            {
+                Problem = problem;
+                return;
+            }
+
+            if (!IsEditing && _tweaks.FirstOrDefault(t => t.Id == _tweak) is { } selected)
+            {
+                var choices = _tweaks.Where(t => t.Slot == selected.Slot).ToList();
+                if (_actions.WindowsSettings.Any(item => RepoActions.OccupiesSlot(item, choices)))
+                {
+                    Problem = "This setting already belongs to a profile. Use the checklist to review its value.";
+                    return;
+                }
+            }
         }
 
         int? stage = null;

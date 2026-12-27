@@ -78,8 +78,9 @@
   <hc:Pane Name="Box" IsActive="True" HorizontalAlignment="Center" VerticalAlignment="Center"
            Background="{DynamicResource Hc.Surface}" Title="{Binding Title}">
     <Panel>
+    <local:WindowsSettingsView Name="WindowsLibrary" IsVisible="False" />
     <!-- The picker: the search, the matches, and what the highlighted one will run. -->
-    <Grid Margin="1,0" RowDefinitions="3,1,*,9" IsVisible="{Binding IsBrowsing}">
+    <Grid Margin="1,0" RowDefinitions="3,1,*,9" IsVisible="{Binding ShowsClassicLibrary}">
       <Border Classes="field editing" BorderThickness="1">
         <TextBox Name="QueryBox" Classes="field" Margin="1,0" Text="{Binding Query, Mode=TwoWay}" PlaceholderText="{Binding LibraryPlaceholder}" />
       </Border>

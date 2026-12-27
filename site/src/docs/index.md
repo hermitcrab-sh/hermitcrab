@@ -11,7 +11,7 @@ configuration. HermitCrab asks each tool whether its part of the machine is righ
 `chezmoi apply`.
 
 Outside the fix flow, HermitCrab can run [optional Windows app cleanup](/docs/setup/#optional-windows-app-cleanup)
-for the current account. It can also install its own prerequisites directly with your approval, including Homebrew,
+for the current account (Appx) or all accounts (desktop Microsoft 365 and OneNote). It can also install its own prerequisites directly with your approval, including Homebrew,
 git and chezmoi. On Windows it installs git
 and chezmoi through WinGet, but can't install WinGet itself; it tells you how to get it. It also offers the GitHub CLI,
 to keep your setup on GitHub, and on Windows to turn on WinGet's configuration; setup goes on without either.

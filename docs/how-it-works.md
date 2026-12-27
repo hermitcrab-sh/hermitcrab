@@ -3,8 +3,10 @@
 **Each tool checks its own part of the machine.** HermitCrab uses `chezmoi apply` to fix drift in managed
 packages, settings and dotfiles.
 
-Optional Windows app cleanup runs `Remove-AppxPackage` directly for the current account. If you enable automatic
-cleanup in the repo profile, setup applies it on each Windows desktop using that profile, including with `--yes`.
+Optional Windows cleanup uses `Remove-AppxPackage` for the current account. Desktop Microsoft 365 and
+standalone OneNote use Microsoft's Office Deployment Tool for all accounts and all languages. They require
+administrator privileges and separate consent for automatic removal. Automatic cleanup follows the repo
+profile to each Windows desktop, including setup with `--yes`.
 Higher-risk apps always require manual confirmation.
 
 HermitCrab can install its own prerequisites directly with your approval. These include the package manager, git
@@ -174,11 +176,37 @@ check and set commands, from the library, `src/HermitCrab.Engine/Library/library
 the blank form with its check and set. What either saves is an ordinary `setting`. Linux has no library yet, so there
 it's only Write your own.
 
-On Windows, the library counts separate settings and the choices available for each. Opening it reads the
-target's built-in registry checks together in one PowerShell call (on macOS, the checks of the settings with named
-choices, below, in one `/bin/sh` call). **Current** shows the matching choice
-even when a search hides it. **Unknown** means no choice matched (for example, the value might be absent
-or managed by policy). **Unavailable** means the read failed. Reopen the library to refresh it.
+**Windows settings.** Open **Add item → Setting → Pick from the library**. Each row covers one setting.
+Search for words like `ads`, `Bing` or `spyware`. **All settings** shows the whole library, **Configured** shows
+settings already in the spec and **Needs attention** shows mismatches, unreadable or protected choices and conflicts
+during a preset preview. Choose a category in the sidebar or use the arrows beside its name on narrow screens.
+
+- **Tab** moves between search, results and categories. Use **↑↓** or **PgUp/PgDn** to move, **Enter** to leave
+  categories and **/** to return to search. With nothing checked, **Enter** on a new setting still opens the
+  single-setting form with its commands. **Write your own** and the existing item editor are still available.
+- In results use **←→** or **Choice** to pick a value and **Space** or the checkbox to include it. Checked rows
+  stay selected across searches. Unchecking cancels a proposed change and keeps any saved preference.
+- Choose **Win11Debloat Recommended** (`p` outside search) for a preview of the supported settings from
+  [Raphire/Win11Debloat](https://github.com/Raphire/Win11Debloat). Read the limits, then choose **Customize**.
+  New suggestions start checked. Conflicts show **Keep** until you explicitly check a replacement. The preset
+  hides the Recall pin and leaves snapshot capture unchanged. App removal is separate. No upstream scripts run.
+  See the [Windows settings inventory](windows-settings.md) for coverage and limitations.
+  **Esc** leaves the preset and restores your earlier selections.
+- Choose **Review** (`r` outside search) to see every selected change, including ones hidden by filters.
+  **Esc** returns to editing. Only **Save to profile** (`y`) writes the reviewed choices. Each becomes a pinned
+  Windows setting in `hermitcrab.yaml`, scoped to this machine's profile when present, otherwise shared.
+  In a repo with profiles, choose this machine's profile before saving. Two profiles can choose the same value
+  independently. The checklist keeps shared entries, custom scripts and modified checks intact. Replacements
+  keep their original id. The single-setting form adds a shared entry and the ordinary editor names shared scope.
+  Save and sync the repo as usual to share it with other machines. The status screen checks for drift. Use
+  `f` to fix it later. Device settings and protected account policies require individual administrator approval.
+- **Optional one-time precaution.** Before applying changes, open **Create a restore point** in Windows and
+  choose **Create**. This step is separate from profile settings. HermitCrab does not create a restore point.
+
+Opening the Windows library reads only built-in checks in bounded PowerShell batches. On macOS the named
+choices are checked in one `/bin/sh` call. **Current** shows the matching value even when the search names
+another choice. **Unknown** means no choice matched. **Unavailable** means the read failed. Reopen the
+library to refresh it. Neither browsing nor saving applies any change to Windows.
 
 The picker compares that result with the usual Windows 11 default and explains when to pick each option.
 Defaults can vary by build, hardware and policy. They are independent of the value saved for Undo.
@@ -1962,8 +1990,9 @@ things, and HermitCrab keeps them apart:
 - **Uninstalling** is a person's explicit choice, for one item at a time, from the TUI's Enter menu on a package or
   toolchain HermitCrab has seen installed. Apply, fix, setup and sync never uninstall these items automatically.
 - **Windows app cleanup** has a collapsed group in Status Items and a **Cleanup** tab. Space toggles the same
-  selection in both. Press `p` to preview removals for the current account, then `y` to apply. Fix all leaves
-  these apps alone. Saving for review (`s`) or opting into automatic setup (`a`) changes the repo profile
+  selection in both. Press `p` to preview, then `y` to apply. Appx affects the current account. Desktop
+  Microsoft 365 (including bundled OneNote) and standalone desktop OneNote affect **all accounts and all
+  languages**. Sync notebooks first. Fix all leaves these apps alone. Saving for review (`s`) or opting into automatic setup (`a`) changes the repo profile
   without removing anything now. Automatic setup includes `--yes` and skips manual-only apps. The standalone
   `hermitcrab debloat` picker asks before each removal.
 
@@ -2002,7 +2031,7 @@ when the uninstall worked, offers to remove the item from the spec too: kept the
 ### Undoing a setting
 
 An ordinary per-user setting picked from the settings library (`tools/update-tweaks.py` generates the settings in `src/HermitCrab.Engine/Library/library.json`
-from the local Windows and macOS choices, yannbertrand/macos-defaults and ChrisTitusTech/winutil) can be undone, and only as a person's choice, the way an
+from the local Windows and macOS choices, yannbertrand/macos-defaults, ChrisTitusTech/winutil and Raphire/Win11Debloat) can be undone, and only as a person's choice, the way an
 uninstall is: **Undo…** (`u`) in the Enter menu of that setting. Nothing else undoes one: apply, fix, setup, saving and
 taking it out of the spec never do, nothing in a pulled change to the spec leads to it, and there's no `hermitcrab` verb
 or flag for it. A setting written by hand has no Undo, since HermitCrab can't know what it changed.

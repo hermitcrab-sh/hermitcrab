@@ -109,6 +109,35 @@ public sealed class CleanupViewTests
     }
 
     [TestMethod]
+    public async Task Compact_checklist_keeps_machine_scope_and_sync_warning_visible()
+    {
+        var rig = StatusRig.Build(os: TargetOs.Windows, profile: "work");
+        rig.Transport.Expect(c => c.ToString().Contains("ProductReleaseIds"), Results.Ok("True\nO365HomePremRetail\nOneNoteFreeRetail"))
+            .Expect("powershell.exe", [], Results.Ok("Microsoft.Copilot_8wekyb3d8bbwe"));
+        var shell = new ShellViewModel(rig.Status, () => { });
+        await using var window = await XamlHost.Open(shell, 50, 20);
+        await XamlHost.Ui(() => window.Console.Type('['));
+        await window.WaitFor("Copilot (standalone)");
+        await XamlHost.Ui(() => window.Console.Press(Key.Down));
+        await window.WaitFor("All accounts · Microsoft 365");
+        await XamlHost.Ui(() => window.Console.Press(Key.Space, ' '));
+        await window.WaitFor("1 pending");
+        await XamlHost.Ui(() => window.Console.Type('p'));
+        var preview = await window.WaitFor("all accounts?");
+        preview.Find("Sync notebooks").Should().NotBeNull();
+        preview.Find("O365HomePremRetail").Should().NotBeNull();
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter, '\r'));
+        await window.WaitFor("1 pending");
+        await XamlHost.Ui(() => window.Console.Press(Key.Down));
+        await window.WaitFor("All accounts · OneNote");
+        await XamlHost.Ui(() => window.Console.Type('a'));
+        await window.WaitFor("Automate Office for all accounts?");
+        await XamlHost.Ui(() => window.Console.Type('n'));
+        rig.Transport.Calls.Should().NotContain(c => c.ToString().Contains("Invoke-WebRequest") || c.ToString().Contains("Remove-AppxPackage"));
+        rig.Transport.Files.Should().NotContainKey(File);
+    }
+
+    [TestMethod]
     [DataRow(TargetOs.MacOS, SessionKind.Desktop)]
     [DataRow(TargetOs.Linux, SessionKind.Desktop)]
     [DataRow(TargetOs.Windows, SessionKind.Ssh)]

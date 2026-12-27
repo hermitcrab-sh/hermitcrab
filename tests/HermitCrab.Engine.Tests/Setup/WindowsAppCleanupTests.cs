@@ -227,15 +227,157 @@ public sealed class WindowsAppCleanupTests
         changed.Stdout.Should().BeEmpty();
     }
 
+    private const string Suite = "office:microsoft-365";
+    private const string DesktopNotes = "office:onenote";
+    private const string Copilot = "Microsoft.Copilot_8wekyb3d8bbwe";
+    private const string Home = "O365HomePremRetail";
+    private const string Notes = "OneNoteFreeRetail";
+
+    private static bool Deploy(CommandRequest command) => command.ToString().Contains("/configure");
+    private static bool OfficeScan(CommandRequest command) => command.ToString().Contains("ProductReleaseIds") && !Deploy(command);
+
+    [TestMethod]
+    [DataRow(Suite, Home, Notes)]
+    [DataRow(DesktopNotes, Notes, Home)]
+    public async Task Only_the_selected_desktop_product_is_removed_in_every_language(string choice, string target, string keep)
+    {
+        const string unrelated = "VisioProRetail\nProjectProRetail\nProPlus2024Retail\nHomeBusiness2021Retail\nO365HomePremRetailExtra\nOneNote2024Volume";
+        var installed = $"True\n{target.ToLowerInvariant()}\n{target}\n{keep}\n{unrelated}";
+        var transport = Machine(Results.Ok()).Expect(OfficeScan, _ => Results.Ok(installed))
+            .Expect(Deploy, _ =>
+            {
+                installed = $"True\n{keep}\n{unrelated}";
+                return Results.Ok();
+            });
+        var workspace = new Workspace(Context(transport), [], []);
+        var inventory = await WindowsAppCleanup.InspectAsync(workspace);
+        inventory.Apps.Should().HaveCount(2);
+        var app = inventory.Apps.Single(a => a.Family == choice);
+        app.Products.Should().Equal(target);
+        app.Warning.Should().Contain("Sync notebooks").And.Contain("English");
+        app.AllAccounts.Should().BeTrue();
+        transport.Calls.Should().NotContain(c => c.ToString().Contains("Invoke-WebRequest"));
+        (await inventory.RemoveAsync(app)).Should().BeNull();
+        var script = transport.Calls.Single(Deploy).Arguments.Last();
+        var config = System.Xml.Linq.XElement.Parse(script[script.IndexOf("<Configuration>", StringComparison.Ordinal)..(script.IndexOf("</Configuration>", StringComparison.Ordinal) + "</Configuration>".Length)]);
+        config.Element("Remove")!.Attribute("All")!.Value.Should().Be("FALSE");
+        config.Descendants("Product").Single().Attribute("ID")!.Value.Should().Be(target);
+        config.Descendants("Language").Should().BeEmpty();
+        config.Element("Property")!.Attribute("Value")!.Value.Should().Be("FALSE");
+        script.Should().Contain("https://officecdn.microsoft.com/pr/wsus/setup.exe").And.Contain("Microsoft Corporation")
+            .And.Contain("$signature.Status -ne 'Valid'").And.NotContain("-Verb RunAs").And.NotContain("UninstallString");
+        script.IndexOf("Get-AuthenticodeSignature", StringComparison.Ordinal).Should().BeLessThan(script.IndexOf("Start-Process", StringComparison.Ordinal));
+        script.IndexOf("$installed = @(Get-OfficeProducts)", StringComparison.Ordinal).Should().BeLessThan(script.IndexOf("Start-Process", StringComparison.Ordinal));
+        transport.Calls.Where(OfficeScan).Should().HaveCount(3);
+        transport.Calls.Where(IsRemoval).Should().BeEmpty();
+    }
+
+    [TestMethod]
+    [DataRow("False\nO365HomePremRetail", "administrator")]
+    [DataRow("True\nO365HomePremRetail\nO365BusinessRetail", "changed")]
+    [DataRow("True\nOneNoteFreeRetail", "changed")]
+    [DataRow("", "unavailable")]
+    public async Task No_download_when_privileges_or_fresh_identity_are_missing(string fresh, string reason)
+    {
+        var installed = "True\n" + Home;
+        var transport = Machine().Expect(OfficeScan, _ => Results.Ok(installed));
+        var inventory = await WindowsAppCleanup.InspectAsync(new Workspace(Context(transport), [], []));
+        installed = fresh;
+        (await inventory.RemoveAsync(inventory.Apps.Single(a => a.AllAccounts))).Should().Contain(reason);
+        transport.Calls.Should().NotContain(c => c.ToString().Contains("Invoke-WebRequest") || c.ToString().Contains("RunAs"));
+    }
+
+    [TestMethod]
+    [DataRow(true, "signature failed")]
+    [DataRow(false, "verify removal")]
+    public async Task Deployment_failure_or_a_product_still_present_is_not_success(bool fail, string message)
+    {
+        var transport = Machine().WithFile(ListPath, $"mode=automatic-all-accounts\n{Suite}")
+            .Expect(OfficeScan, Results.Ok("True\n" + Home))
+            .Expect(Deploy, fail ? Results.Fail(message) : Results.Ok());
+        var host = new Host();
+        (await Setup(transport, host, yes: true)).Should().Be(SetupRun.Left);
+        host.Lines.Should().Contain(line => line.Contains(message));
+        host.Lines.Last().Should().Contain("1 failed");
+    }
+
+    [TestMethod]
+    public async Task Office_preferences_replicate_through_absence_and_resolve_the_new_machines_products()
+    {
+        var first = Machine(Results.Ok()).Expect(OfficeScan, Results.Ok($"False\n{Home}\n{Notes}"));
+        var inventory = await WindowsAppCleanup.InspectAsync(new Workspace(Context(first), [], []));
+        await inventory.SaveAsync(inventory.Apps, automatic: true, allAccounts: true);
+        var text = first.Files[ListPath];
+        text.Should().Be($"mode=automatic-all-accounts\n{Suite}\n{DesktopNotes}\n");
+        first.Calls.Should().NotContain(c => c.ToString().Contains("Invoke-WebRequest"));
+
+        var absent = Machine(Results.Ok()).WithFile(ListPath, text).Expect(OfficeScan, Results.Ok("True"));
+        var replica = await WindowsAppCleanup.InspectAsync(new Workspace(Context(absent), [], []));
+        replica.Apps.Should().HaveCount(2).And.OnlyContain(a => a.Saved && !a.Installed);
+        await replica.SaveAsync(replica.Apps, automatic: true, allAccounts: true);
+        absent.Files[ListPath].Should().Be(text);
+        (await Setup(absent, new Host(), yes: true)).Should().Be(SetupRun.Done);
+        absent.Calls.Where(Deploy).Should().BeEmpty();
+
+        var products = "True\nO365ProPlusRetail\nO365BusinessEEANoTeamsRetail";
+        var next = Machine().WithFile(ListPath, text).Expect(OfficeScan, _ => Results.Ok(products))
+            .Expect(Deploy, _ =>
+            {
+                products = "True";
+                return Results.Ok();
+            });
+        var host = new Host { HasTerminal = false };
+        (await Setup(next, host, yes: true)).Should().Be(SetupRun.Done);
+        host.Lines.Should().Contain(line => line.Contains("all accounts") && line.Contains("bundled OneNote"));
+        next.Calls.Single(Deploy).ToString().Should().Contain("<Product ID=\"O365ProPlusRetail\" />")
+            .And.Contain("<Product ID=\"O365BusinessEEANoTeamsRetail\" />").And.NotContain("<Product ID=\"O365HomePremRetail\"");
+    }
+
+    [TestMethod]
+    [DataRow("mode=automatic", true, SetupRun.Done)]
+    [DataRow("mode=automatic", false, SetupRun.Done)]
+    [DataRow("mode=automatic-all-accounts", false, SetupRun.Left)]
+    [DataRow("mode=automatic-all-accounts", true, SetupRun.Left)]
+    public async Task Mixed_cleanup_limits_consent_and_keeps_Appx_working(string mode, bool known, int expected)
+    {
+        const string store = "Microsoft.WindowsStore_8wekyb3d8bbwe";
+        var transport = Machine(Results.Ok($"{store}\n{Copilot}\nMicrosoft.Copilot_other12345678"))
+            .WithFile(ListPath, $"{mode}\n{Suite}\n{Copilot}\n{store}")
+            .Expect(OfficeScan, known ? Results.Ok("False\n" + Home) : Results.Fail("denied"));
+        var host = new Host();
+        (await Setup(transport, host, yes: true)).Should().Be(expected);
+        transport.Calls.Where(Deploy).Should().BeEmpty();
+        transport.Calls.Single(IsRemoval).ToString().Should().Contain(Copilot).And.NotContain(store).And.NotContain("-AllUsers");
+        host.Lines.Should().Contain(s => s.Contains("Copilot (standalone)") && s.Contains("for tester only"));
+        host.Lines.Should().Contain(s => s.Contains("Microsoft 365 suite") && s.Contains("all accounts"));
+    }
+
+    [TestMethod]
+    public async Task Interactive_review_names_the_scope_and_separates_automatic_approval_from_immediate_removal()
+    {
+        var transport = Machine(Results.Ok(Copilot)).WithFile(ListPath, $"mode=review\n{Suite}\n{Copilot}")
+            .Expect(OfficeScan, Results.Ok("True\n" + Home));
+        var host = new Host(Preview) { Save = true, Automatic = true };
+        (await Setup(transport, host)).Should().Be(SetupRun.Done);
+        host.Lines.Should().Contain(s => s.StartsWith("Remove Microsoft 365 suite for all accounts?") && s.Contains("Sync notebooks"));
+        host.Lines.Should().Contain(s => s.StartsWith("Remove Copilot (standalone) for tester only?"));
+        host.Lines.FindIndex(s => s.Contains(Home)).Should().BeLessThan(host.Lines.FindIndex(s => s.StartsWith("Remove Microsoft 365")));
+        transport.Files[ListPath].Should().StartWith("mode=automatic-all-accounts\n");
+        transport.Calls.Should().NotContain(c => Deploy(c) || IsRemoval(c));
+    }
+
     [TestMethod]
     public void Catalog_has_groups_and_explicit_warnings_for_manual_apps()
     {
-        WindowsAppCatalog.Apps.Should().HaveCount(161);
+        WindowsAppCatalog.Apps.Should().HaveCount(162);
         WindowsAppCatalog.Apps.Select(a => a.Category).Should().Contain(["Gaming", "Productivity", "Entertainment", "Microsoft apps", "OEM software"]);
         WindowsAppCatalog.Apps.Where(a => a.Manual).Should().NotBeEmpty().And.OnlyContain(a => !string.IsNullOrWhiteSpace(a.Warning));
         WindowsAppCatalog.Find("Microsoft.BingWeather_other12345678").Should().BeNull();
         WindowsAppCatalog.Find("Microsoft.Edge_8wekyb3d8bbwe").Should().BeNull();
-        WindowsAppCatalog.Find("Microsoft.Copilot_8wekyb3d8bbwe").Should().BeNull();
+        WindowsAppCatalog.Find(Copilot)!.Title.Should().Be("Copilot (standalone)");
+        WindowsAppCatalog.Find("Microsoft.Copilot_other12345678").Should().BeNull();
+        WindowsAppCatalog.Find("Microsoft.MicrosoftOfficeHub_8wekyb3d8bbwe")!.Title.Should().Be("Microsoft 365 Copilot");
+        WindowsAppCatalog.Find("Microsoft.Office.OneNote_8wekyb3d8bbwe")!.Title.Should().Be("OneNote for Windows 10");
         WindowsAppCatalog.Find("Microsoft.OneDrive_8wekyb3d8bbwe").Should().BeNull();
         WindowsAppCatalog.Find("Microsoft.MicrosoftPCManager_8wekyb3d8bbwe")!.Title.Should().Be("PC Manager");
     }
@@ -298,6 +440,9 @@ public sealed class WindowsAppCleanupTests
     [TestMethod]
     [DataRow("Microsoft.BingWeather_*")]
     [DataRow("anything")]
+    [DataRow("office:VisioProRetail")]
+    [DataRow("office:onenote; command")]
+    [DataRow("O365HomePremRetail")]
     [DataRow("mode=review")]
     [DataRow("mode=unknown")]
     public async Task Invalid_config_refuses_the_entire_batch(string invalid)

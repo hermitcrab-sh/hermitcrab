@@ -180,39 +180,49 @@ public sealed partial class ShellViewModel
             return;
         }
 
-        Task Confirm()
+        var office = apps.Any(a => a.AllAccounts);
+        var mixed = automatic && office && apps.Any(a => !a.AllAccounts && !a.Manual);
+        Task Confirm(bool allAccounts)
         {
             if (!cleanup.CanEdit || Status.IsChecking || Status.Items.Any(i => i.IsBusy) || !cleanup.Choices().SequenceEqual(apps))
             {
                 return Say("Selection changed or busy. Review again.");
             }
 
-            return apply ? cleanup.ApplyAsync(apps) : cleanup.SaveAsync(apps, automatic);
+            return apply ? cleanup.ApplyAsync(apps) : cleanup.SaveAsync(apps, automatic, allAccounts);
         }
 
         if (apply)
         {
-            Ask(new Question("Windows cleanup preview", $"Remove {pending} for {cleanup.User} only?",
-                pending > 0 ? "apply" : null, pending > 0 ? Confirm : null)
+            var desktop = apps.Count(a => a.AllAccounts && a.Installed);
+            var question = desktop == 0 ? $"Remove {pending} for {cleanup.User} only?"
+                : desktop == pending ? "Remove Office for all accounts?" : "Office for all accounts? Appx for you?";
+            Ask(new Question("Windows cleanup preview", question,
+                pending > 0 ? "apply" : null, pending > 0 ? () => Confirm(office) : null)
             {
-                Footer = "Local app data can be deleted.",
+                Footer = office ? "Sync notebooks. Local data may be lost." : "Local app data can be deleted.",
                 ShowsDetails = true,
-                Details = [.. apps.Select(a => $"{(a.Installed ? "Remove" : "Skip absent")} · {a.Title} ({a.Family}){a.Warning}")],
+                Details = [.. apps.Select(a => $"{(a.Installed ? "Remove" : a.Unknown ? "Skip unknown" : "Skip absent")} · {a.Title} for {a.Scope(cleanup.User)} ({a.Identity}){a.Warning}")],
             });
             return;
         }
 
         Ask(new Question(automatic ? "Enable automatic cleanup?" : apps.Length == 0 ? "Clear saved cleanup list?" : "Save for review only?",
-            "No apps will be removed now.", "save", Confirm)
+            automatic && office ? mixed ? "Add Office for all accounts with b?" : "Automate Office for all accounts?" : "No apps will be removed now.",
+            mixed ? "Appx" : "save", () => Confirm(automatic && office && !mixed))
         {
+            Both = mixed ? "both" : null,
+            OnBoth = mixed ? () => Confirm(true) : null,
+            Footer = automatic && office ? "Sync notebooks first. No removals now." : null,
             ShowsDetails = true,
             Details =
             [
+                .. mixed ? new[] { "y automates Appx only. b also removes selected Office products for all accounts in administrator setup." } : Array.Empty<string>(),
                 cleanup.Profile + " (current)",
                 automatic
                     ? "Setup will remove eligible apps on every Windows desktop using this profile, including --yes. Local app data can be deleted. Manual-only apps are skipped."
                     : "Automatic cleanup will be off for every machine using this profile.",
-                .. apps.Select(a => $"{a.Title} ({a.Family}){a.Warning}"),
+                .. apps.Select(a => $"{a.Title} for {a.Scope(cleanup.User)} ({a.Identity}){a.Warning}"),
             ],
         });
     }
