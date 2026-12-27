@@ -118,6 +118,36 @@ public sealed class ItemPlanTests
         detail.Plan.Should().Contain(("wanted", "any version: mise's config doesn't pin one"));
     }
 
+    /// <summary>mise's config is written to fix a mise tool, and chezmoi doesn't create its folder when the home folder lacks
+    /// it: the plan's command names the missing folders first, as the fix runs it. With the folder there, it's the plain apply.</summary>
+    [TestMethod]
+    [DataRow(false, "chezmoi --source /repo --no-tty apply --force --recursive=false /Users/tester/.config /Users/tester/.config/mise /Users/tester/.config/mise/config.toml")]
+    [DataRow(true, "chezmoi --source /repo --no-tty apply --force /Users/tester/.config/mise/config.toml")]
+    public async Task A_missing_mise_tools_plan_makes_mises_config_folder_when_it_isnt_there(bool there, string command)
+    {
+        var ripgrep = StatusRig.Catalog(new SpecItem("ripgrep", ItemKind.Package) { Backend = PackageBackend.Mise }, "ripgrep");
+        var rig = StatusRig.Build(items: [ripgrep]);
+        rig.Backend.Answers["ripgrep"] = (ItemState.Missing, "Not installed.", null);
+        rig.Transport
+            .Expect(c => c.Arguments.Contains("managed"), Results.Ok(".chezmoiscripts/run_onchange_after_install-mise-tools.sh.tmpl\n"))
+            .Expect(c => c.Arguments.Contains("dump"), Results.Ok("{}"))
+            .WithFile("/repo/.chezmoiscripts/run_onchange_after_install-mise-tools.sh.tmpl", "mise install\n");
+        if (there)
+        {
+            rig.Transport.WithFolder("/Users/tester/.config/mise");
+        }
+
+        await rig.Status.CheckAsync();
+
+        var detail = await Show(rig, "ripgrep");
+
+        detail.Plan.SkipWhile(p => p.Key != "fix").Should().Equal(
+            ("fix", "Write ~/.config/mise/config.toml from the source where it differs, replacing any edits made on disk"),
+            ("runs", command),
+            ("fix", "Re-run .chezmoiscripts/run_onchange_after_install-mise-tools.sh.tmpl"),
+            ("runs", "chezmoi --source /repo --no-tty apply --force /Users/tester/.chezmoiscripts/install-mise-tools.sh"));
+    }
+
     [TestMethod]
     [DataRow(".zshrc")]
     [DataRow("caps-to-escape")]

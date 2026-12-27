@@ -187,12 +187,18 @@ public sealed partial class RepoActions
             .Where(s => s.TargetName.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) == windows)
             .Select(s => BackendResults.Combine(Context.Target.HomeDirectory, s.TargetName, Context.Target))
             .ToList();
+        var commands = targets.SelectMany(t => Fixer.Commands(new FixAction("", t, [], []), Context)).ToList();
         if (windows && targets.Count > 0)
         {
-            targets.Insert(0, BackendResults.Combine(Context.Target.HomeDirectory, MiseConfigParser.TargetPath, Context.Target));
+            // As the fixer plans mise's config: with the folders above it that aren't there yet.
+            var config = new FixAction("", BackendResults.Combine(Context.Target.HomeDirectory, MiseConfigParser.TargetPath, Context.Target), [], [])
+            {
+                Folders = await Fixer.MissingFoldersAsync(MiseConfigParser.TargetPath, Context, ct).ConfigureAwait(false),
+            };
+            commands.InsertRange(0, Fixer.Commands(config, Context));
         }
 
-        return [.. targets.SelectMany(t => Fixer.Commands(new FixAction("", t, [], []), Context))];
+        return commands;
     }
 
     private string Relative(string path) =>
