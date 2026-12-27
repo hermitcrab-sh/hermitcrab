@@ -91,7 +91,7 @@
             </TextBlock>
           </StackPanel>
         </DataTemplate>
-        <!-- glyph (2) · id · ↑ when the package has an update · kind (9, ShowKind) · backend (9). -->
+        <!-- glyph (2) · id · ↑ when the package has an update · kind (9, ShowKind) · backend (9, or 13 with a linked item). -->
         <DataTemplate DataType="st:ItemViewModel">
           <DockPanel Classes="row"
                      Classes.cantcheck="{Binding Group, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=CantCheck}">
@@ -102,7 +102,8 @@
               <TextBlock Classes="busy" IsVisible="{Binding IsBusy}"
                          Text="{Binding Frame, Source={x:Static hc:BusySpinner.Shared}}" />
             </Panel>
-            <TextBlock DockPanel.Dock="Right" Width="9" Margin="1,0,0,0" Classes="meta" TextTrimming="CharacterEllipsis"
+            <TextBlock DockPanel.Dock="Right" Margin="1,0,0,0" Classes="meta" TextTrimming="CharacterEllipsis"
+                       Width="{Binding $parent[UserControl].((sh:ShellViewModel)DataContext).Status.BackendColumnWidth}"
                        Text="{Binding BackendLabel}" />
             <TextBlock DockPanel.Dock="Right" Width="9" Margin="1,0,0,0" Classes="meta" TextTrimming="CharacterEllipsis"
                        Text="{Binding KindLabel}" IsVisible="{Binding $parent[vs:ItemsList].ShowKind}" />

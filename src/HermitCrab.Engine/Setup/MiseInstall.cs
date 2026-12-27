@@ -43,28 +43,42 @@ public static class MiseInstall
         if (plan.IsEmpty)
         {
             var why = plan.Refused.FirstOrDefault()?.Summary ?? "There's nothing to run.";
-            return new MiseInstallOutcome(false, $"mise wasn't installed. {why}", await ProbeAsync(context, ct).ConfigureAwait(false));
+            var here = await ProbeAsync(context, ct).ConfigureAwait(false);
+            return new MiseInstallOutcome(false, here.Found ? $"mise {here.Version} is installed at {here.Path}, but nothing was run. {why}" : $"mise wasn't installed. {why}", here);
         }
 
-        foreach (var command in plan.Actions.SelectMany(a => Fixer.Commands(a, context)))
-        {
-            say?.Invoke(command);
-        }
-
+        var commands = plan.Actions.SelectMany(a => Fixer.Commands(a, context)).ToList();
+        commands.ForEach(c => say?.Invoke(c));
         var applied = await fixer.ApplyInTerminalAsync(plan, context, ct).ConfigureAwait(false);
         var mise = await ProbeAsync(context, ct).ConfigureAwait(false);
-        if (!mise.Found && context.Target.Os == TargetOs.Windows
-            && await Prerequisites.PathAsync(context.Transport, context.Target, null, ct).ConfigureAwait(false) is { } fresh)
+        var windows = context.Target.Os == TargetOs.Windows;
+        var fresh = windows && (!mise.Found || !applied.Ok)
+            ? await Prerequisites.PathAsync(context.Transport, context.Target, OwnPath(context), ct).ConfigureAwait(false)
+            : null;
+        if (!mise.Found && fresh is not null)
         {
-            // winget wrote its Links folder to the PATH in the registry; this process started before that. Look where a
-            // new shell would, as the prerequisites do for chezmoi.
+            // winget wrote mise's folder (its Links folder, or the package's own) to the PATH in the registry; this
+            // process started before that. Look where a new shell would, as the prerequisites do for chezmoi.
             var folders = fresh.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             mise = await ProbeAsync(context, ct, [.. folders.Select(f => $"{f.TrimEnd('\\')}\\mise.exe")]).ConfigureAwait(false);
         }
 
+        // The apply's script had chezmoi's PATH, which is this process's, from before winget put mise's folder in the
+        // registry: an earlier HermitCrab's script, or one a person changed, looks for mise nowhere else. With mise there
+        // now, the apply runs once more with the PATH a new shell gets. Only once: a second failure is a real one.
+        var retried = false;
+        if (!applied.Ok && mise.Found && fresh is not null && OnPath(fresh, mise.Path) && !OnPath(OwnPath(context), mise.Path))
+        {
+            commands.ForEach(c => say?.Invoke(c));
+            applied = await fixer.ApplyInTerminalAsync(plan, context, ct, new Dictionary<string, string> { ["PATH"] = fresh }).ConfigureAwait(false);
+            retried = true;
+        }
+
         if (!applied.Ok)
         {
-            return new MiseInstallOutcome(false, $"mise wasn't installed: {applied.Summary} It's in the spec, so Settings › mise › i tries again.", mise);
+            return new MiseInstallOutcome(false, mise.Found
+                ? $"mise {mise.Version} is installed at {mise.Path}, but {(windows ? $"installing the tools in its config failed: {applied.Summary}" : applied.Summary)} Settings › mise › i runs it again."
+                : $"mise wasn't installed: {applied.Summary} It's in the spec, so Settings › mise › i tries again.", mise);
         }
 
         if (!mise.Found)
@@ -84,9 +98,23 @@ public static class MiseInstall
             (false, true, _) => $"{installed}, but a new shell won't find it yet. Add to {profile}: {Join(lines)}. Then open a new shell.",
             _ => $"{installed}, but a new shell won't find it yet. Put {folder} on PATH and activate mise in {profile}, as https://mise.jdx.dev/getting-started.html says for your shell.",
         };
-        return new MiseInstallOutcome(true, summary, mise);
+        return new MiseInstallOutcome(true, retried
+            ? $"{summary} chezmoi apply ran twice: the first time, its script couldn't find mise on the PATH it started with."
+            : summary, mise);
 
         static string Join(IEnumerable<ShellLine> lines) => string.Join("  then  ", lines.Select(l => l.Line));
+    }
+
+    // This process's PATH, which chezmoi and its scripts inherit, when the target is this machine; null otherwise.
+    private static string? OwnPath(CheckContext context) =>
+        context.Target.Os == TargetOs.Windows && OperatingSystem.IsWindows() ? Environment.GetEnvironmentVariable("PATH") : null;
+
+    // Whether mise's folder is among path's folders, as Windows compares them.
+    private static bool OnPath(string? path, string misePath)
+    {
+        var folder = misePath[..Math.Max(0, misePath.LastIndexOf('\\'))];
+        return (path ?? "").Split(';', StringSplitOptions.TrimEntries)
+            .Any(p => string.Equals(p.TrimEnd('\\'), folder, StringComparison.OrdinalIgnoreCase));
     }
 
     private static Task<BackendStatus> ProbeAsync(CheckContext context, CancellationToken ct, IEnumerable<string>? also = null) =>

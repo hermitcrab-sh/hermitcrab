@@ -52,6 +52,12 @@ public sealed record Question(string Title, string What, string? Yes, Func<Task>
     /// <summary>Where to read more, shown with the details.</summary>
     public string? Link { get; init; }
 
+    /// <summary>A second yes, on b: its button's label (<c>both</c>, for a linked package's two sides); null for none.</summary>
+    public string? Both { get; init; }
+
+    /// <summary>What b does.</summary>
+    public Func<Task>? OnBoth { get; init; }
+
     /// <summary>i has opened the details.</summary>
     public bool ShowsDetails { get; init; }
 

@@ -214,6 +214,51 @@ public sealed class ToolchainBackendTests
     }
 
     [TestMethod]
+    [DataRow(TargetOs.MacOS, "darwin/arm64")]
+    [DataRow(TargetOs.Linux, "linux/amd64")]
+    [DataRow(TargetOs.Windows, "windows/amd64")]
+    public async Task Go_through_mise_reports_each_other_install_once(TargetOs os, string platform)
+    {
+        var windows = os == TargetOs.Windows;
+        var systemGo = windows ? @"C:\Program Files\Go\bin\go.exe" : "/usr/local/go/bin/go";
+        var transport = new FakeTransport()
+            .Expect(c => c.Arguments is ["ls", "--global", "--json"], Results.Ok(Fixture.Read("mise/ls-global.json")))
+            .Expect(c => c.Arguments is ["outdated", "--json"], Results.Ok("{}"))
+            .Expect(c => c.Arguments is ["ls", "--installed", "--json"], Results.Ok("{}"))
+            .Expect(c => c.Arguments is ["list", "--formula", "--versions"], Results.Ok("go 1.26.4\ngo@1.25 1.25.1\ngoreleaser 2.16.0\n"))
+            .Expect(c => Runs(c, systemGo, "version"), Results.Ok($"go version go1.25.3 {platform}\n"))
+            .Expect(c => Runs(c, "where.exe", "go"), Results.Ok($"{systemGo}\r\n"))
+            .Expect(c => IsPathLookup(c, "go"), Results.Ok($"/Users/tester/.local/share/mise/shims/go\t/opt/homebrew/bin/mise\n{systemGo}\t{systemGo}\n"));
+        transport.Target = transport.Target with { Os = os, HomeDirectory = windows ? @"C:\Users\tester" : "/Users/tester" };
+
+        var result = await Check(Toolchain("go", ToolchainInstaller.Mise, "1.24", new NativeEntry("go") { Requested = ["1.24"] }), transport);
+
+        result.State.Should().Be(ItemState.Drifted);
+        result.Toolchain!.Installer.Should().Be(ItemState.Ok);
+        result.Toolchain.Others.Select(o => o.What).Should().Equal(windows ? new[] { "1.25.3" } : new[] { "go 1.26.4", "go@1.25 1.25.1", "1.25.3" });
+        transport.Calls.Single(c => c.Executable == systemGo).Environment!["GOTOOLCHAIN"].Should().Be("local");
+    }
+
+    [TestMethod]
+    [DataRow(TargetOs.MacOS, "1.27", ItemState.Ok)]
+    [DataRow(TargetOs.Linux, "1.27.2", ItemState.Ok)]
+    [DataRow(TargetOs.Windows, "1.26", ItemState.Drifted)]
+    public async Task Official_go_checks_the_system_executable_and_does_not_count_it_twice(TargetOs os, string version, ItemState expected)
+    {
+        var path = os == TargetOs.Windows ? @"C:\Program Files\Go\bin\go.exe" : "/usr/local/go/bin/go";
+        var transport = new FakeTransport()
+            .Expect(c => Runs(c, path, "version"), Results.Ok("go version go1.27.2 linux/amd64\n"))
+            .Expect(c => Runs(c, "where.exe", "go") || IsPathLookup(c, "go"), Results.Ok(path))
+            .Expect(_ => true, Results.NotStarted());
+        transport.Target = transport.Target with { Os = os };
+
+        var result = await Check(Toolchain("go", ToolchainInstaller.Official, version), transport);
+
+        result.State.Should().Be(expected);
+        result.Toolchain!.Others.Should().BeEmpty();
+    }
+
+    [TestMethod]
     public async Task Through_mise_a_toolchain_is_judged_by_mise_as_its_other_tools_are()
     {
         var transport = RecordedMac()

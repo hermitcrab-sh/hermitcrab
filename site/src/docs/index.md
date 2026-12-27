@@ -26,7 +26,7 @@ to keep your setup on GitHub, and on Windows to turn on WinGet's configuration; 
 
 - [The spec repo](/docs/spec-repo/): item kinds, where every file lives, and profiles for different kinds of machine.
 - [Adding packages](/docs/adding-packages/): searching Homebrew, WinGet and mise, and what gets written where.
-- [Toolchains](/docs/toolchains/): which tool owns each dev runtime (Node, Python, .NET, Rust), and finding the
+- [Toolchains](/docs/toolchains/): which tool owns each dev runtime (Node, Python, .NET, Rust, Go), and finding the
   other installs.
 - [HermitCrab and mise](/docs/mise/): how mise fits in as a backend.
 - [Setting up a clean machine](/docs/setup/): from nothing to set up, with one `chezmoi apply`.

@@ -118,8 +118,9 @@ Pick a Homebrew cask or formula and the form also offers its WinGet package, whe
 under the For choices once it's found, with its id, publisher, homepage and why it's offered, and the form never waits
 for it. It's off until you turn it on: `space` or `←→` on its line. Then `↵` writes both in the same go, each to its own
 package manager's file, so the other OS's package manager needn't be installed here; if either can't go in, neither is
-written. The confirmation names both, and says the other OS's package installs nothing here. When nothing is found,
-nothing extra shows.
+written. The confirmation names both, and says the other OS's package installs nothing here. The two are also linked, so
+they show as one item ([Linked packages](#linked-packages-one-item-for-both-oses)); the form's Writes line ends
+`Links them (# winget: Mozilla.Firefox).` When nothing is found, nothing extra shows.
 
 - **Which file.** The pair goes in the same machines' file on its OS: the Brewfile's pair in `configuration.dsc.yaml`,
   `Brewfile.work`'s in `configuration.work.dsc.yaml`, so only that profile's machines get it, even in a new repo that
@@ -173,8 +174,9 @@ Windows. The same goes for a WinGet package on a Mac or Linux. Each one can have
   found, above. What it finds is on the form, already picked: its name, id, publisher, homepage and why it matched. It
   goes in this OS's file for the same machines: a package from the Brewfile goes in `configuration.dsc.yaml`, one from
   `Brewfile.work` in `configuration.work.dsc.yaml`, whatever this machine's own profile is. The original stays where it
-  is, and nothing is written until `↵`. A wrong match: `/` searches, starting from the package's plain name. When the repo
-  lists the match already, the form says which file has it, and `↵` doesn't add it twice.
+  is, linked to the new one so the two show as one item, and nothing is written until `↵`. A wrong match: `/` searches,
+  starting from the package's plain name. When the repo lists the match already, the form says which file has it, and
+  `↵` writes only the link (`↵ link to cask "firefox"`); the same when you pick a package the repo lists in that search.
 - **Nothing found:** the search opens with the plain name typed in (`tursodatabase/tap/turso` is searched as `turso`,
   `Mozilla.Firefox` as `Firefox`), and says no package is clearly the same app: Git for Windows and Homebrew's `git`
   have different homepages, so you pick `git` yourself. When it couldn't look, it says so instead, since that isn't the
@@ -209,3 +211,38 @@ marks in one go, each in the file for its original's machines, and says how many
 without writing anything.
 
 A Mac App Store app, a tap, or a cask on Linux (which Homebrew checks there) isn't offered any of this.
+
+## Linked packages: one item for both OSes
+
+When a Homebrew package and a WinGet package are the same app, HermitCrab shows them as one item: on Windows the WinGet
+package, with its real state, and on a Mac or Linux the Homebrew one. The source column says it has both (`winget +
+brew` on Windows, `brew + winget` on a Mac), and the other OS's package has no row of its own, so it isn't counted under
+"can't check here". The detail pane names both, with the file each is in, and the homepage:
+
+```text
+homepage  aws.amazon.com/cli
+windows   winget Amazon.AWSCLI · configuration.dsc.yaml
+mac       brew "awscli" · Brewfile
+```
+
+The link is a comment on the Brewfile line, which `brew bundle` ignores and you can write or remove by hand:
+
+```ruby
+brew "awscli" # winget: Amazon.AWSCLI
+cask "firefox" # the browser; winget: Mozilla.Firefox
+```
+
+A comment already on the line stays: the link goes after it, behind a `;`. HermitCrab writes a link only when you've
+said the two are the same app: adding a package with its other OS's pair, `↵` then `e` on another OS's package, or `e`
+when the repo lists the match already, where `↵` writes only the link. It never links two packages because their names
+look alike. Nothing else in either file changes, Windows line endings stay, and like every change to the repo it's
+uncommitted until `s` saves it.
+
+The homepage comes from what's cached: Homebrew's index, and the WinGet manifests pairing fetched. On a machine that has
+never downloaded Homebrew's index, the pane fetches it once, in the background, and fills the homepage in when it lands;
+it never waits for it, and shows nothing if it can't. Removing a linked item asks whether to remove both or only this
+OS's ([Removing](/docs/removing/)).
+
+A link whose WinGet package isn't in the repo counts as none, and a WinGet package links to one Homebrew package: when
+two lines name it, the first is linked and the second shows on its own. `backend:winget` and `backend:brew` in the
+filter both find a linked item. The Spec tab still shows each file as it's written, with both lines marked.

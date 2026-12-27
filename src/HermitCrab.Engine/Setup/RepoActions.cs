@@ -50,6 +50,12 @@ public sealed record PackageAddition(PackageHit Package, PackageDestination Dest
 
     /// <summary>brew and WinGet only: the numbered setup stage that installs it, before the ordinary apply; null for none.</summary>
     public int? Stage { get; init; }
+
+    /// <summary>The other OS's package for the same app, which the person confirmed: the pair added with it, or the
+    /// package in the repo it's this OS's version of. The Brewfile line is linked to the WinGet package
+    /// (<see cref="PackageLinks"/>), so the two show as one. When the repo lists <see cref="Package"/> already, only the
+    /// link is written. A Homebrew package's counterpart is a WinGet one and the other way round; null for none.</summary>
+    public PackageRef? Counterpart { get; init; }
 }
 
 /// <summary>
@@ -72,17 +78,17 @@ public sealed partial class RepoActions(Workspace workspace)
     /// <summary>Packages a native file lists and the spec doesn't name: what a draft wrote, and what
     /// <see cref="LeaveOutAsync"/> can take out.</summary>
     public IReadOnlyList<CatalogItem> ListedPackages =>
-        [.. workspace.Items.Where(i => i.Kind == ItemKind.Package && i.Native is not null && !i.InSpec)];
+        [.. workspace.AllItems.Where(i => i.Kind == ItemKind.Package && i.Native is not null && !i.InSpec)];
 
     /// <summary>The spec repo holds at least one dotfile.</summary>
     public bool ManagesDotfiles => workspace.Items.Any(i => i.Kind == ItemKind.Dotfile);
 
     /// <summary>The ids the spec already has, which a new item's can't be.</summary>
-    public IReadOnlySet<string> SpecIds => workspace.Items.Where(i => i.InSpec).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
+    public IReadOnlySet<string> SpecIds => workspace.AllItems.Where(i => i.InSpec).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
 
     /// <summary>The setup stages to choose from: the suggested ones, and those the spec uses on any OS.</summary>
     public IReadOnlyList<SetupStage> Stages =>
-        SetupStages.With(workspace.Items.Where(i => i.InSpec && i.Item.Stage is not null).Select(i => (i.Item.Stage!.Value, i.Id)));
+        SetupStages.With(workspace.AllItems.Where(i => i.InSpec && i.Item.Stage is not null).Select(i => (i.Item.Stage!.Value, i.Id)));
 
     /// <summary>How many items this machine's last check found drifted, missing or unable to be checked, from its fleet
     /// file; null when it has never been checked here, as on a machine the repo was just cloned to.</summary>
@@ -113,7 +119,7 @@ public sealed partial class RepoActions(Workspace workspace)
             return new SetupResult($"{SpecLoader.FileName} names {named.Id} itself; take it out there first.");
         }
 
-        IReadOnlyList<SpecItem> spec = [.. workspace.Items.Where(i => i.InSpec).Select(i => i.Item)];
+        IReadOnlyList<SpecItem> spec = [.. workspace.AllItems.Where(i => i.InSpec).Select(i => i.Item)];
         foreach (var package in packages)
         {
             if (NeededBy(package, spec) is { Count: > 0 } dependents)
@@ -705,7 +711,7 @@ public sealed partial class RepoActions(Workspace workspace)
     /// (the catalog makes it one item for each profile that lists it).</summary>
     public string? AlreadyListed(PackageHit package, PackageDestination destination)
     {
-        if (PackageSearch.Listing(workspace.Items, package) is not { } listed)
+        if (PackageSearch.Listing(workspace.AllItems, package) is not { } listed)
         {
             return null;
         }
@@ -822,7 +828,8 @@ public sealed partial class RepoActions(Workspace workspace)
         var versions = new List<string>();
         foreach (var addition in additions)
         {
-            if (PackageRefusal(addition.Package, addition.Destination) is { } refused)
+            // One the repo lists already, with its other OS's package, is only linked to it.
+            if ((LinksOnly(addition) ? LinkRefusal(addition) : PackageRefusal(addition.Package, addition.Destination)) is { } refused)
             {
                 return new SetupResult(refused);
             }
@@ -846,7 +853,7 @@ public sealed partial class RepoActions(Workspace workspace)
         string? spec = null;
         var notesLeftOut = new List<string>();
         var (withNotes, withStages) = (0, 0);
-        foreach (var addition in additions.Where(a => !string.IsNullOrWhiteSpace(a.Note) || a.Stage is not null))
+        foreach (var addition in additions.Where(a => (!string.IsNullOrWhiteSpace(a.Note) || a.Stage is not null) && !LinksOnly(a)))
         {
             var (package, stage) = (addition.Package, addition.Stage);
             var id = package.Id;
@@ -898,7 +905,7 @@ public sealed partial class RepoActions(Workspace workspace)
         var miseSource = new Lazy<Task<string?>>(() => MiseConfigSourceAsync(ct));
         // mise tools last: each puts mise itself in the package file, and Homebrew's mise in the same list would then
         // find it there and add nothing.
-        foreach (var i in Enumerable.Range(0, additions.Count).OrderBy(i => additions[i].Package.Ref.Backend == PackageBackend.Mise))
+        foreach (var i in Enumerable.Range(0, additions.Count).Where(i => !LinksOnly(additions[i])).OrderBy(i => additions[i].Package.Ref.Backend == PackageBackend.Mise))
         {
             var (package, destination) = (additions[i].Package, additions[i].Destination);
             var id = package.Id;
@@ -926,8 +933,15 @@ public sealed partial class RepoActions(Workspace workspace)
             extras.AddRange(written.Skip(1).Concat(also));
         }
 
+        // The links, on the Brewfile lines as the packages above leave them.
+        var (linkProblem, links) = await LinkAsync(additions, writes, ct).ConfigureAwait(false);
+        if (linkProblem is not null)
+        {
+            return new SetupResult(linkProblem);
+        }
+
         // Against each file as the whole batch leaves it: a later package can make an earlier one's stage unreadable.
-        foreach (var addition in additions.Where(a => a.Stage is not null))
+        foreach (var addition in additions.Where(a => a.Stage is not null && !LinksOnly(a)))
         {
             if (StageProblem(addition.Package.Ref, addition.Destination.File, writes) is { } unstaged)
             {
@@ -945,8 +959,12 @@ public sealed partial class RepoActions(Workspace workspace)
             await Context.Transport.WriteFileAsync(specPath, spec, ct).ConfigureAwait(false);
         }
 
-        var summary = AddedSummary(additions, versions, (withNotes, withStages), extras, notesLeftOut, TargetOs);
-        return new SetupResult(null, marks.Count > 0 ? $"{summary} {MarkedSummary(marks, TargetOs)}" : summary);
+        var added = Enumerable.Range(0, additions.Count).Where(i => !LinksOnly(additions[i])).ToList();
+        var summary = LinkedSummary(added.Count == 0 ? ""
+            : AddedSummary([.. added.Select(i => additions[i])], [.. added.Select(i => versions[i])], (withNotes, withStages), extras, notesLeftOut, TargetOs), links);
+        return new SetupResult(null, marks.Count == 0 ? summary
+            : summary.Length == 0 ? MarkedSummary(marks, TargetOs)
+            : $"{summary} {MarkedSummary(marks, TargetOs)}");
     }
 
     // "Added brew "ripgrep" to Brewfile." for one; "Added 3 packages: brew "ripgrep", cask "firefox" to Brewfile;

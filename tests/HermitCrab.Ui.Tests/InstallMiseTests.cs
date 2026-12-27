@@ -124,6 +124,19 @@ public sealed class InstallMiseTests
         rig.Shell.Question.Commands.Should().Equal(Offer.Commands);
     }
 
+    /// <summary>An earlier HermitCrab's mise script, replaced: nothing is added, so the question doesn't say it is.</summary>
+    [TestMethod]
+    public async Task An_earlier_script_replaced_is_asked_as_an_update_not_an_addition()
+    {
+        var rig = await Build(offer: Offer with { Additions = [new MiseAddition(".chezmoiscripts/install-mise-tools.ps1.tmpl", "an earlier HermitCrab's script", Replaces: true)] });
+        rig.Select("mise");
+
+        await rig.Shell.HandleKeyAsync(KeyPress.Of('i'));
+
+        rig.Shell.Question!.Title.Should().Be("Update mise's install script and install mise?");
+        rig.Shell.Question.What.Should().Be("Replaces .chezmoiscripts/install-mise-tools.ps1.tmpl: an earlier HermitCrab's script");
+    }
+
     [TestMethod]
     public async Task An_offer_that_cant_be_carried_out_says_why_and_asks_nothing()
     {

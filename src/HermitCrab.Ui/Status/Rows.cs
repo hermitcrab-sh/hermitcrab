@@ -33,8 +33,15 @@ public sealed partial class ItemViewModel(CatalogItem item) : ObservableObject, 
 
     /// <summary>The design's "backend" column: the package manager, <c>chezmoi</c> for dotfiles, the check's own
     /// tool for settings (<c>hidutil</c>, <c>defaults</c>), who installs a toolchain (<c>fnm</c>, <c>official</c>), who
-    /// keeps a folder's place (<c>windows</c>, <c>dropbox</c>), and <c>you</c> for manual steps and wishes.</summary>
-    public string BackendLabel => Item.Kind switch
+    /// keeps a folder's place (<c>windows</c>, <c>dropbox</c>), and <c>you</c> for manual steps and wishes. A package linked
+    /// to another OS's (<see cref="CatalogItem.Linked"/>) has both, this OS's first: <c>winget + brew</c> on Windows,
+    /// <c>brew + winget</c> on a Mac.</summary>
+    public string BackendLabel => Item.Linked?.Item.Backend is { } other && Item.Kind == ItemKind.Package
+        ? $"{BackendName} + {other.ToString().ToLowerInvariant()}"
+        : BackendName;
+
+    /// <summary>This item's own backend, without a linked package's: what grouping by backend groups it under.</summary>
+    public string BackendName => Item.Kind switch
     {
         ItemKind.Package => Item.Item.Backend?.ToString().ToLowerInvariant() ?? "",
         ItemKind.Toolchain => Item.Item.Via is { } via ? RuntimeCatalog.ViaName(via) : "",
@@ -50,7 +57,8 @@ public sealed partial class ItemViewModel(CatalogItem item) : ObservableObject, 
         _ => "you",
     };
 
-    public string? Note => Item.Item.Note;
+    /// <summary>Its note in <c>hermitcrab.yaml</c>, else the linked package's.</summary>
+    public string? Note => Item.Item.Note ?? Item.Linked?.Item.Note;
 
     public bool IsTickable => Item.Kind is ItemKind.Manual or ItemKind.Wish;
 

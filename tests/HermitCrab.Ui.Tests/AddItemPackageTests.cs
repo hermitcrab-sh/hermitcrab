@@ -585,6 +585,18 @@ public sealed class AddItemPackageTests
     }
 
     [TestMethod]
+    public void The_homepage_follows_the_page_and_gives_way_to_it_short_of_room()
+    {
+        var ripgrep = new PackageHit(new PackageRef(PackageSourceKind.BrewFormula, "ripgrep"), "ripgrep") { Homepage = "https://github.com/BurntSushi/ripgrep" };
+        var details = new PackageDetails(ripgrep, HermitCrab.Engine.Transport.TargetOs.MacOS, "^o");
+
+        details.FitLink(80).Should().Be("formulae.brew.sh/formula/ripgrep · github.com/BurntSushi/ripgrep");
+        details.FitLink(50).Should().StartWith("formulae.brew.sh/formula/ripgrep · ").And.HaveLength(50).And.Contain("…");
+        details.FitLink(46).Should().Be("formulae.brew.sh/formula/ripgrep", "too little of the homepage would show");
+        details.FitLink(20).Should().HaveLength(20).And.Contain("…").And.NotContain("github");
+    }
+
+    [TestMethod]
     public async Task While_choosing_the_highlighted_choice_has_its_details_and_its_page_and_the_hint_says_how_to_open_it()
     {
         var rig = new ListRig();

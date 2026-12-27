@@ -84,6 +84,19 @@ install script and a config for it to render beside, since `jdx.mise` fails insi
 fix of that one item in the terminal pane, as **Set up this machine** does ([Where commands run](#where-commands-run)),
 and comes back to Settings so the backends are found afresh. It asks first, showing each file it will add or change and the exact commands.
 
+On Windows, without an administrator or Developer Mode, WinGet can't link mise into `%LOCALAPPDATA%\Microsoft\WinGet\Links`;
+it puts the package's own folder (`WinGet\Packages\jdx.mise_…\mise\bin`) on the user's PATH in the registry instead,
+which a script already running doesn't see. So mise's script looks in `~\.local\bin`, the Links folder and the
+registry's Machine and User PATH (expanded, after the script's own PATH) before it decides to install, and again
+after. winget's exit code counts only when mise still isn't found: a second run's `winget install` exits
+-1978335189 (nothing newer to install), which is no failure once mise is found. If WinGet says mise is installed and
+it still can't be found, the script says so, lists every folder it looked in, and fails. A repo whose script is exactly
+one an earlier HermitCrab wrote gets the current one when **i** installs mise, uncommitted, and the question says so; a
+script someone changed is left alone. Either way, when the apply fails but mise is then found on the PATH a new shell
+gets, the apply runs once more with that PATH, once only, and a failure with mise there says its tools failed rather
+than that mise wasn't installed. fnm's toolchain script, the other tool WinGet installs as a portable package, reads
+the registry's PATH the same way before it gives up, and HermitCrab's own checks look in both packages' folders too.
+
 ## The item kinds
 
 The spec (`hermitcrab.yaml`) lists seven kinds of item:
@@ -320,7 +333,7 @@ A toolchain says which tool owns a dev runtime on every machine:
 ```yaml
 - id: node
   kind: toolchain
-  runtime: node        # node, python, dotnet or rust
+  runtime: node        # node, python, dotnet, rust or go
   via: fnm             # mise, fnm (Node only) or official
   version: "24"        # quoted: unquoted, YAML turns 3.10 into 3.1
   default: true        # fnm only: the one fnm defaults to, where a machine has several
@@ -332,6 +345,12 @@ A toolchain says which tool owns a dev runtime on every machine:
   via: official
   installer: user      # where the choice has more than one installer; leave it out for the OS's default
   version: "10"
+
+- id: go-1.27
+  kind: toolchain
+  runtime: go
+  via: official        # or mise for per-project versions
+  version: "1.27"
 ```
 
 `os:` and `profiles:` work as on any item; an `os:` the choice isn't offered on is an error that says what is
@@ -348,14 +367,15 @@ shell command.
 | Python | `python` | | python.org's install manager, from its MSI (an administrator, once): `pymanager install --update` | python.org's `.pkg` (needs a password) |
 | .NET | `dotnet` | | WinGet `Microsoft.DotNet.SDK.<major>` | Microsoft's `.pkg` into `/usr/local/share/dotnet` (needs a password); `installer: user` for its `dotnet-install.sh`, per user into `~/.dotnet` |
 | Rust | `rust` | | WinGet `Rustlang.Rustup` (stable) | `rustup-init`, per user into `~/.cargo` |
+| Go | `go` | | go.dev MSI | go.dev `.pkg` |
 
-Official isn't offered on Linux yet, except the per-user .NET and Rust scripts, which run there as on a Mac.
+On Linux, the official choices are the Go archive and the per-user .NET and Rust scripts.
 
 **Where the choice lives.** Through mise, the toolchain *is* mise's `[tools]` entry: the catalog joins them, the mise
 backend checks it, and a fix writes mise's config and runs `mise install`, as for any mise tool. A different version in the
-spec and in mise's config is a load warning, since mise installs what its config says. Official on Windows is a
-`WinGetPackage` resource in the WinGet configuration, checked by `winget configure test`. fnm and the macOS installers are
-scripts that don't hold a version: they read `hermitcrab.yaml` when chezmoi renders them (`include "hermitcrab.yaml" |
+spec and in mise's config is a load warning, since mise installs what its config says. On Windows, official .NET and Rust use a
+`WinGetPackage` resource checked by `winget configure test`. Python and Go use installer scripts.
+Like fnm and the Unix installers, they read `hermitcrab.yaml` when chezmoi renders them (`include "hermitcrab.yaml" |
 fromYaml`) and install every toolchain there for their runtime and installer that applies to this OS and profile. So the
 spec stays the one place a version is written, and a new version changes what the script renders, which runs it again.
 Rendered with chezmoi v2.73.3; with no toolchain for it on a machine, a script renders empty and chezmoi skips it.
@@ -369,6 +389,7 @@ Rendered with chezmoi v2.73.3; with no toolchain for it on a machine, a script r
 | WinGet | `winget configure test` (the WinGet backend) | as any WinGet package |
 | Microsoft's `.pkg` | `/usr/local/share/dotnet/dotnet --list-sdks` | an SDK within the version · only other SDKs · no `dotnet` there |
 | dotnet-install | `~/.dotnet/dotnet --list-sdks` | an SDK within the version · only other SDKs · no `~/.dotnet/dotnet` |
+| Official Go | `go version` at the system location with `GOTOOLCHAIN=local` | requested version or patch within it · different version · no executable |
 | rustup | `~/.cargo/bin/rustup toolchain list` | a `stable-…` toolchain for `stable` · others only · no rustup |
 | nodejs.org `.pkg` | `pkgutil --pkg-info org.nodejs.node.pkg` | its version within the major · another major · no receipt |
 | python.org `.pkg` | `pkgutil --pkgs` (`org.python.Python.PythonFramework-3.14`) | that version's receipt · · none |
@@ -379,12 +400,14 @@ A version matches what asks for it or anything within it: `24` takes `24.16.0`, 
 
 **Other installs.** Then every other install of the runtime, whoever the choice is:
 
-- Homebrew's formulae and casks (`node`, `node@*`, `python@*`, `dotnet`, `dotnet@*`, cask `dotnet-sdk`, `rust`), from one
+- Homebrew's formulae and casks (`node`, `node@*`, `python@*`, `dotnet`, `dotnet@*`, cask `dotnet-sdk`, `rust`, `go`, `go@*`), from one
   `brew list --formula --versions` and one `--cask` for every toolchain;
 - mise's copies (`mise ls --installed --json`), and fnm's (`fnm list`), when they aren't the choice;
 - the catalog's other installs' probes: Microsoft's `.pkg` in `/usr/local/share/dotnet` beside `~/.dotnet`, rustup,
   the `.pkg` receipts, `C:\Program Files\nodejs`. SDKs in `/usr/local/share/dotnet` are Microsoft's `.pkg`'s only when
   pkgutil has a `com.microsoft.dotnet` receipt; with none they're named as something else's, with no removal guessed;
+- Go in `/usr/local/go` on macOS and Linux or `C:\Program Files\Go` on Windows. The check runs that copy's
+  `go version` with `GOTOOLCHAIN=local` so a project can't select a different version for the check;
 - copies on PATH (`which -a`, with where each link leads; `where.exe` on Windows) that none of those accounts for. A copy
   belongs to whoever's directory it's in, else to where its links lead: Homebrew's links on an Intel Mac lead into its
   Cellar, but a mise shim is a link to mise, which Homebrew may have installed. Apple's `/usr/bin/python3` stub and
@@ -422,6 +445,18 @@ machine has is its default without the field. The fnm script installs every one,
 The Enter menu's **Fix** (**Fix (install)** on a missing item), and "Set up this machine" (below), are different: they run with a terminal, the
 terminal pane ([Where commands run](#where-commands-run)), so there the installers do run, and ask.
 The per-user installers need no password, which is why they're the official choice where the vendor has one.
+
+**Official Go** installs one version for all users. Choose a release line (`"1.27"`) for its newest stable patch at
+install time, or pin a patch (`"1.27.2"`). Use separate OS or profile rules for different versions. The script chooses
+the amd64 or arm64 download from [Go's release list](https://go.dev/dl/?mode=json&include=all) and checks its SHA-256
+before installation. A fix needs a terminal and administrator rights.
+
+- macOS and Linux need `curl` and `jq`. The macOS package installs in `/usr/local/go`. Linux unpacks a fresh tree
+  before switching `/usr/local/go` to it. Each upgrade keeps the old tree under `/usr/local/.go.XXXXXXXX/previous`
+  and prints the exact path. After verifying the new version and saving any local files, remove that backup manually
+  to reclaim the space. Add `/usr/local/go/bin` to your Linux PATH.
+- Windows runs the MSI and checks `C:\Program Files\Go\bin\go.exe`. If the session can't show a UAC prompt,
+  run the install from an elevated terminal.
 
 **.NET on a Mac defaults to Microsoft's `.pkg`**, system-wide in `/usr/local/share/dotnet`, where IDEs
 like Rider look, and on PATH through `/etc/paths.d/dotnet`. Its script asks `builds.dotnet.microsoft.com/dotnet/Sdk/<channel>/latest.version`
@@ -496,9 +531,10 @@ installer they describe:
 | Node | fnm | Built for Node and fast; each project's `.nvmrc` or `.node-version` picks its version, with no password. mise suits a machine where mise already runs everything else; nodejs.org's `.pkg` is one version for everyone, and `npm -g` then needs `sudo`. |
 | Python | mise on macOS and Linux; official (the install manager) on Windows | mise gives a prebuilt CPython per user, no password, and a version per project. On Windows python.org's install manager is its own recommended way, per user, with `py` to pick a version. python.org's macOS `.pkg` needs a password for every update. |
 | Rust | official (rustup) | The Rust project's own installer, for toolchains, components and targets; mise runs rustup underneath anyway. |
+| Go | mise | One config works across macOS, Linux and Windows. Each project can select its own Go version. |
 
 The id it suggests is the runtime's with the version's major: `dotnet-10` for 10 or 10.0.100, `node-22`, `python-3.13`
-for 3.13.1 (`idParts` in the catalog says how many numbers make the major: two for Python and Rust). A version that
+for 3.13.1 (`idParts` in the catalog says how many numbers make the major: two for Python, Rust and Go). A version that
 isn't a number, such as `latest`, `lts` or `stable`, suggests the bare runtime, `dotnet`. When the spec has that id
 already the suggestion gets `-2`, `-3` and so on, since two items can't share one. It follows the runtime and version
 until you type an id of your own.
@@ -513,7 +549,8 @@ Adding writes everything the choice needs, worked out and checked before anythin
 - and fnm or mise themselves in the Brewfile (`brew "fnm"`) or the WinGet configuration (`Schniz.fnm`): this
   OS's file, created with its install script and `.chezmoiignore` line when the repo has none, and the other OS's when
   the repo has it. On Windows mise isn't put in the WinGet configuration: mise's own script installs it with a plain
-  `winget install --id jdx.mise` when it isn't there. Its package depends on the Visual C++ redistributable
+  `winget install --id jdx.mise` when it isn't there, after looking on the registry's PATH as well as WinGet's Links
+  folder (without an administrator, WinGet puts mise in its package's own folder and that on the PATH). Its package depends on the Visual C++ redistributable
   (`Microsoft.VCRedist.2015+.x64`, in winget-pkgs' `jdx.mise` 2026.12.0 manifest), and inside `winget configure` that
   failed on two fresh Windows Server 2025 VMs with 0x8A150110, `APPINSTALLER_CLI_ERROR_INSTALL_DEPENDENCIES` ("Failed to
   install package dependencies"), while a plain `winget install` worked. A repo that already lists `jdx.mise` in its
@@ -803,8 +840,9 @@ is used only when it installs here (`RepoActions.OtherOs` is null for it), and g
 result would, with the original, the match's publisher and homepage, and its reason, and with no other-OS pair offered:
 the original is that. Its file is this OS's for the same machines as the original's (`RepoActions.CounterpartDestination`,
 the same rule as a pair's): the shared file's package goes in the shared file, a profile's in that profile's file, whatever
-this machine's profile is. The original stays. When the repo lists the match already, the form says which file has it,
-and the add refuses it as any listed package. With no match the search opens on `Counterparts.PlainName` (a tap's
+this machine's profile is. The original stays, and the two are linked (below), so they show as one item. When the repo
+lists the match already, the form says which file has it, and ↵ writes only the link (`RepoActions.LinksOnly`); the same
+when the person picks a listed package in that search. With no match the search opens on `Counterparts.PlainName` (a tap's
 formula by its own name, a WinGet id without its publisher) and says no package is clearly the same app, or that it
 couldn't look; esc there closes the Add screen, since the form was never shown. What the person does while it looks wins:
 a search they open or a package they pick isn't replaced by a late answer.
@@ -846,6 +884,62 @@ couldn't look. Nothing is written until `a`, which sends the ready ones and the 
 together, so a refusal leaves every file as it was, and reports how many were found, to choose from, not found and
 skipped. Each counterpart goes in the file for its original's machines, so there's no For row. Opening the review puts
 What's next's step aside until HermitCrab starts again; `E` and the Enter menu still open it.
+
+### Linked packages: one item for both OSes
+
+A Homebrew package and a WinGet package for the same app are linked by a comment on the Brewfile line:
+
+```ruby
+brew "awscli" # winget: Amazon.AWSCLI
+```
+
+It's a comment because both files are other tools' and the spec loader refuses keys it doesn't know: `brew bundle`
+ignores it, and every version of HermitCrab still reads the file. `BrewfileParser` reads it into `NativeEntry.Link` with
+`PackageLinks.Read`: a `winget:` token anywhere in the line's comment (after other text, or after a `;`), its id only when
+it's written like a package name (`PackageRef.IsWritable`, at most 128 characters), since the file is untrusted. A `#`
+inside the quotes isn't a comment.
+
+**Reading.** `ItemCatalog.Build` folds each linked pair into one `CatalogItem`, given the OS it's for. On Windows the
+WinGet item is the item and the Homebrew one its `Linked`; on a Mac or Linux the other way round. So the item has this OS's
+real state, and the other OS's package has no row of its own and isn't counted under "can't check here". A link whose
+WinGet package isn't in the repo is no link. A WinGet package links to one Homebrew package: when two lines name it, the
+first wins and the second is an ordinary item. Item ids don't change, so the fleet file and `hermitcrab status` key the
+item as before; the folded item isn't checked, and `FleetState.WithResults` leaves it out.
+
+`Workspace.Items` is the listed set, one per app. `Workspace.AllItems` adds the linked items, for questions about what the
+repo holds: whether a package is listed (`RepoActions.AlreadyListed`, the search's marks), the specs that removing an
+item leaves, profiles, setup's Linux Homebrew and shell lines. `ForeignPackages` reads `Items`, so a linked Homebrew
+package isn't offered `e` on Windows.
+
+What shows it: the source column says both (`winget + brew` on Windows, `brew + winget` on a Mac), and `backend:` in the
+filter matches either. The detail pane lists each side with its file (`windows  winget Amazon.AWSCLI · configuration.dsc.yaml`,
+`mac  brew "awscli" · Brewfile`) and the homepage. `PackagePages` looks up the item's own page as before; when it has no
+site, it takes the linked side's from caches only (Homebrew's index, `winget-manifests.json`), so the pane never waits.
+On a machine that has never cached Homebrew's index (a freshly set-up PC, where only the search would fetch it), the
+lookup says so (`ItemPages.WantsBrewIndex`), and the pane starts `BrewIndexWarmer`: the search's own download and cache,
+in the background, at most once a session. When it lands, the pane looks the item up again and fills in the homepage,
+only if that item is still the one shown. A download that fails shows nothing and isn't tried again that session. WinGet
+manifests are never fetched for browsing: the ones pairing cached are enough. The Repo pane keeps both files and marks the other side's. The Spec tab still shows each file as
+written, with both sides' lines on the band. `status --json` adds `"linked": {id, backend, file}`.
+
+**Writing.** A link is written only from something the person confirmed (`PackageAddition.Counterpart`): a package added
+with its other OS's pair, on the form or in a list; `e` on another OS's package and ↵; or `e` when the repo lists the
+match already, where ↵ writes only the link. `RepoActions.AddPackagesAsync` writes links after the packages
+(`RepoActions.LinkAsync`), on the Brewfile line as the batch leaves it, so a failed link leaves every file as it was. Both
+packages have to be in the repo once the batch is written. In a batch a link is one to one, as the catalog reads it: when
+two rows share a pair, only the first is linked.
+
+`PackageLinks.WithLink` edits the line's text, never the file around it: with no comment it appends ` # winget: <id>`; a
+link already there gets the new id; any other comment keeps its text and gets `; winget: <id>` after it. CRLF stays CRLF.
+The result is read back (the same declarations, and only that line's link changed) before it's written, and never
+committed. `PackageLinks.WithoutLink` takes it off again, dropping the comment when the link was all it held.
+
+**Removing.** Removing a linked item asks which: `y` takes out only this OS's package, `b` both, and no is the default as
+ever; the question names the package that would stay. `RepoActions.RemoveAsync(item, withLinked)` works out every file
+first and writes all of them or none, as any removal does. With both, each side leaves its own file, and its spec entry
+if it has one. With only this OS's on Windows, the Brewfile line stays and loses its link (`PackageLinks.WithoutLink`,
+which keeps the rest of the comment and the line endings); on a Mac or Linux, the Brewfile line goes and the link with
+it. Either way the other OS's package is an item of its own again, and the summary says where it stays and for which OS.
 
 ## Item states
 
@@ -1588,6 +1682,8 @@ HermitCrab warns when they aren't ignored, and leaves them out of the item list.
 - **`Fixer`** turns drifted and missing items into `chezmoi apply` runs.
 - **`Uninstalls.For`** says how one installed package or toolchain comes off the machine; **`Uninstaller`** runs that,
   with the terminal, only when a person has confirmed it. Nothing else calls them.
+- **`PackageLinks`** reads and writes the `# winget:` comment that links a Brewfile line to a WinGet package;
+  **`ItemCatalog`** folds the two into one item, `CatalogItem.Linked`.
 - **`PackageSearch`** runs each **`IPackageSource`** (`BrewSearchSource`, `WingetSearchSource`, `MiseSearchSource`) at
   once and marks what the repo lists; **`RepoActions.AddPackageAsync`** writes what was picked.
 - **`FolderExclusions`** is `hermitcrab exclude` on a Mac: `tmutil` for backups, and **`MacSpotlightPrivacy`** for search.

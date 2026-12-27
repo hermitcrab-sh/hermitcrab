@@ -447,7 +447,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     {
         get
         {
-            var add = $"↵ add to {AddsTo}";
+            var add = LinkOnlyHint ?? $"↵ add to {AddsTo}";
             const string rest = "/ search again · tab move · esc cancel";
             return add.Length + " · ".Length + rest.Length <= HintColumns ? $"{add} · {rest}" : $"{add}\n{rest}";
         }

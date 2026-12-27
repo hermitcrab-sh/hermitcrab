@@ -41,7 +41,7 @@ public sealed class ToolchainSpecTests
     public void Each_part_it_lacks_is_an_error_that_says_what_it_can_be()
     {
         Errors(Parse("  - id: x\n    kind: toolchain\n")).Should().BeEquivalentTo(
-            "Item `x`: a toolchain needs a `runtime`: node, python, dotnet or rust.",
+            "Item `x`: a toolchain needs a `runtime`: node, python, dotnet, rust or go.",
             "Item `x`: a toolchain needs `via`, who installs it: mise, fnm or official.",
             "Item `x`: a toolchain needs a `version`, such as \"24\".");
     }
@@ -49,8 +49,8 @@ public sealed class ToolchainSpecTests
     [TestMethod]
     public void A_runtime_or_installer_nobody_knows_is_refused()
     {
-        Errors(Parse("  - id: x\n    kind: toolchain\n    runtime: go\n    via: mise\n    version: \"1.25\"\n"))
-            .Should().Equal("Item `x`: `runtime` is `go`; expected one of: node, python, dotnet, rust.");
+        Errors(Parse("  - id: x\n    kind: toolchain\n    runtime: ruby\n    via: mise\n    version: \"3.4\"\n"))
+            .Should().Equal("Item `x`: `runtime` is `ruby`; expected one of: node, python, dotnet, rust, go.");
         Errors(Parse("  - id: x\n    kind: toolchain\n    runtime: node\n    via: nvm\n    version: \"24\"\n"))
             .Should().Equal("Item `x`: `via` is `nvm`; expected one of: mise, fnm, official.");
     }
@@ -99,6 +99,18 @@ public sealed class ToolchainSpecTests
             .Should().Equal("Item `n`: Node.js through the official installer isn't offered on Windows; there it's mise or fnm.");
         Errors(Parse("  - id: d\n    kind: toolchain\n    runtime: dotnet\n    via: official\n    installer: user\n    version: \"10\"\n    os: windows\n"))
             .Should().Equal("Item `d`: .NET SDK through the official installer (user) isn't offered on Windows; there it's mise or official.");
+    }
+
+    [TestMethod]
+    public void Official_go_has_one_numeric_version_per_machine()
+    {
+        const string First = "  - id: go\n    kind: toolchain\n    runtime: go\n    via: official\n    version: \"1.27\"\n    os: linux\n    profiles: home\n";
+        const string Second = "  - id: other\n    kind: toolchain\n    runtime: go\n    via: official\n    version: \"1.26.4\"\n";
+
+        Errors(Parse(First + Second)).Should().ContainSingle().Which.Should().Contain("same system Go installation");
+        Errors(Parse(First + Second + "    profiles: work\n")).Should().BeEmpty();
+        Errors(Parse(First + Second + "    os: windows\n")).Should().BeEmpty();
+        Errors(Parse(First.Replace("1.27", "latest", StringComparison.Ordinal))).Should().ContainSingle().Which.Should().Contain("release line");
     }
 
     private const string TwoFnm = """

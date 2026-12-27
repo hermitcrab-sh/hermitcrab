@@ -13,7 +13,7 @@ public sealed class RuntimeCatalogTests
     [TestMethod]
     public void Mise_installs_every_runtime_fnm_only_node_and_official_means_each_oss_own_installer()
     {
-        RuntimeCatalog.All.Select(r => r.Id).Should().Equal("node", "python", "dotnet", "rust");
+        RuntimeCatalog.All.Select(r => r.Id).Should().Equal("node", "python", "dotnet", "rust", "go");
         Find("node").Offered(TargetOs.MacOS).Should().Equal(ToolchainInstaller.Mise, ToolchainInstaller.Fnm, ToolchainInstaller.Official);
         Find("node").Offered(TargetOs.Linux).Should().Equal(ToolchainInstaller.Mise, ToolchainInstaller.Fnm);
         Find("node").Offered(TargetOs.Windows).Should().Equal(ToolchainInstaller.Mise, ToolchainInstaller.Fnm);
@@ -113,6 +113,7 @@ public sealed class RuntimeCatalogTests
     [DataRow("python", "3.13.1", "python-3.13")]
     [DataRow("python", "3", "python-3")]
     [DataRow("rust", "1.83.0", "rust-1.83")]
+    [DataRow("go", "1.26.4", "go-1.26")]
     [DataRow("dotnet", "latest", "dotnet")]
     [DataRow("node", "lts", "node")]
     [DataRow("rust", "stable", "rust")]

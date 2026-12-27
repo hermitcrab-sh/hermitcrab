@@ -88,13 +88,16 @@ public sealed class RepoActionsToolchainTests
     }
 
     [TestMethod]
-    public async Task With_no_mise_config_anywhere_one_is_started_with_just_this_tool()
+    [DataRow("node", "24")]
+    [DataRow("go", "1.26")]
+    public async Task With_no_mise_config_anywhere_one_is_started_with_just_this_tool(string runtime, string version)
     {
         var transport = Repo();
 
-        (await Build(transport).AddToolchainAsync("node", ToolchainInstaller.Mise, "24")).Problem.Should().BeNull();
+        (await Build(transport).AddToolchainAsync(runtime, ToolchainInstaller.Mise, version)).Problem.Should().BeNull();
 
-        transport.Files["/repo/dot_config/mise/config.toml"].Should().Be("[tools]\nnode = \"24\"\n");
+        Loaded(transport).Should().BeEquivalentTo(new { Runtime = runtime, Via = ToolchainInstaller.Mise, Version = version });
+        transport.Files["/repo/dot_config/mise/config.toml"].Should().Be($"[tools]\n{runtime} = \"{version}\"\n");
     }
 
     [TestMethod]
@@ -168,6 +171,24 @@ public sealed class RepoActionsToolchainTests
         result.Summary.Should().Contain("The Python install manager comes from an MSI an administrator installs once:")
             .And.Contain("Your shell needs %LocalAppData%\\Python\\bin on your user PATH");
         SpecLoader.Parse(transport.Files["/repo\\hermitcrab.yaml"]).Spec!.Items.Single().Os.Should().Equal(TargetOs.Windows);
+    }
+
+    [TestMethod]
+    [DataRow(TargetOs.MacOS, "/repo/", "install-go-official.sh.tmpl")]
+    [DataRow(TargetOs.Linux, "/repo/", "install-go-official.sh.tmpl")]
+    [DataRow(TargetOs.Windows, "/repo\\", "install-go-msi.ps1.tmpl")]
+    public async Task Official_go_writes_the_script_and_an_os_specific_spec(TargetOs os, string root, string script)
+    {
+        var transport = new FakeTransport().WithFile(root + "hermitcrab.yaml", "items: []\n");
+
+        var result = await Build(transport, os).AddToolchainAsync("go", ToolchainInstaller.Official, "1.27");
+
+        result.Problem.Should().BeNull();
+        var item = SpecLoader.Parse(transport.Files[root + "hermitcrab.yaml"]).Spec!.Items.Single();
+        item.Os.Should().Equal(os);
+        item.Via.Should().Be(ToolchainInstaller.Official);
+        transport.Files.Keys.Should().ContainSingle(k => k.EndsWith(script, StringComparison.Ordinal));
+        transport.Files.Should().HaveCount(2);
     }
 
     [TestMethod]

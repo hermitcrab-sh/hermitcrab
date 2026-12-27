@@ -156,12 +156,12 @@ public sealed class AddItemCounterpartTests
         rig.Form.Package!.Ref.Should().Be(new PackageRef(PackageSourceKind.Winget, "Mozilla.Firefox"));
         rig.Form.Title.Should().Be("Find firefox's Windows version");
         rig.Form.ShowsCounterpart.Should().BeTrue();
-        rig.Form.CounterpartFor.Should().Be("Beside cask \"firefox\" in Brewfile, which stays as it is");
+        rig.Form.CounterpartFor.Should().Be("Beside cask \"firefox\" in Brewfile, and linked to it");
         rig.Form.CounterpartDetail.Should().Be("by Mozilla · www.mozilla.org/firefox");
         rig.Form.CounterpartWhy.Should().Be("The same name, and both come from mozilla.org.");
         rig.Form.ShowsPair.Should().BeFalse("the original is the other OS's package: there's no pair to offer");
         rig.Pairs.Asked.Should().ContainSingle("only the original is looked up");
-        rig.Form.PackageWrites.Should().Be("Writes Mozilla.Firefox (from winget) to configuration.dsc.yaml.");
+        rig.Form.PackageWrites.Should().Be("Writes Mozilla.Firefox (from winget) to configuration.dsc.yaml. Links them (# winget: Mozilla.Firefox).");
         rig.File("configuration.dsc.yaml").Should().Be(GitOnly, "nothing is written before ↵");
 
         await rig.Form.AddAsync();
@@ -169,7 +169,7 @@ public sealed class AddItemCounterpartTests
         rig.Form.Problem.Should().BeNull();
         rig.Finished.Single().Should().StartWith("Added Mozilla.Firefox (from winget) to configuration.dsc.yaml.");
         WingetConfigurationParser.Parse(rig.File("configuration.dsc.yaml")!).Packages.Select(p => p.PackageId).Should().Equal("Git.Git", "Mozilla.Firefox");
-        rig.File("Brewfile").Should().Be("cask \"firefox\"\nbrew \"tmux\"\n", "the original stays");
+        rig.File("Brewfile").Should().Be("cask \"firefox\" # winget: Mozilla.Firefox\nbrew \"tmux\"\n", "the original stays, with only the link added to its line");
     }
 
     [TestMethod]
@@ -180,10 +180,10 @@ public sealed class AddItemCounterpartTests
         await rig.FindAsync("Mozilla.Firefox");
 
         rig.Form.Package!.Ref.Should().Be(new PackageRef(PackageSourceKind.BrewCask, "firefox"));
-        rig.Form.CounterpartFor.Should().Be("Beside Mozilla.Firefox in configuration.dsc.yaml, which stays as it is");
+        rig.Form.CounterpartFor.Should().Be("Beside Mozilla.Firefox in configuration.dsc.yaml, and linked to it");
         rig.Form.CounterpartFor!.Length.Should().BeLessThanOrEqualTo(AddItemViewModel.HintColumns, "it fits the form at 80 columns");
         rig.Form.CounterpartDetail.Should().Be("www.mozilla.org/firefox", "Homebrew doesn't say who publishes");
-        rig.Form.PackageWrites.Should().Be("Writes cask \"firefox\" to Brewfile.");
+        rig.Form.PackageWrites.Should().Be("Writes cask \"firefox\" to Brewfile. Links them (# winget: Mozilla.Firefox).");
     }
 
     /// <summary>With no match the search opens on the plain name and says so plainly, offering the mark; a tap's
@@ -205,7 +205,7 @@ public sealed class AddItemCounterpartTests
 
         rig.Form.CounterpartWhy.Should().Be("picked from the search");
         rig.Form.CounterpartDetail.Should().BeNull();
-        rig.Form.PackageWrites.Should().Be("Writes Turso.TursoCLI (from winget) to configuration.dsc.yaml.");
+        rig.Form.PackageWrites.Should().Be("Writes Turso.TursoCLI (from winget) to configuration.dsc.yaml. Links them (# winget: Turso.TursoCLI).");
     }
 
     /// <summary>Offline, it says it couldn't look rather than that there's no match.</summary>
@@ -315,31 +315,58 @@ public sealed class AddItemCounterpartTests
     public async Task A_profiles_package_has_its_match_go_in_that_profiles_file()
     {
         var rig = new Rig(TargetOs.Windows, [Cask("firefox", file: "Brewfile.work", profile: "work")], profile: "home", profiles: ["home", "work"]);
+        rig.Transport.WithFile(rig.Path("Brewfile.work"), "cask \"firefox\"\n");
 
         await rig.FindAsync("firefox");
 
         (rig.Form.Destination!.Value as PackageDestination).Should().Be(new PackageDestination("configuration.work.dsc.yaml", "work", ThisMachine: false));
-        rig.Form.PackageWrites.Should().Be("Writes Mozilla.Firefox (from winget) to configuration.work.dsc.yaml. Nothing is installed here: it's for work machines.");
+        rig.Form.PackageWrites.Should().Be("Writes Mozilla.Firefox (from winget) to configuration.work.dsc.yaml. Nothing is installed here: it's for work machines. Links them (# winget: Mozilla.Firefox).");
         await rig.Form.AddAsync();
 
         WingetConfigurationParser.Parse(rig.File("configuration.work.dsc.yaml")!).Packages.Single().PackageId.Should().Be("Mozilla.Firefox");
         WingetConfigurationParser.Parse(rig.File("configuration.dsc.yaml")!).Packages.Select(p => p.PackageId).Should().Equal("Git.Git");
+        rig.File("Brewfile.work").Should().Contain("cask \"firefox\" # winget: Mozilla.Firefox", "the link goes on the original's own line");
     }
 
-    /// <summary>Already in the repo: it says which file, and ↵ doesn't add it twice.</summary>
+    /// <summary>Already in the repo: it says which file, and ↵ links the two rather than adding it twice, for a package
+    /// added before links were written.</summary>
     [TestMethod]
-    public async Task A_match_the_repo_lists_already_says_which_file_and_is_not_added_twice()
+    public async Task A_match_the_repo_lists_already_is_offered_as_a_link_and_enter_writes_only_the_link()
     {
         var listed = new CatalogItem(new SpecItem("Mozilla.Firefox", ItemKind.Package) { Backend = PackageBackend.Winget }, new NativeEntry("Mozilla.Firefox"));
         var rig = new Rig(TargetOs.Windows, [Cask("firefox"), listed]);
 
         await rig.FindAsync("firefox");
 
-        rig.Form.Problem.Should().Be("Mozilla.Firefox is already in configuration.dsc.yaml.");
+        rig.Form.Problem.Should().BeNull("it isn't refused");
+        rig.Form.LinksOnly.Should().BeTrue();
+        rig.Form.PackageWrites.Should().Be(
+            "Mozilla.Firefox is already in configuration.dsc.yaml: ↵ links it to cask \"firefox\" in Brewfile, writing only cask \"firefox\" # winget: Mozilla.Firefox.");
+        rig.Form.Hint.Should().StartWith("↵ link to cask \"firefox\" · ");
         await rig.Form.AddAsync();
 
-        rig.Finished.Should().BeEmpty();
-        rig.Form.Problem.Should().Be("Mozilla.Firefox is already in configuration.dsc.yaml.");
+        rig.Finished.Single().Should().Be("Linked cask \"firefox\" in Brewfile to Mozilla.Firefox, so the two show as one.");
+        rig.File("configuration.dsc.yaml").Should().Be(GitOnly, "nothing is added twice");
+        rig.File("Brewfile").Should().Be("cask \"firefox\" # winget: Mozilla.Firefox\nbrew \"tmux\"\n");
+    }
+
+    /// <summary>The same when the person picks a listed package from the search.</summary>
+    [TestMethod]
+    public async Task Picking_a_listed_package_in_the_search_links_it_too()
+    {
+        var listed = new CatalogItem(new SpecItem("Turso.TursoCLI", ItemKind.Package) { Backend = PackageBackend.Winget }, new NativeEntry("Turso.TursoCLI"));
+        var rig = new Rig(TargetOs.Windows, [Formula("tursodatabase/tap/turso"), listed]);
+        rig.Transport.WithFile(rig.Path("Brewfile"), "brew \"tursodatabase/tap/turso\"\n");
+
+        await rig.FindAsync("tursodatabase/tap/turso");
+        await rig.Form.UseResultAsync();
+
+        rig.Form.Problem.Should().BeNull();
+        rig.Form.LinksOnly.Should().BeTrue();
+        await rig.Form.AddAsync();
+
+        rig.Form.Problem.Should().BeNull();
+        rig.File("Brewfile").Should().Be("brew \"tursodatabase/tap/turso\" # winget: Turso.TursoCLI\n");
         rig.File("configuration.dsc.yaml").Should().Be(GitOnly);
     }
 

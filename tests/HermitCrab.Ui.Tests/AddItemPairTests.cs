@@ -221,7 +221,7 @@ public sealed class AddItemPairTests
 
         rig.Form.PairOn.Should().BeTrue();
         rig.Form.Hint.Should().Be("space or ←→ leave it out · tab move · ↵ add · esc cancel");
-        rig.Form.PackageWrites.Should().Be("Writes cask \"firefox\" to Brewfile and Mozilla.Firefox (from winget) to configuration.dsc.yaml, each with the note and stage in hermitcrab.yaml.");
+        rig.Form.PackageWrites.Should().Be("Writes cask \"firefox\" to Brewfile and Mozilla.Firefox (from winget) to configuration.dsc.yaml, each with the note and stage in hermitcrab.yaml. Links them (# winget: Mozilla.Firefox).");
         rig.Form.Focus = AddItemField.Note;
         rig.Form.Hint.Should().Be("↵ add to Brewfile and configuration.dsc.yaml\n/ search again · tab move · esc cancel", "both files are too long for one line with the rest");
 
@@ -229,8 +229,9 @@ public sealed class AddItemPairTests
 
         rig.Form.Problem.Should().BeNull();
         rig.Finished.Single().Should().StartWith("Added 2 packages: cask \"firefox\" to Brewfile; Mozilla.Firefox (from winget) to configuration.dsc.yaml, with 2 notes and 2 stages in hermitcrab.yaml.")
-            .And.EndWith("firefox shows as missing until f installs it. Mozilla.Firefox is for Windows, so nothing installs it here.");
-        rig.File("Brewfile").Should().Be("brew \"git\"\ncask \"firefox\"\n");
+            .And.EndWith("firefox shows as missing until f installs it. Mozilla.Firefox is for Windows, so nothing installs it here. "
+                + "Linked cask \"firefox\" in Brewfile to Mozilla.Firefox, so the two show as one.");
+        rig.File("Brewfile").Should().Be("brew \"git\"\ncask \"firefox\" # winget: Mozilla.Firefox\n");
         WingetConfigurationParser.Parse(rig.File("configuration.dsc.yaml")!).Packages.Single().PackageId.Should().Be("Mozilla.Firefox");
         SpecLoader.Parse(rig.File("hermitcrab.yaml")!).Spec!.Items.Select(i => (i.Id, i.Stage, i.Note)).Should().Equal(("firefox", 20, "Browser"), ("Mozilla.Firefox", 20, "Browser"));
     }
@@ -311,14 +312,15 @@ public sealed class AddItemPairTests
         rig.Form.PairBlocked.Should().BeFalse();
         rig.Form.TogglePair();
         rig.Form.PairOn.Should().BeTrue();
-        rig.Form.PackageWrites.Should().Be("Writes cask \"firefox\" to Brewfile.work and Mozilla.Firefox (from winget) to configuration.work.dsc.yaml.");
+        rig.Form.PackageWrites.Should().Be("Writes cask \"firefox\" to Brewfile.work and Mozilla.Firefox (from winget) to configuration.work.dsc.yaml. Links them (# winget: Mozilla.Firefox).");
         rig.Form.Hint.Should().Be("↵ add to Brewfile.work and configuration.work.dsc.yaml\n/ search again · tab move · esc cancel", "too long for one line, it breaks between keys");
 
         await rig.Form.AddAsync();
 
         rig.Form.Problem.Should().BeNull();
         rig.Finished.Single().Should().Be("Added 2 packages: cask \"firefox\" to Brewfile.work; Mozilla.Firefox (from winget) to configuration.work.dsc.yaml. "
-            + "firefox shows as missing until f installs it. Mozilla.Firefox is for work machines on Windows, so nothing installs it here.");
+            + "firefox shows as missing until f installs it. Mozilla.Firefox is for work machines on Windows, so nothing installs it here. "
+            + "Linked cask \"firefox\" in Brewfile.work to Mozilla.Firefox, so the two show as one.");
         WingetConfigurationParser.Parse(rig.File("configuration.work.dsc.yaml")!).Packages.Single().PackageId.Should().Be("Mozilla.Firefox");
         rig.File("configuration.dsc.yaml").Should().BeNull("a shared configuration would give it to every machine");
         rig.File(".chezmoiscripts/run_onchange_before_install-packages.ps1.tmpl").Should().Contain("{{ if stat (joinPath .chezmoi.sourceDir \"configuration.dsc.yaml\") -}}",
@@ -337,12 +339,13 @@ public sealed class AddItemPairTests
         rig.Form.Hint.Should().Be("↵ add to configuration.standard.dsc.yaml\n/ search again · tab move · esc cancel", "as reported at 110 columns, cut off on one line");
         rig.Form.PairBlocked.Should().BeFalse();
         rig.Form.TogglePair();
-        rig.Form.PackageWrites.Should().Be("Writes Mozilla.Firefox (from winget) to configuration.standard.dsc.yaml and cask \"firefox\" to Brewfile.standard.");
+        rig.Form.PackageWrites.Should().Be("Writes Mozilla.Firefox (from winget) to configuration.standard.dsc.yaml and cask \"firefox\" to Brewfile.standard. Links them (# winget: Mozilla.Firefox).");
 
         await rig.Form.AddAsync();
 
-        rig.Finished.Single().Should().EndWith("firefox is for standard machines on macOS, so nothing installs it here.");
-        rig.File("Brewfile.standard").Should().Be("cask \"firefox\"\n");
+        rig.Finished.Single().Should().Contain("firefox is for standard machines on macOS, so nothing installs it here.")
+            .And.EndWith("Linked cask \"firefox\" in Brewfile.standard to Mozilla.Firefox, so the two show as one.");
+        rig.File("Brewfile.standard").Should().Be("cask \"firefox\" # winget: Mozilla.Firefox\n");
         rig.File("Brewfile").Should().BeNull();
     }
 
@@ -383,7 +386,7 @@ public sealed class AddItemPairTests
 
         rig.Form.PairBlocked.Should().BeFalse();
         rig.Form.TogglePair();
-        rig.Form.PackageWrites.Should().Be("Writes cask \"firefox\" to Brewfile and Mozilla.Firefox (from winget) to configuration.dsc.yaml.");
+        rig.Form.PackageWrites.Should().Be("Writes cask \"firefox\" to Brewfile and Mozilla.Firefox (from winget) to configuration.dsc.yaml. Links them (# winget: Mozilla.Firefox).");
         rig.Form.MoveChoice(1);
         await rig.Form.Pairing;
         rig.Form.PairOn.Should().BeFalse("back on work's file it can't go in, so it's off again");
@@ -397,10 +400,11 @@ public sealed class AddItemPairTests
         await rig.Form.Pairing;
         rig.Form.TogglePair();
 
-        rig.Form.PackageWrites.Should().Be("Writes cask \"firefox\" to Brewfile.work and Mozilla.Firefox (from winget) to configuration.work.dsc.yaml.");
+        rig.Form.PackageWrites.Should().Be("Writes cask \"firefox\" to Brewfile.work and Mozilla.Firefox (from winget) to configuration.work.dsc.yaml. Links them (# winget: Mozilla.Firefox).");
         await rig.Form.AddAsync();
 
-        rig.Finished.Single().Should().EndWith("Mozilla.Firefox is for work machines on Windows, so nothing installs it here.");
+        rig.Finished.Single().Should().Contain("Mozilla.Firefox is for work machines on Windows, so nothing installs it here.")
+            .And.EndWith("Linked cask \"firefox\" in Brewfile.work to Mozilla.Firefox, so the two show as one.");
         WingetConfigurationParser.Parse(rig.File("configuration.work.dsc.yaml")!).Packages.Single().PackageId.Should().Be("Mozilla.Firefox");
     }
 
@@ -417,14 +421,15 @@ public sealed class AddItemPairTests
         rig.Form.PairDetail.Should().Be("www.mozilla.org/firefox", "Homebrew doesn't say who publishes");
         rig.Form.PairOn.Should().BeFalse();
         rig.Form.TogglePair();
-        rig.Form.PackageWrites.Should().Be("Writes Mozilla.Firefox (from winget) to configuration.dsc.yaml and cask \"firefox\" to Brewfile.");
+        rig.Form.PackageWrites.Should().Be("Writes Mozilla.Firefox (from winget) to configuration.dsc.yaml and cask \"firefox\" to Brewfile. Links them (# winget: Mozilla.Firefox).");
 
         await rig.Form.AddAsync();
 
         rig.Form.Problem.Should().BeNull();
         rig.Finished.Single().Should().Be("Added 2 packages: Mozilla.Firefox (from winget) to configuration.dsc.yaml; cask \"firefox\" to Brewfile. "
-            + "Mozilla.Firefox shows as missing until f installs it. firefox is for macOS, so nothing installs it here.");
-        rig.File("Brewfile").Should().Be("brew \"git\"\ncask \"firefox\"\n");
+            + "Mozilla.Firefox shows as missing until f installs it. firefox is for macOS, so nothing installs it here. "
+            + "Linked cask \"firefox\" in Brewfile to Mozilla.Firefox, so the two show as one.");
+        rig.File("Brewfile").Should().Be("brew \"git\"\ncask \"firefox\" # winget: Mozilla.Firefox\n");
     }
 
     [TestMethod]
@@ -491,7 +496,9 @@ public sealed class AddItemPairTests
         await list.AddAsync();
 
         rig.Finished.Single().Should().StartWith("Added 5 packages: cask \"firefox\", brew \"jq\" to Brewfile; Mozilla.Firefox (from winget), jqlang.jq (from winget) to configuration.dsc.yaml; usage = \"latest\" to mise's config.")
-            .And.EndWith("Mozilla.Firefox and jqlang.jq are for Windows, so nothing installs them here.");
+            .And.Contain("Mozilla.Firefox and jqlang.jq are for Windows, so nothing installs them here.")
+            .And.EndWith("Linked cask \"firefox\" in Brewfile to Mozilla.Firefox; brew \"jq\" in Brewfile to jqlang.jq, so each pair shows as one.");
+        rig.File("Brewfile").Should().Contain("cask \"firefox\" # winget: Mozilla.Firefox").And.Contain("brew \"jq\" # winget: jqlang.jq");
         WingetConfigurationParser.Parse(rig.File("configuration.dsc.yaml")!).Packages.Select(p => p.PackageId).Should().Equal("Mozilla.Firefox", "jqlang.jq");
     }
 
@@ -512,7 +519,8 @@ public sealed class AddItemPairTests
 
         await list.AddAsync();
 
-        rig.Finished.Single().Should().EndWith("Mozilla.Firefox is for work machines on Windows, so nothing installs it here.");
+        rig.Finished.Single().Should().Contain("Mozilla.Firefox is for work machines on Windows, so nothing installs it here.")
+            .And.EndWith("Linked cask \"firefox\" in Brewfile.work to Mozilla.Firefox, so the two show as one.");
         WingetConfigurationParser.Parse(rig.File("configuration.work.dsc.yaml")!).Packages.Single().PackageId.Should().Be("Mozilla.Firefox");
         rig.File("configuration.dsc.yaml").Should().BeNull();
     }
@@ -541,7 +549,7 @@ public sealed class AddItemPairTests
         list.ToggleAllPairs();
         await list.AddAsync();
 
-        rig.File("Brewfile").Should().EndWith("cask \"firefox\"\n");
+        rig.File("Brewfile").Should().EndWith("cask \"firefox\" # winget: Mozilla.Firefox\n");
         WingetConfigurationParser.Parse(rig.File("configuration.dsc.yaml")!).Packages.Single().PackageId.Should().Be("Mozilla.Firefox");
     }
 
@@ -572,7 +580,7 @@ public sealed class AddItemPairTests
 
         list.Problem.Should().BeNull("the pair isn't handed over twice, which AddPackagesAsync refuses");
         rig.Finished.Single().Should().StartWith("Added 3 packages: ");
-        rig.File("Brewfile").Should().Be("brew \"git\"\nbrew \"docker\"\ncask \"docker-desktop\"\n");
+        rig.File("Brewfile").Should().Be("brew \"git\"\nbrew \"docker\" # winget: Docker.DockerDesktop\ncask \"docker-desktop\"\n", "a link is one to one, so only the first row is linked to the pair");
         WingetConfigurationParser.Parse(rig.File("configuration.dsc.yaml")!).Packages.Select(p => p.PackageId).Should().Equal("Git.Git", "Docker.DockerDesktop");
     }
 
@@ -597,7 +605,7 @@ public sealed class AddItemPairTests
         await list.AddAsync();
 
         list.Problem.Should().BeNull();
-        rig.File("Brewfile").Should().Be("brew \"git\"\ncask \"docker-desktop\"\n");
+        rig.File("Brewfile").Should().Be("brew \"git\"\ncask \"docker-desktop\" # winget: Docker.DockerDesktop\n");
         WingetConfigurationParser.Parse(rig.File("configuration.dsc.yaml")!).Packages.Select(p => p.PackageId).Should().Equal("Git.Git", "Docker.DockerDesktop");
     }
 
@@ -615,7 +623,7 @@ public sealed class AddItemPairTests
         await list.AddAsync();
 
         list.Problem.Should().BeNull();
-        rig.File("Brewfile").Should().Be("brew \"git\"\ncask \"docker-desktop\"\n");
+        rig.File("Brewfile").Should().Be("brew \"git\"\ncask \"docker-desktop\" # winget: Docker.DockerDesktop\n");
         WingetConfigurationParser.Parse(rig.File("configuration.dsc.yaml")!).Packages.Select(p => p.PackageId).Should().Equal("Git.Git", "Docker.DockerDesktop", "Docker.DockerCLI");
     }
 
@@ -632,7 +640,8 @@ public sealed class AddItemPairTests
         await list.AddAsync();
 
         list.Problem.Should().BeNull();
-        rig.Finished.Single().Should().EndWith("firefox is for macOS, so nothing installs it here.");
-        rig.File("Brewfile").Should().Be("brew \"git\"\ncask \"firefox\"\n");
+        rig.Finished.Single().Should().Contain("firefox is for macOS, so nothing installs it here.")
+            .And.EndWith("Linked cask \"firefox\" in Brewfile to Mozilla.Firefox, so the two show as one.");
+        rig.File("Brewfile").Should().Be("brew \"git\"\ncask \"firefox\" # winget: Mozilla.Firefox\n");
     }
 }

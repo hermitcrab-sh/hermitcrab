@@ -1,4 +1,5 @@
 using System.Text;
+using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
 
@@ -161,6 +162,14 @@ public static class ToolchainScripts
         text.Append("}\n");
         if (script.Needs is { } needs)
         {
+            // A tool WinGet installs as a portable package (fnm) is in its Links folder only where WinGet could link it
+            // there; elsewhere its package folder is on the registry's PATH, which this script, started before, lacks.
+            var portable = script.SearchPathWindows.Contains(WingetLinks);
+            if (portable)
+            {
+                text.Append(WindowsScriptPath.Function).Append('\n');
+            }
+
             void Search()
             {
                 foreach (var dir in script.SearchPathWindows)
@@ -169,6 +178,11 @@ public static class ToolchainScripts
                         .Replace("{programfiles}", "$env:ProgramFiles", StringComparison.Ordinal)
                         .Replace("{home}", "$HOME", StringComparison.Ordinal);
                     text.Append($"if (-not (Get-Command {needs} -ErrorAction SilentlyContinue)) {{ $env:PATH = \"{path};$env:PATH\" }}\n");
+                }
+
+                if (portable)
+                {
+                    text.Append($"if (-not (Get-Command {needs} -ErrorAction SilentlyContinue)) {{ Add-RegistryPath }}\n");
                 }
             }
 
@@ -182,12 +196,22 @@ public static class ToolchainScripts
             text.Append($"if (-not (Get-Command {needs} -ErrorAction SilentlyContinue)) {{ Write-Error \"{needs} isn't installed, so {runtime.Name} can't be installed through it.\"; exit 1 }}\n");
         }
 
+        if (install.Sudo)
+        {
+            text.Append(WindowsSession).Append('\n');
+            text.Append("if (-not $admin -and -not $console) { throw 'Run chezmoi apply in an elevated terminal to install ")
+                .Append(runtime.Name).Append(".' }\n");
+        }
+
         text.Append("{{ range $versions -}}\n");
         text.Append($"# {runtime.Name} {{{{ . }}}}\n");
         foreach (var line in script.Ps1)
         {
             text.Append(Fill(line)).Append('\n');
-            text.Append("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n");
+            if (!script.Ps1Block)
+            {
+                text.Append("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n");
+            }
         }
 
         text.Append("{{ end -}}\n");
@@ -209,6 +233,13 @@ public static class ToolchainScripts
         return text.ToString();
     }
 
+    private const string WindowsSession = """
+                $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+                $admin = ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+                $interactive = @($identity.Groups | Where-Object { $_.Value -eq 'S-1-5-4' }).Count -gt 0
+                $console = $interactive -and -not ($env:SSH_CONNECTION -or $env:SSH_CLIENT -or $env:SSH_TTY) -and (Get-Process -Id $PID).SessionId -ne 0 -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected
+            """;
+
     /// <summary>
     /// Installs <paramref name="needs"/> from <paramref name="msi"/> when it isn't there (<see cref="InstallScript.Msi"/>):
     /// downloaded into <c>%TEMP%</c>, checked against its SHA-256, and run by <c>msiexec</c> quietly, logging beside it.
@@ -223,10 +254,7 @@ public static class ToolchainScripts
         var commands = string.Concat(msi.AdminCommands.Select(c => $"        Write-Host {Literal("    " + c)}\n"));
         return $$"""
             if (-not (Get-Command {{needs}} -ErrorAction SilentlyContinue)) {
-                $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-                $admin = ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-                $interactive = @($identity.Groups | Where-Object { $_.Value -eq 'S-1-5-4' }).Count -gt 0
-                $console = $interactive -and -not ($env:SSH_CONNECTION -or $env:SSH_CLIENT -or $env:SSH_TTY) -and (Get-Process -Id $PID).SessionId -ne 0 -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected
+            {{WindowsSession}}
                 if (-not $admin -and -not $console) {
                     Write-Host "Skipped {{runtime.Name}} through {{install.Owner}}: it comes from an MSI an administrator installs once, and this session isn't elevated or at a console to ask through UAC. Nothing else waits on it. As an administrator, run in PowerShell:"
             {{commands}}        Write-Host "Then run chezmoi apply again as you."
@@ -248,6 +276,8 @@ public static class ToolchainScripts
 
             """;
     }
+
+    private const string WingetLinks = "{localappdata}\\Microsoft\\WinGet\\Links";
 
     // A PowerShell string that means exactly text.
     private static string Literal(string text) => $"'{text.Replace("'", "''", StringComparison.Ordinal)}'";
