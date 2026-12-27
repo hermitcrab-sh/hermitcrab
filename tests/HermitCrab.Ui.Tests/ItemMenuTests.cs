@@ -3,6 +3,7 @@ using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Tests;
+using HermitCrab.Engine.Transport;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
 
@@ -490,6 +491,44 @@ public sealed class ItemMenuTests
         rig.Shell.Question.What.Should().Be("Kept in the spec, the next apply installs it again.");
         await rig.Press(Enter);
         rig.Removed.Should().BeEmpty("no is the default here too");
+    }
+
+    [TestMethod]
+    public async Task Machine_changes_and_undo_each_require_an_explicit_yes()
+    {
+        var choice = TweakCatalog.LibraryFor(TargetOs.Windows).Single(t => t.Id == "windows-login-blur-off");
+        var item = StatusRig.Catalog(new SpecItem("blur", ItemKind.Setting) { Tweak = choice.Id, Check = choice.Check });
+        var rig = StatusRig.Build(items: [item]);
+        var context = rig.Workspace.Context with { Target = rig.Transport.Target with { Os = TargetOs.Windows } };
+        var workspace = new HermitCrab.Engine.Workspace(context, [item], []);
+        var status = new StatusViewModel(workspace, ImmediateDispatcher.Instance, rig.Clock);
+        status.Select(status.Find("blur")!);
+        var executed = new List<bool>();
+        var shell = new ShellViewModel(status, () => { })
+        {
+            PlanMachineSetting = (_, undo) => Task.FromResult(new MachineSettingPlan(choice.Title, "reg.exe preview", () =>
+            {
+                executed.Add(undo);
+                return Task.FromResult(new SetupResult("Administrator approval cancelled."));
+            })),
+        };
+
+        foreach (var key in new[] { 'a', 'u' })
+        {
+            await shell.HandleKeyAsync(Enter);
+            await shell.HandleKeyAsync(KeyPress.Of(key));
+            shell.Question!.Title.Should().Contain("all users");
+            shell.Question.Commands.Should().Equal("reg.exe preview");
+            await shell.HandleKeyAsync(Enter);
+            executed.Should().BeEmpty();
+
+            await shell.HandleKeyAsync(Enter);
+            await shell.HandleKeyAsync(KeyPress.Of(key));
+            await shell.HandleKeyAsync(KeyPress.Of('y'));
+            executed.Should().Equal(key == 'u');
+            status.Message.Should().Contain("cancelled");
+            executed.Clear();
+        }
     }
 
     private static readonly Tweak DesktopTweak = TweakCatalog.For(HermitCrab.Engine.Transport.TargetOs.MacOS).Single(t => t.Id == "desktop-createdesktop");

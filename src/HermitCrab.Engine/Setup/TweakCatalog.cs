@@ -17,8 +17,12 @@ namespace HermitCrab.Engine.Setup;
 /// <param name="Undo">What it writes, as data, for saving the value before it's set and putting it back (<see cref="SettingUndo"/>).</param>
 /// <param name="Choice">The value named by this choice in a local Windows pair.</param>
 /// <param name="DefaultChoice">The usual Windows 11 default for both choices in the pair.</param>
+/// <param name="MachineSlot">Only for built-in administrator actions. No editable set script.</param>
 public sealed record Tweak(string Id, string Os, string Category, string Title, string Description, string? Tested, string Check, string Set,
-    TweakUndo? Undo = null, string? Choice = null, string? DefaultChoice = null);
+    TweakUndo? Undo = null, string? Choice = null, string? DefaultChoice = null, string? MachineSlot = null)
+{
+    public string Slot => MachineSlot ?? Undo?.Slot ?? Id;
+}
 
 /// <summary>What a tweak writes, so the value before it can be saved and put back.</summary>
 /// <param name="Slot">The name the previous value is saved under: tweaks that write the same thing share it.</param>
@@ -59,12 +63,16 @@ public static class TweakCatalog
         return [.. All.Value.Where(t => t.Os == name)];
     }
 
+    /// <summary>The picker adds administrator actions to the ordinary script-backed catalog on Windows.</summary>
+    public static IReadOnlyList<Tweak> LibraryFor(TargetOs os) =>
+        os == TargetOs.Windows ? [.. For(os), .. MachineSetting.Library] : For(os);
+
     /// <summary>The tweak <paramref name="setting"/> was added from: the add screen records its id (<c>tweak:</c>) when it
     /// adds one from the library. Null for a setting written by hand, even one that reuses a library check, and for one
     /// whose check no longer is that tweak's, since then it may not be the same setting any more.</summary>
     public static Tweak? ForSetting(SpecItem setting, TargetOs os) =>
         setting.Kind == ItemKind.Setting && setting.Tweak is { Length: > 0 } id
-        && For(os).FirstOrDefault(t => t.Id == id) is { } tweak
+        && LibraryFor(os).FirstOrDefault(t => t.Id == id) is { } tweak
         && string.Equals(tweak.Check, setting.Check?.Trim(), StringComparison.Ordinal)
             ? tweak
             : null;

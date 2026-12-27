@@ -104,8 +104,8 @@ public sealed class AddItemViewModelTests
     {
         var target = new FakeTransport().Expect("pwsh", [], Results.Ok("windows-task-view-off\r\nwindows-game-mode-on\r\n"));
         var form = WindowsLibrary(target);
-        var tweaks = TweakCatalog.For(TargetOs.Windows);
-        form.LibraryText.Should().Contain($"{tweaks.DistinctBy(t => t.Undo!.Slot).Count()} Windows settings ({tweaks.Count} choices)");
+        var tweaks = TweakCatalog.LibraryFor(TargetOs.Windows);
+        form.LibraryText.Should().Contain($"{tweaks.DistinctBy(t => t.Slot).Count()} Windows settings ({tweaks.Count} choices)");
         form.Browse();
         foreach (var row in form.Matches)
         {
@@ -128,6 +128,39 @@ public sealed class AddItemViewModelTests
         {
             script.Should().Contain(tweak.Check["exit ".Length..]).And.Contain($"'{tweak.Id}'");
         }
+    }
+
+    [TestMethod]
+    public async Task Administrator_choices_record_only_the_check_and_never_write_an_apply_script()
+    {
+        var target = new FakeTransport().Expect("pwsh", [], Results.Ok("windows-long-paths-off\nwindows-login-blur-on\n"));
+        var form = WindowsLibrary(target);
+        form.Browse();
+        form.Query = "long paths";
+        form.SelectedTweak = form.Matches.Single(t => t.Choice == "On");
+        form.SelectionFacts.Should().Contain("Current Off");
+        form.SelectionSet.Should().Contain("Administrator approval");
+        form.UseSelected();
+        form.ShowsMachineSetting.Should().BeTrue();
+        form.ShowsSet.Should().BeFalse();
+        form.ShowsStage.Should().BeFalse();
+        form.Move(1);
+        form.Move(1);
+        form.Focus.Should().Be(AddItemField.Kind);
+        form.Set = "not a built-in";
+        await form.AddAsync();
+        form.Problem.Should().Contain("Administrator settings");
+        target.Files.Should().BeEmpty();
+        form.Set = "";
+        await form.AddAsync();
+        form.Problem.Should().BeNull();
+        var yaml = target.Files.Values.Single();
+        var parsed = SpecLoader.Parse(yaml);
+        parsed.Diagnostics.Should().BeEmpty();
+        var item = parsed.Spec!.Items.Single();
+        item.Apply.Should().BeNull();
+        MachineSetting.Matches(item, TargetOs.Windows).Should().BeTrue();
+        target.Calls.Should().ContainSingle("only the picker reads the registry");
     }
 
     [TestMethod]

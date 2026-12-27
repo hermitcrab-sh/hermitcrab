@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using HermitCrab.Engine.Folders;
+using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Toolchains;
 using HermitCrab.Engine.Transport;
 using YamlDotNet.Core;
@@ -440,7 +441,7 @@ public static class SpecLoader
                     && (setupWait != "true" || apply is not null || string.IsNullOrWhiteSpace(check)):
                     Error($"{label}: a setup checkpoint needs `setup-wait: true`, a `check` and no `apply`.", At(map));
                     break;
-                case ItemKind.Setting when apply is null && setupWait != "true":
+                case ItemKind.Setting when apply is null && setupWait != "true" && !MachineSetting.IsChoice(tweak, check):
                     Warning($"{label}: no `apply` script, so HermitCrab can check this setting but not fix it.", At(map));
                     break;
                 case ItemKind.Package when backend is null && !fields.ContainsKey("backend"):

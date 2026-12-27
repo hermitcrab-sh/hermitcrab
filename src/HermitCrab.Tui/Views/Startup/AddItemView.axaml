@@ -103,7 +103,7 @@
       <StackPanel Grid.Row="3" Margin="0,1,0,0" IsVisible="{Binding HasSelectedTweak}">
         <TextBlock Foreground="{DynamicResource Hc.Accent200}" Text="{Binding SelectionFacts}" Height="1" />
         <TextBlock Classes="wrap" Text="{Binding SelectionAdvice}" Height="2" />
-        <TextBlock Classes="wrap" Foreground="{DynamicResource Hc.Accent100}" Height="2" Text="{Binding SelectedTweak.Set, FallbackValue=''}" />
+        <TextBlock Classes="wrap" Foreground="{DynamicResource Hc.Accent100}" Height="2" Text="{Binding SelectionSet}" />
         <TextBlock Classes="wrap dim" Height="2" Text="{Binding SelectedTweak.Check, FallbackValue=''}" />
       </StackPanel>
       <TextBlock Grid.Row="2" Classes="muted" Text="Nothing matches that."
@@ -443,7 +443,11 @@
           <TextBlock Margin="1,0" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Hc.Accent100}" Text="{Binding LibraryText}" />
         </Border>
       </StackPanel>
-      <TextBlock Classes="value" Text="Write your own" IsVisible="{Binding IsSetting}" />
+      <TextBlock Classes="value" Text="Write your own" IsVisible="{Binding ShowsEditableSetting}" />
+      <StackPanel IsVisible="{Binding ShowsMachineSetting}">
+        <TextBlock Foreground="{DynamicResource Hc.Accent200}" Text="{Binding MachineTitle}" />
+        <TextBlock Classes="wrap" Text="This affects all users. Adding it records a check only. Press Enter on the saved item to apply or undo with administrator approval." />
+      </StackPanel>
 
       <StackPanel IsVisible="{Binding ShowsId}">
         <TextBlock Name="IdLabel" Classes="label" Text="Id: a short name, unique in the spec" />
@@ -468,7 +472,7 @@
         </StackPanel>
       </Grid>
 
-      <StackPanel IsVisible="{Binding IsSetting}">
+      <StackPanel IsVisible="{Binding ShowsEditableSetting}">
         <TextBlock Name="CheckLabel" Classes="label" Text="{Binding CheckLabel}" />
         <Border Name="CheckFrame" Classes="field" BorderThickness="1">
           <TextBox Name="CheckBox" Classes="field" Margin="1,0" Text="{Binding Check, Mode=TwoWay}" PlaceholderText="{Binding CheckPlaceholder}" />

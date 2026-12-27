@@ -17,10 +17,10 @@ public sealed partial class RepoActions
         // Each generated check exits with 0 for a match. Compare that expression in one shell so the
         // first check doesn't exit the process, and return only ids, never registry contents.
         const string prefix = "exit ";
-        var checks = TweakCatalog.For(TargetOs.Windows)
+        var checks = TweakCatalog.LibraryFor(TargetOs.Windows)
             .Where(t => t.Check.StartsWith(prefix, StringComparison.Ordinal))
             .Select(t => $"if (0 -eq {t.Check[prefix.Length..]}) {{ '{t.Id.Replace("'", "''", StringComparison.Ordinal)}' }}");
-        var result = await ShellCommand.RunAsync(Context, string.Join("\n", checks), TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+        var result = await ShellCommand.RunAsync(Context, string.Join("\n", checks), TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
 
         return result.Ok
             ? result.Stdout.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal)

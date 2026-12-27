@@ -502,6 +502,12 @@ public sealed partial class RepoActions(Workspace workspace)
         var fromLibrary = kind == ItemKind.Setting && tweak is not null && stage is null
             ? TweakCatalog.ForSetting(new SpecItem(id, kind) { Check = check, Tweak = tweak }, Context.Target.Os)
             : null;
+        if (kind == ItemKind.Setting && MachineSetting.Library.Any(t => t.Id == tweak)
+            && (fromLibrary?.MachineSlot is null || script is not null || !string.IsNullOrWhiteSpace(launch)))
+        {
+            return new SetupResult("Administrator settings require the original check and cannot have a script, launch command or stage.");
+        }
+
         var updated = WithItem(yaml, kind, id, note, check, kind == ItemKind.Setting ? Context.Target.Os : null, script, fromLibrary?.Id, stage, launch);
         var parsed = SpecLoader.Parse(updated, path);
         if (parsed.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error) is { } error)
@@ -528,7 +534,9 @@ public sealed partial class RepoActions(Workspace workspace)
         }
 
         await Context.Transport.WriteFileAsync(path, updated, ct).ConfigureAwait(false);
-        return new SetupResult(null, stage is not null
+        return new SetupResult(null, fromLibrary?.MachineSlot is not null
+            ? $"Added {id}. Press Enter on it and choose Apply as administrator."
+            : stage is not null
             ? $"Added {id} to {SpecLoader.FileName}. Setup waits at stage {stage} until its check passes."
             : script is null
             ? $"Added {id} to {SpecLoader.FileName}."

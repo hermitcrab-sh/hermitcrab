@@ -92,7 +92,7 @@ The spec (`hermitcrab.yaml`) lists seven kinds of item:
 | --- | --- | --- | --- |
 | `package` | The Brewfile, the WinGet configuration or mise's config, with optional setup in the spec | `brew bundle check` / `winget configure test` / `mise ls` | `chezmoi apply`, which runs the package script |
 | `dotfile` | chezmoi's source; the spec only adds a note | `chezmoi status` / `diff` | `chezmoi apply` |
-| `setting` | The spec, with its own `check` and `apply` | The `check` command: exit 0 means in place | The `apply` script, run through chezmoi |
+| `setting` | The spec | The `check` command: exit 0 means in place | The `apply` script through chezmoi, or explicit approval for built-in administrator settings |
 | `manual` | The spec | A tick in this machine's fleet file | A person |
 | `wish` | The spec | A tick in this machine's fleet file | A person, until it's automated and becomes a `setting` |
 | `toolchain` | The spec, plus mise's config or the WinGet configuration when that's who installs it | The installer's own tool, then a search for other installs | `chezmoi apply`, which runs the installer's script |
@@ -123,6 +123,20 @@ These include File Explorer options, app and system colors, taskbar behavior and
 Some depend on Windows 11, the display hardware or snapping being enabled. The check reads the stored preference.
 Explorer and open apps may take until the next sign-in or relaunch to show the change.
 Use `python3 -I tools/update-tweaks.py --local-only` to regenerate those choices without refreshing either upstream source.
+
+**Administrator settings** affect everyone on the PC. Search the Windows library for "administrator" to find
+long paths for compatible apps, detailed startup and shutdown messages, and sign-in screen blur.
+Adding one records a read-only check in the spec. If it doesn't match, the item shows as manual.
+Select it on a local Windows desktop, press Enter, then choose **Apply as administrator** or
+**Undo as administrator**. Review the proposed change and press `y` to approve. Enter cancels.
+Windows may ask for administrator consent or credentials. Organization policies can override these preferences.
+
+Only the system copy of `reg.exe` receives elevation. The built-in list fixes the key, value name and allowed
+DWORD values. No repo script runs elevated. These items have no apply script and won't trigger a prompt from
+a check, Fix All, setup or chezmoi. SSH and headless sessions can check them but cannot apply them.
+The first change saves the previous DWORD or its absence under the initiating account's
+`%LOCALAPPDATA%\HermitCrab\undo` directory. Undo needs that snapshot and its own approval.
+If the value or snapshot has changed since the prompt opened, review the action again.
 
 A setting's optional **Setup stage** makes it a checkpoint: **Set up this machine** stops at that numbered stage until the
 check exits 0, for something only a person can do, such as signing in to iCloud. The check has to exit 1 until then; any
@@ -1485,7 +1499,7 @@ when the uninstall worked, offers to remove the item from the spec too: kept the
 
 ### Undoing a setting
 
-A setting picked from the settings library (`tools/update-tweaks.py` generates `src/HermitCrab.Engine/Setup/tweaks.json`
+An ordinary per-user setting picked from the settings library (`tools/update-tweaks.py` generates `src/HermitCrab.Engine/Setup/tweaks.json`
 from the local Windows pairs, yannbertrand/macos-defaults and ChrisTitusTech/winutil) can be undone, and only as a person's choice, the way an
 uninstall is: **Undo…** (`u`) in the Enter menu of that setting. Nothing else undoes one: apply, fix, setup, saving and
 taking it out of the spec never do, nothing in a pulled change to the spec leads to it, and there's no `hermitcrab` verb
