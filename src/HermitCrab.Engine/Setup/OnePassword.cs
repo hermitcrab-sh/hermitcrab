@@ -93,13 +93,32 @@ public static partial class Prerequisites
     private const string WindowsApp = """
         $app = @("$env:LOCALAPPDATA\1Password\app\8\1Password.exe", "$env:ProgramFiles\1Password\app\8\1Password.exe") |
             Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
-        if (!$app) { exit 1 }
+        if (!$app) {
+            $package = Get-AppxPackage -Name 'Agilebits.1Password' -ErrorAction SilentlyContinue |
+                Where-Object { $_.PackageFamilyName -eq 'Agilebits.1Password_amwd9z03whsfe' -and $_.Status -eq 'Ok' } |
+                Select-Object -First 1
+            if (!$package) { exit 1 }
+        }
+        """;
+
+    // WinGet's MSIX registers several apps, including browser and SSH helpers. Activate only the desktop entry.
+    private const string WindowsLaunch = """
+        if ($app) {
+            Start-Process -FilePath $app -ErrorAction Stop
+        } else {
+            $manifest = Get-AppxPackageManifest -Package $package.PackageFullName -ErrorAction Stop
+            $entry = $manifest.Package.Applications.Application |
+                Where-Object { $_.Executable -eq '1Password.exe' } | Select-Object -First 1
+            if (!$entry.Id) { exit 1 }
+            $target = 'shell:AppsFolder\' + $package.PackageFamilyName + '!' + $entry.Id
+            Start-Process -FilePath explorer.exe -ArgumentList $target -ErrorAction Stop
+        }
         """;
 
     internal static CommandRequest OnePasswordApp(TargetInfo target, bool launch) =>
         (target.Os == TargetOs.Windows
             ? new CommandRequest("powershell", ["-NoProfile", "-NonInteractive", "-Command",
-                launch ? WindowsApp + "\nStart-Process -FilePath $app -ErrorAction Stop" : WindowsApp])
+                launch ? WindowsApp + "\n" + WindowsLaunch : WindowsApp])
             : launch ? CommandRequest.Of("/usr/bin/open", "-a", "1Password")
             : CommandRequest.Of("/bin/sh", "-c", "test -d /Applications/1Password.app || test -d \"$HOME/Applications/1Password.app\""))
         with { Timeout = ProbeTimeout };
