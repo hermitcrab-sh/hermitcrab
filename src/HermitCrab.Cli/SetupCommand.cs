@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using HermitCrab.Engine;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Transport;
 using HermitCrab.Tui.Plain;
@@ -81,7 +82,9 @@ internal static class SetupCommand
             host.Pause("Press ↵ to go back to HermitCrab.");
         }
 
-        return (run.Outcome?.Summary ?? (code == SetupRun.Done ? "Nothing to set up." : "Setup stopped before applying anything."), code == SetupRun.Done);
+        var lead = run.Outcome?.Summary ?? (run.CleanupSummary is not null || code == SetupRun.Done
+            ? "Nothing to set up." : "Setup stopped before applying anything.");
+        return (run.CleanupSummary is { } cleanup ? $"{lead} {cleanup}" : lead, code == SetupRun.Done);
     }
 
     public static async Task<bool> OnePasswordAsync(ITransport transport, bool waitForEnter, string? source = null, string? profile = null)
@@ -96,6 +99,37 @@ internal static class SetupCommand
         }
 
         return ready;
+    }
+
+    public static async Task<(int Code, string Lead)> DebloatAsync(ITransport transport, string? source, bool waitForEnter = false)
+    {
+        var target = await transport.DescribeAsync();
+        if (target.Os != TargetOs.Windows || !target.HasDesktopSession || Console.IsInputRedirected || Console.IsOutputRedirected)
+        {
+            Console.Error.WriteLine("Open hermitcrab debloat in an interactive Windows desktop terminal.");
+            return (SetupRun.Left, "Windows cleanup needs an interactive desktop terminal.");
+        }
+
+        var load = await Workspace.LoadAsync(transport, source);
+        if (load.Workspace is not { } workspace)
+        {
+            foreach (var diagnostic in load.Diagnostics)
+            {
+                Console.Error.WriteLine(diagnostic);
+            }
+
+            return (SetupRun.NoRepo, "Couldn't open the repo for Windows cleanup.");
+        }
+
+        using var host = new ConsoleSetupHost(target.Os, banner: false, next: null);
+        var run = new SetupRun(transport, host);
+        var code = await run.ReviewWindowsAppsAsync(workspace);
+        if (waitForEnter)
+        {
+            host.Pause("Press ↵ to go back to HermitCrab.");
+        }
+
+        return (code, run.CleanupSummary ?? "Windows cleanup canceled.");
     }
 
     private static SetupOptions? Parse(IReadOnlyList<string> args)
@@ -217,6 +251,8 @@ internal static class SetupCommand
         // Beside the TUI's settings, so HERMITCRAB_PREFS_DIR (a test's throwaway folder) moves it too.
         private readonly SetupMemory _asked = new(System.IO.Path.Combine(
             PreferencesLocation.Resolve([], HermitCrabPreferences.AppFolder, HermitCrabPreferences.DirectoryVariable), SetupMemory.FileName));
+
+        public bool OffersWindowsCleanup => true;
 
         public bool WasAsked(string question) => _asked.Has(question);
 

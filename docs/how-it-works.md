@@ -1,8 +1,11 @@
 # How HermitCrab works
 
-The short version: **chezmoi does all the fixing; each tool does its own checking.** HermitCrab never
-installs a package or writes a dotfile itself. It asks each tool whether the machine is right, and when
-something isn't, it asks chezmoi to put it right.
+**Each tool checks its own part of the machine.** HermitCrab uses `chezmoi apply` to fix drift in managed
+packages, settings and dotfiles.
+
+Optional Windows app cleanup runs `Remove-AppxPackage` directly for the current account. If you enable automatic
+cleanup in the repo profile, setup applies it on each Windows desktop using that profile, including with `--yes`.
+Higher-risk apps always require manual confirmation.
 
 HermitCrab can install its own prerequisites directly with your approval. These include the package manager, git
 and chezmoi, plus optional WinGet configuration, the GitHub CLI and the 1Password desktop app and CLI. See [Setting up a clean machine](#setting-up-a-clean-machine).
@@ -1456,7 +1459,7 @@ or loaded. Without a terminal and without `--yes`, it asks nothing and changes n
 
 ## Removing and uninstalling
 
-**Nothing is removed automatically.** Taking an item out of the spec and taking it off the machine are two different
+**Removing a spec item never uninstalls it.** Taking an item out of the spec and taking it off the machine are two different
 things, and HermitCrab keeps them apart:
 
 - **Removing from the spec** stops HermitCrab managing it: its line goes from `hermitcrab.yaml` and its native file (the
@@ -1467,10 +1470,13 @@ things, and HermitCrab keeps them apart:
   Brewfile), whose removal is refused, naming the toolchain. An item disappearing from the spec, by this or by an edit to
   the repo, never leads to an uninstall.
 - **Uninstalling** is a person's explicit choice, for one item at a time, from the TUI's Enter menu on a package or
-  toolchain HermitCrab has seen installed. Nothing else does it: apply, fix, setup and sync never uninstall, there's no
-  bulk uninstall, and there's no `hermitcrab` verb or flag for it.
+  toolchain HermitCrab has seen installed. Apply, fix, setup and sync never uninstall these items automatically.
+- **Windows app cleanup** uses a separate, opt-in list for the current account. Open the **Cleanup** tab or run
+  `hermitcrab debloat` to preview it. The picker asks before each removal. Setup can apply an approved profile
+  automatically, including with `--yes`. The app list and automatic mode follow the repo profile to new machines.
+  Higher-risk apps always need a person to confirm.
 
-Before anything runs, the TUI shows exactly what will: the command for each place the item came from, as the package
+Before a package or toolchain uninstall, the TUI shows exactly what will run: the command for each place the item came from, as the package
 manager's own documentation gives it. For a toolchain that's its chosen installer's command only: other copies of the
 runtime (another installer's, one on PATH) stay where they are, and the confirmation names each HermitCrab found, with
 how to remove it, as the detail pane does.

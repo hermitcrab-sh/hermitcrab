@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Setup\tweaks.json" LogicalName="HermitCrab.Engine.Setup.tweaks.json" />
+    <EmbeddedResource Include="Setup\windows-apps.json" LogicalName="HermitCrab.Engine.Setup.windows-apps.json" />
     <EmbeddedResource Include="Toolchains\runtimes.json" LogicalName="HermitCrab.Engine.Toolchains.runtimes.json" />
   </ItemGroup>
 

@@ -29,6 +29,9 @@ public interface ISetupHost
     /// installer for a password.</summary>
     bool HasTerminal { get; }
 
+    /// <summary>Offer the interactive Windows app picker after setup.</summary>
+    bool OffersWindowsCleanup => false;
+
     /// <summary>How the prerequisite step is shown; null says it as lines (<see cref="PrerequisiteLines"/>).</summary>
     IPrerequisiteView? PrerequisiteView => null;
 
@@ -81,6 +84,8 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
 
     /// <summary>The last apply's outcome, for whoever shows the status screen next.</summary>
     public MachineSetupOutcome? Outcome { get; private set; }
+
+    public string? CleanupSummary { get; private set; }
 
     /// <summary>Whether to keep the setup on GitHub, asked on a machine with no spec repo yet (<see cref="GitHubAsync"/>).
     /// Kept only once the person says no: a sign-in that was cancelled or failed is offered again at the next start.</summary>
@@ -576,7 +581,28 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
             SayWithLines($"  shell: {note}", lines);
         }
 
+        if (code == Done)
+        {
+            return await CleanupAsync(workspace, options.Yes, edit: false, ct).ConfigureAwait(false);
+        }
+
         return code;
+    }
+
+    /// <summary>Review Windows apps independently, even if this account normally applies an approved list.</summary>
+    public Task<int> ReviewWindowsAppsAsync(Workspace workspace, CancellationToken ct = default) =>
+        CleanupAsync(workspace, unattended: false, edit: true, ct);
+
+    private async Task<int> CleanupAsync(Workspace workspace, bool unattended, bool edit, CancellationToken ct)
+    {
+        var cleanup = await WindowsAppCleanup.RunAsync(workspace, host, unattended, edit, ct).ConfigureAwait(false);
+        CleanupSummary = cleanup.Summary;
+        if (cleanup.Summary is { } summary)
+        {
+            host.Say(summary);
+        }
+
+        return cleanup.Ok ? Done : Left;
     }
 
     // Whether the apply can go ahead without losing an edit made here. chezmoi asks about a file it wrote that has changed
