@@ -93,7 +93,7 @@ public sealed class SpecViewTests
             }
         });
         screen = await window.WaitFor(s => s.Find("[2] Brewfile") is { } at && at.Y < before, "the files pane to shrink to the folded tree");
-        screen.Find("[2] Brewfile")!.Value.Y.Should().Be(2 + 4 + 3, $"the root and four groups, framed:\n{screen.Dump()}");
+        screen.Find("[2] Brewfile")!.Value.Y.Should().Be(2 + 5 + 3, $"the root and five groups (Machines last, for the fleet file the check wrote), framed:\n{screen.Dump()}");
     }
 
     [TestMethod]
