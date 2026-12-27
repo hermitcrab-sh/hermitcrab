@@ -72,7 +72,10 @@ public static class RepoSetup
             return new SetupResult("Type a GitHub username or a repo URL first.");
         }
 
-        var run = await ChezmoiInitAsync(transport, target, sourceDirectory, ["--", repo], ct).ConfigureAwait(false);
+        // A private repo on github.com clones over HTTPS through gh's sign-in, given to chezmoi's git through the
+        // environment (GitHub.Credentials), so nothing asks and nothing is written to ~/.gitconfig.
+        var credentials = GitHub.IsHttps(repo) ? GitHub.Credentials(await GitHub.AccountAsync(transport, target, ct).ConfigureAwait(false)) : null;
+        var run = await ChezmoiInitAsync(transport, target, sourceDirectory, ["--", repo], ct, credentials).ConfigureAwait(false);
         var shown = Shown(repo);
         if (run.Ok)
         {
@@ -473,9 +476,10 @@ public static class RepoSetup
         }
     }
 
-    private static Task<CliResult> ChezmoiInitAsync(ITransport transport, TargetInfo target, string sourceDirectory, IReadOnlyList<string> arguments, CancellationToken ct) =>
+    private static Task<CliResult> ChezmoiInitAsync(
+        ITransport transport, TargetInfo target, string sourceDirectory, IReadOnlyList<string> arguments, CancellationToken ct, IReadOnlyDictionary<string, string>? environment = null) =>
         ToolLocator.RunAsync(transport, ToolLocator.Chezmoi(target),
-            exe => new CommandRequest(exe, ["--source", sourceDirectory, "--no-tty", "init", .. arguments]) { Timeout = CloneTimeout }, ct);
+            exe => new CommandRequest(exe, ["--source", sourceDirectory, "--no-tty", "init", .. arguments]) { Timeout = CloneTimeout, Environment = environment }, ct);
 
     // Homebrew prints progress and warnings before the line that matters.
     private static string ErrorLine(CliResult run) =>

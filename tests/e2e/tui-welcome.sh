@@ -21,6 +21,10 @@ printf 'export TOKEN=not-to-be-copied\n' > "$home/.zshrc"
 # A chezmoi config of the user's own, which the draft's init would otherwise replace with the template's.
 mkdir -p "$home/.config/chezmoi"
 printf '[diff]\n    pager = "less"\n' > "$home/.config/chezmoi/chezmoi.toml"
+# Both machines were asked whether to keep the setup on GitHub before, so neither start stops at it: neither has a gh sign-in.
+for prefs in "$home/prefs" "$home2/prefs"; do
+  mkdir -p "$prefs" && printf 'github\n' > "$prefs/first-run.txt"
+done
 
 log="$(mktemp)"
 dotnet build "$repo/src/HermitCrab.Cli" -v q -nologo > "$log" 2>&1 || { cat "$log"; echo "FAIL: build"; exit 1; }

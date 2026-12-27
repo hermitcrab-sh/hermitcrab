@@ -36,6 +36,27 @@ public sealed class SetupRunTests
         public string? Path { get; set; } = "/usr/bin:/bin";
 
         public bool HasTerminal => terminal;
+
+        /// <summary>What this machine keeps as asked already.</summary>
+        public HashSet<string> Remembered { get; } = [];
+
+        /// <summary>Ctrl+C is held, so it stops only the command with the terminal.</summary>
+        public bool Holding { get; private set; }
+
+        public bool WasAsked(string question) => Remembered.Contains(question);
+
+        public void RememberAsked(string question) => Remembered.Add(question);
+
+        public IDisposable? HoldInterrupts()
+        {
+            Holding = true;
+            return new Release(() => Holding = false);
+        }
+
+        private sealed class Release(Action release) : IDisposable
+        {
+            public void Dispose() => release();
+        }
     }
 
     private sealed class Answering(Func<CatalogItem, ItemState> answer) : IBackend
@@ -578,6 +599,270 @@ public sealed class SetupRunTests
         ready.Should().BeTrue();
         host.Said.Should().NotContain(s => s.StartsWith("Failed:", StringComparison.Ordinal));
         host.Path.Should().Be($@"C:\Windows;{Links}");
+    }
+
+    private const string ChezmoiSource = "/Users/tester/.local/share/chezmoi";
+
+    /// <summary>A Mac with Homebrew, git and chezmoi but no spec repo and no gh. <c>brew install gh</c> puts gh there;
+    /// gh's sign-in signs in as octo when <paramref name="signsIn"/>. <paramref name="holding"/> says whether Ctrl+C was
+    /// held while it ran. <paramref name="installs"/> false makes brew install gh fail; <paramref name="signedIn"/>
+    /// starts it signed in. <paramref name="clone"/> answers chezmoi init.</summary>
+    private static FakeTransport NoRepoYet(Host host, bool signsIn = true, bool gh = false, List<bool>? holding = null, bool installs = true,
+        bool signedIn = false, CliResult? clone = null)
+    {
+        var installed = gh || signedIn;
+        return new FakeTransport()
+            .Expect(c => c.Arguments.Contains("source-path"), Results.Ok(ChezmoiSource + "\n"))
+            .Expect(c => c.Arguments.Contains("init"), clone ?? Results.Fail("fatal: repository 'https://github.com/octo/private.git/' not found"))
+            .Expect("xcode-select", ["-p"], Results.Ok("/Library/Developer/CommandLineTools\n"))
+            .Expect("git", ["--version"], Results.Ok("git version 2.50.1\n"))
+            .Expect(c => c.Executable.EndsWith("chezmoi", StringComparison.Ordinal) && c.Arguments is ["--version"], Results.Ok("chezmoi version v2.73.3\n"))
+            .Expect(c => c.Arguments is ["install", "gh"], _ => { installed = installs; return installs ? Results.Ok() : Results.Fail("Error: no bottle", 1); })
+            .Expect(c => c.Arguments is ["auth", "login", ..], _ => { holding?.Add(host.Holding); signedIn = signsIn; return signsIn ? Results.Ok() : Results.Fail("", 130); })
+            .Expect(c => c.Arguments is ["api", "user"], _ => !installed ? Results.NotStarted()
+                : signedIn ? Results.Ok("""{"login":"octo","id":42}""") : Results.Fail("not logged in"))
+            .Expect(c => c.Executable.EndsWith("gh", StringComparison.Ordinal) && c.Arguments is ["--version"], _ => installed ? Results.Ok("gh version 2.83.0\n") : Results.NotStarted())
+            .Expect(c => c.Executable == "/opt/homebrew/bin/brew", Results.Ok("Homebrew 4.6.0\n"))
+            .Expect(c => c.Executable == "/bin/sh" && c.Arguments[1].Contains("test -w"), Results.Ok())
+            .Expect(c => c.Arguments is ["--version"] or ["--prefix"], Results.NotStarted());
+    }
+
+    [TestMethod]
+    public async Task With_no_repo_yet_it_asks_once_to_keep_the_setup_on_github_then_installs_gh_and_signs_in()
+    {
+        var host = new Host();
+        var holding = new List<bool>();
+        var transport = NoRepoYet(host, holding: holding);
+
+        await new SetupRun(transport, host).GitHubAsync(null, yes: false);
+
+        host.Asked.Should().ContainSingle().Which.Should().StartWith("Keep your setup on GitHub? HermitCrab installs the GitHub CLI and signs you in with it, in your browser,");
+        host.Remembered.Should().BeEmpty("only a no is kept; signed in, the next start doesn't ask anyway");
+        host.Said.Should().Contain("             brew install gh").And.Contain("Signed in to GitHub as octo.");
+        var signIn = transport.Calls.Single(c => c.Arguments is ["auth", "login", ..]);
+        signIn.ToString().Should().Be("gh auth login --hostname github.com --git-protocol https --web");
+        signIn.Interactive.Should().BeTrue();
+        signIn.OnOutputLine.Should().BeNull("the one-time code is the person's to read: nothing collects it for the screen or the log");
+        signIn.Environment!["GIT_CONFIG_VALUE_1"].Should().Be("!gh auth git-credential", "so gh doesn't offer to write ~/.gitconfig");
+        holding.Should().Equal(true);
+        host.Holding.Should().BeFalse();
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("setup-git") || c.Arguments.Contains("token") || c.Arguments.Contains("--global"));
+    }
+
+    [TestMethod]
+    public async Task A_no_installs_nothing_says_how_to_sign_in_later_and_isnt_asked_again()
+    {
+        var host = new Host(answer: false);
+        var transport = NoRepoYet(host);
+        var run = new SetupRun(transport, host);
+
+        await run.GitHubAsync(null, yes: false);
+        await run.GitHubAsync(null, yes: false);
+
+        host.Asked.Should().ContainSingle();
+        host.Said.Should().Contain("Not signed in to GitHub. HermitCrab offers the sign-in again if a clone needs it, and when you save your repo.");
+        host.Remembered.Should().Equal(SetupRun.AskedGitHub);
+        transport.Calls.Should().NotContain(c => c.Interactive || c.OnOutputLine != null);
+    }
+
+    /// <summary>A second machine whose sign-in was cancelled, or whose code expired, would otherwise never be offered it
+    /// again before it has a repo, and couldn't clone a private one.</summary>
+    [TestMethod]
+    public async Task A_cancelled_sign_in_is_offered_again_at_the_next_start()
+    {
+        var host = new Host();
+        var transport = NoRepoYet(host, signsIn: false, gh: true);
+        var run = new SetupRun(transport, host);
+
+        await run.GitHubAsync(null, yes: false);
+        await run.GitHubAsync(null, yes: false);
+
+        host.Asked.Should().HaveCount(2).And.OnlyContain(q => q.StartsWith("Keep your setup on GitHub?", StringComparison.Ordinal));
+        transport.Calls.Count(c => c.Arguments is ["auth", "login", ..]).Should().Be(2);
+        host.Remembered.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task A_failed_gh_install_is_offered_again_at_the_next_start()
+    {
+        var host = new Host();
+        var transport = NoRepoYet(host, installs: false);
+        var run = new SetupRun(transport, host);
+
+        await run.GitHubAsync(null, yes: false);
+
+        host.Said.Should().Contain("The GitHub CLI didn't install, so you're not signed in to GitHub. HermitCrab offers it again at the next start.");
+        host.Remembered.Should().BeEmpty();
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("auth") && c.Arguments.Contains("login"));
+    }
+
+    private static int Clones(FakeTransport transport) => transport.Calls.Count(c => c.Arguments.Contains("init"));
+
+    /// <summary>GitHub answers a private repo as it does one that doesn't exist, so a failed clone while signed out may be
+    /// either: in a terminal, setup offers the sign-in and clones again.</summary>
+    [TestMethod]
+    public async Task A_failed_github_clone_while_signed_out_offers_the_sign_in_and_tries_again()
+    {
+        var host = new Host(respond: q => !q.StartsWith("Keep your setup on GitHub?", StringComparison.Ordinal));
+        var transport = NoRepoYet(host);
+
+        var code = await new SetupRun(transport, host).RunAsync(new SetupOptions(Repo: "octo/private"));
+
+        code.Should().Be(SetupRun.NoRepo, "the fake's clone always fails");
+        host.Asked.Should().Contain("If it's private, HermitCrab can sign you in to GitHub and try again. Sign in now?");
+        transport.Calls.Should().ContainSingle(c => c.Arguments.Contains("auth") && c.Arguments.Contains("login"));
+        Clones(transport).Should().Be(2);
+        transport.Calls.Last(c => c.Arguments.Contains("init")).Environment!["GIT_CONFIG_VALUE_1"].Should().Be("!gh auth git-credential",
+            "the second clone has the sign-in");
+    }
+
+    [TestMethod]
+    public async Task With_yes_a_failed_github_clone_says_what_to_do_and_asks_nothing()
+    {
+        var host = new Host(mayAsk: false);
+        var transport = NoRepoYet(host, gh: true);
+
+        (await new SetupRun(transport, host).RunAsync(new SetupOptions(Repo: "octo/private", Yes: true))).Should().Be(SetupRun.NoRepo);
+
+        host.Said.Should().Contain(s => s.StartsWith("If it's private, sign in to GitHub first", StringComparison.Ordinal));
+        transport.Calls.Should().NotContain(c => c.Interactive);
+        Clones(transport).Should().Be(1);
+    }
+
+    [TestMethod]
+    [DataRow("git@github.com:octo/private.git", false)]
+    [DataRow("octo/private", true)]
+    public async Task A_failed_clone_signed_in_or_not_from_github_over_https_offers_nothing(string repo, bool signedIn)
+    {
+        var host = new Host(mayAsk: false);
+        var transport = NoRepoYet(host, gh: true, signedIn: signedIn);
+
+        (await new SetupRun(transport, host).RunAsync(new SetupOptions(Repo: repo, Yes: true))).Should().Be(SetupRun.NoRepo);
+
+        host.Said.Should().NotContain(s => s.Contains("If it's private"));
+        Clones(transport).Should().Be(1);
+    }
+
+    [TestMethod]
+    public async Task A_cancelled_sign_in_leaves_setup_going_without_github()
+    {
+        var host = new Host();
+        var transport = NoRepoYet(host, signsIn: false, gh: true);
+
+        var account = await new SetupRun(transport, host).SignInToGitHubAsync(firstRun: true);
+
+        account.Login.Should().BeNull();
+        host.Asked.Should().ContainSingle().Which.Should().Contain("signs you in with the GitHub CLI");
+        host.Said.Last().Should().Be("Not signed in to GitHub, so setup carries on without it. HermitCrab offers it again at the next start.");
+        host.Holding.Should().BeFalse();
+    }
+
+    /// <summary>From the save step the person asked to sign in, so a gh that's here goes straight to its sign-in.</summary>
+    [TestMethod]
+    public async Task Signing_in_from_the_save_step_asks_only_before_installing()
+    {
+        var host = new Host(mayAsk: false);
+        var transport = NoRepoYet(host, gh: true);
+
+        (await new SetupRun(transport, host).SignInToGitHubAsync(firstRun: false)).Login.Should().Be("octo");
+
+        host.Said.Should().NotContain(s => s.Contains("save step"));
+    }
+
+    [TestMethod]
+    [DataRow(true, true, false, false, false)]
+    [DataRow(false, false, false, false, false)]
+    [DataRow(false, true, true, false, false)]
+    [DataRow(false, true, false, true, false)]
+    [DataRow(false, true, false, false, true)]
+    public async Task It_isnt_asked_with_yes_without_a_terminal_when_asked_before_with_a_repo_or_signed_in(
+        bool yes, bool terminal, bool asked, bool repo, bool signedIn)
+    {
+        var host = new Host(mayAsk: false, terminal: terminal);
+        if (asked)
+        {
+            host.Remembered.Add(SetupRun.AskedGitHub);
+        }
+
+        var transport = NoRepoYet(host, gh: signedIn);
+        if (repo)
+        {
+            transport.WithFile($"{ChezmoiSource}/.git/HEAD", "ref: refs/heads/main\n");
+        }
+
+        if (signedIn)
+        {
+            await transport.RunAsync(GitHub.SignIn("gh"));
+        }
+
+        await new SetupRun(transport, host).GitHubAsync(null, yes);
+
+        host.Said.Should().BeEmpty();
+        host.Remembered.Should().HaveCount(asked ? 1 : 0);
+        transport.Calls.Should().NotContain(c => c.Arguments.SequenceEqual(new[] { "install", "gh" }));
+    }
+
+    private static readonly Engine.Transport.TargetInfo WindowsTarget = new(Engine.Transport.TargetOs.Windows, "Windows 11", "x64", "winbox", "tester",
+        @"C:\Users\tester", Engine.Transport.SessionKind.Desktop, "Fake.");
+
+    // Windows with WinGet, git and chezmoi; winget configure is off, and --enable leaves it as it was.
+    private static FakeTransport WingetConfigureOff() => new FakeTransport { Target = WindowsTarget }
+        .Expect("winget", ["configure", "list"], Results.Fail("Extended features are not enabled.", Prerequisites.WingetPackageIsStub))
+        .Expect("winget", ["configure", "--enable"], Results.Fail("Operation aborted", unchecked((int)0x80004004)))
+        .Expect(c => c.Arguments is ["--version"], Results.Ok("1.0\n"))
+        .Expect("powershell", [], Results.Ok(@"C:\Windows" + "\n"));
+
+    [TestMethod]
+    public async Task On_windows_turning_on_winget_configure_is_offered_with_the_prerequisites_once()
+    {
+        var host = new Host(answer: false);
+        var transport = WingetConfigureOff();
+        var run = new SetupRun(transport, host);
+
+        (await run.PrerequisitesAsync(yes: false)).Should().BeTrue("setup goes on without it");
+        (await run.PrerequisitesAsync(yes: false)).Should().BeTrue();
+
+        host.Asked.Should().Equal("Turn on WinGet configure now? Turning on WinGet configure can take several minutes.");
+        host.Remembered.Should().Equal(SetupRun.AskedWingetConfigure);
+        transport.Calls.Count(c => c.Arguments.Contains("configure")).Should().Be(1, "the second start doesn't look again");
+    }
+
+    [TestMethod]
+    public async Task Winget_configure_that_wont_turn_on_doesnt_stop_setup_and_isnt_offered_again()
+    {
+        var host = new Host();
+        var transport = WingetConfigureOff();
+
+        (await new SetupRun(transport, host).PrerequisitesAsync(yes: false)).Should().BeTrue();
+
+        transport.Calls.Should().ContainSingle(c => c.Arguments.Contains("--enable"));
+        host.Said.Should().Contain(s => s.Contains("ended with: Operation aborted, and it still isn't on."));
+        host.Remembered.Should().Equal(SetupRun.AskedWingetConfigure);
+    }
+
+    [TestMethod]
+    [DataRow(true, true)]
+    [DataRow(false, false)]
+    public async Task With_yes_or_without_a_terminal_winget_configure_isnt_looked_at(bool yes, bool terminal)
+    {
+        var host = new Host(mayAsk: false, terminal: terminal);
+        var transport = WingetConfigureOff();
+
+        (await new SetupRun(transport, host).PrerequisitesAsync(yes)).Should().BeTrue();
+
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("configure"));
+        host.Said.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public void The_question_says_what_is_installed_and_what_is_turned_on()
+    {
+        var git = new Prerequisite("git", PrerequisiteState.Missing, "", [new InstallCommand("x", ["x"], [])]);
+        var configure = new Prerequisite(Prerequisites.WingetConfigure, PrerequisiteState.Missing, "", [new InstallCommand("y", ["y"], [])]) { Feature = true };
+
+        SetupRun.Question(new PrerequisitePlan([git, configure]), WindowsTarget).Should().Be(
+            "Install git and turn on WinGet configure now? Turning on WinGet configure can take several minutes.");
+        SetupRun.Question(new PrerequisitePlan([git]), WindowsTarget).Should().Be("Install git now?");
     }
 
     private sealed class Judging(Func<CatalogItem, ItemResult> judge) : IBackend

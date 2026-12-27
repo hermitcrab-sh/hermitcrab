@@ -28,7 +28,7 @@ public sealed class PrerequisiteLines(ISetupHost host) : IPrerequisiteView
             host.Say(item.State switch
             {
                 PrerequisiteState.Present => $"  ok       {item.Name}: {item.Detail}",
-                PrerequisiteState.Missing => $"  install  {item.Name}: {item.Detail}",
+                PrerequisiteState.Missing => $"  {(item.Feature ? "turn on" : "install")}  {item.Name}: {item.Detail}",
                 _ => $"  missing  {item.Name}: {item.Detail}",
             });
             foreach (var command in item.State == PrerequisiteState.Missing ? item.Install : [])

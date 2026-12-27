@@ -34,6 +34,11 @@ public sealed record InstallCommand(string Shown, IReadOnlyList<string> Executab
     /// line for it instead of an installer's hundreds; what it runs through <c>sudo</c> uses the password the command
     /// before it took.</summary>
     public bool UsesTerminal { get; init; }
+
+    /// <summary>Its exit code says nothing for sure, so how it went is judged by detecting again: <c>winget configure
+    /// --enable</c> can end with "operation aborted" (<c>0x80004004</c>) when the update it runs closes winget itself, with
+    /// the feature on all the same. A failure is reported only when what it was for still isn't here.</summary>
+    public bool JudgedByDetecting { get; init; }
 }
 
 /// <summary>How an install is going, for the screen and the log: each command as it starts, each line a collected one
@@ -62,6 +67,9 @@ public sealed record Prerequisite(string Name, PrerequisiteState State, string D
 {
     /// <summary>Its install asks for an administrator password.</summary>
     public bool NeedsPassword { get; init; }
+
+    /// <summary>It's a feature of a tool that's here, turned on rather than installed: WinGet's configuration.</summary>
+    public bool Feature { get; init; }
 }
 
 /// <summary>What's here and what an install would do, in the order it would do it.</summary>
@@ -88,10 +96,11 @@ public sealed record PrerequisitePlan(IReadOnlyList<Prerequisite> Items)
 public sealed record PrerequisiteOutcome(PrerequisitePlan After, IReadOnlyList<string> Failures, string? Path);
 
 /// <summary>
-/// HermitCrab's own prerequisites: the package manager (Homebrew on macOS, WinGet on Windows), git and chezmoi. This is
-/// the one exception to HermitCrab never installing anything (docs/HermitCrab — Spec.md, Principles): each is installed
-/// with its own official installer, only after the user has seen the plan and said yes. Everything else still goes
-/// through chezmoi.
+/// HermitCrab's own prerequisites: the package manager (Homebrew on macOS, WinGet on Windows), git and chezmoi, and two
+/// it can go on without, WinGet's configuration feature on Windows and the GitHub CLI for keeping the repo on GitHub. This
+/// is the one exception to HermitCrab never installing anything (docs/HermitCrab — Spec.md, Principles): each is installed
+/// (or turned on) with its own official installer or switch, only after the user has seen the plan and said yes.
+/// Everything else still goes through chezmoi.
 ///
 /// <para>Installs run only in a plain terminal, before the TUI starts: <c>sudo</c> asks for the password there, with
 /// the terminal (<see cref="InstallCommand.UsesTerminal"/>), and the installers after it run with their output
@@ -104,6 +113,20 @@ public static class Prerequisites
     public const string Git = "git";
     public const string Chezmoi = "chezmoi";
     public const string BrewRequirements = "Homebrew's requirements";
+
+    /// <summary>WinGet's configuration feature, which every WinGet package's check needs (<c>winget configure test</c>).
+    /// Optional: setup goes on without it.</summary>
+    public const string WingetConfigure = "WinGet configure";
+
+    /// <summary>GitHub's command-line tool, for keeping the spec repo on GitHub. Optional, and never part of
+    /// <see cref="PrerequisitePlan.CanSetUp"/>.</summary>
+    public const string GitHubCli = "GitHub CLI";
+
+    /// <summary>What <c>winget configure</c> fails with while App Installer is the stub package, which has no configuration:
+    /// <c>APPINSTALLER_CLI_ERROR_PACKAGE_IS_STUB</c>, from <c>VerifyIsFullPackage</c>, which <c>configure</c>, <c>test</c>,
+    /// <c>validate</c>, <c>show</c> and <c>list</c> run first (winget-cli's <c>MSStoreInstallerHandler.cpp</c>, read
+    /// 2026-12-26).</summary>
+    public const int WingetPackageIsStub = unchecked((int)0x8A150069);
 
     /// <summary>Homebrew's official one-line installer (https://brew.sh).</summary>
     public const string HomebrewInstaller = "/bin/bash -c \"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\"";
@@ -122,11 +145,13 @@ public static class Prerequisites
         + "Install-Module -Name Microsoft.WinGet.Client -Force -Repository PSGallery; Repair-WinGetPackageManager -AllUsers. "
         + "See https://learn.microsoft.com/windows/package-manager/winget/. Then run HermitCrab again.";
 
-    /// <summary>What's here on <paramref name="target"/>, and what an install would run for what isn't.</summary>
-    public static async Task<PrerequisitePlan> DetectAsync(ITransport transport, TargetInfo target, CancellationToken ct = default) => target.Os switch
+    /// <summary>What's here on <paramref name="target"/>, and what an install would run for what isn't.
+    /// <paramref name="optional"/> also plans what setup can go on without (<see cref="WingetConfigure"/> on Windows),
+    /// for a run that can ask about it.</summary>
+    public static async Task<PrerequisitePlan> DetectAsync(ITransport transport, TargetInfo target, CancellationToken ct = default, bool optional = false) => target.Os switch
     {
         TargetOs.MacOS => await DetectMacAsync(transport, target, ct).ConfigureAwait(false),
-        TargetOs.Windows => await DetectWindowsAsync(transport, target, ct).ConfigureAwait(false),
+        TargetOs.Windows => await DetectWindowsAsync(transport, target, optional, ct).ConfigureAwait(false),
         _ => await DetectLinuxAsync(transport, target, ct).ConfigureAwait(false),
     };
 
@@ -169,7 +194,7 @@ public static class Prerequisites
         return new PrerequisitePlan(items);
     }
 
-    private static async Task<PrerequisitePlan> DetectWindowsAsync(ITransport transport, TargetInfo target, CancellationToken ct)
+    private static async Task<PrerequisitePlan> DetectWindowsAsync(ITransport transport, TargetInfo target, bool optional, CancellationToken ct)
     {
         // Also where WinGet puts them, in case the PATH this process started with predates the install.
         var winget = await VersionAsync(transport, ["winget"], ct).ConfigureAwait(false);
@@ -182,13 +207,83 @@ public static class Prerequisites
             : new Prerequisite(name, PrerequisiteState.Missing, $"Through WinGet, {id}. Windows may ask you to allow it.",
                 [new InstallCommand($"winget install --id {id} {string.Join(' ', WingetFlags)}", ["winget"], ["install", "--id", id, .. WingetFlags])]);
 
-        return new PrerequisitePlan(
+        List<Prerequisite> items =
         [
             winget is not null ? Present(WinGet, winget) : new Prerequisite(WinGet, PrerequisiteState.CantInstall, WingetHelp, []),
             ThroughWinget(Git, git, "Git.Git"),
             ThroughWinget(Chezmoi, chezmoi, "twpayne.chezmoi"),
-        ]);
+        ];
+        if (optional && winget is not null && await WingetConfigureAsync(transport, ct).ConfigureAwait(false) is { } configure)
+        {
+            items.Add(configure);
+        }
+
+        return new PrerequisitePlan(items);
     }
+
+    /// <summary>The <c>winget configure --enable</c> command: it takes no other arguments (winget refuses <c>--enable</c>
+    /// with any).</summary>
+    internal static InstallCommand EnableWingetConfigure { get; } =
+        new("winget configure --enable", ["winget"], ["configure", "--enable"]) { JudgedByDetecting = true };
+
+    /// <summary>Whether WinGet's configuration is on, asked with <c>winget configure list</c>: it needs no file, and fails at
+    /// once with <see cref="WingetPackageIsStub"/> while it's off (it ran in 0.08s with it on, on Windows Server 2025 with
+    /// WinGet 1.30.320, 2026-12-26). Null when winget's answer is neither, as from a winget too old to have the
+    /// feature: then nothing is offered.</summary>
+    private static async Task<Prerequisite?> WingetConfigureAsync(ITransport transport, CancellationToken ct)
+    {
+        var run = await transport.RunAsync(new CommandRequest("winget", ["configure", "list", "--disable-interactivity"]) { Timeout = ProbeTimeout }, ct).ConfigureAwait(false);
+        if (run.Ok)
+        {
+            return new Prerequisite(WingetConfigure, PrerequisiteState.Present, "on", []) { Feature = true };
+        }
+
+        return run.ExitCode == WingetPackageIsStub || (run.Stdout + run.Stderr).Contains("Extended features are not enabled", StringComparison.Ordinal)
+            ? new Prerequisite(WingetConfigure, PrerequisiteState.Missing,
+                "winget configure --enable updates App Installer from the Microsoft Store, which can take several minutes.",
+                [EnableWingetConfigure]) { Feature = true }
+            : null;
+    }
+
+    /// <summary>The GitHub CLI, through the package manager this OS has: Homebrew on a Mac, WinGet on Windows, the
+    /// distribution's own on Linux (with <c>sudo</c> unless HermitCrab runs as root). One line, for the GitHub step.</summary>
+    public static async Task<PrerequisitePlan> DetectGitHubCliAsync(ITransport transport, TargetInfo target, CancellationToken ct = default)
+    {
+        if (await VersionAsync(transport, ToolLocator.Gh(target), ct).ConfigureAwait(false) is { } gh)
+        {
+            return new PrerequisitePlan([Present(GitHubCli, gh)]);
+        }
+
+        switch (target.Os)
+        {
+            case TargetOs.MacOS:
+                return new PrerequisitePlan([await VersionAsync(transport, ToolLocator.Brew, ct).ConfigureAwait(false) is null
+                    ? new Prerequisite(GitHubCli, PrerequisiteState.CantInstall, "Needs Homebrew first.", [])
+                    : new Prerequisite(GitHubCli, PrerequisiteState.Missing, "Through Homebrew.", [BrewInstall("gh")])]);
+            case TargetOs.Windows:
+                return new PrerequisitePlan([await VersionAsync(transport, ["winget"], ct).ConfigureAwait(false) is null
+                    ? new Prerequisite(GitHubCli, PrerequisiteState.CantInstall, "Needs WinGet first (GitHub.cli).", [])
+                    : new Prerequisite(GitHubCli, PrerequisiteState.Missing, "Through WinGet, GitHub.cli. Windows may ask you to allow it.",
+                        [new InstallCommand($"winget install --id GitHub.cli {string.Join(' ', WingetFlags)}", ["winget"], ["install", "--id", "GitHub.cli", .. WingetFlags])])]);
+            default:
+                var release = await transport.ReadFileAsync("/etc/os-release", ct).ConfigureAwait(false);
+                return new PrerequisitePlan([DistroGitHubCli(release, root: target.User == "root")]);
+        }
+    }
+
+    /// <summary>The GitHub CLI through the distro's package manager, for the distros that package it themselves (as
+    /// <c>gh</c>; <c>github-cli</c> on Arch and Alpine). Others, RHEL and CentOS among them, need GitHub's own package
+    /// repository (https://github.com/cli/cli#installation), which is left to the user.</summary>
+    internal static Prerequisite DistroGitHubCli(string? osRelease, bool root) =>
+        DistroInstall(GitHubCli, osRelease, root, id => id switch
+        {
+            "debian" or "ubuntu" => "apt-get update && apt-get install -y gh",
+            "fedora" => "dnf install -y gh",
+            "arch" => "pacman -S --needed --noconfirm github-cli",
+            "opensuse" or "suse" => "zypper --non-interactive install gh",
+            "alpine" => "apk add github-cli",
+            _ => null,
+        }, _ => "HermitCrab doesn't know how this distribution packages it. See https://github.com/cli/cli#installation; once it is installed, HermitCrab offers the sign-in.");
 
     private static async Task<PrerequisitePlan> DetectLinuxAsync(ITransport transport, TargetInfo target, CancellationToken ct)
     {
@@ -228,28 +323,30 @@ public static class Prerequisites
 
     /// <summary>git through the distro's package manager, named from <c>/etc/os-release</c>: it needs <c>sudo</c> unless
     /// HermitCrab runs as root. A distro it doesn't know is left to the user.</summary>
-    internal static Prerequisite DistroGit(string? osRelease, bool root)
+    internal static Prerequisite DistroGit(string? osRelease, bool root) =>
+        DistroInstall(Git, osRelease, root, id => id switch
+        {
+            "debian" or "ubuntu" => "apt-get update && apt-get install -y git",
+            "fedora" or "rhel" or "centos" => "dnf install -y git",
+            "arch" => "pacman -S --needed --noconfirm git",
+            "opensuse" or "suse" or "sles" => "zypper --non-interactive install git",
+            "alpine" => "apk add git",
+            _ => null,
+        }, ids => $"HermitCrab doesn't know this distribution's package manager{(ids.Length > 0 ? $" ({string.Join(", ", ids)})" : "")}. Install git with it, then run HermitCrab again.");
+
+    // name through the distribution's package manager: the command for the first of /etc/os-release's ID and ID_LIKE that
+    // command knows, with sudo unless HermitCrab runs as root, when sudo asks for the password with the terminal.
+    // unknown says why, from those IDs, when none is known.
+    private static Prerequisite DistroInstall(string name, string? osRelease, bool root, Func<string, string?> command, Func<string[], string> unknown)
     {
         var ids = (Field(osRelease, "ID") + " " + Field(osRelease, "ID_LIKE")).Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var install = ids
-            .Select(id => id switch
-            {
-                "debian" or "ubuntu" => "apt-get update && apt-get install -y git",
-                "fedora" or "rhel" or "centos" => "dnf install -y git",
-                "arch" => "pacman -S --needed --noconfirm git",
-                "opensuse" or "suse" or "sles" => "zypper --non-interactive install git",
-                "alpine" => "apk add git",
-                _ => null,
-            })
-            .FirstOrDefault(c => c is not null);
-        if (install is null)
+        if (ids.Select(command).FirstOrDefault(c => c is not null) is not { } install)
         {
-            return new Prerequisite(Git, PrerequisiteState.CantInstall,
-                $"HermitCrab doesn't know this distribution's package manager{(ids.Length > 0 ? $" ({string.Join(", ", ids)})" : "")}. Install git with it, then run HermitCrab again.", []);
+            return new Prerequisite(name, PrerequisiteState.CantInstall, unknown(ids), []);
         }
 
         var line = root ? install : $"sudo sh -c '{install}'";
-        return new Prerequisite(Git, PrerequisiteState.Missing,
+        return new Prerequisite(name, PrerequisiteState.Missing,
             root ? "Through your distribution's package manager." : "Through your distribution's package manager, with sudo: it asks for your password.",
             [new InstallCommand(line, ["/bin/sh"], ["-c", line]) { UsesTerminal = !root }]) { NeedsPassword = !root };
     }
@@ -366,6 +463,9 @@ public static class Prerequisites
         Func<CancellationToken, Task<PrerequisitePlan>>? detectAgain = null, Action<string>? usePath = null)
     {
         var failures = new List<string>();
+        // What a command judged by detecting again said when it exited non-zero, kept for when detecting again says it
+        // didn't work after all.
+        var unsure = new Dictionary<string, string>(StringComparer.Ordinal);
         // One with no commands of its own comes with another's (git with Homebrew's), and is found when detecting again.
         foreach (var item in plan.ToInstall.Where(i => i.Install.Count > 0))
         {
@@ -403,6 +503,12 @@ public static class Prerequisites
                 {
                     // A collected installer's last words say why it stopped; its first are usually a banner.
                     var said = command.UsesTerminal ? BackendResults.FirstLine(run.Message("no output")) : last ?? BackendResults.FirstLine(run.Message("no output"));
+                    if (command.JudgedByDetecting && run.Failure != CliFailure.NotStarted)
+                    {
+                        unsure[item.Name] = $"{item.Name}: `{command.Shown}` ended with: {said}";
+                        break;
+                    }
+
                     failure = $"{item.Name}: `{command.Shown}` {(run.Failure == CliFailure.NotStarted ? "couldn't start" : "failed")}: {said}";
                     failures.Add(failure);
                     break;
@@ -425,7 +531,9 @@ public static class Prerequisites
         {
             if (!failures.Any(f => f.StartsWith(still.Name + ":", StringComparison.Ordinal)))
             {
-                failures.Add($"{still.Name}: still isn't here. {still.Detail}");
+                failures.Add(unsure.TryGetValue(still.Name, out var said) ? $"{said}, and it still isn't on."
+                    : still.Feature ? $"{still.Name}: still isn't on. {still.Detail}"
+                    : $"{still.Name}: still isn't here. {still.Detail}");
             }
         }
 
@@ -519,6 +627,8 @@ public static class Prerequisites
         Git => "fetches your setup repo",
         Chezmoi => "applies your dotfiles and setup scripts",
         BrewRequirements => "what Homebrew needs to build",
+        WingetConfigure => "checks and installs your WinGet packages",
+        GitHubCli => "keeps your setup on GitHub",
         _ => "",
     };
 
