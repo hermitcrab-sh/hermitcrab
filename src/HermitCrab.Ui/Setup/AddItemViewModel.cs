@@ -29,6 +29,9 @@ public enum AddItemField
     /// <summary>A package's For row: the shared file, or a profile's (this machine's or another's).</summary>
     Destination,
 
+    /// <summary>The other OS's package, offered beside the one picked: on or off.</summary>
+    Pair,
+
     /// <summary>A setting's first path: where ↵ opens the settings library.</summary>
     Library,
 
@@ -126,6 +129,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     // The library tweak the form was last filled from; the add records it only while the check is still that tweak's.
     private string? _tweak;
     private readonly Func<PackageSearch> _newSearch;
+    private readonly Func<PackageSearch, IPackagePairs?> _newPairs;
     private readonly IReadOnlySet<string> _taken;
 
     /// <summary>The id last suggested for a toolchain or a folder: while the Id box still holds it, a new runtime,
@@ -144,11 +148,15 @@ public sealed partial class AddItemViewModel : ObservableObject
     /// <param name="actions">What writes the item.</param>
     /// <param name="finished">The form is over; takes what to tell the user, or null when it was cancelled.</param>
     /// <param name="search">The package search, made the first time it opens; this machine's package managers when null.</param>
-    public AddItemViewModel(RepoActions actions, Action<string?> finished, Func<PackageSearch>? search = null)
+    /// <param name="pairs">What finds a picked package's other OS's package, made with the search. This machine's
+    /// (<see cref="RepoActions.NewPackagePairing"/>) when both are null; a search given without it gets none, so a test's
+    /// fake search never starts a download.</param>
+    public AddItemViewModel(RepoActions actions, Action<string?> finished, Func<PackageSearch>? search = null, Func<PackageSearch, IPackagePairs?>? pairs = null)
     {
         _actions = actions;
         _finished = finished;
         _newSearch = search ?? actions.NewPackageSearch;
+        _newPairs = pairs ?? (search is null ? actions.NewPackagePairing : _ => null);
         _tweaks = TweakCatalog.For(actions.TargetOs);
         _taken = actions.SpecIds;
         Stages = [.. actions.Stages.Select(s => new StageRow(s))];
@@ -358,7 +366,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     public bool ShowsForm => !IsBrowsing && !IsSearchingPackages && !IsPickingStage && List is null;
 
     public bool IsTyping => Focus is not (AddItemField.Kind or AddItemField.Runtime or AddItemField.Installer or AddItemField.FnmDefault
-        or AddItemField.Package or AddItemField.Destination or AddItemField.Library or AddItemField.Folder);
+        or AddItemField.Package or AddItemField.Destination or AddItemField.Pair or AddItemField.Library or AddItemField.Folder);
 
     public bool HasCatalog => _tweaks.Count > 0;
 
@@ -386,13 +394,18 @@ public sealed partial class AddItemViewModel : ObservableObject
         AddItemField.Stage when IsPackage => "/ pick a stage · lower ones install first · tab move · ↵ add · esc cancel",
         AddItemField.Stage => "/ pick a stage · setup waits there · tab move · ↵ add · esc cancel",
         AddItemField.Destination => "←→ choose · tab move · ↵ add · esc cancel",
-        _ when IsPackage => $"↵ add to {(Destination?.Value as PackageDestination)?.File} · / search again · tab move · esc cancel",
+        AddItemField.Pair => $"space or ←→ {(PairOn ? "leave it out" : "add it too")} · tab move · ↵ add · esc cancel",
+        _ when IsPackage => $"↵ add to {AddsTo} · / search again · tab move · esc cancel",
         AddItemField.Library => "↵ or / open the settings library · tab move · esc cancel",
         AddItemField.Kind when ShowsLibrary => "/ settings library · tab move · ←→ kind · ↵ add · esc cancel",
         AddItemField.Runtime or AddItemField.Installer or AddItemField.Folder => "←→ choose · tab move · ↵ add to hermitcrab.yaml · esc cancel",
         AddItemField.FnmDefault => "space or ←→ tick · tab move · ↵ add to hermitcrab.yaml · esc cancel",
         _ => "tab move · ←→ kind · ↵ add to hermitcrab.yaml · esc cancel",
     };
+
+    // The file ↵ writes the package to, and its pair's when that's on.
+    private string? AddsTo => (Destination?.Value as PackageDestination)?.File is { } file && AddsPair && Pair?.Destination is { } pair ? $"{file} and {pair.File}"
+        : (Destination?.Value as PackageDestination)?.File;
 
     private bool OnWindows => _actions.TargetOs == TargetOs.Windows;
 
@@ -441,7 +454,7 @@ public sealed partial class AddItemViewModel : ObservableObject
             || Focus == AddItemField.Stage && !ShowsStage
             || Focus is AddItemField.Runtime or AddItemField.Installer or AddItemField.FnmDefault && !IsToolchain
             || Focus == AddItemField.Version && !ShowsVersion
-            || Focus is AddItemField.Package or AddItemField.Destination && !IsPackage
+            || Focus is AddItemField.Package or AddItemField.Destination or AddItemField.Pair && !IsPackage
             || Focus is AddItemField.Folder or AddItemField.FolderPath && !IsFolder
             || Focus == AddItemField.Id && IsPackage)
         {
@@ -680,6 +693,7 @@ public sealed partial class AddItemViewModel : ObservableObject
             : IsToolchain ? [AddItemField.Kind, AddItemField.Runtime, AddItemField.Installer, AddItemField.Version, AddItemField.Id, AddItemField.Note]
             : IsFolder ? [AddItemField.Kind, AddItemField.Folder, AddItemField.FolderPath, AddItemField.Id, AddItemField.Note]
             : IsPackage ? [AddItemField.Kind, AddItemField.Package, .. ShowsDestinations ? [AddItemField.Destination] : Array.Empty<AddItemField>(),
+                .. ShowsPair && !PairBlocked ? [AddItemField.Pair] : Array.Empty<AddItemField>(),
                 .. ShowsVersion ? [AddItemField.Version] : Array.Empty<AddItemField>(), AddItemField.Note,
                 .. ShowsStage ? [AddItemField.Stage] : Array.Empty<AddItemField>()]
             : [AddItemField.Kind, AddItemField.Id, AddItemField.Note];
@@ -705,6 +719,9 @@ public sealed partial class AddItemViewModel : ObservableObject
                 break;
             case AddItemField.FnmDefault:
                 FnmDefault = !FnmDefault;
+                break;
+            case AddItemField.Pair:
+                TogglePair();
                 break;
             default:
                 MoveKind(delta);
@@ -782,6 +799,7 @@ public sealed partial class AddItemViewModel : ObservableObject
         if (!IsBusy)
         {
             _searching?.Cancel();
+            _pairing?.Cancel();
             List?.Close();
             _finished(null);
         }

@@ -741,8 +741,9 @@ public sealed partial class ShellWindow : Window
     }
 
     /// <summary>The Add item screen's keys: ↵ adds, esc cancels, tab and ↑↓ move through the form. On a row of choices
-    /// (the kinds, a toolchain's runtime or installer, a package's For) ←→ and h/l choose and j/k move; in a field the
-    /// rest is typing. / opens the settings library, or for a package the package search, and in the Stage box the stages.</summary>
+    /// (the kinds, a toolchain's runtime or installer, a package's For) ←→ and h/l choose and j/k move, and on a tick
+    /// (fnm's default, a package's other-OS pair) space and ←→ turn it on or off; in a field the rest is typing. / opens
+    /// the settings library, or for a package the package search, and in the Stage box the stages.</summary>
     private void AddItemKey(AddItemViewModel form, KeyPress key)
     {
         if (key is { Ctrl: true, Char: 'c' })
@@ -797,7 +798,7 @@ public sealed partial class ShellWindow : Window
         {
             Deliver(key);
         }
-        else if (key.Char == ' ' && form.Focus == AddItemField.FnmDefault)
+        else if (key.Char == ' ' && form.Focus is AddItemField.FnmDefault or AddItemField.Pair)
         {
             form.MoveChoice(1);
         }
@@ -890,8 +891,9 @@ public sealed partial class ShellWindow : Window
     /// <summary>
     /// The list of packages' keys. In its text, everything is typing and ↵ a new line, so a list pasted as keys (a
     /// terminal without bracketed paste) arrives whole; ⇥ searches for the names, esc goes back to the form. In the
-    /// review, ↑↓ and j/k move, ↵ chooses a match, e edits a name, x or space skips it, ←→ and h/l choose who they're
-    /// for, a adds the ready ones, and esc stops the searches, then goes back to the text. Choosing and editing a name
+    /// review, ↑↓ and j/k move, ↵ chooses a match, e edits a name, x or space skips it, p adds a row's other-OS pair too
+    /// (P every pair shown), ←→ and h/l choose who they're for, a adds the ready ones, and esc stops the searches, then
+    /// goes back to the text. Choosing and editing a name
     /// take ↵ and esc for themselves.
     /// </summary>
     private void PackageListKey(PackageListViewModel list, KeyPress key)
@@ -990,6 +992,14 @@ public sealed partial class ShellWindow : Window
         else if (key.Char == 'e')
         {
             list.Rename();
+        }
+        else if (key.Char == 'p')
+        {
+            list.TogglePair();
+        }
+        else if (key.Char == 'P')
+        {
+            list.ToggleAllPairs();
         }
         else if (key.Char == 'a')
         {

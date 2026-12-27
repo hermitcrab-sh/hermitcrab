@@ -617,7 +617,7 @@ holds nothing up. A query needs two letters; a leading `-` is dropped, so it nev
 
 | Source | Searched with | Notes |
 | --- | --- | --- |
-| Homebrew | https://formulae.brew.sh/api/formula.json and `cask.json`, cached | Names, descriptions, versions and homepages without running brew. Cut down to what a search needs and kept in HermitCrab's cache (`~/Library/Caches/hermitcrab/brew-index.json`, `~/.cache/hermitcrab/` on Linux): about 3 MB, from 50 MB of JSON that's 8 MB gzipped. A cache older than a day is refreshed with its ETags, so an unchanged index costs a 304. Offline, the old cache is searched and the results say how old it is; with no cache at all, `brew search --formula` / `--cask` and `brew info --json=v2` answer from Homebrew's own copy of the index. Disabled packages aren't offered; deprecated ones say so. |
+| Homebrew | https://formulae.brew.sh/api/formula.json and `cask.json`, cached | Names, descriptions, versions and homepages without running brew. Cut down to what a search needs and kept in HermitCrab's cache (`~/Library/Caches/hermitcrab/brew-index.json`, `~/.cache/hermitcrab/` on Linux): about 4.4 MB, from 53 MB of JSON that's 7.7 MB gzipped. A cache older than a day is refreshed with its ETags, so an unchanged index costs a 304. Offline, the old cache is searched and the results say how old it is; with no cache at all, `brew search --formula` / `--cask` and `brew info --json=v2` answer from Homebrew's own copy of the index. Disabled packages aren't offered; deprecated ones say so. |
 | WinGet | `winget search --query <q> --count 50` | Every source winget has, the Microsoft Store's (`msstore`) too, though a Store package can't be added (below). A text table, read as `winget list`'s is. No description: the row says what matched (`Tag: ripgrep`). |
 | mise | `mise registry --json`, read once and searched here | Every tool mise knows by a short name, with its description and backends. A mise without `--json` is read through its plain table (names and backends only). No mise: the results say it isn't installed. |
 
@@ -729,8 +729,11 @@ created) and read back, then each staged package is checked against its file as 
 is anything written. So one that fails, even the last, leaves every file as it was, and the review stays open saying
 why. chezmoi is asked where mise's config is once for the whole list, and the repo is reloaded once.
 
-A review row holds a list of packages, one today. Adding the same app for several OSes at once (the cask `firefox` with
-WinGet's `Mozilla.Firefox`) isn't built yet; when it is, that's a second package in the row, written in the same call.
+A review row holds a list of packages: its own, and its other OS's pair when that's turned on (the cask `firefox` with
+WinGet's `Mozilla.Firefox`), both written in the same call; the one-package form does the same. Only a repeated main
+package makes a row a repeat: a pair two rows share is written once, with the first row that adds it. How a pair is
+found (Homebrew's index, WinGet's `source2.msix` read with the system's SQLite, and a candidate's manifest from
+WinGet's CDN, which is all that's sent) is in `site/src/docs/adding-packages.md`, "The same app on the other OS".
 
 ## Item states
 

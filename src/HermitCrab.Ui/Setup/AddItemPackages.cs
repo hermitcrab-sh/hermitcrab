@@ -13,7 +13,9 @@ namespace HermitCrab.Ui.Setup;
 public sealed partial class AddItemViewModel
 {
     private PackageSearch? _search;
+    private IPackagePairs? _pairs;
     private CancellationTokenSource? _searching;
+    private CancellationTokenSource? _pairing;
     private readonly Dictionary<string, SourceResult> _answers = [];
 
     /// <summary>How long typing has to pause before a search starts, so each key doesn't start one. Tests set it to zero.</summary>
@@ -86,8 +88,19 @@ public sealed partial class AddItemViewModel
     /// <summary>The package picked from the search, which ↵ on the form adds.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasPackage), nameof(PackageSummary), nameof(PackageDescription), nameof(PackageWrites), nameof(ShowsVersion), nameof(ShowsStage),
-        nameof(VersionLabel), nameof(Hint))]
+        nameof(VersionLabel), nameof(ShowsPair), nameof(Hint))]
     private PackageHit? _package;
+
+    /// <summary>The other OS's package for <see cref="Package"/> (<see cref="PairOffer"/>); null until the lookup
+    /// answers, and when there's none. The form never waits for it: it shows when it arrives.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowsPair), nameof(PairHeading), nameof(PairDetail), nameof(PairReason), nameof(PairBlocked), nameof(PackageWrites), nameof(Hint))]
+    private PairOffer? _pair;
+
+    /// <summary>The pair is added with the package. Off until the person turns it on.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PackageWrites), nameof(Hint))]
+    private bool _pairOn;
 
     /// <summary>Where <see cref="Package"/> can go: the shared file, then this machine's profile's and the repo's other
     /// profiles', or just the one.</summary>
@@ -117,11 +130,45 @@ public sealed partial class AddItemViewModel
 
     public string? PackageDescription => Package?.Description;
 
-    /// <summary>What ↵ will write, and where.</summary>
+    /// <summary>What ↵ will write, and where. With the pair on, both, each with the note and stage: the pair is the
+    /// same app, and stage numbers order every OS's setup alike.</summary>
     public string? PackageWrites => Package is { } hit && Destination?.Value is PackageDestination where
-        ? $"Writes {RepoActions.PackageEntry(hit.Ref, Version)} to {where.File}{(Note.Trim().Length > 0 || HasStage ? $", and its {RepoActions.ItemParts(Note.Trim().Length > 0, HasStage)} to {SpecLoader.FileName}" : "")}."
+        ? (AddsPair && Pair is { } pair
+            ? $"Writes {RepoActions.PackageEntry(hit.Ref, Version)} to {where.File} and {pair.Writes}{(HasItemParts ? $", each with the {ItemParts} in {SpecLoader.FileName}" : "")}."
+            : $"Writes {RepoActions.PackageEntry(hit.Ref, Version)} to {where.File}{(HasItemParts ? $", and its {ItemParts} to {SpecLoader.FileName}" : "")}.")
             + (where.ThisMachine ? "" : $" Nothing is installed here: it's for {where.Profile} machines.")
         : null;
+
+    private bool HasItemParts => Note.Trim().Length > 0 || HasStage;
+
+    private string ItemParts => RepoActions.ItemParts(Note.Trim().Length > 0, HasStage);
+
+    /// <summary>The pair's three lines show: a package is picked and its pair arrived.</summary>
+    public bool ShowsPair => IsPackage && Package is not null && Pair is not null;
+
+    /// <summary>The pair is turned on and can go in beside the package.</summary>
+    private bool AddsPair => PairOn && Pair is { CanAdd: true };
+
+    /// <summary><c>Also for Windows: Mozilla Firefox (Mozilla.Firefox) · WinGet · 128.0.3</c>.</summary>
+    public string? PairHeading => Pair?.Heading;
+
+    /// <summary>Its publisher and homepage.</summary>
+    public string? PairDetail => Pair?.Detail;
+
+    /// <summary>Why it's offered, or why it can't be turned on.</summary>
+    public string? PairReason => Pair?.Reason;
+
+    /// <summary>It can't go in beside the package (<see cref="PairOffer.Problem"/>), so it can't be turned on.</summary>
+    public bool PairBlocked => Pair is { CanAdd: false };
+
+    /// <summary>space or ←→ on the pair: turn it on or off. Nothing when it can't go in.</summary>
+    public void TogglePair()
+    {
+        if (Pair is { CanAdd: true })
+        {
+            PairOn = !PairOn;
+        }
+    }
 
     /// <summary>The highlighted result in full, for the footer: the same view a list's choices have.</summary>
     public PackageDetails? SelectedDetails => SelectedResult is { } hit ? new PackageDetails(hit, _actions.TargetOs, PageKey) : null;
@@ -258,7 +305,7 @@ public sealed partial class AddItemViewModel
         IsSearchingPackages = false;
         Problem = null;
         List?.Close();
-        List = new PackageListViewModel(_actions, _search!, text.TrimStart(), summary => _finished(summary), () => List = null)
+        List = new PackageListViewModel(_actions, _search!, text.TrimStart(), summary => _finished(summary), () => List = null, _pairs)
         {
             FormUnused = [.. new[] { HasStage ? $"stage {Stage.Trim()}" : null, Note.Trim().Length > 0 ? "note" : null }.OfType<string>()],
         };
@@ -282,6 +329,86 @@ public sealed partial class AddItemViewModel
     }
 
     partial void OnNoteChanged(string value) => OnPropertyChanged(nameof(PackageWrites));
+
+    partial void OnPairChanged(PairOffer? value)
+    {
+        if (value is not { CanAdd: true })
+        {
+            PairOn = false;
+            if (Focus == AddItemField.Pair)
+            {
+                Focus = AddItemField.Note;
+            }
+        }
+    }
+
+    /// <summary>Look for the picked package's pair, in the background: it shows when it answers, unless another package
+    /// was picked by then. What can't be found or read is no pair, never a problem on the form.</summary>
+    private void FindPair()
+    {
+        _pairing?.Cancel();
+        _pairing = null;
+        Pair = null;
+        if (_pairs is not { } pairs || Package is not { } hit || Destination?.Value is not PackageDestination where)
+        {
+            return;
+        }
+
+        var mine = _pairing = new CancellationTokenSource();
+        Pairing = ShowPairAsync(pairs, hit, where, mine.Token);
+    }
+
+    /// <summary>The last lookup <see cref="FindPair"/> started, or placing the pair again for a new For, for the tests to
+    /// wait on.</summary>
+    internal Task Pairing { get; private set; } = Task.CompletedTask;
+
+    private async Task ShowPairAsync(IPackagePairs pairs, PackageHit hit, PackageDestination where, CancellationToken ct)
+    {
+        try
+        {
+            var offer = await PairOffer.FindAsync(_actions, pairs, hit, where, ct);
+            // For may have changed while it looked.
+            if (offer is not null && Destination?.Value is PackageDestination now && now != where)
+            {
+                offer = await offer.PlaceAsync(_actions, now, ct);
+            }
+
+            if (!ct.IsCancellationRequested && ReferenceEquals(Package, hit))
+            {
+                Pair = offer;
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Another package was picked.
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            // Reading where it would go failed: no pair, as when pairing finds none.
+        }
+    }
+
+    // For changed: the pair goes in the same machines' file on its OS, and stays on only if it still can.
+    private async Task PlacePairAsync()
+    {
+        if (Pair is not { } pair || Destination?.Value is not PackageDestination where)
+        {
+            return;
+        }
+
+        try
+        {
+            var placed = await pair.PlaceAsync(_actions, where);
+            if (ReferenceEquals(Pair, pair))
+            {
+                Pair = placed;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            Pair = null;
+        }
+    }
 
     partial void OnVersionChanged(string value) => OnPropertyChanged(nameof(PackageWrites));
 
@@ -310,6 +437,8 @@ public sealed partial class AddItemViewModel
         {
             _search = _newSearch();
             _search.Warm();
+            _pairs = _newPairs(_search);
+            _ = _pairs?.WarmAsync();
             OnPropertyChanged(nameof(SearchSources));
             OnPropertyChanged(nameof(PackageSummary));
         }
@@ -356,6 +485,7 @@ public sealed partial class AddItemViewModel
         IsSearchingPackages = false;
         OnPropertyChanged(nameof(ShowsDestinations));
         Focus = AddItemField.Note;
+        FindPair();
     }
 
     // "every machine (Brewfile)", "standard machines, like this one (Brewfile.standard)", "minimal-dev machines
@@ -380,6 +510,7 @@ public sealed partial class AddItemViewModel
         if (Package is not null)
         {
             Problem = PackageProblem();
+            Pairing = PlacePairAsync();
         }
     }
 
@@ -391,7 +522,10 @@ public sealed partial class AddItemViewModel
             return null;
         }
 
-        return await _actions.AddPackageAsync(hit, where, Note, Version, stage);
+        var package = new PackageAddition(hit, where) { Note = Note, Version = Version, Stage = stage };
+        return AddsPair && Pair is { Destination: { } pairWhere } pair
+            ? await _actions.AddPackagesAsync([package, new PackageAddition(pair.Hit, pairWhere) { Note = Note, Stage = stage }])
+            : await _actions.AddPackagesAsync([package]);
     }
 
     /// <summary>Search for <paramref name="query"/> once typing pauses, replacing what an earlier query found. Each
