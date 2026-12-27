@@ -42,15 +42,16 @@ public sealed class TweakCatalogTests
     }
 
     [TestMethod]
-    public void Local_windows_choices_are_pairs_with_one_shared_dword_and_a_matching_fallback()
+    public void Local_windows_settings_share_one_dword_between_their_choices_and_a_matching_fallback()
     {
         var pairs = Windows.Where(t => t.DefaultChoice is not null).GroupBy(t => t.Undo!.Slot).ToList();
-        pairs.Should().HaveCount(18);
+        pairs.Should().HaveCount(28);
         var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var pair in pairs)
         {
-            pair.Should().HaveCount(2);
+            pair.Count().Should().BeInRange(2, 3, pair.Key);
             pair.Select(t => t.Choice).Should().OnlyHaveUniqueItems();
+            pair.Select(t => t.Set).Should().OnlyHaveUniqueItems(pair.Key);
             pair.Select(t => t.DefaultChoice).Distinct().Should().ContainSingle();
             var fallback = pair.Single(t => t.Choice == t.DefaultChoice);
             var value = fallback.Undo!.Registry!.Single();
@@ -64,6 +65,88 @@ public sealed class TweakCatalogTests
                 choice.Description.Should().NotBeNullOrWhiteSpace();
                 choice.Title.Should().Contain(choice.Choice!);
             }
+        }
+    }
+
+    /// <summary>The values each Windows 11 Settings choice writes, from the sources the pull request that added them
+    /// lists. The first is the usual default, which Undo falls back to.</summary>
+    [TestMethod]
+    [DataRow("windows-taskbar-app-buttons", "MMTaskbarMode", "All taskbars=0;Main and window's taskbar=1;Window's taskbar only=2")]
+    [DataRow("windows-taskbar-combine", "TaskbarGlomLevel", "Always=0;When full=1;Never=2")]
+    [DataRow("windows-taskbar-combine-other", "MMTaskbarGlomLevel", "Always=0;When full=1;Never=2")]
+    [DataRow("windows-taskbar-small-buttons", "IconSizePreference", "When full=2;Always=0;Never=1")]
+    [DataRow("windows-taskbar-flashing", "TaskbarFlashing", "On=1;Off=0")]
+    [DataRow("windows-taskbar-show-desktop", "TaskbarSd", "On=1;Off=0")]
+    [DataRow("windows-taskbar-share-window", "TaskbarSn", "On=1;Off=0")]
+    [DataRow("windows-run-dialog", "Run", "Classic=0;Modern=1")]
+    [DataRow("windows-hidden-files", "Hidden", "Hidden=2;Shown=1")]
+    [DataRow("windows-protected-files", "ShowSuperHidden", "Hidden=0;Shown=1")]
+    public void A_windows_setting_writes_the_value_settings_writes_for_each_choice(string slot, string name, string written)
+    {
+        var choices = written.Split(';');
+        var setting = Windows.Where(t => t.Undo!.Slot == slot).ToList();
+        var advanced = @"HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
+        var path = name == "Run" ? advanced + @"\TaskbarDeveloperSettings" : advanced;
+
+        setting.Select(t => $"{t.Choice}={Written(t)}").Should().BeEquivalentTo(choices);
+        setting.Should().OnlyContain(t => t.DefaultChoice == choices[0].Split('=')[0]);
+        setting[0].Undo!.Registry.Should().Equal(new RegistryValue(path, name, "DWord", choices[0].Split('=')[1]));
+        foreach (var choice in setting)
+        {
+            var value = Written(choice);
+            choice.Check.Should().Be($"exit [int](-not (((Get-ItemProperty '{path}' -ErrorAction SilentlyContinue).'{name}' -eq {value})))");
+            choice.Id.Should().MatchRegex("^[a-z0-9-]+$");
+        }
+
+        string Written(Tweak t) => Regex.Match(t.Set, $@"-Path '{Regex.Escape(path)}' -Name '{name}' -Value (\d+) -Type DWord").Groups[1].Value;
+    }
+
+    [TestMethod]
+    [DataRow("show apps only on their screen", "windows-taskbar-app-buttons")]
+    [DataRow("monitor", "windows-taskbar-app-buttons")]
+    [DataRow("display window", "windows-taskbar-app-buttons")]
+    [DataRow("combine labels", "windows-taskbar-combine")]
+    [DataRow("run", "windows-run-dialog")]
+    [DataRow("Win+R", "windows-run-dialog")]
+    [DataRow("modern", "windows-run-dialog")]
+    [DataRow("hidden", "windows-hidden-files")]
+    [DataRow("hidden", "windows-protected-files")]
+    [DataRow("system files", "windows-hidden-files")]
+    [DataRow("system files", "windows-protected-files")]
+    [DataRow("dotfiles", "windows-hidden-files")]
+    public void A_search_in_its_owners_words_finds_the_setting(string query, string slot) =>
+        Windows.Where(t => TweakCatalog.Matches(t, query)).Select(t => t.Undo!.Slot).Should().Contain(slot);
+
+    [TestMethod]
+    public void Showing_apps_on_their_own_screen_says_it_needs_the_taskbar_on_all_displays() =>
+        Windows.Where(t => t.Undo!.Slot is "windows-taskbar-app-buttons" or "windows-taskbar-combine-other")
+            .Should().OnlyContain(t => t.Description.Contains("taskbar shows on all", StringComparison.Ordinal));
+
+    /// <summary>Its check reads only the stored value, which an older Windows keeps but ignores, so the advice says what it needs.</summary>
+    [TestMethod]
+    public void The_modern_run_dialog_says_which_windows_it_needs() =>
+        Windows.Where(t => t.Undo!.Slot == "windows-run-dialog").Should().HaveCount(2)
+            .And.OnlyContain(t => t.Description.Contains("Needs Windows 11 25H2", StringComparison.Ordinal));
+
+    /// <summary>The picker gives a local setting's advice two lines in an 80-column terminal.</summary>
+    [TestMethod]
+    public void Local_windows_advice_fits_two_lines_of_the_picker()
+    {
+        foreach (var tweak in Windows.Where(t => t.DefaultChoice is not null))
+        {
+            var lines = 1;
+            var width = 0;
+            foreach (var word in tweak.Description.Split(' '))
+            {
+                width += (width == 0 ? 0 : 1) + word.Length;
+                if (width > 72)
+                {
+                    lines++;
+                    width = word.Length;
+                }
+            }
+
+            lines.Should().BeLessThanOrEqualTo(2, tweak.Id);
         }
     }
 

@@ -179,22 +179,26 @@ def windows(sha, skipped):
 
 
 def local_windows():
-    # Each pair starts with the usual Windows 11 default. Keep the two values independent of
+    # Each setting starts with the usual Windows 11 default. Keep the values independent of
     # WinUtil's rollback conventions, especially for inverted flags and non-boolean choices.
     # https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common
     # https://winhance.net/docs/features/customizations/{explorer,theme,taskbar}.html
+    # The pull request that adds a setting lists the sources for its values and default.
     current = r"HKCU:\Software\Microsoft\Windows\CurrentVersion"
     advanced = current + r"\Explorer\Advanced"
     personalize = current + r"\Themes\Personalize"
     result = []
 
     def pair(category, slug, title, key, name, default, alternative, advice):
+        choices(category, slug, title, key, name, default, alternative, advice=advice)
+
+    def choices(category, slug, title, key, name, default, *alternatives, advice):
         base = f"windows-{slug}"
         undo = {"slot": base, "registry": [{"path": key, "name": name, "type": "DWord", "original": str(default[1])}]}
-        for label, value in (default, alternative):
+        for label, value in (default, *alternatives):
             registry = [{"Path": key, "Name": name, "Type": "DWord", "Value": str(value)}]
             result.append({
-                "id": base + "-" + label.lower().replace(" ", "-"),
+                "id": base + "-" + re.sub(r"[^a-z0-9]+", "-", label.lower().replace("'", "")).strip("-"),
                 "os": "windows", "category": category, "title": f"{title} · {label}",
                 "choice": label, "defaultChoice": default[0], "description": advice, "tested": None,
                 "check": ps_check(registry, "Value"), "set": ps_set(registry, "Value"), "undo": undo,
@@ -202,6 +206,10 @@ def local_windows():
 
     pair("File Explorer", "file-extensions", "Known file extensions", advanced, "HideFileExt", ("Hidden", 1), ("Shown", 0),
          "Show extensions to distinguish files like report.pdf and report.exe. Hide them for shorter names.")
+    pair("File Explorer", "hidden-files", "Hidden files and folders", advanced, "Hidden", ("Hidden", 2), ("Shown", 1),
+         "Show items marked hidden, such as AppData and .git folders. Most dotfiles show either way. System files are separate.")
+    pair("File Explorer", "protected-files", "Protected operating system files", advanced, "ShowSuperHidden", ("Hidden", 0), ("Shown", 1),
+         "These are system files Windows needs to run. Show them only to inspect them: moving or deleting one can stop Windows starting.")
     pair("File Explorer", "full-path", "Title bar path", current + r"\Explorer\CabinetState", "FullPath", ("Folder name", 0), ("Full path", 1),
          "Show the full path to tell same-named folders apart. Use just the folder name for shorter titles.")
     pair("File Explorer", "status-bar", "Status bar", advanced, "ShowStatusBar", ("Shown", 1), ("Hidden", 0),
@@ -232,6 +240,28 @@ def local_windows():
          "Keep the taskbar within reach on every monitor or free up space on secondary displays.")
     pair("Taskbar", "clock-seconds", "Clock seconds", advanced, "ShowSecondsInSystemClock", ("Hidden", 0), ("Shown", 1),
          "Show seconds for precise timing on supported Windows 11 builds. Hide them to save power.")
+    choices("Taskbar", "taskbar-app-buttons", "Taskbar apps on multiple displays", advanced, "MMTaskbarMode",
+            ("All taskbars", 0), ("Main and window's taskbar", 1), ("Window's taskbar only", 2),
+            advice="Show open apps on every monitor's taskbar or only on the screen their window is on. "
+                   "Applies only when the taskbar shows on all displays.")
+    choices("Taskbar", "taskbar-combine", "Combine buttons and hide labels", advanced, "TaskbarGlomLevel",
+            ("Always", 0), ("When full", 1), ("Never", 2),
+            advice="Combine an app's windows into one icon to save space or never combine to see each window's label.")
+    choices("Taskbar", "taskbar-combine-other", "Combine buttons on other taskbars", advanced, "MMTaskbarGlomLevel",
+            ("Always", 0), ("When full", 1), ("Never", 2),
+            advice="The same choice for the taskbars on secondary displays, when the taskbar shows on all of them.")
+    choices("Taskbar", "taskbar-small-buttons", "Smaller buttons", advanced, "IconSizePreference",
+            ("When full", 2), ("Always", 0), ("Never", 1),
+            advice="Shrink icons to fit more apps or keep them full size. Needs Windows 11 24H2 with the June 2025 update or later.")
+    pair("Taskbar", "taskbar-flashing", "Flashing apps", advanced, "TaskbarFlashing", ("On", 1), ("Off", 0),
+         "Flash an app's button when it needs attention. Turn off to avoid distraction.")
+    pair("Taskbar", "taskbar-show-desktop", "Show desktop from far corner", advanced, "TaskbarSd", ("On", 1), ("Off", 0),
+         "Select the far end of the taskbar to reveal the desktop. Turn off to avoid doing it by accident.")
+    pair("Taskbar", "taskbar-share-window", "Share any window", advanced, "TaskbarSn", ("On", 1), ("Off", 0),
+         "Share a window into a call from its taskbar button. Newer builds can limit it to some apps; that reads as Unknown.")
+
+    pair("System", "run-dialog", "Run dialog (Win+R)", advanced + r"\TaskbarDeveloperSettings", "Run", ("Classic", 0), ("Modern", 1),
+         "Use the new Run box or the classic one. Needs Windows 11 25H2 or 26H2 with the November 2026 update; rolls out gradually.")
 
     pair("Multitasking", "snap-assist", "Snap Assist suggestions", advanced, "SnapAssist", ("Shown", 1), ("Hidden", 0),
          "Suggest windows to fill the remaining space after snapping or hide suggestions to arrange them yourself.")

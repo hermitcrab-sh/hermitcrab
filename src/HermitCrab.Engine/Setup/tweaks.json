@@ -1950,6 +1950,52 @@
    }
   },
   {
+   "id": "windows-hidden-files-hidden",
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Hidden files and folders · Hidden",
+   "choice": "Hidden",
+   "defaultChoice": "Hidden",
+   "description": "Show items marked hidden, such as AppData and .git folders. Most dotfiles show either way. System files are separate.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'Hidden' -eq 2)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'Hidden' -Value 2 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-hidden-files",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "Hidden",
+      "type": "DWord",
+      "original": "2"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-hidden-files-shown",
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Hidden files and folders · Shown",
+   "choice": "Shown",
+   "defaultChoice": "Hidden",
+   "description": "Show items marked hidden, such as AppData and .git folders. Most dotfiles show either way. System files are separate.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'Hidden' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'Hidden' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-hidden-files",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "Hidden",
+      "type": "DWord",
+      "original": "2"
+     }
+    ]
+   }
+  },
+  {
    "id": "windows-item-checkboxes-hidden",
    "os": "windows",
    "category": "File Explorer",
@@ -2083,6 +2129,52 @@
       "name": "LaunchTo",
       "type": "DWord",
       "original": "2"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-protected-files-hidden",
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Protected operating system files · Hidden",
+   "choice": "Hidden",
+   "defaultChoice": "Hidden",
+   "description": "These are system files Windows needs to run. Show them only to inspect them: moving or deleting one can stop Windows starting.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'ShowSuperHidden' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'ShowSuperHidden' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-protected-files",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "ShowSuperHidden",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-protected-files-shown",
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Protected operating system files · Shown",
+   "choice": "Shown",
+   "defaultChoice": "Hidden",
+   "description": "These are system files Windows needs to run. Show them only to inspect them: moving or deleting one can stop Windows starting.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'ShowSuperHidden' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'ShowSuperHidden' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-protected-files",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "ShowSuperHidden",
+      "type": "DWord",
+      "original": "0"
      }
     ]
    }
@@ -2410,6 +2502,52 @@
    }
   },
   {
+   "id": "windows-run-dialog-classic",
+   "os": "windows",
+   "category": "System",
+   "title": "Run dialog (Win+R) · Classic",
+   "choice": "Classic",
+   "defaultChoice": "Classic",
+   "description": "Use the new Run box or the classic one. Needs Windows 11 25H2 or 26H2 with the November 2026 update; rolls out gradually.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings' -ErrorAction SilentlyContinue).'Run' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings' -Name 'Run' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-run-dialog",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings",
+      "name": "Run",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-run-dialog-modern",
+   "os": "windows",
+   "category": "System",
+   "title": "Run dialog (Win+R) · Modern",
+   "choice": "Modern",
+   "defaultChoice": "Classic",
+   "description": "Use the new Run box or the classic one. Needs Windows 11 25H2 or 26H2 with the November 2026 update; rolls out gradually.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings' -ErrorAction SilentlyContinue).'Run' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings' -Name 'Run' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-run-dialog",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\TaskbarDeveloperSettings",
+      "name": "Run",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
    "id": "windows-taskbar-badges-hidden",
    "os": "windows",
    "category": "Taskbar",
@@ -2502,6 +2640,190 @@
    }
   },
   {
+   "id": "windows-taskbar-combine-always",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "Combine buttons and hide labels · Always",
+   "choice": "Always",
+   "defaultChoice": "Always",
+   "description": "Combine an app's windows into one icon to save space or never combine to see each window's label.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'TaskbarGlomLevel' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'TaskbarGlomLevel' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-combine",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "TaskbarGlomLevel",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-taskbar-combine-never",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "Combine buttons and hide labels · Never",
+   "choice": "Never",
+   "defaultChoice": "Always",
+   "description": "Combine an app's windows into one icon to save space or never combine to see each window's label.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'TaskbarGlomLevel' -eq 2)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'TaskbarGlomLevel' -Value 2 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-combine",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "TaskbarGlomLevel",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-taskbar-combine-when-full",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "Combine buttons and hide labels · When full",
+   "choice": "When full",
+   "defaultChoice": "Always",
+   "description": "Combine an app's windows into one icon to save space or never combine to see each window's label.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'TaskbarGlomLevel' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'TaskbarGlomLevel' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-combine",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "TaskbarGlomLevel",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-taskbar-combine-other-always",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "Combine buttons on other taskbars · Always",
+   "choice": "Always",
+   "defaultChoice": "Always",
+   "description": "The same choice for the taskbars on secondary displays, when the taskbar shows on all of them.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'MMTaskbarGlomLevel' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'MMTaskbarGlomLevel' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-combine-other",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "MMTaskbarGlomLevel",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-taskbar-combine-other-never",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "Combine buttons on other taskbars · Never",
+   "choice": "Never",
+   "defaultChoice": "Always",
+   "description": "The same choice for the taskbars on secondary displays, when the taskbar shows on all of them.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'MMTaskbarGlomLevel' -eq 2)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'MMTaskbarGlomLevel' -Value 2 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-combine-other",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "MMTaskbarGlomLevel",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-taskbar-combine-other-when-full",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "Combine buttons on other taskbars · When full",
+   "choice": "When full",
+   "defaultChoice": "Always",
+   "description": "The same choice for the taskbars on secondary displays, when the taskbar shows on all of them.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'MMTaskbarGlomLevel' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'MMTaskbarGlomLevel' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-combine-other",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "MMTaskbarGlomLevel",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-taskbar-flashing-off",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "Flashing apps · Off",
+   "choice": "Off",
+   "defaultChoice": "On",
+   "description": "Flash an app's button when it needs attention. Turn off to avoid distraction.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'TaskbarFlashing' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'TaskbarFlashing' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-flashing",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "TaskbarFlashing",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-taskbar-flashing-on",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "Flashing apps · On",
+   "choice": "On",
+   "defaultChoice": "On",
+   "description": "Flash an app's button when it needs attention. Turn off to avoid distraction.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'TaskbarFlashing' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'TaskbarFlashing' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-flashing",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "TaskbarFlashing",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
    "id": "windows-taskbar-alignment-center",
    "os": "windows",
    "category": "Taskbar",
@@ -2541,6 +2863,98 @@
      {
       "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
       "name": "TaskbarAl",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-taskbar-share-window-off",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "Share any window · Off",
+   "choice": "Off",
+   "defaultChoice": "On",
+   "description": "Share a window into a call from its taskbar button. Newer builds can limit it to some apps; that reads as Unknown.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'TaskbarSn' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'TaskbarSn' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-share-window",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "TaskbarSn",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-taskbar-share-window-on",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "Share any window · On",
+   "choice": "On",
+   "defaultChoice": "On",
+   "description": "Share a window into a call from its taskbar button. Newer builds can limit it to some apps; that reads as Unknown.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'TaskbarSn' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'TaskbarSn' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-share-window",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "TaskbarSn",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-taskbar-show-desktop-off",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "Show desktop from far corner · Off",
+   "choice": "Off",
+   "defaultChoice": "On",
+   "description": "Select the far end of the taskbar to reveal the desktop. Turn off to avoid doing it by accident.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'TaskbarSd' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'TaskbarSd' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-show-desktop",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "TaskbarSd",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-taskbar-show-desktop-on",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "Show desktop from far corner · On",
+   "choice": "On",
+   "defaultChoice": "On",
+   "description": "Select the far end of the taskbar to reveal the desktop. Turn off to avoid doing it by accident.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'TaskbarSd' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'TaskbarSd' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-show-desktop",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "TaskbarSd",
       "type": "DWord",
       "original": "1"
      }
@@ -2589,6 +3003,144 @@
       "name": "MMTaskbarEnabled",
       "type": "DWord",
       "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-taskbar-small-buttons-always",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "Smaller buttons · Always",
+   "choice": "Always",
+   "defaultChoice": "When full",
+   "description": "Shrink icons to fit more apps or keep them full size. Needs Windows 11 24H2 with the June 2025 update or later.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'IconSizePreference' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'IconSizePreference' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-small-buttons",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "IconSizePreference",
+      "type": "DWord",
+      "original": "2"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-taskbar-small-buttons-never",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "Smaller buttons · Never",
+   "choice": "Never",
+   "defaultChoice": "When full",
+   "description": "Shrink icons to fit more apps or keep them full size. Needs Windows 11 24H2 with the June 2025 update or later.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'IconSizePreference' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'IconSizePreference' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-small-buttons",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "IconSizePreference",
+      "type": "DWord",
+      "original": "2"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-taskbar-small-buttons-when-full",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "Smaller buttons · When full",
+   "choice": "When full",
+   "defaultChoice": "When full",
+   "description": "Shrink icons to fit more apps or keep them full size. Needs Windows 11 24H2 with the June 2025 update or later.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'IconSizePreference' -eq 2)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'IconSizePreference' -Value 2 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-small-buttons",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "IconSizePreference",
+      "type": "DWord",
+      "original": "2"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-taskbar-app-buttons-all-taskbars",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "Taskbar apps on multiple displays · All taskbars",
+   "choice": "All taskbars",
+   "defaultChoice": "All taskbars",
+   "description": "Show open apps on every monitor's taskbar or only on the screen their window is on. Applies only when the taskbar shows on all displays.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'MMTaskbarMode' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'MMTaskbarMode' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-app-buttons",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "MMTaskbarMode",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-taskbar-app-buttons-main-and-windows-taskbar",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "Taskbar apps on multiple displays · Main and window's taskbar",
+   "choice": "Main and window's taskbar",
+   "defaultChoice": "All taskbars",
+   "description": "Show open apps on every monitor's taskbar or only on the screen their window is on. Applies only when the taskbar shows on all displays.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'MMTaskbarMode' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'MMTaskbarMode' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-app-buttons",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "MMTaskbarMode",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-taskbar-app-buttons-windows-taskbar-only",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "Taskbar apps on multiple displays · Window's taskbar only",
+   "choice": "Window's taskbar only",
+   "defaultChoice": "All taskbars",
+   "description": "Show open apps on every monitor's taskbar or only on the screen their window is on. Applies only when the taskbar shows on all displays.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'MMTaskbarMode' -eq 2)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'MMTaskbarMode' -Value 2 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-app-buttons",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "MMTaskbarMode",
+      "type": "DWord",
+      "original": "0"
      }
     ]
    }

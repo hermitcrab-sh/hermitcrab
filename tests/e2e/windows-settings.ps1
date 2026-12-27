@@ -11,7 +11,7 @@ if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
 $catalog = Get-Content -Raw (Join-Path $PSScriptRoot '..\..\src\HermitCrab.Engine\Setup\tweaks.json') | ConvertFrom-Json
 $windows = @($catalog.tweaks | Where-Object os -eq windows)
 $pairs = @($windows | Where-Object defaultChoice | Group-Object { $_.undo.slot })
-if ($pairs.Count -ne 18) { throw "Expected 18 settings, found $($pairs.Count)" }
+if ($pairs.Count -ne 28) { throw "Expected 28 settings, found $($pairs.Count)" }
 
 # Exercise the same single PowerShell invocation as the picker, including the Windows command-line limit.
 $batch = ($windows | ForEach-Object {
@@ -25,8 +25,9 @@ foreach ($pair in $pairs) {
     $entry = $items[0].undo.registry[0]
     $path = $entry.path
     $name = $entry.name
-    if ($items.Count -ne 2 -or $path -notlike 'HKCU:\Software\Microsoft\Windows\*') { throw "Unexpected pair $name" }
+    if ($items.Count -notin (2, 3) -or $path -notlike 'HKCU:\Software\Microsoft\Windows\*') { throw "Unexpected setting $name" }
     $key = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
+    $created = -not $key
     $before = if ($key) { $key.GetValue($name) }
     if ($null -ne $before -and $key.GetValueKind($name) -ne 'DWord') { throw "Unexpected existing type for $name" }
     try {
@@ -54,6 +55,9 @@ foreach ($pair in $pairs) {
             Set-ItemProperty -LiteralPath $path -Name $name -Type DWord -Value $before
         }
         if ((Get-Item -LiteralPath $path).GetValue($name) -ne $before) { throw "Restore failed for $name" }
+        # A key the set had to create, such as TaskbarDeveloperSettings on a fresh account, goes too once it's empty.
+        $key = Get-Item -LiteralPath $path
+        if ($created -and $key.ValueCount -eq 0 -and $key.SubKeyCount -eq 0) { Remove-Item -LiteralPath $path }
     }
     "PASS $name ($($items.choice -join ', ')), restored"
 }
