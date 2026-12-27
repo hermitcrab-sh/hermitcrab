@@ -18,7 +18,8 @@ public static class SetupStages
         (30, "Install cloud sync"),
         (40, "Install apps that need synced files"),
         (50, "Install developer tools"),
-        (60, "Sign in to other apps"),
+        (60, "Install remaining apps"),
+        (70, "Sign in to other apps"),
     ];
 
     /// <summary>The suggested stages and the ones in <paramref name="used"/>, in the order setup runs them, the final

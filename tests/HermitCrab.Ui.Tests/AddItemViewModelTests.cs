@@ -244,7 +244,7 @@ public sealed class AddItemViewModelTests
         static CatalogItem Staged(string id, int stage) => StatusRig.Catalog(new SpecItem(id, ItemKind.Package) { Backend = PackageBackend.Brew, Stage = stage });
         var rig = new Rig(Staged("work-vpn", 35), Staged("dropbox", 30), Staged("box-drive", 30));
 
-        rig.Form.Stages.Select(s => s.Number).Should().Equal("10", "20", "30", "35", "40", "50", "60", "Final");
+        rig.Form.Stages.Select(s => s.Number).Should().Equal("10", "20", "30", "35", "40", "50", "60", "70", "Final");
         (rig.Form.Stages[2].Purpose, rig.Form.Stages[2].InUse).Should().Be(("Install cloud sync", "dropbox, box-drive"));
         (rig.Form.Stages[3].Purpose, rig.Form.Stages[3].InUse).Should().Be(("", "work-vpn"), "only the repo gives it a meaning");
     }

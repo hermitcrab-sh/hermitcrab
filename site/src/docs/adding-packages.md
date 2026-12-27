@@ -76,7 +76,8 @@ after them. Type a number, or press `/` in the box to pick from a list that also
 | 30 | Install cloud sync |
 | 40 | Install apps that need synced files |
 | 50 | Install developer tools |
-| 60 | Sign in to other apps |
+| 60 | Install remaining apps |
+| 70 | Sign in to other apps |
 | Final | Everything else: no stage |
 
 Only the order matters to setup, so any number works for anything.
