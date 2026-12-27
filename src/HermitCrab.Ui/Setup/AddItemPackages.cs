@@ -219,7 +219,6 @@ public sealed partial class AddItemViewModel
 
     private string SearchSourcesOrDefault => SearchSources is { Length: > 0 } names ? names : "this machine's package managers";
 
-
     /// <summary>Homebrew's installs in the last 30 days, compactly: "777 installs/30d", "1.5k", "65k", "1.2M"; null
     /// when the source has no count or nobody installed it.</summary>
     internal static string? Popularity(long? installs) => installs switch
