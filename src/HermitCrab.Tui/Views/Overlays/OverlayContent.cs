@@ -18,7 +18,7 @@ public sealed record ConfirmContent(
 
 /// <summary>A yes or no: the question, its lines as drawn (cut to the box, never wrapped), and the commands the buttons
 /// run (<see cref="ShellViewModel"/>'s, the same as y, n and i).</summary>
-public sealed record QuestionContent(Question Question, string What, IReadOnlyList<string> Commands, string? Footer, ICommand Yes, ICommand No, ICommand More)
+public sealed record QuestionContent(Question Question, string What, IReadOnlyList<string> Commands, string? Footer, ICommand Yes, ICommand Both, ICommand No, ICommand More)
 {
     /// <summary>No's button: <c>keep</c> when there's a yes to say no to, else just <c>close</c>.</summary>
     public string NoLabel => Question.Yes is null ? " close" : " no (default)";
@@ -126,7 +126,8 @@ public static class OverlayContentBuilder
 
         var widest = Math.Min(QuestionWidth, width - 4);
         // The answers' row: each button is its label padded by a cell each side, with two cells after it.
-        var answers = (question.Yes is { } yes ? 2 + yes.Length + 4 : 0) + "n no (default)".Length + 4 + (question.HasDetails ? "i more".Length + 4 : 0);
+        var answers = (question.Yes is { } yes ? 2 + yes.Length + 4 : 0) + (question.Both is { } both ? 2 + both.Length + 4 : 0)
+            + "n no (default)".Length + 4 + (question.HasDetails ? "i more".Length + 4 : 0);
         int[] content =
         [
             Words.Width(question.Title) + 4,
@@ -144,7 +145,7 @@ public static class OverlayContentBuilder
         return (new Cells((width - w) / 2, Math.Max(1, (height - h) / 2), w, h),
             new QuestionContent(question, Words.Fit(question.What, inner), [.. question.Commands.Select(c => Words.Middle(c, inner - 2))],
                 question.Footer is { } f ? Words.Fit(f, inner) : null,
-                shell.AnswerYesCommand, shell.AnswerNoCommand, shell.ToggleQuestionDetailsCommand));
+                shell.AnswerYesCommand, shell.AnswerBothCommand, shell.AnswerNoCommand, shell.ToggleQuestionDetailsCommand));
     }
 
     /// <summary>The <c>?</c> help, centred: the navigation keys, a blank row, then every command with a key.</summary>

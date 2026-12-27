@@ -26,54 +26,72 @@ public sealed partial class RepoActions
     /// Removing never uninstalls or takes anything off the machine ("Nothing is removed automatically", and "Removing and
     /// uninstalling", in how-it-works). Every file is worked
     /// out and read back before any is written, and what can't be taken out cleanly is refused. Nothing is committed.
+    /// A package linked to another OS's (<see cref="CatalogItem.Linked"/>) goes on its own, the other staying unlinked.
     /// </summary>
-    public async Task<SetupResult> RemoveAsync(CatalogItem item, CancellationToken ct = default)
+    public Task<SetupResult> RemoveAsync(CatalogItem item, CancellationToken ct = default) => RemoveAsync(item, withLinked: false, ct);
+
+    /// <summary><see cref="RemoveAsync(CatalogItem, CancellationToken)"/>, saying what happens to the other OS's package
+    /// a package is linked to: with <paramref name="withLinked"/> it goes too, from its own file and the spec, in the same
+    /// all-or-nothing write; without, it stays, and the link comes off the Brewfile line when that's the one staying.</summary>
+    public async Task<SetupResult> RemoveAsync(CatalogItem item, bool withLinked, CancellationToken ct = default)
     {
         if (!item.InSpec && item.Native is null)
         {
             return new SetupResult($"{item.Id} isn't in the spec repo.");
         }
 
+        var linked = item.Kind == ItemKind.Package ? item.Linked : null;
+        IReadOnlyList<CatalogItem> going = withLinked && linked is not null ? [item, linked] : [item];
         var specPath = BackendResults.Combine(Context.SourceDirectory, SpecLoader.FileName, Context.Target);
         string? spec = null;
         IReadOnlyList<SpecItem> remaining;
-        if (item.InSpec)
+        foreach (var each in going.Where(i => i.InSpec))
         {
-            if (await Context.Transport.ReadFileAsync(specPath, ct).ConfigureAwait(false) is not { } yaml)
+            if ((spec ?? await Context.Transport.ReadFileAsync(specPath, ct).ConfigureAwait(false)) is not { } yaml)
             {
                 return new SetupResult($"There's no {SpecLoader.FileName} in the spec repo.");
             }
 
-            var (text, problem) = WithoutSpecItem(yaml, item.Id);
+            var (text, problem) = WithoutSpecItem(yaml, each.Id);
             if (problem is not null)
             {
                 return new SetupResult(problem);
             }
 
             spec = text!;
-            remaining = SpecLoader.Parse(spec, specPath).Spec!.Items;
-        }
-        else
-        {
-            remaining = [.. workspace.Items.Where(i => i.InSpec).Select(i => i.Item)];
         }
 
-        if (NeededBy(item, remaining) is { Count: > 0 } dependents)
+        remaining = spec is not null
+            ? SpecLoader.Parse(spec, specPath).Spec!.Items
+            : [.. workspace.AllItems.Where(i => i.InSpec && !going.Contains(i)).Select(i => i.Item)];
+
+        foreach (var each in going)
         {
-            return new SetupResult(NeededProblem(item, dependents));
+            if (NeededBy(each, remaining) is { Count: > 0 } dependents)
+            {
+                return new SetupResult(NeededProblem(each, dependents));
+            }
         }
 
         var removal = new Removal();
-        var trouble = item.Kind switch
+        foreach (var each in going)
         {
-            ItemKind.Package when item.Native is { } native =>
-                await TakeOutAsync(item.Item.Backend, native.File, native.Id, item.Id, removal, ct).ConfigureAwait(false),
-            ItemKind.Toolchain => await TakeOutToolchainAsync(item, remaining, removal, ct).ConfigureAwait(false),
-            _ => null,
-        };
-        if (trouble is not null)
+            var trouble = each.Kind switch
+            {
+                ItemKind.Package when each.Native is { } native =>
+                    await TakeOutAsync(each.Item.Backend, native.File, native.Id, each.Id, removal, ct).ConfigureAwait(false),
+                ItemKind.Toolchain => await TakeOutToolchainAsync(each, remaining, removal, ct).ConfigureAwait(false),
+                _ => null,
+            };
+            if (trouble is not null)
+            {
+                return new SetupResult(trouble);
+            }
+        }
+
+        if (!withLinked && linked is not null && await UnlinkAsync(item, linked, removal, ct).ConfigureAwait(false) is { } unlinkable)
         {
-            return new SetupResult(trouble);
+            return new SetupResult(unlinkable);
         }
 
         // All of it or none: what each file held first is kept, and a failure part way puts every file back, so the
@@ -129,7 +147,7 @@ public sealed partial class RepoActions
             return new SetupResult($"Couldn't take {item.Id} out ({e.Message}), so every file is as it was.");
         }
 
-        return new SetupResult(null, Summary(item, removal, forgotten));
+        return new SetupResult(null, Summary(item, removal, forgotten, going.Count > 1 ? $"{item.Id} and {linked!.Id}" : item.Id));
     }
 
     // Every file a removal that failed part way had changed, back as it was; one that wasn't there is deleted again. A
@@ -172,7 +190,7 @@ public sealed partial class RepoActions
         public bool Mise { get; set; }
     }
 
-    private static string Summary(CatalogItem item, Removal removal, string? forgotten)
+    private static string Summary(CatalogItem item, Removal removal, string? forgotten, string who)
     {
         var summary = new StringBuilder();
         if (forgotten is not null)
@@ -182,7 +200,7 @@ public sealed partial class RepoActions
         }
         else
         {
-            summary.Append($"Removed {item.Id} from {Names(removal.From)}.");
+            summary.Append($"Removed {who} from {Names(removal.From)}.");
         }
 
         if (removal.Deletes.Count > 0)

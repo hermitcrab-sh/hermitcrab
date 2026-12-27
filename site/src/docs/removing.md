@@ -15,6 +15,11 @@ things, and HermitCrab keeps them apart:
   another item still needs stays, and so does a package a remaining toolchain installs with (fnm or mise in the
   Brewfile), whose removal is refused, naming the toolchain. An item disappearing from the spec, by this or by an edit to
   the repo, never leads to an uninstall.
+- **A package linked to another OS's** ([one item for both](/docs/adding-packages/#linked-packages-one-item-for-both-oses))
+  asks which to remove: `y` only this OS's, `b` both, and no is still the default. The question names the one that would
+  stay. Removing only this OS's takes the link off too, so the other is an item of its own again: on Windows the
+  Brewfile line stays without its `# winget:` link, and on a Mac the Brewfile line goes and the WinGet package stays in
+  the configuration. Both files change together or not at all.
 - **Uninstalling** is a person's explicit choice, for one item at a time, from the TUI's Enter menu on a package or
   toolchain HermitCrab has seen installed. Nothing else does it: apply, fix, setup and sync never uninstall, there's no
   bulk uninstall, and there's no `hermitcrab` verb or flag for it.

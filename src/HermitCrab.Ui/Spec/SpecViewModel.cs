@@ -390,7 +390,7 @@ public sealed partial class SpecViewModel(StatusViewModel status) : ObservableOb
         Profiles = [.. new[] { workspace.Profile }.Concat(workspace.RepoProfiles)
             .Concat(_files.SelectMany(f => f.Profiles))
             .Concat(_profileLines.Values.SelectMany(l => l.Values.SelectMany(p => p)))
-            .Concat(workspace.Items.SelectMany(i => i.Item.Profiles))
+            .Concat(workspace.AllItems.SelectMany(i => i.Item.Profiles))
             .OfType<string>().Distinct(StringComparer.Ordinal)
             .OrderBy(p => workspace.RepoProfiles.Contains(p, StringComparer.Ordinal) ? 0 : 1)];
         if (Filter.Profile is { } profile && !Profiles.Contains(profile, StringComparer.Ordinal))

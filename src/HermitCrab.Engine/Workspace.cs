@@ -51,7 +51,15 @@ public sealed class Workspace
     /// <summary>What checks and fixes run against, including this machine's fleet state as last written.</summary>
     public CheckContext Context { get; private set; }
 
+    /// <summary>One item per app: what the status screen lists, checks and records. Another OS's package the Brewfile
+    /// links to this OS's isn't one of them; it's that item's <see cref="CatalogItem.Linked"/>.</summary>
     public IReadOnlyList<CatalogItem> Items { get; }
+
+    /// <summary><see cref="Items"/> and the packages linked to them: everything the repo's files list, for what asks
+    /// whether the repo has something (a package already listed, an id the spec has).</summary>
+    public IReadOnlyList<CatalogItem> AllItems => _all ??= [.. Items, .. Items.Select(i => i.Linked).OfType<CatalogItem>()];
+
+    private IReadOnlyList<CatalogItem>? _all;
 
     public IReadOnlyList<SpecDiagnostic> Diagnostics { get; }
 

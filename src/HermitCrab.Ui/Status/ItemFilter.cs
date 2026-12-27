@@ -46,8 +46,9 @@ public sealed class ItemFilter
         // "can't check" matches state:cant, state:cantcheck and state:can't.
         "state" => item.Group is { } g && Squash(g.Label()).StartsWith(Squash(value), StringComparison.OrdinalIgnoreCase),
         "kind" => item.KindLabel.StartsWith(value, StringComparison.OrdinalIgnoreCase),
-        "backend" => item.BackendLabel.StartsWith(value, StringComparison.OrdinalIgnoreCase),
-        _ => item.Id.Contains(value, StringComparison.OrdinalIgnoreCase),
+        // A linked package answers to either OS's backend and either id: backend:brew and awscli find Amazon.AWSCLI.
+        "backend" => item.BackendLabel.Split(" + ").Any(b => b.StartsWith(value, StringComparison.OrdinalIgnoreCase)),
+        _ => item.Id.Contains(value, StringComparison.OrdinalIgnoreCase) || item.Item.Linked?.Id.Contains(value, StringComparison.OrdinalIgnoreCase) == true,
     };
 
     private static string Squash(string text) => text.Replace(" ", "").Replace("'", "");

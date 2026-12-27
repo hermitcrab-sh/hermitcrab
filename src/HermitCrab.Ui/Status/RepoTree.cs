@@ -26,13 +26,14 @@ public static class RepoTree
             (SpecLoader.FileName, SpecLoader.FileName, [.. status.Items.Where(i => i.Kind is ItemKind.Setting or ItemKind.Manual or ItemKind.Wish or ItemKind.Toolchain or ItemKind.Folder)], false),
         };
         var brew = status.Items.Where(i => i.Item.Item.Backend == PackageBackend.Brew).ToList();
-        if (brew.Count > 0)
+        // A file whose every package is linked to another OS's still holds them.
+        if (brew.Count > 0 || status.Items.Any(i => i.Item.Linked?.Item.Backend == PackageBackend.Brew))
         {
             entries.Add(("Brewfile", "Brewfile", brew, false));
         }
 
         var winget = status.Items.Where(i => i.Item.Item.Backend == PackageBackend.Winget).ToList();
-        if (winget.Count > 0)
+        if (winget.Count > 0 || status.Items.Any(i => i.Item.Linked?.Item.Backend == PackageBackend.Winget))
         {
             entries.Add(("configuration.dsc.yaml", "configuration.dsc.yaml", winget, false));
         }
@@ -63,9 +64,18 @@ public static class RepoTree
         return [.. entries.Select(e => new RepoFile(e.Key, e.Name, e.Items, e.Child,
             // The dotfiles folder lists its problem files below it, so it doesn't repeat their glyph.
             e.Name == "dotfiles/" && shown.Count > 0 ? null : Worst(e.Items),
-            selected is not null && (e.Child ? e.Items.Contains(selected) : e.Items.Contains(selected) && selected.Kind != ItemKind.Dotfile),
+            selected is not null && (e.Child ? e.Items.Contains(selected) : e.Items.Contains(selected) && selected.Kind != ItemKind.Dotfile || LinkedIn(selected, e.Key)),
             e.Child && e.Items.Count == 0))];
     }
+
+    // The other OS's package of a linked item is in that package manager's file, so the file is highlighted for it too. Its
+    // state isn't that file's: on Windows the Brewfile isn't checked, so a missing WinGet package doesn't mark it.
+    private static bool LinkedIn(ItemViewModel selected, string key) => selected.Item.Linked?.Item.Backend switch
+    {
+        PackageBackend.Brew => key == "Brewfile",
+        PackageBackend.Winget => key == "configuration.dsc.yaml",
+        _ => false,
+    };
 
     /// <summary>The worst problem among <paramref name="items"/>: missing, then drifted, then can't check.</summary>
     private static DisplayGroup? Worst(IReadOnlyList<ItemViewModel> items) =>

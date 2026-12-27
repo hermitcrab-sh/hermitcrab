@@ -219,8 +219,10 @@ public sealed class PackagePagesTests
         var none = new FakeTransport();
         var other = WithBrewCache(("git", "https://git-scm.com", false));
 
-        (await PackagePages.LookUpAsync(Brew("ripgrep", "brew"), Context(none))).Should().Be(new ItemPages("https://formulae.brew.sh/formula/ripgrep", null));
-        (await PackagePages.LookUpAsync(Brew("ripgrep", "brew"), Context(other))).Should().Be(new ItemPages("https://formulae.brew.sh/formula/ripgrep", null));
+        (await PackagePages.LookUpAsync(Brew("ripgrep", "brew"), Context(none))).Should().Be(
+            new ItemPages("https://formulae.brew.sh/formula/ripgrep", null) { WantsBrewIndex = true }, "with no cache, the index would tell");
+        (await PackagePages.LookUpAsync(Brew("ripgrep", "brew"), Context(other))).Should().Be(
+            new ItemPages("https://formulae.brew.sh/formula/ripgrep", null), "an index without it wouldn't");
         none.Calls.Should().BeEmpty();
     }
 

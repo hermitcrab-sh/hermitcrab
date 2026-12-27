@@ -17,6 +17,10 @@ public static partial class BrewfileParser
     [GeneratedRegex("""^\s*(?<word>[a-z_]+)\s*\(?\s*(?<q>["'])(?<name>(?:(?!\k<q>).)+)\k<q>""")]
     private static partial Regex Entry();
 
+    /// <summary>Where a declaration's name ends on <paramref name="line"/> (after its closing quote), so what follows is
+    /// options and a comment; 0 for a line that isn't one.</summary>
+    internal static int NameEnd(string line) => Entry().Match(line) is { Success: true } match ? match.Index + match.Length : 0;
+
     public static NativeSource Parse(string brewfile, string name = "Brewfile") =>
         new(NativeSourceKind.Brewfile, name, [.. Declarations(brewfile).DistinctBy(e => e.Id, StringComparer.OrdinalIgnoreCase)]);
 
@@ -47,6 +51,7 @@ public static partial class BrewfileParser
                 Location = new SourceLocation(i + 1, match.Groups["word"].Index + 1),
                 // Mac App Store installs need a logged-in desktop session (the spec's macOS caveat).
                 Session = word == "mas" ? SessionRequirement.Local : SessionRequirement.Any,
+                Link = word is "brew" or "cask" ? PackageLinks.Read(lines[i].TrimEnd('\r'), match.Index + match.Length) : null,
             };
         }
     }

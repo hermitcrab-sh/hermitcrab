@@ -48,7 +48,8 @@ moves to a split below it. `v` switches the list to a board, one column per stat
 **Undo…** (see [Removing and undoing](/docs/removing/)).
 
 On a package for another OS (a Homebrew package on Windows, a WinGet package on a Mac or Linux), the menu also has
-**Find its Windows package…** (`e`, named for this OS), which adds this OS's version beside it, and **No Windows
+**Find its Windows package…** (`e`, named for this OS), which adds this OS's version beside it and links the two so they
+show as one item ([Linked packages](/docs/adding-packages/#linked-packages-one-item-for-both-oses)), and **No Windows
 version…** (`n`), which marks it as having none so it isn't looked for again; `n` on a marked one looks again. With more
 than one, **Find Windows packages for all N…** (`E`, also on the status screen) reviews them all at once. See [A repo
 made on another OS](/docs/adding-packages/#a-repo-made-on-another-os).

@@ -67,4 +67,9 @@ public sealed record NativeEntry(string Id)
     /// <summary>The versions the file asks for, as the package manager reports them back (<c>22</c>,
     /// <c>prefix:1.21</c>); empty when the file doesn't name versions, as a Brewfile doesn't.</summary>
     public IReadOnlyList<string> Requested { get; init; } = [];
+
+    /// <summary>The WinGet package a Brewfile line says is the same app on Windows, in its comment
+    /// (<c>brew "awscli" # winget: Amazon.AWSCLI</c>); null when it names none, or one that isn't a plain WinGet id
+    /// (<see cref="PackageLinks"/>).</summary>
+    public string? Link { get; init; }
 }

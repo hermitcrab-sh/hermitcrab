@@ -135,12 +135,13 @@ public sealed partial class AddItemViewModel
 
     /// <summary>What ↵ will write, and where. With the pair on, both, each with the note and stage: the pair is the
     /// same app, and stage numbers order every OS's setup alike.</summary>
-    public string? PackageWrites => Package is { } hit && Destination?.Value is PackageDestination where
+    public string? PackageWrites => LinkOnlyWrites ?? (Package is { } hit && Destination?.Value is PackageDestination where
         ? (AddsPair && Pair is { } pair
             ? $"Writes {RepoActions.PackageEntry(hit.Ref, Version)} to {where.File} and {pair.Writes}{(HasItemParts ? $", each with the {ItemParts} in {SpecLoader.FileName}" : "")}."
             : $"Writes {RepoActions.PackageEntry(hit.Ref, Version)} to {where.File}{(HasItemParts ? $", and its {ItemParts} to {SpecLoader.FileName}" : "")}.")
             + (where.ThisMachine ? "" : $" Nothing is installed here: it's for {where.Profile} machines.")
-        : null;
+            + LinkWrites
+        : null);
 
     private bool HasItemParts => Note.Trim().Length > 0 || HasStage;
 
@@ -527,7 +528,8 @@ public sealed partial class AddItemViewModel
 
     // What stops the package going where the For row says: listed there already (another profile's listing doesn't),
     // or a WinGet package the configuration can't take.
-    private string? PackageProblem() => Package is { } hit && Destination?.Value is PackageDestination where
+    // A listed package e found for another OS's isn't refused: ↵ links the two (LinksOnly).
+    private string? PackageProblem() => Package is { } hit && Destination?.Value is PackageDestination where && !LinksOnly
         ? _actions.AlreadyListed(hit, where) ?? RepoActions.WingetRefusal(hit.Ref)
         : null;
 
@@ -553,7 +555,7 @@ public sealed partial class AddItemViewModel
             return null;
         }
 
-        var package = new PackageAddition(hit, where) { Note = Note, Version = Version, Stage = stage };
+        var package = Addition(hit, where, stage);
         var result = AddsPair && Pair is { Destination: { } pairWhere } pair
             ? await _actions.AddPackagesAsync([package, new PackageAddition(pair.Hit, pairWhere) { Note = Note, Stage = stage }])
             : await _actions.AddPackagesAsync([package]);

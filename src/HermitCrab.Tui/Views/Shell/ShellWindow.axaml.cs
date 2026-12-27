@@ -228,6 +228,7 @@ public sealed partial class ShellWindow : Window
         await workspace.SetDisabledBackendsAsync(prefs.DisabledBackends);
         var status = new StatusViewModel(workspace, new AvaloniaDispatcher(), TimeProvider.System,
             new StatusOptions(prefs.ConfirmFixAll, prefs.ShowOkExpanded, prefs.GroupBy, prefs.CommitTicks));
+        status.Detail.BrewIndex = BrewIndexWarmer.Shared;
         foreach (var warning in status.LoadWarnings)
         {
             status.Log.Append(warning);
@@ -257,6 +258,7 @@ public sealed partial class ShellWindow : Window
             LeaveOut = item => LeaveOutAsync(actions, item),
             OpenAddItem = () => OpenAddItem(actions),
             RemoveItem = item => RemoveAsync(actions, item),
+            RemoveLinked = item => RemoveAsync(actions, item, withLinked: true),
             FindCounterpart = foreign => OpenCounterpart(actions, foreign),
             FindAllCounterparts = () => OpenAllCounterparts(actions),
             MarkNoCounterpart = (foreign, mark) => MarkNoCounterpartAsync(actions, foreign, mark),
@@ -431,9 +433,9 @@ public sealed partial class ShellWindow : Window
     }
 
     /// <summary>The list is fixed per load, so an item taken out of the spec means loading it again.</summary>
-    private async Task RemoveAsync(RepoActions actions, CatalogItem item)
+    private async Task RemoveAsync(RepoActions actions, CatalogItem item, bool withLinked = false)
     {
-        var result = await actions.RemoveAsync(item);
+        var result = await actions.RemoveAsync(item, withLinked);
         if (result.Ok)
         {
             _afterLoad = result.Summary;

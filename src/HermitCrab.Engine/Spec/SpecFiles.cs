@@ -95,7 +95,7 @@ public static partial class SpecFiles
         };
 
         var profiles = Workspace.ProfileFileProfiles(profile, workspace.RepoProfiles,
-            workspace.Items.SelectMany(i => i.Item.Profiles).Concat(workspace.Items.Select(i => i.Native?.Profile).OfType<string>()), os).ToList();
+            workspace.AllItems.SelectMany(i => i.Item.Profiles).Concat(workspace.AllItems.Select(i => i.Native?.Profile).OfType<string>()), os).ToList();
         bool Mine(string p) => profile is not null && sameFile.Equals(p, profile);
         candidates.AddRange(profiles.Select(p => new SpecFile(SpecFileGroup.Packages, Profiles.BrewfileName(p), os != TargetOs.Windows && Mine(p), $"{p} profile · {BrewOses}") { Profiles = [p] }));
         candidates.Add(new SpecFile(SpecFileGroup.Packages, Workspace.WingetConfigurationName, os == TargetOs.Windows, "Windows"));
@@ -252,9 +252,16 @@ public static partial class SpecFiles
     /// The 1-based lines of <paramref name="file"/> (whose text is <paramref name="text"/>) that are
     /// <paramref name="item"/>'s, found with the parser that reads that file: its entry in <c>hermitcrab.yaml</c> up to
     /// the next one, its Brewfile line, its WinGet resource, its <c>[tools]</c> lines in mise's config, or the whole of a
-    /// setting's own script. Empty when the file doesn't hold it.
+    /// setting's own script. Empty when the file doesn't hold it. An item linked to another OS's package
+    /// (<see cref="CatalogItem.Linked"/>) has that package's lines too.
     /// </summary>
-    public static IReadOnlyList<int> ItemLines(SpecFile file, string text, CatalogItem item)
+    public static IReadOnlyList<int> ItemLines(SpecFile file, string text, CatalogItem item) =>
+        item.Linked is { } other
+            ? [.. OwnLines(file, text, item).Concat(OwnLines(file, text, other)).Distinct().Order()]
+            : OwnLines(file, text, item);
+
+    // The lines of the item itself, not of the other OS's package linked to it.
+    private static IReadOnlyList<int> OwnLines(SpecFile file, string text, CatalogItem item)
     {
         var lines = text.Split('\n');
         switch (file.Group)

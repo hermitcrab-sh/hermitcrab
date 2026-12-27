@@ -67,7 +67,7 @@ public sealed class PackageSearch
             sources.Add(new MiseSearchSource(context.Transport, target));
         }
 
-        return new PackageSearch(sources, workspace.Items);
+        return new PackageSearch(sources, workspace.AllItems);
     }
 
     /// <summary>Start every source's <see cref="IPackageSource.WarmAsync"/>, for when the search box opens.</summary>

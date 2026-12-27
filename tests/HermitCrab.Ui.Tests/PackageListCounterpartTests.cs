@@ -113,7 +113,7 @@ public sealed class PackageListCounterpartTests
             Transport = new FakeTransport();
             Transport.Target = Transport.Target with { Os = os, HomeDirectory = os == TargetOs.Windows ? "C:\\Users\\t" : "/Users/t" };
             Transport.WithFile(Path("hermitcrab.yaml"), spec)
-                .WithFile(Path("Brewfile"), "brew \"git\"\n")
+                .WithFile(Path("Brewfile"), "brew \"git\"\n" + string.Concat(items.Where(i => i.Item.Backend == PackageBackend.Brew).Select(i => $"{i.Native!.Subtype} \"{i.Id}\"\n")))
                 .WithFile(Path("configuration.dsc.yaml"), config ?? WingetEntries("Git.Git"))
                 .Expect(c => c.Arguments.Contains("source-path"), Results.Ok("/repo/dot_config/mise/config.toml\n"))
                 .WithFile("/repo/dot_config/mise/config.toml", "[tools]\n");
@@ -187,7 +187,7 @@ public sealed class PackageListCounterpartTests
         rig.List.Writes.Should().Be("Adds 1 package to configuration.dsc.yaml. 3 more aren't ready.");
 
         rig.Select("firefox");
-        rig.List.SelectedPair.Should().Be("Beside cask \"firefox\" in Brewfile, which stays as it is");
+        rig.List.SelectedPair.Should().Be("Beside cask \"firefox\" in Brewfile, and linked to it");
         rig.List.SelectedPairDetail.Should().Be("The same name, and both come from mozilla.org.");
         rig.File("configuration.dsc.yaml").Should().Be(WingetEntries("Git.Git"), "nothing is written before a");
         rig.File("hermitcrab.yaml").Should().Be("items: []\n");
@@ -350,6 +350,8 @@ public sealed class PackageListCounterpartTests
         spec.Diagnostics.Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
         spec.Spec!.Items.Select(i => (i.Id, string.Join(",", i.Os))).Should().Equal(("tmux", "MacOS,Linux"));
         rig.File("configuration.dsc.yaml").Should().NotContain("Turso", "the skipped one is left out");
+        rig.File("Brewfile").Should().Be("brew \"git\"\ncask \"firefox\" # winget: Mozilla.Firefox\nbrew \"jq\" # winget: jqlang.jq\nbrew \"tursodatabase/tap/turso\"\nbrew \"tmux\"\n",
+            "each one found is linked to its original; the skipped and marked ones aren't");
 
         var known = await rig.Actions.CounterpartCache.LoadAsync();
         known.Keys.Should().BeEquivalentTo(["cask:firefox", "formula:jq"]);
@@ -393,5 +395,32 @@ public sealed class PackageListCounterpartTests
         await rig.List.AddAsync();
         rig.Finished.Should().BeEmpty();
         rig.List.Problem.Should().StartWith("Nothing is ready to add or mark");
+    }
+
+    /// <summary>A match the repo lists already is linked to its original by a, and nothing is added; x leaves it out.</summary>
+    [TestMethod]
+    public async Task A_match_the_repo_lists_already_is_linked_by_a_without_adding_it_again()
+    {
+        var rig = new Rig(TargetOs.Windows, [Brew("firefox", "cask"), Brew("tmux"), WingetItem("Mozilla.Firefox")], config: WingetEntries("Git.Git", "Mozilla.Firefox"));
+
+        await rig.OpenAsync();
+
+        rig.Row("firefox").State.Should().Be(PackageRowState.AlreadyListed);
+        rig.Row("firefox").StateText.Should().Be("already listed, links");
+        rig.Select("firefox");
+        rig.List.SelectedTitle.Should().Be("Mozilla.Firefox is already in configuration.dsc.yaml: a links it to cask \"firefox\".");
+        rig.List.Writes.Should().Be("Links 1 the repo lists already. 1 more isn't ready.");
+        rig.List.Hint.Should().Contain("a add 0, link 1");
+
+        rig.List.ToggleSkip();
+        rig.List.Writes.Should().Be("Nothing is ready to add yet. 1 more isn't ready.", "a skipped row isn't linked");
+        rig.List.ToggleSkip();
+
+        await rig.List.AddAsync();
+
+        rig.List.Problem.Should().BeNull();
+        rig.Finished.Single().Should().EndWith("Linked cask \"firefox\" in Brewfile to Mozilla.Firefox, so the two show as one.");
+        rig.File("Brewfile").Should().Be("brew \"git\"\ncask \"firefox\" # winget: Mozilla.Firefox\nbrew \"tmux\"\n");
+        rig.File("configuration.dsc.yaml").Should().Be(WingetEntries("Git.Git", "Mozilla.Firefox"), "nothing is added again");
     }
 }

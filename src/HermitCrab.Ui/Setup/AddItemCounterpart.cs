@@ -51,8 +51,8 @@ public sealed partial class AddItemViewModel
     /// <summary>The form's counterpart lines show: a package is on the form for an original.</summary>
     public bool ShowsCounterpart => IsPackage && Original is not null && Package is not null;
 
-    /// <summary><c>Beside cask "firefox" in Brewfile, which stays as it is</c>: the title says which OS's it is.</summary>
-    public string? CounterpartFor => Original is { } original ? $"Beside {original.Entry} in {original.Where.File}, which stays as it is" : null;
+    /// <summary><c>Beside cask "firefox" in Brewfile, and linked to it</c>: the title says which OS's it is.</summary>
+    public string? CounterpartFor => Original is { } original ? $"Beside {original.Entry} in {original.Where.File}, and linked to it" : null;
 
     /// <summary>Who publishes the match and its homepage; null for one picked from the search, and when pairing has
     /// neither.</summary>
