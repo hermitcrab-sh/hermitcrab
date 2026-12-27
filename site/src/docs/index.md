@@ -32,6 +32,7 @@ to keep your setup on GitHub, and on Windows to turn on WinGet's configuration; 
 - [HermitCrab and mise](/docs/mise/): how mise fits in as a backend.
 - [Setting up a clean machine](/docs/setup/): from nothing to set up, with one `chezmoi apply`.
 - [Removing and undoing](/docs/removing/): how uninstall, undo and optional Windows app cleanup work, and starting over on a computer.
+- [Recipes](/docs/recipes/): copy-paste entries for apps that need you to sign in, starting with Tailscale.
 
 ## Not built yet
 

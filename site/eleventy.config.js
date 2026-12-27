@@ -20,6 +20,9 @@ const installScripts = {
   "preview.ps1": "../install/preview.ps1",
 };
 
+// The spec examples the recipes show: the repo's own files, which its tests check, so a page never has its own copy.
+const examplesFolder = "../docs/examples/";
+
 // Words that mean a script still installs from the old private feed. A published installer must not carry them:
 // a Netlify build fails, a local build warns.
 const privateFeedMarkers = /feedz\.io|HERMITCRAB_FEED_TOKEN/;
@@ -51,7 +54,12 @@ export default function (eleventyConfig) {
     eleventyConfig.addPassthroughCopy({ [script]: served });
     eleventyConfig.addWatchTarget(script);
   }
+  eleventyConfig.addWatchTarget(examplesFolder);
   eleventyConfig.on("eleventy.before", checkInstallScripts);
+  // {% example "tailscale.yaml" %} in a page with templateEngineOverride: njk,md.
+  eleventyConfig.addShortcode("example", (name) => `\`\`\`yaml\n${readFileSync(examplesFolder + name, "utf8").trimEnd()}\n\`\`\``);
+  // The pages under another one in the docs' navigation: those whose front matter names it as their parent.
+  eleventyConfig.addFilter("childrenOf", (docs, url) => docs.filter((d) => d.data.parent === url));
   eleventyConfig.addFilter("assetUrl", assetUrl);
   // The dev server's port: PORT when the environment sets one (read here, so it works in any shell), else 8080.
   eleventyConfig.setServerOptions({ port: Number(process.env.PORT) || 8080 });
