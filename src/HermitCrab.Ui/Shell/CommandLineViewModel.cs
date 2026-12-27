@@ -95,8 +95,14 @@ public sealed partial class CommandLineViewModel(StatusViewModel status) : Obser
     {
         var words = Text.Split(' ');
         var word = words[^1];
+        var verbs = Verbs.AsEnumerable();
+        if (status.Workspace.Context.Target is { Os: HermitCrab.Engine.Transport.TargetOs.Windows, HasDesktopSession: true })
+        {
+            verbs = verbs.Append(("debloat", "review Windows app cleanup", false));
+        }
+
         Completions = words.Length == 1
-            ? [.. Verbs.Where(v => v.Verb.StartsWith(word, StringComparison.OrdinalIgnoreCase)).Select(v => new Completion(v.Verb, v.Meta))]
+            ? [.. verbs.Where(v => v.Verb.StartsWith(word, StringComparison.OrdinalIgnoreCase)).Select(v => new Completion(v.Verb, v.Meta))]
             : ArgumentCompletions(words[0].ToLowerInvariant(), word);
 
         // The selection after the new list: a list bound to both clears its selection when its items are replaced,

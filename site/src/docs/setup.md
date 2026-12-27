@@ -17,6 +17,49 @@ TUI, for scripts and test VMs.
 5. **One `chezmoi apply`** of everything, with the terminal.
 6. **Every item is checked again**, and the status screen opens.
 
+## Optional Windows app cleanup
+
+On a Windows desktop, open **Cleanup** from the top tab bar or use `:debloat` and press Enter to review apps.
+On a narrow screen, use `[` or `]` to switch tabs. You can also run `hermitcrab debloat` with an optional
+`--source DIR`. Opening the tab reads your settings. The review works independently of repo setup.
+
+Choose a category, toggle apps by number, then choose **Preview selection**. The preview shows the exact package
+families, impact warnings and any unavailable apps that HC will skip. Cancel to discard the selection.
+**Removing an app can delete its local data.** The review asks before each removal, even if automatic cleanup
+is already enabled. Press Enter to keep the app.
+
+HC uses the [Win11Debloat catalog by Raphire](https://github.com/Raphire/Win11Debloat) and Windows PowerShell's
+Appx commands. It checks for exact package names and removes only the selected package family for the current
+account. Other accounts and apps provisioned for new users stay unchanged. HC skips packages Windows marks
+as non-removable. Some upstream names are partial and won't match. Edge, OneDrive and Copilot use separate
+uninstallers and are excluded. Higher-risk entries such as Microsoft Store and Terminal require manual confirmation.
+
+### Saving and automating cleanup
+
+1. After preview, save the selection to the HC repo. HC uses `windows-cleanup.work.txt` for the work profile,
+   or `windows-cleanup.txt` in a repo without profiles. The file appears in Spec.
+2. Choose whether to remove eligible apps automatically on **every Windows machine using this profile**.
+   Choose No to save for review only. You can decline removal today and still enable it for future setups.
+3. Sync the repo as usual. A new machine gets the choices and mode together. There is no separate approval file,
+   machine preference or extra command-line flag.
+
+The first line is `mode=review` or `mode=automatic`, followed by one exact package family per line. For example,
+this profile removes Weather during successful Windows desktop setup, including with `--yes`.
+
+```text
+mode=automatic
+Microsoft.BingWeather_8wekyb3d8bbwe
+```
+
+**Review changes to the file before using the repo.** Automatic mode skips missing and manual-only apps and
+keeps them in the profile for later. It runs for the account executing HC, even when setup has nothing else
+to apply. An unknown package family or invalid mode stops cleanup before any removals. Failed removals are
+reported by app and return exit code 1. Changes already made by setup stay in place.
+
+With review mode, interactive setup offers the picker and unattended setup skips cleanup. To turn automation off,
+open Cleanup, preview your selection, save it and decline automatic removal. Deselect all apps and save to clear
+the list. These changes follow the profile too. Cleanup does not run over SSH or outside a Windows desktop session.
+
 ## Using 1Password
 
 **Already set up?** Run `hermitcrab 1password` at any time, even without a repo. In the TUI, use

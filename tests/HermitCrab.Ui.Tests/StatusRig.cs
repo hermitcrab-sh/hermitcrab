@@ -74,10 +74,10 @@ internal static class StatusRig
     /// <param name="repoProfiles">The profiles the repo offers; none by default, as a repo without profiles.</param>
     public static Rig Build(FleetState? fleet = null, StatusOptions? options = null, SessionKind session = SessionKind.Desktop,
         IUiDispatcher? ui = null, IReadOnlyList<CatalogItem>? items = null, string? host = null, string? profile = null,
-        IReadOnlyList<string>? repoProfiles = null)
+        IReadOnlyList<string>? repoProfiles = null, TargetOs os = TargetOs.MacOS)
     {
         var transport = new FakeTransport();
-        transport.Target = transport.Target with { Session = session, Hostname = host ?? transport.Target.Hostname };
+        transport.Target = transport.Target with { Os = os, Session = session, Hostname = host ?? transport.Target.Hostname };
         var backend = new ScriptedBackend();
         backend.Answers[".zshrc"] = (ItemState.Drifted, "Differs from the source; chezmoi apply would change it.", null);
         backend.Answers["caps-to-escape"] = (ItemState.Drifted, "The check exited 1.", "$ hidutil property --get UserKeyMapping\n(null)");

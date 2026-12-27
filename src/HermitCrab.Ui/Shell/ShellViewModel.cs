@@ -41,6 +41,7 @@ public enum ShellView
     Spec,
     Log,
     Settings,
+    Cleanup,
 }
 
 /// <summary>Who handles a key on a screen built from real controls (<see cref="ShellViewModel.OwnerOf"/>).</summary>
@@ -166,6 +167,7 @@ public sealed partial class ShellViewModel : ObservableObject
     public IReadOnlyList<ShellCommand> Commands { get; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowCleanupTab))]
     private ShellView _view = ShellView.Status;
 
     [ObservableProperty]
@@ -173,6 +175,7 @@ public sealed partial class ShellViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Layout))]
+    [NotifyPropertyChangedFor(nameof(ShowCleanupTab))]
     private int _columns = 156;
 
     [ObservableProperty]
@@ -236,6 +239,7 @@ public sealed partial class ShellViewModel : ObservableObject
             _ => View switch
             {
                 ShellView.Log => LogKey(key),
+                ShellView.Cleanup => CleanupKey(key),
                 ShellView.Spec => SpecKey(key),
                 ShellView.Settings => SettingsKey(key),
                 _ => StatusKey(key),
@@ -609,6 +613,7 @@ public sealed partial class ShellViewModel : ObservableObject
                 () => !s.IsChecking, () => s.CheckAsync()),
             new("view.log", () => View == ShellView.Log ? "Back to Status" : "Show the Log", "L",
                 () => true, () => Toggle(ShellView.Log)) { Hint = "log" },
+            new("view.cleanup", () => "Windows app cleanup · debloat", "", () => HasCleanup, () => ShowViewAsync(ShellView.Cleanup)),
             new("view.next", () => $"Next view · {NextView(1)}", "]", () => true, () => CycleView(1)) { Hint = "views" },
             new("view.prev", () => $"Previous view · {NextView(-1)}", "[", () => true, () => CycleView(-1)),
             new("view.board", () => Board ? "List view" : "Board view", "v",
@@ -724,6 +729,9 @@ public sealed partial class ShellViewModel : ObservableObject
             case "q" or "quit":
                 _quit();
                 break;
+            case "debloat" when HasCleanup:
+                await ShowViewAsync(ShellView.Cleanup);
+                break;
             case "1password":
                 await Run(Commands.First(c => c.Id == "setup.1password"));
                 break;
@@ -739,6 +747,15 @@ public sealed partial class ShellViewModel : ObservableObject
     /// <summary>The status bar's key hints, in the design's order, for the commands that have one.</summary>
     public IEnumerable<(string Key, string Label)> Hints(LayoutMode layout)
     {
+        if (View == ShellView.Cleanup)
+        {
+            yield return ("↵", "review apps");
+            yield return ("r", "refresh");
+            yield return ("[ ]", "views");
+            yield return ("esc", "back");
+            yield break;
+        }
+
         if (View == ShellView.Settings)
         {
             yield return ("j/k", "move");
@@ -1123,6 +1140,7 @@ public sealed partial class ShellViewModel : ObservableObject
         // Through Guard, as the `,` command is: the tab bar can't await it, and a probe that throws must still say so.
         return view switch
         {
+            ShellView.Cleanup => Guard(OpenCleanup),
             ShellView.Settings => Guard(OpenSettings),
             ShellView.Spec => Guard(OpenSpec),
             _ => Toggle(view),

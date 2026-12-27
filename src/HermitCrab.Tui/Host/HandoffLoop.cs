@@ -15,6 +15,8 @@ public interface IHandoffs
 {
     Task<string> SetUpAsync(string source);
 
+    Task<string> ReviewWindowsAppsAsync(string source);
+
     Task<(string Lead, bool Uninstalled)> UninstallAsync(UninstallPlan plan);
 
     Task<(string Lead, bool Undone)> UndoAsync(UndoPlan plan);
@@ -101,6 +103,9 @@ public sealed class HandoffLoop(Func<TuiStart, string, Task<int>> runTui, IHando
         {
             case { OnePasswordSetup: true }:
                 return new TuiStart(source, await handoffs.SetUpOnePasswordAsync(request.ResumeInitSource, request.ResumeProfile));
+
+            case { CleanupSource: { } cleanup }:
+                return new TuiStart(source, await handoffs.ReviewWindowsAppsAsync(cleanup));
 
             case { SetupSource: { } setup }:
                 return new TuiStart(source, await handoffs.SetUpAsync(setup));

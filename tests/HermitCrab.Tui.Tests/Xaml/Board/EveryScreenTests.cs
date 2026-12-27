@@ -28,7 +28,7 @@ public sealed class EveryScreenTests
         foreach (var (columns, rows) in new (ushort, ushort)[] { (156, 42), (80, 24), (50, 20) })
         {
             await window.Resize(columns, rows);
-            foreach (var view in Enum.GetValues<ShellView>())
+            foreach (var view in Enum.GetValues<ShellView>().Where(shell.IsAvailable))
             {
                 foreach (var board in new[] { false, true })
                 {
@@ -42,6 +42,7 @@ public sealed class EveryScreenTests
                         ShellView.Log => "Log · ",
                         ShellView.Spec => "[1] Files",
                         ShellView.Settings => "Run all checks on launch",
+                        ShellView.Cleanup => "Windows app cleanup",
                         _ when shell.Board => "~ Drifted 2",
                         _ => "~ .zshrc",
                     };

@@ -101,6 +101,9 @@ public static partial class SpecFiles
         candidates.Add(new SpecFile(SpecFileGroup.Packages, Workspace.WingetConfigurationName, os == TargetOs.Windows, "Windows"));
         candidates.AddRange(profiles.Select(p => new SpecFile(SpecFileGroup.Packages, Profiles.WingetConfigurationName(p), os == TargetOs.Windows && Mine(p), $"{p} profile · Windows") { Profiles = [p] }));
 
+        candidates.Add(new SpecFile(SpecFileGroup.Packages, WindowsCleanupConfig.FileName(null), os == TargetOs.Windows && !workspace.HasProfiles, "Windows without profiles"));
+        candidates.AddRange(profiles.Select(p => new SpecFile(SpecFileGroup.Packages, WindowsCleanupConfig.FileName(p), os == TargetOs.Windows && Mine(p), $"{p} profile · Windows") { Profiles = [p] }));
+
         if (await new RepoActions(workspace).MiseConfigSourceAsync(ct).ConfigureAwait(false) is { } mise && Relative(context.SourceDirectory, mise) is { } miseSource)
         {
             candidates.Add(new SpecFile(SpecFileGroup.Mise, miseSource, true, Everywhere));

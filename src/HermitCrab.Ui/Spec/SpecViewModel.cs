@@ -90,7 +90,7 @@ public sealed partial class SpecNode : ObservableObject
     public static string GroupAbout(SpecFileGroup group) => group switch
     {
         SpecFileGroup.Spec => "hermitcrab.yaml: every item HermitCrab checks, with its notes, settings, wishes and manual steps.",
-        SpecFileGroup.Packages => "What Homebrew and WinGet install: the shared Brewfile and WinGet configuration, and each profile's own.",
+        SpecFileGroup.Packages => "What Homebrew and WinGet install and which Windows apps each profile selects for cleanup.",
         SpecFileGroup.Mise => "mise's tools, as the spec repo has them; chezmoi writes them to ~/.config/mise/config.toml.",
         SpecFileGroup.Machines => "Each machine's fleet file: what its last check found and the manual steps ticked there. HermitCrab writes them, and the save step leaves them out.",
         _ => "The chezmoi scripts HermitCrab wrote: chezmoi runs them on apply, to install packages, mise's tools, toolchains and settings.",

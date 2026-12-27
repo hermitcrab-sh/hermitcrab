@@ -26,6 +26,22 @@
                   IsVisible="{Binding View, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Log}" />
       <vset:SettingsView Grid.Row="1"
                          IsVisible="{Binding View, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Settings}" />
+      <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled"
+                    IsVisible="{Binding View, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Cleanup}">
+        <StackPanel Margin="2,1" Spacing="1" MaxWidth="88" HorizontalAlignment="Left">
+          <StackPanel>
+            <TextBlock Text="Windows app cleanup" Foreground="{DynamicResource Hc.Accent100}" />
+            <TextBlock Text="{Binding CleanupAccount}" Foreground="{DynamicResource Hc.Accent300}" TextWrapping="Wrap" />
+          </StackPanel>
+          <TextBlock Text="{Binding CleanupSummary}" TextWrapping="Wrap" />
+          <Button Content="↵ Review apps and settings" Command="{Binding ReviewCleanupCommand}" HorizontalAlignment="Left" />
+          <TextBlock Text="Choose apps by category, preview removals and manage automatic cleanup. Removing an app can delete its local data." TextWrapping="Wrap" />
+          <StackPanel>
+            <TextBlock Text="App catalog from Win11Debloat by Raphire" Foreground="{DynamicResource Hc.Accent200}" TextWrapping="Wrap" />
+            <TextBlock Text="https://github.com/Raphire/Win11Debloat" TextWrapping="Wrap" />
+          </StackPanel>
+        </StackPanel>
+      </ScrollViewer>
       <!-- The terminal pane: installs, uninstalls, undos and setup run here, in a pseudo-terminal over the body
            (Views/Pty/TerminalWork.cs). -->
       <vp:TerminalPane Name="TerminalPane" Grid.Row="1" IsVisible="False" />

@@ -98,6 +98,7 @@
           </MultiBinding>
         </TabStripItem.IsVisible>
       </TabStripItem>
+      <TabStripItem Content="Cleanup" IsVisible="{Binding ShowCleanupTab}" />
     </TabStrip>
   </Grid>
 </UserControl>
