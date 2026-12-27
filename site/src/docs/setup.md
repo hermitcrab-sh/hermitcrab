@@ -94,6 +94,7 @@ If access isn't available, follow the prompts.
 
 1. Review the installation plan for any missing tools. HermitCrab asks before installing the app and CLI through
    Homebrew or WinGet. It checks the standard app locations and looks for version 2 of `op` on PATH.
+   On Windows it also recognizes the 1Password MSIX package registered for your user account.
 2. Open 1Password when prompted, sign in or unlock it, and enable **Integrate with 1Password CLI** in
    **Settings > Developer**. Follow [1Password's setup instructions](https://developer.1password.com/docs/cli/get-started/)
    for system authentication and choosing an account.
