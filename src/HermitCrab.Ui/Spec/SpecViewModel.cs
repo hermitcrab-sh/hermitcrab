@@ -31,7 +31,7 @@ public sealed record ProfileFilter(string? Profile, bool Shared)
         IsAll || (Shared ? profiles.Count == 0 : profiles.Contains(Profile!, StringComparer.Ordinal));
 }
 
-/// <summary>A group of the <c>[1] Files</c> tree (Spec, Packages, mise, chezmoi scripts), or one file in it.</summary>
+/// <summary>A group of the <c>[1] Files</c> tree (Spec, Packages, mise, chezmoi scripts, Machines), or one file in it.</summary>
 public sealed partial class SpecNode : ObservableObject
 {
     private SpecNode(SpecFileGroup group, SpecFile? file, string label)
@@ -83,6 +83,7 @@ public sealed partial class SpecNode : ObservableObject
         SpecFileGroup.Spec => "Spec",
         SpecFileGroup.Packages => "Packages",
         SpecFileGroup.Mise => "mise",
+        SpecFileGroup.Machines => "Machines",
         _ => "chezmoi scripts",
     };
 
@@ -91,6 +92,7 @@ public sealed partial class SpecNode : ObservableObject
         SpecFileGroup.Spec => "hermitcrab.yaml: every item HermitCrab checks, with its notes, settings, wishes and manual steps.",
         SpecFileGroup.Packages => "What Homebrew and WinGet install: the shared Brewfile and WinGet configuration, and each profile's own.",
         SpecFileGroup.Mise => "mise's tools, as the spec repo has them; chezmoi writes them to ~/.config/mise/config.toml.",
+        SpecFileGroup.Machines => "Each machine's fleet file: what its last check found and the manual steps ticked there. HermitCrab writes them, and the save step leaves them out.",
         _ => "The chezmoi scripts HermitCrab wrote: chezmoi runs them on apply, to install packages, mise's tools, toolchains and settings.",
     };
 }
@@ -226,6 +228,9 @@ public sealed partial class SpecViewModel(StatusViewModel status) : ObservableOb
 
     private static string Printable(string profile) => Engine.Spec.Profiles.Printable(profile);
 
+    /// <summary>The file on show is one HermitCrab writes itself (a fleet file), so <c>e</c> doesn't offer it to an editor.</summary>
+    public bool SelectedIsHermitCrabs => Selected?.File is { Group: SpecFileGroup.Machines };
+
     /// <summary>The repo-relative path of the file on show; null for a group.</summary>
     public string? SelectedPath => Selected?.File?.Path;
 
@@ -358,9 +363,11 @@ public sealed partial class SpecViewModel(StatusViewModel status) : ObservableOb
         About = about;
     }
 
-    // A file shows under the filter when it's for its profiles, or holds lines that are.
+    // A file shows under the filter when it's for its profiles, or holds lines that are. A fleet file is a machine's,
+    // not a profile's or every machine's, so it shows only under all.
     private bool Shows(SpecFile file) =>
-        Filter.Matches(file.Profiles) || _profileLines.GetValueOrDefault(file.Path)?.Values.Any(Filter.Matches) == true;
+        file.Group == SpecFileGroup.Machines ? Filter.IsAll
+        : Filter.Matches(file.Profiles) || _profileLines.GetValueOrDefault(file.Path)?.Values.Any(Filter.Matches) == true;
 
     // The profiles of the spec's and mise's lines (the others are a file's own), and the profiles p steps through.
     private async Task ReadProfilesAsync(Engine.Workspace workspace, CancellationToken ct)
@@ -410,7 +417,7 @@ public sealed partial class SpecViewModel(StatusViewModel status) : ObservableOb
             FileChange.New => " · new, not committed",
             FileChange.Modified => $" · {(changed == 1 ? "1 line" : $"{changed} lines")} changed, not committed",
             _ => "",
-        } + (Filter.IsAll ? "" : $" · showing {FilterLabel}");
+        } + (file.Group == SpecFileGroup.Machines ? " · HermitCrab writes it" : "") + (Filter.IsAll ? "" : $" · showing {FilterLabel}");
     }
 
     // Groups in order, each with its files; nodes kept where the same file is still there, so a tree keeps its rows.
@@ -460,7 +467,7 @@ public sealed partial class SpecViewModel(StatusViewModel status) : ObservableOb
                 }
 
                 existing.Mark = Mark(groupFiles[j]);
-                existing.Tag = TagOf(groupFiles[j].Profiles);
+                existing.Tag = group == SpecFileGroup.Machines ? "" : TagOf(groupFiles[j].Profiles);
                 existing.IsMine = IsMineOf(groupFiles[j].Profiles);
             }
         }

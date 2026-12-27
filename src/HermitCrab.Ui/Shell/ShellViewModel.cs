@@ -761,7 +761,11 @@ public sealed partial class ShellViewModel : ObservableObject
                 yield return ("p", "profile");
             }
 
-            yield return ("e", "edit");
+            if (!Spec.SelectedIsHermitCrabs)
+            {
+                yield return ("e", "edit");
+            }
+
             yield return ("r", "reread");
             if (layout == LayoutMode.Wide)
             {

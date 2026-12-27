@@ -21,6 +21,8 @@ public static class FleetFile
 {
     public const string DirectoryName = "fleet";
 
+    public const string Extension = ".yaml";
+
     private const string DateFormat = "yyyy-MM-dd";
     private const string TimestampFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'";
 
@@ -35,11 +37,15 @@ public static class FleetFile
         return name.Length > 0 ? name : "unknown-host";
     }
 
+    /// <summary>A machine's fleet file relative to the spec repo, with forward slashes: <c>fleet/&lt;host&gt;.yaml</c>,
+    /// for a host already in file-name form (<see cref="NormalizeHost"/>).</summary>
+    public static string RepoPath(string host) => $"{DirectoryName}/{host}{Extension}";
+
     /// <summary>Where <paramref name="target"/>'s fleet file lives under the spec repo at <paramref name="repoRoot"/>.</summary>
     public static string PathFor(string repoRoot, TargetInfo target)
     {
         var separator = target.Os == TargetOs.Windows ? '\\' : '/';
-        return $"{repoRoot.TrimEnd('/', '\\')}{separator}{DirectoryName}{separator}{NormalizeHost(target.Hostname)}.yaml";
+        return $"{repoRoot.TrimEnd('/', '\\')}{separator}{DirectoryName}{separator}{NormalizeHost(target.Hostname)}{Extension}";
     }
 
     /// <summary>Read the target's fleet file; a machine that has none yet starts empty.</summary>

@@ -272,7 +272,7 @@ public sealed class Workspace
     /// staged. Never pushes. A failure is reported rather than thrown, because the file is saved either way.</summary>
     public async Task<FleetCommit> CommitFleetAsync(string message, CancellationToken ct = default)
     {
-        var file = $"{FleetFile.DirectoryName}/{FleetFile.NormalizeHost(Context.Target.Hostname)}.yaml";
+        var file = FleetFile.RepoPath(FleetFile.NormalizeHost(Context.Target.Hostname));
         await _fleetGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {

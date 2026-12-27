@@ -467,4 +467,12 @@ public sealed class ControlBindingTests
         mise.Items.Select(i => i.Id).Should().Equal("node", "go");
         mise.Worst.Should().Be(DisplayGroup.Drifted);
     }
+
+    [TestMethod]
+    public void The_repo_trees_fleet_file_is_named_as_it_is_written_whatever_the_host_names_case()
+    {
+        var rig = StatusRig.Build(items: [StatusRig.Git], host: "BUILD-BOX");
+
+        RepoTree.Files(rig.Status).Single(f => f.Key == "fleet").Name.Should().Be("fleet/build-box.yaml");
+    }
 }

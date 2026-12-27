@@ -93,7 +93,7 @@ public sealed class SpecViewModelTests
         await shell.HandleKeyAsync(Next);
 
         var spec = shell.Spec;
-        spec.Nodes.Select(n => n.Label).Should().Equal("Spec", "Packages", "mise", "chezmoi scripts");
+        spec.Nodes.Select(n => n.Label).Should().Equal("Spec", "Packages", "mise", "chezmoi scripts", "Machines");
         spec.Nodes.SelectMany(n => n.Children).Select(n => (n.File!.Path, n.File.Applies, n.Mark)).Should().Equal(
             ("hermitcrab.yaml", true, "✓"),
             ("Brewfile", true, "~"),
@@ -103,10 +103,11 @@ public sealed class SpecViewModelTests
             ("dot_config/mise/config.toml", true, "✓"),
             (".chezmoiscripts/run_onchange_before_install-packages.sh.tmpl", true, "✓"),
             (".chezmoiscripts/run_onchange_before_install-packages.ps1.tmpl", false, ""),
-            (".chezmoiscripts/run_onchange_caps-to-escape.sh.tmpl", true, "✓"));
+            (".chezmoiscripts/run_onchange_caps-to-escape.sh.tmpl", true, "✓"),
+            ("fleet/test-mac.yaml", true, "✓"));
         spec.Nodes.SelectMany(n => n.Children).Single(n => n.File!.Path == "Brewfile.home").File!.For.Should().Be("home profile · macOS and Linux");
         spec.Nodes.SelectMany(n => n.Children).Select(n => n.Label).Should().Equal("hermitcrab.yaml", "Brewfile", "Brewfile.work", "Brewfile.home",
-            "configuration.dsc.yaml", "config.toml", "install-packages.sh", "install-packages.ps1", "caps-to-escape.sh");
+            "configuration.dsc.yaml", "config.toml", "install-packages.sh", "install-packages.ps1", "caps-to-escape.sh", "test-mac.yaml");
     }
 
     [TestMethod]
@@ -353,6 +354,69 @@ public sealed class SpecViewModelTests
 
         edited.Should().Be(0);
         shell.Status.Message.Should().Be("Choose a file to edit first.");
+    }
+
+    [TestMethod]
+    public async Task The_machines_group_lists_every_fleet_file_last_without_the_save_steps_changed_mark()
+    {
+        var shell = await SpecRig.Shell(SpecRig.WithFleet(SpecRig.Build()));
+
+        await shell.HandleKeyAsync(Next);
+
+        var spec = shell.Spec;
+        spec.Nodes.Select(n => n.Label).Should().Equal("Spec", "Packages", "mise", "chezmoi scripts", "Machines");
+        spec.Nodes[^1].Children.Select(n => (n.Label, n.IsMuted, n.Mark, n.Tag)).Should().Equal(
+            ("test-mac.yaml", false, "✓", ""),
+            ("build-box.yaml", true, "", ""));
+    }
+
+    [TestMethod]
+    public async Task A_fleet_file_shows_read_only_and_e_says_hermitcrab_writes_it()
+    {
+        var shell = await SpecRig.Shell(SpecRig.WithFleet(SpecRig.Build()));
+        var edited = 0;
+        shell.EditFile = _ => ++edited > 0;
+        await shell.HandleKeyAsync(Next);
+
+        await shell.Spec.SelectAsync(shell.Spec.Nodes[^1].Children[0]);
+
+        shell.Spec.Lines.Select(l => l.Text).Should().Contain(["host: test-mac", "  ripgrep: ok"], "it's the file the check wrote");
+        shell.Spec.Lines.Should().NotContain(l => l.IsChanged, "the save step leaves the fleet file out, so its lines aren't marked either");
+        shell.Spec.Caption.Should().Be("applies here · this machine · HermitCrab writes it");
+        shell.Hints(LayoutMode.Wide).Should().NotContain(("e", "edit"));
+        await shell.HandleKeyAsync(KeyPress.Of('e'));
+        edited.Should().Be(0);
+        shell.Status.Message.Should().Be("HermitCrab writes fleet/test-mac.yaml itself; it isn't for editing.");
+
+        await shell.Spec.SelectAsync(shell.Spec.Nodes[^1].Children[1]);
+        shell.Spec.Caption.Should().Be("not for this machine · build-box · HermitCrab writes it");
+    }
+
+    [TestMethod]
+    public async Task A_fleet_file_is_a_machines_so_a_profile_filter_leaves_the_group_out()
+    {
+        var shell = await SpecRig.Shell(SpecRig.WithFleet(SpecRig.Build()));
+        await shell.HandleKeyAsync(Next);
+
+        await shell.Spec.CycleProfileAsync();
+
+        shell.Spec.Filter.Should().Be(ProfileFilter.EveryMachine);
+        shell.Spec.Nodes.Select(n => n.Label).Should().NotContain("Machines");
+        await shell.Spec.CycleProfileAsync(-1);
+        shell.Spec.Nodes[^1].Label.Should().Be("Machines");
+    }
+
+    [TestMethod]
+    public async Task With_no_fleet_folder_there_is_no_machines_group()
+    {
+        var rig = SpecRig.Build();
+        rig.Transport.Expect(c => c.Executable == "git" && c.Arguments.Contains("ls-files"), Results.Ok(""));
+        var shell = await SpecRig.Shell(rig);
+        await rig.Transport.DeleteFileAsync("/repo/fleet/test-mac.yaml");   // the check wrote it
+
+        await shell.HandleKeyAsync(Next);
+
+        shell.Spec.Nodes.Select(n => n.Label).Should().Equal("Spec", "Packages", "mise", "chezmoi scripts");
     }
 
     [TestMethod]

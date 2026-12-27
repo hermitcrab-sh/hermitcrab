@@ -41,7 +41,8 @@ public sealed class SpecProfileTests
             ("Brewfile.home", "home", false),
             ("config.toml.tmpl", "shared", false),
             ("install-packages.sh", "shared", false),
-            ("caps-to-escape.sh", "home", false));
+            ("caps-to-escape.sh", "home", false),
+            ("test-mac.yaml", "", false));
         spec.Nodes.Should().AllSatisfy(g => g.Tag.Should().BeEmpty("a group has no tag"));
     }
 
@@ -149,7 +150,7 @@ public sealed class SpecProfileTests
         spec.FilesCaption.Should().BeEmpty();
         spec.Nodes.SelectMany(n => n.Children).Should().AllSatisfy(n => n.Tag.Should().BeEmpty());
         spec.Lines.Should().AllSatisfy(l => l.Tag.Should().BeEmpty());
-        Shown(spec).Should().Equal("hermitcrab.yaml", "Brewfile", "configuration.dsc.yaml", "config.toml", "install-packages.sh", "install-packages.ps1", "caps-to-escape.sh");
+        Shown(spec).Should().Equal("hermitcrab.yaml", "Brewfile", "configuration.dsc.yaml", "config.toml", "install-packages.sh", "install-packages.ps1", "caps-to-escape.sh", "test-mac.yaml");
 
         var caption = spec.Caption;
         await shell.HandleKeyAsync(P);
