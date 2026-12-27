@@ -324,6 +324,14 @@ public sealed partial class PrerequisiteScreenTests
 
         Plain(run.Screen).Should().Contain("  + chezmoi   installed").And.Contain("  - git       comes with Homebrew");
         Plain(run.Screen).Where(c => c > 127).Should().BeEmpty();
+        Plain(run.Screen).Where(c => char.IsControl(c) && c != '\n').Should().BeEmpty("a tab would push the row right");
+    }
+
+    [TestMethod]
+    public void Without_unicode_the_crab_is_ascii()
+    {
+        Banner.Lines(TerminalLook.Fixed(100, unicode: false), "0.2.0", TargetOs.Windows)
+            .SelectMany(l => l).Should().OnlyContain(c => c >= ' ' && c < 127);
     }
 
     /// <summary>Homebrew for a Linux Brewfile is offered after the repo step, so what came next then has already come.</summary>
@@ -361,6 +369,22 @@ public sealed partial class PrerequisiteScreenTests
         Look(true, ("TERM", "linux"), ("COLORTERM", "truecolor")).Colors.Should().Be(ColorDepth.TrueColor);
         TerminalLook.Detect(v => v == "WT_SESSION" ? "1" : null, true, windows: true, utf8CodePage: false, () => 0).Colors.Should().Be(ColorDepth.TrueColor, "Windows Terminal sets no TERM");
         Look(true).Width().Should().Be(80, "a terminal that can't say its width");
+    }
+
+    /// <summary>Windows PowerShell in Windows Terminal starts on code page 437, where ✓ best-fits to √ and ○ to a tab:
+    /// Windows Terminal alone doesn't make the marks Unicode, the code page in effect does.</summary>
+    [TestMethod]
+    public void On_windows_unicode_is_the_code_page_in_effect()
+    {
+        static TerminalLook Look(bool utf8CodePage, params (string, string)[] env) =>
+            TerminalLook.Detect(v => env.FirstOrDefault(e => e.Item1 == v).Item2, true, windows: true, utf8CodePage, () => 0);
+
+        Look(utf8CodePage: false, ("WT_SESSION", "1")).Should().Match<TerminalLook>(l => !l.Unicode && l.Live && l.Colors == ColorDepth.TrueColor,
+            "Windows Terminal still takes the escapes and the colour, on any code page");
+        Look(utf8CodePage: true, ("WT_SESSION", "1")).Unicode.Should().BeTrue();
+        Look(utf8CodePage: true).Unicode.Should().BeTrue("the console host shows UTF-8 too");
+        Look(utf8CodePage: false).Unicode.Should().BeFalse();
+        Look(utf8CodePage: false, ("LANG", "en_US.UTF-8")).Unicode.Should().BeFalse("on Windows the locale doesn't say what the console encodes");
     }
 
     [TestMethod]

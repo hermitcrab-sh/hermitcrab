@@ -2,7 +2,10 @@ using HermitCrab.Cli;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
 using HermitCrab.Tui;
+using HermitCrab.Tui.Plain;
 
+// On Windows, the console on UTF-8 before anything is written, and back as it was when this process ends.
+using var codePage = ConsoleCodePage.UseUtf8();
 var transport = new LocalTransport();
 
 switch (args)

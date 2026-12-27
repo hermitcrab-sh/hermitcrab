@@ -22,7 +22,8 @@ public enum ColorDepth
 /// <param name="Live">Output is a terminal that takes escape sequences, so a block of lines can be drawn again in place;
 /// otherwise each change is a new line.</param>
 /// <param name="Colors">See <see cref="ColorDepth"/>.</param>
-/// <param name="Unicode">It shows Unicode (a UTF-8 locale, or the UTF-8 code page on Windows); otherwise ASCII marks.</param>
+/// <param name="Unicode">It shows Unicode (a UTF-8 locale, or the UTF-8 code page in effect on Windows); otherwise ASCII
+/// marks.</param>
 /// <param name="Width">Its width in columns now; 80 when it can't say.</param>
 public sealed record TerminalLook(bool Live, ColorDepth Colors, bool Unicode, Func<int> Width)
 {
@@ -37,7 +38,7 @@ public sealed record TerminalLook(bool Live, ColorDepth Colors, bool Unicode, Fu
 
     /// <summary>Decided from the environment: NO_COLOR (https://no-color.org: set and not empty turns colour off),
     /// TERM, COLORTERM, the locale, and on Windows whether it's Windows Terminal (WT_SESSION), whose escape sequences
-    /// a plain console host may not take.</summary>
+    /// a plain console host may not take, and the output code page (<paramref name="utf8CodePage"/>).</summary>
     public static TerminalLook Detect(Func<string, string?> env, bool outputIsTerminal, bool windows, bool utf8CodePage, Func<int> width)
     {
         var term = env("TERM");
@@ -49,7 +50,9 @@ public sealed record TerminalLook(bool Live, ColorDepth Colors, bool Unicode, Fu
             : ColorDepth.None;
         // The first of these that's set decides, as it does for the C library.
         var locale = new[] { env("LC_ALL"), env("LC_CTYPE"), env("LANG") }.FirstOrDefault(v => v is { Length: > 0 }) ?? "";
-        var unicode = windows ? utf8CodePage || env("WT_SESSION") is { Length: > 0 }
+        // On Windows, the code page in effect, which ConsoleCodePage makes UTF-8 where it can: Windows Terminal draws
+        // Unicode, but on the OEM code page the marks never reach it (best fit makes ○ a tab).
+        var unicode = windows ? utf8CodePage
             : locale.Contains("UTF-8", StringComparison.OrdinalIgnoreCase) || locale.Contains("utf8", StringComparison.OrdinalIgnoreCase);
         return new(escapes, colors, unicode, () => outputIsTerminal && width() is > 0 and var w ? w : 80);
     }
