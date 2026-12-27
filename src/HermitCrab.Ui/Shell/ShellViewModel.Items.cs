@@ -74,6 +74,11 @@ public sealed partial class ShellViewModel
         // Only a fix the plan has worked out: one it refuses (no script installs it) or is still working out does
         // nothing yet, and pane [4]'s fix line says which.
         var planned = s.Detail.Item == item && s.Detail.FixActions is { Count: > 0 };
+        if (OnePasswordAction(item) is { } onePassword)
+        {
+            actions.Add(onePassword);
+        }
+
         if (PlanMachineSetting is not null && MachineSetting.Matches(item.Item.Item, s.Os))
         {
             actions.Add(new("a", "Apply as administrator…", () => AskMachineSettingAsync(item, undo: false)));

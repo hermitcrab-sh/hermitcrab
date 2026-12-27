@@ -107,6 +107,10 @@ public sealed record ItemResult(CatalogItem Item, ItemState State, string Summar
     /// everything a fix here can do, or that's left for another reason.</summary>
     public PersonNeeded? NeedsPerson { get; init; }
 
+    /// <summary>It couldn't be checked because a chezmoi template needs 1Password, and chezmoi couldn't use it
+    /// (<see cref="Setup.OnePassword.NeededBy"/>).</summary>
+    public bool NeedsOnePassword { get; init; }
+
     public string Id => Item.Id;
 }
 
