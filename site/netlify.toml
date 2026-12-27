@@ -37,7 +37,8 @@
     Content-Type = "text/plain; charset=utf-8"
     Cache-Control = "public, max-age=300, must-revalidate"
 
-# Images, styles and the script aren't fingerprinted, so they're cached for an hour, not for ever.
+# Cached for an hour, not for ever: images keep fixed names. The pages ask for styles and the script with a hash of
+# the file (site.css?v=...), so a deploy that changes one gives it a new URL rather than waiting out the cache.
 [[headers]]
   for = "/assets/*"
   [headers.values]
