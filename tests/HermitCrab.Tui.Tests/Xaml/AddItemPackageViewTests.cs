@@ -264,4 +264,48 @@ public sealed class AddItemPackageViewTests
         await window.WaitFor("and its stage to hermitcrab.yaml");
         form.Stage.Should().Be("10", "esc goes back to the form with the stage kept");
     }
+
+    private const string ChromeDescription = "Web browser from Google, fast and secure, with sync across your devices, extensions, and translation of pages";
+
+    /// <summary>Choosing what a name means shows the highlighted choice as the search's footer shows its result: the
+    /// title with every installs count whole however long the name and version, the description across two lines, and
+    /// the page with ^o. The line saying the row needs a choice gives way to them.</summary>
+    [TestMethod]
+    [DataRow((ushort)80)]
+    [DataRow((ushort)120)]
+    public async Task Choosing_a_match_shows_the_highlighted_one_in_full_as_the_search_does(ushort columns)
+    {
+        var rig = StatusRig.Build();
+        rig.Transport.WithFile("/repo/hermitcrab.yaml", "items: []\n").WithFile("/repo/Brewfile", "brew \"git\"\n");
+        var chrome = new PackageHit(new PackageRef(PackageSourceKind.BrewCask, "google-chrome"), "Google Chrome")
+        {
+            Description = ChromeDescription,
+            Version = "159.0.8154.113",
+            Installs = 100_000,
+        };
+        var brew = new Dictionary<string, PackageHit[]> { ["chrome"] = [chrome, new(new PackageRef(PackageSourceKind.BrewFormula, "chrome-cli"), "chrome-cli")] };
+        var form = new AddItemViewModel(new RepoActions(rig.Workspace), _ => { },
+            () => new PackageSearch([new ByName("Homebrew", brew), new ByName("mise", new Dictionary<string, PackageHit[]>())], rig.Workspace.Items)) { SearchDelay = TimeSpan.Zero };
+        await using var window = await XamlHost.OpenContent(() =>
+        {
+            var view = new AddItemView();
+            view.Show(form);
+            return view;
+        }, form, columns, 26);
+
+        await XamlHost.Ui(() => form.OpenList("chrome"));
+        await (await XamlHost.Ui(form.List!.FindAsync));
+        await (await XamlHost.Ui(form.List!.ChooseAsync));
+        var screen = await window.WaitFor("^o  formulae.brew.sh/cask/google-chrome");
+
+        var title = screen.Find("Google Chrome (google-chrome) · Homebrew cask")!.Value.Y;
+        screen.Row(title).TrimEnd().TrimEnd('│').TrimEnd().Should().EndWith(" · 100k installs/30d", "the count is never the part that's cut");
+        screen.Row(title).Should().NotContain("8154.113", "the version is cut to make room for it");
+        screen.Row(title + 1).Should().Contain("Web browser from Google");
+        screen.Row(title + 2).Should().Contain("translation of pages", "the rest of the description is on the next line");
+        screen.Row(title + 4).Should().Contain("^o  formulae.brew.sh/cask/google-chrome");
+        screen.Find("↑↓ move · ^o page · ↵ use this · esc back").Should().NotBeNull();
+        screen.Find("No clear match").Should().BeNull("the details take its place while choosing");
+        screen.Rows.Should().OnlyContain(r => r.TrimEnd().Length <= columns);
+    }
 }

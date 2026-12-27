@@ -571,6 +571,48 @@ public sealed class AddItemPackageTests
         rig.File("Brewfile").Should().Be("brew \"git\"\nbrew \"ripgrep\"\nbrew \"node\"\n");
     }
 
+    [TestMethod]
+    public void A_title_too_long_for_its_line_is_cut_in_the_name_or_version_never_in_the_installs()
+    {
+        var chrome = new PackageHit(new PackageRef(PackageSourceKind.BrewCask, "google-chrome"), "Google Chrome") { Version = "159.0.8154.113", Installs = 100_000 };
+        var details = new PackageDetails(chrome, HermitCrab.Engine.Transport.TargetOs.MacOS, "^o");
+
+        details.Title.Should().Be("Google Chrome (google-chrome) · Homebrew cask · 159.0.8154.113 · 100k installs/30d");
+        details.Fit(74).Should().Be("Google Chrome (google-chrome) · Homebrew cask · 159.0… · 100k installs/30d").And.HaveLength(74);
+        details.Fit(30).Should().Be("Google Ch… · 100k installs/30d");
+        details.Fit(100).Should().Be(details.Title);
+        new PackageDetails(chrome with { Installs = null }, HermitCrab.Engine.Transport.TargetOs.MacOS, "^o").Fit(40).Should().EndWith("…").And.HaveLength(40);
+    }
+
+    [TestMethod]
+    public async Task While_choosing_the_highlighted_choice_has_its_details_and_its_page_and_the_hint_says_how_to_open_it()
+    {
+        var rig = new ListRig();
+        var list = await rig.ReviewAsync("chrome");
+        list.ChoiceDetails.Should().BeNull("nothing is being chosen yet");
+
+        await list.ChooseAsync();
+
+        list.ChoiceDetails!.Package.Should().Be(Chrome);
+        list.ChoiceDetails.Description.Should().Be("Web browser");
+        list.ChoiceDetails.PageKey.Should().Be("^o");
+        list.ShowsRowDetails.Should().BeFalse("the details take the row's line while choosing");
+        list.Hint.Should().Be("↑↓ move · ^o page · ↵ use this · esc back");
+        list.Move(1);
+        list.ChoiceDetails!.Package.Id.Should().Be("chrome-cli");
+        list.CloseChoices();
+        list.ChoiceDetails.Should().BeNull();
+        list.ShowsRowDetails.Should().BeTrue();
+
+        // How opening a page went stays until the choices close, not into the next time they open.
+        await list.ChooseAsync();
+        list.PageMessage = "Opened formulae.brew.sh/cask/google-chrome.";
+        list.Hint.Should().Be("Opened formulae.brew.sh/cask/google-chrome.");
+        list.CloseChoices();
+        await list.ChooseAsync();
+        list.Hint.Should().Be("↑↓ move · ^o page · ↵ use this · esc back");
+    }
+
     /// <summary>Homebrew's task is Taskwarrior and mise's is go-task: the shared name is all they have in common.</summary>
     [TestMethod]
     public async Task A_name_homebrew_and_mise_share_for_different_projects_needs_a_choice_with_both_offered()

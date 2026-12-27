@@ -149,12 +149,12 @@ public sealed partial class PackageListViewModel : ObservableObject
 
     /// <summary>The highlighted row's matches are showing, to choose from.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowsRows), nameof(Hint), nameof(ChoiceTitle))]
+    [NotifyPropertyChangedFor(nameof(ShowsRows), nameof(Hint), nameof(ChoiceTitle), nameof(ChoiceDetails), nameof(ShowsRowDetails))]
     private bool _isChoosing;
 
     /// <summary>The highlighted row's name is being edited.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Hint))]
+    [NotifyPropertyChangedFor(nameof(Hint), nameof(ShowsRowDetails))]
     private bool _isRenaming;
 
     [ObservableProperty]
@@ -165,7 +165,13 @@ public sealed partial class PackageListViewModel : ObservableObject
     private PackageListRow? _selectedRow;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ChoiceDetails), nameof(Hint))]
     private PackageHit? _selectedChoice;
+
+    /// <summary>How opening a choice's page went, shown on the hint line until the highlight moves.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Hint))]
+    private string? _pageMessage;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Hint))]
@@ -199,6 +205,13 @@ public sealed partial class PackageListViewModel : ObservableObject
 
     public bool ShowsRows => !IsChoosing;
 
+    /// <summary>Under the rows, the highlighted row's match and why it stands where it does; while choosing, the
+    /// highlighted choice in full (<see cref="ChoiceDetails"/>) instead, and while renaming, the name's box.</summary>
+    public bool ShowsRowDetails => !IsChoosing && !IsRenaming;
+
+    /// <summary>The highlighted choice in full, as the package search's footer shows its highlighted result.</summary>
+    public PackageDetails? ChoiceDetails => IsChoosing && SelectedChoice is { } hit ? new PackageDetails(hit, _actions.TargetOs, "^o") : null;
+
     public bool ShowsHint => !IsBusy && Problem is null;
 
     public bool ShowsDestinations => Destinations.Count > 1;
@@ -217,7 +230,7 @@ public sealed partial class PackageListViewModel : ObservableObject
     };
 
     public string Hint => IsRenaming ? "↵ search again · esc keep the name"
-        : IsChoosing ? "↑↓ move · ↵ use this · esc back"
+        : IsChoosing ? PageMessage ?? (ChoiceDetails?.HasPage == true ? "↑↓ move · ^o page · ↵ use this · esc back" : "↑↓ move · ↵ use this · esc back")
         : IsReviewing ? string.Join(" · ", new[]
         {
             "↑↓ move",
@@ -567,6 +580,20 @@ public sealed partial class PackageListViewModel : ObservableObject
     }
 
     public void CloseChoices() => IsChoosing = false;
+
+    /// <summary>^o while choosing: open the highlighted choice's page, or say where it is over SSH.</summary>
+    public async Task OpenChoicePageAsync()
+    {
+        if (ChoiceDetails?.Page is { } url)
+        {
+            PageMessage = await _actions.OpenPageAsync(url);
+        }
+    }
+
+    partial void OnSelectedChoiceChanged(PackageHit? value) => PageMessage = null;
+
+    // Opening the choices again starts from the hint, even on the choice that was highlighted when a page was opened.
+    partial void OnIsChoosingChanged(bool value) => PageMessage = null;
 
     /// <summary>x: leave the highlighted name out, or bring it back.</summary>
     public void ToggleSkip()

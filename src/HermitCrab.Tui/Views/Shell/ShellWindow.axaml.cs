@@ -905,7 +905,10 @@ public sealed partial class ShellWindow : Window
         }
         else if (list.IsChoosing)
         {
-            return;
+            if (key is { Ctrl: true, Char: 'o' })
+            {
+                _ = RunGuardedAsync(list.OpenChoicePageAsync);
+            }
         }
         else if (key.Char == 'h' || key.Key == KeyName.Left)
         {

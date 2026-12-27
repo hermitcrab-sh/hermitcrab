@@ -709,22 +709,24 @@ searched" for ↵ to search again. A name's match is picked for the person only 
 - anything else needs a choice: no exact match (`chrome` only appears in the `google-chrome` cask's name) or more than one
   (a formula and a cask both answering to `docker`). Picking a doubtful match would install the wrong software.
 
-**Review.** One screen lists every name with its match, its source and its state: ready, needs a choice (↵ shows what was
-found, exact matches first), already listed (by the same rule as one package, for the file chosen), refused (the reason is
-under the rows), not found (e edits the name and searches again), the same package as an earlier name (it's added once),
-or skipped (x, and x again brings it back). Who they're for is chosen once, from the For choices of this OS's package
-manager; each package then goes to its own package manager's file for that choice, and mise's config, which has no profile
-files, is every machine's whichever is chosen. `a` adds every ready row; the rest are left out, and the confirmation names
-them. A list has no Setup stage or note: a package that needs one is added on its own. A stage or note already typed on the
-form when the list opens isn't applied to the list's packages; the list says so, and they stay on the form for esc.
+**Review.** One screen lists every name with its match, its source and its state: ready, needs a choice (↵ shows what
+was found, exact matches first, with the highlighted one in full under them as the search shows its results: name,
+source, version and installs, the description over two lines, and the page, which ^o opens), already listed (by the same
+rule as one package, for the file chosen), refused (the reason is under the rows), not found (e edits the name and
+searches again), the same package as an earlier name (it's added once), or skipped (x, and x again brings it back). Who
+they're for is chosen once, from the For choices of this OS's package manager; each package then goes to its own package
+manager's file for that choice, and mise's config, which has no profile files, is every machine's whichever is chosen.
+`a` adds every ready row; the rest are left out, and the confirmation names them. A list has no Setup stage or note: a
+package that needs one is added on its own. A stage or note already typed on the form when the list opens isn't applied
+to the list's packages; the list says so, and they stay on the form for esc.
 
 **Writing.** Adding one package and adding a list are the same call, `RepoActions.AddPackagesAsync`, which takes any mix
 of package managers and files (`PackageAddition`: a search result and its destination). Every addition is checked first
 (the refusals above, a mise version, the same package twice, a stage its `hermitcrab.yaml` item already has otherwise),
 then every file is worked out on top of the ones before it (the second mise tool goes into the config the first one
-created) and read back, then each staged package is checked against its file as the whole batch leaves it, and only then is
-anything written. So one that fails, even the last, leaves every file as it was, and the review stays open saying why. chezmoi is asked where mise's
-config is once for the whole list, and the repo is reloaded once.
+created) and read back, then each staged package is checked against its file as the whole batch leaves it, and only then
+is anything written. So one that fails, even the last, leaves every file as it was, and the review stays open saying
+why. chezmoi is asked where mise's config is once for the whole list, and the repo is reloaded once.
 
 A review row holds a list of packages, one today. Adding the same app for several OSes at once (the cask `firefox` with
 WinGet's `Mozilla.Firefox`) isn't built yet; when it is, that's a second package in the row, written in the same call.

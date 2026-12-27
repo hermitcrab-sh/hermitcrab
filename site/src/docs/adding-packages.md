@@ -25,7 +25,7 @@ The review shows each name with its match, source and state:
 | State | What it means |
 | --- | --- |
 | ready | One clear match: the name is the package's id, name or alias (`rg` for `ripgrep`). When mise has a tool of the same name too, it's only ready if they're plainly the same project, such as both installing from the same GitHub repository; then Homebrew's or WinGet's is picked. |
-| needs a choice | Something was found, but nothing the name clearly means (`chrome` for the `google-chrome` cask), or two packages share the name and may be different software (Homebrew's `task` is Taskwarrior, mise's is go-task). It's also never picked for you when a package manager didn't answer. `↵` lists what was found. |
+| needs a choice | Something was found, but nothing the name clearly means (`chrome` for the `google-chrome` cask), or two packages share the name and may be different software (Homebrew's `task` is Taskwarrior, mise's is go-task). It's also never picked for you when a package manager didn't answer. `↵` lists what was found, with the highlighted one in full under them, as the search shows it: its installs, its description and its page (`^o` opens it). |
 | already listed | The repo has it already, in the file chosen. |
 | refused | It can't be added; the reason is shown under the rows. |
 | not found | Nothing by that name. `e` edits the name and searches again. |

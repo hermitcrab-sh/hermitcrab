@@ -9,6 +9,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
+             xmlns:local="clr-namespace:HermitCrab.Tui.Views.Startup"
              xmlns:su="clr-namespace:HermitCrab.Ui.Setup;assembly=HermitCrab.Ui"
              xmlns:se="clr-namespace:HermitCrab.Engine.Setup;assembly=HermitCrab.Engine"
              xmlns:ss="clr-namespace:HermitCrab.Engine.Search;assembly=HermitCrab.Engine"
@@ -109,10 +110,9 @@
                  IsVisible="{Binding !Matches.Count}" />
     </Grid>
 
-    <!-- The package search: the query, where each source stands, the results, and the highlighted one in a footer of
-         fixed height (so the list doesn't jump as the highlight moves), one line each: name, source, version and
-         installs; the description; a note; the page with the key that opens it. Nothing in it wraps. -->
-    <Grid Margin="1,0" RowDefinitions="3,1,2,*,4,1" IsVisible="{Binding IsSearchingPackages}">
+    <!-- The package search: the query, where each source stands, the results, and the highlighted one in full under them
+         (PackageDetailsView), as a list's choices show theirs. -->
+    <Grid Margin="1,0" RowDefinitions="3,1,2,*,5,1" IsVisible="{Binding IsSearchingPackages}">
       <Border Classes="field" Classes.editing="{Binding !ResultsFocused}" BorderThickness="1">
         <TextBox Name="PackageQueryBox" Classes="field" Margin="1,0" Text="{Binding PackageQuery, Mode=TwoWay}" PlaceholderText="search: ripgrep, firefox, json…" />
       </Border>
@@ -136,15 +136,9 @@
           </DataTemplate>
         </ListBox.ItemTemplate>
       </ListBox>
-      <StackPanel Grid.Row="4" IsVisible="{Binding HasSelectedResult}">
-        <TextBlock Height="1" Foreground="{DynamicResource Hc.Accent100}" TextTrimming="CharacterEllipsis" Text="{Binding SelectedTitle}" />
-        <TextBlock Height="1" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text="{Binding SelectedDescription, FallbackValue=''}" />
-        <TextBlock Height="1" Classes="muted" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text="{Binding SelectedNote, FallbackValue=''}" />
-        <StackPanel Height="1" Orientation="Horizontal" IsVisible="{Binding HasSelectedPage}">
-          <TextBlock Foreground="{DynamicResource Hc.Accent200}" Width="4" Text="{Binding PageKey}" />
-          <TextBlock Name="PageLink" Classes="dim" TextWrapping="NoWrap" />
-        </StackPanel>
-      </StackPanel>
+      <Panel Grid.Row="4" IsVisible="{Binding HasSelectedResult}">
+        <local:PackageDetailsView DataContext="{Binding SelectedDetails}" />
+      </Panel>
       <TextBlock Grid.Row="5" Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding SearchHint}" />
     </Grid>
 
@@ -166,7 +160,7 @@
           <TextBlock Grid.Row="4" Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding Hint}" />
         </Grid>
 
-        <Grid Margin="1,0" RowDefinitions="1,1,*,3,Auto,1,Auto,2" IsVisible="{Binding IsReviewing}">
+        <Grid Margin="1,0" RowDefinitions="1,1,*,Auto,Auto,1,Auto,2" IsVisible="{Binding IsReviewing}">
           <TextBlock Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding Progress}" />
           <!-- Over the rows' columns: a list item starts a cell in. -->
           <StackPanel Grid.Row="1" Margin="1,0,0,0" Orientation="Horizontal" IsVisible="{Binding ShowsRows}">
@@ -213,13 +207,16 @@
             </ListBox.ItemTemplate>
           </ListBox>
           <Panel Grid.Row="3">
-            <StackPanel IsVisible="{Binding !IsRenaming}">
+            <StackPanel Height="3" IsVisible="{Binding ShowsRowDetails}">
               <TextBlock Height="1" Foreground="{DynamicResource Hc.Accent100}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text="{Binding SelectedTitle, FallbackValue=''}" />
               <TextBlock Height="1" Classes="dim" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text="{Binding SelectedDetail, FallbackValue=''}" />
             </StackPanel>
             <Border Classes="field editing" BorderThickness="1" IsVisible="{Binding IsRenaming}">
               <TextBox Name="RenameBox" Classes="field" Margin="1,0" Text="{Binding RenameText, Mode=TwoWay}" PlaceholderText="the name to search for" />
             </Border>
+            <Panel IsVisible="{Binding IsChoosing}">
+              <local:PackageDetailsView DataContext="{Binding ChoiceDetails}" />
+            </Panel>
           </Panel>
           <StackPanel Grid.Row="4" Orientation="Horizontal" IsVisible="{Binding ShowsDestinations}">
             <TextBlock Classes="label" Width="5" Text="For" />

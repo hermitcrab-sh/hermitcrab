@@ -11,8 +11,8 @@ using HermitCrab.Ui.Tests;
 
 namespace HermitCrab.Tui.Tests.Xaml;
 
-/// <summary>The package search's footer: the highlighted result in four lines of fixed height, none of which wraps,
-/// at 80 columns and narrower.</summary>
+/// <summary>The package search's footer: the highlighted result in five lines of fixed height, the description wrapped
+/// to two of them and the rest on one each, at 80 columns and narrower.</summary>
 [TestClass]
 public sealed class PackageFooterViewTests
 {
@@ -61,20 +61,32 @@ public sealed class PackageFooterViewTests
         return (window, form, await window.WaitFor("Homebrew 2"));
     }
 
+    /// <summary>At 80 columns the long description fits its two lines; at 58 it's trimmed at the end of the second,
+    /// and nothing of it runs on into the note's line.</summary>
     [TestMethod]
-    [DataRow((ushort)80)]
-    [DataRow((ushort)58)]
-    public async Task Each_footer_line_is_one_row_the_description_trimmed_and_the_page_with_its_key(ushort columns)
+    [DataRow((ushort)80, true)]
+    [DataRow((ushort)58, false)]
+    public async Task The_description_wraps_to_two_lines_and_each_other_footer_line_is_one_with_the_page_and_its_key(ushort columns, bool whole)
     {
         var (window, _, screen) = await Open(columns, 26);
         await using var open = window;
 
-        var title = screen.Find("ripgrep · Homebrew formula · 15.2.0")!.Value.Y;
-        var description = screen.Row(title + 1);
-        description.Should().Contain("Search tool like grep").And.Contain("…", "it's trimmed, not wrapped");
-        screen.Row(title + 2).Should().NotContain("gitignore").And.NotContain("directories", "nothing of the description runs on");
-        screen.Row(title + 3).Should().Contain("^o  formulae.brew.sh/formula/ripgrep");
-        screen.Row(title + 4).Should().Contain("↑↓ move");
+        var title = screen.Find("ripgrep · Homebrew formula · 15.")!.Value.Y;
+        screen.Row(title).Should().Contain(" · 65k installs/30d", "at 58 columns the version is cut, never the count");
+        screen.Row(title + 1).Should().Contain("Search tool like grep").And.NotContain("…");
+        if (whole)
+        {
+            screen.Row(title + 2).Should().Contain("your gitignore");
+        }
+        else
+        {
+            // The row runs on to the box's right edge.
+            screen.Row(title + 2).TrimEnd().TrimEnd('│').TrimEnd().Should().EndWith("…").And.NotContain("gitignore");
+        }
+
+        screen.Row(title + 3).Should().NotContain("gitignore").And.NotContain("respecting", "nothing of the description runs on past two lines");
+        screen.Row(title + 4).Should().Contain("^o  formulae.brew.sh/formula/ripgrep");
+        screen.Row(title + 5).Should().Contain("↑↓ move");
     }
 
     [TestMethod]
