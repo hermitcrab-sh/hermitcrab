@@ -1,7 +1,7 @@
 # Every published version of every library entry, and a SHA-256 of its JSON with sorted keys, no spaces and non-ASCII
 # escaped. A published version never changes and never goes away, because specs pin them: lines are only ever added,
 # at the end. PublishedLibraryTests fails when an entry listed here is changed or removed, or when library.json has one
-# that isn't listed. See README.md.
+# that isn't listed; tools/check-library-published.py fails when a line here changes against the base branch. See README.md.
 settings desktop-createdesktop@1 a281647c2be73692f084f7c9de9abcba16a8025acd49b0569ac1751a4ea1aa32
 settings desktop-showmountedserversondesktop@1 978f2fa059efb348b53d53c7537942ff674d2f0f45ebc2ec04576c05f4fd9eb0
 settings desktop-showharddrivesondesktop@1 ad111c798074516b1bf27054ef917168580b4fb9df2e0a0b1bd167e8c6fcd435
