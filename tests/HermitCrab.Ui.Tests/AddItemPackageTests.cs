@@ -112,9 +112,13 @@ public sealed class AddItemPackageTests
         rig.Form.SearchPackages();
 
         var searching = rig.Form.SearchAsync("ripgrep");
+        rig.Form.SearchStatus.Should().Be("Homebrew… · mise…");
         rig.Mise.Answers(MiseRipgrep);
-        await Until(() => rig.Form.PackageResults.Count == 1);
+        // The form shows an answer's results before its status line, and the answer lands on another thread: wait
+        // for the status, which comes last, or the results can be up while the status still says "mise…".
+        await Until(() => rig.Form.SearchStatus != "Homebrew… · mise…");
 
+        rig.Form.PackageResults.Should().Equal(MiseRipgrep);
         rig.Form.SearchStatus.Should().Be("Homebrew… · mise 1");
         rig.Brew.Answers(Ripgrep);
         await searching;
