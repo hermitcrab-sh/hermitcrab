@@ -70,7 +70,7 @@ await transport.WithTempDirectoryAsync(async home =>
 
         async Task Verify(string expected)
         {
-            var current = await actions.CurrentWindowsChoicesAsync(default);
+            var current = await actions.CurrentChoicesAsync(default);
             if (current is null || !current.Contains(expected) || current.Count(id => id == slot || pair.Any(t => t.Id == id)) != 1)
             {
                 throw new InvalidOperationException($"Expected only {expected} for {slot} on a fresh VM.");
