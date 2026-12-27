@@ -269,7 +269,6 @@ public sealed partial class ShellWindow : Window
             PlanMachineSetting = (item, undo) => MachineSetting.PlanAsync(transport, workspace.Context.Target, item, undo),
             PlanUndo = item => SettingUndo.PlanAsync(transport, workspace.Context.Target, item),
             Undo = plan => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(Undo: plan, ConfirmedByPerson: true), $"Undo {plan.ItemId}", $"Undoing {plan.ItemId}")),
-            ReviewWindowsApps = () => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(CleanupSource: workspace.Context.SourceDirectory), "Windows app cleanup")),
             SetUpOnePassword = OnePassword.Supported(workspace.Context.Target) ? () => StartOnePassword() : null,
             // Installers ask for a password, so setting up runs in the terminal pane too.
             SetUpMachine = () => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(SetupSource: workspace.Context.SourceDirectory), "Set up this machine", "Setting up this machine")),
@@ -304,7 +303,7 @@ public sealed partial class ShellWindow : Window
             PlanEnableProfiles = profile => actions.PlanEnableProfilesAsync(profile),
             EnableProfiles = plan => EnableProfilesAsync(actions, plan),
         };
-        shell.Settings!.AddProfile = profile => AddProfileAsync(actions, profile);
+        shell.Settings!.AddProfile = profile => shell.CleanupBlocksReload() ? Task.CompletedTask : AddProfileAsync(actions, profile);
         shell.Settings.EnableProfiles = shell.AskEnableProfilesAsync;
         if (_prefs.LastLoadError is { } error)
         {
@@ -631,13 +630,6 @@ public sealed partial class ShellWindow : Window
         var lead = start is null
             ? code is null ? "It was stopped before it finished." : $"It stopped with exit code {code} before saying how it went."
             : start.Lead ?? "Done.";
-        if (request.CleanupSource is not null && _shell is { } cleanup)
-        {
-            cleanup.Status.Message = lead;
-            await RunGuardedAsync(cleanup.RefreshCleanupAsync);
-            return;
-        }
-
         if (request.Fix is { } fix && _shell is { } shell)
         {
             shell.Status.Message = lead;

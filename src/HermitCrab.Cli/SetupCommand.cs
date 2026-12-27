@@ -101,13 +101,13 @@ internal static class SetupCommand
         return ready;
     }
 
-    public static async Task<(int Code, string Lead)> DebloatAsync(ITransport transport, string? source, bool waitForEnter = false)
+    public static async Task<int> DebloatAsync(ITransport transport, string? source)
     {
         var target = await transport.DescribeAsync();
         if (target.Os != TargetOs.Windows || !target.HasDesktopSession || Console.IsInputRedirected || Console.IsOutputRedirected)
         {
             Console.Error.WriteLine("Open hermitcrab debloat in an interactive Windows desktop terminal.");
-            return (SetupRun.Left, "Windows cleanup needs an interactive desktop terminal.");
+            return SetupRun.Left;
         }
 
         var load = await Workspace.LoadAsync(transport, source);
@@ -118,18 +118,12 @@ internal static class SetupCommand
                 Console.Error.WriteLine(diagnostic);
             }
 
-            return (SetupRun.NoRepo, "Couldn't open the repo for Windows cleanup.");
+            return SetupRun.NoRepo;
         }
 
         using var host = new ConsoleSetupHost(target.Os, banner: false, next: null);
         var run = new SetupRun(transport, host);
-        var code = await run.ReviewWindowsAppsAsync(workspace);
-        if (waitForEnter)
-        {
-            host.Pause("Press ↵ to go back to HermitCrab.");
-        }
-
-        return (code, run.CleanupSummary ?? "Windows cleanup canceled.");
+        return await run.ReviewWindowsAppsAsync(workspace);
     }
 
     private static SetupOptions? Parse(IReadOnlyList<string> args)

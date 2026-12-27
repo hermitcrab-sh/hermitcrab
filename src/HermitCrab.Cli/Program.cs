@@ -36,10 +36,10 @@ switch (args)
         return await SetupCommand.OnePasswordAsync(transport, waitForEnter: false) ? 0 : 1;
 
     case ["debloat"]:
-        return (await SetupCommand.DebloatAsync(transport, null)).Code;
+        return await SetupCommand.DebloatAsync(transport, null);
 
     case ["debloat", "--source", var cleanupSource]:
-        return (await SetupCommand.DebloatAsync(transport, cleanupSource)).Code;
+        return await SetupCommand.DebloatAsync(transport, cleanupSource);
 
     case ["setup", .. var rest]:
         return await SetupCommand.RunAsync(transport, rest);

@@ -55,7 +55,7 @@ public sealed partial class StatusBar : UserControl
     private void OnChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(ShellViewModel.Layout) or nameof(ShellViewModel.View) or nameof(ShellViewModel.Board)
-            or nameof(StatusViewModel.CheckedAgo) or nameof(StatusViewModel.IsChecking) or nameof(SettingsViewModel.MiseMissing)
+            or nameof(StatusViewModel.Selected) or nameof(StatusViewModel.CheckedAgo) or nameof(StatusViewModel.IsChecking) or nameof(SettingsViewModel.MiseMissing)
             || (sender is SpecViewModel && e.PropertyName == nameof(SpecViewModel.Selected)))
         {
             FitHints();
