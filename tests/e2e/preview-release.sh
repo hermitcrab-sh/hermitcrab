@@ -274,6 +274,8 @@ check '[ -z "$(drafts)" ]' "first preview: no draft is left"
 notes="$GH_STATE/notes-$(preview_row | cut -f1).md"
 check 'grep -q "untested preview build" "$notes" && grep -q "0.2.2-preview.57" "$notes" && grep -q "Built from \`main\` at commit .*aaaa111" "$notes"' \
     "first preview: the notes name the version, branch and commit and say it's untested"
+check 'grep -qxF "curl -fsSL https://hermitcrab.sh/preview.sh | sh" "$notes" && grep -qxF "irm https://hermitcrab.sh/preview.ps1 | iex" "$notes"' \
+    "first preview: the notes give the short preview install lines"
 check 'grep -q "^release create preview-staging-57 .* --draft --prerelease --latest=false --target aaaa111 " "$GH_STATE/calls.log"' \
     "first preview: the draft is made under the staging tag, as a prerelease, not latest"
 

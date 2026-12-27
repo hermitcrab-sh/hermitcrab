@@ -86,13 +86,13 @@ $macos_from}
 To install it, on a Mac:
 
 \`\`\`sh
-curl -fsSL https://hermitcrab.sh/install.sh | sh -s -- --preview
+curl -fsSL https://hermitcrab.sh/preview.sh | sh
 \`\`\`
 
 On Windows, in PowerShell:
 
 \`\`\`powershell
-& ([scriptblock]::Create((irm https://hermitcrab.sh/install.ps1))) -Preview
+irm https://hermitcrab.sh/preview.ps1 | iex
 \`\`\`
 
 To go back to the released version, run the ordinary install line from https://hermitcrab.sh/docs/install/.
