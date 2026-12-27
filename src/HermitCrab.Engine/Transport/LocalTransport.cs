@@ -91,4 +91,77 @@ public sealed class LocalTransport : ITransport
         File.Delete(path); // already a no-op for a missing file; throws only for a missing directory
         return Task.CompletedTask;
     }
+
+    /// <inheritdoc/>
+    public Task<PathKind> GetPathKindAsync(string path, CancellationToken ct = default) => Task.FromResult(KindOf(path));
+
+    private static PathKind KindOf(string path)
+    {
+        FileAttributes attributes;
+        try
+        {
+            attributes = File.GetAttributes(path);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return PathKind.None;
+        }
+
+        // A link to a folder reports Directory too, so the link is looked for first: lstat on unix, the reparse point on Windows.
+        return attributes.HasFlag(FileAttributes.ReparsePoint) || new FileInfo(path).LinkTarget is not null ? PathKind.Link
+            : attributes.HasFlag(FileAttributes.Directory) ? PathKind.Directory
+            : PathKind.File;
+    }
+
+    /// <inheritdoc/>
+    public Task<IReadOnlyList<string>?> ListDirectoryAsync(string path, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<string>?>(KindOf(path) == PathKind.Directory
+            ? [.. new DirectoryInfo(path).EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }).Select(e => e.Name)]
+            : null);
+
+    /// <inheritdoc/>
+    public Task DeleteDirectoryAsync(string path, bool recursive, CancellationToken ct = default)
+    {
+        if (KindOf(path) == PathKind.Directory)
+        {
+            if (recursive)
+            {
+                DeleteTree(new DirectoryInfo(path), ct);
+            }
+            else
+            {
+                Directory.Delete(path); // the OS refuses a folder with anything in it
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
+    // Directory.Delete(recursive) stops at a read-only file on Windows (git's objects are), so each entry goes on its own.
+    private static void DeleteTree(DirectoryInfo directory, CancellationToken ct)
+    {
+        foreach (var entry in directory.EnumerateFileSystemInfos("*", new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint) || entry.LinkTarget is not null)
+            {
+                entry.Delete(); // the link itself, never what it points to
+            }
+            else if (entry is DirectoryInfo folder)
+            {
+                DeleteTree(folder, ct);
+            }
+            else
+            {
+                if (entry.Attributes.HasFlag(FileAttributes.ReadOnly))
+                {
+                    entry.Attributes &= ~FileAttributes.ReadOnly;
+                }
+
+                entry.Delete();
+            }
+        }
+
+        directory.Delete();
+    }
 }

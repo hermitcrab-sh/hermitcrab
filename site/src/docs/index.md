@@ -31,7 +31,7 @@ to keep your setup on GitHub, and on Windows to turn on WinGet's configuration; 
   other installs.
 - [HermitCrab and mise](/docs/mise/): how mise fits in as a backend.
 - [Setting up a clean machine](/docs/setup/): from nothing to set up, with one `chezmoi apply`.
-- [Removing and undoing](/docs/removing/): how uninstall, undo and optional Windows app cleanup work.
+- [Removing and undoing](/docs/removing/): how uninstall, undo and optional Windows app cleanup work, and starting over on a computer.
 
 ## Not built yet
 

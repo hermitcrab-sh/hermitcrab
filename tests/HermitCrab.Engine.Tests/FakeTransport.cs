@@ -158,7 +158,112 @@ internal sealed class FakeTransport : ITransport
 
     public Task DeleteFileAsync(string path, CancellationToken ct = default)
     {
-        lock (_gate) { _files.Remove(path); }
+        if (FailDelete?.Invoke(path) == true)
+        {
+            throw new IOException($"The process cannot access the file '{path}' because it is being used by another process.");
+        }
+
+        lock (_gate)
+        {
+            _files.Remove(path);
+            _links.Remove(path);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private readonly HashSet<string> _folders = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _links = new(StringComparer.Ordinal);
+
+    /// <summary>A delete of a path this matches throws, as a file another program has open would on Windows. A folder
+    /// deleted with everything in it loses the rest and keeps the matching ones.</summary>
+    public Func<string, bool>? FailDelete { get; set; }
+
+    /// <summary>Put an empty folder on the fake target; folders holding a file or a link are there already.</summary>
+    public FakeTransport WithFolder(string path)
+    {
+        lock (_gate) { _folders.Add(path); }
+        return this;
+    }
+
+    /// <summary>Put a link on the fake target: a symbolic link or a junction, never followed.</summary>
+    public FakeTransport WithLink(string path)
+    {
+        lock (_gate) { _links.Add(path); }
+        return this;
+    }
+
+    private static bool Under(string path, string folder) =>
+        path.Length > folder.Length + 1 && path.StartsWith(folder, StringComparison.Ordinal) && path[folder.Length] is '/' or '\\';
+
+    private IEnumerable<string> Everything() => _files.Keys.Concat(_folders).Concat(_links);
+
+    /// <summary>Remove the folder and all of it, as a real <c>chezmoi purge</c> would; for a rule that stands in for one.</summary>
+    public void RemoveTree(string path)
+    {
+        lock (_gate)
+        {
+            foreach (var p in Everything().Where(p => p == path || Under(p, path)).ToArray())
+            {
+                _files.Remove(p);
+                _folders.Remove(p);
+                _links.Remove(p);
+            }
+        }
+    }
+
+    public Task<PathKind> GetPathKindAsync(string path, CancellationToken ct = default)
+    {
+        lock (_gate)
+        {
+            return Task.FromResult(
+                _links.Contains(path) ? PathKind.Link
+                : _files.ContainsKey(path) ? PathKind.File
+                : _folders.Contains(path) || Everything().Any(p => Under(p, path)) ? PathKind.Directory
+                : PathKind.None);
+        }
+    }
+
+    public Task<IReadOnlyList<string>?> ListDirectoryAsync(string path, CancellationToken ct = default)
+    {
+        lock (_gate)
+        {
+            if (!_folders.Contains(path) && !Everything().Any(p => Under(p, path)))
+            {
+                return Task.FromResult<IReadOnlyList<string>?>(null);
+            }
+
+            return Task.FromResult<IReadOnlyList<string>?>([.. Everything().Where(p => Under(p, path))
+                .Select(p => p[(path.Length + 1)..].Split('/', '\\')[0]).Distinct().Order(StringComparer.Ordinal)]);
+        }
+    }
+
+    public Task DeleteDirectoryAsync(string path, bool recursive, CancellationToken ct = default)
+    {
+        lock (_gate)
+        {
+            var inside = Everything().Where(p => Under(p, path)).ToArray();
+            if (!recursive && inside.Length > 0)
+            {
+                throw new IOException($"Directory not empty: '{path}'");
+            }
+
+            var failed = inside.Where(p => FailDelete?.Invoke(p) == true).ToArray();
+            foreach (var p in inside.Except(failed))
+            {
+                _files.Remove(p);
+                _folders.Remove(p);
+                _links.Remove(p);
+            }
+
+            if (failed.Length > 0)
+            {
+                throw new IOException($"The process cannot access the file '{failed[0]}' because it is being used by another process.");
+            }
+
+            _folders.Remove(path);
+        }
+
         return Task.CompletedTask;
     }
 }

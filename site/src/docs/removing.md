@@ -2,7 +2,7 @@
 title: "Removing and uninstalling"
 navTitle: "Removing and undoing"
 order: 8
-description: "Removing items from the spec, uninstalling packages, undoing settings and opting in to Windows app cleanup."
+description: "Removing items from the spec, uninstalling packages, undoing settings, opting in to Windows app cleanup, and starting over on a computer."
 ---
 
 **Removing a spec item never uninstalls it.** Taking an item out of the spec and taking it off the machine are two different
@@ -103,3 +103,61 @@ file is deleted, so a later set saves afresh.
 The question shows the exact commands and defaults to **No**. A yes runs them with a terminal, as an uninstall does (the
 terminal pane, or the plain terminal as the fallback); afterwards the screen offers to take the setting out of the spec as
 a separate question: kept there, the next apply sets it again.
+
+## Starting over on this computer
+
+`hermitcrab reset` puts this computer back to where HermitCrab's first
+run begins: the next `hermitcrab` asks for the repo again, as on a new machine. Like an uninstall, it's only ever a
+person's choice, for this computer only, and nothing else does it.
+
+**What it deletes**, each path shown in full before anything happens:
+
+- chezmoi's local repo, the source folder as chezmoi itself reports it (`chezmoi dump-config`), wherever it is. Deleted
+  with `chezmoi purge`, pointed only at that folder and the cache.
+- chezmoi's config file (`chezmoi.toml`, or `.yaml`, `.json`, `.jsonc`) and its state (`chezmoistate.boltdb`), one file at
+  a time. Their folder goes too only when nothing else is left in it.
+- chezmoi's cache folder, when it's chezmoi's own: one named `chezmoi` that isn't inside, and doesn't hold, the repo,
+  chezmoi's config folder or HermitCrab's folders.
+- HermitCrab's cache (the package index and remembered package matches), its preferences (`preferences.json`, with the
+  repo's place) and `first-run.txt` (the setup questions asked once on a computer).
+
+| | chezmoi, by default | HermitCrab's cache | HermitCrab's preferences and first-run.txt |
+| --- | --- | --- | --- |
+| macOS | `~/.local/share/chezmoi`, `~/.config/chezmoi/`, `~/.cache/chezmoi` | `~/Library/Caches/hermitcrab` | `~/Library/Application Support/HermitCrab/` |
+| Linux | `~/.local/share/chezmoi`, `~/.config/chezmoi/`, `~/.cache/chezmoi` | `~/.cache/hermitcrab` | `~/.config/HermitCrab/` |
+| Windows | `%USERPROFILE%\.local\share\chezmoi`, `%USERPROFILE%\.config\chezmoi\`, `%USERPROFILE%\.cache\chezmoi` | `%USERPROFILE%\AppData\Local\hermitcrab\cache` | `%APPDATA%\HermitCrab\` |
+
+**What it never touches**, and says so: installed apps and tools (chezmoi and mise included), the dotfiles chezmoi
+already wrote to the home folder, git's name and email, the GitHub sign-in, what's saved for undoing settings (no setting
+is undone), HermitCrab's setup logs, and anything on GitHub. In chezmoi's config folder it deletes only chezmoi's own
+config file and state: a key beside them (`key.txt`), any other file and any folder stay exactly where they are. So does
+a key chezmoi's config names (`age.identity`, `age.identities`), wherever it is. The confirmation lists each kept path,
+never its contents, and the result lists them again. A `cacheDir` that isn't chezmoi's own (`~/.cache`, say) is kept too,
+with the reason, and the rest of the reset goes ahead.
+
+**Work that may exist nowhere else.** Before asking, it checks the local repo for what deleting it would lose, and says
+each in plain words: changes not committed, files git doesn't track (ignored ones too), commits on a branch that no
+remote has, stashes, a repo with no remote at all, and a key inside the repo that isn't committed and pushed. Commits
+counted as pushed are checked with the remote itself (`git ls-remote --heads`, read-only, with no prompt and a short
+wait), by commit, not by branch name: only when the commits its branches are at now hold every commit here is nothing
+lost. A remote that moved on since the last fetch is fine: its new commits are fetched as objects only, with no ref
+changed, to see that they still hold this computer's. A remote that doesn't answer (offline included), says the repo
+isn't there, no longer has a branch, or was rewritten (force-pushed), counts as "this may be the only copy". So does a
+check that can't run. The remote is named by its name and host only, never its
+URL. This computer's own `fleet/<host>.yaml`, as HermitCrab wrote it, isn't counted (it's listed as going); one HermitCrab
+can't tell it wrote is.
+
+**The question defaults to No.** With nothing to lose, `y` goes ahead. With work that may be lost, the screen says what
+and how to keep it: save the repo in HermitCrab (`s`, which commits and pushes) for changes and commits, `git stash pop`
+first for a stash, and a copy somewhere else for files git ignores and keys, which saving doesn't keep. Only typing
+`reset` goes ahead.
+`--yes` skips the question only when nothing would be lost; otherwise it refuses unless `--discard-changes` is given too.
+Without a terminal and without `--yes`, nothing changes. Just before deleting, it looks again: anything to delete, or
+work that may be lost, that wasn't on the screen stops it, with nothing changed.
+
+**It stops and explains** when chezmoi's source folder is a link, isn't a git repo, sits inside another repo, or is the
+home folder or holds it. With chezmoi not installed and nothing of HermitCrab's there, it says there's nothing to clear.
+If something can't be deleted (a file in use on Windows), it says what was cleared and what's still there and exits 1;
+running it again finishes the job. At the end it says that `hermitcrab` starts the first run, and that the repo on GitHub
+is still there, but only when the remote confirmed it just before. For a completely blank start, delete the repo on
+GitHub yourself.

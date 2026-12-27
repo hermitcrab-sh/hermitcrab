@@ -57,6 +57,9 @@ switch (args)
     case ["exclude", .. var rest]:
         return await ExcludeCommand.RunAsync(transport, rest);
 
+    case ["reset", .. var rest]:
+        return await ResetCommand.RunAsync(transport, rest);
+
     case ["--version"]:
         Console.WriteLine($"hermitcrab {AppVersion.Current}");
         return 0;
@@ -102,6 +105,7 @@ switch (args)
                    hermitcrab fix (ID... | --all) [--source DIR] [--dry-run] [--yes]
                    hermitcrab exclude (check | add | remove) FOLDER... [--backup | --search]   (macOS; Windows: --search only)
                    hermitcrab exclude list [--backup | --search] [--all]
+                   hermitcrab reset [--yes [--discard-changes]]   (start over: this computer back to the first run)
                    hermitcrab info
                    hermitcrab --version
                    hermitcrab validate [path/to/hermitcrab.yaml]
@@ -112,6 +116,13 @@ switch (args)
             checked, and 2 when the spec repo can't be loaded. setup exits 0 when everything is set up but
             manual steps, items for other machines, and items that wait on an administrator (which its summary
             names, with the commands to run), 1 when something else is left, and 2 when the repo can't be got.
+            reset deletes chezmoi's source (the local repo), its config file and state, its cache, and HermitCrab's
+            cache and preferences, after showing each path and asking (No by default). It keeps everything else in
+            chezmoi's config folder, the keys chezmoi's config names, installed apps, the dotfiles in your home folder,
+            and what's saved for undoing settings, and touches nothing on GitHub. It asks the remote whether it still
+            has every commit here; with work in the local repo that may exist nowhere else, or a remote that can't
+            confirm it, you type the word reset, and --yes refuses unless --discard-changes is given too. It exits
+            0 when done or there's nothing to clear, and 1 when it stopped, was refused or didn't finish.
             """);
         return 2;
 }

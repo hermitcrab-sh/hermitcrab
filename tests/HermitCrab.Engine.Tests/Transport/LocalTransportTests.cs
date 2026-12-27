@@ -120,4 +120,81 @@ public sealed class LocalTransportTests
         File.ReadAllBytes(path)[0].Should().Be((byte)'s', "the file must not start with a UTF-8 BOM");
         Directory.GetFiles(Path.Combine(_dir, "fleet")).Should().ContainSingle();
     }
+
+    // ---- what hermitcrab reset deletes with: never through a link, and read-only files too ----
+
+    /// <summary>A link to <paramref name="target"/> at <paramref name="link"/>; inconclusive where this account can't make
+    /// one (Windows without Developer Mode).</summary>
+    private static void Link(string link, string target)
+    {
+        try
+        {
+            Directory.CreateSymbolicLink(link, target);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Assert.Inconclusive($"Can't make a link here: {ex.Message}");
+        }
+    }
+
+    [TestMethod]
+    public async Task A_path_is_a_file_a_folder_a_link_or_nothing()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_dir, "real")).FullName;
+        var file = Path.Combine(folder, "f.txt");
+        await File.WriteAllTextAsync(file, "x");
+        var link = Path.Combine(_dir, "link");
+        Link(link, folder);
+
+        (await _transport.GetPathKindAsync(folder)).Should().Be(PathKind.Directory);
+        (await _transport.GetPathKindAsync(file)).Should().Be(PathKind.File);
+        (await _transport.GetPathKindAsync(link)).Should().Be(PathKind.Link, "a link to a folder is a link, not the folder");
+        (await _transport.GetPathKindAsync(Path.Combine(_dir, "none"))).Should().Be(PathKind.None);
+        (await _transport.ListDirectoryAsync(_dir)).Should().BeEquivalentTo("real", "link");
+        (await _transport.ListDirectoryAsync(file)).Should().BeNull();
+    }
+
+    [TestMethod]
+    public async Task Deleting_a_folder_removes_a_link_in_it_but_not_what_it_points_to()
+    {
+        var outside = Directory.CreateDirectory(Path.Combine(_dir, "outside")).FullName;
+        var kept = Path.Combine(outside, "keep.txt");
+        await File.WriteAllTextAsync(kept, "keep me");
+        var doomed = Directory.CreateDirectory(Path.Combine(_dir, "doomed", "sub")).FullName;
+        Link(Path.Combine(doomed, "to-outside"), outside);
+
+        await _transport.DeleteDirectoryAsync(Path.Combine(_dir, "doomed"), recursive: true);
+
+        Directory.Exists(Path.Combine(_dir, "doomed")).Should().BeFalse();
+        File.ReadAllText(kept).Should().Be("keep me");
+    }
+
+    [TestMethod]
+    public async Task Deleting_a_folder_removes_read_only_files_as_git_leaves_its_objects()
+    {
+        var objects = Directory.CreateDirectory(Path.Combine(_dir, "repo", ".git", "objects", "ab")).FullName;
+        var blob = Path.Combine(objects, "cdef");
+        await File.WriteAllTextAsync(blob, "blob");
+        File.SetAttributes(blob, FileAttributes.ReadOnly);
+
+        await _transport.DeleteDirectoryAsync(Path.Combine(_dir, "repo"), recursive: true);
+
+        Directory.Exists(Path.Combine(_dir, "repo")).Should().BeFalse();
+    }
+
+    [TestMethod]
+    public async Task Removing_a_folder_that_isnt_empty_is_refused_and_keeps_it()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_dir, "config")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(folder, "key.txt"), "key");
+
+        var remove = () => _transport.DeleteDirectoryAsync(folder, recursive: false);
+
+        await remove.Should().ThrowAsync<IOException>();
+        File.Exists(Path.Combine(folder, "key.txt")).Should().BeTrue();
+
+        File.Delete(Path.Combine(folder, "key.txt"));
+        await _transport.DeleteDirectoryAsync(folder, recursive: false);
+        Directory.Exists(folder).Should().BeFalse();
+    }
 }
