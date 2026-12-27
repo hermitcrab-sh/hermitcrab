@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using HermitCrab.Engine.Backends;
@@ -406,8 +407,12 @@ public sealed partial class RepoActions(Workspace workspace)
     /// shell; the others ignore both. <paramref name="set"/> becomes the chezmoi script that puts a setting in place.
     /// <paramref name="tweak"/> is the library tweak the add screen filled the form from: while the check is still that
     /// tweak's, the item records it (<c>tweak:</c>) and its script first saves what was there, which is what makes it
-    /// undoable. A setting written by hand, or one whose check was changed, records nothing and can't be undone.</summary>
-    public async Task<SetupResult> AddItemAsync(ItemKind kind, string id, string? note, string? check, string? set = null, string? tweak = null, CancellationToken ct = default)
+    /// undoable. A setting written by hand, or one whose check was changed, records nothing and can't be undone.
+    /// A <paramref name="stage"/> makes a setting a setup checkpoint instead: setup waits at that stage until the check
+    /// passes, and nothing sets it, so it can't have a <paramref name="set"/>. <paramref name="launch"/> is what setup
+    /// offers to run while it waits, and is a checkpoint's only.</summary>
+    public async Task<SetupResult> AddItemAsync(ItemKind kind, string id, string? note, string? check, string? set = null, string? tweak = null,
+        int? stage = null, string? launch = null, CancellationToken ct = default)
     {
         id = id.Trim();
         if (id.Length == 0)
@@ -420,13 +425,23 @@ public sealed partial class RepoActions(Workspace workspace)
             return new SetupResult("A setting needs a check command: exit 0 means it's set.");
         }
 
+        if (kind != ItemKind.Setting)
+        {
+            (stage, launch) = (null, null);
+        }
+
+        if (stage is not null && !string.IsNullOrWhiteSpace(set))
+        {
+            return new SetupResult("Setup only waits for a setting with a stage, so it can't have a set command. Clear one of them.");
+        }
+
         var path = BackendResults.Combine(Context.SourceDirectory, SpecLoader.FileName, Context.Target);
         var yaml = await Context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false) ?? "items: []\n";
         var script = kind == ItemKind.Setting && !string.IsNullOrWhiteSpace(set) ? ScriptPath(id, Context.Target.Os) : null;
-        var fromLibrary = kind == ItemKind.Setting && tweak is not null
+        var fromLibrary = kind == ItemKind.Setting && tweak is not null && stage is null
             ? TweakCatalog.ForSetting(new SpecItem(id, kind) { Check = check, Tweak = tweak }, Context.Target.Os)
             : null;
-        var updated = WithItem(yaml, kind, id, note, check, kind == ItemKind.Setting ? Context.Target.Os : null, script, fromLibrary?.Id);
+        var updated = WithItem(yaml, kind, id, note, check, kind == ItemKind.Setting ? Context.Target.Os : null, script, fromLibrary?.Id, stage, launch);
         var parsed = SpecLoader.Parse(updated, path);
         if (parsed.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error) is { } error)
         {
@@ -452,7 +467,9 @@ public sealed partial class RepoActions(Workspace workspace)
         }
 
         await Context.Transport.WriteFileAsync(path, updated, ct).ConfigureAwait(false);
-        return new SetupResult(null, script is null
+        return new SetupResult(null, stage is not null
+            ? $"Added {id} to {SpecLoader.FileName}. Setup waits at stage {stage} until its check passes."
+            : script is null
             ? $"Added {id} to {SpecLoader.FileName}."
             : $"Added {id} to {SpecLoader.FileName}, with a chezmoi script that sets it.");
     }
@@ -608,15 +625,16 @@ public sealed partial class RepoActions(Workspace workspace)
     /// chezmoi: a <c>brew</c> or <c>cask</c> line in the Brewfile or <c>Brewfile.&lt;profile&gt;</c>, a WinGetPackage
     /// resource in the WinGet configuration or a profile's, or a <c>[tools]</c> entry in mise's config (in its source,
     /// with the scripts that run <c>mise install</c> and mise itself in the package file, as a mise toolchain has). A
-    /// <paramref name="note"/> becomes a package item in <c>hermitcrab.yaml</c>. Every file is worked out and checked
+    /// <paramref name="note"/> or a <paramref name="stage"/> becomes a package item in <c>hermitcrab.yaml</c>. Every file is worked out and checked
     /// before any is written. A package any of the repo's files lists already is refused, saying which file.
     /// </summary>
     /// <param name="package">What the search found.</param>
     /// <param name="destination">One of <see cref="PackageDestinationsAsync"/>'s.</param>
-    /// <param name="note">Why it's there, for the detail pane; nothing goes in the spec without one.</param>
+    /// <param name="note">Why it's there, for the detail pane; nothing goes in the spec without one or a stage.</param>
     /// <param name="version">mise only: the version to ask for; <c>latest</c> when empty.</param>
+    /// <param name="stage">brew and WinGet only: the numbered setup stage that installs it, before the ordinary apply.</param>
     /// <param name="ct">Cancels the reads; once writing starts it finishes.</param>
-    public async Task<SetupResult> AddPackageAsync(PackageHit package, PackageDestination destination, string? note = null, string? version = null, CancellationToken ct = default)
+    public async Task<SetupResult> AddPackageAsync(PackageHit package, PackageDestination destination, string? note = null, string? version = null, int? stage = null, CancellationToken ct = default)
     {
         var id = package.Id;
         if (!package.Ref.IsWritable)
@@ -643,16 +661,25 @@ public sealed partial class RepoActions(Workspace workspace)
         var specPath = BackendResults.Combine(Context.SourceDirectory, SpecLoader.FileName, Context.Target);
         string? spec = null;
         var noteLeftOut = "";
-        if (!string.IsNullOrWhiteSpace(note))
+        var hasNote = !string.IsNullOrWhiteSpace(note);
+        if (hasNote || stage is not null)
         {
             var yaml = await Context.Transport.ReadFileAsync(specPath, ct).ConfigureAwait(false) ?? "items: []\n";
-            if (SpecLoader.Parse(yaml, specPath).Spec?.Items.Any(i => string.Equals(i.Id, id, StringComparison.OrdinalIgnoreCase)) == true)
+            if (SpecLoader.Parse(yaml, specPath).Spec?.Items.FirstOrDefault(i => string.Equals(i.Id, id, StringComparison.OrdinalIgnoreCase)) is { } existing)
             {
-                noteLeftOut = $" {SpecLoader.FileName} already has an item called {id}, so the note wasn't added.";
+                // A note can be left out, but a stage decides when setup installs it.
+                if (stage is not null && existing.Stage != stage)
+                {
+                    return new SetupResult($"{SpecLoader.FileName} already has an item called {id}. Set its stage there, or leave Stage empty here.");
+                }
+
+                noteLeftOut = hasNote ? $" {SpecLoader.FileName} already has an item called {id}, so the note wasn't added." : "";
             }
             else
             {
-                spec = WithPackage(yaml, id, package.Ref.Backend, note);
+                // Homebrew runs on Linux too, but casks don't install there, and setup would stop at the stage.
+                var os = stage is not null && package.Ref.Kind == PackageSourceKind.BrewCask ? TargetOs.MacOS : (TargetOs?)null;
+                spec = WithPackage(yaml, id, package.Ref.Backend, note, stage, os);
                 if (SpecLoader.Parse(spec, specPath).Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error) is { } error)
                 {
                     return new SetupResult(error.Message);
@@ -684,6 +711,11 @@ public sealed partial class RepoActions(Workspace workspace)
             return new SetupResult($"{id} is already in {destination.File}.");
         }
 
+        if (stage is not null && StageProblem(package.Ref, destination.File, writes) is { } unstaged)
+        {
+            return new SetupResult(unstaged);
+        }
+
         foreach (var (path, text) in writes)
         {
             await Context.Transport.WriteFileAsync(path, text, ct).ConfigureAwait(false);
@@ -695,7 +727,7 @@ public sealed partial class RepoActions(Workspace workspace)
         }
 
         var summary = new StringBuilder($"Added {PackageEntry(package.Ref, version)} to {destination.File}");
-        summary.Append(spec is null ? "." : $", with its note in {SpecLoader.FileName}.");
+        summary.Append(spec is null ? "." : $", with its {ItemParts(hasNote, stage is not null)} in {SpecLoader.FileName}.");
         if (written.Skip(1).Concat(also).ToList() is { Count: > 0 } extra)
         {
             summary.Append($" Also wrote {string.Join(", ", extra)}.");
@@ -709,7 +741,31 @@ public sealed partial class RepoActions(Workspace workspace)
 
     private const string MiseConfigName = "mise's config";
 
-    internal static string WithPackage(string yaml, string id, PackageBackend backend, string note)
+    /// <summary>What a package's item in <c>hermitcrab.yaml</c> holds, in words: "note", "stage" or "note and stage".</summary>
+    public static string ItemParts(bool note, bool stage) => note && stage ? "note and stage" : stage ? "stage" : "note";
+
+    // Setup takes a stage's packages out of the whole file, which a conditional or multi-line Brewfile, or a WinGet
+    // dependency, can stop. Found now rather than halfway through setting up a machine.
+    private string? StageProblem(PackageRef package, string file, List<(string Path, string Text)> writes)
+    {
+        if (Pending(writes, BackendResults.Combine(Context.SourceDirectory, file, Context.Target)) is not { } text)
+        {
+            return null;
+        }
+
+        HashSet<string> ids = new([package.Id], StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            _ = package.Backend == PackageBackend.Brew ? PackageStage.Brew(text, ids) : PackageStage.Winget(text, ids);
+            return null;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or YamlDotNet.Core.YamlException)
+        {
+            return $"{package.Id} can't have a stage in {file}: {ex.Message}";
+        }
+    }
+
+    internal static string WithPackage(string yaml, string id, PackageBackend backend, string? note, int? stage = null, TargetOs? os = null)
     {
         var text = new StringBuilder(EmptyItems().Replace(yaml, "items:\n").TrimEnd());
         if (!Regex.IsMatch(text.ToString(), @"^items:", RegexOptions.Multiline))
@@ -717,7 +773,23 @@ public sealed partial class RepoActions(Workspace workspace)
             text.Append("\nitems:");
         }
 
-        return text.Append($"\n  - id: {Quote(id)}\n    kind: package\n    backend: {backend.ToString().ToLowerInvariant()}\n    note: {Quote(note.Trim())}\n").ToString();
+        text.Append($"\n  - id: {Quote(id)}\n    kind: package\n    backend: {backend.ToString().ToLowerInvariant()}");
+        if (os is { } only)
+        {
+            text.Append($"\n    os: {only.ToString().ToLowerInvariant()}");
+        }
+
+        if (stage is { } number)
+        {
+            text.Append(CultureInfo.InvariantCulture, $"\n    stage: {number}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(note))
+        {
+            text.Append($"\n    note: {Quote(note.Trim())}");
+        }
+
+        return text.Append('\n').ToString();
     }
 
     /// <summary>
@@ -1163,7 +1235,8 @@ public sealed partial class RepoActions(Workspace workspace)
                 """;
     }
 
-    internal static string WithItem(string yaml, ItemKind kind, string id, string? note, string? check, TargetOs? os = null, string? apply = null, string? tweak = null)
+    internal static string WithItem(string yaml, ItemKind kind, string id, string? note, string? check, TargetOs? os = null, string? apply = null, string? tweak = null,
+        int? stage = null, string? launch = null)
     {
         var text = new StringBuilder(EmptyItems().Replace(yaml, "items:\n").TrimEnd());
         if (!Regex.IsMatch(text.ToString(), @"^items:", RegexOptions.Multiline))
@@ -1177,9 +1250,19 @@ public sealed partial class RepoActions(Workspace workspace)
             text.Append($"\n    os: {only.ToString().ToLowerInvariant()}");
         }
 
+        if (stage is { } number)
+        {
+            text.Append(CultureInfo.InvariantCulture, $"\n    stage: {number}\n    setup-wait: true");
+        }
+
         if (kind == ItemKind.Setting)
         {
             text.Append($"\n    check: {Quote(check!.Trim())}");
+        }
+
+        if (stage is not null && !string.IsNullOrWhiteSpace(launch))
+        {
+            text.Append($"\n    setup-launch: {Quote(launch.Trim())}");
         }
 
         if (apply is not null)

@@ -56,7 +56,7 @@ public sealed partial class AddItemViewModel
 
     /// <summary>The package picked from the search, which ↵ on the form adds.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasPackage), nameof(PackageSummary), nameof(PackageDescription), nameof(PackageWrites), nameof(ShowsVersion),
+    [NotifyPropertyChangedFor(nameof(HasPackage), nameof(PackageSummary), nameof(PackageDescription), nameof(PackageWrites), nameof(ShowsVersion), nameof(ShowsStage),
         nameof(VersionLabel), nameof(Hint))]
     private PackageHit? _package;
 
@@ -90,7 +90,7 @@ public sealed partial class AddItemViewModel
 
     /// <summary>What ↵ will write, and where.</summary>
     public string? PackageWrites => Package is { } hit && Destination?.Value is PackageDestination where
-        ? $"Writes {RepoActions.PackageEntry(hit.Ref, Version)} to {where.File}{(Note.Trim().Length > 0 ? $", and its note to {SpecLoader.FileName}" : "")}."
+        ? $"Writes {RepoActions.PackageEntry(hit.Ref, Version)} to {where.File}{(Note.Trim().Length > 0 || HasStage ? $", and its {RepoActions.ItemParts(Note.Trim().Length > 0, HasStage)} to {SpecLoader.FileName}" : "")}."
             + (where.ThisMachine ? "" : $" Nothing is installed here: it's for {where.Profile} machines.")
         : null;
 
@@ -316,7 +316,7 @@ public sealed partial class AddItemViewModel
         }
     }
 
-    private async Task<SetupResult?> AddPackageAsync()
+    private async Task<SetupResult?> AddPackageAsync(int? stage)
     {
         if (Package is not { } hit || Destination?.Value is not PackageDestination where)
         {
@@ -324,7 +324,7 @@ public sealed partial class AddItemViewModel
             return null;
         }
 
-        return await _actions.AddPackageAsync(hit, where, Note, Version);
+        return await _actions.AddPackageAsync(hit, where, Note, Version, stage);
     }
 
     /// <summary>Search for <paramref name="query"/> once typing pauses, replacing what an earlier query found. Each

@@ -1,5 +1,6 @@
 <!-- The Add item screen (AddItemViewModel), a box of its own over the status screen: the kind as RadioButtons, then
-     the fields, each TextBox in a frame lit while it has the keys. Check and Set show for a setting only; a toolchain's
+     the fields, each TextBox in a frame lit while it has the keys. Check and Set show for a setting only, and Open in
+     Set's place once it has a stage; a toolchain's
      runtime is a row of RadioButtons too, its installer a list of them beside what tells them apart, then its version; a folder item's folder is
      a row of them too, then its path. A package is picked from a search that takes
      the form's place, as the settings library's picker does; the form then says what it writes where. The window takes the keys
@@ -292,20 +293,39 @@
         </Border>
       </StackPanel>
 
-      <TextBlock Name="NoteLabel" Classes="label" Text="Note: optional, shown in the detail pane" />
-      <Border Name="NoteFrame" Classes="field" BorderThickness="1">
-        <TextBox Name="NoteBox" Classes="field" Margin="1,0" Text="{Binding Note, Mode=TwoWay}" PlaceholderText="Sign in and turn on the SSH agent" />
-      </Border>
+      <!-- The stage beside the note, not under it: a setting's fields fill the box already. -->
+      <Grid ColumnDefinitions="*,Auto">
+        <StackPanel>
+          <TextBlock Name="NoteLabel" Classes="label" TextTrimming="CharacterEllipsis" Text="Note: optional, shown in the detail pane" />
+          <Border Name="NoteFrame" Classes="field" BorderThickness="1">
+            <TextBox Name="NoteBox" Classes="field" Margin="1,0" Text="{Binding Note, Mode=TwoWay}" PlaceholderText="Sign in and turn on the SSH agent" />
+          </Border>
+        </StackPanel>
+        <StackPanel Grid.Column="1" Width="23" Margin="1,0,0,0" IsVisible="{Binding ShowsStage}">
+          <TextBlock Name="StageLabel" Classes="label" Text="Setup stage: optional" />
+          <Border Name="StageFrame" Classes="field" BorderThickness="1">
+            <TextBox Name="StageBox" Classes="field" Margin="1,0" Text="{Binding Stage, Mode=TwoWay}" PlaceholderText="10" />
+          </Border>
+        </StackPanel>
+      </Grid>
 
       <StackPanel IsVisible="{Binding IsSetting}">
         <TextBlock Name="CheckLabel" Classes="label" Text="{Binding CheckLabel}" />
         <Border Name="CheckFrame" Classes="field" BorderThickness="1">
           <TextBox Name="CheckBox" Classes="field" Margin="1,0" Text="{Binding Check, Mode=TwoWay}" PlaceholderText="{Binding CheckPlaceholder}" />
         </Border>
-        <TextBlock Name="SetLabel" Classes="label" Text="{Binding SetLabel}" />
-        <Border Name="SetFrame" Classes="field" BorderThickness="1">
-          <TextBox Name="SetBox" Classes="field" Margin="1,0" Text="{Binding Set, Mode=TwoWay}" PlaceholderText="{Binding SetPlaceholder}" />
-        </Border>
+        <StackPanel IsVisible="{Binding ShowsSet}">
+          <TextBlock Name="SetLabel" Classes="label" Text="{Binding SetLabel}" />
+          <Border Name="SetFrame" Classes="field" BorderThickness="1">
+            <TextBox Name="SetBox" Classes="field" Margin="1,0" Text="{Binding Set, Mode=TwoWay}" PlaceholderText="{Binding SetPlaceholder}" />
+          </Border>
+        </StackPanel>
+        <StackPanel IsVisible="{Binding ShowsLaunch}">
+          <TextBlock Name="LaunchLabel" Classes="label" Text="{Binding LaunchLabel}" />
+          <Border Name="LaunchFrame" Classes="field" BorderThickness="1">
+            <TextBox Name="LaunchBox" Classes="field" Margin="1,0" Text="{Binding Launch, Mode=TwoWay}" PlaceholderText="{Binding LaunchPlaceholder}" />
+          </Border>
+        </StackPanel>
       </StackPanel>
     </StackPanel>
     </Panel>

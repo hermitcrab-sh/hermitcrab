@@ -1,5 +1,6 @@
 using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Setup;
+using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Tests;
 using HermitCrab.Tui.Views.Startup;
 using HermitCrab.Ui.Setup;
@@ -48,12 +49,12 @@ public sealed class AddItemPackageViewTests
             () => new PackageSearch([new Answering("Homebrew", Ripgrep, Firefox), new Answering("mise")], rig.Workspace.Items)) { SearchDelay = TimeSpan.Zero };
     }
 
-    private static Task<XamlHost.OpenWindow> Show(AddItemViewModel form) => XamlHost.OpenContent(() =>
+    private static Task<XamlHost.OpenWindow> Show(AddItemViewModel form, ushort height = 26) => XamlHost.OpenContent(() =>
     {
         var view = new AddItemView();
         view.Show(form);
         return view;
-    }, form, 90, 26);
+    }, form, 90, height);
 
     [TestMethod]
     public async Task The_search_lists_each_result_with_its_kind_version_and_state_and_says_why_a_source_found_none()
@@ -103,5 +104,24 @@ public sealed class AddItemPackageViewTests
         work!.Value.Y.Should().Be(shared!.Value.Y + 1, "the For row lists one file a line, the shared one first, as a repo can have several profiles");
         screen.Find("Note: optional").Should().NotBeNull("the note fits in the box below the package's rows");
         screen.Find("Id: a short name").Should().BeNull("a package's id is its name");
+        screen.Find("Setup stage: optional")!.Value.Y.Should().Be(screen.Find("Note: optional")!.Value.Y, "the stage is beside the note");
+    }
+
+    [TestMethod]
+    public async Task A_settings_stage_fits_beside_its_note_and_swaps_set_for_what_setup_opens()
+    {
+        var form = Form();
+        form.Kind = form.Kinds.Single(k => k.Kind == ItemKind.Setting);
+        await using var window = await Show(form, 30);
+        var screen = await window.WaitFor("Set: optional");
+        screen.Find("Setup stage: optional")!.Value.Y.Should().Be(screen.Find("Note: optional")!.Value.Y);
+        screen.Find("defaults write com.apple.dock autohide -bool true").Should().NotBeNull("the last box still fits");
+
+        await XamlHost.Ui(() => form.Stage = "60");
+        screen = await window.WaitFor("Open: optional, the sh command setup offers to run");
+
+        screen.Find("Set: optional").Should().BeNull();
+        screen.Find("exits 0 when it's done, 1 until then").Should().NotBeNull();
+        screen.Find("open -a \"System Settings\"").Should().NotBeNull("the last box still fits");
     }
 }

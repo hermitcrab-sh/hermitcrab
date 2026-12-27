@@ -107,6 +107,11 @@ check and set commands, from `src/HermitCrab.Engine/Setup/tweaks.json`; `/` open
 the blank form with its check and set. What either saves is an ordinary `setting`. Linux has no library yet, so there
 it's only Write your own.
 
+A setting's optional **Setup stage** makes it a checkpoint: **Set up this machine** stops at that numbered stage until the
+check exits 0, for something only a person can do, such as signing in to iCloud. The check has to exit 1 until then; any
+other code is a check that failed. Nothing sets a checkpoint, so Set gives way to **Open**, an optional command setup offers
+to run, such as `open -a "System Settings"`. It's written with `stage`, `setup-wait: true` and `setup-launch`.
+
 A macOS setting from the library that needs an app restarted to take effect ends its set in
 `&& { killall <app> 2>/dev/null || true; }`, where `<app>` is the one that setting needs, such as Finder, Dock or
 SystemUIServer: with nobody logged in at the desktop (a Mac set up over SSH, a headless VM) that app isn't running to
@@ -131,7 +136,8 @@ does the job.
 ### Install stages on macOS and Windows
 
 Use a positive integer `stage` on a Homebrew or WinGet package in `hermitcrab.yaml`. Keep the actual
-install declaration in the Brewfile or WinGet configuration as usual. For example, with `brew "git"`,
+install declaration in the Brewfile or WinGet configuration as usual. The add screen (`a`) writes both when you type a
+**Setup stage**. For example, with `brew "git"`,
 `cask "onedrive"` and `cask "visual-studio-code"` in the Brewfile:
 
 ```yaml

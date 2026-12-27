@@ -196,13 +196,13 @@ public sealed class AddItemViewModelTests
         rig.Form.LibraryText.Should().Be($"Browse {TweakCatalog.For(HermitCrab.Engine.Transport.TargetOs.MacOS).Count} ready-made macOS settings…");
         rig.Form.Hint.Should().StartWith("/ settings library");
         var visited = new List<AddItemField>();
-        for (var i = 0; i < 6; i++)
+        for (var i = 0; i < 7; i++)
         {
             rig.Form.Move(1);
             visited.Add(rig.Form.Focus);
         }
 
-        visited.Should().Equal(AddItemField.Library, AddItemField.Id, AddItemField.Note, AddItemField.Check, AddItemField.Set, AddItemField.Kind);
+        visited.Should().Equal(AddItemField.Library, AddItemField.Id, AddItemField.Note, AddItemField.Stage, AddItemField.Check, AddItemField.Set, AddItemField.Kind);
         rig.Form.Focus = AddItemField.Library;
         rig.Form.IsTyping.Should().BeFalse();
         rig.Form.Hint.Should().StartWith("↵ or / open the settings library");
@@ -212,6 +212,84 @@ public sealed class AddItemViewModelTests
         rig.Form.IsBrowsing.Should().BeTrue();
         rig.Form.Title.Should().Be("Settings library");
         rig.Yaml.Should().Be("items: []\n", "nothing is written until a setting is picked and added");
+    }
+
+    [TestMethod]
+    public async Task A_setting_with_a_stage_is_a_checkpoint_with_something_to_open_instead_of_a_set()
+    {
+        var rig = new Rig();
+        rig.Choose(ItemKind.Setting);
+        rig.Form.ShowsSet.Should().BeTrue();
+        rig.Form.Id = "icloud";
+        rig.Form.Check = "test -d x";
+
+        rig.Form.Stage = "60";
+
+        (rig.Form.ShowsSet, rig.Form.ShowsLaunch).Should().Be((false, true));
+        rig.Form.CheckLabel.Should().EndWith("exits 0 when it's done, 1 until then");
+        rig.Form.Move(-1);
+        rig.Form.Focus.Should().Be(AddItemField.Launch, "it takes Set's place in the tab order too");
+        rig.Form.Launch = "open -a \"System Settings\"";
+        await rig.Form.AddAsync();
+
+        rig.Form.Problem.Should().BeNull();
+        var item = SpecLoader.Parse(rig.Yaml).Spec!.Items.Single();
+        (item.Stage, item.SetupWait, item.Check, item.SetupLaunch, item.Apply).Should().Be((60, true, "test -d x", "open -a \"System Settings\"", null));
+        rig.Finished.Should().Equal("Added icloud to hermitcrab.yaml. Setup waits at stage 60 until its check passes.");
+    }
+
+    [TestMethod]
+    public async Task A_stage_leaves_a_set_command_showing_until_its_cleared_and_refuses_both()
+    {
+        var rig = new Rig();
+        rig.Choose(ItemKind.Setting);
+        (rig.Form.Id, rig.Form.Check, rig.Form.Set, rig.Form.Stage) = ("dock", "true", "defaults write x y", "10");
+
+        rig.Form.ShowsSet.Should().BeTrue("it's what stops the add");
+        rig.Form.SetLabel.Should().StartWith("Set: clear this");
+        await rig.Form.AddAsync();
+        rig.Form.Problem.Should().StartWith("Setup only waits for a setting with a stage");
+        rig.Yaml.Should().Be("items: []\n");
+
+        rig.Form.Focus = AddItemField.Set;
+        rig.Form.Set = "";
+        rig.Form.Focus.Should().Be(AddItemField.Launch, "the box the keys were in gave way to it");
+    }
+
+    [TestMethod]
+    [DataRow("0")]
+    [DataRow("-1")]
+    [DataRow("1.5")]
+    [DataRow("ten")]
+    [DataRow("99999999999")]
+    public async Task A_stage_that_isnt_a_positive_whole_number_is_refused(string stage)
+    {
+        var rig = new Rig();
+        rig.Choose(ItemKind.Setting);
+        (rig.Form.Id, rig.Form.Check, rig.Form.Stage) = ("dock", "true", stage);
+
+        await rig.Form.AddAsync();
+
+        rig.Form.Problem.Should().StartWith("Stage is a whole number from 1 up");
+        rig.Yaml.Should().Be("items: []\n");
+    }
+
+    [TestMethod]
+    public async Task A_stage_typed_for_a_setting_isnt_another_kinds()
+    {
+        var rig = new Rig();
+        rig.Choose(ItemKind.Setting);
+        rig.Form.Stage = "ten";
+        rig.Form.Focus = AddItemField.Stage;
+
+        rig.Choose(ItemKind.Manual);
+        rig.Form.Focus.Should().Be(AddItemField.Note);
+        rig.Form.ShowsStage.Should().BeFalse();
+        rig.Form.Id = "signin";
+        await rig.Form.AddAsync();
+
+        rig.Form.Problem.Should().BeNull();
+        rig.Yaml.Should().NotContain("stage");
     }
 
     [TestMethod]
