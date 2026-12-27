@@ -70,6 +70,7 @@ public sealed class GoToolchainScriptsTests
             $ErrorActionPreference = 'Stop'
             $admin = $true
             $env:TEMP = $PWD.Path
+            $env:ProgramFiles = $PWD.Path
             $env:PROCESSOR_ARCHITEW6432 = 'AMD64'
             function Invoke-RestMethod { Get-Content feed -Raw | ConvertFrom-Json }
             function Invoke-WebRequest {
@@ -80,6 +81,9 @@ public sealed class GoToolchainScriptsTests
             function Start-Process {
                 param($FilePath, $ArgumentList, $Wait, $PassThru)
                 if ($FilePath -ne 'msiexec.exe') { throw 'Wrong installer' }
+                if (-not (Test-Path skip-executable)) {
+                    New-Item 'Go/bin/go.exe' -ItemType File -Force | Out-Null
+                }
                 New-Item installed -ItemType File | Out-Null
                 @{ ExitCode = 0 }
             }
@@ -97,7 +101,7 @@ public sealed class GoToolchainScriptsTests
         var feed = JsonSerializer.Serialize(new[] { "go1.270.1", "go1.27.2", "go1.27.1" }.Select(version =>
             new { version, stable = true, files = new[] { new { version, filename = $"{version}.{suffix}", sha256 = hash } } }));
 
-        void Run(string version, string payload, bool accepted, bool failMove = false)
+        void Run(string version, string payload, bool accepted, bool failMove = false, bool missingExe = false)
         {
             var dir = Directory.CreateTempSubdirectory("hermitcrab-go-");
             try
@@ -105,6 +109,11 @@ public sealed class GoToolchainScriptsTests
                 if (failMove)
                 {
                     File.WriteAllText(Path.Combine(dir.FullName, "fail-move"), "");
+                }
+
+                if (missingExe)
+                {
+                    File.WriteAllText(Path.Combine(dir.FullName, "skip-executable"), "");
                 }
 
                 File.WriteAllText(Path.Combine(dir.FullName, "feed"), feed);
@@ -119,7 +128,7 @@ public sealed class GoToolchainScriptsTests
                 var output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
                 process.WaitForExit(20_000).Should().BeTrue();
                 (process.ExitCode == 0).Should().Be(accepted, output);
-                File.Exists(Path.Combine(dir.FullName, "installed")).Should().Be(accepted, output);
+                File.Exists(Path.Combine(dir.FullName, "installed")).Should().Be(accepted || missingExe, output);
                 if (suffix.StartsWith("linux", StringComparison.Ordinal))
                 {
                     File.Exists(Path.Combine(dir.FullName, "go", "previous")).Should().Be(!accepted, "the old tree stays in place on failure");
@@ -139,6 +148,10 @@ public sealed class GoToolchainScriptsTests
         if (suffix.StartsWith("linux", StringComparison.Ordinal))
         {
             Run("1.27", "official", false, failMove: true);
+        }
+        else if (suffix.EndsWith(".msi", StringComparison.Ordinal))
+        {
+            Run("1.27", "official", false, missingExe: true);
         }
     }
 }

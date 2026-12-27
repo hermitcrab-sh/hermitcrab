@@ -85,7 +85,7 @@
     "    if as_admin test -d \"$stage/previous\"; then as_admin mv -T \"$stage/previous\" \"$root\"; fi",
     "    exit 1",
     "  fi",
-    "  as_admin rmdir \"$stage\" 2>/dev/null || :",
+    "  if ! as_admin test -d \"$stage/previous\"; then as_admin rmdir \"$stage\"; fi",
     "fi"
    ]
   },
@@ -107,6 +107,7 @@
     "    if (-not $admin) { $options.Verb = 'RunAs' }",
     "    $installed = Start-Process @options",
     "    if ($installed.ExitCode -notin 0, 3010) { throw \"Go installer exited $($installed.ExitCode).\" }",
+    "    if (-not (Test-Path -LiteralPath \"$env:ProgramFiles\\Go\\bin\\go.exe\" -PathType Leaf)) { throw 'Go installer finished without installing go.exe in Program Files.' }",
     "} finally {",
     "    Remove-Item -LiteralPath $msi -Force -ErrorAction SilentlyContinue",
     "}"

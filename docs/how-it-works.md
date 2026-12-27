@@ -407,8 +407,9 @@ the amd64 or arm64 download from [Go's release list](https://go.dev/dl/?mode=jso
 before installation. A fix needs a terminal and administrator rights.
 
 - macOS and Linux need `curl` and `jq`. The macOS package installs in `/usr/local/go`. Linux unpacks a fresh tree
-  before switching `/usr/local/go` to it. An existing Go tree stays in the backup directory printed during setup.
-  Add `/usr/local/go/bin` to your Linux PATH.
+  before switching `/usr/local/go` to it. Each upgrade keeps the old tree under `/usr/local/.go.XXXXXXXX/previous`
+  and prints the exact path. After verifying the new version and saving any local files, remove that backup manually
+  to reclaim the space. Add `/usr/local/go/bin` to your Linux PATH.
 - Windows runs the MSI and checks `C:\Program Files\Go\bin\go.exe`. If the session can't show a UAC prompt,
   run the install from an elevated terminal.
 
