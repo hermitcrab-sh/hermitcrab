@@ -87,6 +87,11 @@ public sealed partial class ShellViewModel
             actions.Add(new("d", "Dry run · what the fix would do, into the Log", () => s.DryRunItemsAsync([item])));
         }
 
+        if (EditAction(item) is { } edit)
+        {
+            actions.Add(edit);
+        }
+
         // Another OS's package: find this OS's, or say it has none (or look again once it's marked so).
         if (Counterparts.Of(item.Item, s.Os) is { } foreign)
         {

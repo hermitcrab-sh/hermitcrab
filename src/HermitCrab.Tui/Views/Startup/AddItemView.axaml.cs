@@ -40,6 +40,7 @@ public sealed partial class AddItemView : UserControl
         LaunchBox.GotFocus += (_, _) => Follow(AddItemField.Launch);
         VersionBox.GotFocus += (_, _) => Follow(AddItemField.Version);
         FolderPathBox.GotFocus += (_, _) => Follow(AddItemField.FolderPath);
+        LinkBox.GotFocus += (_, _) => Follow(AddItemField.Link);
     }
 
     public void Show(AddItemViewModel? form)
@@ -134,6 +135,9 @@ public sealed partial class AddItemView : UserControl
         Mark(LibraryLabel, LibraryFrame, at == AddItemField.Library);
         FolderLabel.Classes.Set("editing", at == AddItemField.Folder);
         Mark(FolderPathLabel, FolderPathFrame, at == AddItemField.FolderPath);
+        OsLabel.Classes.Set("editing", at == AddItemField.Os);
+        Mark(LinkLabel, LinkFrame, at == AddItemField.Link);
+        NoneHereLabel.Classes.Set("editing", at == AddItemField.NoneHere);
     }
 
     private static void Mark(TextBlock label, Border frame, bool on)
@@ -156,6 +160,7 @@ public sealed partial class AddItemView : UserControl
             AddItemField.Launch => LaunchBox,
             AddItemField.Version => VersionBox,
             AddItemField.FolderPath => FolderPathBox,
+            AddItemField.Link => LinkBox,
             _ => null,
         };
         if (box is not null)
