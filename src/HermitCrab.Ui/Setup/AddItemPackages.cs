@@ -91,6 +91,8 @@ public sealed partial class AddItemViewModel
         nameof(VersionLabel), nameof(ShowsPair), nameof(Hint))]
     private PackageHit? _package;
 
+    partial void OnPackageChanged(PackageHit? value) => _searchLead = null;
+
     /// <summary>The other OS's package for <see cref="Package"/> (<see cref="PairOffer"/>); null until the lookup
     /// answers, and when there's none. The form never waits for it: it shows when it arrives.</summary>
     [ObservableProperty]
@@ -126,6 +128,7 @@ public sealed partial class AddItemViewModel
 
     public string PackageSummary => Package is { } hit
         ? string.Join(" · ", new[] { PackageDetails.Named(hit), hit.Ref.SourceLabel, hit.Version, Popularity(hit.Installs), hit.State }.OfType<string>())
+        : IsLookingForCounterpart && Original is { } original ? $"looking for {original.PlainName}'s {ThisOs} version…"
         : $"none yet: ↵ or / searches {SearchSourcesOrDefault}";
 
     public string? PackageDescription => Package?.Description;
@@ -200,6 +203,7 @@ public sealed partial class AddItemViewModel
         HasSelectedPage ? $"{PageKey} page" : null,
         ResultsFocused ? "⇥ query" : PackageResults.Count > 0 ? "⇥ results" : null,
         "↵ use this",
+        CanMarkNone ? $"^n no {ThisOs} version" : null,
         "esc back",
     }.OfType<string>());
 
@@ -222,6 +226,11 @@ public sealed partial class AddItemViewModel
         if (TakesPageKey(key))
         {
             return OpenSelectedPageAsync();
+        }
+
+        if (key is { Ctrl: true, Char: 'n' })
+        {
+            return MarkNoneAsync();
         }
 
         if (key is { Char: not null, Ctrl: false } || key.Key is KeyName.Backspace or KeyName.Delete or KeyName.Left or KeyName.Right or KeyName.Home or KeyName.End)
@@ -424,6 +433,10 @@ public sealed partial class AddItemViewModel
         {
             PackageQuery += typed;
         }
+        else if (PackageQuery.Length == 0 && Original is { } original)
+        {
+            PackageQuery = original.PlainName;
+        }
         else if (PackageQuery.Length == 0)
         {
             SearchStatus = $"Type a name or what it does, or a list with commas: {SearchSourcesOrDefault} are searched.";
@@ -444,11 +457,17 @@ public sealed partial class AddItemViewModel
         }
     }
 
+    /// <summary>esc in the search: back to the form. Opened for another OS's package with nothing picked yet, the person
+    /// never saw the form, so esc closes the Add screen instead.</summary>
     public void CloseSearch()
     {
         _searching?.Cancel();
         ResultsFocused = false;
         IsSearchingPackages = false;
+        if (Original is not null && Package is null)
+        {
+            Cancel();
+        }
     }
 
     /// <summary>↑↓ and PgUp/PgDn on the results.</summary>
@@ -463,13 +482,12 @@ public sealed partial class AddItemViewModel
 
     /// <summary>↵ on the results: the highlighted one goes on the form with where it can be written. Nothing is
     /// written until the form's own ↵, so the file and the note can be chosen first.</summary>
-    public async Task UseResultAsync()
-    {
-        if (SelectedResult is not { } hit)
-        {
-            return;
-        }
+    public Task UseResultAsync() => SelectedResult is { } hit ? UseAsync(hit) : Task.CompletedTask;
 
+    // The package goes on the form. For an original (FindCounterpartAsync) it goes in this OS's file for the original's
+    // machines, and there's no other OS's pair to offer: the original is that.
+    private async Task UseAsync(PackageHit hit)
+    {
         var destinations = await _actions.PackageDestinationsAsync(hit.Ref);
         Destinations.Clear();
         foreach (var where in destinations)
@@ -479,13 +497,26 @@ public sealed partial class AddItemViewModel
 
         // This machine's profile's file is where it goes unless the user says otherwise, as before other profiles were offered.
         Destination = Destinations.FirstOrDefault(d => d.Value is PackageDestination { Profile: not null, ThisMachine: true }) ?? Destinations[0];
+        string? placing = null;
+        if (Original is { } original)
+        {
+            (var forOriginal, placing) = RepoActions.CounterpartDestination(hit.Ref, original, destinations);
+            Destination = Destinations.FirstOrDefault(d => Equals(d.Value, forOriginal)) ?? Destination;
+        }
+
         Version = hit.Ref.Kind == PackageSourceKind.Mise ? "latest" : "";
         Package = hit;
-        Problem = PackageProblem();
+        Problem = placing ?? PackageProblem();
         IsSearchingPackages = false;
         OnPropertyChanged(nameof(ShowsDestinations));
+        OnPropertyChanged(nameof(ShowsCounterpart));
+        OnPropertyChanged(nameof(CounterpartDetail));
+        OnPropertyChanged(nameof(CounterpartWhy));
         Focus = AddItemField.Note;
-        FindPair();
+        if (Original is null)
+        {
+            FindPair();
+        }
     }
 
     // "every machine (Brewfile)", "standard machines, like this one (Brewfile.standard)", "minimal-dev machines
@@ -537,7 +568,7 @@ public sealed partial class AddItemViewModel
         _answers.Clear();
         PackageResults.Clear();
         SelectedResult = null;
-        SearchNote = null;
+        SearchNote = _searchLead;
         ResultsFocused = false;
         if (_search is not { } search)
         {
@@ -584,7 +615,7 @@ public sealed partial class AddItemViewModel
         SelectedResult = PackageResults.FirstOrDefault(h => selected is not null && h.Ref == selected.Ref) ?? PackageResults.FirstOrDefault();
         OnPropertyChanged(nameof(SearchHint));
         ShowStatus(search);
-        var notes = search.Sources.Select(s => _answers.GetValueOrDefault(s.Name)?.Message).OfType<string>().ToList();
+        var notes = search.Sources.Select(s => _answers.GetValueOrDefault(s.Name)?.Message).Prepend(_searchLead).OfType<string>().ToList();
         SearchNote = notes.Count > 0 ? string.Join(" ", notes) : null;
     }
 

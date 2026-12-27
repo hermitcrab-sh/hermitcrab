@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.Input;
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
@@ -28,6 +29,14 @@ public sealed partial class ShellViewModel
     /// <see cref="AskUndoAsync"/>'s yes calls it.</summary>
     public Action<UndoPlan>? Undo { get; set; }
 
+    /// <summary>Opens the Add screen to find this OS's package for another OS's
+    /// (<see cref="Setup.AddItemViewModel.FindCounterpartAsync"/>). Null when the host can't.</summary>
+    public Action<ForeignPackage>? FindCounterpart { get; set; }
+
+    /// <summary>Marks another OS's package as having no version for this OS (true), or takes the mark off (false), then
+    /// loads the repo again. Null when the host can't. Marking asks first (<see cref="AskMarkNone"/>).</summary>
+    public Func<ForeignPackage, bool, Task>? MarkNoCounterpart { get; set; }
+
     /// <summary>The open Enter menu, or null.</summary>
     public ItemMenuViewModel? Menu { get; private set; }
 
@@ -52,6 +61,23 @@ public sealed partial class ShellViewModel
             actions.Add(new("f", $"{(item.Result?.State == ItemState.Missing ? "Fix (install)" : "Fix")} · {how}",
                 () => FixWithTerminal is { } withTerminal ? withTerminal([item]) : s.FixItemsAsync([item])));
             actions.Add(new("d", "Dry run · what the fix would do, into the Log", () => s.DryRunItemsAsync([item])));
+        }
+
+        // Another OS's package: find this OS's, or say it has none (or look again once it's marked so).
+        if (Counterparts.Of(item.Item, s.Os) is { } foreign)
+        {
+            var os = Counterparts.OsName(s.Os);
+            if (FindCounterpart is { } find)
+            {
+                actions.Add(new("e", $"Find its {os} package…", () => Do(() => find(foreign))));
+            }
+
+            if (MarkNoCounterpart is { } mark)
+            {
+                actions.Add(Counterparts.IsMarked(item.Item, s.Os)
+                    ? new("n", $"Look for a {os} version again", () => mark(foreign, false))
+                    : new("n", $"No {os} version…", () => Do(() => AskMarkNone(foreign, mark))));
+            }
         }
 
         if (!s.IsChecking)
@@ -167,6 +193,25 @@ public sealed partial class ShellViewModel
         {
             Footer = "Only the spec changes, uncommitted until you save it.",
             Details = [more],
+        });
+    }
+
+    /// <summary>Ask before marking <paramref name="package"/> as having no version for this OS, saying what changes in
+    /// <c>hermitcrab.yaml</c> and that nothing does on its own OS.</summary>
+    private void AskMarkNone(ForeignPackage package, Func<ForeignPackage, bool, Task> mark)
+    {
+        var os = Counterparts.OsName(Status.Os);
+        var list = Counterparts.Marked(package.Item.Item.Os, package.Package, Status.Os);
+        Ask(new Question($"Mark {package.Item.Id} as having no {os} version?", $"HermitCrab stops looking for one, here and on every {os} machine.", "mark",
+            () => mark(package, true))
+        {
+            Footer = $"Only {SpecLoader.FileName} changes, uncommitted until you save it.",
+            Details =
+            [
+                list is null ? $"Its os list names only OSes it doesn't install on, so it can't be marked; edit {SpecLoader.FileName} by hand."
+                    : $"It gets os: {Counterparts.OsText(list)}. On {Counterparts.HomeOs(package.Package)} it's checked and installed as before.",
+                $"n in this menu looks again; e still finds a {os} package by hand.",
+            ],
         });
     }
 

@@ -23,6 +23,18 @@ public sealed record PackagePair(PackageRef Package, string Name)
     public PackageHit ToHit() => new(Package, Name) { Homepage = Homepage, Version = Version };
 }
 
+/// <summary>What one lookup of a package's counterpart came to.</summary>
+/// <param name="Pair">The counterpart; null when there's none to offer.</param>
+/// <param name="Looked">The lookup could read what it needed: both indexes, and every manifest that could have
+/// decided it. False means it couldn't look (offline, or an index that won't read), so no pair says nothing about
+/// whether there is one.</param>
+public sealed record PairLookup(PackagePair? Pair, bool Looked = true)
+{
+    public static PairLookup None { get; } = new((PackagePair?)null);
+
+    public static PairLookup CouldNotLook { get; } = new((PackagePair?)null, Looked: false);
+}
+
 /// <summary>What the Add screen asks for a package's counterpart on the other OS (<see cref="PackagePairing"/>).</summary>
 public interface IPackagePairs
 {
@@ -32,6 +44,22 @@ public interface IPackagePairs
     /// <summary>The counterpart for <paramref name="package"/>; null when there's none to offer. Never throws but
     /// for cancelling.</summary>
     Task<PackagePair?> SuggestAsync(PackageRef package, CancellationToken ct = default);
+
+    /// <summary><see cref="SuggestAsync"/>, saying too whether it could look at all. Never throws but for
+    /// cancelling.</summary>
+    async Task<PairLookup> LookUpAsync(PackageRef package, CancellationToken ct = default) =>
+        new(await SuggestAsync(package, ct).ConfigureAwait(false));
+
+    /// <summary><see cref="LookUpAsync"/> for each of <paramref name="packages"/>, each as it answers, with its index in
+    /// the list. Never throws but for cancelling.</summary>
+    async IAsyncEnumerable<(int Index, PairLookup Lookup)> LookUpAllAsync(
+        IReadOnlyList<PackageRef> packages, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+    {
+        for (var i = 0; i < packages.Count; i++)
+        {
+            yield return (i, await LookUpAsync(packages[i], ct).ConfigureAwait(false));
+        }
+    }
 }
 
 /// <summary>
@@ -89,11 +117,16 @@ public sealed class PackagePairing : IPackagePairs
     public Task WarmAsync(CancellationToken ct = default) => Task.Run(() => Task.WhenAll(Quietly(BrewAsync(ct)), Quietly(WingetAsync(ct))), CancellationToken.None);
 
     /// <summary>The counterpart for <paramref name="package"/>; null when there's none to offer.</summary>
-    public async Task<PackagePair?> SuggestAsync(PackageRef package, CancellationToken ct = default)
+    public async Task<PackagePair?> SuggestAsync(PackageRef package, CancellationToken ct = default) =>
+        (await LookUpAsync(package, ct).ConfigureAwait(false)).Pair;
+
+    /// <summary><see cref="SuggestAsync"/>, saying too whether it could look: offline, with no index, or with a
+    /// manifest that could have decided it out of reach, it couldn't.</summary>
+    public async Task<PairLookup> LookUpAsync(PackageRef package, CancellationToken ct = default)
     {
-        var pair = await FindAsync(package, ct).ConfigureAwait(false);
+        var lookup = await FindAsync(package, ct).ConfigureAwait(false);
         await _manifests.SaveAsync(ct).ConfigureAwait(false);
-        return pair;
+        return lookup;
     }
 
     /// <summary>A counterpart for each of <paramref name="packages"/>, in the same order: a pasted list. The manifests
@@ -102,10 +135,25 @@ public sealed class PackagePairing : IPackagePairs
     {
         var pairs = await Task.WhenAll(packages.Select(p => FindAsync(p, ct))).ConfigureAwait(false);
         await _manifests.SaveAsync(ct).ConfigureAwait(false);
-        return pairs;
+        return [.. pairs.Select(p => p.Pair)];
     }
 
-    private async Task<PackagePair?> FindAsync(PackageRef package, CancellationToken ct)
+    /// <summary>A lookup for each of <paramref name="packages"/>, each as it answers: a repo's packages for another OS,
+    /// whose counterparts are looked for all at once. The manifests they need are fetched a few at a time between them
+    /// all, and the cache is written once, at the end.</summary>
+    public async IAsyncEnumerable<(int Index, PairLookup Lookup)> LookUpAllAsync(
+        IReadOnlyList<PackageRef> packages, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+    {
+        var running = packages.Select(async (p, i) => (Index: i, Lookup: await FindAsync(p, ct).ConfigureAwait(false))).ToList();
+        await foreach (var done in Task.WhenEach(running).WithCancellation(ct).ConfigureAwait(false))
+        {
+            yield return await done.ConfigureAwait(false);
+        }
+
+        await _manifests.SaveAsync(ct).ConfigureAwait(false);
+    }
+
+    private async Task<PairLookup> FindAsync(PackageRef package, CancellationToken ct)
     {
         try
         {
@@ -116,21 +164,26 @@ public sealed class PackagePairing : IPackagePairs
             {
                 PackageSourceKind.BrewFormula or PackageSourceKind.BrewCask => await ForBrewAsync(package, ct).ConfigureAwait(false),
                 PackageSourceKind.Winget => await ForWingetAsync(package, ct).ConfigureAwait(false),
-                _ => null,
+                _ => PairLookup.None,
             };
         }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return null;
+            return PairLookup.CouldNotLook;
         }
     }
 
-    private async Task<PackagePair?> ForBrewAsync(PackageRef package, CancellationToken ct)
+    private async Task<PairLookup> ForBrewAsync(PackageRef package, CancellationToken ct)
     {
         var (brew, winget) = (await BrewAsync(ct).ConfigureAwait(false), await WingetAsync(ct).ConfigureAwait(false));
-        if (brew is null || winget is null || Find(brew, package) is not { } side)
+        if (brew is null || winget is null)
         {
-            return null;
+            return PairLookup.CouldNotLook;
+        }
+
+        if (Find(brew, package) is not { } side)
+        {
+            return PairLookup.None;
         }
 
         // The index's best few, as it alone can rank them; a tag counts as a weak name here, to keep its place.
@@ -149,6 +202,7 @@ public sealed class PackagePairing : IPackagePairs
         // What may have been the right package but can't be offered: one that couldn't be read, at the best it could
         // have ranked, and one refused for its installer, where its origin ranks it.
         var blocking = new List<Key>();
+        var unread = new List<Key>();
         foreach (var (candidate, signal, variants) in candidates)
         {
             // Fetched best first: once one would rank below the best so far even with the strongest origin, it couldn't
@@ -162,6 +216,7 @@ public sealed class PackagePairing : IPackagePairs
             if (await _manifests.GetAsync(candidate.Entry, ct).ConfigureAwait(false) is not { } manifest)
             {
                 blocking.Add(best);
+                unread.Add(best);
                 continue;
             }
 
@@ -181,41 +236,52 @@ public sealed class PackagePairing : IPackagePairs
         }
 
         scored.Sort((a, b) => a.Key.CompareTo(b.Key));
-        if (scored.Count == 0 || (scored.Count > 1 && scored[0].Key.SameRank(scored[1].Key)))
+        if (scored.Count == 0)
         {
-            return null;   // two as good as each other: don't guess
+            // A manifest that couldn't be had may have been the one: that's not knowing, not none.
+            return unread.Count > 0 ? PairLookup.CouldNotLook : PairLookup.None;
+        }
+
+        if (scored.Count > 1 && scored[0].Key.SameRank(scored[1].Key))
+        {
+            return PairLookup.None;   // two as good as each other: don't guess
         }
 
         // Offering the next best instead of one that was skipped would be a guess too.
         if (blocking.Any(b => b.CompareRank(scored[0].Key) <= 0))
         {
-            return null;
+            return unread.Any(b => b.CompareRank(scored[0].Key) <= 0) ? PairLookup.CouldNotLook : PairLookup.None;
         }
 
         var chosen = scored[0];
         var id = new PackageRef(PackageSourceKind.Winget, chosen.Winget.Entry.Id);
         return RepoActions.WingetRefusal(id) is null
-            ? new PackagePair(id, chosen.Manifest.Name ?? chosen.Winget.Entry.Name)
+            ? new PairLookup(new PackagePair(id, chosen.Manifest.Name ?? chosen.Winget.Entry.Name)
             {
                 Publisher = chosen.Manifest.Publisher,
                 Homepage = chosen.Manifest.Homepage ?? chosen.Manifest.PublisherUrl,
                 Version = chosen.Manifest.Version,
                 Why = Why(chosen.Signal, chosen.Origin),
-            }
-            : null;
+            })
+            : PairLookup.None;
     }
 
-    private async Task<PackagePair?> ForWingetAsync(PackageRef package, CancellationToken ct)
+    private async Task<PairLookup> ForWingetAsync(PackageRef package, CancellationToken ct)
     {
         if (RepoActions.WingetRefusal(package) is not null)
         {
-            return null;
+            return PairLookup.None;
         }
 
         var (brew, winget) = (await BrewAsync(ct).ConfigureAwait(false), await WingetAsync(ct).ConfigureAwait(false));
-        if (brew is null || winget is null || !winget.ById.TryGetValue(package.Id, out var side))
+        if (brew is null || winget is null)
         {
-            return null;
+            return PairLookup.CouldNotLook;
+        }
+
+        if (!winget.ById.TryGetValue(package.Id, out var side))
+        {
+            return PairLookup.None;
         }
 
         // Only what has a name like it is worth the manifest's two requests.
@@ -224,9 +290,14 @@ public sealed class PackagePairing : IPackagePairs
             .Where(x => x.Signal > 0 && PairingRules.ChannelAgrees(x.Brew, side) && PairingRules.VersionAgrees(x.Brew, side)
                 && (x.Brew.Kind != PackageSourceKind.BrewCask || x.Brew.Token.StartsWith("font-", StringComparison.Ordinal) == side.Entry.Id.EndsWith("font", StringComparison.OrdinalIgnoreCase)))
             .ToList();
-        if (named.Count == 0 || await _manifests.GetAsync(side.Entry, ct).ConfigureAwait(false) is not { } manifest)
+        if (named.Count == 0)
         {
-            return null;
+            return PairLookup.None;
+        }
+
+        if (await _manifests.GetAsync(side.Entry, ct).ConfigureAwait(false) is not { } manifest)
+        {
+            return PairLookup.CouldNotLook;
         }
 
         var scored = named
@@ -238,20 +309,20 @@ public sealed class PackagePairing : IPackagePairs
             .ToList();
         if (scored.Count == 0 || (scored.Count > 1 && (scored[0].Score, scored[0].Variants) == (scored[1].Score, scored[1].Variants)))
         {
-            return null;
+            return PairLookup.None;
         }
 
         var chosen = scored[0];
         var entry = chosen.Brew.Entry;
         var pair = new PackageRef(chosen.Brew.Kind, entry.Name);
         return pair.IsWritable
-            ? new PackagePair(pair, entry.Title ?? entry.Name)
+            ? new PairLookup(new PackagePair(pair, entry.Title ?? entry.Name)
             {
                 Homepage = WingetManifests.WebUrl(entry.Homepage),
                 Version = entry.Version,
                 Why = Why(chosen.Signal, chosen.Origin),
-            }
-            : null;
+            })
+            : PairLookup.None;
     }
 
     private static BrewSide? Find(IReadOnlyList<BrewSide> brew, PackageRef package) =>

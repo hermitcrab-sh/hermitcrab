@@ -1,0 +1,357 @@
+using HermitCrab.Engine;
+using HermitCrab.Engine.Backends;
+using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Fleet;
+using HermitCrab.Engine.Search;
+using HermitCrab.Engine.Setup;
+using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Tests;
+using HermitCrab.Engine.Transport;
+using HermitCrab.Ui.Setup;
+using HermitCrab.Ui.Shell;
+
+namespace HermitCrab.Ui.Tests;
+
+/// <summary>The Add screen opened for another OS's package (<see cref="AddItemViewModel.FindCounterpartAsync"/>): what
+/// pairing finds is on the form, picked, for the same machines' file; with none, or offline, the search opens with the
+/// plain name typed in, and <c>^n</c> marks it as having none. The same on Windows and on a Mac.</summary>
+[TestClass]
+public sealed class AddItemCounterpartTests
+{
+    /// <summary>Pairing from a table, counting what it's asked; an id in <see cref="Offline"/> couldn't be looked up, and
+    /// one in <see cref="Held"/> waits until it's let through.</summary>
+    private sealed class Pairs(Dictionary<string, PackagePair> table) : IPackagePairs
+    {
+        public List<PackageRef> Asked { get; } = [];
+
+        public HashSet<string> Offline { get; } = [];
+
+        public Dictionary<string, TaskCompletionSource> Held { get; } = [];
+
+        public Task WarmAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+        public async Task<PackagePair?> SuggestAsync(PackageRef package, CancellationToken ct = default) => (await LookUpAsync(package, ct)).Pair;
+
+        public async Task<PairLookup> LookUpAsync(PackageRef package, CancellationToken ct = default)
+        {
+            Asked.Add(package);
+            if (Held.GetValueOrDefault(package.Id) is { } gate)
+            {
+                await gate.Task.WaitAsync(ct);
+            }
+
+            return Offline.Contains(package.Id) ? PairLookup.CouldNotLook : new PairLookup(table.GetValueOrDefault(package.Id));
+        }
+    }
+
+    private sealed class Source(string name, Dictionary<string, PackageHit[]> hits) : IPackageSource
+    {
+        public string Name => name;
+
+        public TimeSpan Timeout => TimeSpan.FromSeconds(10);
+
+        public Task WarmAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task<SourceResult> SearchAsync(string query, CancellationToken ct = default) =>
+            Task.FromResult(new SourceResult(name, SearchOutcome.Answered, hits.GetValueOrDefault(query.ToLowerInvariant()) ?? []));
+    }
+
+    private static PackageHit Winget(string id, string name) => new(new PackageRef(PackageSourceKind.Winget, id) { Channel = "winget" }, name);
+
+    private static readonly PackageHit MozillaFirefox = Winget("Mozilla.Firefox", "Mozilla Firefox");
+    private static readonly PackageHit FirefoxEsr = Winget("Mozilla.Firefox.ESR", "Mozilla Firefox ESR");
+
+    private static readonly Dictionary<string, PackageHit[]> WingetTable = new()
+    {
+        ["firefox"] = [MozillaFirefox, FirefoxEsr],
+        ["turso"] = [Winget("Turso.TursoCLI", "Turso CLI")],
+        ["tmux"] = [],
+    };
+
+    private static readonly Dictionary<string, PackageHit[]> BrewTable = new()
+    {
+        ["powertoys"] = [],
+        ["firefox"] = [new(new PackageRef(PackageSourceKind.BrewCask, "firefox"), "Firefox")],
+    };
+
+    private static Dictionary<string, PackagePair> Table() => new()
+    {
+        ["firefox"] = new PackagePair(new PackageRef(PackageSourceKind.Winget, "Mozilla.Firefox"), "Mozilla Firefox")
+        {
+            Publisher = "Mozilla", Homepage = "https://www.mozilla.org/firefox/", Version = "128.0", Why = "The same name, and both come from mozilla.org.",
+        },
+        ["Mozilla.Firefox"] = new PackagePair(new PackageRef(PackageSourceKind.BrewCask, "firefox"), "Firefox")
+        {
+            Homepage = "https://www.mozilla.org/firefox/", Version = "128.0", Why = "The same name, and both come from mozilla.org.",
+        },
+    };
+
+    private const string GitOnly = "properties:\n  configurationVersion: 0.2.0\n  resources:\n    - resource: Microsoft.WinGet.DSC/WinGetPackage\n      id: Git.Git\n      settings:\n        id: Git.Git\n        source: winget\n";
+
+    private sealed class Rig
+    {
+        public Rig(TargetOs os, IReadOnlyList<CatalogItem> items, string? profile = null, IReadOnlyList<string>? profiles = null, string spec = "items: []\n")
+        {
+            Os = os;
+            Transport = new FakeTransport();
+            Transport.Target = Transport.Target with { Os = os, HomeDirectory = os == TargetOs.Windows ? "C:\\Users\\t" : "/Users/t" };
+            Transport.WithFile(Path("hermitcrab.yaml"), spec).WithFile(Path("Brewfile"), "cask \"firefox\"\nbrew \"tmux\"\n").WithFile(Path("configuration.dsc.yaml"), GitOnly)
+                .Expect(c => c.Arguments.Contains("source-path"), Results.Ok("/repo/dot_config/mise/config.toml\n"))
+                .WithFile("/repo/dot_config/mise/config.toml", "[tools]\n");
+            var context = new CheckContext(Transport, Transport.Target, "/repo", new FleetState("t")) { Profile = profile };
+            var workspace = new Workspace(context, items, []) { RepoProfiles = profiles ?? [] };
+            Actions = new RepoActions(workspace);
+            IPackageSource[] sources = os == TargetOs.Windows ? [new Source("WinGet", WingetTable)] : [new Source("Homebrew", BrewTable)];
+            Form = new AddItemViewModel(Actions, Finished.Add, () => new PackageSearch(sources, workspace.Items), _ => Pairs) { SearchDelay = TimeSpan.Zero };
+        }
+
+        public TargetOs Os { get; }
+
+        public FakeTransport Transport { get; }
+
+        public RepoActions Actions { get; }
+
+        public Pairs Pairs { get; } = new(Table());
+
+        public AddItemViewModel Form { get; }
+
+        public List<string?> Finished { get; } = [];
+
+        public string Path(string file) => Os == TargetOs.Windows ? $"/repo\\{file}" : $"/repo/{file}";
+
+        public string? File(string name) => Transport.Files.GetValueOrDefault(Path(name));
+
+        public ForeignPackage Foreign(string id) => Actions.ForeignPackages.Single(f => f.Package.Id == id);
+
+        public async Task FindAsync(string id)
+        {
+            await Form.FindCounterpartAsync(Foreign(id));
+            await Form.Looking;
+        }
+    }
+
+    private static CatalogItem Cask(string id, string? file = null, string? profile = null) =>
+        new(new SpecItem(id, ItemKind.Package) { Backend = PackageBackend.Brew }, new NativeEntry(id) { Subtype = "cask", File = file, Profile = profile });
+
+    private static CatalogItem Formula(string id, SpecItem? spec = null) =>
+        new(spec ?? new SpecItem(id, ItemKind.Package) { Backend = PackageBackend.Brew }, new NativeEntry(id) { Subtype = "brew" }) { InSpec = spec is not null };
+
+    private static CatalogItem WingetItem(string id) =>
+        new(new SpecItem(id, ItemKind.Package) { Backend = PackageBackend.Winget }, new NativeEntry(id) { Subtype = "WinGetPackage" });
+
+    [TestMethod]
+    public async Task On_windows_a_found_match_is_on_the_form_picked_with_why_and_nothing_is_written_until_its_added()
+    {
+        var rig = new Rig(TargetOs.Windows, [Cask("firefox")]);
+
+        await rig.FindAsync("firefox");
+
+        rig.Form.IsSearchingPackages.Should().BeFalse();
+        rig.Form.Package!.Ref.Should().Be(new PackageRef(PackageSourceKind.Winget, "Mozilla.Firefox"));
+        rig.Form.Title.Should().Be("Find firefox's Windows version");
+        rig.Form.ShowsCounterpart.Should().BeTrue();
+        rig.Form.CounterpartFor.Should().Be("Beside cask \"firefox\" in Brewfile, which stays as it is");
+        rig.Form.CounterpartDetail.Should().Be("by Mozilla · www.mozilla.org/firefox");
+        rig.Form.CounterpartWhy.Should().Be("The same name, and both come from mozilla.org.");
+        rig.Form.ShowsPair.Should().BeFalse("the original is the other OS's package: there's no pair to offer");
+        rig.Pairs.Asked.Should().ContainSingle("only the original is looked up");
+        rig.Form.PackageWrites.Should().Be("Writes Mozilla.Firefox (from winget) to configuration.dsc.yaml.");
+        rig.File("configuration.dsc.yaml").Should().Be(GitOnly, "nothing is written before ↵");
+
+        await rig.Form.AddAsync();
+
+        rig.Form.Problem.Should().BeNull();
+        rig.Finished.Single().Should().StartWith("Added Mozilla.Firefox (from winget) to configuration.dsc.yaml.");
+        WingetConfigurationParser.Parse(rig.File("configuration.dsc.yaml")!).Packages.Select(p => p.PackageId).Should().Equal("Git.Git", "Mozilla.Firefox");
+        rig.File("Brewfile").Should().Be("cask \"firefox\"\nbrew \"tmux\"\n", "the original stays");
+    }
+
+    [TestMethod]
+    public async Task On_a_mac_a_winget_package_gets_its_homebrew_package_the_same_way()
+    {
+        var rig = new Rig(TargetOs.MacOS, [WingetItem("Mozilla.Firefox")]);
+
+        await rig.FindAsync("Mozilla.Firefox");
+
+        rig.Form.Package!.Ref.Should().Be(new PackageRef(PackageSourceKind.BrewCask, "firefox"));
+        rig.Form.CounterpartFor.Should().Be("Beside Mozilla.Firefox in configuration.dsc.yaml, which stays as it is");
+        rig.Form.CounterpartFor!.Length.Should().BeLessThanOrEqualTo(AddItemViewModel.HintColumns, "it fits the form at 80 columns");
+        rig.Form.CounterpartDetail.Should().Be("www.mozilla.org/firefox", "Homebrew doesn't say who publishes");
+        rig.Form.PackageWrites.Should().Be("Writes cask \"firefox\" to Brewfile.");
+    }
+
+    /// <summary>With no match the search opens on the plain name and says so plainly, offering the mark; a tap's
+    /// formula is searched by its own name.</summary>
+    [TestMethod]
+    public async Task With_no_match_the_search_opens_on_the_plain_name_and_says_none_was_found()
+    {
+        var rig = new Rig(TargetOs.Windows, [Formula("tursodatabase/tap/turso")]);
+
+        await rig.FindAsync("tursodatabase/tap/turso");
+
+        rig.Form.IsSearchingPackages.Should().BeTrue();
+        rig.Form.PackageQuery.Should().Be("turso");
+        rig.Form.PackageResults.Select(h => h.Id).Should().Equal("Turso.TursoCLI");
+        rig.Form.SearchNote.Should().Be("No Windows package is clearly the same app as brew \"tursodatabase/tap/turso\": pick one below, or ^n marks it as having no Windows version.");
+        rig.Form.SearchHint.Should().Contain("^n no Windows version");
+
+        await rig.Form.UseResultAsync();
+
+        rig.Form.CounterpartWhy.Should().Be("picked from the search");
+        rig.Form.CounterpartDetail.Should().BeNull();
+        rig.Form.PackageWrites.Should().Be("Writes Turso.TursoCLI (from winget) to configuration.dsc.yaml.");
+    }
+
+    /// <summary>Offline, it says it couldn't look rather than that there's no match.</summary>
+    [TestMethod]
+    public async Task Offline_it_says_it_could_not_look_not_that_there_is_no_match()
+    {
+        var rig = new Rig(TargetOs.Windows, [Cask("firefox")]);
+        rig.Pairs.Offline.Add("firefox");
+
+        await rig.FindAsync("firefox");
+
+        rig.Form.IsSearchingPackages.Should().BeTrue();
+        rig.Form.PackageQuery.Should().Be("firefox");
+        rig.Form.SearchNote.Should().Be("Couldn't look for cask \"firefox\"'s Windows package (offline?): search below, or ^n marks it as having no Windows version.");
+        rig.Form.SearchNote.Should().NotContain("No Windows package is");
+    }
+
+    /// <summary>A wrong match: <c>/</c> searches, starting from the plain name, and what's picked goes in the same file.</summary>
+    [TestMethod]
+    public async Task For_a_wrong_match_slash_searches_from_the_plain_name_and_the_pick_goes_in_the_same_file()
+    {
+        var rig = new Rig(TargetOs.Windows, [Cask("firefox", file: "Brewfile.work", profile: "work")], profile: "home", profiles: ["home", "work"]);
+        await rig.FindAsync("firefox");
+
+        rig.Form.SearchPackages();
+        await rig.Form.SearchAsync(rig.Form.PackageQuery);
+
+        rig.Form.PackageQuery.Should().Be("firefox");
+        rig.Form.SelectedResult = FirefoxEsr;
+        await rig.Form.UseResultAsync();
+
+        rig.Form.Package.Should().Be(FirefoxEsr);
+        rig.Form.CounterpartWhy.Should().Be("picked from the search");
+        (rig.Form.Destination!.Value as PackageDestination)!.File.Should().Be("configuration.work.dsc.yaml", "the original is work machines', though this one is home");
+    }
+
+    /// <summary>A profile's package has its counterpart go in this OS's file for that profile, not this machine's.</summary>
+    [TestMethod]
+    public async Task A_profiles_package_has_its_match_go_in_that_profiles_file()
+    {
+        var rig = new Rig(TargetOs.Windows, [Cask("firefox", file: "Brewfile.work", profile: "work")], profile: "home", profiles: ["home", "work"]);
+
+        await rig.FindAsync("firefox");
+
+        (rig.Form.Destination!.Value as PackageDestination).Should().Be(new PackageDestination("configuration.work.dsc.yaml", "work", ThisMachine: false));
+        rig.Form.PackageWrites.Should().Be("Writes Mozilla.Firefox (from winget) to configuration.work.dsc.yaml. Nothing is installed here: it's for work machines.");
+        await rig.Form.AddAsync();
+
+        WingetConfigurationParser.Parse(rig.File("configuration.work.dsc.yaml")!).Packages.Single().PackageId.Should().Be("Mozilla.Firefox");
+        WingetConfigurationParser.Parse(rig.File("configuration.dsc.yaml")!).Packages.Select(p => p.PackageId).Should().Equal("Git.Git");
+    }
+
+    /// <summary>Already in the repo: it says which file, and ↵ doesn't add it twice.</summary>
+    [TestMethod]
+    public async Task A_match_the_repo_lists_already_says_which_file_and_is_not_added_twice()
+    {
+        var listed = new CatalogItem(new SpecItem("Mozilla.Firefox", ItemKind.Package) { Backend = PackageBackend.Winget }, new NativeEntry("Mozilla.Firefox"));
+        var rig = new Rig(TargetOs.Windows, [Cask("firefox"), listed]);
+
+        await rig.FindAsync("firefox");
+
+        rig.Form.Problem.Should().Be("Mozilla.Firefox is already in configuration.dsc.yaml.");
+        await rig.Form.AddAsync();
+
+        rig.Finished.Should().BeEmpty();
+        rig.Form.Problem.Should().Be("Mozilla.Firefox is already in configuration.dsc.yaml.");
+        rig.File("configuration.dsc.yaml").Should().Be(GitOnly);
+    }
+
+    /// <summary>^n in the search marks it, through the same save as everything else: only hermitcrab.yaml changes, and
+    /// it loads.</summary>
+    [TestMethod]
+    public async Task Ctrl_n_in_the_search_marks_it_as_having_no_version_here_and_the_spec_loads()
+    {
+        var rig = new Rig(TargetOs.Windows, [Formula("tmux")]);
+        await rig.FindAsync("tmux");
+
+        rig.Form.SearchNote.Should().StartWith("No Windows package is clearly the same app as brew \"tmux\"");
+        await rig.Form.SearchKey(new KeyPress(Char: 'n', Ctrl: true))!;
+
+        rig.Finished.Single().Should().Be("Marked tmux as having no Windows version, in hermitcrab.yaml.");
+        var spec = SpecLoader.Parse(rig.File("hermitcrab.yaml")!);
+        spec.Diagnostics.Should().BeEmpty();
+        spec.Spec!.Items.Single().Os.Should().Equal(TargetOs.MacOS, TargetOs.Linux);
+        rig.File("configuration.dsc.yaml").Should().Be(GitOnly);
+    }
+
+    /// <summary>One marked already can still be found by hand without taking the mark off, and isn't offered the mark again.</summary>
+    [TestMethod]
+    public async Task A_marked_package_can_still_be_found_by_hand_and_is_not_offered_the_mark()
+    {
+        var spec = new SpecItem("tmux", ItemKind.Package) { Backend = PackageBackend.Brew, Os = [TargetOs.MacOS, TargetOs.Linux] };
+        var rig = new Rig(TargetOs.Windows, [Formula("tmux", spec)], spec: "items:\n  - id: tmux\n    kind: package\n    backend: brew\n    os: [macos, linux]\n");
+
+        await rig.FindAsync("tmux");
+
+        rig.Form.IsSearchingPackages.Should().BeTrue();
+        rig.Form.CanMarkNone.Should().BeFalse();
+        rig.Form.SearchNote.Should().Be("No Windows package is clearly the same app as brew \"tmux\": pick one below.");
+        rig.Form.SearchHint.Should().NotContain("^n");
+        rig.Form.SearchKey(new KeyPress(Char: 'n', Ctrl: true))!.IsCompleted.Should().BeTrue();
+        rig.Finished.Should().BeEmpty();
+    }
+
+    /// <summary>esc in a search the lookup opened closes the Add screen, since the person never saw the form; in one
+    /// they opened from a match on the form, it goes back to the match.</summary>
+    [TestMethod]
+    public async Task Esc_in_the_search_it_opened_closes_and_in_one_opened_from_a_match_goes_back_to_it()
+    {
+        var none = new Rig(TargetOs.Windows, [Formula("tmux")]);
+        await none.FindAsync("tmux");
+        none.Form.CloseSearch();
+        none.Finished.Should().Equal([(string?)null], "cancelled, with nothing to say");
+
+        var found = new Rig(TargetOs.Windows, [Cask("firefox")]);
+        await found.FindAsync("firefox");
+        found.Form.SearchPackages();
+        found.Form.CloseSearch();
+        found.Finished.Should().BeEmpty();
+        found.Form.Package!.Id.Should().Be("Mozilla.Firefox");
+    }
+
+    /// <summary>What the person does while it looks wins: a search they opened isn't replaced by a late match.</summary>
+    [TestMethod]
+    public async Task A_match_that_arrives_after_the_person_opened_the_search_is_dropped()
+    {
+        var rig = new Rig(TargetOs.Windows, [Cask("firefox")]);
+        var gate = rig.Pairs.Held["firefox"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var finding = rig.Form.FindCounterpartAsync(rig.Foreign("firefox"));
+        rig.Form.IsLookingForCounterpart.Should().BeTrue();
+        rig.Form.PackageSummary.Should().Be("looking for firefox's Windows version…");
+        rig.Form.SearchPackages();
+        gate.SetResult();
+        await finding;
+
+        rig.Form.IsLookingForCounterpart.Should().BeFalse();
+        rig.Form.Package.Should().BeNull();
+        rig.Form.IsSearchingPackages.Should().BeTrue();
+    }
+
+    /// <summary>A match that doesn't install here isn't one: on Linux, a WinGet package's cask goes to the search instead.</summary>
+    [TestMethod]
+    public async Task On_linux_a_cask_match_does_not_count_and_the_search_opens()
+    {
+        var rig = new Rig(TargetOs.Linux, [WingetItem("Mozilla.Firefox")]);
+
+        await rig.FindAsync("Mozilla.Firefox");
+
+        rig.Form.Package.Should().BeNull();
+        rig.Form.IsSearchingPackages.Should().BeTrue();
+        rig.Form.PackageQuery.Should().Be("Firefox");
+        rig.Form.SearchNote.Should().StartWith("No Linux package is clearly the same app as Mozilla.Firefox");
+    }
+}

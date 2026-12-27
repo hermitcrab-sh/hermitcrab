@@ -163,3 +163,30 @@ manifest must match the hash the index gives for it, and an id must be one a fil
 Anything that can't be read means no pair, never an error. Cut-down copies are kept beside Homebrew's, as
 `winget-index.json` and `winget-manifests.json` in `~/Library/Caches/hermitcrab/` (`~/.cache/hermitcrab/` on Linux,
 `%LOCALAPPDATA%\hermitcrab\cache` on Windows).
+
+## A repo made on another OS
+
+Clone a repo made on a Mac onto Windows and its Homebrew packages show as "can't check here": Homebrew doesn't run on
+Windows. The same goes for a WinGet package on a Mac or Linux. Each one can have this OS's version added beside it:
+
+- **`↵` then `e`, Find its Windows package…** (named for this OS). The Add screen opens and looks for it as a pair is
+  found, above. What it finds is on the form, already picked: its name, id, publisher, homepage and why it matched. It
+  goes in this OS's file for the same machines: a package from the Brewfile goes in `configuration.dsc.yaml`, one from
+  `Brewfile.work` in `configuration.work.dsc.yaml`, whatever this machine's own profile is. The original stays where it
+  is, and nothing is written until `↵`. A wrong match: `/` searches, starting from the package's plain name. When the repo
+  lists the match already, the form says which file has it, and `↵` doesn't add it twice.
+- **Nothing found:** the search opens with the plain name typed in (`tursodatabase/tap/turso` is searched as `turso`,
+  `Mozilla.Firefox` as `Firefox`), and says no package is clearly the same app: Git for Windows and Homebrew's `git`
+  have different homepages, so you pick `git` yourself. Offline, it says it couldn't look instead, since that isn't the
+  same as there being none. `esc` closes it. A match that doesn't install here doesn't count: on Linux, a WinGet package's cask.
+- **No Windows version:** `^n` in that search, or `↵` then `n` on the item (after a yes), marks the package as having
+  none, so nothing looks for it again. The mark is the item's `os` list in `hermitcrab.yaml`, which every version of
+  HermitCrab reads: a Homebrew package gets `os: [macos, linux]`, a WinGet package `os: [windows]`. A package with no entry
+  there gets one (`id`, `kind: package`, `backend`, `os`); one that has an entry keeps its other keys and comments, and an
+  `os` list already there only loses this OS. Only OSes the package's own package manager can't run on come out, so on
+  macOS and Linux (or Windows) it's checked and installed exactly as before. The detail pane then says it's marked, not
+  that anything's wrong. Like every change to the repo, it's uncommitted until `s` saves it.
+- **Look again:** once it's marked, `↵` then `n` takes the mark off: `os` goes, and the entry too when the mark was all
+  it held, leaving the file as it was. `e` still finds a version by hand without taking the mark off first.
+
+A Mac App Store app, a tap, or a cask on Linux (which Homebrew checks there) isn't offered any of this.
