@@ -35,6 +35,32 @@ public interface ITransport
 
     /// <summary>Remove the file if it exists. A missing file is not an error.</summary>
     Task DeleteFileAsync(string path, CancellationToken ct = default);
+
+    /// <summary>What is at <paramref name="path"/>, without following a link: nothing, a file, a folder, or a link (a
+    /// symbolic link, or a junction on Windows).</summary>
+    Task<PathKind> GetPathKindAsync(string path, CancellationToken ct = default) =>
+        throw new NotSupportedException("This transport cannot look at a path.");
+
+    /// <summary>The names of what's in the folder (files, folders and links, none followed), or null when it isn't a folder.</summary>
+    Task<IReadOnlyList<string>?> ListDirectoryAsync(string path, CancellationToken ct = default) =>
+        throw new NotSupportedException("This transport cannot list a folder.");
+
+    /// <summary>Remove the folder. <paramref name="recursive"/>: with everything in it, read-only files included, a link
+    /// inside it removed itself and never followed; anything that can't be removed throws, leaving the rest removed.
+    /// Otherwise only an empty folder is removed, and one with anything in it throws. A missing folder is not an error.</summary>
+    Task DeleteDirectoryAsync(string path, bool recursive, CancellationToken ct = default) =>
+        throw new NotSupportedException("This transport cannot remove a folder.");
+}
+
+/// <summary>What is at a path, as <see cref="ITransport.GetPathKindAsync"/> sees it.</summary>
+public enum PathKind
+{
+    None,
+    File,
+    Directory,
+
+    /// <summary>A symbolic link or a junction, to a file or a folder: never followed.</summary>
+    Link,
 }
 
 /// <summary>One command to run on a target. The arguments are a LIST, never a command string, so there is no
