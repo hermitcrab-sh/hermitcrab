@@ -20,7 +20,7 @@
 
   <ItemGroup>
     <!-- Real tool output captured on real machines; see each folder's README for how. -->
-    <None Include="../../docs/examples/cloud-*.yaml" Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../docs/examples/*.yaml" Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

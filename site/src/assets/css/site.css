@@ -533,6 +533,11 @@ hr {
   padding: 0;
 }
 
+.docs-nav ul ul {
+  margin-left: 0.6rem;
+  border-left: 1px solid var(--hc-neutral-800);
+}
+
 .docs-nav li a {
   display: block;
   padding: 0.25rem 0.6rem;

@@ -169,6 +169,7 @@ public sealed class PackageStageTests
     public async Task Windows_checks_and_launch_commands_parse_without_running_any_launcher()
     {
         var scripts = BuildCatalog(Fixture.Read("cloud-windows.yaml")).Where(i => i.Item.SetupWait)
+            .Concat(BuildCatalog(Fixture.Read("tailscale.yaml")).Where(i => i.Id == "Tailscale.Tailscale"))
             .SelectMany(i => new[] { i.Item.SetupCheck!, i.Item.SetupLaunch! });
         var script = string.Join('\n', scripts.Select(s =>
             $"[void][scriptblock]::Create('{s.Replace("'", "''")}')"));
@@ -278,6 +279,61 @@ public sealed class PackageStageTests
             (await local.RunAsync(request)).ExitCode.Should().Be(1);
             account.CreateSubdirectory("Projects");
             (await local.RunAsync(request)).ExitCode.Should().Be(0);
+            return true;
+        });
+    }
+
+    [TestMethod]
+    [DataRow("tailscale-app", "Running", 0, "")]
+    [DataRow("tailscale-app", "Stopped", 0, "")]
+    [DataRow("tailscale-app", "NeedsMachineAuth", 1, "approve this Mac")]
+    [DataRow("tailscale-app", "NeedsLogin", 1, "then sign in")]
+    [DataRow("tailscale-app", null, 1, "then sign in")]
+    [DataRow("Tailscale.Tailscale", "Running", 0, "")]
+    [DataRow("Tailscale.Tailscale", "Stopped", 0, "")]
+    [DataRow("Tailscale.Tailscale", "NeedsMachineAuth", 1, "approve this PC")]
+    [DataRow("Tailscale.Tailscale", "NeedsLogin", 1, "Log in")]
+    [DataRow("Tailscale.Tailscale", null, 1, "Log in")]
+    public async Task Tailscale_example_is_ready_once_signed_in_and_otherwise_says_what_to_do(string id, string? state, int exit, string says)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var check = BuildCatalog(Fixture.Read("tailscale.yaml")).Single(i => i.Id == id).Item.SetupCheck!;
+        var local = new LocalTransport();
+        await local.WithTempDirectoryAsync(async bin =>
+        {
+            // A stand-in tailscale, first on PATH: the real one is never run. No state is one that can't reach its app.
+            var cli = Path.Combine(bin, "tailscale");
+            await local.WriteFileAsync(cli, state is null ? "#!/bin/sh\nexit 1\n"
+                : $"#!/bin/sh\n[ \"$*\" = \"status --json\" ] && printf '{{\\n  \"BackendState\": \"{state}\",\\n  \"AuthURL\": \"\"\\n}}\\n'\n");
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(cli, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+
+            var request = id == "tailscale-app" ? CommandRequest.Of("/bin/sh", "-c", check)
+                : CommandRequest.Of("pwsh", "-NoProfile", "-NonInteractive", "-Command", check);
+            var run = await local.RunAsync(request with
+            {
+                Environment = new Dictionary<string, string> { ["PATH"] = $"{bin}:{Environment.GetEnvironmentVariable("PATH")}" },
+            });
+            if (run.Failure == CliFailure.NotStarted)
+            {
+                Assert.Inconclusive("The Windows example needs PowerShell.");
+            }
+
+            run.ExitCode.Should().Be(exit, run.Stderr);
+            if (says.Length == 0)
+            {
+                run.Stdout.Should().BeEmpty();
+            }
+            else
+            {
+                run.Stdout.Should().Contain(says);
+            }
             return true;
         });
     }

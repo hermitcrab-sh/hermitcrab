@@ -459,6 +459,11 @@ path case-insensitively and tells you when to use Advanced Settings or Preferenc
 It never signs in for you, moves files or writes Dropbox preferences. A different path on another
 machine needs a different expected value. A matching path does not verify that syncing has finished.
 
+For **Tailscale**, copy the entry for your OS from the [Tailscale example](examples/tailscale.yaml). Setup offers to open
+the app, you sign in there, and the check reads `tailscale status --json`. Signed in counts as set up, even while
+Tailscale is turned off. A device still waiting for a tailnet admin's approval says so. Add a `stage` and
+`setup-wait: true` when later setup needs your tailnet.
+
 A standalone `chezmoi apply` does not read HermitCrab's setup fields. A repo that needs its own action in plain
 chezmoi can use a [`run_after_` script](https://www.chezmoi.io/user-guide/use-scripts-to-perform-actions/).
 
