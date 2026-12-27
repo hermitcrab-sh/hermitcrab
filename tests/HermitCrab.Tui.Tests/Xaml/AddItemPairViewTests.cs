@@ -111,7 +111,7 @@ public sealed class AddItemPairViewTests
 
         await XamlHost.Ui(() => window.Console.Press(Key.Enter));
         await window.WaitFor(_ => rig.Transport.Files.ContainsKey("/repo/configuration.work.dsc.yaml"), "both written");
-        rig.Transport.Files["/repo/Brewfile.work"].Should().Be("cask \"firefox\"\n");
+        rig.Transport.Files["/repo/Brewfile.work"].Should().Be("cask \"firefox\" # winget: Mozilla.Firefox\n", "added as a pair, the two are linked");
         rig.Transport.Files["/repo/configuration.work.dsc.yaml"].Should().Contain("id: Mozilla.Firefox");
         SpecLoader.Parse(rig.Transport.Files["/repo/hermitcrab.yaml"]).Spec!.Items.Select(i => $"{i.Id} {i.Note} {i.Stage}").Should().Equal("firefox Browser 10", "Mozilla.Firefox Browser 10");
     }
@@ -168,7 +168,7 @@ public sealed class AddItemPairViewTests
 
         await XamlHost.Ui(() => window.Console.Type('a'));
         await window.WaitFor(_ => rig.Transport.Files.ContainsKey("/repo/configuration.work.dsc.yaml"), "both written");
-        rig.Transport.Files["/repo/Brewfile.work"].Should().Be("cask \"firefox\"\nbrew \"jq\"\n");
+        rig.Transport.Files["/repo/Brewfile.work"].Should().Be("cask \"firefox\" # winget: Mozilla.Firefox\nbrew \"jq\" # winget: jqlang.jq\n", "each added as a pair is linked");
         rig.Transport.Files["/repo/configuration.work.dsc.yaml"].Should().Contain("id: Mozilla.Firefox").And.Contain("id: jqlang.jq");
     }
 }

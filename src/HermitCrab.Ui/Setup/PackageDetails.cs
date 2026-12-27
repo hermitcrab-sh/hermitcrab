@@ -71,8 +71,8 @@ public sealed class PackageDetails(PackageHit package, TargetOs os, string pageK
     }
 
     /// <summary>The page in <paramref name="width"/> columns, its middle cut out (<see cref="AddItemViewModel.TrimMiddle"/>),
-    /// then the homepage when there's one: <c>formulae.brew.sh/formula/awscli · aws.amazon.com/cli</c>. Short of room, each
-    /// loses its middle, the homepage keeping at least half.</summary>
+    /// then the homepage when there's one: <c>formulae.brew.sh/formula/awscli · aws.amazon.com/cli</c>. Short of room, the
+    /// homepage loses its middle, and goes when too little of it would show; the page stays whole while it fits.</summary>
     public string FitLink(int width)
     {
         width = Math.Max(0, width);
@@ -93,9 +93,14 @@ public sealed class PackageDetails(PackageHit package, TargetOs os, string pageK
             return link + Separator + home;
         }
 
-        var homeRoom = Math.Min(home.Length, Math.Max(room / 2, room - link.Length));
-        return AddItemViewModel.TrimMiddle(link, room - homeRoom) + Separator + AddItemViewModel.TrimMiddle(home, homeRoom);
+        // The page is what the key opens, so it's never cut to make room: the homepage takes what's left, or goes.
+        return room - link.Length is var homeRoom && homeRoom >= MinHomepage
+            ? link + Separator + AddItemViewModel.TrimMiddle(home, homeRoom)
+            : AddItemViewModel.TrimMiddle(link, width);
     }
+
+    // Fewer columns than this and a homepage cut in its middle says too little to be worth the line.
+    private const int MinHomepage = 12;
 
     internal static string Named(PackageHit hit) => hit.Name.Equals(hit.Id, StringComparison.OrdinalIgnoreCase) ? hit.Id : $"{hit.Name} ({hit.Id})";
 
