@@ -37,9 +37,31 @@ internal static class FixCommand
         }
 
         var selected = options.All ? results : [.. results.Where(r => options.Ids.Contains(r.Id))];
-        foreach (var settled in selected.Where(r => !options.All && !r.State.IsFixable()))
+        var unanswered = Fixer.Unanswered(selected);
+        foreach (var settled in selected.Where(r => !options.All && !r.State.IsFixable() && !unanswered.Contains(r)))
         {
             Console.WriteLine($"{settled.Id} is {settled.State.Label()}: there's nothing for a fix to do. {settled.Summary}");
+        }
+
+        // A check that gave no answer isn't "nothing to fix": each is named with its reason, last, and the run exits 1.
+        int Finish(int code, bool spaced)
+        {
+            if (unanswered.Count == 0)
+            {
+                return code;
+            }
+
+            if (spaced)
+            {
+                Console.WriteLine();
+            }
+
+            foreach (var failed in unanswered)
+            {
+                Console.WriteLine($"{failed.Id} is {failed.State.Label()}: a fix can't tell what it needs. {failed.Summary}");
+            }
+
+            return 1;
         }
 
         var fixer = new Fixer();
@@ -51,6 +73,11 @@ internal static class FixCommand
 
         if (plan.IsEmpty)
         {
+            if (unanswered.Count > 0)
+            {
+                return Finish(1, spaced: false);
+            }
+
             Console.WriteLine("Nothing to fix.");
             return plan.Refused.Count > 0 ? 1 : 0;
         }
@@ -71,13 +98,13 @@ internal static class FixCommand
 
         if (options.DryRun)
         {
-            return 0;
+            return Finish(0, spaced: true);
         }
 
         if (!options.Yes && !Confirm())
         {
             Console.WriteLine("Nothing changed.");
-            return 1;
+            return Finish(1, spaced: false);
         }
 
         var outcome = await fixer.ApplyAsync(plan, workspace.Context);
@@ -100,7 +127,7 @@ internal static class FixCommand
         var recheckedIds = after.Select(r => r.Id).ToHashSet();
         await workspace.RecordAsync([.. results.Where(r => !recheckedIds.Contains(r.Id)), .. after], DateTimeOffset.UtcNow);
 
-        return outcome.Ok && after.All(r => r.State == ItemState.Ok) ? 0 : 1;
+        return Finish(outcome.Ok && after.All(r => r.State == ItemState.Ok) ? 0 : 1, spaced: true);
     }
 
     /// <summary>The Enter menu's install or fix for <paramref name="fix"/>'s items, with a terminal (the TUI's terminal pane,

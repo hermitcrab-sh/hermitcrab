@@ -69,6 +69,13 @@ public sealed class ApplicabilityTests
     }
 
     [TestMethod]
+    public void A_problem_is_drifted_missing_or_a_failed_check_and_nothing_else()
+    {
+        Enum.GetValues<ItemState>().Where(s => s.IsProblem())
+            .Should().BeEquivalentTo([ItemState.Drifted, ItemState.Missing, ItemState.CheckFailed]);
+    }
+
+    [TestMethod]
     public void An_item_for_another_profile_says_which_profile_it_is_for()
     {
         var item = Item(new SpecItem("docker-signin", ItemKind.Manual) { Profiles = ["standard"] });

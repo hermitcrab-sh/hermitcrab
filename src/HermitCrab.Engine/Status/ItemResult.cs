@@ -65,6 +65,10 @@ public static class ItemStates
 
     /// <summary>Whether a fix (<c>chezmoi apply</c>) could change this state.</summary>
     public static bool IsFixable(this ItemState state) => state is ItemState.Drifted or ItemState.Missing;
+
+    /// <summary>Whether <c>hermitcrab status</c> counts this state as something wrong, and exits 1 for it: drifted, missing,
+    /// or a check that gave no answer.</summary>
+    public static bool IsProblem(this ItemState state) => state is ItemState.Drifted or ItemState.Missing or ItemState.CheckFailed;
 }
 
 /// <summary>One item's verdict.</summary>

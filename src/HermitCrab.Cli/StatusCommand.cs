@@ -44,7 +44,7 @@ internal static class StatusCommand
             WriteText(workspace, results);
         }
 
-        return results.Any(r => r.State is ItemState.Drifted or ItemState.Missing or ItemState.CheckFailed) ? 1 : 0;
+        return results.Any(r => r.State.IsProblem()) ? 1 : 0;
     }
 
     /// <summary>Load the workspace, printing its diagnostics to stderr. Null when it can't be loaded. With
