@@ -2,6 +2,7 @@ using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Folders;
 using HermitCrab.Engine.Processes;
+using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Toolchains;
@@ -135,12 +136,16 @@ public sealed class Fixer
     public async Task<FixPlan> PlanAsync(IEnumerable<ItemResult> results, CheckContext context, CancellationToken ct = default)
     {
         var fixable = results.Where(r => r.State.IsFixable()).ToList();
+
+        // A built-in administrator setting is never fixed here, nor its script looked for: only its own yes elevates reg.exe.
+        List<ItemResult> elevated = [.. fixable.Where(r => MachineSetting.Matches(r.Item.Item, context.Target.Os)).Select(r => Refuse(r, MachineSetting.OnlyItsOwnYes))];
+        fixable.RemoveAll(r => MachineSetting.Matches(r.Item.Item, context.Target.Os));
         if (context.DisabledBackends.Contains(BackendSwitches.Chezmoi))
         {
-            return new FixPlan([], [.. fixable.Select(r => Refuse(r, "chezmoi is turned off in Settings › Backends, and every fix runs through it."))]);
+            return new FixPlan([], [.. elevated, .. fixable.Select(r => Refuse(r, "chezmoi is turned off in Settings › Backends, and every fix runs through it."))]);
         }
 
-        var refused = new List<ItemResult>();
+        var refused = new List<ItemResult>(elevated);
         var actions = new List<FixAction>();
 
         foreach (var dotfile in fixable.Where(r => r.Item.Kind == ItemKind.Dotfile))

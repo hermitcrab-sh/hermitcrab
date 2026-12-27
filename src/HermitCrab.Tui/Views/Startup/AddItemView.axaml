@@ -446,7 +446,7 @@
       <TextBlock Classes="value" Text="Write your own" IsVisible="{Binding ShowsEditableSetting}" />
       <StackPanel IsVisible="{Binding ShowsMachineSetting}">
         <TextBlock Foreground="{DynamicResource Hc.Accent200}" Text="{Binding MachineTitle}" />
-        <TextBlock Classes="wrap" Text="This affects all users. Adding it records a check only. Press Enter on the saved item to apply or undo with administrator approval." />
+        <TextBlock Classes="wrap" Text="This affects all users. Adding it records a check only. Press f on the saved item to set it with administrator approval; its Enter menu has undo." />
       </StackPanel>
 
       <StackPanel IsVisible="{Binding ShowsId}">

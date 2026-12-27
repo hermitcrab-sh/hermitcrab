@@ -46,4 +46,33 @@ public sealed class AddItemSettingsViewTests
         screen.Find("on this PC.").Should().NotBeNull();
         screen.Find("Administrator approval").Should().NotBeNull();
     }
+
+    /// <summary>Widgets' description says Group Policy can set it when Windows won't let apps, and still fits its two lines.</summary>
+    [TestMethod]
+    public async Task Widgets_advice_names_group_policy_within_its_two_lines_at_80_columns()
+    {
+        var rig = StatusRig.Build();
+        var target = rig.Transport;
+        target.Target = target.Target with { Os = TargetOs.Windows };
+        target.Expect("pwsh", [], Results.Ok("windows-widgets\r\n"));
+        var workspace = new HermitCrab.Engine.Workspace(rig.Workspace.Context with { Target = target.Target }, [], []);
+        var form = new AddItemViewModel(new RepoActions(workspace), _ => { });
+        await using var window = await XamlHost.OpenContent(() =>
+        {
+            var view = new AddItemView();
+            view.Show(form);
+            return view;
+        }, form, 80, 24);
+
+        await XamlHost.Ui(() =>
+        {
+            form.Browse();
+            form.Query = "widgets blocked";
+        });
+
+        var screen = await window.WaitFor("Widgets · Blocked");
+        await window.WaitFor("Group Policy can.");
+        screen.Find("Windows 11 Pro or higher.").Should().NotBeNull();
+    }
 }
+

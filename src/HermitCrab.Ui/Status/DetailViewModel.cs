@@ -6,6 +6,7 @@ using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Fix;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Search;
+using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Toolchains;
@@ -98,9 +99,36 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
             _ = LoadPagesAsync(item, loading.Token);
         }
 
-        if (item is not { IsFixable: true, Result: { } result })
+        // While its own fix runs, the item's progress says what's happening; what a fix would do waits for the next look.
+        if (item is not { IsFixable: true, Result: { } result } || item.Fix is { IsActive: true })
         {
             return;
+        }
+
+        // A built-in administrator setting has no script: only f's own question sets it.
+        if (MachineSetting.Matches(item.Item.Item, workspace.Context.Target.Os))
+        {
+            ui.Post(() =>
+            {
+                if (!loading.IsCancellationRequested)
+                {
+                    FixPath = AdministratorFix;
+                }
+            });
+            return;
+        }
+
+        // Working out the fix, and the diff, read chezmoi's state, which a running chezmoi apply holds locked.
+        if (WaitForFixes is { } wait)
+        {
+            try
+            {
+                await wait(loading.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
         }
 
         await LoadFixPathAsync(result, loading.Token).ConfigureAwait(false);
@@ -141,6 +169,13 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
     /// known only because nothing has cached it (<see cref="ItemPages.WantsBrewIndex"/>); then the homepage is filled in
     /// for the item if it's still the one shown. Null, as in tests, fetches nothing.</summary>
     public BrewIndexWarmer? BrewIndex { get; set; }
+
+    /// <summary>What fixing a built-in administrator setting does, as its fix line says it.</summary>
+    public const string AdministratorFix = "f asks Windows for administrator approval, then reg.exe sets it for all users.";
+
+    /// <summary>Returns once no fix is planned, waiting or running (<see cref="StatusViewModel.WhenFixesIdleAsync"/>); null
+    /// waits for nothing.</summary>
+    internal Func<CancellationToken, Task>? WaitForFixes { get; init; }
 
     // What only asking tells: a WinGet package's homepage (winget show), a formula's own homepage. `warm` lets a miss
     // for want of Homebrew's index start fetching it, and look again once it's here.

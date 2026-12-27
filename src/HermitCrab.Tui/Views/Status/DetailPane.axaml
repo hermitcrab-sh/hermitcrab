@@ -1,5 +1,5 @@
 <!-- [4] <item>: the selected item's facts (state in its colour), its note, what its check said and what a fix would
-     do; or, for a selected group, what F would do to it. A ScrollViewer that takes focus and scrolls itself (↑↓ j/k PgUp/PgDn), with
+     do, and a fix of it while it runs and how it ended; or, for a selected group, what F would do to it. A ScrollViewer that takes focus and scrolls itself (↑↓ j/k PgUp/PgDn), with
      where it is in the caption (Controls/ScrollCaption). -->
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -7,6 +7,7 @@
              xmlns:st="clr-namespace:HermitCrab.Ui.Status;assembly=HermitCrab.Ui"
              xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
              xmlns:hs="clr-namespace:HermitCrab.Tui.Styles"
+             xmlns:vs="clr-namespace:HermitCrab.Tui.Views.Status"
              x:Class="HermitCrab.Tui.Views.Status.DetailPane"
              x:DataType="sh:ShellViewModel">
   <hc:Pane Name="Frame" Title="{Binding Status.Selected, Converter={x:Static hs:ValueConverters.DetailTitle}}"
@@ -61,6 +62,10 @@
                 <TextBlock Classes="note wrap" Text="{Binding Note}" />
               </DockPanel>
               <TextBlock Margin="0,1,0,0" Classes="value wrap" Text="{Binding Summary}" />
+              <!-- A fix of it: what's happening, or how it ended (Views/Status/FixProgressView). -->
+              <Panel Margin="0,1,0,0" IsVisible="{Binding Fix, Converter={x:Static ObjectConverters.IsNotNull}}">
+                <vs:FixProgressView DataContext="{Binding Fix}" />
+              </Panel>
               <DockPanel Margin="0,1,0,0"
                          IsVisible="{Binding $parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.FixPath, Converter={x:Static ObjectConverters.IsNotNull}}">
                 <TextBlock DockPanel.Dock="Left" Classes="key" Text="fix: " />

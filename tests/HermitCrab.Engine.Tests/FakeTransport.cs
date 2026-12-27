@@ -86,13 +86,32 @@ internal sealed class FakeTransport : ITransport
 
     public Task<TargetInfo> DescribeAsync(CancellationToken ct = default) => Task.FromResult(Target);
 
+    /// <summary>Answer commands matching <paramref name="match"/> only when the task <paramref name="result"/> hands back
+    /// completes: a command held open, as a long <c>chezmoi apply</c> is, so a test can see what shows while it runs.
+    /// Checked before the other rules, the latest first. Nothing is streamed for it: the test prints through the request's
+    /// <see cref="CommandRequest.OnOutputLine"/> itself, while it holds the command open.</summary>
+    public FakeTransport Hold(Func<CommandRequest, bool> match, Func<CommandRequest, Task<CliResult>> result)
+    {
+        lock (_gate) { _held.Add((match, result)); }
+        return this;
+    }
+
+    private readonly List<(Func<CommandRequest, bool> Match, Func<CommandRequest, Task<CliResult>> Result)> _held = [];
+
     public Task<CliResult> RunAsync(CommandRequest request, CancellationToken ct = default)
     {
         Func<CommandRequest, CliResult>? matched = null;
+        Func<CommandRequest, Task<CliResult>>? held = null;
         lock (_gate)
         {
             _calls.Add(request);
+            held = _held.LastOrDefault(r => r.Match(request)).Result;
             matched = _rules.FirstOrDefault(r => r.Match(request)).Result;
+        }
+
+        if (held is not null)
+        {
+            return held(request);
         }
 
         var result = matched?.Invoke(request) ?? Results.Fail($"FakeTransport had no rule for `{request}`");

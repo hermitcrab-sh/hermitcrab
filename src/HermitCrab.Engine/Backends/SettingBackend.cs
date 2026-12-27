@@ -50,8 +50,10 @@ public sealed class SettingBackend : IBackend
         return result.Failure switch
         {
             CliFailure.None => new ItemResult(item, ItemState.Ok, "The check passed.") { Detail = detail },
+            // A built-in administrator setting is drifted, and waits on an administrator's approval, as official Python's
+            // MSI does: setup names it without failing, and only its own yes in HermitCrab sets it.
             CliFailure.ExitCode when result.ExitCode == 1 && MachineSetting.Matches(item.Item, context.Target.Os) =>
-                new ItemResult(item, ItemState.Manual, "On the Windows desktop, press Enter and choose Apply as administrator.") { Detail = detail },
+                new ItemResult(item, ItemState.Drifted, MachineSetting.NotInPlace) { Detail = detail, NeedsPerson = PersonNeeded.Administrator },
             CliFailure.ExitCode => new ItemResult(item, ItemState.Drifted,
                 BackendResults.FirstLine(output) is { Length: > 0 } said
                     ? $"The check exited {result.ExitCode}: {said}"

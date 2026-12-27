@@ -1234,6 +1234,36 @@ public sealed class SetupRunTests
         host.Said.Should().NotContain(s => s.StartsWith("  left:", StringComparison.Ordinal));
     }
 
+    /// <summary>A built-in administrator setting not in place is drifted, waiting on an administrator, as Python's
+    /// installer is: setup names it and doesn't fail, and never sets it, even on the Windows desktop. Only its own yes in
+    /// HermitCrab does.</summary>
+    [TestMethod]
+    public async Task An_administrator_setting_not_in_place_waits_on_a_person_and_setup_never_sets_it()
+    {
+        var choice = TweakCatalog.LibraryFor(Engine.Transport.TargetOs.Windows).Single(t => t.Id == "windows-widgets-blocked");
+        var transport = new FakeTransport
+        {
+            Target = new Engine.Transport.TargetInfo(Engine.Transport.TargetOs.Windows, "Windows 11 Pro", "x64", "winbox", "tester",
+                @"C:\Users\tester", Engine.Transport.SessionKind.Desktop, "On the desktop."),
+        }
+            .Expect(c => c.Arguments.LastOrDefault() == choice.Check, Results.Fail(""))
+            .Expect(c => c.Arguments.Contains("managed"), Results.Ok(""))
+            .Expect(c => c.Arguments.Contains("dump"), Results.Ok("{}"))
+            .Expect(c => c.Arguments.Contains("status"), Results.Ok(""))
+            .Expect(c => c.Arguments.Contains("apply"), Results.Ok());
+        var widgets = Item(new SpecItem("widgets", ItemKind.Setting) { Tweak = choice.Id, Check = choice.Check });
+        var workspace = new Workspace(Context(transport), [widgets], [], checker: new Checker([new SettingBackend()]));
+        var host = new Host(mayAsk: false, terminal: false);
+
+        var code = await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions(Yes: true));
+
+        code.Should().Be(SetupRun.Done);
+        host.Said.Should().Contain($"  needs an administrator: widgets. Can't fix: {MachineSetting.OnlyItsOwnYes}");
+        host.Said.Should().NotContain(s => s.StartsWith("  left:", StringComparison.Ordinal));
+        transport.Calls.Should().NotContain(c => c.Executable.Contains("reg", StringComparison.OrdinalIgnoreCase)
+            || c.Arguments.Any(a => a.Contains("reg.exe", StringComparison.OrdinalIgnoreCase)), "nothing is elevated: no script sets it, and reg.exe runs only after its own yes");
+    }
+
     [TestMethod]
     public async Task An_ordinary_missing_item_beside_it_still_exits_1()
     {

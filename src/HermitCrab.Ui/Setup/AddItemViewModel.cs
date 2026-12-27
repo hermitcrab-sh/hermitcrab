@@ -168,7 +168,7 @@ public sealed partial class AddItemViewModel : ObservableObject
         [
             new(this, ItemKind.Package, "Found by searching, then written to the repo's package list; f installs it."),
             new(this, ItemKind.Toolchain, "A runtime and who installs it. The rest of the repo is written to match; f installs it."),
-            new(this, ItemKind.Setting, OnWindows ? "Windows only. Administrator choices require approval from the item's Enter menu."
+            new(this, ItemKind.Setting, OnWindows ? "Windows only. f sets it; an administrator choice asks Windows for approval first."
                 : $"{OsName} only. Set becomes a chezmoi script: f runs it, and so does chezmoi apply."),
             new(this, ItemKind.Folder, "Windows only: Documents, Downloads and the rest somewhere else; f moves them."),
             new(this, ItemKind.Manual, "A step only you can do, ticked off per machine."),
@@ -388,7 +388,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     public bool HasSelectedTweak => SelectedTweak is not null;
 
     public string? SelectionSet => SelectedTweak?.MachineSlot is not null
-        ? "All users · Administrator approval required. Apply or undo from the item's Enter menu."
+        ? "All users · Administrator approval required. Press f on the saved item to set it; its Enter menu has undo."
         : SelectedTweak?.Set;
 
     public string? SelectionAdvice => SelectedTweak is { } tweak ? WindowsSetting.For(tweak)?.Advice ?? tweak.Description : null;
