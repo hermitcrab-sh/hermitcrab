@@ -62,7 +62,7 @@ public sealed partial class StatusViewModel : ObservableObject
             _byItem[item.Item] = item;
         }
 
-        Detail = new DetailViewModel(workspace, ui, clock);
+        Detail = new DetailViewModel(workspace, ui, clock) { WaitForFixes = WhenFixesIdleAsync };
         Repo = new RepoTreeViewModel(this);
         if (WindowsAppCleanup.Supported(workspace))
         {
@@ -270,7 +270,18 @@ public sealed partial class StatusViewModel : ObservableObject
     /// <summary><c>checked 12s ago</c>. The view calls <see cref="RefreshClock"/> every second or so.</summary>
     public string CheckedAgo => _workspace.Context.Fleet.CheckedAt is null ? "never checked" : $"checked {Ago(_workspace.Context.Fleet.CheckedAt)}";
 
-    public void RefreshClock() => OnPropertyChanged(nameof(CheckedAgo));
+    /// <summary>Brings the times up to date: <see cref="CheckedAgo"/>, and how long each running fix has run.</summary>
+    public void RefreshClock()
+    {
+        OnPropertyChanged(nameof(CheckedAgo));
+        foreach (var item in Items)
+        {
+            if (item.Fix is { Stage: FixStage.Fixing, Since: { } since } running)
+            {
+                item.Fix = running with { Text = Running(since) };
+            }
+        }
+    }
 
     public int CountOf(DisplayGroup group) => Groups.First(g => g.Group == group).Count;
 
@@ -521,12 +532,26 @@ public sealed partial class StatusViewModel : ObservableObject
     {
         var cleanup = which is null ? Cleanup?.RefreshAsync(ct: ct) : null;
         var targets = which ?? Items;
+        long run;
+        lock (_latestGate)
+        {
+            run = ++_checks;
+            foreach (var item in targets)
+            {
+                _lastCheck[item.Item] = run;
+            }
+        }
+
         _ui.Post(() =>
         {
             IsChecking = true;
             foreach (var item in targets)
             {
                 item.IsBusy = true;
+                if (item.Fix is { IsActive: false })
+                {
+                    item.Fix = null;   // how the last fix ended stands until the item's next check
+                }
             }
         });
 
@@ -536,13 +561,24 @@ public sealed partial class StatusViewModel : ObservableObject
             {
                 lock (_latestGate)
                 {
+                    if (_lastCheck[result.Item] != run)
+                    {
+                        continue;   // a check started since has this item: its answer is the newer one
+                    }
+
                     _latest[result.Item] = result;
                 }
 
                 _ui.Post(() =>
                 {
+                    var item = _byItem[result.Item];
+                    if (item.Fix is { IsActive: false })
+                    {
+                        item.Fix = null;   // a fix that ended while this check ran was judged from an older answer
+                    }
+
                     Apply(result);
-                    _byItem[result.Item].IsBusy = false;
+                    item.IsBusy = false;
                 });
             }
 
@@ -565,7 +601,7 @@ public sealed partial class StatusViewModel : ObservableObject
             _ui.Post(() =>
             {
                 IsChecking = false;
-                foreach (var item in targets)
+                foreach (var item in targets.Where(i => Latest(i, run)))
                 {
                     item.IsBusy = false;
                 }
@@ -575,6 +611,19 @@ public sealed partial class StatusViewModel : ObservableObject
         }
 
         AfterCheckNotInSetup(which);
+    }
+
+    // Which check last started for each item. A check still running when a newer one covers the item (a whole-machine
+    // check, say, while a fix's recheck runs) would otherwise land its older answer last, and the row would show it.
+    private readonly Dictionary<CatalogItem, long> _lastCheck = new(ReferenceEqualityComparer.Instance);
+    private long _checks;
+
+    private bool Latest(ItemViewModel item, long run)
+    {
+        lock (_latestGate)
+        {
+            return _lastCheck[item.Item] == run;
+        }
     }
 
     public Task RecheckSelectedAsync() =>
@@ -656,9 +705,10 @@ public sealed partial class StatusViewModel : ObservableObject
 
     // ── Fixes ────────────────────────────────────────────────────────────────────────────────────────────
 
-    /// <summary><c>f</c>: fix the selected item now.</summary>
+    /// <summary><c>f</c>: fix the selected item now. On an item a fix can't help, it says why, on the item and in the
+    /// message line.</summary>
     public Task FixSelectedAsync() =>
-        SelectedItem is { } item ? FixAsync([item]) : Task.CompletedTask;
+        SelectedItem is { } item ? FixAsync([item], named: true) : Task.CompletedTask;
 
     /// <summary><c>F</c>: fix every item in <paramref name="group"/> (the Items list's selected group when null).</summary>
     /// <remarks>A drifted dotfile has edits on disk that the fix overwrites, so a group holding one asks first,
@@ -678,8 +728,9 @@ public sealed partial class StatusViewModel : ObservableObject
             : FixAsync(items);
     }
 
-    /// <summary>Fix these items now (the command line's <c>:fix id…</c>), without asking.</summary>
-    public Task FixItemsAsync(IEnumerable<ItemViewModel> items) => FixAsync([.. items]);
+    /// <summary>Fix these items now (the command line's <c>:fix id…</c>, the Enter menu's fix), without asking.
+    /// <paramref name="named"/>: the person named each one, so one a fix can't help says why, as <c>f</c> does.</summary>
+    public Task FixItemsAsync(IEnumerable<ItemViewModel> items, bool named = true) => FixAsync([.. items], named);
 
     /// <summary><c>⇧A</c>: fix everything fixable, after a yes when "Confirm before Fix all" is on.</summary>
     public async Task FixAllAsync()
@@ -694,17 +745,32 @@ public sealed partial class StatusViewModel : ObservableObject
         await ConfirmAsync(fixable, "Fix all").ConfigureAwait(false);
     }
 
-    // Work out the plan and the dry run, and wait for a yes.
+    // Work out the plan and the dry run, in the fixes' turn (both read chezmoi's state), and wait for a yes.
     private async Task ConfirmAsync(IReadOnlyList<ItemViewModel> items, string title)
     {
-        var plan = await PlanAsync(items).ConfigureAwait(false);
-        if (plan.IsEmpty)
+        var wanted = Claim(items, named: false, out var leftOut);
+        if (wanted.Count == 0)
         {
             return;
         }
 
-        var preview = await new Fixer().PreviewAsync(plan, _workspace.Context).ConfigureAwait(false);
-        _ui.Post(() => PendingFix = new FixConfirmation(plan, ToolText.Printable(preview), items) { Title = title });
+        var plan = new FixPlan([], []);
+        var preview = "";
+        await QueueAsync(wanted, FixStage.Planning, async () =>
+        {
+            plan = await PlanAsync(wanted, show: true).ConfigureAwait(false);
+            if (!plan.IsEmpty)
+            {
+                preview = await new Fixer().PreviewAsync(plan, _workspace.Context).ConfigureAwait(false);
+            }
+        }).ConfigureAwait(false);
+
+        if (!plan.IsEmpty)
+        {
+            _ui.Post(() => PendingFix = new FixConfirmation(plan, ToolText.Printable(preview), wanted) { Title = title });
+        }
+
+        StillLeftOut(leftOut);
     }
 
     public async Task ConfirmFixAsync()
@@ -715,7 +781,20 @@ public sealed partial class StatusViewModel : ObservableObject
         }
 
         _ui.Post(() => PendingFix = null);
-        await ApplyAsync(pending.Plan).ConfigureAwait(false);
+        var fixing = Claim([.. pending.Plan.Actions.SelectMany(a => a.Items).Distinct().Select(i => _byItem[i])], named: false);
+        if (fixing.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await QueueAsync(fixing, null, () => ApplyAsync(pending.Plan)).ConfigureAwait(false);
+        }
+        finally
+        {
+            RefreshDetail(fixing);
+        }
     }
 
     public void CancelFix() => PendingFix = null;
@@ -751,62 +830,469 @@ public sealed partial class StatusViewModel : ObservableObject
         });
     }
 
-    private async Task FixAsync(IReadOnlyList<ItemViewModel> items)
+    private async Task FixAsync(IReadOnlyList<ItemViewModel> items, bool named = false)
     {
-        var plan = await PlanAsync(items).ConfigureAwait(false);
-        if (!plan.IsEmpty)
+        var wanted = Claim(items, named, out var leftOut);
+        if (wanted.Count == 0)
         {
-            await ApplyAsync(plan).ConfigureAwait(false);
+            return;
+        }
+
+        try
+        {
+            await QueueAsync(wanted, FixStage.Planning, async () =>
+            {
+                var plan = await PlanAsync(wanted, show: true).ConfigureAwait(false);
+                if (!plan.IsEmpty)
+                {
+                    await ApplyAsync(plan).ConfigureAwait(false);
+                }
+            }).ConfigureAwait(false);
+        }
+        finally
+        {
+            RefreshDetail(wanted);
+            StillLeftOut(leftOut);
         }
     }
 
-    private async Task<FixPlan> PlanAsync(IReadOnlyList<ItemViewModel> items)
+    // The fix's own last word would hide which settings it left for f: say them after it.
+    private void StillLeftOut(string? leftOut) => _ui.Post(() =>
     {
-        var results = items.Where(i => i.IsFixable).Select(i => i.Result!).ToList();
-        if (results.Count == 0)
+        if (leftOut is not null && Message != leftOut)
+        {
+            Say(Message is { Length: > 0 } said ? $"{said} {leftOut}" : leftOut, MessageTone);
+        }
+    });
+
+    /// <param name="show">The plan is a fix's: each item says it's being planned, and a refused one says why on itself.</param>
+    private async Task<FixPlan> PlanAsync(IReadOnlyList<ItemViewModel> items, bool show = false)
+    {
+        var fixable = items.Where(i => i.IsFixable).ToList();
+        if (fixable.Count == 0)
         {
             _ui.Post(() => Message = "Nothing to fix there.");
             return new FixPlan([], []);
         }
 
-        var plan = await new Fixer().PlanAsync(results, _workspace.Context).ConfigureAwait(false);
+        if (show)
+        {
+            Show(fixable, FixStage.Planning);
+        }
+
+        var plan = await new Fixer().PlanAsync([.. fixable.Select(i => i.Result!)], _workspace.Context).ConfigureAwait(false);
+        var hint = show ? TerminalFixHint?.Invoke() : null;
+        var withTerminal = hint is not null && plan.Refused.Count > 0
+            ? await FixableWithTerminalAsync(plan.Refused).ConfigureAwait(false)
+            : [];
         if (plan.Refused.Count > 0)
         {
             _ui.Post(() =>
             {
+                string? first = null;
                 foreach (var refused in plan.Refused)
                 {
                     Log.Append($"{refused.Id}: {refused.Summary}");
+                    var terminal = withTerminal.Contains(refused.Item);
+                    var why = terminal ? $"{refused.Summary} {hint}" : refused.Summary;
+                    first ??= why;
+                    if (show)
+                    {
+                        _byItem[refused.Item].Fix = new FixProgress(FixStage.CantFix, why) { InTerminal = terminal };
+                    }
                 }
 
                 Message = plan.IsEmpty
-                    ? plan.Refused[0].Summary
-                    : $"{plan.Refused.Count} item(s) can't be fixed; see the Log.";
+                    ? first
+                    : $"{plan.Refused.Count} item(s) can't be fixed; each says why, and so does the Log.";
             });
         }
 
         return plan;
     }
 
+    // Of the refused items, the ones a fix with a terminal would do: an installer that asks for a password.
+    private async Task<HashSet<CatalogItem>> FixableWithTerminalAsync(IReadOnlyList<ItemResult> refused)
+    {
+        var plan = await new Fixer { WithTerminal = true }
+            .PlanAsync([.. refused.Select(r => _byItem[r.Item].Result!)], _workspace.Context).ConfigureAwait(false);
+        return new HashSet<CatalogItem>(plan.Actions.SelectMany(a => a.Items), ReferenceEqualityComparer.Instance);
+    }
+
     private async Task ApplyAsync(FixPlan plan)
     {
         var fixing = plan.Actions.SelectMany(a => a.Items).Distinct().Select(i => _byItem[i]).ToList();
+        var since = _clock.GetUtcNow();
         _ui.Post(() =>
         {
             foreach (var item in fixing)
             {
-                item.IsBusy = true;
+                item.Fix = new FixProgress(FixStage.Fixing, Running(since)) { Since = since };
             }
 
             Log.Append($"── chezmoi apply: {string.Join(", ", fixing.Select(i => i.Id))} ──");
+            Message = $"Fixing {Names(fixing)}: chezmoi apply is running. The Log (L) has its output.";
         });
 
-        var outcome = await _workspace.ApplyFixAsync(plan, line => _ui.Post(() => Log.Append(line))).ConfigureAwait(false);
-        _ui.Post(() => Message = outcome.Summary);
+        var outcome = await _workspace.ApplyFixAsync(plan, line => _ui.Post(() =>
+        {
+            Log.Append(line);
+            // The Log's own rows, without the blank ones.
+            foreach (var row in ToolText.Clean(line.Replace("\r\n", "\n")).Split('\n').Where(r => r.Trim().Length > 0))
+            {
+                foreach (var item in fixing)
+                {
+                    if (item.Fix is { Stage: FixStage.Fixing } running)
+                    {
+                        item.Fix = running.WithLine(row);
+                    }
+                }
+            }
+        })).ConfigureAwait(false);
+        var took = _clock.GetUtcNow() - since;
+        _ui.Post(() =>
+        {
+            foreach (var item in fixing)
+            {
+                item.Fix = new FixProgress(FixStage.Checking, $"chezmoi apply {(outcome.Ok ? "finished" : "failed")}. Checking it again…")
+                {
+                    Output = item.Fix?.Output ?? [],
+                };
+            }
+        });
 
         // chezmoi succeeding isn't the machine matching: check the fixed items again.
         await CheckAsync(fixing).ConfigureAwait(false);
+        _ui.Post(() => Ended(fixing, "chezmoi apply", outcome.Ok ? null : outcome.Summary, took));
     }
+
+    // How each item's fix ended, from its check after what ran (chezmoi apply, reg.exe), which failed when there's a
+    // failure: what the detail keeps until the item's next check or fix.
+    private void Ended(IReadOnlyList<ItemViewModel> fixing, string ran, string? failure, TimeSpan took)
+    {
+        foreach (var item in fixing)
+        {
+            item.Fix = (Ok: item.Group == DisplayGroup.Ok, failure) switch
+            {
+                (true, null) => new FixProgress(FixStage.Fixed, $"Fixed: {ran} finished in {Took(took)}, and it checks ok."),
+                (true, _) => new FixProgress(FixStage.Fixed, $"It checks ok now. {failure}"),
+                (false, null) => new FixProgress(FixStage.StillWrong, $"{ran} finished, but {StillWrong(item)}"),
+                _ => new FixProgress(FixStage.Failed, failure!) { Output = item.Fix?.Output ?? [] },
+            };
+        }
+
+        var still = fixing.Where(i => i.Fix?.Stage == FixStage.StillWrong).ToList();
+        if (failure is not null)
+        {
+            Say(failure, MessageTone.Failed);
+        }
+        else if (still.Count == 0)
+        {
+            Say($"Fixed {Names(fixing)}.", MessageTone.Ok);
+        }
+        else
+        {
+            Message = $"{ran} finished, but {Names(still)} {(still.Count == 1 ? "isn't" : "aren't")} right yet.";
+        }
+    }
+
+    /// <summary>A built-in administrator setting's fix, after its own yes (the Enter menu's question, which <c>f</c> opens
+    /// too): Windows' approval and reg.exe, through <paramref name="execute"/>, then a check, shown on the item as any fix
+    /// is. Not behind chezmoi's turn: Windows' prompt comes when the person said yes.</summary>
+    public Task FixAsAdministratorAsync(ItemViewModel item, Func<Task<SetupResult>> execute) => AdministratorFixAsync(item, execute, null);
+
+    /// <summary><c>f</c> on a built-in administrator setting with nothing to run (<paramref name="plan"/> says why: already
+    /// in that state, a saved value it can't read): its row may be out of date, so it's checked again, with the reason.</summary>
+    public Task FixAsAdministratorAsync(ItemViewModel item, MachineSettingPlan plan) => AdministratorFixAsync(item, null, plan);
+
+    // Whatever happened (set, refused by the person or by Windows, not kept, changed since the question, nothing to run,
+    // an exception), the item is checked again before its outcome is said: only the check says where it stands.
+    private async Task AdministratorFixAsync(ItemViewModel item, Func<Task<SetupResult>>? execute, MachineSettingPlan? nothingToRun)
+    {
+        lock (_fixGate)
+        {
+            if (_queued.Contains(item))
+            {
+                _ui.Post(() => Message = $"{item.Id} is already being fixed.");
+                return;
+            }
+        }
+
+        try
+        {
+            await QueueAsync([item], null, async () =>
+            {
+                var since = _clock.GetUtcNow();
+                SetupResult result;
+                if (execute is null)
+                {
+                    result = nothingToRun!.InPlace ? new(null, nothingToRun.What) : new(nothingToRun.What);
+                }
+                else
+                {
+                    _ui.Post(() =>
+                    {
+                        item.Fix = new FixProgress(FixStage.Fixing, "Asking Windows for administrator approval; then reg.exe sets it for all users.");
+                        Message = $"Fixing {item.Id}: Windows asks for administrator approval.";
+                    });
+                    try
+                    {
+                        result = await execute().ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        result = new($"reg.exe didn't finish: {ToolText.Clean(ex.Message)}");
+                    }
+                }
+
+                var took = _clock.GetUtcNow() - since;
+                _ui.Post(() => item.Fix = new FixProgress(FixStage.Checking,
+                    $"{(execute is null ? "Nothing ran" : result.Ok ? "reg.exe finished" : "It wasn't set")}. Checking it again…"));
+                await CheckAsync([item]).ConfigureAwait(false);
+                _ui.Post(() =>
+                {
+                    if (nothingToRun is { InPlace: true })
+                    {
+                        NothingRan(item, nothingToRun.What);
+                    }
+                    else
+                    {
+                        Ended([item], "reg.exe", result.Problem, took);
+                    }
+                });
+            }, inTurn: false).ConfigureAwait(false);
+        }
+        finally
+        {
+            RefreshDetail([item]);
+        }
+    }
+
+    // The registry already held the value: fine if the check agrees (the row was out of date), else say both.
+    private void NothingRan(ItemViewModel item, string why)
+    {
+        if (item.Group == DisplayGroup.Ok)
+        {
+            item.Fix = new FixProgress(FixStage.Fixed, $"It checks ok: {why[..^1]}, so nothing ran.");
+            Say($"{item.Id} checks ok: nothing needed to change.", MessageTone.Ok);
+            return;
+        }
+
+        item.Fix = new FixProgress(FixStage.StillWrong, $"Nothing ran: {why[..^1]}, but {StillWrong(item)}");
+        Message = $"Nothing ran for {item.Id}, but it isn't right yet.";
+    }
+
+    private static string StillWrong(ItemViewModel item) => item.Group switch
+    {
+        DisplayGroup.Drifted => $"it's still drifted: {item.Summary}",
+        DisplayGroup.Missing => $"it's still missing: {item.Summary}",
+        DisplayGroup.CantCheck => $"its check gave no answer: {item.Summary}",
+        DisplayGroup.Manual => $"it still needs a person: {item.Summary}",
+        _ => "it wasn't checked again.",
+    };
+
+    // ── One fix at a time ────────────────────────────────────────────────────────────────────────────────
+
+    private readonly Lock _fixGate = new();
+    private readonly HashSet<ItemViewModel> _queued = new(ReferenceEqualityComparer.Instance);
+    private Task _fixTail = Task.CompletedTask;
+
+    /// <summary>Where the Enter menu's fix with a terminal runs, said as a refused item's way out: <c>↵ f fixes it in a
+    /// terminal pane here.</c> Null when the host has none.</summary>
+    public Func<string>? TerminalFixHint { get; set; }
+
+    // The items a fix asked for takes on: fixable, and not already being planned, waiting or fixed, so asking again
+    // does nothing more. An item the person named that a fix can't help says why, on itself and in the message line. A
+    // built-in administrator setting is left out, on itself and in words: only its own yes sets it.
+    private List<ItemViewModel> Claim(IReadOnlyList<ItemViewModel> items, bool named) => Claim(items, named, out _);
+
+    private List<ItemViewModel> Claim(IReadOnlyList<ItemViewModel> items, bool named, out string? leftOut)
+    {
+        List<ItemViewModel> wanted, already;
+        lock (_fixGate)
+        {
+            wanted = [.. items.Where(i => i.IsFixable && !_queued.Contains(i))];
+            already = [.. items.Where(_queued.Contains)];
+        }
+
+        var elevated = wanted.Where(NeedsAdministrator).ToList();
+        wanted.RemoveAll(NeedsAdministrator);
+        leftOut = elevated.Count switch
+        {
+            0 => null,
+            1 => $"{elevated[0].Id} needs administrator approval: press f on it.",
+            var n => $"{n} settings need administrator approval: press f on each one.",
+        };
+        if (leftOut is { } note)
+        {
+            _ui.Post(() =>
+            {
+                foreach (var item in elevated)
+                {
+                    item.Fix = new FixProgress(FixStage.CantFix, $"Can't fix: {MachineSetting.OnlyItsOwnYes}");
+                }
+
+                Message = note;
+            });
+        }
+
+        List<(ItemViewModel Item, string Why)> cant = named ? [.. items.Where(i => !i.IsFixable && !already.Contains(i)).Select(i => (i, WhyNot(i)))] : [];
+        if (cant.Count > 0)
+        {
+            _ui.Post(() =>
+            {
+                foreach (var (item, why) in cant)
+                {
+                    item.Fix = new FixProgress(FixStage.CantFix, why);
+                }
+
+                Message = cant.Count == 1 ? cant[0].Why : $"{cant.Count} items can't be fixed; each says why.";
+            });
+        }
+        else if (wanted.Count == 0 && leftOut is null)
+        {
+            _ui.Post(() => Message = already.Count > 0
+                ? $"{Names(already)} {(already.Count == 1 ? "is" : "are")} already being fixed."
+                : "Nothing to fix there.");
+        }
+
+        return wanted;
+    }
+
+    /// <summary>Say why <paramref name="item"/> can't be fixed now, on it and in the message line.</summary>
+    public void CantFix(ItemViewModel item, string why) => _ui.Post(() =>
+    {
+        item.Fix = new FixProgress(FixStage.CantFix, why);
+        Message = why;
+    });
+
+    /// <summary>A built-in administrator setting on this machine (<see cref="MachineSetting"/>): only its own yes sets it.</summary>
+    public bool NeedsAdministrator(ItemViewModel item) => MachineSetting.Matches(item.Item.Item, Os);
+
+    // Why f can't help an item that isn't drifted or missing.
+    private static string WhyNot(ItemViewModel item) => item switch
+    {
+        { Result: null, IsBusy: true } => "It's still being checked; fix it once the check says what's wrong.",
+        { Result: null } => "It hasn't been checked yet; r checks it.",
+        { Group: DisplayGroup.Ok } => "Nothing to fix: it's in place.",
+        { Result.State: ItemState.CantCheckHere } => $"Can't fix it: it can't be checked here. {item.Summary}",
+        { Result.State: ItemState.CheckFailed } => $"Can't fix it: its check gave no answer, so nothing says what's wrong. {item.Summary} r checks it again.",
+        { IsTickable: true } => "Nothing to fix: only a person can do this. ␣ ticks it once it's done.",
+        _ => $"Nothing to fix here: only a person can do this. {item.Summary}",
+    };
+
+    // One fix at a time, in the order asked for, its plan, chezmoi apply and the check after it all in its turn: a
+    // running chezmoi apply holds chezmoi's state locked, and a second chezmoi that reads it (planning does) gives up
+    // after a second ("timeout obtaining persistent state lock"). The next plan sees what the last fix did, too.
+    // Whatever happens, no item it took on is left spinning.
+    /// <param name="inTurn">False for work that runs no chezmoi (an administrator setting's reg.exe): it doesn't wait.</param>
+    private async Task QueueAsync(IReadOnlyList<ItemViewModel> items, FixStage? first, Func<Task> work, bool inTurn = true)
+    {
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ahead = Task.CompletedTask;
+        lock (_fixGate)
+        {
+            if (inTurn)
+            {
+                ahead = _fixTail;
+                _fixTail = done.Task;
+            }
+
+            _queued.UnionWith(items);
+        }
+
+        try
+        {
+            if (!ahead.IsCompleted)
+            {
+                Show(items, FixStage.Waiting);
+                _ui.Post(() => Message = $"{Names(items)}: waiting for the fix that's running to finish.");
+            }
+            else if (first is { } stage)
+            {
+                Show(items, stage);
+            }
+
+            await ahead.ConfigureAwait(false);   // never faults: each turn ends in the finally below
+            await work().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Stop(items, ex);
+            throw;
+        }
+        finally
+        {
+            Stop(items, null);
+            lock (_fixGate)
+            {
+                _queued.ExceptWith(items);
+            }
+
+            done.SetResult();
+        }
+    }
+
+    /// <summary>Returns once no fix is planned, waiting or running: what the detail waits for before it works out what a
+    /// fix would do, since that reads chezmoi's state too.</summary>
+    internal async Task WhenFixesIdleAsync(CancellationToken ct)
+    {
+        while (true)
+        {
+            Task tail;
+            lock (_fixGate)
+            {
+                tail = _fixTail;
+            }
+
+            if (tail.IsCompleted)
+            {
+                return;
+            }
+
+            await tail.WaitAsync(ct).ConfigureAwait(false);
+        }
+    }
+
+    private void Show(IReadOnlyList<ItemViewModel> items, FixStage stage) => _ui.Post(() =>
+    {
+        var text = stage == FixStage.Waiting ? "Waiting for another fix to finish; chezmoi runs one at a time." : "Working out what to run…";
+        foreach (var item in items)
+        {
+            item.Fix = new FixProgress(stage, text);
+        }
+    });
+
+    // An item still spinning when its turn ends stops: plainly when the plan left it out, as a failure after an exception.
+    private void Stop(IReadOnlyList<ItemViewModel> items, Exception? ex) => _ui.Post(() =>
+    {
+        foreach (var item in items.Where(i => i.Fix is { IsActive: true }))
+        {
+            item.Fix = ex is null ? null : new FixProgress(FixStage.Failed, $"The fix stopped: {ToolText.Clean(ex.Message)}");
+        }
+    });
+
+    // While the fix ran, the detail left out what a fix would do (it reads chezmoi's state); posted, so it comes after
+    // the outcome.
+    private void RefreshDetail(IReadOnlyList<ItemViewModel> items) => _ui.Post(() =>
+    {
+        if (SelectedItem is { } selected && items.Contains(selected))
+        {
+            _ = Detail.ShowAsync(selected);
+        }
+    });
+
+    private string Running(DateTimeOffset since) => $"Fixing: chezmoi apply is running, {Took(_clock.GetUtcNow() - since)} so far.";
+
+    private static string Took(TimeSpan span) =>
+        span.TotalSeconds < 60 ? $"{Math.Max(0, (int)span.TotalSeconds)}s" : $"{(int)span.TotalMinutes}m {span.Seconds}s";
+
+    private static string Names(IReadOnlyList<ItemViewModel> items) => items.Count switch
+    {
+        1 => items[0].Id,
+        2 => $"{items[0].Id} and {items[1].Id}",
+        var n => $"{n} items",
+    };
 
     // ── Moving items between groups ──────────────────────────────────────────────────────────────────────
 

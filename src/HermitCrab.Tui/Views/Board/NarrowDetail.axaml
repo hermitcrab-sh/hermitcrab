@@ -1,6 +1,6 @@
 <!-- The narrow layout's detail split, and the compact layout's full-screen detail: Consolonia's LineSeparator across
      the full width (accent while the detail has focus), then the selected item's title line (id, state,
-     kind · backend), its note, its check (neutral-600), what the check said in the state's colour, a package's
+     kind · backend), a fix of it while it runs and how it ended (FixProgressView), its note, its check (neutral-600), what the check said in the state's colour, a package's
      version (and ↑ when there's an update), the fix path, the last local result and the diff. A selected group says what F would do. The body is a focusable scroll viewer
      (HcPaneScroller) that scrolls itself on ↑↓ j/k PgUp/PgDn, and goes back to the top when the selection changes. -->
 <UserControl xmlns="https://github.com/avaloniaui"
@@ -10,6 +10,7 @@
              xmlns:st="clr-namespace:HermitCrab.Ui.Status;assembly=HermitCrab.Ui"
              xmlns:hs="clr-namespace:HermitCrab.Tui.Styles"
              xmlns:vb="clr-namespace:HermitCrab.Tui.Views.Board"
+             xmlns:vs="clr-namespace:HermitCrab.Tui.Views.Status"
              x:Class="HermitCrab.Tui.Views.Board.NarrowDetail"
              x:DataType="sh:ShellViewModel">
   <UserControl.Styles>
@@ -76,6 +77,10 @@
                     </TextBlock.Text>
                   </TextBlock>
                 </StackPanel>
+                <!-- A fix of it, next to its title, so the short split shows it without scrolling. -->
+                <Panel IsVisible="{Binding Fix, Converter={x:Static ObjectConverters.IsNotNull}}">
+                  <vs:FixProgressView DataContext="{Binding Fix}" />
+                </Panel>
                 <DockPanel IsVisible="{Binding Note, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                   <TextBlock DockPanel.Dock="Left" Classes="key" Text="# " />
                   <TextBlock Classes="note wrap" Text="{Binding Note}" />

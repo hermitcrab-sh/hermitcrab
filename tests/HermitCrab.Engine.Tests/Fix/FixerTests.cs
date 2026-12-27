@@ -483,4 +483,22 @@ public sealed class FixerTests
         Fixer.Commands(plan.Actions.Single(), Context(transport)).Should().Equal(
             @"chezmoi --source /repo --no-tty apply --force --recursive=false C:\Users\tester\.config\mise C:\Users\tester\.config\mise\config.toml");
     }
+
+    /// <summary><c>hermitcrab fix</c>, F and Fix all never set a built-in administrator setting: the fixer refuses it with
+    /// the reason, without looking for a script or asking chezmoi anything.</summary>
+    [TestMethod]
+    public async Task An_administrator_setting_is_refused_with_its_reason_and_no_script_is_looked_for()
+    {
+        var choice = TweakCatalog.LibraryFor(TargetOs.Windows).Single(t => t.Id == "windows-long-paths-on");
+        var transport = Target();
+        transport.Target = transport.Target with { Os = TargetOs.Windows, HomeDirectory = @"C:\Users\tester" };
+        var setting = new ItemResult(Item(new SpecItem("long-paths", ItemKind.Setting) { Tweak = choice.Id, Check = choice.Check }),
+            ItemState.Drifted, MachineSetting.NotInPlace) { NeedsPerson = PersonNeeded.Administrator };
+
+        var plan = await new Fixer().PlanAsync([setting], Context(transport));
+
+        plan.Actions.Should().BeEmpty();
+        plan.Refused.Should().ContainSingle().Which.Summary.Should().Be($"Can't fix: {MachineSetting.OnlyItsOwnYes}");
+        transport.Calls.Should().BeEmpty("no chezmoi, no script search, nothing elevated");
+    }
 }

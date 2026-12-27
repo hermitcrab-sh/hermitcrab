@@ -125,6 +125,26 @@ gets, the apply runs once more with that PATH, once only, and a failure with mis
 than that mise wasn't installed. fnm's toolchain script, the other tool WinGet installs as a portable package, reads
 the registry's PATH the same way before it gives up, and HermitCrab's own checks look in both packages' folders too.
 
+### What a fix shows while it runs
+
+From the moment `f` is pressed (and `F`, `⇧A` after its yes, `:fix` and the Enter menu's fix), every item the fix
+covers shows the spinner in place of its glyph, and its detail says where the fix is: working out what to run,
+waiting for another fix to finish, fixing (with how long so far), then checking it again. While `chezmoi apply` runs,
+the detail shows its latest three lines, cleaned as the Log cleans them; the Log (`L`) has all of it.
+
+chezmoi runs one at a time. While one `chezmoi apply` runs, a second chezmoi can't read its state: it gives up after
+about a second with "timeout obtaining persistent state lock". So fixes queue in the order they were asked for, and
+working out a fix waits its turn too: a second `f` shows as waiting until the first fix and its check are done.
+Pressing `f` again on an item that's being planned, waiting or fixed does nothing more. Quitting while a fix runs
+works as it always has.
+
+When the fix ends, its items are checked again, and each detail keeps how it went until that item's next check or
+fix: fixed; finished but still not right, with what's wrong; or failed, with the reason and chezmoi's last lines.
+`f` on an item it can't fix says why, on the item and in the message line: it can't be checked here, there's nothing
+to fix, it needs an administrator or a terminal, or no script fixes it. When only a terminal can fix it, the item
+says which key does: `↵ f`. A built-in Windows administrator setting is fixed only by its own `f`, after its own yes;
+`F`, Fix all and `hermitcrab fix` leave it out and say so.
+
 ## The item kinds
 
 The spec (`hermitcrab.yaml`) lists seven kinds of item:
@@ -209,14 +229,41 @@ and lets each person choose whether to use the feature. **Blocked** prevents eve
 The picker shows the stored policy. **Not configured** means there is no explicit override. Undo restores that
 absence or the previous explicit value. It cannot recover clipboard contents.
 
-Adding one records a read-only check in the spec. If it doesn't match, the item shows as manual.
-Select it on a local Windows desktop, press Enter, then choose **Apply as administrator** or
-**Undo as administrator**. Review the proposed change and press `y` to approve. Enter cancels.
-Windows may ask for administrator consent or credentials. Organization policies can override these preferences.
+Adding one records a read-only check in the spec. If it doesn't match, the item is **drifted** and waits on an
+administrator, as Python's installer does on Windows: `hermitcrab status` and `hermitcrab fix` exit 1 for it, the JSON
+status says `needsPerson`, and setup names it ("needs an administrator") without failing. A check that can't answer
+stays as any failed check does.
+
+Select it on a local Windows desktop and press `f`. It opens the question the Enter menu's
+**Fix · apply as administrator** opens (`a` there does the same), with the exact `reg.exe` command. Press `y` to
+approve; Enter cancels. Windows asks for administrator consent or credentials. The row shows the fix as any fix does,
+then the item is checked again, and its detail keeps how it went. **Undo as administrator** stays in the Enter menu.
+Organization policies can override these preferences.
+
+Whatever happens after the yes, the item is checked again before its outcome is said: set, approval refused
+("Windows approval was refused"), Windows refusing the change, a value Windows didn't keep, or the setting changed
+since the question opened. So does `f` when there's nothing to change because it's already in that state, so a row
+that was out of date doesn't stay that way. If `reg.exe` runs with approval and still fails, the item says Windows
+refused the change even as an administrator, with `reg.exe`'s exit code, and that Group Policy or device management
+may still be able to set it.
+
+**Widgets** is one that Windows refuses: on current Windows 11, apps can't write `AllowNewsAndInterests`, even
+elevated. Community reports name the UserChoice Protection Driver (UCPD)
+([Winhance #780](https://github.com/memstechtips/Winhance/issues/780),
+[WinDebloat #109](https://github.com/SimonCropp/WinDebloat/pull/109)); Microsoft doesn't document it. HermitCrab
+still tries the write, because it works where that protection isn't there. When Windows refuses it, or doesn't keep
+it, the item stays drifted and says to set it yourself: **Edit group policy** › Computer Configuration ›
+Administrative Templates › Windows Components › Widgets › **Allow widgets**, set to **Disabled** for Blocked or
+**Enabled** for Allowed, then press `r`. HermitCrab doesn't get round the protection: no copy of `reg.exe`, no other
+process doing the write, no `Registry.pol` or PolicyManager values. The policy text is part of the built-in list, so
+nothing in a repo can change what it says.
 
 Only the system copy of `reg.exe` receives elevation. The built-in list fixes the key, value name and allowed
 DWORD values. No repo script runs elevated. These items have no apply script and won't trigger a prompt from
-a check, Fix All, setup or chezmoi. SSH and headless sessions can check them but cannot apply them.
+a check, `F`, Fix all, `hermitcrab fix`, setup or chezmoi: those leave them out and say so ("2 settings need
+administrator approval: press f on each one"), and the engine's fixer refuses them without looking for a script.
+SSH and headless sessions can check them but can't apply them: there, `f` says on the item to open HermitCrab on
+the PC's Windows desktop.
 The first change saves the previous DWORD or its absence under the initiating account's
 `%LOCALAPPDATA%\HermitCrab\undo` directory. Undo needs that snapshot and its own approval.
 If the value or snapshot has changed since the prompt opened, review the action again.

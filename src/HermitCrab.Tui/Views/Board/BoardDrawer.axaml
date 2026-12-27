@@ -1,11 +1,12 @@
 <!-- The board's drawer (design 1c): the selected card's note and where it comes from on the left; what its check
-     expected (green) and got, or what it said, and what a fix would do on the right. Never focused. -->
+     expected (green) and got, or what it said, a fix of it while it runs and how it ended, and what a fix would do on the right. Never focused. -->
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
              xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
              xmlns:hs="clr-namespace:HermitCrab.Tui.Styles"
              xmlns:vb="clr-namespace:HermitCrab.Tui.Views.Board"
+             xmlns:vs="clr-namespace:HermitCrab.Tui.Views.Status"
              x:Class="HermitCrab.Tui.Views.Board.BoardDrawer"
              x:DataType="sh:ShellViewModel">
   <hc:Pane Title="{Binding Status.Selected, Converter={x:Static vb:LayoutConverters.DrawerTitle}}">
@@ -59,6 +60,9 @@
             </MultiBinding>
           </TextBlock.Text>
         </TextBlock>
+        <Panel Margin="0,1,0,0" IsVisible="{Binding Status.SelectedItem.Fix, Converter={x:Static ObjectConverters.IsNotNull}}">
+          <vs:FixProgressView DataContext="{Binding Status.SelectedItem.Fix}" />
+        </Panel>
         <TextBlock Margin="0,1,0,0" Classes="value wrap" Text="{Binding Status.Detail.FixPath, StringFormat='fix: {0}'}"
                    IsVisible="{Binding Status.Detail.FixPath, Converter={x:Static ObjectConverters.IsNotNull}}" />
       </StackPanel>

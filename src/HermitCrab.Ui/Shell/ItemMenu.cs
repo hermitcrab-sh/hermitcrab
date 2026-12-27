@@ -4,7 +4,11 @@ using HermitCrab.Ui.Status;
 namespace HermitCrab.Ui.Shell;
 
 /// <summary>One line of the Enter menu: its key, what it does, and the work.</summary>
-public sealed record MenuAction(string Key, string Label, Func<Task> Run);
+public sealed record MenuAction(string Key, string Label, Func<Task> Run)
+{
+    /// <summary>Another key that runs it, not shown: <c>a</c> on an administrator setting's fix, which <c>f</c> is listed as.</summary>
+    public char? Also { get; init; }
+}
 
 /// <summary>The Enter menu on a package, toolchain or setting: what can be done with it in its state, each with a key. ↑↓ and
 /// j/k choose, ↵ or an action's key runs it, esc closes it (<see cref="ShellViewModel"/>). Settings' profile picker is one
@@ -26,7 +30,8 @@ public sealed partial class ItemMenuViewModel(ItemViewModel? item, IReadOnlyList
     public void Move(int step) => SelectedIndex = Math.Clamp(SelectedIndex + step, 0, Math.Max(0, Actions.Count - 1));
 
     /// <summary>The action whose key is <paramref name="key"/>, or null.</summary>
-    public MenuAction? For(char key) => Actions.FirstOrDefault(a => a.Key.Length == 1 && a.Key[0] == key);
+    public MenuAction? For(char key) => Actions.FirstOrDefault(a => a.Key.Length == 1 && a.Key[0] == key)
+        ?? Actions.FirstOrDefault(a => a.Also == key);
 }
 
 /// <summary>A yes or no the person answers before something changes the repo or the machine, in a short fixed shape that

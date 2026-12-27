@@ -121,7 +121,7 @@ key n
 sleep 1
 
 key f
-check "f: fixes the selected dotfile" 'wait_for "chezmoi apply finished." && grep -qF "eza -la --git" "$home/.zshrc"'
+check "f: fixes the selected dotfile" 'wait_for "Fixed .zshrc." && grep -qF "eza -la --git" "$home/.zshrc"'
 check "f: the dotfile moved to ok" 'screen | grep -qF "~ drifted                1"'
 
 key :

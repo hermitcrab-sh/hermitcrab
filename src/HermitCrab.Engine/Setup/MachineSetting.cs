@@ -9,12 +9,14 @@ namespace HermitCrab.Engine.Setup;
 public sealed class MachineSetting
 {
     private MachineSetting(string slug, string title, string key, string name, int on, bool defaultOn, string advice,
-        bool permission = false)
+        bool permission = false, string? policy = null)
     {
         Slot = "windows-" + slug;
         Key = key;
         Name = name;
         Title = title;
+        On = on;
+        Policy = policy;
         var positive = permission ? "Allowed" : "On";
         var negative = permission ? "Blocked" : "Off";
         if (permission)
@@ -49,8 +51,11 @@ public sealed class MachineSetting
             "Turn on to see startup and shutdown progress in detail. Turn off for the usual short messages."),
         new("login-blur", "Sign-in screen blur", @"SOFTWARE\Policies\Microsoft\Windows\System", "DisableAcrylicBackgroundOnLogon", 0, true,
             "Turn off for a clear sign-in background or on to blur it. Organization policies may override this."),
+        // Current Windows 11 refuses apps this value even elevated (community reports name the UserChoice Protection
+        // Driver); the write is still tried, since it works where that isn't so, and a refusal names the policy to set.
         new("widgets", "Widgets", @"SOFTWARE\Policies\Microsoft\Dsh", "AllowNewsAndInterests", 1, true,
-            "Windows 11 Pro or higher. Allow users to choose Widgets or block the board and taskbar entry for everyone.", permission: true),
+            "Windows 11 Pro or higher. Allow or block the Widgets board and taskbar entry for everyone. If Windows won't let apps set it, Group Policy can.",
+            permission: true, policy: "Windows Components › Widgets › Allow widgets"),
         new("clipboard-history", "Clipboard history", @"SOFTWARE\Policies\Microsoft\Windows\System", "AllowClipboardHistory", 1, true,
             "Windows Pro or higher. Allow users to opt into Win+V history or block it on shared PCs. Ordinary paste still works.", permission: true),
         new("clipboard-sync", "Cross-device clipboard sync", @"SOFTWARE\Policies\Microsoft\Windows\System", "AllowCrossDeviceClipboard", 1, true,
@@ -61,10 +66,35 @@ public sealed class MachineSetting
     internal string Key { get; }
     internal string Name { get; }
     private string Title { get; }
+    private int On { get; }
+
+    // The Group Policy that sets it, under Administrative Templates, for a value Windows refuses apps. Only this fixed
+    // list has one: nothing from a repository can supply what the person is told to do.
+    private string? Policy { get; }
     private string? PolicyRead { get; }
     private Dictionary<int, Tweak> Choices { get; }
 
     internal static IEnumerable<Tweak> Library => Settings.SelectMany(s => s.Choices.Values);
+
+    /// <summary>What a check says of one that isn't in place.</summary>
+    public const string NotInPlace = "Not set as the spec says. It needs administrator approval: on the Windows desktop, press f on it in HermitCrab.";
+
+    /// <summary>Why a fix, setup or <c>hermitcrab fix</c> never sets one: only its own yes in HermitCrab elevates reg.exe.</summary>
+    public const string OnlyItsOwnYes = "It needs administrator approval, which HermitCrab asks Windows for only when you press f on it on the Windows desktop.";
+
+    /// <summary>What a refused or unkept write says of a setting Windows doesn't let apps change: the policy to set by hand.</summary>
+    internal string? ByHand(int? value) => Policy is null ? null
+        : "Windows doesn't let apps change this one. Set it yourself: Edit group policy › Computer Configuration › Administrative "
+          + $"Templates › {Policy}: {(value is null ? "Not Configured" : value == On ? "Enabled" : "Disabled")}. Then press r.";
+
+    private string Refusal(RegistryWrite write, int? desired) => write switch
+    {
+        { ExitCode: null } => write.NotRun ?? "Windows could not start the registry tool.",
+        _ when ByHand(desired) is { } byHand => byHand,
+        { ExitCode: not 0 } => $"Windows refused the change even as an administrator: reg.exe exited {write.ExitCode}. "
+            + "Group Policy or device management may still be able to set it.",
+        _ => "reg.exe finished, but Windows didn't keep the value. Group Policy or device management may be setting it.",
+    };
 
     // Report an absent policy by its slot alone. A failed read must not look like an unconfigured policy.
     internal static IEnumerable<string> UnconfiguredChecks => Settings.Where(s => s.PolicyRead is not null)
@@ -120,7 +150,7 @@ public sealed class MachineSetting
             : value;
         if (desired == before)
         {
-            return new($"{setting.Title} is already in that state.");
+            return new($"{setting.Title} is already in that state.") { InPlace = true };
         }
 
         var what = !undo ? choice.Title : desired is null ? $"Remove the {setting.Title} override"
@@ -137,15 +167,16 @@ public sealed class MachineSetting
                 await transport.WriteFileAsync(file, before switch { 0 => "0", 1 => "1", _ => "absent" }).ConfigureAwait(false);
             }
 
-            var outcome = await registry.WriteAsync(setting, desired).ConfigureAwait(false);
-            if (!outcome.Ok || registry.Read(setting) != desired)
+            var write = await registry.WriteAsync(setting, desired).ConfigureAwait(false);
+            var now = registry.Read(setting);
+            if (write.ExitCode != 0 || now != desired)
             {
-                if (saved is null && registry.Read(setting) == before)
+                if (saved is null && now == before)
                 {
                     await transport.DeleteFileAsync(file).ConfigureAwait(false);
                 }
 
-                return new(outcome.Problem ?? "Windows did not keep the requested change. Check policy and try again.");
+                return new(setting.Refusal(write, desired));
             }
 
             if (undo)
@@ -154,8 +185,18 @@ public sealed class MachineSetting
             }
 
             return new(null, $"{setting.Title} was {(undo ? "restored" : "applied")} for all users.");
-        });
+        })
+        {
+            Caveat = setting.Policy is null ? null : "Windows may refuse apps this one even with approval; if so, the item says which Group Policy to set.",
+        };
     }
 }
 
-public sealed record MachineSettingPlan(string What, string? Command = null, Func<Task<SetupResult>>? Execute = null);
+public sealed record MachineSettingPlan(string What, string? Command = null, Func<Task<SetupResult>>? Execute = null)
+{
+    /// <summary>Nothing to run: the registry already holds the value asked for.</summary>
+    public bool InPlace { get; init; }
+
+    /// <summary>What the question says besides: a setting Windows may refuse apps even elevated.</summary>
+    public string? Caveat { get; init; }
+}

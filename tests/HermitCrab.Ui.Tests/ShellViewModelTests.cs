@@ -185,7 +185,7 @@ public sealed class ShellViewModelTests
         rig.Shell.Status.Selected = rig.Shell.Status.Find("1password-signin");
 
         await rig.Press(KeyPress.Of('f'));
-        rig.Shell.Status.Message.Should().Be("Nothing to fix there: only drifted and missing items can be fixed.");
+        rig.Shell.Status.Message.Should().Be("Nothing to fix: only a person can do this. ␣ ticks it once it's done.");
 
         rig.Shell.Status.Selected = rig.Shell.Status.Find(".zshrc");
         await rig.Press(KeyPress.Of(' '));

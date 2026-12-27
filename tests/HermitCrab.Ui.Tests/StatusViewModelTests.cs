@@ -325,7 +325,7 @@ public sealed class StatusViewModelTests
         await rig.Status.FixSelectedAsync();
 
         rig.Status.Log.Lines.Should().Equal("── chezmoi apply: .zshrc ──", "wrote ~/.zshrc");
-        rig.Status.Message.Should().Be("chezmoi apply finished.");
+        rig.Status.Message.Should().Be("Fixed .zshrc.");
         zshrc.Group.Should().Be(DisplayGroup.Ok);
         zshrc.IsBusy.Should().BeFalse();
         rig.Transport.Calls.Single(c => c.Arguments.Contains("apply")).Arguments.Should().Contain("/Users/tester/.zshrc");

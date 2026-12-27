@@ -123,6 +123,26 @@ gets, the apply runs once more with that PATH, once only, and a failure with mis
 than that mise wasn't installed. fnm's toolchain script, the other tool WinGet installs as a portable package, reads
 the registry's PATH the same way before it gives up, and HermitCrab's own checks look in both packages' folders too.
 
+### What a fix shows while it runs
+
+From the moment `f` is pressed (and `F`, `⇧A` after its yes, `:fix` and the Enter menu's fix), every item the fix
+covers shows the spinner in place of its glyph, and its detail says where the fix is: working out what to run,
+waiting for another fix to finish, fixing (with how long so far), then checking it again. While `chezmoi apply` runs,
+the detail shows its latest three lines, cleaned as the Log cleans them; the Log (`L`) has all of it.
+
+chezmoi runs one at a time. While one `chezmoi apply` runs, a second chezmoi can't read its state: it gives up after
+about a second with "timeout obtaining persistent state lock". So fixes queue in the order they were asked for, and
+working out a fix waits its turn too: a second `f` shows as waiting until the first fix and its check are done.
+Pressing `f` again on an item that's being planned, waiting or fixed does nothing more. Quitting while a fix runs
+works as it always has.
+
+When the fix ends, its items are checked again, and each detail keeps how it went until that item's next check or
+fix: fixed; finished but still not right, with what's wrong; or failed, with the reason and chezmoi's last lines.
+`f` on an item it can't fix says why, on the item and in the message line: it can't be checked here, there's nothing
+to fix, it needs an administrator or a terminal, or no script fixes it. When only a terminal can fix it, the item
+says which key does: `↵ f`. A built-in Windows administrator setting is fixed only by its own `f`, after its own yes;
+`F`, Fix all and `hermitcrab fix` leave it out and say so.
+
 ## Item states
 
 Every item ends in one of six states:

@@ -13,6 +13,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="HermitCrab.Engine.Tests" />
+    <!-- For the view models' tests of an administrator setting's fix, over the engine tests' fake registry. -->
+    <InternalsVisibleTo Include="HermitCrab.Ui.Tests" />
   </ItemGroup>
 
   <ItemGroup>
