@@ -131,6 +131,28 @@ public sealed class AddItemViewModelTests
     }
 
     [TestMethod]
+    public void Device_permissions_distinguish_missing_overrides_from_explicit_policy_and_personal_preferences()
+    {
+        var target = new FakeTransport().Expect("pwsh", [], Results.Ok(
+            "windows-widgets\nwindows-clipboard-history-blocked\nwindows-clipboard-sync-allowed\n"));
+        var form = WindowsLibrary(target);
+        form.Browse();
+        form.Query = "widgets allowed";
+        form.Matches.Should().ContainSingle();
+        form.SelectionFacts.Should().Be("Current Not configured  ·  Windows 11 default Allowed");
+        form.SelectionAdvice.Should().Contain("Windows 11 Pro");
+        form.SelectionSet.Should().Contain("All users");
+        form.Query = "clipboard history allowed";
+        form.SelectionFacts.Should().Be("Current Blocked  ·  Windows 11 default Allowed");
+        form.SelectionAdvice.Should().Contain("Win+V");
+        form.Query = "clipboard sync blocked";
+        form.SelectionFacts.Should().Be("Current Allowed  ·  Windows 11 default Allowed");
+        form.SelectionAdvice.Should().Contain("opt into");
+        var script = target.Calls.Single().Arguments.Last();
+        script.Should().Contain("'windows-widgets'").And.Contain("'windows-clipboard-history'").And.Contain("'windows-clipboard-sync'");
+    }
+
+    [TestMethod]
     public async Task Administrator_choices_record_only_the_check_and_never_write_an_apply_script()
     {
         var target = new FakeTransport().Expect("pwsh", [], Results.Ok("windows-long-paths-off\nwindows-login-blur-on\n"));

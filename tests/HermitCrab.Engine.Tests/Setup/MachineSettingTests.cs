@@ -43,7 +43,7 @@ public sealed class MachineSettingTests
     public async Task Each_approved_choice_is_manual_and_restores_an_absent_value()
     {
         var choices = MachineSetting.Library.ToList();
-        choices.Should().HaveCount(6);
+        choices.Should().HaveCount(12);
         TweakCatalog.LibraryFor(TargetOs.Windows).Select(t => t.Id).Should().OnlyHaveUniqueItems();
         TweakCatalog.LibraryFor(TargetOs.MacOS).Should().OnlyContain(t => t.MachineSlot == null);
         foreach (var choice in choices)
@@ -59,15 +59,45 @@ public sealed class MachineSettingTests
             target.Files.Should().BeEmpty();
             registry.Writes.Should().Be(0);
             (await plan.Execute!()).Ok.Should().BeTrue();
-            var expected = (choice.Choice == "On") != (choice.MachineSlot == "windows-login-blur") ? 1 : 0;
+            var expected = (choice.Choice is "On" or "Allowed") != (choice.MachineSlot == "windows-login-blur") ? 1 : 0;
             registry.Current.Should().Be(expected);
-            choice.Check.Should().Contain($"-eq {expected}");
+            choice.Check.Should().Contain(choice.Choice is "Allowed" or "Blocked" ? $", {expected})" : $"-eq {expected}");
             target.Files.Values.Single().Should().Be("absent");
 
             var undo = await MachineSetting.PlanAsync(target, target.Target, spec, true, registry);
             undo.Command.Should().StartWith(@"reg.exe delete HKLM\").And.Contain(" /v ");
             (await undo.Execute!()).Ok.Should().BeTrue();
             registry.Current.Should().BeNull();
+            target.Files.Should().BeEmpty();
+        }
+    }
+
+    [TestMethod]
+    [DataRow("windows-widgets", @"SOFTWARE\Policies\Microsoft\Dsh", "AllowNewsAndInterests")]
+    [DataRow("windows-clipboard-history", @"SOFTWARE\Policies\Microsoft\Windows\System", "AllowClipboardHistory")]
+    [DataRow("windows-clipboard-sync", @"SOFTWARE\Policies\Microsoft\Windows\System", "AllowCrossDeviceClipboard")]
+    public async Task Device_permissions_use_the_documented_policy_and_restore_an_explicit_value(string slot, string key, string name)
+    {
+        var choices = MachineSetting.Library.Where(t => t.Slot == slot).ToList();
+        choices.Select(t => t.Choice).Should().BeEquivalentTo("Allowed", "Blocked");
+        foreach (var choice in choices)
+        {
+            choice.DefaultChoice.Should().Be("Allowed");
+            choice.Check.Should().Contain($@"'HKEY_LOCAL_MACHINE\{key}', '{name}'");
+            choice.Set.Should().BeEmpty();
+            var target = Windows();
+            var desired = choice.Choice == "Allowed" ? 1 : 0;
+            var registry = new Registry { Current = 1 - desired };
+            var plan = await MachineSetting.PlanAsync(target, target.Target, Setting(choice), false, registry);
+            plan.Command.Should().Be($@"reg.exe add HKLM\{key} /v {name} /t REG_DWORD /d {desired} /f /reg:64");
+            (await plan.Execute!()).Ok.Should().BeTrue();
+            registry.Current.Should().Be(desired);
+
+            var other = choices.Single(t => t != choice);
+            var undo = await MachineSetting.PlanAsync(target, target.Target, Setting(other), true, registry);
+            undo.What.Should().Be($"Restore {other.Title}");
+            (await undo.Execute!()).Ok.Should().BeTrue();
+            registry.Current.Should().Be(1 - desired);
             target.Files.Should().BeEmpty();
         }
     }
