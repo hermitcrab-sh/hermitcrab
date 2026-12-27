@@ -253,9 +253,10 @@ the website**, and HermitCrab checks that signature against public keys built in
 GitHub account can replace the file, but can't sign one; whoever has the key can sign one, but has to get it published
 too.
 
-Until a key is made, `LibraryKeys.Trusted` (`src/HermitCrab.Engine/Library/Updates/LibraryKeys.cs`) is empty, nothing
-is downloaded, and every machine uses the library it was built with. With no `library/hermitcrab-library.signed` in the
-repository, the Library workflow does nothing.
+The keys are in `LibraryKeys.Trusted` (`src/HermitCrab.Engine/Library/Updates/LibraryKeys.cs`): the one libraries are
+signed with, and a spare. With no `library/hermitcrab-library.signed` in the repository, the Library workflow does
+nothing, and installed copies' daily check fails with a 404, so publish a library before the first release that has
+the keys.
 
 The tool is `tools/library-signing.cs`, a .NET file-based app that signs and verifies with HermitCrab's own code. Run
 it from the repository's root, on the Mac, with the .NET SDK installed (as for building HermitCrab). Each command

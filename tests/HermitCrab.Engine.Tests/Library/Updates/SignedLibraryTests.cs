@@ -286,10 +286,11 @@ public sealed class SignedLibraryTests
     }
 
     /// <summary>What ships: every key in the list is a P-256 public key whose point is on the curve, one the platform
-    /// imports too, and none is listed twice. Empty passes, which is how it ships until a key is made.</summary>
+    /// imports too, and none is listed twice.</summary>
     [TestMethod]
     public void The_shipped_keys_are_P256_public_keys()
     {
+        LibraryKeys.Trusted.Should().NotBeEmpty("with no keys, no library update is ever used");
         foreach (var key in LibraryKeys.Trusted)
         {
             SignedLibrary.KeyId(key).Should().NotBeNull($"{key} should be a P-256 SubjectPublicKeyInfo, base64, with its point on the curve");

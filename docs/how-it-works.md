@@ -2143,8 +2143,7 @@ use to a version, so a newer library never changes by itself what a machine runs
 TUI and every command that loads the spec; not `--version`, `info` or `prompt`): nothing waits for it, not the first
 screen, a check, setup or a fix, and a new library is used from the next time HermitCrab starts. It's skipped entirely
 when **Download library updates** is off in Settings (on by default, saved in `preferences.json` as `libraryUpdates`;
-headless commands read it too), or when the binary trusts no key (`LibraryKeys.Trusted` is empty until the maintainer
-makes one).
+headless commands read it too), or when the binary trusts no key (`LibraryKeys.Trusted` is empty).
 
 **A recipe the library hasn't got.** When the spec names a `recipe:` (a version of one included) that the library in use
 lacks, a newer library may have it, so this run doesn't wait for tomorrow: before the items are built
