@@ -12,7 +12,7 @@ straight away.
 
 1. **Query.** Homebrew (its JSON index, cached), WinGet (`winget search`) and mise (`mise registry --json`) are searched at once.
 2. **Results** go up as each source answers.
-3. **Pick one** and HermitCrab shows what it will write, and where: the Brewfile (or a profile's), the WinGet configuration (or a profile's), or mise's `[tools]`, plus `hermitcrab.yaml` when you add a note.
+3. **Pick one** and HermitCrab shows what it will write, and where: the Brewfile (or a profile's), the WinGet configuration (or a profile's), or mise's `[tools]`, plus `hermitcrab.yaml` when you add a note or a setup stage.
 
 **A list of packages.** Know what you want already? Press `+` on the Package kind, or just type a comma or paste a few
 lines into the search, and give it a list: `chrome, vscode, ripgrep, node`, or one name a line. Names are separated by commas
@@ -33,7 +33,8 @@ The review shows each name with its match, source and state:
 
 Choose who they're for once with `←→` (the same choices as one package's For row; mise's config is always every
 machine's), then `a` adds every ready row in one go. Nothing is written until every file has been worked out and checked,
-so if one package can't go in, none do, and the review says why.
+so if one package can't go in, none do, and the review says why. A list has no Setup stage or note: add a package that
+needs one on its own. One typed on the form before you open the list isn't used, and the list says so.
 
 **Where it searches.** This machine's own package managers: Homebrew's formulae (and its casks on a Mac) and mise on
 macOS and Linux; WinGet and mise on Windows. A backend turned off in Settings isn't searched. The sources run at once and
@@ -61,7 +62,11 @@ mention Firefox.
 - a mise tool: `ripgrep = "latest"` (or the version typed) under `[tools]` in mise's config, in its source as chezmoi names
   it, with the `mise install` scripts and mise itself in the package file, as a mise toolchain has. A config on this machine
   that isn't in the repo is refused, since chezmoi would replace it.
-- a note, when one is typed: a `kind: package` item in `hermitcrab.yaml` with its `backend:`.
+- a note or a setup stage, when one is typed: a `kind: package` item in `hermitcrab.yaml` with its `backend:`.
+
+**Setup stage** is an optional whole number, for a Homebrew or WinGet package; mise's tools have none. **Set up this
+machine** and `hermitcrab setup` install lower stages first, each finished before the next, and everything without a stage
+after them. A staged cask is written with `os: macos`, since casks don't install on Linux and setup would stop there.
 
 In a repo with profiles, the For row lists every machine (the shared file), then this machine's profile's file
 (`Brewfile.work`, `configuration.work.dsc.yaml`), marked as this one and chosen, then each of the repo's other profiles'. A
@@ -78,6 +83,8 @@ Every file is worked out and read back before any is written, as the other adds 
 - a cask whose name a listed formula has (or the other way round): HermitCrab keeps one item per name in a Brewfile;
 - a name that isn't written like one of its package manager's (a quote, a space, a line break), since a Brewfile is Ruby
   and the WinGet configuration YAML;
+- a stage when the package file can't be split into stages, such as a Brewfile with an `if`, or when `hermitcrab.yaml`
+  already has an item for the package with another stage or none: set it there;
 - a mise version with anything but letters, digits and `. _ : + @ / -`;
 - a WinGet package known to fail inside `winget configure`, where one failing unit stops the whole configure on every
   machine: `jdx.mise` (add a tool from mise's results, and mise's own script installs it with a plain `winget install`),

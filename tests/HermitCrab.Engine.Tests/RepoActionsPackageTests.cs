@@ -61,6 +61,51 @@ public sealed class RepoActionsPackageTests
     }
 
     [TestMethod]
+    [DataRow(PackageSourceKind.BrewFormula, "ripgrep", "Brewfile", false)]
+    [DataRow(PackageSourceKind.BrewCask, "firefox", "Brewfile", true)]
+    [DataRow(PackageSourceKind.Winget, "Mozilla.Firefox", "configuration.dsc.yaml", false)]
+    public async Task A_stage_needs_no_note_and_a_staged_cask_is_for_macs_since_linux_would_stop_at_it(PackageSourceKind kind, string id, string file, bool macOnly)
+    {
+        var transport = Repo().WithFile(Winget, GitOnly);
+
+        var result = await Build(transport).AddPackageAsync(Hit(kind, id), Shared(file), stage: 20);
+
+        result.Summary.Should().Contain($"to {file}, with its stage in hermitcrab.yaml.");
+        var item = SpecLoader.Parse(transport.Files[Spec]).Spec!.Items.Single();
+        (item.Id, item.Stage, item.Note).Should().Be((id, 20, null));
+        item.Os.Should().Equal(macOnly ? [TargetOs.MacOS] : Array.Empty<TargetOs>());
+    }
+
+    [TestMethod]
+    public async Task A_stage_the_package_file_cant_be_split_for_is_refused_before_anything_is_written()
+    {
+        const string conditional = "if OS.mac?\n  brew \"git\"\nend\n";
+        var transport = Repo().WithFile(Brewfile, conditional);
+
+        var staged = await Build(transport).AddPackageAsync(Hit(PackageSourceKind.BrewFormula, "ripgrep"), Shared(), stage: 20);
+
+        staged.Problem.Should().StartWith("ripgrep can't have a stage in Brewfile: Can't safely separate Brewfile line 1.");
+        transport.Files[Brewfile].Should().Be(conditional);
+        transport.Files[Spec].Should().Be("items: []\n");
+        (await Build(transport).AddPackageAsync(Hit(PackageSourceKind.BrewFormula, "ripgrep"), Shared())).Ok.Should().BeTrue("only a stage needs the split");
+    }
+
+    [TestMethod]
+    [DataRow(10, false)]
+    [DataRow(20, true)]
+    public async Task An_item_the_spec_has_already_keeps_its_stage_so_another_is_refused(int existing, bool ok)
+    {
+        var spec = $"items:\n  - id: ripgrep\n    kind: package\n    backend: brew\n    stage: {existing}\n";
+        var transport = Repo().WithFile(Spec, spec);
+
+        var result = await Build(transport).AddPackageAsync(Hit(PackageSourceKind.BrewFormula, "ripgrep"), Shared(), stage: 20);
+
+        result.Ok.Should().Be(ok);
+        transport.Files[Spec].Should().Be(spec);
+        transport.Files[Brewfile].Contains("ripgrep").Should().Be(ok);
+    }
+
+    [TestMethod]
     public async Task With_a_profile_its_brewfile_follows_the_shared_one_and_is_created_with_its_ignore_pattern()
     {
         var transport = Repo();
@@ -405,6 +450,49 @@ public sealed class RepoActionsPackageTests
         ]);
 
         result.Problem.Should().Be("the Brewfile has brew \"git\" already, and HermitCrab keeps one item per name, so cask \"git\" can't go beside it.");
+        transport.Files.Should().BeEquivalentTo(before, "no file was written or created");
+    }
+
+    [TestMethod]
+    public async Task In_a_batch_a_staged_package_gets_its_item_without_a_note_and_a_staged_cask_is_for_macs()
+    {
+        var transport = Repo();
+
+        var result = await Build(transport).AddPackagesAsync(
+        [
+            Add(PackageSourceKind.BrewFormula, "ripgrep", note: "Search code") with { Stage = 10 },
+            Add(PackageSourceKind.BrewCask, "firefox") with { Stage = 20 },
+            Add(PackageSourceKind.BrewFormula, "jq"),
+        ]);
+
+        result.Problem.Should().BeNull();
+        transport.Files[Brewfile].Should().Be("brew \"git\"\nbrew \"ripgrep\"\ncask \"firefox\"\nbrew \"jq\"\n");
+        var items = SpecLoader.Parse(transport.Files[Spec]).Spec!.Items;
+        items.Select(i => (i.Id, i.Stage, i.Note)).Should().Equal(("ripgrep", 10, "Search code"), ("firefox", 20, null));
+        items.Single(i => i.Id == "firefox").Os.Should().Equal(TargetOs.MacOS);
+        items.Single(i => i.Id == "ripgrep").Os.Should().BeEmpty();
+        result.Summary.Should().StartWith("Added 3 packages: brew \"ripgrep\", cask \"firefox\", brew \"jq\" to Brewfile, with one note and 2 stages in hermitcrab.yaml.");
+    }
+
+    /// <summary>The staged package comes last, after a note and a mise tool are worked out: a stage the spec's item
+    /// already has otherwise, or one its Brewfile can't be split for, stops the whole batch with nothing written.</summary>
+    [TestMethod]
+    [DataRow("items:\n  - id: ripgrep\n    kind: package\n    backend: brew\n    stage: 5\n", "brew \"git\"\n",
+        "hermitcrab.yaml already has an item called ripgrep. Set its stage there, or leave Stage empty here.")]
+    [DataRow("items: []\n", "if OS.mac?\n  brew \"git\"\nend\n", "ripgrep can't have a stage in Brewfile: Can't safely separate Brewfile line 1.")]
+    public async Task A_stage_that_cant_go_in_anywhere_in_a_batch_leaves_every_file_as_it_was(string spec, string brewfile, string problem)
+    {
+        var transport = Repo().WithFile(Spec, spec).WithFile(Brewfile, brewfile);
+        var before = transport.Files.ToDictionary(f => f.Key, f => f.Value);
+
+        var result = await Build(transport).AddPackagesAsync(
+        [
+            Add(PackageSourceKind.BrewFormula, "jq", note: "JSON"),
+            Add(PackageSourceKind.Mise, "usage"),
+            Add(PackageSourceKind.BrewFormula, "ripgrep") with { Stage = 20 },
+        ]);
+
+        result.Problem.Should().StartWith(problem);
         transport.Files.Should().BeEquivalentTo(before, "no file was written or created");
     }
 

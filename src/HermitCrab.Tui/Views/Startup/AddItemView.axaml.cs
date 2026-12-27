@@ -37,6 +37,8 @@ public sealed partial class AddItemView : UserControl
         NoteBox.GotFocus += (_, _) => Follow(AddItemField.Note);
         CheckBox.GotFocus += (_, _) => Follow(AddItemField.Check);
         SetBox.GotFocus += (_, _) => Follow(AddItemField.Set);
+        StageBox.GotFocus += (_, _) => Follow(AddItemField.Stage);
+        LaunchBox.GotFocus += (_, _) => Follow(AddItemField.Launch);
         VersionBox.GotFocus += (_, _) => Follow(AddItemField.Version);
         FolderPathBox.GotFocus += (_, _) => Follow(AddItemField.FolderPath);
     }
@@ -130,6 +132,8 @@ public sealed partial class AddItemView : UserControl
         Mark(NoteLabel, NoteFrame, at == AddItemField.Note);
         Mark(CheckLabel, CheckFrame, at == AddItemField.Check);
         Mark(SetLabel, SetFrame, at == AddItemField.Set);
+        Mark(StageLabel, StageFrame, at == AddItemField.Stage);
+        Mark(LaunchLabel, LaunchFrame, at == AddItemField.Launch);
         RuntimeLabel.Classes.Set("editing", at == AddItemField.Runtime);
         InstallerLabel.Classes.Set("editing", at == AddItemField.Installer);
         FnmDefaultLabel.Classes.Set("editing", at == AddItemField.FnmDefault);
@@ -156,6 +160,8 @@ public sealed partial class AddItemView : UserControl
             AddItemField.Note => NoteBox,
             AddItemField.Check => CheckBox,
             AddItemField.Set => SetBox,
+            AddItemField.Stage => StageBox,
+            AddItemField.Launch => LaunchBox,
             AddItemField.Version => VersionBox,
             AddItemField.FolderPath => FolderPathBox,
             _ => null,

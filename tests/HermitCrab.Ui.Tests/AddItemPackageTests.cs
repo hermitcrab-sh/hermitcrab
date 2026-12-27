@@ -92,6 +92,43 @@ public sealed class AddItemPackageTests
     }
 
     [TestMethod]
+    public async Task A_stage_is_offered_for_a_brew_package_and_written_without_a_note()
+    {
+        var rig = new Rig();
+        rig.Form.ShowsStage.Should().BeFalse("nothing is picked yet");
+        await rig.PickAsync(Ripgrep);
+
+        rig.Form.ShowsStage.Should().BeTrue();
+        rig.Form.Move(1);
+        rig.Form.Focus.Should().Be(AddItemField.Stage, "it follows the note");
+        rig.Form.IsTyping.Should().BeTrue();
+        rig.Form.Stage = "20";
+        rig.Form.PackageWrites.Should().Be("Writes brew \"ripgrep\" to Brewfile, and its stage to hermitcrab.yaml.");
+        rig.Form.Note = "Search";
+        rig.Form.PackageWrites.Should().Contain("and its note and stage to hermitcrab.yaml");
+        rig.Form.Note = "";
+        await rig.Form.AddAsync();
+
+        rig.Form.Problem.Should().BeNull();
+        SpecLoader.Parse(rig.File("hermitcrab.yaml")).Spec!.Items.Single().Stage.Should().Be(20);
+        rig.File("Brewfile").Should().EndWith("brew \"ripgrep\"\n");
+    }
+
+    [TestMethod]
+    public async Task A_mise_tool_has_no_stage_even_when_one_was_typed_for_another_package()
+    {
+        var rig = new Rig();
+        rig.Form.Stage = "20";
+        await rig.PickAsync(MiseRipgrep);
+
+        rig.Form.ShowsStage.Should().BeFalse();
+        await rig.Form.AddAsync();
+
+        rig.Form.Problem.Should().BeNull();
+        rig.File("hermitcrab.yaml").Should().Be("items: []\n");
+    }
+
+    [TestMethod]
     public async Task Adding_with_nothing_picked_opens_the_search_and_writes_nothing()
     {
         var rig = new Rig();
@@ -681,6 +718,34 @@ public sealed class AddItemPackageTests
         rig.Row("node").State.Should().Be(PackageRowState.NotSearched, "esc stopped its search too");
         rig.Row("jq").State.Should().Be(PackageRowState.NotSearched);
         rig.Row("ripgrep").State.Should().Be(PackageRowState.Ready, "a name already answered isn't searched again");
+    }
+
+    /// <summary>A list has no stage or note: one typed on the form for the package picked there isn't put on every
+    /// package of the list, nor lost without a word. The list says so, the confirmation too, and esc finds them kept.</summary>
+    [TestMethod]
+    public async Task A_stage_and_note_typed_on_the_form_arent_used_for_a_list_and_it_says_so()
+    {
+        var rig = new ListRig();
+        rig.Form.Kind = rig.Form.Kinds.Single(k => k.Kind == ItemKind.Package);
+        rig.Form.Package = Ripgrep;
+        (rig.Form.Stage, rig.Form.Note) = ("10", "Search code");
+
+        rig.Form.OpenList("jq");
+
+        rig.List.Unused.Should().Be("The form's stage 10 and note aren't used for a list: esc goes back to the form, where they're kept.");
+        rig.List.Back();
+        rig.Form.IsListing.Should().BeFalse();
+        (rig.Form.Package, rig.Form.Stage, rig.Form.Note).Should().Be((Ripgrep, "10", "Search code"));
+
+        var list = await rig.ReviewAsync("jq");
+        await list.AddAsync();
+
+        rig.Finished.Single().Should().EndWith(" The form's stage 10 and note weren't used.");
+        rig.File("hermitcrab.yaml").Should().Be("items: []\n", "neither went on jq");
+        rig.File("Brewfile").Should().Be("brew \"git\"\nbrew \"jq\"\n");
+        var plain = new ListRig();
+        plain.Form.OpenList("jq");
+        plain.List.Unused.Should().BeNull("with nothing typed there's nothing to say");
     }
 
     [TestMethod]

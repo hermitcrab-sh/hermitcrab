@@ -107,6 +107,11 @@ check and set commands, from `src/HermitCrab.Engine/Setup/tweaks.json`; `/` open
 the blank form with its check and set. What either saves is an ordinary `setting`. Linux has no library yet, so there
 it's only Write your own.
 
+A setting's optional **Setup stage** makes it a checkpoint: **Set up this machine** stops at that numbered stage until the
+check exits 0, for something only a person can do, such as signing in to iCloud. The check has to exit 1 until then; any
+other code is a check that failed. Nothing sets a checkpoint, so Set gives way to **Open**, an optional command setup offers
+to run, such as `open -a "System Settings"`. It's written with `stage`, `setup-wait: true` and `setup-launch`.
+
 A macOS setting from the library that needs an app restarted to take effect ends its set in
 `&& { killall <app> 2>/dev/null || true; }`, where `<app>` is the one that setting needs, such as Finder, Dock or
 SystemUIServer: with nobody logged in at the desktop (a Mac set up over SSH, a headless VM) that app isn't running to
@@ -131,7 +136,8 @@ does the job.
 ### Install stages on macOS and Windows
 
 Use a positive integer `stage` on a Homebrew or WinGet package in `hermitcrab.yaml`. Keep the actual
-install declaration in the Brewfile or WinGet configuration as usual. For example, with `brew "git"`,
+install declaration in the Brewfile or WinGet configuration as usual. The add screen (`a`) writes both when you type a
+**Setup stage**. For example, with `brew "git"`,
 `cask "onedrive"` and `cask "visual-studio-code"` in the Brewfile:
 
 ```yaml
@@ -705,13 +711,15 @@ under the rows), not found (e edits the name and searches again), the same packa
 or skipped (x, and x again brings it back). Who they're for is chosen once, from the For choices of this OS's package
 manager; each package then goes to its own package manager's file for that choice, and mise's config, which has no profile
 files, is every machine's whichever is chosen. `a` adds every ready row; the rest are left out, and the confirmation names
-them.
+them. A list has no Setup stage or note: a package that needs one is added on its own. A stage or note already typed on the
+form when the list opens isn't applied to the list's packages; the list says so, and they stay on the form for esc.
 
 **Writing.** Adding one package and adding a list are the same call, `RepoActions.AddPackagesAsync`, which takes any mix
 of package managers and files (`PackageAddition`: a search result and its destination). Every addition is checked first
-(the refusals above, a mise version, the same package twice), then every file is worked out on top of the ones before it
-(the second mise tool goes into the config the first one created) and read back, and only then is anything written. So one
-that fails, even the last, leaves every file as it was, and the review stays open saying why. chezmoi is asked where mise's
+(the refusals above, a mise version, the same package twice, a stage its `hermitcrab.yaml` item already has otherwise),
+then every file is worked out on top of the ones before it (the second mise tool goes into the config the first one
+created) and read back, then each staged package is checked against its file as the whole batch leaves it, and only then is
+anything written. So one that fails, even the last, leaves every file as it was, and the review stays open saying why. chezmoi is asked where mise's
 config is once for the whole list, and the repo is reloaded once.
 
 A review row holds a list of packages, one today. Adding the same app for several OSes at once (the cask `firefox` with

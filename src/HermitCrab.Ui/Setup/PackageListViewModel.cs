@@ -128,6 +128,15 @@ public sealed partial class PackageListViewModel : ObservableObject
         _text = text;
     }
 
+    /// <summary>What was typed on the form that a list doesn't take, such as <c>stage 10</c> or <c>note</c>: a list
+    /// has no stage or note of its own, so they're said to be left out rather than applied to every package or lost
+    /// without a word. They stay on the form for esc to go back to.</summary>
+    public IReadOnlyList<string> FormUnused { get; init; } = [];
+
+    /// <summary>The line that says so, or null when the form had nothing a list leaves out.</summary>
+    public string? Unused => FormUnused.Count == 0 ? null
+        : $"The form's {string.Join(" and ", FormUnused)} {(FormUnused.Count == 1 ? "isn't" : "aren't")} used for a list: esc goes back to the form, where {(FormUnused.Count == 1 ? "it's" : "they're")} kept.";
+
     /// <summary>The names, as typed or pasted: commas or line breaks between them.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(NameCount))]
@@ -656,7 +665,8 @@ public sealed partial class PackageListViewModel : ObservableObject
                     or PackageRowState.Searching)
                 .Select(r => $"{r.Name} ({(r.State == PackageRowState.Searching ? "not searched" : r.StateText)})").ToList();
             StopSearching();
-            _added(left.Count == 0 ? result.Summary! : $"{result.Summary} Left out: {string.Join(", ", left)}.");
+            var summary = left.Count == 0 ? result.Summary! : $"{result.Summary} Left out: {string.Join(", ", left)}.";
+            _added(FormUnused.Count == 0 ? summary : $"{summary} The form's {string.Join(" and ", FormUnused)} {(FormUnused.Count == 1 ? "wasn't" : "weren't")} used.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {

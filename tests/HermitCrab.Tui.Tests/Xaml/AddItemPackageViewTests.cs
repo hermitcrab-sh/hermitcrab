@@ -1,6 +1,7 @@
 using Avalonia.Input;
 using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Setup;
+using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Tests;
 using HermitCrab.Tui.Views.Shell;
 using HermitCrab.Tui.Views.Startup;
@@ -51,12 +52,12 @@ public sealed class AddItemPackageViewTests
             () => new PackageSearch([new Answering("Homebrew", Ripgrep, Firefox), new Answering("mise")], rig.Workspace.Items)) { SearchDelay = TimeSpan.Zero };
     }
 
-    private static Task<XamlHost.OpenWindow> Show(AddItemViewModel form) => XamlHost.OpenContent(() =>
+    private static Task<XamlHost.OpenWindow> Show(AddItemViewModel form, ushort height = 26) => XamlHost.OpenContent(() =>
     {
         var view = new AddItemView();
         view.Show(form);
         return view;
-    }, form, 90, 26);
+    }, form, 90, height);
 
     [TestMethod]
     public async Task The_search_lists_each_result_with_its_kind_version_and_state_and_says_why_a_source_found_none()
@@ -106,6 +107,25 @@ public sealed class AddItemPackageViewTests
         work!.Value.Y.Should().Be(shared!.Value.Y + 1, "the For row lists one file a line, the shared one first, as a repo can have several profiles");
         screen.Find("Note: optional").Should().NotBeNull("the note fits in the box below the package's rows");
         screen.Find("Id: a short name").Should().BeNull("a package's id is its name");
+        screen.Find("Setup stage: optional")!.Value.Y.Should().Be(screen.Find("Note: optional")!.Value.Y, "the stage is beside the note");
+    }
+
+    [TestMethod]
+    public async Task A_settings_stage_fits_beside_its_note_and_swaps_set_for_what_setup_opens()
+    {
+        var form = Form();
+        form.Kind = form.Kinds.Single(k => k.Kind == ItemKind.Setting);
+        await using var window = await Show(form, 30);
+        var screen = await window.WaitFor("Set: optional");
+        screen.Find("Setup stage: optional")!.Value.Y.Should().Be(screen.Find("Note: optional")!.Value.Y);
+        screen.Find("defaults write com.apple.dock autohide -bool true").Should().NotBeNull("the last box still fits");
+
+        await XamlHost.Ui(() => form.Stage = "60");
+        screen = await window.WaitFor("Open: optional, the sh command setup offers to run");
+
+        screen.Find("Set: optional").Should().BeNull();
+        screen.Find("exits 0 when it's done, 1 until then").Should().NotBeNull();
+        screen.Find("open -a \"System Settings\"").Should().NotBeNull("the last box still fits");
     }
 
     /// <summary>A source that answers each name from a table.</summary>
@@ -189,5 +209,58 @@ public sealed class AddItemPackageViewTests
         await XamlHost.Ui(() => window.Console.Type('a'));
         await window.WaitFor(_ => rig.Transport.Files.ContainsKey("/repo/Brewfile.work"), "the ready packages written");
         rig.Transport.Files["/repo/Brewfile.work"].Should().Be("cask \"google-chrome\"\ncask \"visual-studio-code\"\nbrew \"ripgrep\"\nbrew \"jq\"\n");
+    }
+
+    /// <summary>At 80 columns, through ShellWindow: the package form's hint with the list's key, the stage beside the
+    /// note once a package is picked, and a list opened with a stage typed saying the stage isn't used, as it edits and
+    /// as it reviews.</summary>
+    [TestMethod]
+    public async Task At_80_columns_the_form_fits_its_stage_and_the_list_says_a_typed_stage_isnt_used()
+    {
+        var rig = StatusRig.Build(profile: "work");
+        rig.Transport.WithFile("/repo/hermitcrab.yaml", "items: []\n").WithFile("/repo/Brewfile", "brew \"git\"\n");
+        await rig.Status.CheckAsync();
+        var brew = new Dictionary<string, PackageHit[]> { ["ripgrep"] = [Ripgrep], ["jq"] = [new(new PackageRef(PackageSourceKind.BrewFormula, "jq"), "jq")] };
+        var form = new AddItemViewModel(new RepoActions(rig.Workspace), _ => { },
+            () => new PackageSearch([new ByName("Homebrew", brew), new ByName("mise", new Dictionary<string, PackageHit[]>())], rig.Workspace.Items)) { SearchDelay = TimeSpan.Zero };
+        await using var window = await XamlHost.Open(new ShellViewModel(rig.Status, () => { }), 80, 26);
+        var shell = (ShellWindow)window.Window;
+
+        await XamlHost.Ui(() =>
+        {
+            shell.ShowAddItem(form);
+            form.Kind = form.Kinds.Single(k => k.Kind == ItemKind.Package);
+        });
+        var empty = await window.WaitFor("↵ or / search packages · + a list · tab move · ←→ kind · esc cancel");
+        empty.Rows.Should().OnlyContain(r => r.TrimEnd().Length <= 80);
+
+        await XamlHost.Ui(() =>
+        {
+            form.SearchPackages();
+            form.PackageQuery = "ripgrep";
+        });
+        await window.WaitFor("Search tool like grep");
+        await (await XamlHost.Ui(form.UseResultAsync));
+        await XamlHost.Ui(() => form.Stage = "10");
+        var picked = await window.WaitFor("and its stage to hermitcrab.yaml");
+        picked.Find("Setup stage: optional")!.Value.Y.Should().Be(picked.Find("Note: optional")!.Value.Y, "the stage is beside the note at 80 columns too");
+        picked.Rows.Should().OnlyContain(r => r.TrimEnd().Length <= 80);
+
+        await XamlHost.Ui(() => form.OpenList("jq"));
+        var editing = await window.WaitFor("1 name");
+        editing.Find("The form's stage 10 isn't used for a list").Should().NotBeNull("a list has no stage, and says so rather than dropping it");
+        editing.Find("⇥ find these · ↵ new line · esc back").Should().NotBeNull();
+        editing.Rows.Should().OnlyContain(r => r.TrimEnd().Length <= 80);
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Tab));
+        var review = await window.WaitFor("1 name: 1 ready");
+        review.Find("The form's stage 10 isn't used for a list").Should().NotBeNull();
+        review.Find("a add 1").Should().NotBeNull("the hint still fits under the notice");
+        review.Rows.Should().OnlyContain(r => r.TrimEnd().Length <= 80);
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Escape));
+        await XamlHost.Ui(() => window.Console.Press(Key.Escape));
+        await window.WaitFor("and its stage to hermitcrab.yaml");
+        form.Stage.Should().Be("10", "esc goes back to the form with the stage kept");
     }
 }
