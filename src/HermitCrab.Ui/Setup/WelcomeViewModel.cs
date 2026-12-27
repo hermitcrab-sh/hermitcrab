@@ -29,12 +29,19 @@ public sealed record WelcomeChoice(WelcomeAction Action, string Label, string He
 /// <para>Both ways of getting a repo say which profile this machine is: a new repo starts with the one typed into
 /// its field (<c>standard</c> unless changed), and a clone of a repo with profiles offers them as a second list,
 /// <see cref="ProfileChoices"/>, before chezmoi can finish.</para>
+///
+/// <para>GitHub answers a clone of a private repo as it does one that doesn't exist, so a github.com clone over HTTPS
+/// that fails while gh isn't signed in offers the sign-in (<c>tab</c>): it may be private.</para>
 /// </summary>
 /// <param name="useFolder">Remember this folder as the spec repo.</param>
 /// <param name="reload">Load the workspace again and show what's there now; takes what to tell the user and whether
 /// to open the guide next.</param>
+/// <param name="signIn">Sign in to GitHub with a terminal (installing the GitHub CLI first if it needs to), then come
+/// back to this screen with the repo it takes in the clone's field (<see cref="ResumeCloneAsync"/>). Null when there's
+/// no terminal to do it in.</param>
 public sealed partial class WelcomeViewModel(
-    ITransport transport, TargetInfo target, string sourceDirectory, IUiDispatcher ui, Action<string> useFolder, Func<string?, bool, Task> reload) : ObservableObject
+    ITransport transport, TargetInfo target, string sourceDirectory, IUiDispatcher ui, Action<string> useFolder, Func<string?, bool, Task> reload,
+    Action<string>? signIn = null) : ObservableObject
 {
     private static readonly IReadOnlyList<WelcomeChoice> AllChoices =
     [
@@ -74,6 +81,18 @@ public sealed partial class WelcomeViewModel(
     // What the clone said, kept for after the profile is chosen.
     private string? _cloned;
 
+    // The repo whose clone failed while not signed in to GitHub, which tab signs in for; null when there's none.
+    private string? _signInFor;
+
+    // What signing in came back with, said in the hint while the clone's field waits.
+    private string? _note;
+
+    /// <summary>What's offered after a github.com clone failed while not signed in.</summary>
+    public const string MaybePrivate = "If it's private, tab signs you in to GitHub first.";
+
+    /// <summary><c>tab</c> signs in to GitHub, for the repo whose clone failed.</summary>
+    public bool CanSignIn => signIn is not null && _signInFor is not null && !IsBusy && !IsChoosingProfile;
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowsField), nameof(HelpText))]
     private WelcomeChoice? _selected = AllChoices[0];
@@ -105,7 +124,9 @@ public sealed partial class WelcomeViewModel(
     /// <summary>The hint shares its rows with what's running and what went wrong.</summary>
     public bool ShowsHint => IsIdle && Problem is null;
 
-    public string Hint => IsEditing ? "↵ go · esc back" : IsChoosingProfile ? "j/k choose a profile · ↵ go · esc back" : "j/k choose · ↵ go";
+    public string Hint => IsEditing
+        ? $"{(_note is null ? "" : _note + " ")}↵ go{(CanSignIn ? " · tab sign in to GitHub" : "")} · esc back"
+        : IsChoosingProfile ? "j/k choose a profile · ↵ go · esc back" : "j/k choose · ↵ go";
 
     private WelcomeChoice Current => Selected ?? Choices[0];
 
@@ -122,7 +143,32 @@ public sealed partial class WelcomeViewModel(
             var at = Math.Max(0, Choices.ToList().IndexOf(Current));
             Selected = Choices[Math.Clamp(at + delta, 0, Choices.Count - 1)];
             Problem = null;
+            _signInFor = null;
         }
+    }
+
+    /// <summary><c>tab</c>, after a github.com clone failed while not signed in: sign in to GitHub for it.</summary>
+    public void SignIn()
+    {
+        if (CanSignIn)
+        {
+            Problem = null;
+            signIn!(_signInFor!);
+        }
+    }
+
+    /// <summary>Back from signing in to GitHub: the clone's field open again with <paramref name="repo"/> in it, and
+    /// what the sign-in said (<paramref name="note"/>) in the hint; <c>tab</c> still signs in while it isn't.</summary>
+    public async Task ResumeCloneAsync(string repo, string? note)
+    {
+        Selected = Choices.First(c => c.Action == WelcomeAction.Clone);
+        ProfileChoices = [];
+        Problem = null;
+        _note = note;
+        _signInFor = signIn is not null && (await GitHub.AccountAsync(transport, target)).Login is null ? repo : null;
+        Field = repo;
+        IsEditing = true;
+        OnPropertyChanged(nameof(Hint));
     }
 
     /// <summary><c>↵</c>: go, or open the text field first when this choice needs one.</summary>
@@ -143,6 +189,7 @@ public sealed partial class WelcomeViewModel(
         {
             Field = Current.Action == WelcomeAction.Draft ? Profiles.DefaultProfile : "";
             Problem = null;
+            _signInFor = null;
             IsEditing = true;
             return;
         }
@@ -155,6 +202,8 @@ public sealed partial class WelcomeViewModel(
 
         IsEditing = false;
         Problem = null;
+        _note = null;
+        _signInFor = null;
         await GoAsync();
     }
 
@@ -164,6 +213,8 @@ public sealed partial class WelcomeViewModel(
         IsEditing = false;
         Problem = IsChoosingProfile ? "Cloned, but this machine has no profile yet. Clone again to choose one." : null;
         ProfileChoices = [];
+        _note = null;
+        _signInFor = null;
     }
 
     private async Task GoAsync()
@@ -186,6 +237,15 @@ public sealed partial class WelcomeViewModel(
                         _cloned = cloned.Summary;
                         ProfileChoices = cloned.ProfileChoices!;
                         SelectedProfile = ProfileChoices[0];
+                        break;
+                    }
+
+                    if (!cloned.Ok && signIn is not null && GitHub.IsHttps(text)
+                        && (await GitHub.AccountAsync(transport, target)).Login is null)
+                    {
+                        // GitHub says the same of a private repo as of one that isn't there: it may be either.
+                        Problem = $"{cloned.Problem} {MaybePrivate}";
+                        _signInFor = text;
                         break;
                     }
 

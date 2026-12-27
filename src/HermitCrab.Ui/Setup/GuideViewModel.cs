@@ -18,6 +18,12 @@ public enum GuidePage
 public enum SaveStage
 {
     Commit,
+
+    /// <summary>git has no name to commit with: asked for before the commit.</summary>
+    Name,
+
+    /// <summary>git has no email to commit with: asked for before the commit.</summary>
+    Email,
     GitHub,
     Remote,
     Push,
@@ -50,10 +56,16 @@ public sealed partial class GuidePackage(CatalogItem item) : ObservableObject
 /// Walks a new user through what comes after a repo exists: after a draft, untick the packages only this machine
 /// should have; pick the dotfiles to keep; commit, say where to push, and push. Each step waits for the user: <c>↵</c> does the one on screen, <c>esc</c> skips it, and nothing leaves the
 /// machine except on the push's own <c>↵</c>.
+///
+/// <para>When git has no name or email to commit with, the commit asks for them first, filled in from the GitHub account
+/// when there's one (its noreply address when its email is private), and keeps them in the spec repo's own git settings.
+/// One git already has is never asked for or replaced.</para>
 /// </summary>
 /// <param name="lead">What just happened, shown on the first page.</param>
 /// <param name="finish">The guide is over; takes what to tell the user and whether what's managed has changed.</param>
-public sealed partial class GuideViewModel(RepoActions actions, string? lead, Action<string?, bool> finish) : ObservableObject
+/// <param name="signIn">Sign in to GitHub with a terminal (installing the GitHub CLI first if it needs to), then open the
+/// save step again: <c>tab</c> while asking for a URL, when not signed in. Null when there's no terminal to do it in.</param>
+public sealed partial class GuideViewModel(RepoActions actions, string? lead, Action<string?, bool> finish, Action? signIn = null) : ObservableObject
 {
     public string Warning { get; } = "chezmoi add copies a file as it stands. A token or password in it ends up in your repo, and on your remote once you push. Leave those files out.";
 
@@ -100,6 +112,9 @@ public sealed partial class GuideViewModel(RepoActions actions, string? lead, Ac
 
     private RepoState _state = new(false, 0, null);
     private GitHubAccount _github = new(false, null);
+    private bool _gitHubChecked;
+    private GitIdentity _identity = new(null, null);
+    private string? _name;
     private string? _pushedTo;
     private bool _createdPrivate;
 
@@ -113,9 +128,20 @@ public sealed partial class GuideViewModel(RepoActions actions, string? lead, Ac
 
     public string? Lead => Page == _firstPage ? lead : null;
 
-    public bool ShowsField => Page == GuidePage.Save && Stage is SaveStage.GitHub or SaveStage.Remote;
+    public bool ShowsField => Page == GuidePage.Save && Stage is SaveStage.Name or SaveStage.Email or SaveStage.GitHub or SaveStage.Remote;
 
-    public string FieldPlaceholder => Stage == SaveStage.GitHub ? DefaultRepoName : "git@github.com:you/dotfiles.git";
+    public string FieldPlaceholder => Stage switch
+    {
+        SaveStage.Name => "Your Name",
+        SaveStage.Email => "you@example.com",
+        SaveStage.GitHub => DefaultRepoName,
+        _ => "git@github.com:you/dotfiles.git",
+    };
+
+    // Where the name and email go, said on both of their stages.
+    private const string IdentityKept = "HermitCrab keeps them in this repo's own git settings, not in your ~/.gitconfig.";
+
+    private bool CanSignIn => signIn is not null && _github.Login is null;
 
     private int Steps => _withPackages ? 3 : 2;
 
@@ -136,14 +162,23 @@ public sealed partial class GuideViewModel(RepoActions actions, string? lead, Ac
         GuidePage.Save => Stage switch
         {
             SaveStage.Commit => $"Your repo has {_state.Changed} changed file(s), and they're only on this machine. Commit them to keep them.",
+            SaveStage.Name => $"Every commit carries a name and an email, and git doesn't have {(_identity.Email is null ? "either" : "a name")} yet. {IdentityKept} "
+                + (Field.Length > 0 && Field == (_github.Name ?? _github.Login) ? "This is the name on your GitHub account; change it if you like." : "Type the name to commit with."),
+            SaveStage.Email => (_identity.Name is null ? "" : $"Every commit carries an email, and git doesn't have one yet. {IdentityKept} ")
+                + (_github.Email is not null && Field == _github.Email ? "This is the email on your GitHub account; change it if you like."
+                    : _github.NoreplyEmail is { } noreply && Field == noreply
+                        ? "Your GitHub account keeps its email private, so this is GitHub's noreply address for you: commits made with it still count as yours on GitHub, and your email stays out of the repo. Change it if you like."
+                        : "Type the email to commit with."),
             SaveStage.GitHub => $"Committed. To use it on another machine, it needs to live somewhere. HermitCrab can create github.com/{_github.Login}/{Field.Trim()} as a private repo and push to it. Change the name below if you like.",
             SaveStage.Remote => "Committed. To use it on another machine, push it somewhere. Make an empty repo on GitHub or elsewhere, then paste its URL here."
-                + (_github is { Installed: true, Login: null } ? " Or run gh auth login in a terminal and press g on the status screen to come back, and HermitCrab can create it on GitHub for you." : ""),
+                + (CanSignIn ? $" Or press tab to sign in to GitHub{(_github.Installed ? "" : ", installing the GitHub CLI first")}, and HermitCrab can create a private repo there for you."
+                    : _github is { Installed: true, Login: null } ? " Or run gh auth login in a terminal and press g on the status screen to come back, and HermitCrab can create it on GitHub for you."
+                    : ""),
             _ => $"Ready to send your commits to {_state.Remote}.",
         },
         _ => _pushedTo is not null
             ? $"Your repo is at {_pushedTo}. On your next machine, run HermitCrab, choose Clone my dotfiles repo, and give it that URL."
-                + (_createdPrivate ? " It's private, so sign in to GitHub there first (gh auth login)." : "")
+                + (_createdPrivate ? " It's private: say yes when HermitCrab offers to keep your setup on GitHub there, and it signs you in before you clone." : "")
             : "Nothing was pushed. Press g on the status screen whenever you want to come back to this.",
     };
 
@@ -158,8 +193,11 @@ public sealed partial class GuideViewModel(RepoActions actions, string? lead, Ac
         GuidePage.Save => Stage switch
         {
             SaveStage.Commit => "↵ commit · esc not now",
+            SaveStage.Name => _identity.Email is null ? "↵ use this name · esc not now" : "↵ use this name and commit · esc not now",
+            SaveStage.Email => "↵ use this email and commit · esc not now",
             SaveStage.GitHub => "↵ create and push · tab paste a URL instead · esc not now",
             SaveStage.Remote when _github.Login is not null => "↵ push to this URL · tab create on GitHub instead · esc not now",
+            SaveStage.Remote when CanSignIn => "↵ push to this URL · tab sign in to GitHub · esc not now",
             SaveStage.Remote => "↵ push to this URL · esc not now",
             _ => "↵ push · esc not now",
         },
@@ -252,13 +290,24 @@ public sealed partial class GuideViewModel(RepoActions actions, string? lead, Ac
         }
     }
 
-    /// <summary><c>tab</c>: between creating a repo on GitHub and pasting a URL.</summary>
+    /// <summary><c>tab</c>: between creating a repo on GitHub and pasting a URL; while asking for a URL and not signed
+    /// in, sign in to GitHub (<c>signIn</c>), which comes back to the save step.</summary>
     public void SwitchRemoteKind()
     {
-        if (!IsBusy && _github.Login is not null && ShowsField)
+        if (IsBusy || Page != GuidePage.Save)
+        {
+            return;
+        }
+
+        if (_github.Login is not null && Stage is SaveStage.GitHub or SaveStage.Remote)
         {
             Problem = null;
             UseStage(Stage == SaveStage.GitHub ? SaveStage.Remote : SaveStage.GitHub);
+        }
+        else if (Stage == SaveStage.Remote && CanSignIn)
+        {
+            Problem = null;
+            signIn!();
         }
     }
 
@@ -281,6 +330,12 @@ public sealed partial class GuideViewModel(RepoActions actions, string? lead, Ac
                 break;
             case GuidePage.Save when Stage == SaveStage.Commit:
                 await CommitAsync();
+                break;
+            case GuidePage.Save when Stage == SaveStage.Name:
+                await UseNameAsync();
+                break;
+            case GuidePage.Save when Stage == SaveStage.Email:
+                await SaveIdentityAndCommitAsync(Field);
                 break;
             case GuidePage.Save when Stage == SaveStage.GitHub:
                 await CreateOnGitHubAsync();
@@ -376,7 +431,7 @@ public sealed partial class GuideViewModel(RepoActions actions, string? lead, Ac
         _state = await actions.StateAsync();
         if (_state.Remote is null)
         {
-            _github = await RunAsync("Checking GitHub…", () => actions.GitHubAccountAsync());
+            await CheckGitHubAsync();
         }
 
         UseStage(_state.Changed > 0 ? SaveStage.Commit : WhereToPush());
@@ -384,7 +439,71 @@ public sealed partial class GuideViewModel(RepoActions actions, string? lead, Ac
         OnPropertyChanged(nameof(Intro));
     }
 
+    private async Task CheckGitHubAsync()
+    {
+        if (!_gitHubChecked)
+        {
+            _github = await RunAsync("Checking GitHub…", () => actions.GitHubAccountAsync());
+            _gitHubChecked = true;
+        }
+    }
+
+    // git commits with a name and email from any config file it reads; without them it would fail, or make one up from the
+    // user and host names (john@Johns-Mac.local), so they're asked for first.
     private async Task CommitAsync()
+    {
+        _identity = await RunAsync("Committing…", () => actions.IdentityAsync());
+        if (!_identity.IsComplete)
+        {
+            await CheckGitHubAsync();
+            UseStage(_identity.Name is null ? SaveStage.Name : SaveStage.Email);
+            OnPropertyChanged(nameof(Intro));
+            OnPropertyChanged(nameof(Hint));
+            return;
+        }
+
+        await CommitNowAsync();
+    }
+
+    private async Task UseNameAsync()
+    {
+        var name = Field.Trim();
+        if (name.Length == 0)
+        {
+            Problem = "Type your name first, or esc to do this later.";
+            return;
+        }
+
+        _name = name;
+        if (_identity.Email is null)
+        {
+            UseStage(SaveStage.Email);
+            OnPropertyChanged(nameof(Intro));
+            return;
+        }
+
+        await SaveIdentityAndCommitAsync(null);
+    }
+
+    private async Task SaveIdentityAndCommitAsync(string? email)
+    {
+        if (email is not null && email.Trim().Length == 0)
+        {
+            Problem = "Type your email first, or esc to do this later.";
+            return;
+        }
+
+        var saved = await RunAsync("Saving your name and email…", () => actions.SetIdentityAsync(_name, email));
+        if (!saved.Ok)
+        {
+            Problem = saved.Problem;
+            return;
+        }
+
+        await CommitNowAsync();
+    }
+
+    private async Task CommitNowAsync()
     {
         var result = await RunAsync("Committing…", () => actions.CommitAsync("Save my spec repo"));
         if (!result.Ok)
@@ -440,7 +559,13 @@ public sealed partial class GuideViewModel(RepoActions actions, string? lead, Ac
 
     private void UseStage(SaveStage stage)
     {
-        Field = stage == SaveStage.GitHub ? DefaultRepoName : "";
+        Field = stage switch
+        {
+            SaveStage.GitHub => DefaultRepoName,
+            SaveStage.Name => _github.Name ?? _github.Login ?? "",
+            SaveStage.Email => _github.Email ?? _github.NoreplyEmail ?? "",
+            _ => "",
+        };
         Stage = stage;
     }
 

@@ -155,7 +155,7 @@ public sealed partial class PrerequisiteScreen : IPrerequisiteView, IDisposable
                 row.Started = _time.GetUtcNow();
                 if (!_look.Live)
                 {
-                    _out.WriteLine(Fit([(Tokens.Neutral400, $"  Installing {item.Name}…", false)]));
+                    _out.WriteLine(Fit([(Tokens.Neutral400, $"  {(item.Feature ? "Turning on" : "Installing")} {item.Name}…", false)]));
                 }
             }
 
@@ -264,7 +264,7 @@ public sealed partial class PrerequisiteScreen : IPrerequisiteView, IDisposable
             foreach (var row in failed)
             {
                 var why = row.Failure is { } f && f.StartsWith(row.Item.Name + ": ", StringComparison.Ordinal) ? f[(row.Item.Name.Length + 2)..] : row.Failure ?? "it still isn't here.";
-                _out.WriteLine(Fit([(Tokens.MissingFg, $"  {row.Item.Name} didn't install: ", true), (Tokens.Text, why, false)]));
+                _out.WriteLine(Fit([(Tokens.MissingFg, $"  {row.Item.Name} didn't {(row.Item.Feature ? "turn on" : "install")}: ", true), (Tokens.Text, why, false)]));
                 if (row.Tail.Count > 0)
                 {
                     _out.WriteLine(Fit([(Tokens.Neutral400, "  The last of what it said:", false)]));
@@ -398,13 +398,14 @@ public sealed partial class PrerequisiteScreen : IPrerequisiteView, IDisposable
         return Fit(parts);
     }
 
+    // A feature (WinGet configure) is turned on, not installed.
     private string Status(Row row, bool planning) => row.Mark switch
     {
-        Mark.Here => "already installed",
-        Mark.Next => planning ? "to install" : "next",
+        Mark.Here => row.Item.Feature ? "already on" : "already installed",
+        Mark.Next => planning ? row.Item.Feature ? "to turn on" : "to install" : "next",
         Mark.Comes => $"comes with {row.With ?? "the others"}",
-        Mark.Installing => $"installing{(_look.Unicode ? "…" : "...")}{Elapsed(row)}",
-        Mark.Done => "installed",
+        Mark.Installing => $"{(row.Item.Feature ? "turning on" : "installing")}{(_look.Unicode ? "…" : "...")}{Elapsed(row)}",
+        Mark.Done => row.Item.Feature ? "turned on" : "installed",
         Mark.Failed => "failed",
         _ => "can't install here",
     };

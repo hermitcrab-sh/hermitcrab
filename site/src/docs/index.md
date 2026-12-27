@@ -12,7 +12,8 @@ configuration. HermitCrab asks each tool whether its part of the machine is righ
 
 It never installs a package or writes a dotfile itself. The one exception is its own prerequisites on a clean machine:
 Homebrew, git and chezmoi, each through its official installer and only after you say yes. On Windows it installs git
-and chezmoi through WinGet, but can't install WinGet itself; it tells you how to get it.
+and chezmoi through WinGet, but can't install WinGet itself; it tells you how to get it. It also offers the GitHub CLI,
+to keep your setup on GitHub, and on Windows to turn on WinGet's configuration; setup goes on without either.
 
 ## Start here
 

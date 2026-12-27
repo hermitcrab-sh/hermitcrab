@@ -1,3 +1,4 @@
+using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Transport;
 
@@ -195,6 +196,182 @@ public sealed class PrerequisitesTests
         outcome.After.IsComplete.Should().BeTrue();
         outcome.Path.Should().Be(@"C:\Windows;C:\Program Files\Git\cmd;C:\Users\tester\AppData\Local\Microsoft\WinGet\Links",
             "installers write PATH to the registry, which this process never sees");
+    }
+
+    // A Windows with WinGet, git and chezmoi, whose `winget configure list` answers with `configure`.
+    private static FakeTransport WindowsWith(Func<CommandRequest, CliResult> configure, Func<CommandRequest, CliResult>? enable = null) =>
+        new FakeTransport { Target = Windows }
+            .Expect("winget", ["configure", "list"], configure)
+            .Expect("winget", ["configure", "--enable"], enable ?? (_ => Results.Ok("Extended features are enabled.\n")))
+            .Expect("winget", ["--version"], Results.Ok("v1.30.320\n"))
+            .Expect("git", ["--version"], Results.Ok("git version 2.56.0.windows.1\n"))
+            .Expect("chezmoi", ["--version"], Results.Ok("chezmoi version v2.73.1\n"))
+            .Expect("powershell", [], Results.Ok(@"C:\Windows" + "\n"));
+
+    // As winget 1.30 answers while App Installer is the stub package.
+    private static CliResult Stub() =>
+        Results.Fail("", Prerequisites.WingetPackageIsStub, "Extended features are not enabled. Run `winget configure --enable` to enable them.\n");
+
+    [TestMethod]
+    public async Task Winget_configure_is_only_looked_at_when_asked_for()
+    {
+        var transport = WindowsWith(_ => Stub());
+
+        var plan = await Prerequisites.DetectAsync(transport, Windows);
+
+        plan.Items.Select(i => i.Name).Should().Equal("WinGet", "git", "chezmoi");
+        plan.IsComplete.Should().BeTrue("--yes and a run without a terminal see what they always have");
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("configure"));
+    }
+
+    [TestMethod]
+    public async Task Winget_configure_off_is_offered_as_a_feature_to_turn_on_that_setup_can_go_on_without()
+    {
+        var transport = WindowsWith(_ => Stub());
+
+        var plan = await Prerequisites.DetectAsync(transport, Windows, optional: true);
+
+        var configure = plan.Items.Single(i => i.Name == Prerequisites.WingetConfigure);
+        (configure.State, configure.Feature).Should().Be((PrerequisiteState.Missing, true));
+        configure.Install.Single().Shown.Should().Be("winget configure --enable");
+        configure.Install.Single().Arguments.Should().Equal("configure", "--enable");
+        configure.Detail.Should().Contain("several minutes");
+        plan.CanSetUp.Should().BeTrue("git and chezmoi are what setup needs");
+        transport.Calls.Single(c => c.Arguments.Contains("list")).Arguments.Should().Equal("configure", "list", "--disable-interactivity");
+    }
+
+    [TestMethod]
+    public async Task Winget_configure_is_found_off_by_its_message_alone_too()
+    {
+        var transport = WindowsWith(_ => Results.Fail("Extended features are not enabled. Run `winget configure --enable` to enable them.", 1));
+
+        var plan = await Prerequisites.DetectAsync(transport, Windows, optional: true);
+
+        plan.Items.Single(i => i.Name == Prerequisites.WingetConfigure).State.Should().Be(PrerequisiteState.Missing);
+    }
+
+    [TestMethod]
+    public async Task Winget_configure_on_is_present()
+    {
+        var transport = WindowsWith(_ => Results.Ok("There are no configurations in the history.\n"));
+
+        var plan = await Prerequisites.DetectAsync(transport, Windows, optional: true);
+
+        plan.Items.Single(i => i.Name == Prerequisites.WingetConfigure).State.Should().Be(PrerequisiteState.Present);
+        plan.IsComplete.Should().BeTrue();
+    }
+
+    /// <summary>A winget too old to have configure, or one that fails some other way, isn't something HermitCrab can
+    /// turn on: nothing is offered.</summary>
+    [TestMethod]
+    public async Task Winget_configure_that_answers_neither_way_offers_nothing()
+    {
+        var transport = WindowsWith(_ => Results.Fail("Unrecognized command: 'configure'", unchecked((int)0x8A150001)));
+
+        var plan = await Prerequisites.DetectAsync(transport, Windows, optional: true);
+
+        plan.Items.Select(i => i.Name).Should().Equal("WinGet", "git", "chezmoi");
+    }
+
+    /// <summary>`winget configure --enable` can end with E_ABORT (0x80004004) though the feature is on: detecting again
+    /// is what says whether it worked.</summary>
+    [TestMethod]
+    public async Task Enabling_that_aborts_but_turns_it_on_is_a_success()
+    {
+        var on = false;
+        var transport = WindowsWith(_ => on ? Results.Ok() : Stub(), _ => { on = true; return Results.Fail("Operation aborted", unchecked((int)0x80004004)); });
+        var plan = await Prerequisites.DetectAsync(transport, Windows, optional: true);
+
+        var outcome = await Prerequisites.InstallAsync(transport, Windows, plan, @"C:\Windows",
+            detectAgain: c => Prerequisites.DetectAsync(transport, Windows, c, optional: true));
+
+        outcome.Failures.Should().BeEmpty();
+        outcome.After.Items.Single(i => i.Name == Prerequisites.WingetConfigure).State.Should().Be(PrerequisiteState.Present);
+        transport.Calls.Single(c => c.Arguments.Contains("--enable")).Interactive.Should().BeFalse();
+    }
+
+    [TestMethod]
+    public async Task Enabling_that_ends_with_it_still_off_says_what_winget_said()
+    {
+        var transport = WindowsWith(_ => Stub(), _ => Results.Fail("Operation aborted", unchecked((int)0x80004004)));
+        var plan = await Prerequisites.DetectAsync(transport, Windows, optional: true);
+
+        var outcome = await Prerequisites.InstallAsync(transport, Windows, plan, @"C:\Windows",
+            detectAgain: c => Prerequisites.DetectAsync(transport, Windows, c, optional: true));
+
+        outcome.Failures.Should().Equal("WinGet configure: `winget configure --enable` ended with: Operation aborted, and it still isn't on.");
+        outcome.After.CanSetUp.Should().BeTrue();
+    }
+
+    [TestMethod]
+    public async Task Enabling_that_exits_zero_but_leaves_it_off_still_fails()
+    {
+        var transport = WindowsWith(_ => Stub());
+        var plan = await Prerequisites.DetectAsync(transport, Windows, optional: true);
+
+        var outcome = await Prerequisites.InstallAsync(transport, Windows, plan, @"C:\Windows",
+            detectAgain: c => Prerequisites.DetectAsync(transport, Windows, c, optional: true));
+
+        outcome.Failures.Single().Should().StartWith("WinGet configure: still isn't on.");
+    }
+
+    [TestMethod]
+    public async Task The_github_cli_already_here_is_present()
+    {
+        var withGh = new FakeTransport().Expect("gh", ["--version"], Results.Ok("gh version 2.83.0 (2026-11-04)\n"));
+
+        var plan = await Prerequisites.DetectGitHubCliAsync(withGh, withGh.Target);
+
+        plan.IsComplete.Should().BeTrue();
+        plan.Items.Single().Name.Should().Be(Prerequisites.GitHubCli);
+    }
+
+    [TestMethod]
+    public async Task On_a_mac_the_github_cli_installs_through_homebrew_or_waits_for_it()
+    {
+        var mac = new FakeTransport()
+            .Expect(c => c.Executable == "/opt/homebrew/bin/brew" && c.Arguments[0] == "--version", Results.Ok("Homebrew 4.6.0\n"))
+            .Expect(c => c.Arguments is ["--version"], Results.NotStarted());
+
+        var plan = await Prerequisites.DetectGitHubCliAsync(mac, mac.Target);
+
+        plan.Items.Single().State.Should().Be(PrerequisiteState.Missing);
+        plan.Items.Single().Install.Single().Shown.Should().Be("brew install gh");
+        plan.IsComplete.Should().BeFalse();
+        plan.CanSetUp.Should().BeTrue("CanSetUp is git and chezmoi: gh missing never stops setup");
+
+        var bare = new FakeTransport().Expect(c => c.Arguments is ["--version"], Results.NotStarted());
+        (await Prerequisites.DetectGitHubCliAsync(bare, bare.Target)).Items.Single().State.Should().Be(PrerequisiteState.CantInstall);
+    }
+
+    [TestMethod]
+    public async Task On_windows_the_github_cli_installs_through_winget()
+    {
+        var transport = new FakeTransport { Target = Windows }
+            .Expect("winget", ["--version"], Results.Ok("v1.30.320\n"))
+            .Expect(c => c.Arguments is ["--version"], Results.NotStarted());
+
+        var plan = await Prerequisites.DetectGitHubCliAsync(transport, Windows);
+
+        plan.Items.Single().Install.Single().Shown.Should().Be(
+            "winget install --id GitHub.cli -e --source winget --accept-package-agreements --accept-source-agreements");
+        transport.Calls.Should().Contain(c => c.Executable == @"C:\Program Files\GitHub CLI\gh.exe", "where its installer puts it, off this process's PATH");
+    }
+
+    [TestMethod]
+    public void On_linux_the_github_cli_comes_from_the_distribution_with_sudo_unless_root()
+    {
+        var debian = Prerequisites.DistroGitHubCli("ID=debian\n", root: false);
+        debian.Install.Single().Shown.Should().Be("sudo sh -c 'apt-get update && apt-get install -y gh'");
+        (debian.NeedsPassword, debian.Install.Single().UsesTerminal).Should().Be((true, true));
+
+        Prerequisites.DistroGitHubCli("ID=fedora\n", root: true).Install.Single().Shown.Should().Be("dnf install -y gh");
+        Prerequisites.DistroGitHubCli("ID=arch\n", root: true).Install.Single().Shown.Should().Be("pacman -S --needed --noconfirm github-cli");
+        Prerequisites.DistroGitHubCli("ID=pop\nID_LIKE=\"ubuntu debian\"\n", root: true).Install.Single().Shown.Should().Contain("apt-get install -y gh");
+
+        var unknown = Prerequisites.DistroGitHubCli("ID=gentoo\n", root: false);
+        unknown.State.Should().Be(PrerequisiteState.CantInstall);
+        unknown.Detail.Should().Contain("https://github.com/cli/cli#installation");
     }
 
     /// <summary>Windows Server has no WinGet. HermitCrab can't install it, so it says how, and installs nothing.</summary>

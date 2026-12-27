@@ -3,9 +3,11 @@ using HermitCrab.Engine.Setup;
 namespace HermitCrab.Tui.Host;
 
 /// <summary>How the TUI child starts: the spec repo named by <c>--source</c>, what its status screen says first, the item
-/// just uninstalled or undone to offer removing from the spec, the spec repo file to open the Spec view at, and whether to
-/// open on Settings.</summary>
-public sealed record TuiStart(string? Source, string? Lead = null, string? OfferRemove = null, string? ShowSpec = null, bool OpenSettings = false);
+/// just uninstalled or undone to offer removing from the spec, the spec repo file to open the Spec view at, whether to
+/// open on Settings, whether to open the guide's save step (after signing in to GitHub from it), and the repo to put back in
+/// the welcome screen's clone field (after signing in to GitHub from there).</summary>
+public sealed record TuiStart(
+    string? Source, string? Lead = null, string? OfferRemove = null, string? ShowSpec = null, bool OpenSettings = false, bool OpenSave = false, string? CloneRepo = null);
 
 /// <summary>What the host runs in the plain terminal once the TUI child has exited, each returning what the TUI it starts
 /// again says first (HermitCrab.Cli's SetupCommand, UninstallCommand, UndoCommand, EditCommand and MiseCommand).</summary>
@@ -22,6 +24,10 @@ public interface IHandoffs
     Task<string> InstallMiseAsync(string source);
 
     Task<string> FixAsync(HandoffFix fix);
+
+    /// <summary>Install the GitHub CLI if needed, and sign in with it; returns what the save step says first, or the
+    /// welcome screen when <paramref name="forClone"/>.</summary>
+    Task<string> SignInToGitHubAsync(bool forClone = false);
 }
 
 /// <summary>
@@ -103,6 +109,13 @@ public sealed class HandoffLoop(Func<TuiStart, string, Task<int>> runTui, IHando
 
             case { Fix: { } fix }:
                 return new TuiStart(source, await handoffs.FixAsync(fix));
+
+            // Back to the save step it came from, which finds the account afresh.
+            case { GitHubSignIn: true, CloneAfterSignIn: { } repo }:
+                return new TuiStart(source, await handoffs.SignInToGitHubAsync(forClone: true), CloneRepo: repo);
+
+            case { GitHubSignIn: true }:
+                return new TuiStart(source, await handoffs.SignInToGitHubAsync(), OpenSave: true);
 
             case { Uninstall: { } plan, ConfirmedByPerson: true }:
             {

@@ -23,7 +23,11 @@ public sealed class GuideViewModelTests
         public IEnumerable<string> Run(string verb) => Transport.Calls.Where(c => c.Arguments.Contains(verb)).Select(c => string.Join(' ', c.Arguments));
     }
 
-    private static async Task<Rig> Build(string? gitStatus = " M a\n", string? remote = null, bool dotfile = true, bool load = true, string? gitHub = null)
+    /// <param name="gitHub">The login gh is signed in as, or null when it isn't; <paramref name="account"/> is the
+    /// whole of <c>gh api user</c> instead.</param>
+    /// <param name="name">The user.name git has; <paramref name="email"/> its user.email.</param>
+    private static async Task<Rig> Build(string? gitStatus = " M a\n", string? remote = null, bool dotfile = true, bool load = true, string? gitHub = null,
+        string? account = null, string? name = "Tester", string? email = "tester@example.com", Action? signIn = null)
     {
         var status = StatusRig.Build();
         if (dotfile)
@@ -31,12 +35,16 @@ public sealed class GuideViewModelTests
             status.Transport.WithFile($"{status.Transport.Target.HomeDirectory}/.gitconfig", "x");
         }
 
+        account ??= gitHub is null ? null : $$"""{"login":"{{gitHub}}","id":7}""";
         status.Transport
             .Expect(c => c.Arguments.Contains("status"), Results.Ok(gitStatus ?? ""))
             .Expect(c => c.Arguments.Contains("get-url"), remote is null ? Results.Fail("no remote") : Results.Ok(remote + "\n"))
-            .Expect(c => c.Arguments.Contains("api"), gitHub is null ? Results.Fail("not logged in") : Results.Ok(gitHub + "\n"));
+            .Expect(c => c.Arguments.Contains("api"), account is null ? Results.Fail("not logged in") : Results.Ok(account + "\n"))
+            .Expect(c => c.Arguments.Contains("user.name") && c.Arguments.Contains("--get"), name is null ? Results.Fail("", 1) : Results.Ok(name + "\n"))
+            .Expect(c => c.Arguments.Contains("user.email") && c.Arguments.Contains("--get"), email is null ? Results.Fail("", 1) : Results.Ok(email + "\n"))
+            .Expect(c => c.Arguments.Contains("--local"), Results.Ok());
         Rig? rig = null;
-        var guide = new GuideViewModel(new RepoActions(status.Workspace), "Drafted.", (m, r) => rig!.Finished.Add((m, r)));
+        var guide = new GuideViewModel(new RepoActions(status.Workspace), "Drafted.", (m, r) => rig!.Finished.Add((m, r)), signIn);
         rig = new Rig { Status = status, Guide = guide };
         if (load)
         {
@@ -185,7 +193,98 @@ public sealed class GuideViewModelTests
 
         rig.Run("create").Should().ContainSingle().Which.Should().Contain("dotfiles --private");
         rig.Guide.Page.Should().Be(GuidePage.Done);
-        rig.Guide.Intro.Should().Contain("https://github.com/octo/dotfiles").And.Contain("gh auth login");
+        rig.Guide.Intro.Should().Contain("https://github.com/octo/dotfiles").And.Contain("offers to keep your setup on GitHub there");
+    }
+
+    [TestMethod]
+    public async Task Without_a_name_or_email_the_commit_asks_for_them_from_the_github_account_first()
+    {
+        var rig = await Build(dotfile: false, account: """{"login":"octo","id":7,"name":"Octo Cat","email":"octo@example.com"}""", name: null, email: null);
+        rig.Transport.Expect(c => c.Arguments.Contains("commit"), Results.Ok()).Expect(c => c.Arguments.Contains("add"), Results.Ok());
+
+        await rig.Guide.ActivateAsync();
+        rig.Guide.Stage.Should().Be(SaveStage.Name);
+        rig.Guide.Field.Should().Be("Octo Cat");
+        rig.Guide.Intro.Should().Contain("not in your ~/.gitconfig").And.Contain("name on your GitHub account");
+        rig.Run("commit").Should().BeEmpty("nothing is committed until git has both");
+
+        await rig.Guide.ActivateAsync();
+        rig.Guide.Stage.Should().Be(SaveStage.Email);
+        rig.Guide.Field.Should().Be("octo@example.com");
+
+        await rig.Guide.ActivateAsync();
+        rig.Run("--local").Should().Equal("-C /repo config --local user.name Octo Cat", "-C /repo config --local user.email octo@example.com");
+        rig.Run("--global").Should().BeEmpty();
+        rig.Run("commit").Should().ContainSingle();
+    }
+
+    [TestMethod]
+    public async Task A_private_github_email_offers_the_noreply_address()
+    {
+        var rig = await Build(dotfile: false, account: """{"login":"octo","id":7,"name":null,"email":null}""", name: null, email: null);
+
+        await rig.Guide.ActivateAsync();
+        rig.Guide.Field.Should().Be("octo", "with no name on the account, its login");
+        await rig.Guide.ActivateAsync();
+
+        rig.Guide.Field.Should().Be("7+octo@users.noreply.github.com");
+        rig.Guide.Intro.Should().Contain("keeps its email private").And.Contain("noreply");
+    }
+
+    [TestMethod]
+    public async Task Only_whats_missing_is_asked_for_and_a_name_git_has_is_kept()
+    {
+        var rig = await Build(dotfile: false, name: "Ann", email: null);
+        rig.Transport.Expect(c => c.Arguments.Contains("commit"), Results.Ok()).Expect(c => c.Arguments.Contains("add"), Results.Ok());
+
+        await rig.Guide.ActivateAsync();
+        rig.Guide.Stage.Should().Be(SaveStage.Email);
+        rig.Guide.Field.Should().BeEmpty("there's no GitHub account to fill it from");
+        rig.Guide.Field = "ann@example.com";
+        await rig.Guide.ActivateAsync();
+
+        rig.Run("--local").Should().Equal("-C /repo config --local user.email ann@example.com");
+        rig.Run("commit").Should().ContainSingle();
+    }
+
+    [TestMethod]
+    public async Task With_a_name_and_email_already_nothing_is_asked()
+    {
+        var rig = await Build(dotfile: false);
+        rig.Transport.Expect(c => c.Arguments.Contains("commit"), Results.Ok()).Expect(c => c.Arguments.Contains("add"), Results.Ok());
+
+        await rig.Guide.ActivateAsync();
+
+        rig.Run("--local").Should().BeEmpty();
+        rig.Run("commit").Should().ContainSingle();
+    }
+
+    [TestMethod]
+    public async Task An_email_git_cant_take_stays_on_the_page_and_says_so()
+    {
+        var rig = await Build(dotfile: false, name: "Ann", email: null);
+
+        await rig.Guide.ActivateAsync();
+        rig.Guide.Field = "not an email";
+        await rig.Guide.ActivateAsync();
+
+        rig.Guide.Stage.Should().Be(SaveStage.Email);
+        rig.Guide.Problem.Should().Contain("isn't an email address");
+        rig.Run("--local").Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Not_signed_in_tab_signs_in_to_github_where_theres_a_terminal()
+    {
+        var signedIn = 0;
+        var rig = await Build(gitStatus: "", dotfile: false, signIn: () => signedIn++);
+
+        rig.Guide.Intro.Should().Contain("press tab to sign in to GitHub");
+        rig.Guide.Hint.Should().Contain("tab sign in to GitHub");
+        rig.Guide.SwitchRemoteKind();
+
+        signedIn.Should().Be(1);
+        rig.Guide.Stage.Should().Be(SaveStage.Remote);
     }
 
     [TestMethod]

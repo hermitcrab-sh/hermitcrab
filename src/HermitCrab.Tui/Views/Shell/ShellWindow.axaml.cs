@@ -183,8 +183,20 @@ public sealed partial class ShellWindow : Window
                         _afterLoad = message;
                         _guideAfterLoad = guide;
                         return LoadAsync();
-                    })
+                    },
+                    // A clone that failed while not signed in to GitHub: sign in with a terminal, in the pane, then come
+                    // back here with the repo in the field.
+                    signIn: repo => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(GitHubSignIn: true, CloneAfterSignIn: repo), "Sign in to GitHub", "Signing in to GitHub")))
                 : null;
+            if (_welcome is { } welcome && TuiHost.CloneRepo is { } repo)
+            {
+                // Back from signing in to GitHub, at the clone it was started from.
+                TuiHost.CloneRepo = null;
+                var note = _afterLoad;
+                _afterLoad = null;
+                _ = RunGuardedAsync(() => welcome.ResumeCloneAsync(repo, note));
+            }
+
             Redraw();
             return;
         }
@@ -296,6 +308,12 @@ public sealed partial class ShellWindow : Window
             _guideAfterLoad = false;
             OpenGuide(actions, lead);
         }
+        else if (TuiHost.OpenSave)
+        {
+            // Back from signing in to GitHub, at the save step it was started from.
+            TuiHost.OpenSave = false;
+            OpenGuide(actions, lead, save: true);
+        }
 
         // "Run all checks on launch" (Settings, S1), on by default; the screen shows the fleet file's last
         // results until each check comes back. Off, they stay until R.
@@ -307,7 +325,9 @@ public sealed partial class ShellWindow : Window
 
     private void OpenGuide(RepoActions actions, string? lead, bool save = false)
     {
-        var guide = new GuideViewModel(actions, lead, (message, reload) => FinishGuide(actions, message, reload));
+        // Signing in installs the GitHub CLI if it needs to and runs its sign-in, both with a terminal: in the pane.
+        var guide = new GuideViewModel(actions, lead, (message, reload) => FinishGuide(actions, message, reload),
+            signIn: () => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(GitHubSignIn: true), "Sign in to GitHub", "Signing in to GitHub")));
         _guide = guide;
         this.FindControl<GuideView>("Guide")!.Show(guide);
         Redraw();
@@ -538,6 +558,13 @@ public sealed partial class ShellWindow : Window
             TuiHost.OpenSettings = true;
         }
 
+        if (start?.OpenSave == true)
+        {
+            TuiHost.OpenSave = true;
+        }
+
+        TuiHost.CloneRepo = start?.CloneRepo;
+
         await LoadAsync();
     }
 
@@ -610,6 +637,10 @@ public sealed partial class ShellWindow : Window
         else if (key.Key == KeyName.Enter)
         {
             _ = RunGuardedAsync(welcome.ActivateAsync);
+        }
+        else if (key.Key == KeyName.Tab && welcome.CanSignIn)
+        {
+            welcome.SignIn();
         }
         else if (welcome.IsEditing)
         {
