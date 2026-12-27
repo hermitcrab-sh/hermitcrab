@@ -9,6 +9,8 @@
 #   REPO        owner/name          SHA         the commit built      REF_NAME    the branch (or tag) it was built from
 #   VERSION     0.2.2-preview.57    RUN_NUMBER  57                    RUN_URL     the workflow run's page
 #   GH_TOKEN    for gh, with contents: write
+#   MACOS_FROM  optional: for a Windows-only preview, carry-macos-assets.sh's one line naming the earlier preview the
+#               Mac archives come from, added to the notes
 #
 # In this order, which keeps the gap small and makes a re-run safe:
 #   1. Delete any draft an earlier, failed run left (tag preview-staging-<run>).
@@ -26,6 +28,8 @@ set -euo pipefail
 
 dist=${1:?usage: publish-preview.sh <dist folder>}
 : "${REPO:?}" "${SHA:?}" "${REF_NAME:?}" "${VERSION:?}" "${RUN_NUMBER:?}" "${RUN_URL:?}"
+macos_from=${MACOS_FROM:-}
+[[ "$macos_from" != *$'\n'* ]] || { echo "::error::MACOS_FROM is more than one line"; exit 1; }
 
 tag=preview
 staging="preview-staging-$RUN_NUMBER"
@@ -76,7 +80,8 @@ cat >"$notes" <<EOF
 
 - Version: \`$VERSION\` (\`hermitcrab --version\` says it)
 - Built from \`$REF_NAME\` at commit $server/$REPO/commit/$SHA
-- Built by $RUN_URL
+- Built by $RUN_URL${macos_from:+
+$macos_from}
 
 To install it, on a Mac:
 

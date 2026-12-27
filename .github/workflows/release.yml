@@ -7,6 +7,8 @@ name: Release
 # uploads the archives as a workflow artifact, and releases nothing: a rehearsal. Run by hand with `preview` ticked, from
 # any branch, it builds the same way, stamped <patch+1>-preview.<run number>, and replaces the rolling prerelease tagged
 # `preview` (docs/releasing.md#preview-builds), which never becomes the latest release.
+# With platforms=windows as well, a preview builds nothing on macOS: it tests on Linux, builds Windows, and carries the
+# Mac archives over from the preview published now.
 #
 # What a release carries, under names with no version in them, so that
 # https://github.com/hermitcrab-sh/hermitcrab/releases/latest/download/<name> always serves the newest (the website's
@@ -29,6 +31,11 @@ on:
         description: 'Publish this build as the preview prerelease (from any branch). Unticked: a rehearsal that publishes nothing.'
         type: boolean
         default: false
+      platforms:
+        description: 'With preview ticked: windows builds only Windows, nothing on macOS, and keeps the Mac archives of the preview published now.'
+        type: choice
+        options: [all, windows]
+        default: all
 
 permissions:
   contents: read
@@ -41,6 +48,7 @@ env:
   DOTNET_NOLOGO: 'true'
   DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
   CLI_PROJECT: src/HermitCrab.Cli/HermitCrab.Cli.csproj
+  CHEZMOI_VERSION: v2.75.0
 
 jobs:
   version:
@@ -51,6 +59,7 @@ jobs:
       version: ${{ steps.cfg.outputs.version }}
       publish: ${{ steps.cfg.outputs.publish }}
       preview: ${{ steps.cfg.outputs.preview }}
+      macos: ${{ steps.cfg.outputs.macos }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -78,11 +87,13 @@ jobs:
         shell: bash
         env:
           PREVIEW: ${{ github.event_name == 'workflow_dispatch' && inputs.preview }}
+          PLATFORMS: ${{ github.event_name == 'workflow_dispatch' && inputs.platforms || 'all' }}
         run: |
           version="$(dotnet msbuild "$CLI_PROJECT" -getProperty:Version)"
           [ -n "$version" ] || { echo "::error::no <Version> in $CLI_PROJECT"; exit 1; }
           publish=false
           preview=false
+          macos=true
           if [ "$GITHUB_EVENT_NAME" = "push" ]; then
             [ "$GITHUB_REF_NAME" = "v$version" ] || {
               echo "::error::tag $GITHUB_REF_NAME does not match <Version>$version</Version> in $CLI_PROJECT"; exit 1; }
@@ -91,14 +102,22 @@ jobs:
             version="$(.github/scripts/preview-version.sh "$version" "$GITHUB_RUN_NUMBER")"
             preview=true
           fi
-          { echo "version=$version"; echo "publish=$publish"; echo "preview=$preview"; } >> "$GITHUB_OUTPUT"
-          echo "Version=$version  Publish=$publish  Preview=$preview"
+          case "$PLATFORMS" in
+            all) ;;
+            windows)
+              [ "$preview" = true ] || { echo "::error::platforms=windows is for a preview only: tick preview too"; exit 1; }
+              macos=false ;;
+            *) echo "::error::unknown platforms '$PLATFORMS'"; exit 1 ;;
+          esac
+          { echo "version=$version"; echo "publish=$publish"; echo "preview=$preview"; echo "macos=$macos"; } >> "$GITHUB_OUTPUT"
+          echo "Version=$version  Publish=$publish  Preview=$preview  macOS=$macos"
 
   # A release is what every new install downloads, so the suite runs here rather than trusting that main was green. On
-  # macOS, where the suite is developed and known to pass. A preview waits on it too.
+  # macOS, where the suite is developed and known to pass; a tag push and a rehearsal always run it there. A preview
+  # waits on it too, but runs it on Linux, as ci.yml does, so a preview never waits for a macOS runner to test.
   test:
     name: Test
-    runs-on: macos-latest
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.preview && 'ubuntu-latest' || 'macos-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -106,6 +125,14 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
+
+      # On Linux, as in ci.yml: into /usr/local/bin, where the tests that render scripts through chezmoi look for it.
+      - name: Install chezmoi
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo sh -c "$(curl -fsLS get.chezmoi.io)" -- -b /usr/local/bin -t "$CHEZMOI_VERSION"
+          /usr/local/bin/chezmoi --version
 
       - name: Build
         run: dotnet build HermitCrab.slnx --configuration Release -p:ContinuousIntegrationBuild=true
@@ -116,6 +143,8 @@ jobs:
   build:
     name: Build macOS binaries
     needs: version
+    # Skipped only for a preview run with platforms=windows; the preview job then carries the Mac archives over.
+    if: needs.version.outputs.macos == 'true'
     # One macOS job for both: the arm64 runner's Apple toolchain links x64 too, and macOS minutes cost the most.
     runs-on: macos-latest
     timeout-minutes: 30
@@ -365,10 +394,19 @@ jobs:
   # the installers' `--preview` installs it. Gated like a release: on the tests, the smoke tests, the asset check and
   # the checksums. publish-preview.sh has the order of the swap, which keeps the old preview whole until the new one is
   # uploaded and checked, and lets a failed run be re-run.
+  #
+  # Its `if` has to say what may be skipped: a job whose needs were skipped is skipped too otherwise. Only `build`, and
+  # only when the version job skipped it on purpose (platforms=windows); any other result of any needed job (failed,
+  # cancelled, skipped) stops the preview, and so does cancelling the run.
   preview:
     name: Publish the preview
     needs: [version, test, build, build-windows]
-    if: needs.version.outputs.preview == 'true'
+    if: >-
+      !cancelled()
+      && needs.version.result == 'success' && needs.version.outputs.preview == 'true'
+      && needs.test.result == 'success' && needs.build-windows.result == 'success'
+      && (needs.build.result == 'success'
+          || (needs.build.result == 'skipped' && needs.version.outputs.macos == 'false'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -389,6 +427,18 @@ jobs:
           merge-multiple: true
           path: dist
 
+      # Windows-only: the Mac archives and their SHA256SUMS lines from the preview published now, each checked against
+      # its SHA256SUMS. Inside this job's concurrency group, so no other preview replaces that one meanwhile.
+      - name: Carry the Mac archives over
+        id: carry
+        if: needs.version.outputs.macos == 'false'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: .github/scripts/carry-macos-assets.sh dist
+
       - name: Check the assets
         shell: bash
         run: .github/scripts/check-release-assets.sh dist
@@ -403,4 +453,5 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
           RUN_NUMBER: ${{ github.run_number }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          MACOS_FROM: ${{ steps.carry.outputs.from }}
         run: .github/scripts/publish-preview.sh dist

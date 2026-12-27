@@ -14,6 +14,14 @@
 #      c. a failure while uploading: the old preview is still whole; the re-run cleans the partial draft and publishes;
 #      d. a failure at the final publish, after the old one was deleted: no preview; the re-run publishes;
 #      e. an older run after a newer one: refused, the newer preview untouched, nothing deleted or moved.
+#   4. carry-macos-assets.sh, a Windows-only preview, against the same stub:
+#      a. the Mac archives and their lines come from the published preview, byte for byte, and pass the asset check;
+#         the new preview's notes name the preview they came from;
+#      b. carried again, the notes still name the preview that built them;
+#      c. a published Mac archive that doesn't match its SHA256SUMS is refused;
+#      d. a re-run after the swap failed with the old preview deleted carries from its own draft, and publishes;
+#      e. any other gh error is reported as itself, not as "no preview";
+#      f. with no preview to carry from, it fails and says so.
 #
 # Needs: bash, awk, sha256sum or shasum. Runs in a temporary folder; changes nothing else.
 # Usage: tests/e2e/preview-release.sh   (exit 0 pass, 1 fail)
@@ -88,6 +96,46 @@ if [ "${1:-}" = release ] && [ "${2:-}" = create ]; then
         cp "$f" "$s/assets/$id/"
         n=$((n + 1))
     done
+    exit 0
+fi
+# release view <tag> --repo R --json name|body --jq ...: the release's name or notes, for `preview` the published one,
+# for preview-staging-<run> the draft (gh finds a draft by its tag too). STUB_VIEW_ERROR=<text> fails every view so.
+# release download <tag> --repo R --dir D --pattern N...: those of its assets into D.
+if [ "${1:-}" = release ] && { [ "${2:-}" = view ] || [ "${2:-}" = download ]; }; then
+    cmd=$2; shift 2
+    want=$1; shift
+    json='' dir='' patterns=()
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --repo) [ "$2" = "$STUB_REPO" ] || die "stub: unexpected repo $2"; shift ;;
+            --json) json=$2; shift ;;
+            --jq) shift ;;
+            --dir) dir=$2; shift ;;
+            --pattern) patterns+=("$2"); shift ;;
+            *) die "stub: unexpected argument $1" ;;
+        esac
+        shift
+    done
+    [ -z "${STUB_VIEW_ERROR:-}" ] || die "$STUB_VIEW_ERROR"
+    case "$want" in
+        preview) line=$(awk -F'\t' '$2 == "preview" && $3 == "false"' "$s/releases.tsv") ;;
+        preview-staging-*) line=$(awk -F'\t' -v t="$want" '$2 == t && $3 == "true"' "$s/releases.tsv") ;;
+        *) die "stub: unexpected release $want" ;;
+    esac
+    [ -n "$line" ] || die "release not found"
+    id=$(cut -f1 <<<"$line")
+    if [ "$cmd" = view ]; then
+        case "$json" in
+            name) cut -f4 <<<"$line" ;;
+            body) cat "$s/notes-$id.md" ;;
+            *) die "stub: unexpected --json $json" ;;
+        esac
+    else
+        for n in "${patterns[@]}"; do
+            [ -f "$s/assets/$id/$n" ] || die "no assets match the file pattern $n"
+            cp "$s/assets/$id/$n" "$dir/"
+        done
+    fi
     exit 0
 fi
 [ "${1:-}" = api ] || die "stub: unexpected command $*"
@@ -272,8 +320,84 @@ check 'grep -q "from run 60, later than this run (55)" "$work/out-55"' "older ru
 check '[ "$(preview_row | cut -f4)" = "HermitCrab 0.2.2-preview.60" ] && same_assets "$work/dist-60" && [ "$(cat "$GH_STATE/tag")" = dddd444 ]' \
     "older run: the newer preview is untouched"
 check '! grep -q "DELETE\|PATCH\|POST\|release create" "$GH_STATE/calls.log"' "older run: nothing created, deleted or moved"
+
+# ---- 4. carry-macos-assets.sh --------------------------------------------------------------------------------------
+# windows_dist <folder> <content>: only the Windows build job's artifact, as a platforms=windows run downloads it.
+windows_dist() {
+    make_dist "$1" "$2"
+    rm "$1"/hermitcrab-osx-* "$1/SHA256SUMS.macos"
+}
+# carry <run> <dist>: runs the script as the preview job's step does; its output goes to $work/carry-<run>, and the
+# notes line it hands on to $work/from-<run>.
+carry() {
+    : >"$work/from-$1"
+    GITHUB_OUTPUT="$work/from-$1" RUN_NUMBER=$1 "$scripts/carry-macos-assets.sh" "$2" >"$work/carry-$1" 2>&1
+}
+macos_from() { sed -n 's/^from=//p' "$work/from-$1"; }
+
+# a. From the published preview, run 60.
+windows_dist "$work/dist-61" sixty-one
+if carry 61 "$work/dist-61"; then pass "carry: succeeds"; else fail "carry: exited non-zero"; cat "$work/carry-61"; fi
+check 'cmp -s "$work/dist-61/hermitcrab-osx-arm64.tar.gz" "$work/dist-60/hermitcrab-osx-arm64.tar.gz" && cmp -s "$work/dist-61/hermitcrab-osx-x64.tar.gz" "$work/dist-60/hermitcrab-osx-x64.tar.gz"' \
+    "carry: the Mac archives are the published preview's, byte for byte"
+check '"$scripts/check-release-assets.sh" "$work/dist-61" >/dev/null 2>&1 && [ "$(grep -c osx "$work/dist-61/SHA256SUMS")" = 2 ] && grep -q "  hermitcrab-win-x64.zip$" "$work/dist-61/SHA256SUMS"' \
+    "carry: with the Windows build's assets, the dist passes the asset check, SHA256SUMS covering all four"
+check '[ "$(macos_from 61)" = "- Mac archives: not built by this run; carried over from the earlier preview \`0.2.2-preview.60\`, built by https://example.invalid/runs/60" ]' \
+    "carry: the notes line names the preview they came from ($(macos_from 61))"
+if MACOS_FROM=$(macos_from 61) publish 61 ffff666 win-only "$work/dist-61"; then pass "carry: publishes"; else fail "carry: publish failed"; cat "$work/out-61"; fi
+check 'same_assets "$work/dist-61" && grep -qF -- "$(macos_from 61)" "$GH_STATE/notes-$(preview_row | cut -f1).md"' \
+    "carry: the new preview holds them and its notes say where the Mac archives come from"
+
+# b. Carried again: still named for run 60, which built them.
+windows_dist "$work/dist-62" sixty-two
+if carry 62 "$work/dist-62"; then pass "carry again: succeeds"; else fail "carry again: exited non-zero"; cat "$work/carry-62"; fi
+check '[ "$(macos_from 62)" = "$(macos_from 61)" ] && cmp -s "$work/dist-62/hermitcrab-osx-x64.tar.gz" "$work/dist-60/hermitcrab-osx-x64.tar.gz"' \
+    "carry again: the notes line still names preview 60"
+check '"$scripts/check-release-assets.sh" "$work/dist-62" >/dev/null 2>&1' "carry again: the dist passes the asset check"
+if MACOS_FROM=$(macos_from 62) publish 62 gggg777 win-only "$work/dist-62"; then pass "carry again: publishes"; else fail "carry again: publish failed"; cat "$work/out-62"; fi
+
+# c. A published Mac archive that doesn't match the published SHA256SUMS.
+published="$GH_STATE/assets/$(preview_row | cut -f1)/hermitcrab-osx-arm64.tar.gz"
+cp "$published" "$work/arm64.kept"
+echo tampered >>"$published"
+windows_dist "$work/dist-63" sixty-three
+if carry 63 "$work/dist-63"; then fail "damaged archive: carry exited 0"; else pass "damaged archive: carry fails"; fi
+check '[ ! -e "$work/dist-63/hermitcrab-osx-arm64.tar.gz" ] && grep -q "don.t match its SHA256SUMS" "$work/carry-63"' \
+    "damaged archive: nothing is carried, and it says why"
+cp "$work/arm64.kept" "$published"
+
+# d. Run 64 fails at the final publish, after deleting preview 62; its re-run has no preview, only its own draft.
+windows_dist "$work/dist-64" sixty-four
+if ! { carry 64 "$work/dist-64" && "$scripts/check-release-assets.sh" "$work/dist-64" >/dev/null 2>&1; }; then
+    fail "re-run: the first carry failed"
+fi
+STUB_FAIL=draft=false MACOS_FROM=$(macos_from 64) publish 64 hhhh888 win-only "$work/dist-64" &&
+    fail "re-run: the first publish was meant to fail"
+check '[ -z "$(preview_row)" ] && [ "$(drafts | cut -f2)" = preview-staging-64 ]' "re-run: no preview, only run 64's draft"
+windows_dist "$work/dist-64b" sixty-four
+if carry 64 "$work/dist-64b"; then pass "re-run: carry succeeds from its own draft"; else fail "re-run: carry failed"; cat "$work/carry-64"; fi
+check 'grep -q "its own draft (preview-staging-64)" "$work/carry-64" && cmp -s "$work/dist-64b/hermitcrab-osx-x64.tar.gz" "$work/dist-60/hermitcrab-osx-x64.tar.gz" && [ "$(macos_from 64)" = "$(macos_from 61)" ]' \
+    "re-run: the draft's Mac archives, still named for preview 60"
+"$scripts/check-release-assets.sh" "$work/dist-64b" >/dev/null 2>&1 || fail "re-run: the asset check failed"
+if MACOS_FROM=$(macos_from 64) publish 64 hhhh888 win-only "$work/dist-64b"; then pass "re-run: publishes"; else fail "re-run: publish failed"; cat "$work/out-64"; fi
+check 'same_assets "$work/dist-64b" && [ -z "$(drafts)" ]' "re-run: the preview is back, whole, with no draft left"
+
+# e. A gh failure other than "release not found".
+windows_dist "$work/dist-65" sixty-five
+if STUB_VIEW_ERROR="HTTP 401: Bad credentials" carry 65 "$work/dist-65"; then fail "gh error: carry exited 0"; else pass "gh error: carry fails"; fi
+check 'grep -q "Bad credentials" "$work/carry-65" && ! grep -q "no published preview" "$work/carry-65"' \
+    "gh error: reports gh's error, not 'no preview'"
+
 check '[ "$(awk -F"\t" "\$2 ~ /^v/" "$GH_STATE/releases.tsv" | cut -f2 | tr "\n" " ")" = "v0.2.0 v0.2.1 " ]' \
     "the real releases were never touched"
+
+# f. No preview at all.
+export GH_STATE="$work/gh-empty"
+mkdir -p "$GH_STATE/assets"
+printf '1\tv0.2.1\tfalse\tHermitCrab 0.2.1\tfalse\t\n' >"$GH_STATE/releases.tsv"
+windows_dist "$work/dist-66" sixty-six
+if carry 66 "$work/dist-66"; then fail "no preview: carry exited 0"; else pass "no preview: carry fails"; fi
+check 'grep -q "there is no published preview to carry the Mac archives from" "$work/carry-66"' "no preview: says so"
 
 echo
 if [ "$failures" -eq 0 ]; then echo "All passed."; else echo "$failures failed."; fi
