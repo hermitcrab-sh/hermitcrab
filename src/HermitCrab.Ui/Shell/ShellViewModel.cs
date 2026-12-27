@@ -631,6 +631,8 @@ public sealed partial class ShellViewModel : ObservableObject
                 () => LeaveOut is not null && s.SelectedItem is { Kind: ItemKind.Package, Item: { InSpec: false, Native: not null } }, LeaveOutSelected),
             new("remove", () => $"Remove from the spec · {s.SelectedItem?.Id}, asks first", "del",
                 () => RemoveItem is not null && s.SelectedItem is not null, () => Do(() => AskRemove(s.SelectedItem!))) { Hint = "remove" },
+            new("edit", () => $"Edit · {s.SelectedItem?.Id}: its note, file, version and more", EditKey,
+                () => EditItem is not null && Editable(s.SelectedItem), () => EditItem!(s.SelectedItem!.Item)) { Hint = "edit" },
             new("add-item", () => AddItemViewModel.EntryName, "a",
                 () => OpenAddItem is not null, () => Do(OpenAddItem!)),
             new("setup.1password", () => "Set up 1Password · check access or sign in", "",
@@ -780,6 +782,13 @@ public sealed partial class ShellViewModel : ObservableObject
             {
                 yield return ("↵", "switch");
             }
+            else if (Settings is { Selected.IsTool: true })
+            {
+                foreach (var hint in OnePasswordSettingsHints())
+                {
+                    yield return hint;
+                }
+            }
             else
             {
                 yield return ("␣", "toggle");
@@ -833,8 +842,9 @@ public sealed partial class ShellViewModel : ObservableObject
 
         string[] ids = layout == LayoutMode.Wide
             // [ ] last: the bar drops hints from the end when they don't fit, and the design's come first.
-            ? ["fix.selected", "fix.group", "tick", "open.page", "view.board", "view.log", "save", "command-line", "palette", "view.next"]
-            : ["fix.selected", "command-line", "help"];
+            ? ["fix.selected", "fix.group", "tick", "edit", "open.page", "view.board", "view.log", "save", "command-line", "palette", "view.next"]
+            // Edit last: at 50 columns it's the one cut, and ? keys, which lists it, stays.
+            : ["fix.selected", "command-line", "help", "edit"];
         foreach (var id in ids)
         {
             var command = Commands.First(c => c.Id == id);
@@ -916,6 +926,10 @@ public sealed partial class ShellViewModel : ObservableObject
 
         switch (key)
         {
+            case { Key: KeyName.Enter } when settings.Selected.IsTool:
+                return CanSetUpOnePasswordHere ? SetUpOnePasswordNow() : Task.CompletedTask;
+            case { Char: 'i' } when CanSetUpOnePasswordHere && settings.OnePasswordMissing:
+                return SetUpOnePasswordNow();
             case { Char: ' ' } or { Key: KeyName.Enter } when settings.OnProfile:
                 OpenProfilePicker();
                 break;
@@ -1091,6 +1105,10 @@ public sealed partial class ShellViewModel : ObservableObject
             case ItemViewModel { Kind: ItemKind.Package or ItemKind.Toolchain or ItemKind.Setting } item:
                 OpenMenu(item);
                 break;
+            // A dotfile a template's 1Password stopped has no diff yet: its menu, with Set up 1Password.
+            case ItemViewModel item when OnePasswordAction(item) is not null:
+                OpenMenu(item);
+                break;
             case ItemViewModel when Layout == LayoutMode.Compact:
                 Open(Overlay.Detail);
                 break;
@@ -1205,6 +1223,7 @@ public sealed partial class ShellViewModel : ObservableObject
                 "open.package-page" when Status.Detail.Pages.Site is not null => "It has no package page; o opens its homepage.",
                 "open.package-page" => "HermitCrab doesn't know a page for that.",
                 "remove" when RemoveItem is not null => "Select an item to remove first.",
+                "edit" when EditItem is not null => "Select an item in the repo to edit first.",
                 "check.selected" or "check.all" when Status.IsChecking => "A check is already running.",
                 "view.board" => "The board needs at least 60 columns; widen the terminal.",
                 "setup.1password" when SetUpOnePassword is not null => "Wait for the check or fix that's running, then set up 1Password.",

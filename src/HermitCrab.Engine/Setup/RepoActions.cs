@@ -286,24 +286,10 @@ public sealed partial class RepoActions(Workspace workspace)
         var drop = new SortedSet<int>();
         foreach (var resource in before.Where(p => ids.Contains(p.PackageId)))
         {
-            // A resource is its `- resource:` line and everything indented under it.
-            var start = resource.Location.Line - 1;
-            var dash = lines[start].IndexOf('-');
+            var (start, end, dash) = ResourceLines(lines, resource);
             if (dash < 0)
             {
                 return (null, $"Couldn't find where {resource.PackageId} starts in {name}; edit it by hand.");
-            }
-
-            var end = start + 1;
-            while (end < lines.Count && (lines[end].Trim().Length == 0 || lines[end].TakeWhile(c => c == ' ').Count() > dash))
-            {
-                end++;
-            }
-
-            // Blank lines after it belong to what follows: the gap before the next resource, the file's last newline.
-            while (end > start + 1 && lines[end - 1].Trim().Length == 0)
-            {
-                end--;
             }
 
             for (var at = start; at < end; at++)
@@ -332,6 +318,32 @@ public sealed partial class RepoActions(Workspace workspace)
             || after.Packages.Count != before.Count - before.Count(p => ids.Contains(p.PackageId))
             ? (null, $"Couldn't take that out of {name} cleanly; edit it by hand.")
             : (text, null);
+    }
+
+    // A resource's lines: its `- resource:` line and everything indented deeper than its dash, less the blank lines
+    // after it, which belong to what follows (the gap before the next resource, the file's last newline). Dash is -1
+    // when the line it starts on has no dash.
+    private static (int Start, int End, int Dash) ResourceLines(List<string> lines, WingetPackageResource resource)
+    {
+        var start = resource.Location.Line - 1;
+        var dash = start >= 0 && start < lines.Count ? lines[start].IndexOf('-') : -1;
+        if (dash < 0)
+        {
+            return (start, start, -1);
+        }
+
+        var end = start + 1;
+        while (end < lines.Count && (lines[end].Trim().Length == 0 || lines[end].TakeWhile(c => c == ' ').Count() > dash))
+        {
+            end++;
+        }
+
+        while (end > start + 1 && lines[end - 1].Trim().Length == 0)
+        {
+            end--;
+        }
+
+        return (start, end, dash);
     }
 
     // The 0-based line of a WinGet configuration's `properties.resources` key and its value; null when the YAML doesn't
@@ -1209,26 +1221,7 @@ public sealed partial class RepoActions(Workspace workspace)
 
         var writes = new List<(string Path, string Text)>();
         var also = new List<string>();
-        string? problem;
-        switch (via)
-        {
-            case ToolchainInstaller.Mise:
-                problem = await AddMiseToolAsync(known.MiseTool!, version, writes, also, ct).ConfigureAwait(false);
-                break;
-            case ToolchainInstaller.Official when install.WingetFor(version) is { } package:
-                problem = await AddWingetPackageAsync(package, writes, also, required: true, ct).ConfigureAwait(false);
-                break;
-            default:
-                problem = await AddScriptsAsync(ToolchainScripts.For(known, install), writes, also, ct).ConfigureAwait(false);
-                break;
-        }
-
-        // The tool the installer runs (mise, fnm, the Python install manager), in the package file when it isn't there.
-        if (problem is null && install.NeedsTool is { } needs && RuntimeCatalog.Tools.TryGetValue(needs, out var tool))
-        {
-            problem = await AddToolPackageAsync(tool, writes, also, ct).ConfigureAwait(false);
-        }
-
+        var problem = await ToolchainFilesAsync(known, install, via, version, writes, also, ct).ConfigureAwait(false);
         if (problem is not null)
         {
             return new SetupResult(problem);
@@ -1262,6 +1255,34 @@ public sealed partial class RepoActions(Workspace workspace)
         }
 
         return new SetupResult(null, summary.ToString());
+    }
+
+    // What the repo needs for a toolchain's installer, into writes: mise's [tools] entry, the WinGet resource official
+    // installs on Windows, or the installer's scripts; then the tool the installer runs (mise, fnm, the Python install
+    // manager) in the package file when it isn't there. Adding a toolchain and changing one's installer both use it.
+    private async Task<string?> ToolchainFilesAsync(
+        Runtime known, RuntimeInstall install, ToolchainInstaller via, string version, List<(string Path, string Text)> writes, List<string> also, CancellationToken ct)
+    {
+        string? problem;
+        switch (via)
+        {
+            case ToolchainInstaller.Mise:
+                problem = await AddMiseToolAsync(known.MiseTool!, version, writes, also, ct).ConfigureAwait(false);
+                break;
+            case ToolchainInstaller.Official when install.WingetFor(version) is { } package:
+                problem = await AddWingetPackageAsync(package, writes, also, required: true, ct).ConfigureAwait(false);
+                break;
+            default:
+                problem = await AddScriptsAsync(ToolchainScripts.For(known, install), writes, also, ct).ConfigureAwait(false);
+                break;
+        }
+
+        if (problem is null && install.NeedsTool is { } needs && RuntimeCatalog.Tools.TryGetValue(needs, out var tool))
+        {
+            problem = await AddToolPackageAsync(tool, writes, also, ct).ConfigureAwait(false);
+        }
+
+        return problem;
     }
 
     // The tool's [tools] entry, in the source chezmoi writes mise's config from. A config that's on this machine but not

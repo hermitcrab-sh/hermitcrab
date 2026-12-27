@@ -191,13 +191,14 @@ public static class HelpTable
         "view.next" => "next view: Status, Spec, Log, Settings (when there are preferences), and round again",
         "view.prev" => "previous view",
         "filter" => "filter the list: text, state:, kind:, backend:, stage: (a number, or none), -word",
-        "view.settings" => "settings",
+        "view.settings" => "settings: the backends, 1Password (↵ on its row sets it up) and the rest",
         "view.board" => "board view, or back to the list",
         "remove" => "remove the selected item from the spec (Delete or Backspace), after a yes; nothing is uninstalled or deleted",
         "save" => "save this repo: commit, then create or push to a remote",
         "open.page" => "open the selected item's homepage in the browser",
         "open.package-page" => "open the selected item's page on its package manager's site (formulae.brew.sh, npm…)",
         "add-item" => "add an item; package search: ⇥ query/results, o or ^o page",
+        "edit" => "edit the selected item: its note, stage, file, OSes, version, link; a toolchain's version and installer",
         _ => command.Label().ToLowerInvariant(),
     };
 }

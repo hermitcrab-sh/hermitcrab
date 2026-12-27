@@ -58,6 +58,10 @@ public sealed partial class ShellWindow : Window
     private AddItemViewModel? _addItem;
     private string? _afterLoad;
 
+    // An edit saved: the item to select once the repo is read again (a toolchain's id may have followed its version),
+    // and check again.
+    private string? _editedId;
+
     // What's next's step for another OS's packages is put aside once its review has been opened.
     private bool _counterpartsAside;
     private bool _guideAfterLoad;
@@ -169,7 +173,9 @@ public sealed partial class ShellWindow : Window
     private async Task LoadAsync()
     {
         // A reload (a mark, an add, a leave-out) keeps the selection on the item it was on, when that's still there.
-        var selected = _shell?.Status.SelectedItem?.Id;
+        var selected = _editedId ?? _shell?.Status.SelectedItem?.Id;
+        var editedId = _editedId;
+        _editedId = null;
         // What the package managers last said is installed: "not in setup" shows it until they've been asked again.
         var installed = _shell?.Status.InstalledScan;
         _failed = null;
@@ -255,12 +261,18 @@ public sealed partial class ShellWindow : Window
         var shell = created = new ShellViewModel(status, Close)
         {
             Settings = new SettingsViewModel(_prefs.Current, _prefs.PreferencesPath, status,
-                ct => BackendProbe.ProbeAsync(transport, workspace.Context.Target, ct)),
+                ct => BackendProbe.ProbeAsync(transport, workspace.Context.Target, ct))
+            {
+                // What's installed only: no op command that asks 1Password for access runs until ↵ on its row.
+                FindOnePassword = ct => OnePassword.FindAsync(transport, workspace.Context.Target, ct),
+                OnePasswordUnsupported = OnePassword.Unsupported(workspace.Context.Target),
+            },
             OpenGuide = () => OpenGuide(actions, null),
             OpenSave = () => OpenGuide(actions, null, save: true),
             LeaveOut = item => LeaveOutAsync(actions, item),
             OpenAddItem = () => OpenAddItem(actions),
             AddInstalled = package => OpenAddInstalled(actions, package),
+            EditItem = item => EditAsync(actions, item),
             RemoveItem = item => RemoveAsync(actions, item),
             RemoveLinked = item => RemoveAsync(actions, item, withLinked: true),
             FindCounterpart = foreign => OpenCounterpart(actions, foreign),
@@ -318,6 +330,12 @@ public sealed partial class ShellWindow : Window
         if (selected is not null && status.Find(selected) is { } same)
         {
             status.Select(same);
+        }
+
+        // Checking on launch checks it with the rest; otherwise the edited item alone. Nothing is installed.
+        if (editedId is not null && !prefs.CheckOnLaunch && status.Find(editedId) is { } changed)
+        {
+            _ = RunGuardedAsync(() => status.CheckAsync([changed]));
         }
 
         if (_offerRemove is { } uninstalled)
@@ -505,6 +523,43 @@ public sealed partial class ShellWindow : Window
         var form = new AddItemViewModel(actions, FinishAddItem) { Log = _shell is { } shell ? shell.Status.Log.Append : null };
         ShowAddItem(form);
         _ = RunGuardedAsync(() => form.AddInstalledAsync(package));
+    }
+
+    /// <summary>The Add form filled in with what <paramref name="item"/> has, to edit it; or why it isn't edited here,
+    /// offering the file to open instead.</summary>
+    private async Task EditAsync(RepoActions actions, CatalogItem item)
+    {
+        var editor = await actions.BeginEditAsync(item);
+        if (editor.Refusal is { } why)
+        {
+            _shell?.EditRefused(why, editor.OpenInstead);
+            Redraw();
+            return;
+        }
+
+        ShowAddItem(AddItemViewModel.ForEdit(actions, editor, FinishEdit));
+    }
+
+    /// <summary>An edit saved means the repo is read again, on the same item, which is checked again; one that wrote
+    /// nothing just closes and says so.</summary>
+    private void FinishEdit(ItemEdited? edited)
+    {
+        if (edited is { Wrote: true })
+        {
+            _afterLoad = edited.Message;
+            _editedId = edited.Id;
+            _ = LoadAsync();
+            return;
+        }
+
+        CloseAddItem();
+        if (edited is not null && _shell is { } shell)
+        {
+            shell.Status.Message = edited.Message;
+        }
+
+        Redraw();
+        FollowFocus();
     }
 
     /// <summary>The Add screen, looking for this OS's package for <paramref name="foreign"/>: it shows at once, saying it's
@@ -888,7 +943,7 @@ public sealed partial class ShellWindow : Window
         {
             Deliver(key);
         }
-        else if (key.Char == ' ' && form.Focus is AddItemField.FnmDefault or AddItemField.Pair)
+        else if (key.Char == ' ' && form.Focus is AddItemField.FnmDefault or AddItemField.Pair or AddItemField.NoneHere)
         {
             form.MoveChoice(1);
         }
