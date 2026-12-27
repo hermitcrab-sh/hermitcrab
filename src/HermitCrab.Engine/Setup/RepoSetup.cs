@@ -426,10 +426,15 @@ public static class RepoSetup
             var path = BackendResults.Combine(sourceDirectory, relative, target);
             if (await transport.ReadFileAsync(path, ct).ConfigureAwait(false) is null)
             {
-                await transport.WriteFileAsync(path, contents, ct).ConfigureAwait(false);
+                await transport.WriteFileAsync(path, Lf(contents), ct).ConfigureAwait(false);
             }
         }
     }
+
+    /// <summary><paramref name="text"/> with LF line endings, for a file HermitCrab writes into the spec repo from its
+    /// own templates. They're raw string literals, which take the line endings of the source they were built from (CRLF
+    /// on a Windows checkout), and a Mac or Linux can't run a <c>#!/bin/sh</c> script with a carriage return in it.</summary>
+    internal static string Lf(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal);
 
     /// <summary>The draft <c>hermitcrab.yaml</c>. Packages come from the native files, so it has no items of its
     /// own yet; it says what's there to add.</summary>

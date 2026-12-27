@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
+using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 
 namespace HermitCrab.Engine.Folders;
@@ -166,7 +167,7 @@ public static partial class WindowsFolders
         text.Append(Ending);
         text.Append("{{ end -}}\n");
         text.Append("{{ end -}}\n");
-        return text.ToString();
+        return RepoSetup.Lf(text.ToString());
     }
 
     // Every folder item but Dropbox, for this machine's profile, as [name path] pairs. chezmoi's templates stop at a

@@ -183,6 +183,39 @@ public sealed class RepoActionsPairTests
         files["/repo/.chezmoiignore"].Should().Be("hermitcrab.yaml\nBrewfile\nconfiguration.dsc.yaml\nBrewfile.*\nconfiguration.*.dsc.yaml\n.hermitcrab/**\n", "a drafted repo ignores both already");
     }
 
+    /// <summary>The install script a pair adds is LF whatever line endings its template has: in a build from a Windows
+    /// checkout they're CRLF, and the <c>.sh.tmpl</c> it wrote for the Mac pair couldn't run on a Mac.</summary>
+    [TestMethod]
+    public async Task The_script_a_pair_adds_is_lf_even_from_a_crlf_template()
+    {
+        var actions = Build(Repo(TargetOs.Windows), TargetOs.Windows);
+        var writes = new List<(string, string)>();
+
+        var added = await actions.AddNewAsync(RepoSetup.PackageScriptName + ".sh.tmpl", RepoSetup.BrewScript.Replace("\n", "\r\n", StringComparison.Ordinal), writes, default);
+
+        added.Should().BeTrue();
+        writes.Should().ContainSingle().Which.Item2.Should().Be(RepoSetup.BrewScript).And.NotContain("\r");
+    }
+
+    /// <summary>A file the repo has keeps its own line endings when a package goes in it; the files the pair adds are LF.</summary>
+    [TestMethod]
+    public async Task Beside_a_crlf_brewfile_the_pairs_new_files_are_lf_and_the_brewfile_keeps_its_crlf()
+    {
+        var transport = Repo(TargetOs.MacOS, ("Brewfile", "brew \"git\"\r\n"));
+        var actions = Build(transport);
+        var pair = Pair(PackageSourceKind.Winget, "Mozilla.Firefox", "Mozilla Firefox");
+        var (where, _) = await actions.PairDestinationAsync(pair.Ref, new PackageDestination("Brewfile", null));
+
+        var result = await actions.AddPackagesAsync(
+            [new PackageAddition(Hit(PackageSourceKind.BrewCask, "firefox"), new PackageDestination("Brewfile", null)), new PackageAddition(pair, where!)]);
+
+        result.Problem.Should().BeNull();
+        var files = ByName(transport);
+        files["/repo/Brewfile"].Should().StartWith("brew \"git\"\r\n").And.Contain("cask \"firefox\"");
+        files["/repo/configuration.dsc.yaml"].Should().Contain("id: Mozilla.Firefox").And.NotContain("\r");
+        files["/repo/.chezmoiscripts/run_onchange_before_install-packages.ps1.tmpl"].Should().Be(RepoSetup.WingetScript);
+    }
+
     /// <summary>An install script drafted before the shared file had its stat fails without that file, under its
     /// name now or the one before scripts ran first: beside one, a profile's file isn't offered, the pair says why, and
     /// AddPackagesAsync writes nothing rather than a file that script would fail on.</summary>
@@ -212,6 +245,8 @@ public sealed class RepoActionsPairTests
         RepoActions.ReadsSharedFile(Setup.OlderPackageScripts.Winget, "configuration.dsc.yaml").Should().BeTrue();
         RepoActions.ReadsSharedFile(RepoSetup.BrewScript, "Brewfile").Should().BeFalse();
         RepoActions.ReadsSharedFile(RepoSetup.WingetScript, "configuration.dsc.yaml").Should().BeFalse();
+        RepoActions.ReadsSharedFile(Setup.OlderPackageScripts.Brew.Replace("\n", "\r\n", StringComparison.Ordinal), "Brewfile").Should().BeTrue("saved CRLF on Windows, it's the same script");
+        RepoActions.ReadsSharedFile(RepoSetup.BrewScript.Replace("\n", "\r\n", StringComparison.Ordinal), "Brewfile").Should().BeFalse("saved CRLF on Windows, it's the same script");
         RepoActions.ReadsSharedFile("#!/bin/sh\nbrew bundle --file=\"{{ .chezmoi.sourceDir }}/Brewfile.work\"\n", "Brewfile").Should().BeFalse("a profile's file isn't the shared one");
         RepoActions.ReadsSharedFile("#!/bin/sh\nbrew bundle --file=\"$HOME/dotfiles/Brewfile\"\n", "Brewfile").Should().BeTrue("written by hand, it still runs the shared file");
     }

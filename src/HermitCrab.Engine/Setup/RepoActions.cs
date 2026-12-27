@@ -1425,8 +1425,8 @@ public sealed partial class RepoActions(Workspace workspace)
         return null;
     }
 
-    // A file only when the repo doesn't have it already.
-    private async Task<bool> AddNewAsync(string relative, string text, List<(string, string)> writes, CancellationToken ct)
+    // A file only when the repo doesn't have it already, with LF line endings: it's one of HermitCrab's templates.
+    internal async Task<bool> AddNewAsync(string relative, string text, List<(string, string)> writes, CancellationToken ct)
     {
         var path = BackendResults.Combine(Context.SourceDirectory, relative, Context.Target);
         if (Pending(writes, path) is not null || await Context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false) is not null)
@@ -1434,7 +1434,7 @@ public sealed partial class RepoActions(Workspace workspace)
             return false;
         }
 
-        writes.Add((path, text));
+        writes.Add((path, RepoSetup.Lf(text)));
         return true;
     }
 
@@ -1501,7 +1501,7 @@ public sealed partial class RepoActions(Workspace workspace)
     {
         // The script is a template, and a command may hold braces of its own.
         command = command.Replace("{{", "{{ \"{{\" }}", StringComparison.Ordinal);
-        return os == TargetOs.Windows
+        return RepoSetup.Lf(os == TargetOs.Windows
             ? $$$"""
                 {{ if eq .chezmoi.os "windows" -}}
                 $ErrorActionPreference = 'Stop'
@@ -1521,7 +1521,7 @@ public sealed partial class RepoActions(Workspace workspace)
                 {{{command}}}
                 {{ end -}}
 
-                """;
+                """);
     }
 
     internal static string WithItem(string yaml, ItemKind kind, string id, string? note, string? check, TargetOs? os = null, string? apply = null, string? tweak = null,
