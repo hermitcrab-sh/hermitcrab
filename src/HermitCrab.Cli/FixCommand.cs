@@ -43,27 +43,6 @@ internal static class FixCommand
             Console.WriteLine($"{settled.Id} is {settled.State.Label()}: there's nothing for a fix to do. {settled.Summary}");
         }
 
-        // A check that gave no answer isn't "nothing to fix": each is named with its reason, last, and the run exits 1.
-        int Finish(int code, bool spaced)
-        {
-            if (unanswered.Count == 0)
-            {
-                return code;
-            }
-
-            if (spaced)
-            {
-                Console.WriteLine();
-            }
-
-            foreach (var failed in unanswered)
-            {
-                Console.WriteLine($"{failed.Id} is {failed.State.Label()}: a fix can't tell what it needs. {failed.Summary}");
-            }
-
-            return 1;
-        }
-
         var fixer = new Fixer();
         var plan = await fixer.PlanAsync(selected, workspace.Context);
         foreach (var refused in plan.Refused)
@@ -71,15 +50,38 @@ internal static class FixCommand
             Console.WriteLine($"{refused.Id}: {refused.Summary}");
         }
 
-        if (plan.IsEmpty)
+        // A refused item and a check that gave no answer aren't fixed, so the run exits 1 (Fixer.ExitCode). A check that gave
+        // no answer is named with its reason, last. A refusal was shown with its reason before the plan, so it's named again,
+        // briefly, only when chezmoi's output or a diff may have pushed that out of sight.
+        int Finish(bool succeeded, bool spaced, bool remind)
         {
-            if (unanswered.Count > 0)
+            IReadOnlyList<ItemResult> notFixed = remind ? plan.Refused : [];
+            if (spaced && notFixed.Count + unanswered.Count > 0)
             {
-                return Finish(1, spaced: false);
+                Console.WriteLine();
             }
 
-            Console.WriteLine("Nothing to fix.");
-            return plan.Refused.Count > 0 ? 1 : 0;
+            foreach (var refused in notFixed)
+            {
+                Console.WriteLine($"{refused.Id} is still {refused.State.Label()}: this fix can't do it (the reason is above).");
+            }
+
+            foreach (var failed in unanswered)
+            {
+                Console.WriteLine($"{failed.Id} is {failed.State.Label()}: a fix can't tell what it needs. {failed.Summary}");
+            }
+
+            return Fixer.ExitCode(plan, unanswered, succeeded);
+        }
+
+        if (plan.IsEmpty)
+        {
+            if (plan.Refused.Count == 0 && unanswered.Count == 0)
+            {
+                Console.WriteLine("Nothing to fix.");
+            }
+
+            return Finish(succeeded: true, spaced: false, remind: false);
         }
 
         Console.WriteLine();
@@ -98,13 +100,13 @@ internal static class FixCommand
 
         if (options.DryRun)
         {
-            return Finish(0, spaced: true);
+            return Finish(succeeded: true, spaced: true, remind: preview.Length > 0);
         }
 
         if (!options.Yes && !Confirm())
         {
             Console.WriteLine("Nothing changed.");
-            return Finish(1, spaced: false);
+            return Finish(succeeded: false, spaced: false, remind: false);
         }
 
         var outcome = await fixer.ApplyAsync(plan, workspace.Context);
@@ -127,7 +129,7 @@ internal static class FixCommand
         var recheckedIds = after.Select(r => r.Id).ToHashSet();
         await workspace.RecordAsync([.. results.Where(r => !recheckedIds.Contains(r.Id)), .. after], DateTimeOffset.UtcNow);
 
-        return Finish(outcome.Ok && after.All(r => r.State == ItemState.Ok) ? 0 : 1, spaced: true);
+        return Finish(outcome.Ok && after.All(r => r.State == ItemState.Ok), spaced: true, remind: true);
     }
 
     /// <summary>The Enter menu's install or fix for <paramref name="fix"/>'s items, with a terminal (the TUI's terminal pane,

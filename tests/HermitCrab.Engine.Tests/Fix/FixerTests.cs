@@ -63,6 +63,46 @@ public sealed class FixerTests
             .Should().BeEmpty("a repo that needs nothing here is still nothing to fix");
     }
 
+    // A dotfile chezmoi manages is planned; one it doesn't is refused. Neither needs a chezmoi call to plan.
+    private static readonly ItemResult Zshrc =
+        Result(new SpecItem(".zshrc", ItemKind.Dotfile) { Path = "~/.zshrc" }, ItemState.Drifted, new NativeEntry(".zshrc"));
+
+    private static readonly ItemResult Unmanaged = Result(new SpecItem(".vimrc", ItemKind.Dotfile) { Path = "~/.vimrc" }, ItemState.Missing);
+
+    [TestMethod]
+    public async Task A_refused_item_fails_the_fix_even_when_the_rest_was_fixed_or_only_previewed()
+    {
+        var plan = await new Fixer().PlanAsync([Zshrc, Unmanaged], Context(Target()));
+
+        plan.Actions.Should().ContainSingle();
+        plan.Refused.Select(r => r.Id).Should().Equal(".vimrc");
+        Fixer.ExitCode(plan, [], succeeded: true).Should().Be(1, "an apply that fixed .zshrc still left .vimrc wrong, and so would a dry run");
+        Fixer.ExitCode(plan, [], succeeded: false).Should().Be(1);
+    }
+
+    [TestMethod]
+    public async Task Everything_refused_fails_the_fix()
+    {
+        var plan = await new Fixer().PlanAsync([Unmanaged], Context(Target()));
+
+        plan.IsEmpty.Should().BeTrue();
+        Fixer.ExitCode(plan, [], succeeded: true).Should().Be(1, "nothing to apply isn't nothing wrong");
+    }
+
+    [TestMethod]
+    public async Task A_fix_with_nothing_refused_or_unanswered_passes_when_it_succeeded()
+    {
+        var plan = await new Fixer().PlanAsync([Zshrc, Result(Caps, ItemState.Ok), Result(Caps, ItemState.CantCheckHere), Result(Caps, ItemState.Manual)],
+            Context(Target()));
+        var unanswered = Fixer.Unanswered([Zshrc, Result(Caps, ItemState.Ok), Result(Caps, ItemState.CantCheckHere), Result(Caps, ItemState.Manual)]);
+
+        plan.Refused.Should().BeEmpty("ok, another machine's and manual items aren't refusals");
+        Fixer.ExitCode(plan, unanswered, succeeded: true).Should().Be(0, "a dry run or an apply after which .zshrc checks ok");
+        Fixer.ExitCode(plan, unanswered, succeeded: false).Should().Be(1, "an apply that failed, or a declined one");
+        Fixer.ExitCode(new FixPlan([], []), [], succeeded: true).Should().Be(0, "nothing to fix");
+        Fixer.ExitCode(plan, [Result(Caps, ItemState.CheckFailed)], succeeded: true).Should().Be(1, "a check that gave no answer");
+    }
+
     [TestMethod]
     [DataRow(".chezmoiscripts/run_onchange_after_install-packages.sh.tmpl", ".chezmoiscripts/install-packages.sh", ScriptRun.OnChange)]
     [DataRow(".chezmoiscripts/run_once_before_setup.sh", ".chezmoiscripts/setup.sh", ScriptRun.Once)]

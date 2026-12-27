@@ -95,6 +95,13 @@ public sealed class Fixer
     public static IReadOnlyList<ItemResult> Unanswered(IEnumerable<ItemResult> results) =>
         [.. results.Where(r => r.State.IsProblem() && !r.State.IsFixable())];
 
+    /// <summary><c>hermitcrab fix</c>'s exit code. 1 when <paramref name="plan"/> refused an item or a check gave no answer
+    /// (<see cref="Unanswered"/>): those are still wrong, whatever else the run fixed, with or without <c>--dry-run</c>.
+    /// Otherwise 0 when the run <paramref name="succeeded"/>: a dry run, an empty plan, or an apply after which every fixed
+    /// item checks ok.</summary>
+    public static int ExitCode(FixPlan plan, IReadOnlyCollection<ItemResult> unanswered, bool succeeded) =>
+        succeeded && plan.Refused.Count == 0 && unanswered.Count == 0 ? 0 : 1;
+
     /// <summary>Work out what fixes the drifted and missing results. Everything else is left alone.</summary>
     public async Task<FixPlan> PlanAsync(IEnumerable<ItemResult> results, CheckContext context, CancellationToken ct = default)
     {

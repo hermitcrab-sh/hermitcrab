@@ -945,7 +945,11 @@ hermitcrab exclude list [--backup | --search] [--all]
   without applying fixes. `prompt --verbose` asks for the detailed JSON report. Neither prompt runs checks.
 - **`fix`** checks, then shows what `chezmoi apply` will do and the diff for each dotfile, then asks before
   applying, then checks the fixed items again. `--dry-run` stops after showing the plan; `--yes` skips the
-  question. Without a terminal and without `--yes`, it changes nothing.
+  question. Without a terminal and without `--yes`, it changes nothing. It exits 0 when there was nothing to
+  fix, the dry run's plan covers every selected item, or every fixed item checks ok afterwards; 1 when an item
+  is still wrong: one it refused (it says why before the plan, and names it again after an apply), one whose
+  check couldn't answer, or one the apply didn't fix, even if it fixed the rest; and 2 for a usage error or a
+  spec repo it can't load. Items for another machine, manual steps and items already right don't count.
 - **`exclude`** keeps folders out of backups and search: see
   [Keeping folders out of backups and search](#keeping-folders-out-of-backups-and-search).
 - The spec repo is chezmoi's source directory (`chezmoi source-path`), unless `--source` names another.
