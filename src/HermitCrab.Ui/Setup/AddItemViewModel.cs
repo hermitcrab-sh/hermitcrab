@@ -46,6 +46,15 @@ public enum AddItemField
 
     /// <summary>What setup offers to run while it waits for a setting with a stage.</summary>
     Launch,
+
+    /// <summary>An edit's OS row: every OS a package's package manager installs it on, or one of them.</summary>
+    Os,
+
+    /// <summary>An edit's link to the other OS's package.</summary>
+    Link,
+
+    /// <summary>An edit of another OS's package: no version for this OS.</summary>
+    NoneHere,
 }
 
 /// <summary>One radio button of the form's kinds. A radio button writes false to the one it replaces, which only
@@ -208,7 +217,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     public ObservableCollection<Tweak> Matches { get; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsSetting), nameof(ShowsMachineSetting), nameof(ShowsEditableSetting), nameof(ShowsLibrary), nameof(IsToolchain), nameof(IsPackage), nameof(IsFolder), nameof(ShowsId), nameof(ShowsVersion),
+    [NotifyPropertyChangedFor(nameof(IsSetting), nameof(ShowsMachineSetting), nameof(ShowsEditableSetting), nameof(ShowsCheck), nameof(ShowsWriteYourOwn), nameof(ShowsLibrary), nameof(IsToolchain), nameof(IsPackage), nameof(IsFolder), nameof(ShowsId), nameof(ShowsVersion),
         nameof(ShowsStage), nameof(ShowsSet), nameof(ShowsLaunch), nameof(CheckLabel), nameof(SetLabel),
         nameof(ShowsDestinations), nameof(VersionLabel), nameof(Title), nameof(IdPlaceholder), nameof(Hint))]
     private AddItemKind _kind;
@@ -290,7 +299,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     public bool IsSetting => Kind.Kind == ItemKind.Setting;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowsMachineSetting), nameof(ShowsEditableSetting), nameof(ShowsSet), nameof(ShowsStage))]
+    [NotifyPropertyChangedFor(nameof(ShowsMachineSetting), nameof(ShowsEditableSetting), nameof(ShowsCheck), nameof(ShowsWriteYourOwn), nameof(ShowsSet), nameof(ShowsStage))]
     private string? _machineTitle;
 
     public bool ShowsMachineSetting => IsSetting && MachineTitle is not null;
@@ -298,7 +307,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     public bool ShowsEditableSetting => IsSetting && MachineTitle is null;
 
     /// <summary>A setting can be picked from this OS's settings library, the first of its two paths.</summary>
-    public bool ShowsLibrary => IsSetting && HasCatalog;
+    public bool ShowsLibrary => IsSetting && HasCatalog && !IsEditing;
 
     /// <summary>The library's line: how many ready-made settings it has for this OS.</summary>
     public string LibraryText => OnWindows
@@ -308,7 +317,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     public string LibraryPlaceholder => OnWindows ? "Search Windows settings, e.g. taskbar or mouse" : "search the settings library: dock, finder, screenshots…";
 
     /// <summary>What setup can run in numbered stages: a setting it waits for, or a package brew or WinGet installs.</summary>
-    public bool ShowsStage => ShowsEditableSetting || IsPackage && Package is { Ref.Backend: not PackageBackend.Mise };
+    public bool ShowsStage => IsEditing ? _editor!.HasStage : ShowsEditableSetting || IsPackage && Package is { Ref.Backend: not PackageBackend.Mise };
 
     private bool HasStage => ShowsStage && Stage.Trim().Length > 0;
 
@@ -317,9 +326,9 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     /// <summary>A checkpoint can't have a set command, so its box gives way to <see cref="Launch"/>'s, but not while it
     /// still holds one: that would hide what stops the add.</summary>
-    public bool ShowsSet => ShowsEditableSetting && !ShowsLaunch;
+    public bool ShowsSet => ShowsEditableSetting && !ShowsLaunch && !IsEditing;
 
-    public bool ShowsLaunch => IsCheckpoint && string.IsNullOrWhiteSpace(Set);
+    public bool ShowsLaunch => IsCheckpoint && string.IsNullOrWhiteSpace(Set) && !IsEditing;
 
     public bool IsToolchain => Kind.Kind == ItemKind.Toolchain;
 
@@ -341,7 +350,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     public string FolderPathPlaceholder => $"C:\\Data\\{WindowsFolders.Display(ChosenFolder)}";
 
     /// <summary>A package's id is its name in its file, so there's none to type.</summary>
-    public bool ShowsId => !IsPackage;
+    public bool ShowsId => IsEditing ? IsToolchain : !IsPackage;
 
     /// <summary>Why to choose the highlighted installer, or not.</summary>
     public string? InstallerHelp => ChosenInstall?.Why;
@@ -359,7 +368,9 @@ public sealed partial class AddItemViewModel : ObservableObject
         ]
         : [];
 
-    public string VersionLabel => IsPackage
+    public string VersionLabel => IsEditing ? EditVersionLabel : VersionLabelFor(IsPackage);
+
+    private string VersionLabelFor(bool package) => package
         ? "Version: latest, or one mise takes (22, lts, prefix:1.2)"
         : $"Version: {string.Join(", ", Versions)}{(ChosenInstall is { Versions.Count: > 0 } ? "" : ", or another")}";
 
@@ -367,7 +378,10 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     private string FolderId => $"{ChosenFolder}-folder";
 
-    private Runtime ChosenRuntime => RuntimeCatalog.Find((string)Runtime.Value)!;
+    private Runtime ChosenRuntime => _editRuntime ?? RuntimeCatalog.Find((string)Runtime.Value)!;
+
+    /// <summary>An edited toolchain's runtime, which an edit doesn't change.</summary>
+    private Runtime? _editRuntime;
 
     private RuntimeInstall? ChosenInstall => Installer?.Value as RuntimeInstall;
 
@@ -381,7 +395,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     public bool ShowsForm => !IsBrowsing && !IsSearchingPackages && !IsPickingStage && List is null;
 
     public bool IsTyping => Focus is not (AddItemField.Kind or AddItemField.Runtime or AddItemField.Installer or AddItemField.FnmDefault
-        or AddItemField.Package or AddItemField.Destination or AddItemField.Pair or AddItemField.Library or AddItemField.Folder);
+        or AddItemField.Package or AddItemField.Destination or AddItemField.Pair or AddItemField.Library or AddItemField.Folder or AddItemField.Os or AddItemField.NoneHere);
 
     public bool HasCatalog => _tweaks.Count > 0;
 
@@ -415,6 +429,7 @@ public sealed partial class AddItemViewModel : ObservableObject
         : IsBrowsing ? "Settings library"
         : IsSearchingPackages ? "Find a package"
         : IsPickingStage ? "Setup stages"
+        : IsEditing ? EditTitle
         : Kind.Kind switch
         {
             ItemKind.Toolchain => "Add a toolchain",
@@ -428,6 +443,7 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     public string Hint => Focus switch
     {
+        _ when IsEditing => EditHint,
         _ when IsPackage && Package is null => "↵ or / search packages · + a list · tab move · ←→ kind · esc cancel",
         AddItemField.Stage when IsPackage => "/ pick a stage · lower ones install first · tab move · ↵ add · esc cancel",
         AddItemField.Stage => "/ pick a stage · setup waits there · tab move · ↵ add · esc cancel",
@@ -603,7 +619,7 @@ public sealed partial class AddItemViewModel : ObservableObject
 
         var id = IsFolder ? FolderId : ChosenRuntime.SuggestedId(Version);
         var unique = id;
-        for (var n = 2; _taken.Contains(unique); n++)
+        for (var n = 2; _taken.Contains(unique) && unique != _editor?.Item.Id; n++)
         {
             unique = $"{id}-{n}";
         }
@@ -625,7 +641,8 @@ public sealed partial class AddItemViewModel : ObservableObject
             installer.Refresh();
         }
 
-        if (ChosenInstall is { } install && (Version.Length == 0 || !install.Takes(Version) || !Versions.Contains(Version, StringComparer.Ordinal)))
+        // An edit keeps the version it has while the new installer takes it (.NET 11, which the list doesn't name yet).
+        if (ChosenInstall is { } install && (Version.Length == 0 || !install.Takes(Version) || !IsEditing && !Versions.Contains(Version, StringComparer.Ordinal)))
         {
             Version = Versions.FirstOrDefault() ?? "";
         }
@@ -772,7 +789,8 @@ public sealed partial class AddItemViewModel : ObservableObject
     /// <summary>Tab and ↑↓: to the next part of the form, wrapping round.</summary>
     public void Move(int delta)
     {
-        AddItemField[] fields = ShowsMachineSetting ? [AddItemField.Kind, AddItemField.Library, AddItemField.Id, AddItemField.Note]
+        AddItemField[] fields = IsEditing ? EditFields()
+            : ShowsMachineSetting ? [AddItemField.Kind, AddItemField.Library, AddItemField.Id, AddItemField.Note]
             : IsSetting ? [AddItemField.Kind, .. ShowsLibrary ? [AddItemField.Library] : Array.Empty<AddItemField>(),
                 AddItemField.Id, AddItemField.Note, AddItemField.Stage, AddItemField.Check, ShowsLaunch ? AddItemField.Launch : AddItemField.Set]
             : IsToolchain && IsFnm ? [AddItemField.Kind, AddItemField.Runtime, AddItemField.Installer, AddItemField.FnmDefault, AddItemField.Version, AddItemField.Id, AddItemField.Note]
@@ -789,6 +807,11 @@ public sealed partial class AddItemViewModel : ObservableObject
     /// <summary>←→ on whichever row of choices has the keys: the kinds, the runtimes, the installers or the folders.</summary>
     public void MoveChoice(int delta)
     {
+        if (MoveEditChoice(delta))
+        {
+            return;
+        }
+
         switch (Focus)
         {
             case AddItemField.Runtime:
@@ -818,6 +841,11 @@ public sealed partial class AddItemViewModel : ObservableObject
     /// <summary>←→ on the kinds.</summary>
     public void MoveKind(int delta)
     {
+        if (IsEditing)
+        {
+            return;   // an edit doesn't change what it is
+        }
+
         var at = Kinds.ToList().IndexOf(Kind);
         Kind = Kinds[Math.Clamp(at + delta, 0, Kinds.Count - 1)];
     }
@@ -851,7 +879,8 @@ public sealed partial class AddItemViewModel : ObservableObject
         IsBusy = true;
         try
         {
-            var result = IsPackage ? await AddPackageAsync(stage)
+            var result = IsEditing ? await SaveEditAsync()
+                : IsPackage ? await AddPackageAsync(stage)
                 : IsToolchain && ChosenInstall is { } install
                 ? await _actions.AddToolchainAsync((string)Runtime.Value, Via(install), Version, Id, Note, install.Variant, IsFnm && FnmDefault)
                 : IsFolder ? await _actions.AddFolderAsync(ChosenFolder, FolderPath, Id, Note)

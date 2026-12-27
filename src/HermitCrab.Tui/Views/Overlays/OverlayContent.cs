@@ -198,6 +198,7 @@ public static class HelpTable
         "open.page" => "open the selected item's homepage in the browser",
         "open.package-page" => "open the selected item's page on its package manager's site (formulae.brew.sh, npm…)",
         "add-item" => "add an item; package search: ⇥ query/results, o or ^o page",
+        "edit" => "edit the selected item: its note, stage, file, OSes, version, link; a toolchain's version and installer",
         _ => command.Label().ToLowerInvariant(),
     };
 }

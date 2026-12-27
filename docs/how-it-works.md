@@ -1030,6 +1030,62 @@ if it has one. With only this OS's on Windows, the Brewfile line stays and loses
 which keeps the rest of the comment and the line endings); on a Mac or Linux, the Brewfile line goes and the link with
 it. Either way the other OS's package is an item of its own again, and the summary says where it stays and for which OS.
 
+### Editing an item: Add's form, filled in
+
+`c` on the Repo tab, **Edit…** near the top of an item's ↵ menu, and **Edit** in the command palette all open the same
+thing: Add's form (`AddItemViewModel.ForEdit`, in `AddItemViewModel.Edit.cs`), filled in with what the item has now,
+titled `Edit <id>`, with ↵ saving instead of adding. Its first line names the item and the files an edit would write. Only
+an item the repo lists can be edited (`InSpec`, or a native line); something only on this machine has nothing to edit.
+
+| Kind | What the form can change |
+| --- | --- |
+| Package | its machines (the shared file or one profile's, which moves the line or resource), the OSes it's for (in `hermitcrab.yaml`), its version (a mise tool's, or WinGet's `settings.version` pin, empty to unpin), its other-OS link (change, unlink, or "no version for this OS"), note and stage (not mise, which has no stages) |
+| Toolchain | its version, its id (which follows the version while it's the suggested one, so `dotnet-10` becomes `dotnet-11`), its installer when it runs here, fnm's default, note |
+| Setting | note, and its check unless it's from the settings library |
+| Folder | its path (with the same Dropbox rule as Add), note |
+| Manual step, wish | note |
+
+A Brewfile has no versions, so a Homebrew package's form says Homebrew installs its current one instead of showing a
+version field. A linked pair (`brew "awscli" # winget: Amazon.AWSCLI`) is one item in two files: its note and stage
+change on both spec entries, a move takes both sides to the same profile, and the version field names the WinGet side's.
+
+**Planning.** `RepoActions.BeginEditAsync(item)` reads every file the item lives in and keeps a snapshot of each text, then
+returns an `ItemEditor` (`RepoActions.Edit.cs`): its `Current` fields, what the form may show, or a `Refusal` and the file
+to open instead. Each keystroke re-plans after a short pause (`ItemEditor.PlanAsync`): the new text of every file, made
+from the snapshot by line-level helpers (`WithKeys` and `WithNewEntry` for `hermitcrab.yaml`, `MoveBrewLine`,
+`MoveWingetResource`, `WithWingetVersion`, `WithMiseVersion`, `PackageLinks.WithLink`/`WithoutLink`) and Add's own `ToolchainFilesAsync` for an
+installer's files, and one plain sentence per change, which the form shows under the hint as
+`↵ saves …` (or why it can't). Names, versions and paths go through Add's own validation, since the Brewfile is Ruby and
+the WinGet configuration YAML.
+
+**Reading back.** Each new text is parsed again before anything is written: `hermitcrab.yaml` must hold the same items
+in the same order with only the edited entries' fingerprints changed; a Brewfile, the same declarations with only the
+edited line changed; a WinGet configuration, the same resources with only that one's settings; mise's config, the same
+tools with only that version. Anything else refuses with "edit it by hand". Lines are edited in place, so comments,
+order, indentation, CRLF and comments that aren't HermitCrab's stay. A move takes the line, or the resource with its
+indent re-made for the other file, and creates the profile's file when it isn't there.
+
+**Saving.** `ItemEditor.SaveAsync` reads each file again and refuses when one changed since the form opened. It writes
+every file or none: a write that fails puts the ones already written back. A plan with no change writes nothing and says
+so. Nothing is committed, installed or upgraded. The repo reloads, the edited item stays selected, and it's checked
+again (just that item when Check on launch is off).
+
+**fnm's default.** fnm has one default per runtime. Making a toolchain the default takes `default: true` off the one that
+had it, in the same save; taking it off the only default is refused, since one has to stay.
+
+**Not edited here**, each with a reason and, where it helps, an offer to open the file in the Spec view (where `e` opens
+your editor):
+
+- a dotfile, which is its own file;
+- a version in a templated or encrypted mise config (`.tmpl`, `encrypted_`), or a line HermitCrab can't read back
+  exactly, such as a Brewfile entry over several lines or a mise tool written as a table;
+- anything in a `hermitcrab.yaml` with errors, until they're fixed;
+- a package listed in more than one file, or with `profiles:` in its spec entry, isn't moved;
+- a WinGet resource with its settings written inline doesn't get a pin;
+- a package's own identity: to swap it for another, remove it and add the other. Replacing from search was left out,
+  since a new id also changes its spec entry, links and other machines' results;
+- a setting's Set and Open commands and its stage, a toolchain's runtime, and the id of anything but a toolchain.
+
 ## Item states
 
 Every item ends in one of six states, listed here in the order a status list shows them:

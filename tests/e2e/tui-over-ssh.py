@@ -86,7 +86,7 @@ def main(target, command):
         check("draws its panes", wait_for("[3] Items", 45))
         check("shows the SSH badge", wait_for("\n SSH ", 5))
         size(24, 80)
-        check("narrow layout after resizing to 80x24", wait_for("f fix · : cmd · ? keys", 8))
+        check("narrow layout after resizing to 80x24", wait_for("f fix · : cmd · ? keys · c edit", 8))
         size(42, 156)
         check("three panes again after resizing back", wait_for("[1] States", 8))
         os.write(fd, b"?")

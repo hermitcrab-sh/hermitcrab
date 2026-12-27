@@ -195,6 +195,18 @@ public sealed partial class RepoActions
     private static (string? Text, string? Problem) WithNewMark(string yaml, ForeignPackage package, IReadOnlyList<TargetOs> os)
     {
         var before = SpecLoader.Parse(yaml).Spec!;
+        var (text, problem) = WithNewEntry(yaml, package.Item.Id,
+            [("kind", "package"), ("backend", package.Package.Backend.ToString().ToLowerInvariant()), ("os", OsList(os))]);
+        return problem is not null ? (null, problem) : ReadBack(text!, before, package.Item.Id, os, added: true);
+    }
+
+    /// <summary>A new entry <paramref name="id"/> with <paramref name="keys"/> (each value as YAML has it), written after
+    /// the last item (or under <c>items:</c> when there's none) in the file's line endings, so the lines after the list
+    /// stay where they are and taking the entry out again leaves the file as it was. Not read back: the caller knows
+    /// what the entry should read as.</summary>
+    internal static (string? Text, string? Problem) WithNewEntry(string yaml, string id, IReadOnlyList<(string Key, string Value)> keys)
+    {
+        var before = SpecLoader.Parse(yaml).Spec!;
         var lines = yaml.Split('\n').ToList();
         int at;
         var dash = 2;
@@ -211,7 +223,7 @@ public sealed partial class RepoActions
                 var close = rest.IndexOf(']');
                 if (close < 0 || rest[1..close].Trim().Length > 0)
                 {
-                    return (null, $"Couldn't find where to add {package.Item.Id} in {SpecLoader.FileName}; edit it by hand.");
+                    return (null, $"Couldn't find where to add {id} in {SpecLoader.FileName}; edit it by hand.");
                 }
 
                 var comment = rest[(close + 1)..];
@@ -228,22 +240,16 @@ public sealed partial class RepoActions
         }
 
         var pad = new string(' ', dash);
-        var keys = new string(' ', dash + 2);
+        var indent = new string(' ', dash + 2);
         var cr = LineEnd(yaml);
-        lines.InsertRange(at,
-        [
-            $"{pad}- id: {Quote(package.Item.Id)}{cr}",
-            $"{keys}kind: package{cr}",
-            $"{keys}backend: {package.Package.Backend.ToString().ToLowerInvariant()}{cr}",
-            $"{keys}os: {OsList(os)}{cr}",
-        ]);
+        lines.InsertRange(at, [$"{pad}- id: {Quote(id)}{cr}", .. keys.Select(k => $"{indent}{k.Key}: {k.Value}{cr}")]);
         var text = string.Join('\n', lines);
         if (!text.EndsWith('\n'))
         {
             text += LineEnd(yaml) + "\n";
         }
 
-        return ReadBack(text, before, package.Item.Id, os, added: true);
+        return (text, null);
     }
 
     /// <summary><paramref name="entry"/>'s <c>os</c> set to <paramref name="os"/>, or taken out when it's empty: the key's
