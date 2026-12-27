@@ -68,16 +68,33 @@ internal sealed partial class WingetManifests(ITransport transport, TargetInfo t
     private readonly Dictionary<string, WingetManifest?> _known = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<WingetManifest> _fetched = [];
     private readonly Dictionary<string, Task<WingetManifest?>> _fetching = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (string Problem, string? Detail)> _problems = new(StringComparer.OrdinalIgnoreCase);
     private Task<WingetManifestFile?>? _cache;
     private bool _unsaved;
 
     public string CachePath => BackendResults.Combine(HermitCrabCache.Directory(target), CacheName, target);
 
-    /// <summary>The manifest for <paramref name="entry"/>'s newest version; null when it can't be had or read.</summary>
+    /// <summary>Why <see cref="GetAsync"/> last gave null for <paramref name="entry"/>: short, and in full for the Log.
+    /// Null when it hasn't.</summary>
+    public (string Problem, string? Detail)? ProblemFor(WingetIndexEntry entry)
+    {
+        lock (_gate)
+        {
+            return _problems.TryGetValue(entry.Hash is { } hash ? $"{entry.Id}/{hash}" : entry.Id, out var problem) ? problem : null;
+        }
+    }
+
+    /// <summary>The manifest for <paramref name="entry"/>'s newest version; null when it can't be had or read
+    /// (<see cref="ProblemFor"/> says why).</summary>
     public async Task<WingetManifest?> GetAsync(WingetIndexEntry entry, CancellationToken ct)
     {
         if (entry.Hash is not { } hash)
         {
+            lock (_gate)
+            {
+                _problems[entry.Id] = ($"WinGet's index has no hash for {entry.Id}'s manifest", null);
+            }
+
             return null;
         }
 
@@ -121,7 +138,7 @@ internal sealed partial class WingetManifests(ITransport transport, TargetInfo t
         try
         {
             await _downloads.WaitAsync(ct).ConfigureAwait(false);
-            (WingetManifest? Manifest, bool Settled) fetched;
+            (WingetManifest? Manifest, bool Settled, string? Problem, string? Detail) fetched;
             try
             {
                 fetched = await FetchAsync(entry, hash, ct).ConfigureAwait(false);
@@ -129,6 +146,18 @@ internal sealed partial class WingetManifests(ITransport transport, TargetInfo t
             finally
             {
                 _downloads.Release();
+            }
+
+            lock (_gate)
+            {
+                if (fetched.Manifest is null)
+                {
+                    _problems[key] = (fetched.Problem ?? $"{entry.Id}'s manifest couldn't be had", fetched.Detail);
+                }
+                else
+                {
+                    _problems.Remove(key);
+                }
             }
 
             // What didn't download is asked for again next time; what downloaded and didn't read isn't.
@@ -241,37 +270,58 @@ internal sealed partial class WingetManifests(ITransport transport, TargetInfo t
 
     internal static Uri VersionDataUrl(string id, string hash) => new($"{Cdn}packages/{id}/{hash[..8]}/versionData.mszyml");
 
-    // Settled: the CDN answered, so asking again wouldn't change the answer until the index does.
-    private async Task<(WingetManifest?, bool Settled)> FetchAsync(WingetIndexEntry entry, string hash, CancellationToken ct)
+    // Settled: the CDN answered, so asking again wouldn't change the answer until the index does. With none, why.
+    private async Task<(WingetManifest?, bool Settled, string? Problem, string? Detail)> FetchAsync(WingetIndexEntry entry, string hash, CancellationToken ct)
     {
-        var versionData = await DownloadAsync(VersionDataUrl(entry.Id, hash), MaxVersionData, ct).ConfigureAwait(false);
+        var id = entry.Id;
+        var url = VersionDataUrl(id, hash);
+        var (versionData, failed) = await DownloadAsync(url, MaxVersionData, ct).ConfigureAwait(false);
         if (versionData is null)
         {
-            return (null, false);
+            return (null, false, $"{id}'s manifest didn't download: {failed!.Value.Problem}", failed.Value.Detail);
         }
 
-        if (!Sha256(versionData).Equals(hash, StringComparison.Ordinal)
-            || Mszip.Decode(versionData, MaxVersionDataUnpacked) is not { } versions
-            || ManifestPath(Encoding.UTF8.GetString(versions), entry.Version) is not { } where)
+        if (!Sha256(versionData).Equals(hash, StringComparison.Ordinal))
         {
-            return (null, true);
+            return (null, true, $"{id}'s version list doesn't match WinGet's index", $"{url} hashes to {Sha256(versionData)}, not the index's {hash}");
         }
 
-        var manifest = await DownloadAsync(new Uri(Cdn + where.Path), MaxManifest, ct).ConfigureAwait(false);
+        if (Mszip.Decode(versionData, MaxVersionDataUnpacked) is not { } versions)
+        {
+            return (null, true, $"{id}'s version list didn't unpack", $"{url} isn't MSZIP, or unpacks to over {MaxVersionDataUnpacked} bytes");
+        }
+
+        if (ManifestPath(Encoding.UTF8.GetString(versions), entry.Version) is not { } where)
+        {
+            return (null, true, $"{id}'s version list names no manifest", $"{url} doesn't list a manifest for {entry.Version} at a plain path");
+        }
+
+        var manifestUrl = new Uri(Cdn + where.Path);
+        var (manifest, missing) = await DownloadAsync(manifestUrl, MaxManifest, ct).ConfigureAwait(false);
         if (manifest is null)
         {
-            return (null, false);
+            return (null, false, $"{id}'s manifest didn't download: {missing!.Value.Problem}", missing.Value.Detail);
         }
 
-        return (Sha256(manifest).Equals(where.Hash, StringComparison.Ordinal) ? ReadManifest(Encoding.UTF8.GetString(manifest), entry.Id, hash) : null, true);
+        if (!Sha256(manifest).Equals(where.Hash, StringComparison.Ordinal))
+        {
+            return (null, true, $"{id}'s manifest doesn't match its hash", $"{manifestUrl} hashes to {Sha256(manifest)}, not {where.Hash}");
+        }
+
+        return ReadManifest(Encoding.UTF8.GetString(manifest), id, hash) is { } read
+            ? (read, true, null, null)
+            : (null, true, $"{id}'s manifest didn't read", $"{manifestUrl} isn't a manifest for {id} with a version");
     }
 
-    private async Task<byte[]?> DownloadAsync(Uri url, int max, CancellationToken ct)
+    // The body, or why there's none.
+    private async Task<(byte[]? Body, (string Problem, string? Detail)? Failed)> DownloadAsync(Uri url, int max, CancellationToken ct)
     {
         MemoryStream? body = null;
         var fetch = await downloader.GetAsync(url, null, async (stream, token) => body = await WingetIndex.ReadAtMostAsync(stream, max, token).ConfigureAwait(false), ct)
             .ConfigureAwait(false);
-        return fetch.Status == IndexFetchStatus.Downloaded ? body?.ToArray() : null;
+        return fetch.Status != IndexFetchStatus.Downloaded ? (null, (fetch.Problem ?? $"{url.Host} sent nothing", fetch.Detail ?? $"GET {url}: {fetch.Problem}"))
+            : body is null ? (null, ($"it's over {max / 1024} KB", $"GET {url}: over {max} bytes"))
+            : (body.ToArray(), null);
     }
 
     private static string Sha256(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));

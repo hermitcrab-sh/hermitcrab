@@ -7,7 +7,7 @@ namespace HermitCrab.Engine.Search;
 /// Reads a SQLite file through the SQLite the operating system ships, so HermitCrab carries no SQLite of its own:
 /// macOS's <c>/usr/lib/libsqlite3.dylib</c>, Windows's <c>winsqlite3.dll</c> (Windows 10 and later), and Linux's
 /// <c>libsqlite3.so.0</c> where it's installed. Only reading: every file is opened read-only, as untrusted data
-/// (<see cref="Open"/>). Where there's no SQLite, <see cref="Open"/> returns null and whatever needed it does without.
+/// (<see cref="Open(string)"/>). Where there's no SQLite, <see cref="Open(string)"/> returns null and whatever needed it does without.
 /// </summary>
 internal static partial class SystemSqlite
 {
@@ -25,17 +25,25 @@ internal static partial class SystemSqlite
 
     /// <summary>Open <paramref name="path"/> read-only, or null when it can't be: no system SQLite, or not a database.
     /// Views and triggers in the file can't run SQL functions with side effects (<c>trusted_schema</c> off).</summary>
-    public static SqliteFile? Open(string path)
+    public static SqliteFile? Open(string path) => Open(path, out _);
+
+    /// <summary><see cref="Open(string)"/>, saying why when it can't: the library that didn't load, or SQLite's result
+    /// code and message, with its version.</summary>
+    public static SqliteFile? Open(string path, out string? problem)
     {
+        problem = null;
         if (!EnsureResolver())
         {
+            problem = $"the system's SQLite ({LibraryFile}) can't be loaded: another library resolver was set first";
             return null;
         }
 
         try
         {
-            if (sqlite3_open_v2(path, out var db, OpenReadOnly | OpenNoMutex, IntPtr.Zero) != Ok)
+            var opened = sqlite3_open_v2(path, out var db, OpenReadOnly | OpenNoMutex, IntPtr.Zero);
+            if (opened != Ok)
             {
+                problem = $"SQLite {Version()} couldn't open it: result {opened}{Message(db)}";
                 if (db != IntPtr.Zero)
                 {
                     sqlite3_close_v2(db);
@@ -49,6 +57,7 @@ internal static partial class SystemSqlite
             if (!file.Execute("PRAGMA trusted_schema = OFF") || !file.Execute("PRAGMA query_only = ON")
                 || file.Query("SELECT count(*) FROM sqlite_schema", r => r.Int64(0), 1) is null)
             {
+                problem = file.Problem;
                 file.Dispose();
                 return null;
             }
@@ -57,9 +66,19 @@ internal static partial class SystemSqlite
         }
         catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
         {
+            problem = $"the system's SQLite ({LibraryFile}) didn't load: {e.GetType().Name}: {e.Message}";
             return null;
         }
     }
+
+    /// <summary>The library this OS's SQLite is read from.</summary>
+    internal static string LibraryFile =>
+        OperatingSystem.IsMacOS() ? "/usr/lib/libsqlite3.dylib" : OperatingSystem.IsWindows() ? "winsqlite3.dll" : "libsqlite3.so.0";
+
+    /// <summary>SQLite's message for the last thing that failed on <paramref name="db"/>, as <c>: no such table: x</c>;
+    /// empty when there's none.</summary>
+    internal static string Message(IntPtr db) =>
+        db != IntPtr.Zero && Marshal.PtrToStringUTF8(sqlite3_errmsg(db)) is { Length: > 0 } message ? $" ({message})" : "";
 
     /// <summary>The system SQLite's version, or null when there's none to load.</summary>
     public static string? Version()
@@ -134,6 +153,9 @@ internal static partial class SystemSqlite
     [LibraryImport(Library)]
     private static partial IntPtr sqlite3_libversion();
 
+    [LibraryImport(Library)]
+    private static partial IntPtr sqlite3_errmsg(IntPtr db);
+
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     internal static partial int sqlite3_prepare_v2(IntPtr db, string sql, int bytes, out IntPtr statement, IntPtr tail);
 
@@ -161,17 +183,23 @@ internal static partial class SystemSqlite
     internal static bool IsNull(IntPtr statement, int column) => sqlite3_column_type(statement, column) == ColumnNull;
 }
 
-/// <summary>An open, read-only SQLite file (<see cref="SystemSqlite.Open"/>).</summary>
+/// <summary>An open, read-only SQLite file (<see cref="SystemSqlite.Open(string)"/>).</summary>
 internal sealed class SqliteFile(IntPtr db) : IDisposable
 {
     private IntPtr _db = db;
+
+    /// <summary>Why the last <see cref="Query"/> that gave null did: the statement, SQLite's result code and message,
+    /// and its version.</summary>
+    public string? Problem { get; private set; }
 
     /// <summary>Each row of <paramref name="sql"/>, read by <paramref name="read"/>; null when the statement can't be
     /// prepared or a step fails, so a file that isn't what it claims gives nothing rather than half.</summary>
     public List<T>? Query<T>(string sql, Func<SqliteRow, T> read, int maxRows = int.MaxValue)
     {
-        if (SystemSqlite.sqlite3_prepare_v2(_db, sql, -1, out var statement, IntPtr.Zero) != 0 || statement == IntPtr.Zero)
+        var prepared = SystemSqlite.sqlite3_prepare_v2(_db, sql, -1, out var statement, IntPtr.Zero);
+        if (prepared != 0 || statement == IntPtr.Zero)
         {
+            Problem = Failed("couldn't prepare", sql, prepared);
             return null;
         }
 
@@ -189,6 +217,7 @@ internal sealed class SqliteFile(IntPtr db) : IDisposable
 
                 if (step != SystemSqlite.Row || rows.Count >= maxRows)
                 {
+                    Problem = step != SystemSqlite.Row ? Failed($"failed after {rows.Count} rows of", sql, step) : $"more than {maxRows} rows from \"{sql}\"";
                     return null;
                 }
 
@@ -202,6 +231,9 @@ internal sealed class SqliteFile(IntPtr db) : IDisposable
     }
 
     public bool Execute(string sql) => Query(sql, _ => 0) is not null;
+
+    private string Failed(string what, string sql, int result) =>
+        $"SQLite {SystemSqlite.Version()} {what} \"{sql}\": result {result}{SystemSqlite.Message(_db)}";
 
     public void Dispose()
     {

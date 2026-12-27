@@ -20,6 +20,9 @@ public sealed partial class PackageListRow
     /// proof there's nothing.</summary>
     public bool Looked { get; internal set; } = true;
 
+    /// <summary>Why pairing couldn't look (<see cref="PairLookup.Problem"/>); null when it could, or didn't say.</summary>
+    public string? LookProblem { get; internal set; }
+
     /// <summary>To be marked as having no version for this OS when the list is added (n).</summary>
     public bool Marked { get; internal set; }
 
@@ -40,6 +43,9 @@ public sealed partial class PackageListViewModel
     private int _skippedMarked;
     private int _alreadyThere;
     private int _looked;
+
+    /// <summary>Where a look that couldn't look up some packages says why in full: the Log view's. Null writes it nowhere.</summary>
+    public Action<string>? Log { get; init; }
 
     /// <summary>The review is of another OS's packages (<see cref="FindCounterpartsAsync"/>), not of a typed list.</summary>
     public bool IsCounterparts => _os is not null;
@@ -126,7 +132,7 @@ public sealed partial class PackageListViewModel
 
         foreach (var row in rows)
         {
-            (row.Match, row.Main, row.Why, row.Looked) = (null, null, null, true);
+            (row.Match, row.Main, row.Why, row.Looked, row.LookProblem) = (null, null, null, true, null);
         }
 
         if (await LookUpAsync(rows) is false)
@@ -163,13 +169,19 @@ public sealed partial class PackageListViewModel
         _looked = 0;
         Refresh();
         ShowLookUpProgress(rows.Count);
+        // Offline every row fails for the same reason: the Log has each reason once per look, not once per row.
+        var logged = new HashSet<string>(StringComparer.Ordinal);
         try
         {
             await foreach (var (index, lookup) in pairs.LookUpAllAsync([.. rows.Select(r => r.Original!.Package)], mine.Token))
             {
                 var row = rows[index];
                 _looked++;
-                row.Looked = lookup.Looked;
+                (row.Looked, row.LookProblem) = (lookup.Looked, lookup.Looked ? null : lookup.Problem);
+                if (!lookup.Looked && (lookup.Detail ?? lookup.Problem) is { } detail && logged.Add(detail))
+                {
+                    Log?.Invoke($"Couldn't look up {OsName} packages: {detail}");
+                }
                 if (lookup.Pair is { } pair && _actions.OtherOs(pair.Package) is null && Rows.Contains(row) && row.Match is null)
                 {
                     var hit = pair.ToHit();

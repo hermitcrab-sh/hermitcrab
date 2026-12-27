@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
@@ -34,6 +35,13 @@ public sealed partial class AddItemViewModel
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(PackageSummary))]
     private bool _isLookingForCounterpart;
+
+    /// <summary>Where a lookup that couldn't look says why in full: the Log view's. Null writes it nowhere.</summary>
+    public Action<string>? Log { get; init; }
+
+    /// <summary>How long the reason in the note may be, so the note fits its two lines at 80 columns; the Log has the
+    /// rest.</summary>
+    internal const int MaxReason = 80;
 
     /// <summary>The last lookup <see cref="FindCounterpartAsync"/> started and what it opened, for the tests to wait on.</summary>
     internal Task Looking { get; private set; } = Task.CompletedTask;
@@ -89,7 +97,7 @@ public sealed partial class AddItemViewModel
         }
         catch (Exception ex) when (ex is IOException or HttpRequestException or InvalidOperationException)
         {
-            lookup = PairLookup.CouldNotLook;
+            lookup = PairLookup.Failed($"the lookup failed ({ex.GetType().Name})", $"{ex.GetType().Name}: {ex.Message}");
         }
         finally
         {
@@ -112,9 +120,17 @@ public sealed partial class AddItemViewModel
         }
 
         var mark = CanMarkNone ? $", or ^n marks it as having no {ThisOs} version" : "";
+        if (!lookup.Looked)
+        {
+            Log?.Invoke($"Couldn't look for {original.Entry}'s {ThisOs} package: {lookup.Detail ?? lookup.Problem ?? "no reason was given"}");
+        }
+
+        // The hint line under the results has ^n already: a reason needs the room.
         _searchLead = lookup.Looked
             ? $"No {ThisOs} package is clearly the same app as {original.Entry}: pick one below{mark}."
-            : $"Couldn't look for {original.Entry}'s {ThisOs} package (offline?): search below{mark}.";
+            : lookup.Problem is { } problem
+                ? $"Couldn't look for {original.Entry}'s {ThisOs} package: {Reason(problem)}"
+                : $"Couldn't look for {original.Entry}'s {ThisOs} package. Search below.";
         SearchPackages();
         if (PackageQuery == original.PlainName)
         {
@@ -138,8 +154,16 @@ public sealed partial class AddItemViewModel
         IsSearchingPackages = false;
         Problem = null;
         List?.Close();
-        var list = List = new PackageListViewModel(_actions, _search!, "", summary => _finished(summary), Cancel, _pairs);
+        var list = List = new PackageListViewModel(_actions, _search!, "", summary => _finished(summary), Cancel, _pairs) { Log = Log };
         return Looking = list.FindCounterpartsAsync();
+    }
+
+    /// <summary>A lookup's reason as the note shows it: one line, cleaned, ending in a full stop, or cut to
+    /// <see cref="MaxReason"/> with an ellipsis.</summary>
+    internal static string Reason(string problem)
+    {
+        var line = ToolText.Line(problem).TrimEnd('.', ' ');
+        return line.Length < MaxReason ? line + "." : line[..(MaxReason - 1)].TrimEnd() + "…";
     }
 
     /// <summary><c>^n</c> in the search: mark <see cref="Original"/> as having no version for this OS

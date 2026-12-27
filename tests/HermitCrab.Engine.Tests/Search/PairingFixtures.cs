@@ -27,11 +27,12 @@ internal static class PairingFixtures
     public static byte[] Bytes(string name) => File.ReadAllBytes(Path(name));
 
     /// <summary>Homebrew's and WinGet's indexes, and every manifest the test packages' candidates have. Reading WinGet's
-    /// index needs the system's SQLite, so this fails the test where that doesn't load (<see cref="RequireSqlite"/>).</summary>
-    public static FakeDownloader Online()
+    /// index needs the system's SQLite, so this fails the test where that doesn't load (<see cref="RequireSqlite"/>).
+    /// Given <paramref name="into"/>, a downloader that was offline until now, it serves them from now on.</summary>
+    public static FakeDownloader Online(FakeDownloader? into = null)
     {
         RequireSqlite();
-        return Served();
+        return Served(into ?? new FakeDownloader());
     }
 
     /// <summary>Fails the test, saying why, where the system's SQLite library doesn't load: without it WinGet's index
@@ -45,7 +46,7 @@ internal static class PairingFixtures
         }
     }
 
-    private static FakeDownloader Served() => new FakeDownloader()
+    private static FakeDownloader Served(FakeDownloader into) => into
         .Serve(BrewSearchSource.FormulaUrl, Fixture.Read("pairing/brew-formula.json"), "W/\"f1\"")
         .Serve(BrewSearchSource.CaskUrl, Fixture.Read("pairing/brew-cask.json"), "W/\"c1\"")
         .Serve(WingetIndex.IndexUrl, Bytes("source2.msix"), "\"0x8DF63B93D3FA1B4\"")

@@ -177,8 +177,11 @@ Windows. The same goes for a WinGet package on a Mac or Linux. Each one can have
   lists the match already, the form says which file has it, and `↵` doesn't add it twice.
 - **Nothing found:** the search opens with the plain name typed in (`tursodatabase/tap/turso` is searched as `turso`,
   `Mozilla.Firefox` as `Firefox`), and says no package is clearly the same app: Git for Windows and Homebrew's `git`
-  have different homepages, so you pick `git` yourself. Offline, it says it couldn't look instead, since that isn't the
-  same as there being none. `esc` closes it. A match that doesn't install here doesn't count: on Linux, a WinGet package's cask.
+  have different homepages, so you pick `git` yourself. When it couldn't look, it says so instead, since that isn't the
+  same as there being none, and says what it couldn't get and why ("WinGet's index didn't download:
+  cdn.winget.microsoft.com didn't answer in time."). The Log (`3`) has the whole story: the address, the error's type and
+  message, and SQLite's version and result code for an index it can't read. A download that fails on the way is tried
+  once more first, and `e` again looks again from the start. `esc` closes it. A match that doesn't install here doesn't count: on Linux, a WinGet package's cask.
 - **No Windows version:** `^n` in that search, or `↵` then `n` on the item (after a yes), marks the package as having
   none, so nothing looks for it again. The mark is the item's `os` list in `hermitcrab.yaml`, which every version of
   HermitCrab reads: a Homebrew package gets `os: [macos, linux]`, a WinGet package `os: [windows]`. A package with no entry
@@ -196,7 +199,8 @@ them all; What's next offers it too, with the real count, until you've opened it
 version aren't looked up, nor ones whose Windows package the repo has already; the first line says how many it skipped.
 Each row looks up its package as it can, all at once, and shows what it found: **ready** (picked, because pairing is sure
 of it), **needs a choice** (the name search found something, and nothing is picked for you), **not found**, or
-**couldn't look** (offline, or a search that failed). The ones that couldn't look go together at the end, and never count
+**couldn't look** (offline, or a search that failed). A row that couldn't be looked up says why under it, and the Log
+(`3`) has each reason in full once. The ones that couldn't look go together at the end, and never count
 as not found: `r` looks again for all of them, `↵` for one.
 
 On a row, `↵` chooses or changes its match, `e` edits the name it searches for, `x` leaves it out and `n` marks it as having

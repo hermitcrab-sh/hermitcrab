@@ -121,7 +121,7 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
     };
 
     private readonly Lock _gate = new();
-    private Task<(BrewIndexFile? File, string? Message)>? _index;
+    private Task<BrewLoad>? _index;
     private Task<BrewAnalyticsFile?>? _analytics;
     private Task<(IReadOnlySet<string>? Formulae, IReadOnlySet<string>? Casks)>? _installed;
 
@@ -143,7 +143,7 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
     {
         // Shared work isn't tied to one query: a newer query cancels only its own wait. All three start at once.
         var (index, loadingAnalytics, installed) = (Index(), Analytics(), Installed());
-        var (file, message) = await index.WaitAsync(ct).ConfigureAwait(false);
+        var (file, message, _, _) = await index.WaitAsync(ct).ConfigureAwait(false);
         // Popularity only orders the results, so a slow analytics download doesn't hold them up: rank by name meanwhile.
         await Task.WhenAny(loadingAnalytics, Task.Delay(AnalyticsWait, ct)).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
@@ -201,13 +201,17 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
         OtherIds = entry.Others,
     };
 
-    private Task<(BrewIndexFile?, string?)> Index()
+    private Task<BrewLoad> Index()
     {
         lock (_gate)
         {
-            return _index ??= LoadIndexAsync(CancellationToken.None);
+            return _index ??= LoadAsync(CancellationToken.None);
         }
     }
+
+    /// <summary>The index as loaded, with the message a search shows beside it, and for pairing, why it isn't all
+    /// there: short (<paramref name="Problem"/>) and in full (<paramref name="Detail"/>).</summary>
+    private sealed record BrewLoad(BrewIndexFile? File, string? Message, string? Problem = null, string? Detail = null);
 
     private Task<BrewAnalyticsFile?> Analytics()
     {
@@ -242,6 +246,12 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
     /// with a message saying how old; null with why when there's neither.</summary>
     internal async Task<(BrewIndexFile? File, string? Message)> LoadIndexAsync(CancellationToken ct)
     {
+        var (file, message, _, _) = await LoadAsync(ct).ConfigureAwait(false);
+        return (file, message);
+    }
+
+    private async Task<BrewLoad> LoadAsync(CancellationToken ct)
+    {
         var cached = await ReadCacheAsync(ct).ConfigureAwait(false);
         var now = clock.GetUtcNow();
         // An older cache isn't asked about by its ETags: the index hasn't changed, but what the cache keeps of it has.
@@ -249,12 +259,13 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
         var current = cached?.Format == IndexFormat;
         if (cached is not null && current && now - cached.Fetched < MaxAge && cached.Casks is not null)
         {
-            return (cached, null);
+            return new(cached, null);
         }
 
-        var (formulae, formulaETag, formulaProblem) = await FetchAsync(FormulaUrl, current ? cached?.FormulaETag : null, cached?.Formulae, ReadFormulaeAsync, ct).ConfigureAwait(false);
-        var (casks, caskETag, caskProblem) = await FetchAsync(CaskUrl, current ? cached?.CaskETag : null, cached?.Casks, ReadCasksAsync, ct).ConfigureAwait(false);
+        var (formulae, formulaETag, formulaProblem, formulaDetail) = await FetchAsync(FormulaUrl, current ? cached?.FormulaETag : null, cached?.Formulae, ReadFormulaeAsync, ct).ConfigureAwait(false);
+        var (casks, caskETag, caskProblem, caskDetail) = await FetchAsync(CaskUrl, current ? cached?.CaskETag : null, cached?.Casks, ReadCasksAsync, ct).ConfigureAwait(false);
         var problem = formulaProblem ?? caskProblem;
+        var detail = $"Homebrew's index didn't download: {(formulaProblem is not null ? formulaDetail ?? formulaProblem : caskDetail ?? caskProblem)}";
 
         if (problem is null)
         {
@@ -265,10 +276,10 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                return (fresh, $"Couldn't save Homebrew's index in {HermitCrabCache.Directory(target)}, so it's downloaded again next time.");
+                return new(fresh, $"Couldn't save Homebrew's index in {HermitCrabCache.Directory(target)}, so it's downloaded again next time.");
             }
 
-            return (fresh, null);
+            return new(fresh, null);
         }
 
         // Not saved, so the next search box tries again. What there is gets searched meanwhile: an old cache, or one half.
@@ -276,20 +287,50 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
         {
             // Its format is the current one only when nothing in it came from an older cache.
             var partial = new BrewIndexFile(cached?.Fetched ?? now, null, null, formulae, casks ?? [], cached is null || current ? IndexFormat : 0);
-            return (partial, cached is not null
+            return new(partial, cached is not null
                 ? $"Homebrew's index from {cached.Fetched.ToLocalTime().ToString("d MMM yyyy", CultureInfo.InvariantCulture)}: couldn't refresh it ({problem})."
-                : SearchesCasks || formulaProblem is not null ? $"Only Homebrew's formulae downloaded; its casks didn't ({problem})." : null);
+                : SearchesCasks || formulaProblem is not null ? $"Only Homebrew's formulae downloaded; its casks didn't ({problem})." : null,
+                $"Homebrew's index didn't download: {problem}", detail);
         }
 
-        return (null, $"Couldn't download Homebrew's index ({problem}).");
+        return new(null, $"Couldn't download Homebrew's index ({problem}).", $"Homebrew's index didn't download: {problem}", detail);
     }
 
-    /// <summary>The index for pairing a package with its counterpart on another OS: null unless every entry in it was
-    /// read in the current <see cref="IndexFormat"/>, since an older cache has no <see cref="BrewIndexEntry.Source"/>.</summary>
-    internal async Task<BrewIndexFile?> PairingIndexAsync(CancellationToken ct)
+    /// <summary>The index for pairing a package with its counterpart on another OS: none, with why, unless every entry
+    /// in it was read in the current <see cref="IndexFormat"/>, since an older cache has no
+    /// <see cref="BrewIndexEntry.Source"/>. A load that gave none isn't kept, so the next lookup downloads again.</summary>
+    internal async Task<IndexLoad<BrewIndexFile>> PairingIndexAsync(CancellationToken ct)
     {
-        var (file, _) = await Index().WaitAsync(ct).ConfigureAwait(false);
-        return file?.Format == IndexFormat ? file : null;
+        var loading = Index();
+        BrewLoad load;
+        try
+        {
+            load = await loading.WaitAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception) when (loading.IsFaulted)
+        {
+            Forget(loading);
+            throw;
+        }
+
+        if (load.File?.Format == IndexFormat)
+        {
+            return new(load.File);
+        }
+
+        Forget(loading);
+        return new(null, load.Problem ?? "Homebrew's index is from an older HermitCrab", load.Detail ?? load.Problem);
+
+        void Forget(Task<BrewLoad> failed)
+        {
+            lock (_gate)
+            {
+                if (ReferenceEquals(_index, failed))
+                {
+                    _index = null;
+                }
+            }
+        }
     }
 
     /// <summary>The install analytics, cached and refreshed as the index is; the old ones when a refresh fails, and what
@@ -304,10 +345,10 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
             return cached;
         }
 
-        var (formulae, formulaETag, formulaProblem) = await FetchAsync(FormulaAnalyticsUrl, cached?.FormulaETag, cached?.Formulae, ReadAnalyticsAsync, ct).ConfigureAwait(false);
-        var (casks, caskETag, caskProblem) = SearchesCasks
+        var (formulae, formulaETag, formulaProblem, _) = await FetchAsync(FormulaAnalyticsUrl, cached?.FormulaETag, cached?.Formulae, ReadAnalyticsAsync, ct).ConfigureAwait(false);
+        var (casks, caskETag, caskProblem, _) = SearchesCasks
             ? await FetchAsync(CaskAnalyticsUrl, cached?.CaskETag, cached?.Casks, ReadAnalyticsAsync, ct).ConfigureAwait(false)
-            : (null, null, null);
+            : (null, null, null, null);
 
         if (formulaProblem is null && caskProblem is null)
         {
@@ -331,7 +372,7 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
     }
 
     // The entries downloaded, or the cached ones when the server says they're current; null with why when neither.
-    private async Task<(T? Entries, string? ETag, string? Problem)> FetchAsync<T>(
+    private async Task<(T? Entries, string? ETag, string? Problem, string? Detail)> FetchAsync<T>(
         Uri url, string? etag, T? cached, Func<Stream, CancellationToken, Task<T>> read, CancellationToken ct)
         where T : class
     {
@@ -343,14 +384,14 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
         }
         catch (JsonException e)
         {
-            return (cached, null, $"{url.Host} sent something other than its JSON index: {SearchText.Clean(e.Message)}");
+            return (cached, null, $"{url.Host} sent something other than its JSON index: {SearchText.Clean(e.Message)}", $"GET {url}: {HttpIndexDownloader.Chain(e)}");
         }
 
         return fetch.Status switch
         {
-            IndexFetchStatus.Downloaded when entries is not null => (entries, fetch.ETag, null),
-            IndexFetchStatus.NotModified when cached is not null => (cached, fetch.ETag ?? etag, null),
-            _ => (cached, null, fetch.Problem ?? $"{url.Host} sent nothing"),
+            IndexFetchStatus.Downloaded when entries is not null => (entries, fetch.ETag, null, null),
+            IndexFetchStatus.NotModified when cached is not null => (cached, fetch.ETag ?? etag, null, null),
+            _ => (cached, null, fetch.Problem ?? $"{url.Host} sent nothing", fetch.Detail),
         };
     }
 

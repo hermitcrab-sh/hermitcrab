@@ -345,8 +345,15 @@ public sealed partial class PackageListViewModel : ObservableObject
 
     /// <summary>Its second line: the match's description, or what a source said.</summary>
     public string? SelectedDetail => SelectedRow is { } row
-        ? string.Join("  ", new[] { row.Main?.Description, row.Match?.Note }.OfType<string>()) is { Length: > 0 } detail ? detail : null
+        ? string.Join("  ", new[] { LookReason(row), row.Main?.Description, row.Match?.Note }.OfType<string>()) is { Length: > 0 } detail ? detail : null
         : null;
+
+    // Why a row couldn't be looked up, as the Add screen's note says it; not for a row with a message of its own (a name
+    // too short to search for, a package manager that isn't here).
+    private static string? LookReason(PackageListRow row) =>
+        row is { State: PackageRowState.CouldNotLook, Problem: null, LookProblem: { } why } && row.Name.Trim().Length >= PackageSearch.MinimumQuery
+            ? AddItemViewModel.Reason(why)
+            : null;
 
     /// <summary>Its third line, when it has a pair: on or off, and the pair's name, id, source and version.</summary>
     public string? SelectedPair => SelectedRow is { Original: { } original } ? $"Beside {original.Entry} in {original.Where.File}, which stays as it is"

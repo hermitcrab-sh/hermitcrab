@@ -30,9 +30,20 @@ public sealed record PackagePair(PackageRef Package, string Name)
 /// whether there is one.</param>
 public sealed record PairLookup(PackagePair? Pair, bool Looked = true)
 {
+    /// <summary>Why it couldn't look, short enough for a note: which source, and what failed ("WinGet's index didn't
+    /// download: cdn.winget.microsoft.com didn't answer in time."). Null when it looked, or nothing said why.</summary>
+    public string? Problem { get; init; }
+
+    /// <summary>What failed in full, for the Log: the address, and the exception's type and message, or SQLite's result
+    /// code and version. Nothing secret is in it: the addresses are public, and nothing is sent but a package's id.</summary>
+    public string? Detail { get; init; }
+
     public static PairLookup None { get; } = new((PackagePair?)null);
 
     public static PairLookup CouldNotLook { get; } = new((PackagePair?)null, Looked: false);
+
+    /// <summary>It couldn't look, and why.</summary>
+    public static PairLookup Failed(string problem, string? detail = null) => new((PackagePair?)null, Looked: false) { Problem = problem, Detail = detail ?? problem };
 }
 
 /// <summary>What the Add screen asks for a package's counterpart on the other OS (<see cref="PackagePairing"/>).</summary>
@@ -93,7 +104,7 @@ public sealed class PackagePairing : IPackagePairs
         return new PackagePairing(context.Transport, context.Target, load, time, brew);
     }
 
-    private readonly Func<CancellationToken, Task<BrewIndexFile?>> _brewIndex;
+    private readonly Func<CancellationToken, Task<IndexLoad<BrewIndexFile>>> _brewIndex;
     private readonly WingetIndex _wingetIndex;
     private readonly WingetManifests _manifests;
     private readonly Lock _gate = new();
@@ -105,7 +116,7 @@ public sealed class PackagePairing : IPackagePairs
     {
     }
 
-    internal PackagePairing(Func<CancellationToken, Task<BrewIndexFile?>> brewIndex, WingetIndex wingetIndex, WingetManifests manifests)
+    internal PackagePairing(Func<CancellationToken, Task<IndexLoad<BrewIndexFile>>> brewIndex, WingetIndex wingetIndex, WingetManifests manifests)
     {
         _brewIndex = brewIndex;
         _wingetIndex = wingetIndex;
@@ -169,16 +180,29 @@ public sealed class PackagePairing : IPackagePairs
         }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return PairLookup.CouldNotLook;
+            return PairLookup.Failed($"the lookup failed ({e.GetType().Name})", $"Looking for {package.Kind} {package.Id}'s counterpart failed: {HttpIndexDownloader.Chain(e)}");
         }
     }
 
-    private async Task<PairLookup> ForBrewAsync(PackageRef package, CancellationToken ct)
+    // Both indexes, or why the lookup can't have one.
+    private async Task<(IReadOnlyList<BrewSide>? Brew, WingetSides? Winget, PairLookup? Failed)> IndexesAsync(CancellationToken ct)
     {
         var (brew, winget) = (await BrewAsync(ct).ConfigureAwait(false), await WingetAsync(ct).ConfigureAwait(false));
-        if (brew is null || winget is null)
+        return (brew.Sides, winget.Sides, brew.Sides is null ? PairLookup.Failed(brew.Problem!, brew.Detail)
+            : winget.Sides is null ? PairLookup.Failed(winget.Problem!, winget.Detail)
+            : null);
+    }
+
+    // Why the best manifest that couldn't be had wasn't.
+    private PairLookup Unread(WingetIndexEntry entry) =>
+        _manifests.ProblemFor(entry) is { } why ? PairLookup.Failed(why.Problem, why.Detail) : PairLookup.Failed($"{entry.Id}'s manifest couldn't be had");
+
+    private async Task<PairLookup> ForBrewAsync(PackageRef package, CancellationToken ct)
+    {
+        var (brew, winget, failed) = await IndexesAsync(ct).ConfigureAwait(false);
+        if (failed is not null || brew is null || winget is null)
         {
-            return PairLookup.CouldNotLook;
+            return failed ?? PairLookup.CouldNotLook;
         }
 
         if (Find(brew, package) is not { } side)
@@ -202,7 +226,7 @@ public sealed class PackagePairing : IPackagePairs
         // What may have been the right package but can't be offered: one that couldn't be read, at the best it could
         // have ranked, and one refused for its installer, where its origin ranks it.
         var blocking = new List<Key>();
-        var unread = new List<Key>();
+        var unread = new List<(Key Key, WingetIndexEntry Entry)>();
         foreach (var (candidate, signal, variants) in candidates)
         {
             // Fetched best first: once one would rank below the best so far even with the strongest origin, it couldn't
@@ -216,7 +240,7 @@ public sealed class PackagePairing : IPackagePairs
             if (await _manifests.GetAsync(candidate.Entry, ct).ConfigureAwait(false) is not { } manifest)
             {
                 blocking.Add(best);
-                unread.Add(best);
+                unread.Add((best, candidate.Entry));
                 continue;
             }
 
@@ -239,7 +263,7 @@ public sealed class PackagePairing : IPackagePairs
         if (scored.Count == 0)
         {
             // A manifest that couldn't be had may have been the one: that's not knowing, not none.
-            return unread.Count > 0 ? PairLookup.CouldNotLook : PairLookup.None;
+            return unread.Count > 0 ? Unread(unread[0].Entry) : PairLookup.None;
         }
 
         if (scored.Count > 1 && scored[0].Key.SameRank(scored[1].Key))
@@ -250,7 +274,7 @@ public sealed class PackagePairing : IPackagePairs
         // Offering the next best instead of one that was skipped would be a guess too.
         if (blocking.Any(b => b.CompareRank(scored[0].Key) <= 0))
         {
-            return unread.Any(b => b.CompareRank(scored[0].Key) <= 0) ? PairLookup.CouldNotLook : PairLookup.None;
+            return unread.FirstOrDefault(b => b.Key.CompareRank(scored[0].Key) <= 0) is { Entry: { } missed } ? Unread(missed) : PairLookup.None;
         }
 
         var chosen = scored[0];
@@ -273,10 +297,10 @@ public sealed class PackagePairing : IPackagePairs
             return PairLookup.None;
         }
 
-        var (brew, winget) = (await BrewAsync(ct).ConfigureAwait(false), await WingetAsync(ct).ConfigureAwait(false));
-        if (brew is null || winget is null)
+        var (brew, winget, failed) = await IndexesAsync(ct).ConfigureAwait(false);
+        if (failed is not null || brew is null || winget is null)
         {
-            return PairLookup.CouldNotLook;
+            return failed ?? PairLookup.CouldNotLook;
         }
 
         if (!winget.ById.TryGetValue(package.Id, out var side))
@@ -297,7 +321,7 @@ public sealed class PackagePairing : IPackagePairs
 
         if (await _manifests.GetAsync(side.Entry, ct).ConfigureAwait(false) is not { } manifest)
         {
-            return PairLookup.CouldNotLook;
+            return Unread(side.Entry);
         }
 
         var scored = named
@@ -348,11 +372,12 @@ public sealed class PackagePairing : IPackagePairs
     }
 
     // Built once for each index, however many packages ask at once: 17,000 WinGet packages, 16,000 Homebrew ones.
-    private async Task<IReadOnlyList<BrewSide>?> BrewAsync(CancellationToken ct)
+    private async Task<(IReadOnlyList<BrewSide>? Sides, string? Problem, string? Detail)> BrewAsync(CancellationToken ct)
     {
-        if (await _brewIndex(ct).ConfigureAwait(false) is not { } file)
+        var load = await _brewIndex(ct).ConfigureAwait(false);
+        if (load.File is not { } file)
         {
-            return null;
+            return (null, load.Problem ?? "Homebrew's index didn't load", load.Detail);
         }
 
         Lazy<IReadOnlyList<BrewSide>> sides;
@@ -370,14 +395,15 @@ public sealed class PackagePairing : IPackagePairs
             sides = known.Sides;
         }
 
-        return sides.Value;
+        return (sides.Value, null, null);
     }
 
-    private async Task<WingetSides?> WingetAsync(CancellationToken ct)
+    private async Task<(WingetSides? Sides, string? Problem, string? Detail)> WingetAsync(CancellationToken ct)
     {
-        if (await _wingetIndex.LoadAsync(ct).ConfigureAwait(false) is not { } file)
+        var load = await _wingetIndex.LoadReportingAsync(ct).ConfigureAwait(false);
+        if (load.File is not { } file)
         {
-            return null;
+            return (null, load.Problem ?? "WinGet's index didn't load", load.Detail);
         }
 
         Lazy<WingetSides> sides;
@@ -391,7 +417,7 @@ public sealed class PackagePairing : IPackagePairs
             sides = known.Sides;
         }
 
-        return sides.Value;
+        return (sides.Value, null, null);
     }
 
     private static async Task Quietly(Task task)

@@ -759,7 +759,14 @@ graph LR
 
 **Finding it.** `e` opens the Add screen (`AddItemViewModel.FindCounterpartAsync`) at once, saying it's looking, while
 pairing looks up the original as it does for a pair. `LookUpAsync` says whether it could look: a missing index or a
-manifest that couldn't be read where it might have decided the answer is `PairLookup.CouldNotLook`, not "none". A match
+manifest that couldn't be read where it might have decided the answer is `PairLookup.Failed`, not "none", with why:
+`Problem`, short, names the source and what failed (a download and its HTTP status, a timeout, a zip or database that
+won't read), and `Detail` has the address, each exception's type and message (`HttpIndexDownloader.Chain`), and for
+WinGet's index SQLite's version, the statement and its result code (`SqliteFile.Problem`). The search's note leads with
+`Problem`, cut to fit two lines at 80 columns, and leaves out what the status line says already (a source that isn't
+here) and the `^n` the hint line has; `Detail` goes to the Log view. `HttpIndexDownloader` tries a download that failed
+on the way (no connection, a timeout, a 5xx) once more, and an index that didn't load isn't kept
+(`WingetIndex.LoadReportingAsync`, `BrewSearchSource.PairingIndexAsync`), so the next lookup downloads again. A match
 is used only when it installs here (`RepoActions.OtherOs` is null for it), and goes on the form as a picked search
 result would, with the original, the match's publisher and homepage, and its reason, and with no other-OS pair offered:
 the original is that. Its file is this OS's for the same machines as the original's (`RepoActions.CounterpartDestination`,
@@ -799,7 +806,9 @@ without looking anything up. Pairing then looks up every row at once (`IPackageP
 answer as it comes, with the progress on the first line and nothing else held up. Only pairing's match is picked; the rest
 are searched for by their plain names (`PackageMatcher.MatchAllAsync`) with nothing picked, even a name a typed list would
 pick, so each row is ready, needs a choice, or wasn't found. A row pairing couldn't look up, or whose search had a source
-fail (`PackageMatch.Complete`), is "couldn't look" instead: never "not found". Those go together at the end, and `r` (or `↵`
+fail (`PackageMatch.Complete`), is "couldn't look" instead: never "not found". One pairing couldn't look up shows its
+`PairLookup.Problem` on its detail line (`AddItemViewModel.Reason`), and each distinct `Detail` goes to the Log once per
+look, not once per row, since offline they all fail for one reason. Those go together at the end, and `r` (or `↵`
 on one) looks again. In the review, `x` leaves one out, `n` marks one, and `N` marks every row not found, never one that
 couldn't look. Nothing is written until `a`, which sends the ready ones and the marks to `RepoActions.AddPackagesAsync`
 together, so a refusal leaves every file as it was, and reports how many were found, to choose from, not found and

@@ -26,6 +26,9 @@ public sealed class AddItemCounterpartTests
 
         public HashSet<string> Offline { get; } = [];
 
+        /// <summary>What a lookup that couldn't look says, by id.</summary>
+        public Dictionary<string, PairLookup> Failures { get; } = [];
+
         public Dictionary<string, TaskCompletionSource> Held { get; } = [];
 
         public Task WarmAsync(CancellationToken ct = default) => Task.CompletedTask;
@@ -40,7 +43,7 @@ public sealed class AddItemCounterpartTests
                 await gate.Task.WaitAsync(ct);
             }
 
-            return Offline.Contains(package.Id) ? PairLookup.CouldNotLook : new PairLookup(table.GetValueOrDefault(package.Id));
+            return Failures.GetValueOrDefault(package.Id) ?? (Offline.Contains(package.Id) ? PairLookup.CouldNotLook : new PairLookup(table.GetValueOrDefault(package.Id)));
         }
     }
 
@@ -90,7 +93,7 @@ public sealed class AddItemCounterpartTests
 
     private sealed class Rig
     {
-        public Rig(TargetOs os, IReadOnlyList<CatalogItem> items, string? profile = null, IReadOnlyList<string>? profiles = null, string spec = "items: []\n")
+        public Rig(TargetOs os, IReadOnlyList<CatalogItem> items, string? profile = null, IReadOnlyList<string>? profiles = null, string spec = "items: []\n", IPackageSource? also = null)
         {
             Os = os;
             Transport = new FakeTransport();
@@ -102,7 +105,8 @@ public sealed class AddItemCounterpartTests
             var workspace = new Workspace(context, items, []) { RepoProfiles = profiles ?? [] };
             Actions = new RepoActions(workspace);
             IPackageSource[] sources = os == TargetOs.Windows ? [new Source("WinGet", WingetTable)] : [new Source("Homebrew", BrewTable)];
-            Form = new AddItemViewModel(Actions, Finished.Add, () => new PackageSearch(sources, workspace.Items), _ => Pairs) { SearchDelay = TimeSpan.Zero };
+            sources = also is null ? sources : [.. sources, also];
+            Form = new AddItemViewModel(Actions, Finished.Add, () => new PackageSearch(sources, workspace.Items), _ => Pairs) { SearchDelay = TimeSpan.Zero, Log = Logged.Add };
         }
 
         public TargetOs Os { get; }
@@ -116,6 +120,8 @@ public sealed class AddItemCounterpartTests
         public AddItemViewModel Form { get; }
 
         public List<string?> Finished { get; } = [];
+
+        public List<string> Logged { get; } = [];
 
         public string Path(string file) => Os == TargetOs.Windows ? $"/repo\\{file}" : $"/repo/{file}";
 
@@ -213,8 +219,76 @@ public sealed class AddItemCounterpartTests
 
         rig.Form.IsSearchingPackages.Should().BeTrue();
         rig.Form.PackageQuery.Should().Be("firefox");
-        rig.Form.SearchNote.Should().Be("Couldn't look for cask \"firefox\"'s Windows package (offline?): search below, or ^n marks it as having no Windows version.");
+        rig.Form.SearchNote.Should().Be("Couldn't look for cask \"firefox\"'s Windows package. Search below.");
         rig.Form.SearchNote.Should().NotContain("No Windows package is");
+        rig.Form.SearchHint.Should().Contain("^n no Windows version");
+    }
+
+    /// <summary>A mise that isn't installed, as on the Windows PC where this was seen: never registered as a real source
+    /// here, so only its answer matters.</summary>
+    private sealed class MissingMise : IPackageSource
+    {
+        public string Name => "mise";
+
+        public TimeSpan Timeout => TimeSpan.FromSeconds(10);
+
+        public Task WarmAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task<SourceResult> SearchAsync(string query, CancellationToken ct = default) =>
+            Task.FromResult(SourceResult.Unavailable(Name, "mise isn't installed here, so its registry wasn't searched. Settings (,) installs it: i on mise's row."));
+    }
+
+    /// <summary>What was seen on a Windows PC, cut off after two lines: the note now leads with why it couldn't look,
+    /// leaves out what the status line says already (mise: not here) and the ^n the hint line has, and fits two lines at
+    /// 80 columns. The Log has the whole story.</summary>
+    [TestMethod]
+    public async Task Couldnt_look_says_why_in_two_lines_and_the_log_has_the_detail()
+    {
+        var rig = new Rig(TargetOs.Windows, [Formula("tmux")], also: new MissingMise());
+        rig.Pairs.Failures["tmux"] = PairLookup.Failed(
+            "WinGet's index didn't download: cdn.winget.microsoft.com didn't answer in time.",
+            "WinGet's index didn't download: GET https://cdn.winget.microsoft.com/cache/source2.msix: TaskCanceledException: The request was canceled due to the configured HttpClient.Timeout of 60 seconds elapsing.");
+
+        await rig.FindAsync("tmux");
+
+        rig.Form.SearchStatus.Should().Contain("mise: not here");
+        rig.Form.SearchNote.Should().Be("Couldn't look for brew \"tmux\"'s Windows package: WinGet's index didn't download: cdn.winget.microsoft.com didn't answer in time.");
+        Lines(rig.Form.SearchNote!, 78).Should().BeLessThanOrEqualTo(2, "the note has two rows at 80 columns, less the margins");
+        rig.Logged.Should().ContainSingle().Which.Should().Be(
+            "Couldn't look for brew \"tmux\"'s Windows package: WinGet's index didn't download: GET https://cdn.winget.microsoft.com/cache/source2.msix: TaskCanceledException: The request was canceled due to the configured HttpClient.Timeout of 60 seconds elapsing.");
+    }
+
+    /// <summary>A reason longer than the note's room is cut with an ellipsis, and the note still fits.</summary>
+    [TestMethod]
+    public async Task A_long_reason_is_cut_to_fit()
+    {
+        var rig = new Rig(TargetOs.Windows, [Cask("firefox")], also: new MissingMise());
+        rig.Pairs.Failures["firefox"] = PairLookup.Failed(
+            "WinGet's index didn't download: couldn't make a secure connection to cdn.winget.microsoft.com: The remote certificate is invalid according to the validation procedure: RemoteCertificateNameMismatch, RemoteCertificateChainErrors.");
+
+        await rig.FindAsync("firefox");
+
+        rig.Form.SearchNote.Should().StartWith("Couldn't look for cask \"firefox\"'s Windows package: WinGet's index didn't download: couldn't make").And.EndWith("…");
+        Lines(rig.Form.SearchNote!, 78).Should().BeLessThanOrEqualTo(2);
+    }
+
+    // The rows a TextBlock's word wrapping gives text at width columns.
+    private static int Lines(string text, int width)
+    {
+        var (lines, used) = (1, 0);
+        foreach (var word in text.Split(' '))
+        {
+            if (used > 0 && used + 1 + word.Length > width)
+            {
+                (lines, used) = (lines + 1, word.Length);
+            }
+            else
+            {
+                used += (used > 0 ? 1 : 0) + word.Length;
+            }
+        }
+
+        return lines;
     }
 
     /// <summary>A wrong match: <c>/</c> searches, starting from the plain name, and what's picked goes in the same file.</summary>

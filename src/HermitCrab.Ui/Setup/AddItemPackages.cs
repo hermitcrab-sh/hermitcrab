@@ -622,7 +622,10 @@ public sealed partial class AddItemViewModel
         SelectedResult = PackageResults.FirstOrDefault(h => selected is not null && h.Ref == selected.Ref) ?? PackageResults.FirstOrDefault();
         OnPropertyChanged(nameof(SearchHint));
         ShowStatus(search);
-        var notes = search.Sources.Select(s => _answers.GetValueOrDefault(s.Name)?.Message).Prepend(_searchLead).OfType<string>().ToList();
+        // Beside a lookup's note, a source that isn't here says nothing more: the status line says "mise: not here".
+        var notes = search.Sources.Select(s => _answers.GetValueOrDefault(s.Name))
+            .Where(a => _searchLead is null || a?.Outcome != SearchOutcome.Unavailable)
+            .Select(a => a?.Message).Prepend(_searchLead).OfType<string>().ToList();
         SearchNote = notes.Count > 0 ? string.Join(" ", notes) : null;
     }
 

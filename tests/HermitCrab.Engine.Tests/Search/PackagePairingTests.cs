@@ -203,13 +203,54 @@ public sealed class PackagePairingTests
     }
 
     /// <summary>Offline isn't "no match": the lookup says it couldn't look, so the screen doesn't tell the person there's
-    /// no equivalent.</summary>
+    /// no equivalent, and says which index didn't download and why.</summary>
     [TestMethod]
-    public async Task Offline_a_lookup_says_it_could_not_look()
+    public async Task Offline_a_lookup_says_it_could_not_look_and_why()
     {
         var lookup = await Pairing(Target(TargetOs.MacOS), new FakeDownloader()).LookUpAsync(Brew("cask:firefox"));
 
-        lookup.Should().Be(PairLookup.CouldNotLook);
+        lookup.Looked.Should().BeFalse();
+        lookup.Pair.Should().BeNull();
+        lookup.Problem.Should().Be("Homebrew's index didn't download: couldn't reach formulae.brew.sh: offline");
+        lookup.Detail.Should().StartWith("Homebrew's index didn't download: ");
+    }
+
+    /// <summary>With Homebrew's index in and WinGet's not, it's WinGet's the reason names.</summary>
+    [TestMethod]
+    public async Task Without_wingets_index_the_reason_names_it()
+    {
+        var downloader = new FakeDownloader()
+            .Serve(BrewSearchSource.FormulaUrl, Fixtures.Fixture.Read("pairing/brew-formula.json"))
+            .Serve(BrewSearchSource.CaskUrl, Fixtures.Fixture.Read("pairing/brew-cask.json"));
+
+        var lookup = await Pairing(Target(TargetOs.Windows), downloader).LookUpAsync(Brew("cask:firefox"));
+
+        lookup.Looked.Should().BeFalse();
+        lookup.Problem.Should().Be("WinGet's index didn't download: couldn't reach formulae.brew.sh: offline");
+    }
+
+    /// <summary>A lookup that couldn't look isn't remembered: the next one on the same pairing downloads again, so
+    /// pressing e again really tries again. First with neither index, then with Homebrew's alone.</summary>
+    [TestMethod]
+    public async Task A_lookup_that_could_not_look_tries_again_the_next_time()
+    {
+        RequireSqlite();
+        var nothing = new FakeDownloader();
+        var brewOnly = new FakeDownloader()
+            .Serve(BrewSearchSource.FormulaUrl, Fixtures.Fixture.Read("pairing/brew-formula.json"))
+            .Serve(BrewSearchSource.CaskUrl, Fixtures.Fixture.Read("pairing/brew-cask.json"));
+
+        foreach (var downloader in new[] { nothing, brewOnly })
+        {
+            var pairing = Pairing(Target(TargetOs.Windows), downloader);
+
+            var offline = await pairing.LookUpAsync(Brew("cask:firefox"));
+            Online(downloader);
+            var online = await pairing.LookUpAsync(Brew("cask:firefox"));
+
+            offline.Looked.Should().BeFalse();
+            online.Pair!.Package.Id.Should().Be("Mozilla.Firefox", "the failed load wasn't kept, so the second lookup downloaded again");
+        }
     }
 
     [TestMethod]
@@ -224,6 +265,8 @@ public sealed class PackagePairingTests
         var lookup = await Pairing(Target(TargetOs.MacOS), downloader).LookUpAsync(Brew("cask:firefox"));
 
         lookup.Looked.Should().BeFalse("firefox's manifests couldn't be read, so one of them may have been its package");
+        lookup.Problem.Should().MatchRegex(@"^Mozilla\.Firefox[A-Za-z.]*'s manifest didn't download: couldn't reach formulae\.brew\.sh: offline$");
+        lookup.Detail.Should().Contain("cdn.winget.microsoft.com/cache/packages/Mozilla.Firefox");
     }
 
     /// <summary>Online, a match is found and a package with nothing to match is a normal answer, not a failure; the

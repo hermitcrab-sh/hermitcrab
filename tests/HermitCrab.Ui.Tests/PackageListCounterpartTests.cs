@@ -24,6 +24,9 @@ public sealed class PackageListCounterpartTests
 
         public HashSet<string> Offline { get; } = [];
 
+        /// <summary>What a lookup that couldn't look says, by id.</summary>
+        public Dictionary<string, PairLookup> Failures { get; } = [];
+
         public Task WarmAsync(CancellationToken ct = default) => Task.CompletedTask;
 
         public async Task<PackagePair?> SuggestAsync(PackageRef package, CancellationToken ct = default) => (await LookUpAsync(package, ct)).Pair;
@@ -31,7 +34,8 @@ public sealed class PackageListCounterpartTests
         public Task<PairLookup> LookUpAsync(PackageRef package, CancellationToken ct = default)
         {
             Asked.Add(package.Id);
-            return Task.FromResult(Offline.Contains(package.Id) ? PairLookup.CouldNotLook : new PairLookup(table.GetValueOrDefault(package.Id)));
+            return Task.FromResult(Failures.GetValueOrDefault(package.Id)
+                ?? (Offline.Contains(package.Id) ? PairLookup.CouldNotLook : new PairLookup(table.GetValueOrDefault(package.Id))));
         }
     }
 
@@ -117,8 +121,10 @@ public sealed class PackageListCounterpartTests
             var workspace = new Workspace(context, items, []);
             Actions = new RepoActions(workspace);
             Source = os == TargetOs.Windows ? new Source("WinGet", WingetHits) : new Source("Homebrew", BrewHits);
-            Form = new AddItemViewModel(Actions, Finished.Add, () => new PackageSearch([Source], workspace.Items), _ => Pairs) { SearchDelay = TimeSpan.Zero };
+            Form = new AddItemViewModel(Actions, Finished.Add, () => new PackageSearch([Source], workspace.Items), _ => Pairs) { SearchDelay = TimeSpan.Zero, Log = Logged.Add };
         }
+
+        public List<string> Logged { get; } = [];
 
         public TargetOs Os { get; }
 
@@ -263,6 +269,38 @@ public sealed class PackageListCounterpartTests
 
         await rig.List.LookAgainAsync();
         rig.Pairs.Asked.Should().HaveCount(6, "r looks only for the ones that couldn't be looked up, and none are left");
+    }
+
+    /// <summary>A row that couldn't be looked up says why on its detail line, as the Add screen's note does; the Log has
+    /// each reason in full once per look, not once per row, since offline every row fails for the same one.</summary>
+    [TestMethod]
+    public async Task A_row_that_couldnt_be_looked_up_says_why_and_the_log_has_each_reason_once_per_look()
+    {
+        var rig = new Rig(TargetOs.Windows, [Brew("htop"), Brew("tmux"), Brew("xz")]);
+        var offline = PairLookup.Failed("WinGet's index didn't download: cdn.winget.microsoft.com didn't answer in time.",
+            "WinGet's index didn't download: GET https://cdn.winget.microsoft.com/cache/source2.msix: TaskCanceledException: timed out");
+        rig.Pairs.Failures["htop"] = offline;
+        rig.Pairs.Failures["xz"] = offline;
+        rig.Pairs.Failures["tmux"] = PairLookup.Failed("Tmux.Tmux's manifest didn't download: the CDN answered 404 Not Found.");
+
+        await rig.OpenAsync();
+
+        rig.Select("htop");
+        rig.List.SelectedTitle.Should().Be("Couldn't look for htop's Windows package: ↵ looks again, r all of them.");
+        rig.List.SelectedDetail.Should().StartWith("WinGet's index didn't download: cdn.winget.microsoft.com didn't answer in time.");
+        rig.Select("tmux");
+        rig.List.SelectedDetail.Should().StartWith("Tmux.Tmux's manifest didn't download: the CDN answered 404 Not Found.");
+        rig.Logged.Should().Equal(
+            "Couldn't look up Windows packages: WinGet's index didn't download: GET https://cdn.winget.microsoft.com/cache/source2.msix: TaskCanceledException: timed out",
+            "Couldn't look up Windows packages: Tmux.Tmux's manifest didn't download: the CDN answered 404 Not Found.");
+
+        rig.Pairs.Failures.Remove("tmux");
+        await rig.List.LookAgainAsync();
+
+        rig.Logged.Should().HaveCount(3, "r is a new look: its one reason is logged once more, for both rows");
+        rig.Logged[^1].Should().Contain("TaskCanceledException");
+        rig.Select("tmux");
+        rig.List.SelectedDetail.Should().NotContain("didn't download", "looked up this time, it has no reason to give");
     }
 
     [TestMethod]
