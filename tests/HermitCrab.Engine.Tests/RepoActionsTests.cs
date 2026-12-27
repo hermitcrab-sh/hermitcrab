@@ -83,12 +83,19 @@ public sealed class RepoActionsTests
         state.Changed.Should().Be(1);
     }
 
+    private const string Octo = """{"login":"octo","id":42,"name":"Octo Cat","email":null}""";
+
     [TestMethod]
     public async Task The_github_account_is_who_gh_is_signed_in_as()
     {
-        var transport = new FakeTransport().Expect(c => c.Executable == "gh", Results.Ok("octo\n"));
+        var transport = new FakeTransport().Expect(c => c.Executable == "gh", Results.Ok(Octo + "\n"));
 
-        (await Build(transport).GitHubAccountAsync()).Should().Be(new GitHubAccount(true, "octo"));
+        var account = await Build(transport).GitHubAccountAsync();
+
+        account.Should().Be(new GitHubAccount(true, "octo") { Gh = "gh", Id = 42, Name = "Octo Cat" });
+        account.NoreplyEmail.Should().Be("42+octo@users.noreply.github.com", "a private email gets GitHub's noreply address");
+        transport.Calls.Single().Arguments.Should().Equal("api", "user");
+        transport.Calls.Single().Environment!["GH_PROMPT_DISABLED"].Should().Be("1");
     }
 
     [TestMethod]
@@ -96,7 +103,7 @@ public sealed class RepoActionsTests
     {
         var transport = new FakeTransport().Expect(c => c.Executable == "gh", Results.Fail("not logged in"));
 
-        (await Build(transport).GitHubAccountAsync()).Should().Be(new GitHubAccount(true, null));
+        (await Build(transport).GitHubAccountAsync()).Should().Be(new GitHubAccount(true, null) { Gh = "gh" });
     }
 
     [TestMethod]
@@ -110,14 +117,100 @@ public sealed class RepoActionsTests
     [TestMethod]
     public async Task Creating_on_github_is_private_from_the_spec_repo_and_never_prompts()
     {
-        var transport = new FakeTransport().Expect(c => c.Executable == "gh", Results.Ok());
+        var transport = new FakeTransport()
+            .Expect("gh", ["api"], Results.Ok(Octo))
+            .Expect(c => c.Executable == "gh", Results.Ok());
 
         var result = await Build(transport).CreateGitHubRepoAsync(" dotfiles ");
 
         result.Ok.Should().BeTrue();
-        var call = transport.Calls.Single();
+        var call = transport.Calls.Single(c => c.Arguments[0] == "repo");
         call.Arguments.Should().Equal("repo", "create", "dotfiles", "--private", "--source", "/repo", "--remote", "origin", "--push");
         call.Environment!["GH_PROMPT_DISABLED"].Should().Be("1");
+        call.Environment!["GIT_CONFIG_VALUE_1"].Should().Be("!gh auth git-credential", "gh's own push uses its sign-in without setup-git");
+    }
+
+    [TestMethod]
+    public async Task A_push_to_github_over_https_uses_ghs_sign_in_through_the_environment_only()
+    {
+        var transport = Git(remote: "https://github.com/octo/dotfiles.git").Expect("gh", ["api"], Results.Ok(Octo));
+
+        (await Build(transport).PushAsync(null)).Ok.Should().BeTrue();
+
+        var push = transport.Calls.Single(c => c.Arguments.Contains("push"));
+        push.Environment.Should().Contain(new Dictionary<string, string>
+        {
+            ["GIT_TERMINAL_PROMPT"] = "0",
+            ["GIT_CONFIG_COUNT"] = "2",
+            ["GIT_CONFIG_KEY_0"] = GitHub.HelperKey,
+            ["GIT_CONFIG_VALUE_0"] = "",
+            ["GIT_CONFIG_KEY_1"] = GitHub.HelperKey,
+            ["GIT_CONFIG_VALUE_1"] = "!gh auth git-credential",
+        });
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("--global"), "nothing writes ~/.gitconfig");
+    }
+
+    [TestMethod]
+    public async Task A_push_without_a_github_sign_in_keeps_gits_own_helper()
+    {
+        var transport = Git(remote: "https://github.com/octo/dotfiles.git").Expect("gh", ["api"], Results.Fail("not logged in"));
+
+        await Build(transport).PushAsync(null);
+
+        transport.Calls.Single(c => c.Arguments.Contains("push")).Environment.Should().NotContainKey("GIT_CONFIG_COUNT");
+    }
+
+    private static FakeTransport Identity(string? name, string? email) => new FakeTransport()
+        .Expect("git", ["-C", "/repo", "config", "--get", "user.name"], name is null ? Results.Fail("", 1) : Results.Ok(name + "\n"))
+        .Expect("git", ["-C", "/repo", "config", "--get", "user.email"], email is null ? Results.Fail("", 1) : Results.Ok(email + "\n"))
+        .Expect("git", ["-C", "/repo", "config", "--local"], Results.Ok());
+
+    [TestMethod]
+    public async Task The_identity_is_what_git_reads_from_any_config()
+    {
+        (await Build(Identity("Ann", null)).IdentityAsync()).Should().Be(new GitIdentity("Ann", null));
+        (await Build(Identity("Ann", "a@b.c")).IdentityAsync()).IsComplete.Should().BeTrue();
+    }
+
+    [TestMethod]
+    public async Task A_missing_identity_is_saved_in_the_repos_own_config()
+    {
+        var transport = Identity(null, null);
+
+        var result = await Build(transport).SetIdentityAsync(" Ann Lee ", " 1+ann@users.noreply.github.com ");
+
+        result.Summary.Should().Be("Saved your name and email in this repo's git settings.");
+        transport.Calls.Where(c => c.Arguments.Contains("--local")).Select(c => c.Arguments).Should().BeEquivalentTo(new[]
+        {
+            new[] { "-C", "/repo", "config", "--local", "user.name", "Ann Lee" },
+            new[] { "-C", "/repo", "config", "--local", "user.email", "1+ann@users.noreply.github.com" },
+        }, o => o.WithStrictOrdering());
+    }
+
+    [TestMethod]
+    public async Task An_identity_git_already_has_is_never_replaced()
+    {
+        var transport = Identity("Ann", null);
+
+        (await Build(transport).SetIdentityAsync("Someone Else", "ann@example.com")).Ok.Should().BeTrue();
+
+        transport.Calls.Where(c => c.Arguments.Contains("--local")).Select(c => c.Arguments[^2]).Should().Equal("user.email");
+    }
+
+    [TestMethod]
+    [DataRow("", "a@b.c", "Type your name first.")]
+    [DataRow("--global", "a@b.c", "can't be a name for git")]
+    [DataRow("Ann\nEvil", "a@b.c", "can't be a name for git")]
+    [DataRow("Ann", "", "Type your email first.")]
+    [DataRow("Ann", "not an email", "isn't an email address")]
+    [DataRow("Ann", "-x@y", "isn't an email address")]
+    public async Task A_name_or_email_git_cant_take_is_refused_and_nothing_is_set(string name, string email, string problem)
+    {
+        var transport = Identity(null, null);
+
+        (await Build(transport).SetIdentityAsync(name, email)).Problem.Should().Contain(problem);
+
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("--local"));
     }
 
     [TestMethod]

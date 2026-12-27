@@ -52,4 +52,11 @@ internal sealed class Handoffs(ITransport transport, bool waitForEnter) : IHando
         ExitCode = done ? 0 : 1;
         return lead;
     }
+
+    public async Task<string> SignInToGitHubAsync(bool forClone = false)
+    {
+        var (lead, signedIn) = await SetupCommand.SignInForTuiAsync(transport, waitForEnter, forClone);
+        ExitCode = signedIn ? 0 : 1;
+        return lead;
+    }
 }

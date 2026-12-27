@@ -20,7 +20,7 @@ internal static class TuiCommand
 {
     public static async Task<int> RunAsync(ITransport transport, string? source)
     {
-        await SetupCommand.BeforeTuiAsync(transport);
+        await SetupCommand.BeforeTuiAsync(transport, source);
         var terminal = TerminalModes.Save();
         return await new HandoffLoop((start, requestFile) => RunChildAsync(start, requestFile, terminal), new Handoffs(transport, waitForEnter: true), Console.Error)
             .RunAsync(source);

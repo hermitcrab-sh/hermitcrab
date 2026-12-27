@@ -32,7 +32,7 @@ public sealed class RepoSetupTests
         var result = await RepoSetup.CloneAsync(transport, transport.Target, Source, "  octocat ");
 
         result.Ok.Should().BeTrue();
-        transport.Calls.Single().Arguments.Should().Equal("--source", Source, "--no-tty", "init", "--", "octocat");
+        transport.Calls.Single(c => c.Arguments.Contains("init")).Arguments.Should().Equal("--source", Source, "--no-tty", "init", "--", "octocat");
     }
 
     /// <summary>The <c>--</c> matters: without it, what's typed here could be taken as one of chezmoi's own flags.</summary>
@@ -43,7 +43,7 @@ public sealed class RepoSetupTests
 
         await RepoSetup.CloneAsync(transport, transport.Target, Source, "--apply");
 
-        transport.Calls.Single().Arguments.Should().ContainInOrder("--", "--apply");
+        transport.Calls.Single(c => c.Arguments.Contains("init")).Arguments.Should().ContainInOrder("--", "--apply");
     }
 
     [TestMethod]
@@ -64,6 +64,47 @@ public sealed class RepoSetupTests
         (await RepoSetup.CloneAsync(transport, transport.Target, Source, "   ")).Ok.Should().BeFalse();
 
         transport.Calls.Should().BeEmpty();
+    }
+
+    /// <summary>A private repo clones over HTTPS with gh's sign-in, given to chezmoi's git for that one command: no
+    /// prompt, and nothing written to ~/.gitconfig.</summary>
+    [TestMethod]
+    [DataRow("octocat")]
+    [DataRow("octocat/dotfiles")]
+    [DataRow("https://github.com/octocat/dotfiles.git")]
+    public async Task A_github_clone_uses_ghs_sign_in_through_the_environment(string repo)
+    {
+        var transport = Machine().Expect("gh", ["api", "user"], Results.Ok("""{"login":"octocat","id":1}"""));
+
+        (await RepoSetup.CloneAsync(transport, transport.Target, Source, repo)).Ok.Should().BeTrue();
+
+        var init = transport.Calls.Single(c => c.Arguments.Contains("init"));
+        init.Environment!["GIT_CONFIG_COUNT"].Should().Be("2");
+        init.Environment!["GIT_CONFIG_VALUE_1"].Should().Be("!gh auth git-credential");
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("setup-git") || c.Arguments.Contains("--global"));
+    }
+
+    [TestMethod]
+    public async Task A_clone_without_a_github_sign_in_leaves_gits_helpers_alone()
+    {
+        var transport = Machine().Expect("gh", ["api", "user"], Results.Fail("not logged in"));
+
+        await RepoSetup.CloneAsync(transport, transport.Target, Source, "octocat");
+
+        transport.Calls.Single(c => c.Arguments.Contains("init")).Environment.Should().BeNull();
+    }
+
+    [TestMethod]
+    [DataRow("git@github.com:octocat/dotfiles.git")]
+    [DataRow("https://gitlab.com/octocat/dotfiles.git")]
+    [DataRow("/Users/tester/dotfiles")]
+    public async Task A_clone_from_elsewhere_doesnt_ask_gh(string repo)
+    {
+        var transport = Machine();
+
+        await RepoSetup.CloneAsync(transport, transport.Target, Source, repo);
+
+        transport.Calls.Should().NotContain(c => c.Executable.EndsWith("gh", StringComparison.Ordinal));
     }
 
     [TestMethod]
@@ -432,7 +473,7 @@ public sealed class RepoSetupTests
 
         cloned.Summary.Should().Be("Cloned https://github.com/me/dots.git. Nothing has been applied yet.");
         failed.Problem.Should().NotContain("ghp_secret").And.NotContain("me:");
-        transport.Calls.Single().Arguments.Should().EndWith("https://me:ghp_secret@github.com/me/dots.git", "chezmoi still gets the URL as typed");
+        transport.Calls.Single(c => c.Arguments.Contains("init")).Arguments.Should().EndWith("https://me:ghp_secret@github.com/me/dots.git", "chezmoi still gets the URL as typed");
         RepoSetup.Shown("octocat").Should().Be("octocat");
     }
 

@@ -18,6 +18,9 @@ public sealed class WelcomeViewModelTests
 
         public List<bool> Guides { get; } = [];
 
+        /// <summary>The repos signing in to GitHub was asked for.</summary>
+        public List<string> SignIns { get; } = [];
+
         public WelcomeViewModel Build() => new(Transport, Transport.Target, "/source", ImmediateDispatcher.Instance,
             f => Folder = f,
             (m, guide) =>
@@ -25,7 +28,77 @@ public sealed class WelcomeViewModelTests
                 Reloads.Add(m);
                 Guides.Add(guide);
                 return Task.CompletedTask;
-            });
+            },
+            SignIns.Add);
+    }
+
+    // gh signed in, or (null) installed but signed out.
+    private static Rig GitHub(string? login)
+    {
+        var rig = new Rig();
+        rig.Transport
+            .Expect(c => c.Arguments.Contains("init"), Results.Fail("fatal: repository 'https://github.com/octocat/private.git/' not found"))
+            .Expect(c => c.Arguments is ["api", "user"], login is null ? Results.Fail("not logged in") : Results.Ok($$"""{"login":"{{login}}","id":1}"""));
+        return rig;
+    }
+
+    private static async Task<WelcomeViewModel> FailedClone(Rig rig, string repo)
+    {
+        var welcome = rig.Build();
+        await welcome.ActivateAsync();
+        welcome.Field = repo;
+        await welcome.ActivateAsync();
+        return welcome;
+    }
+
+    /// <summary>GitHub answers a private repo as one that doesn't exist, so signed out it may be private: tab signs in,
+    /// for the repo typed, and back from it the field has it again.</summary>
+    [TestMethod]
+    public async Task A_github_clone_that_fails_signed_out_offers_the_sign_in_and_keeps_the_repo()
+    {
+        var rig = GitHub(login: null);
+        var welcome = await FailedClone(rig, "octocat/private");
+
+        welcome.Problem.Should().Be($"fatal: repository 'https://github.com/octocat/private.git/' not found {WelcomeViewModel.MaybePrivate}");
+        welcome.CanSignIn.Should().BeTrue();
+        welcome.SignIn();
+        rig.SignIns.Should().Equal("octocat/private");
+
+        await welcome.ResumeCloneAsync("octocat/private", "Not signed in to GitHub.");
+        welcome.IsEditing.Should().BeTrue();
+        welcome.Field.Should().Be("octocat/private");
+        welcome.Hint.Should().Be("Not signed in to GitHub. ↵ go · tab sign in to GitHub · esc back", "still signed out, so tab still signs in");
+    }
+
+    [TestMethod]
+    public async Task Back_signed_in_the_repo_waits_in_the_field_for_enter()
+    {
+        var rig = GitHub(login: "octocat");
+        var welcome = rig.Build();
+
+        await welcome.ResumeCloneAsync("octocat/private", "Signed in to GitHub as octocat.");
+
+        welcome.Selected!.Action.Should().Be(WelcomeAction.Clone);
+        welcome.IsEditing.Should().BeTrue();
+        welcome.Field.Should().Be("octocat/private");
+        welcome.CanSignIn.Should().BeFalse();
+        welcome.Hint.Should().Be("Signed in to GitHub as octocat. ↵ go · esc back");
+        rig.Transport.Calls.Should().NotContain(c => c.Arguments.Contains("init"), "nothing clones until ↵");
+    }
+
+    [TestMethod]
+    [DataRow("octocat/private", "octocat")]
+    [DataRow("git@github.com:octocat/private.git", null)]
+    [DataRow("https://gitlab.com/octocat/private.git", null)]
+    public async Task A_failed_clone_signed_in_or_not_from_github_over_https_offers_nothing(string repo, string? login)
+    {
+        var rig = GitHub(login);
+        var welcome = await FailedClone(rig, repo);
+
+        welcome.Problem.Should().Be("fatal: repository 'https://github.com/octocat/private.git/' not found");
+        welcome.CanSignIn.Should().BeFalse();
+        welcome.SignIn();
+        rig.SignIns.Should().BeEmpty();
     }
 
     [TestMethod]
@@ -42,7 +115,7 @@ public sealed class WelcomeViewModelTests
         welcome.Field = "octocat";
         await welcome.ActivateAsync();
 
-        rig.Transport.Calls.Single().Arguments.Should().EndWith("octocat");
+        rig.Transport.Calls.Single(c => c.Arguments.Contains("init")).Arguments.Should().EndWith("octocat");
         rig.Reloads.Should().Equal($"Cloned octocat. Nothing has been applied yet. {WelcomeViewModel.SetUpNext}");
         rig.Guides.Should().Equal([false], "a cloned repo is already set up");
         welcome.IsEditing.Should().BeFalse();
@@ -60,7 +133,7 @@ public sealed class WelcomeViewModelTests
 
         await welcome.ActivateAsync();
 
-        welcome.Problem.Should().Be("fatal: repository not found");
+        welcome.Problem.Should().StartWith("fatal: repository not found");
         rig.Reloads.Should().BeEmpty();
     }
 
@@ -176,7 +249,7 @@ public sealed class WelcomeViewModelTests
 
         welcome.IsChoosingProfile.Should().BeFalse();
         welcome.Problem.Should().Be("Cloned, but this machine has no profile yet. Clone again to choose one.");
-        rig.Transport.Calls.Should().ContainSingle("nothing was saved");
+        rig.Transport.Calls.Should().ContainSingle(c => c.Arguments.Contains("init"), "nothing was saved");
         rig.Reloads.Should().BeEmpty();
     }
 

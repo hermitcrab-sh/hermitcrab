@@ -205,6 +205,8 @@ public sealed class TerminalWorkTests
         public Task<string> InstallMiseAsync(string source) => Task.FromResult("mise is installed.");
 
         public Task<string> FixAsync(HandoffFix fix) => Task.FromResult("Fixed.");
+
+        public Task<string> SignInToGitHubAsync(bool forClone = false) => Task.FromResult("Signed in to GitHub as tester.");
     }
 
     /// <summary>When the pane can't start, the work runs in the plain terminal, and the status line says so first when the
