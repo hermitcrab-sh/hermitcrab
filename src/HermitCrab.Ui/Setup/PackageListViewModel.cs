@@ -47,12 +47,43 @@ public sealed partial class PackageListRow(string name) : ObservableObject
     /// <summary>What the search found for <see cref="Name"/>; null while it's searching or when it was stopped.</summary>
     public PackageMatch? Match { get; internal set; }
 
+    /// <summary>The package this name adds: the clear match, or the one the person chose; null while it needs a choice.</summary>
+    public PackageHit? Main
+    {
+        get;
+        internal set
+        {
+            if (!ReferenceEquals(field, value))
+            {
+                field = value;
+                Pair = null;
+                PairOn = false;
+            }
+        }
+    }
+
+    /// <summary>The same app's package for the other OS (WinGet's <c>Mozilla.Firefox</c> beside the cask
+    /// <c>firefox</c>), once its lookup answers; null when there's none. A new <see cref="Main"/> drops it.</summary>
+    public PairOffer? Pair { get; internal set; }
+
+    /// <summary>The pair is added too. Off until the person turns it on.</summary>
+    public bool PairOn { get; internal set; }
+
+    /// <summary>The earlier name that adds this row's pair already (two names for one app on this OS, one app on the
+    /// other), which writes it once; null when this row writes its own.</summary>
+    public string? PairWith { get; internal set; }
+
     /// <summary>
-    /// What this name adds: the clear match, or the one the person chose; none while it needs a choice. One package
-    /// today; the same app's package for another OS (WinGet's <c>Mozilla.Firefox</c> beside the cask <c>firefox</c>)
-    /// can join it, and every package here is added, each to its own package manager's file.
+    /// What this name adds: <see cref="Main"/>, and its pair when that's on, can go in and no earlier name adds it;
+    /// none while it needs a choice. Every package here is added, each to its own package manager's file.
     /// </summary>
-    public IReadOnlyList<PackageHit> Packages { get; internal set; } = [];
+    public IReadOnlyList<PackageHit> Packages => Main is not { } main ? [] : AddsPair && PairWith is null ? [main, Pair!.Hit] : [main];
+
+    /// <summary>The pair is on and can go in beside the package.</summary>
+    public bool AddsPair => PairOn && Pair is { CanAdd: true };
+
+    /// <summary>A pair that p turns on or off.</summary>
+    public bool OffersPair => Pair is { CanAdd: true };
 
     public bool Skipped { get; internal set; }
 
@@ -78,7 +109,7 @@ public sealed partial class PackageListRow(string name) : ObservableObject
     {
         PackageRowState.Searching => "searching…",
         PackageRowState.NotSearched => "not searched",
-        PackageRowState.Ready => "ready",
+        PackageRowState.Ready => AddsPair ? PairWith is { } with ? $"ready, pair with {with}" : "ready + pair" : OffersPair ? "ready, pair off" : "ready",
         PackageRowState.NeedsChoice => "needs a choice",
         PackageRowState.AlreadyListed => "already listed",
         PackageRowState.Refused => "refused",
@@ -119,14 +150,23 @@ public sealed partial class PackageListViewModel : ObservableObject
     /// <param name="text">What's in the list to start with: what was typed or pasted into the search.</param>
     /// <param name="added">They were added; takes what to tell the user.</param>
     /// <param name="back">esc from the list: back to the form.</param>
-    public PackageListViewModel(RepoActions actions, PackageSearch search, string text, Action<string> added, Action back)
+    /// <param name="pairs">What finds each package's other OS's package; none are offered without it.</param>
+    public PackageListViewModel(RepoActions actions, PackageSearch search, string text, Action<string> added, Action back, IPackagePairs? pairs = null)
     {
         _actions = actions;
         _search = search;
         _added = added;
         _back = back;
+        _pairs = pairs;
         _text = text;
     }
+
+    private readonly IPackagePairs? _pairs;
+    private readonly CancellationTokenSource _pairing = new();
+    private readonly List<Task> _lookups = [];
+
+    /// <summary>Every pair lookup started so far, for the tests to wait on.</summary>
+    internal Task PairsFound => Task.WhenAll(_lookups);
 
     /// <summary>What was typed on the form that a list doesn't take, such as <c>stage 10</c> or <c>note</c>: a list
     /// has no stage or note of its own, so they're said to be left out rather than applied to every package or lost
@@ -161,7 +201,7 @@ public sealed partial class PackageListViewModel : ObservableObject
     private string _renameText = "";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(SelectedTitle), nameof(SelectedDetail))]
+    [NotifyPropertyChangedFor(nameof(SelectedTitle), nameof(SelectedDetail), nameof(SelectedPair), nameof(SelectedPairDetail), nameof(SelectedPairReason), nameof(SelectedPairBlocked))]
     private PackageListRow? _selectedRow;
 
     [ObservableProperty]
@@ -231,31 +271,34 @@ public sealed partial class PackageListViewModel : ObservableObject
 
     public string Hint => IsRenaming ? "↵ search again · esc keep the name"
         : IsChoosing ? PageMessage ?? (ChoiceDetails?.HasPage == true ? "↑↓ move · ^o page · ↵ use this · esc back" : "↑↓ move · ↵ use this · esc back")
-        : IsReviewing ? string.Join(" · ", new[]
-        {
-            "↑↓ move",
-            "↵ choose",
-            "e edit",
-            "x skip",
-            ShowsDestinations ? "←→ for" : null,
-            $"a add {ReadyCount}",
-            IsSearching ? "esc stop" : "esc back",
-        }.OfType<string>())
+        : IsReviewing ? ReviewHint
         : "⇥ find these · ↵ new line · esc back";
 
     private int ReadyCount => Rows.Count(r => r.IsReady);
+
+    // With pairs to turn on the keys take two lines, broken between the rows' keys and the rest, never inside one.
+    private string ReviewHint
+    {
+        get
+        {
+            var pairs = Rows.Any(r => r.OffersPair);
+            var rows = string.Join(" · ", new[] { "↑↓ move", "↵ choose", "e edit", "x skip", pairs ? "p pair · P all pairs" : null }.OfType<string>());
+            var rest = string.Join(" · ", new[] { ShowsDestinations ? "←→ for" : null, $"a add {ReadyCount}", IsSearching ? "esc stop" : "esc back" }.OfType<string>());
+            return pairs ? $"{rows}\n{rest}" : $"{rows} · {rest}";
+        }
+    }
 
     /// <summary>What a, add, will write and leave out.</summary>
     public string Writes
     {
         get
         {
-            var ready = Rows.Where(r => r.IsReady).SelectMany(r => r.Packages).ToList();
-            var files = ready.Select(p => DestinationFor(p).File).Distinct().ToList();
+            var ready = Rows.Where(r => r.IsReady).SelectMany(r => r.Packages.Select(p => (Package: p, Row: r))).ToList();
+            var files = ready.Select(x => DestinationFor(x.Row, x.Package).File).Distinct().ToList();
             var left = Rows.Count(r => !r.IsReady && r.State is not (PackageRowState.Skipped or PackageRowState.Duplicate or PackageRowState.AlreadyListed));
             var text = ready.Count == 0 ? "Nothing is ready to add yet."
                 : $"Adds {(ready.Count == 1 ? "1 package" : $"{ready.Count} packages")} to {string.Join(" and ", files)}.";
-            if (Profile is not null && ready.Any(p => p.Ref.Backend == PackageBackend.Mise))
+            if (Profile is not null && ready.Any(x => x.Package.Ref.Backend == PackageBackend.Mise))
             {
                 text += " mise's config is every machine's.";
             }
@@ -280,8 +323,22 @@ public sealed partial class PackageListViewModel : ObservableObject
 
     /// <summary>Its second line: the match's description, or what a source said.</summary>
     public string? SelectedDetail => SelectedRow is { } row
-        ? string.Join("  ", new[] { row.Packages.FirstOrDefault()?.Description, row.Match?.Note }.OfType<string>()) is { Length: > 0 } detail ? detail : null
+        ? string.Join("  ", new[] { row.Main?.Description, row.Match?.Note }.OfType<string>()) is { Length: > 0 } detail ? detail : null
         : null;
+
+    /// <summary>Its third line, when it has a pair: on or off, and the pair's name, id, source and version.</summary>
+    public string? SelectedPair => SelectedRow?.Pair is { } pair ? $"{(SelectedRow.AddsPair ? "[x]" : "[ ]")} {pair.Heading}" : null;
+
+    /// <summary>Its fourth: who publishes the pair, and its homepage.</summary>
+    public string? SelectedPairDetail => SelectedRow?.Pair?.Detail;
+
+    /// <summary>Its fifth: why the pair is offered, why it can't go in, or which earlier name writes it.</summary>
+    public string? SelectedPairReason => SelectedRow is { Pair: { } pair } row
+        ? row is { IsReady: true, AddsPair: true, PairWith: { } with } ? $"\"{with}\" adds {pair.Hit.Id} already; it's written once." : pair.Reason
+        : null;
+
+    /// <summary>The pair's reason is why it can't go in: shown as a warning.</summary>
+    public bool SelectedPairBlocked => SelectedRow?.Pair is { CanAdd: false };
 
     private string? Profile => (Destination?.Value as PackageDestination)?.Profile;
 
@@ -361,7 +418,7 @@ public sealed partial class PackageListViewModel : ObservableObject
         foreach (var (row, _) in searching)
         {
             row.Match = null;
-            row.Packages = [];
+            row.Main = null;
         }
 
         Refresh();
@@ -399,7 +456,65 @@ public sealed partial class PackageListViewModel : ObservableObject
     private void Found(PackageListRow row, PackageMatch match)
     {
         row.Match = match;
-        row.Packages = match.Clear is { } clear ? [clear] : [];
+        Use(row, match.Clear);
+    }
+
+    // The row adds hit (or nothing yet), and its pair is looked for: a name that needs a choice gets one once it's made.
+    private void Use(PackageListRow row, PackageHit? hit)
+    {
+        row.Main = hit;
+        Refresh();
+        if (hit is not null && row.Pair is null && _pairs is { } pairs)
+        {
+            _lookups.Add(FindPairAsync(pairs, row, hit));
+        }
+    }
+
+    private async Task FindPairAsync(IPackagePairs pairs, PackageListRow row, PackageHit hit)
+    {
+        try
+        {
+            var offer = await PairOffer.SuggestAsync(_actions, pairs, hit, _pairing.Token);
+            if (offer is not null && ReferenceEquals(row.Main, hit) && Rows.Contains(row))
+            {
+                row.Pair = Place(row, offer);
+                Refresh();
+            }
+        }
+        catch (OperationCanceledException) when (_pairing.IsCancellationRequested)
+        {
+            // The Add screen closed.
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            // Reading where it would go failed: no pair, as when pairing finds none.
+        }
+    }
+
+    // The pair in its own package manager's file for the machines the For chosen gives its package.
+    private PairOffer Place(PackageListRow row, PairOffer pair) =>
+        pair.Place(_actions, DestinationFor(row.Main!), _destinations.GetValueOrDefault(pair.Hit.Ref.Backend) ?? []);
+
+    /// <summary>p: add the highlighted row's pair too, or leave it out again.</summary>
+    public void TogglePair()
+    {
+        if (SelectedRow is { OffersPair: true } row)
+        {
+            row.PairOn = !row.PairOn;
+            Refresh();
+        }
+    }
+
+    /// <summary>P: every pair shown on, or every one off when they all are already.</summary>
+    public void ToggleAllPairs()
+    {
+        var offered = Rows.Where(r => r.OffersPair && r.State is not (PackageRowState.Skipped or PackageRowState.Duplicate)).ToList();
+        var on = offered.Any(r => !r.PairOn);
+        foreach (var row in offered)
+        {
+            row.PairOn = on;
+        }
+
         Refresh();
     }
 
@@ -431,34 +546,38 @@ public sealed partial class PackageListViewModel : ObservableObject
     }
 
     /// <summary>Every row's state, from its match, who the packages are for, and the rows above it: a package two names
-    /// match is added once, for the first.</summary>
+    /// match is added once, for the first. Only a repeated main package makes a row a repeat; a repeated pair is written
+    /// with the first row that adds it, and the later row's own package still goes in.</summary>
     private void Refresh()
     {
         var first = new Dictionary<(PackageSourceKind, string), PackageListRow>();
+        static (PackageSourceKind, string) Key(PackageHit package) => (package.Ref.Kind, package.Id.ToLowerInvariant());
         foreach (var row in Rows)
         {
             row.Problem = null;
             row.SameAs = null;
+            row.PairWith = null;
             row.State = row.Skipped ? PackageRowState.Skipped
                 : row.Match is null ? IsSearching ? PackageRowState.Searching : PackageRowState.NotSearched
-                : row.Packages.Count == 0 ? row.Match.Candidates.Count > 0 ? PackageRowState.NeedsChoice : PackageRowState.NotFound
+                : row.Main is null ? row.Match.Candidates.Count > 0 ? PackageRowState.NeedsChoice : PackageRowState.NotFound
                 : PackageRowState.Ready;
             if (row.State == PackageRowState.Ready)
             {
-                if (row.Packages.Select(p => first.GetValueOrDefault((p.Ref.Kind, p.Id.ToLowerInvariant()))).FirstOrDefault(r => r is not null) is { } earlier)
+                if (first.GetValueOrDefault(Key(row.Main!)) is { } earlier)
                 {
                     row.State = PackageRowState.Duplicate;
                     row.SameAs = earlier.Name;
-                    row.Problem = $"\"{earlier.Name}\" matched {string.Join(" + ", row.Packages.Select(p => p.Id))} already; it's added once.";
+                    row.Problem = $"\"{earlier.Name}\" matched {row.Main!.Id} already; it's added once.";
                 }
                 else
                 {
-                    foreach (var package in row.Packages)
+                    first.TryAdd(Key(row.Main!), row);
+                    if (row.AddsPair && first.GetValueOrDefault(Key(row.Pair!.Hit)) is { } adds)
                     {
-                        first.TryAdd((package.Ref.Kind, package.Id.ToLowerInvariant()), row);
+                        row.PairWith = adds.Name;
                     }
 
-                    var where = row.Packages.Select(p => (Package: p, Destination: DestinationFor(p))).ToList();
+                    var where = row.Packages.Select(p => (Package: p, Destination: DestinationFor(row, p))).ToList();
                     if (where.Select(w => _actions.AlreadyListed(w.Package, w.Destination)).OfType<string>().FirstOrDefault() is { } listed)
                     {
                         row.State = PackageRowState.AlreadyListed;
@@ -468,6 +587,11 @@ public sealed partial class PackageListViewModel : ObservableObject
                     {
                         row.State = PackageRowState.Refused;
                         row.Problem = refused;
+                    }
+                    else if (row.Packages is [_, var pair])
+                    {
+                        // Only a row that adds its pair writes it: one left out leaves it to the next row with it.
+                        first.TryAdd(Key(pair), row);
                     }
                 }
             }
@@ -479,6 +603,10 @@ public sealed partial class PackageListViewModel : ObservableObject
         OnPropertyChanged(nameof(Hint));
         OnPropertyChanged(nameof(SelectedTitle));
         OnPropertyChanged(nameof(SelectedDetail));
+        OnPropertyChanged(nameof(SelectedPair));
+        OnPropertyChanged(nameof(SelectedPairDetail));
+        OnPropertyChanged(nameof(SelectedPairReason));
+        OnPropertyChanged(nameof(SelectedPairBlocked));
         if (!IsSearching)
         {
             ShowProgress();
@@ -493,11 +621,23 @@ public sealed partial class PackageListViewModel : ObservableObject
         return options.FirstOrDefault(d => d.Profile == Profile) ?? options[0];
     }
 
+    /// <summary>The file one of <paramref name="row"/>'s packages goes in: its pair's own (the same machines', never
+    /// the shared file in place of a profile's), or <see cref="DestinationFor(PackageHit)"/>.</summary>
+    private PackageDestination DestinationFor(PackageListRow row, PackageHit package) =>
+        row.Pair is { Destination: { } pairs } pair && ReferenceEquals(package, pair.Hit) ? pairs : DestinationFor(package);
+
     partial void OnDestinationChanged(AddItemOption? value)
     {
         foreach (var destination in Destinations)
         {
             destination.Refresh();
+        }
+
+        // Each pair follows its package to the machines now chosen, and stays on only where it still can go in.
+        foreach (var row in Rows.Where(r => r is { Pair: not null, Main: not null }))
+        {
+            row.Pair = Place(row, row.Pair!);
+            row.PairOn &= row.OffersPair;
         }
 
         Refresh();
@@ -572,10 +712,9 @@ public sealed partial class PackageListViewModel : ObservableObject
     {
         if (SelectedRow is { } row && SelectedChoice is { } hit)
         {
-            row.Packages = [hit];
             row.Skipped = false;
             IsChoosing = false;
-            Refresh();
+            Use(row, hit);
         }
     }
 
@@ -631,7 +770,7 @@ public sealed partial class PackageListViewModel : ObservableObject
         row.Name = name;
         row.Skipped = false;
         row.Match = null;
-        row.Packages = [];
+        row.Main = null;
         var waiting = Rows.Where(r => r.Match is null && !r.Skipped).Select(r => (r, r.Name)).ToList();
         StopSearching();
         await SearchAsync(waiting);
@@ -675,7 +814,7 @@ public sealed partial class PackageListViewModel : ObservableObject
             return;
         }
 
-        var additions = ready.SelectMany(r => r.Packages).Select(p => new PackageAddition(p, DestinationFor(p))).ToList();
+        var additions = ready.SelectMany(r => r.Packages.Select(p => new PackageAddition(p, DestinationFor(r, p)))).ToList();
         Problem = null;
         IsBusy = true;
         try
@@ -706,5 +845,9 @@ public sealed partial class PackageListViewModel : ObservableObject
     }
 
     /// <summary>The Add screen is closing: stop what's still searching.</summary>
-    internal void Close() => StopSearching();
+    internal void Close()
+    {
+        StopSearching();
+        _pairing.Cancel();
+    }
 }

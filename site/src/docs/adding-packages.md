@@ -44,7 +44,7 @@ holds nothing up. A query needs two letters; a leading `-` is dropped, so it nev
 
 | Source | Searched with | Notes |
 | --- | --- | --- |
-| Homebrew | https://formulae.brew.sh/api/formula.json and `cask.json`, cached | Names, descriptions, versions and homepages without running brew. Cut down to what a search needs and kept in HermitCrab's cache (`~/Library/Caches/hermitcrab/brew-index.json`, `~/.cache/hermitcrab/` on Linux): about 3 MB, from 50 MB of JSON that's 8 MB gzipped. A cache older than a day is refreshed with its ETags, so an unchanged index costs a 304. Offline, the old cache is searched and the results say how old it is; with no cache at all, `brew search --formula` / `--cask` and `brew info --json=v2` answer from Homebrew's own copy of the index. Disabled packages aren't offered; deprecated ones say so. |
+| Homebrew | https://formulae.brew.sh/api/formula.json and `cask.json`, cached | Names, descriptions, versions and homepages without running brew. Cut down to what a search needs and kept in HermitCrab's cache (`~/Library/Caches/hermitcrab/brew-index.json`, `~/.cache/hermitcrab/` on Linux): about 4.4 MB, from 53 MB of JSON that's 7.7 MB gzipped. A cache older than a day is refreshed with its ETags, so an unchanged index costs a 304. Offline, the old cache is searched and the results say how old it is; with no cache at all, `brew search --formula` / `--cask` and `brew info --json=v2` answer from Homebrew's own copy of the index. Disabled packages aren't offered; deprecated ones say so. |
 | WinGet | `winget search --query <q> --count 50` | Every source winget has, the Microsoft Store's (`msstore`) too, though a Store package can't be added (below). A text table, read as `winget list`'s is. No description: the row says what matched (`Tag: ripgrep`). |
 | mise | `mise registry --json`, read once and searched here | Every tool mise knows by a short name, with its description and backends. A mise without `--json` is read through its plain table (names and backends only). No mise: the results say it isn't installed. |
 
@@ -102,11 +102,61 @@ Every file is worked out and read back before any is written, as the other adds 
 - a stage when the package file can't be split into stages, such as a Brewfile with an `if`, or when `hermitcrab.yaml`
   already has an item for the package with another stage or none: set it there;
 - a mise version with anything but letters, digits and `. _ : + @ / -`;
-- a WinGet package known to fail inside `winget configure`, where one failing unit stops the whole configure on every
-  machine: `jdx.mise` (add a tool from mise's results, and mise's own script installs it with a plain `winget install`),
+- a WinGet package known to fail inside `winget configure`, where one failing unit fails the whole configure on every
+  machine (the units after it still install, but the run ends in an error, so its chezmoi script runs again on every
+  apply): `jdx.mise` (add a tool from mise's results, and mise's own script installs it with a plain `winget install`),
   Python's install manager (an MSIX package: add Python as a toolchain instead), and anything from the Microsoft Store,
   whose apps are mostly MSIX and install only while someone is signed in at the desktop, or from any source but
   `winget`'s, which the configuration installs from. Each says so as soon as it's picked.
 
-A result is one package for one package manager. Adding the same app for several OSes at once (the cask `firefox` with
-WinGet's `Mozilla.Firefox`) isn't built yet.
+## The same app on the other OS
+
+Pick a Homebrew cask or formula and the form also offers its WinGet package, when HermitCrab can show it's the same app
+(the cask `firefox` with WinGet's `Mozilla.Firefox`); on Windows, a WinGet package offers its cask or formula. It shows
+under the For choices once it's found, with its id, publisher, homepage and why it's offered, and the form never waits
+for it. It's off until you turn it on: `space` or `←→` on its line. Then `↵` writes both in the same go, each to its own
+package manager's file, so the other OS's package manager needn't be installed here; if either can't go in, neither is
+written. The confirmation names both, and says the other OS's package installs nothing here. When nothing is found,
+nothing extra shows.
+
+- **Which file.** The pair goes in the same machines' file on its OS: the Brewfile's pair in `configuration.dsc.yaml`,
+  `Brewfile.work`'s in `configuration.work.dsc.yaml`. A profile's file needs the shared file beside it, which the install
+  script reads first, so when the repo doesn't have the other OS's shared file yet the pair says so and can't be turned
+  on: choose every machine to add both. A repo with no WinGet configuration (or no Brewfile) gets one, with its install
+  script and `.chezmoiignore` line, exactly as adding on that OS would.
+- **Note and stage.** Both go with the pair too, and the form says so (`…, each with the note and stage in
+  hermitcrab.yaml.`): it's the same app, and setup orders every OS's packages by the same stage numbers, so a pair without
+  the stage would install after every stage on its OS. A staged cask is still `os: macos`.
+- **In a list,** a ready row with a pair says `ready, pair off`, and the footer shows the pair, who publishes it, its
+  homepage and why. `p` adds the highlighted row's pair too (`ready + pair`); `P` turns every pair shown on, or all of them
+  off when they're all on already. A name that needs a choice gets its pair once it's chosen. When two names' packages
+  pair with the same one, both names are added and the pair is written once, with the first: the second says
+  `ready, pair with <first name>`, and skipping the first, or turning its pair off, leaves the pair to the second.
+- **Never offered:** a pair the repo lists already; one for a mise tool, which installs the same everywhere; a WinGet
+  package the configuration refuses (above); and any WinGet package with an MSIX installer, which installs only while
+  someone is signed in at the desktop and fails inside `winget configure` otherwise.
+
+**How a pair is found.** Both indexes are read on this machine; nothing is asked of winget or brew. A pair needs the same
+name (the same id, name, moniker or command, allowing for a publisher's prefix as in `Mozilla.Firefox` and an `-app` or
+`-desktop` on Homebrew's side) and something showing they come from the same place: the same code repository, the same
+homepage, the same website, the same download site, or a homepage on the publisher's own domain. A beta isn't offered for
+a stable package, nor a locale's build. The strongest evidence wins, and when two candidates are as strong as each other,
+or one as strong couldn't be checked, nothing is offered rather than a guess. On a Mac or Linux, WinGet's few best
+candidates by name have their manifests fetched, best first, stopping once none left could win. On Windows, Homebrew's
+index answers alone, and only the WinGet package's own manifest is fetched, when some formula or cask has a name like it.
+The reason shown is the evidence: "The same name, and both come from github.com/warpdotdev/warp."
+
+**What it downloads.** Only public files, over HTTPS, with nothing about you or your repo in the request:
+
+| What | From | When |
+| --- | --- | --- |
+| WinGet's index, `source2.msix`: about 4.3 MB, every package's id, name, moniker, publisher, tags and commands | `https://cdn.winget.microsoft.com/cache/source2.msix`, the file winget itself reads | At most once a day; an unchanged index costs a 304 |
+| A package's version list and its newest manifest, asked for by its id | `https://cdn.winget.microsoft.com/cache/packages/<id>/…`, then the manifest it names | Only for a candidate; the newest 1,000 are kept |
+| Homebrew's index, `formula.json` and `cask.json`: about 7.7 MB gzipped (53 MB of JSON), kept as a 4.4 MB cut-down copy | `https://formulae.brew.sh/api/`, as the search above has it | On Windows, where the search doesn't download it: as soon as the package search opens, then at most once a day; an unchanged index costs a 304 |
+
+Nothing else is sent. The index is a SQLite database, read with the system's own SQLite (`libsqlite3` on macOS and
+Linux, `winsqlite3.dll` on Windows) and opened read-only. Each download has a size limit, compressed and unpacked; a
+manifest must match the hash the index gives for it, and an id must be one a file can hold before it's shown or written.
+Anything that can't be read means no pair, never an error. Cut-down copies are kept beside Homebrew's, as
+`winget-index.json` and `winget-manifests.json` in `~/Library/Caches/hermitcrab/` (`~/.cache/hermitcrab/` on Linux,
+`%LOCALAPPDATA%\hermitcrab\cache` on Windows).
