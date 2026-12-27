@@ -3,6 +3,7 @@ using Avalonia.Input.Raw;
 using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Tests;
 using HermitCrab.Engine.Setup;
+using HermitCrab.Engine.Spec;
 using HermitCrab.Tui.Views.Shell;
 using HermitCrab.Tui.Views.Startup;
 using HermitCrab.Ui.Setup;
@@ -103,6 +104,44 @@ public sealed class PackageFooterViewTests
         moved.Find("↑↓ move")!.Value.Y.Should().Be(hint);
         moved.Find("ripgrep ")!.Value.Y.Should().Be(firstResult);
         moved.Find("formulae.brew.sh").Should().BeNull("a result with no page has no page line");
+    }
+
+    /// <summary>The Stage box takes digits as typing, but / opens the stages, where ↵ and esc are the picker's.</summary>
+    [TestMethod]
+    public async Task Through_the_window_slash_in_the_stage_box_opens_the_stages_and_enter_picks_one()
+    {
+        var rig = StatusRig.Build();
+        rig.Transport.WithFile("/repo/hermitcrab.yaml", "items: []\n");
+        await rig.Status.CheckAsync();
+        var finished = 0;
+        var form = new AddItemViewModel(new RepoActions(rig.Workspace), _ => finished++);
+        form.Kind = form.Kinds.Single(k => k.Kind == ItemKind.Setting);
+        await using var window = await XamlHost.Open(new ShellViewModel(rig.Status, () => { }), 80, 24);
+        await XamlHost.Ui(() =>
+        {
+            ((ShellWindow)window.Window).ShowAddItem(form);
+            form.Focus = AddItemField.Stage;
+        });
+        await window.WaitFor("/ pick a stage");
+        await window.Settled();
+        await XamlHost.Ui(() => window.Console.Type('7'));
+        await window.WaitFor(_ => form.Stage == "7", "a digit is typed");
+
+        await XamlHost.Ui(() => window.Console.Type('/'));
+        var screen = await window.WaitFor("Setup stages");
+        screen.Row(screen.Find("Install cloud sync")!.Value.Y).Should().Contain("30");
+        screen.Find("Final  Everything else: no stage").Should().NotBeNull("the whole list fits a 24-row terminal");
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Down));
+        await XamlHost.Ui(() => window.Console.Press(Key.Down));
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter));
+        await window.WaitFor(_ => form is { IsPickingStage: false, Stage: "30" }, "↵ takes the third stage");
+
+        await XamlHost.Ui(() => window.Console.Type('/'));
+        await window.WaitFor("Setup stages");
+        await XamlHost.Ui(() => window.Console.Press(Key.Escape));
+        await window.WaitFor("Add a setting");
+        (form.Stage, finished).Should().Be(("30", 0), "esc closes the picker, not the form, and nothing was added");
     }
 
     /// <summary>Keys sent as a person types them, through ShellWindow's own handler: o typed in the query box is a letter,

@@ -142,6 +142,32 @@
       <TextBlock Grid.Row="5" Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding SearchHint}" />
     </Grid>
 
+    <!-- The stage picker: each stage's number, what it's suggested for, and what the repo has in it. -->
+    <Grid Margin="1,0" RowDefinitions="1,1,*" IsVisible="{Binding IsPickingStage}">
+      <TextBlock Classes="dim" TextTrimming="CharacterEllipsis" Text="↑↓ move · ↵ use this · esc back, to type any other number" />
+      <Grid Grid.Row="1" ColumnDefinitions="7,37,*">
+        <TextBlock Classes="label" Text="Stage" />
+        <TextBlock Grid.Column="1" Classes="label" Text="Suggested for" />
+        <TextBlock Grid.Column="2" Classes="label" Text="In your repo" />
+      </Grid>
+      <ListBox Grid.Row="2" ItemsSource="{Binding Stages}" SelectedItem="{Binding SelectedStage, Mode=TwoWay}" Focusable="False">
+        <ListBox.ItemsPanel>
+          <ItemsPanelTemplate>
+            <StackPanel />
+          </ItemsPanelTemplate>
+        </ListBox.ItemsPanel>
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="su:StageRow">
+            <Grid ColumnDefinitions="7,37,*">
+              <TextBlock Text="{Binding Number}" />
+              <TextBlock Grid.Column="1" TextTrimming="CharacterEllipsis" Text="{Binding Purpose}" />
+              <TextBlock Grid.Column="2" Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding InUse}" />
+            </Grid>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </Grid>
+
     <!-- A list of packages (PackageListViewModel): first the names, typed or pasted into a box that takes line breaks;
          then the review, a row per name with its match, source and state, the highlighted one in full under them (or
          its name being edited), who they're for, and what a adds. Choosing a row's match shows its results in the
@@ -412,7 +438,7 @@
         <StackPanel Grid.Column="1" Width="23" Margin="1,0,0,0" IsVisible="{Binding ShowsStage}">
           <TextBlock Name="StageLabel" Classes="label" Text="Setup stage: optional" />
           <Border Name="StageFrame" Classes="field" BorderThickness="1">
-            <TextBox Name="StageBox" Classes="field" Margin="1,0" Text="{Binding Stage, Mode=TwoWay}" PlaceholderText="10" />
+            <TextBox Name="StageBox" Classes="field" Margin="1,0" Text="{Binding Stage, Mode=TwoWay}" PlaceholderText="/ to pick" />
           </Border>
         </StackPanel>
       </Grid>

@@ -80,6 +80,10 @@ public sealed partial class RepoActions(Workspace workspace)
     /// <summary>The ids the spec already has, which a new item's can't be.</summary>
     public IReadOnlySet<string> SpecIds => workspace.Items.Where(i => i.InSpec).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
 
+    /// <summary>The setup stages to choose from: the suggested ones, and those the spec uses on any OS.</summary>
+    public IReadOnlyList<SetupStage> Stages =>
+        SetupStages.With(workspace.Items.Where(i => i.InSpec && i.Item.Stage is not null).Select(i => (i.Item.Stage!.Value, i.Id)));
+
     /// <summary>How many items this machine's last check found drifted, missing or unable to be checked, from its fleet
     /// file; null when it has never been checked here, as on a machine the repo was just cloned to.</summary>
     public int? NotRightHere => Context.Fleet.Results.Count == 0 ? null

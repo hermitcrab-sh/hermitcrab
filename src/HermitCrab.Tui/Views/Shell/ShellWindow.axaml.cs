@@ -742,7 +742,7 @@ public sealed partial class ShellWindow : Window
 
     /// <summary>The Add item screen's keys: ↵ adds, esc cancels, tab and ↑↓ move through the form. On a row of choices
     /// (the kinds, a toolchain's runtime or installer, a package's For) ←→ and h/l choose and j/k move; in a field the
-    /// rest is typing. / opens the settings library, or for a package the package search.</summary>
+    /// rest is typing. / opens the settings library, or for a package the package search, and in the Stage box the stages.</summary>
     private void AddItemKey(AddItemViewModel form, KeyPress key)
     {
         if (key is { Ctrl: true, Char: 'c' })
@@ -765,6 +765,10 @@ public sealed partial class ShellWindow : Window
         {
             PackageSearchKey(form, key);
         }
+        else if (form.IsPickingStage)
+        {
+            StageKey(form, key);
+        }
         else if (key.Key == KeyName.Enter)
         {
             _ = RunGuardedAsync(form.AddAsync);
@@ -784,6 +788,10 @@ public sealed partial class ShellWindow : Window
         else if (key.Key == KeyName.Up)
         {
             form.Move(-1);
+        }
+        else if (key.Char == '/' && form.Focus == AddItemField.Stage)
+        {
+            form.PickStage();   // before the typing: no stage has a slash
         }
         else if (form.IsTyping)
         {
@@ -849,6 +857,32 @@ public sealed partial class ShellWindow : Window
                 break;
             default:
                 Deliver(key);
+                break;
+        }
+    }
+
+    /// <summary>The stage picker's keys: ↑↓, j/k and PgUp/PgDn move, ↵ puts the stage on the form and esc goes back to it.</summary>
+    private static void StageKey(AddItemViewModel form, KeyPress key)
+    {
+        switch (key)
+        {
+            case { Key: KeyName.Enter }:
+                form.UseStage();
+                break;
+            case { Key: KeyName.Escape }:
+                form.CloseStages();
+                break;
+            case { Key: KeyName.Down } or { Char: 'j' }:
+                form.MoveStage(1);
+                break;
+            case { Key: KeyName.Up } or { Char: 'k' }:
+                form.MoveStage(-1);
+                break;
+            case { Key: KeyName.PageDown }:
+                form.MoveStage(10);
+                break;
+            case { Key: KeyName.PageUp }:
+                form.MoveStage(-10);
                 break;
         }
     }
