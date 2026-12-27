@@ -11,6 +11,18 @@ const repoUrl = "https://github.com/hermitcrab-sh/hermitcrab";
 // Release assets, as the release workflow publishes them on every GitHub release.
 const download = (name) => `${repoUrl}/releases/latest/download/${name}`;
 
+// The same assets on the rolling prerelease tagged `preview`, which each preview build replaces
+// (docs/releasing.md#preview-builds). releases/latest skips it, so the links above never reach it.
+const previewDownload = (name) => `${repoUrl}/releases/download/preview/${name}`;
+
+const assets = [
+  { label: "macOS, Apple silicon", os: "macos", arch: "arm64", name: "hermitcrab-osx-arm64.tar.gz" },
+  { label: "macOS, Intel", os: "macos", arch: "x64", name: "hermitcrab-osx-x64.tar.gz" },
+  { label: "Windows, x64", os: "windows", arch: "x64", name: "hermitcrab-win-x64.zip" },
+  { label: "Windows, Arm64", os: "windows", arch: "arm64", name: "hermitcrab-win-arm64.zip" },
+];
+const checksumsName = "SHA256SUMS";
+
 export default {
   name: "HermitCrab",
   origin,
@@ -35,13 +47,18 @@ export default {
     scriptUrl: `${origin}/install.ps1`,
   },
 
-  downloads: [
-    { label: "macOS, Apple silicon", os: "macos", arch: "arm64", name: "hermitcrab-osx-arm64.tar.gz", url: download("hermitcrab-osx-arm64.tar.gz") },
-    { label: "macOS, Intel", os: "macos", arch: "x64", name: "hermitcrab-osx-x64.tar.gz", url: download("hermitcrab-osx-x64.tar.gz") },
-    { label: "Windows, x64", os: "windows", arch: "x64", name: "hermitcrab-win-x64.zip", url: download("hermitcrab-win-x64.zip") },
-    { label: "Windows, Arm64", os: "windows", arch: "arm64", name: "hermitcrab-win-arm64.zip", url: download("hermitcrab-win-arm64.zip") },
-  ],
-  checksums: { name: "SHA256SUMS", url: download("SHA256SUMS") },
+  downloads: assets.map((a) => ({ ...a, url: download(a.name) })),
+  checksums: { name: checksumsName, url: download(checksumsName) },
+
+  // Preview builds: untested builds from before a release, which the installers fetch with HERMITCRAB_VERSION=preview.
+  // The Windows line sets the variable only while it runs, so the ordinary line installs the release again afterwards.
+  preview: {
+    releaseUrl: `${repoUrl}/releases/tag/preview`,
+    command: `curl -fsSL ${origin}/install.sh | HERMITCRAB_VERSION=preview sh`,
+    commandWindows: `try { $env:HERMITCRAB_VERSION = 'preview'; irm ${origin}/install.ps1 | iex } finally { $env:HERMITCRAB_VERSION = $null }`,
+    downloads: assets.map((a) => ({ ...a, url: previewDownload(a.name) })),
+    checksums: { name: checksumsName, url: previewDownload(checksumsName) },
+  },
 
   // Set to true once the repo is public: it already restores from nuget.org alone. Until then the build-from-source
   // steps carry a note saying the source isn't public yet.

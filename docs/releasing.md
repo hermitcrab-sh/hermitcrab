@@ -23,7 +23,8 @@ website and the installer link to these exact names: renaming one breaks them.
 | `SHA256SUMS` | The SHA-256 of all four archives, which the installers check before installing. |
 
 A version with a prerelease suffix
-(`1.2.0-beta.1`) is released as a GitHub prerelease, which `releases/latest` skips.
+(`1.2.0-beta.1`) is released as a GitHub prerelease, which `releases/latest` skips. A [preview build](#preview-builds)
+carries the same five files on the prerelease tagged `preview`.
 
 ## Platforms
 
@@ -76,7 +77,7 @@ graph LR
      draft with its assets, then published, so `releases/latest` never points at a release still uploading.
 - Run by hand from the Actions tab (`workflow_dispatch`), the workflow tests and builds, and uploads the assets as
   `release-assets-macos` and `release-assets-windows` workflow artifacts (each with its own `SHA256SUMS.<os>`), and
-  releases nothing.
+  releases nothing. With **preview** ticked it publishes a [preview build](#preview-builds) instead.
 
 No secrets are needed: the release job uses the workflow's own `GITHUB_TOKEN`.
 
@@ -133,6 +134,81 @@ src/HermitCrab.Cli/bin/Release/net10.0/$rid/publish/hermitcrab --version
 
 [Testing the installer](installing.md#testing-the-installer) turns that into an archive and installs it the way a
 release would.
+
+## Preview builds
+
+A preview build is HermitCrab as it stands, before a release, built by the same workflow from any branch and
+published so it can be installed on a real Mac or Windows PC:
+
+```bash
+curl -fsSL https://hermitcrab.sh/install.sh | HERMITCRAB_VERSION=preview sh
+```
+
+```powershell
+try { $env:HERMITCRAB_VERSION = 'preview'; irm https://hermitcrab.sh/install.ps1 | iex } finally { $env:HERMITCRAB_VERSION = $null }
+```
+
+The install page's [Preview builds](https://hermitcrab.sh/docs/install/#preview-builds) section has these, the
+downloads, and how to go back to the release (the ordinary install line).
+
+There is one preview at a time: the GitHub prerelease tagged `preview`, which each preview build replaces, with the
+same five asset names as a release, so `https://github.com/hermitcrab-sh/hermitcrab/releases/download/preview/<name>`
+is always the newest. It is always a prerelease and never the latest release, so `releases/latest`, the website's
+ordinary links and an install without `HERMITCRAB_VERSION=preview` never see it.
+
+### Publishing one
+
+From the Actions tab: **Release** → **Run workflow**, pick the branch (`main` or any other), tick **preview**, run.
+Or from a terminal:
+
+```bash
+gh workflow run release.yml --ref <branch> -f preview=true
+gh run list --workflow release.yml --limit 1    # then watch it in the Actions tab
+```
+
+Unticked (or `-f preview=false`, the default), a manual run stays a rehearsal that publishes nothing.
+
+### What the run does
+
+- **`version`** stamps the build without committing anything: the csproj's `<Version>` with the patch raised by one,
+  then `-preview.<run number>` (`0.2.1` gives `0.2.2-preview.57`), from `.github/scripts/preview-version.sh`. Every
+  `dotnet publish` gets it as `-p:Version`, and `hermitcrab --version` prints it (the smoke tests check that it
+  does). It sorts after the release it was built on and before the next one. The `main` check is for `v*` tags only,
+  so any branch can be built.
+- **`test`**, **`build`** and **`build-windows`** run as for a release: the suite, the smoke tests, the one-file and
+  architecture checks.
+- **`preview`**, the only job besides `release` with `contents: write`, runs the asset check a release runs
+  (`.github/scripts/check-release-assets.sh`), then `.github/scripts/publish-preview.sh`:
+  1. deletes any draft a failed run left (tag `preview-staging-<run>`);
+  2. stops if the preview there now comes from a later run, so a slow older run never replaces a newer one;
+  3. creates the new preview as a draft under the tag `preview-staging-<run>`, with all five assets and notes naming the
+     version, branch and commit and saying it's an untested preview, and checks GitHub holds every asset, whole;
+  4. points the `preview` tag at the commit built (creating it the first time);
+  5. deletes the old preview release (the tag stays);
+  6. publishes the draft as tag `preview`, prerelease, not latest, and checks that is what GitHub has.
+
+  Until step 5 the old preview serves in full. Between 5 and 6, two API calls apart, a download is a 404, which the
+  installers report as "no preview build". An install that straddles the swap gets one file of each and fails its
+  checksum check, installing nothing.
+- Previews publish one at a time (the `preview` job's concurrency group, `release-preview`), whatever branch they come
+  from. A third waiting preview replaces the second, so the newest wins. That group is separate from a release's, so a
+  preview never waits on a release or cancels it, and the other way round.
+
+`tests/e2e/preview-release.sh` runs the version, asset-check and publish scripts against a stub `gh` (a first preview,
+a replacement, re-runs after failures, an older run refused), and `tests/e2e/install-preview.sh` and
+`tests/e2e/install-preview-windows.ps1` the installers' preview path against a local folder.
+
+### When a preview fails
+
+- **Before `preview`**: nothing was published; the preview there stays as it was. Fix it and run again.
+- **During `preview`**: re-run the failed job (or the whole run). It cleans up its draft and starts the swap again. If
+  it failed after deleting the old preview, there is no preview until it succeeds.
+- **"the preview is already … from run N"**: a later run published first. Run the workflow again to publish this
+  commit as a newer preview.
+
+A `preview` tag can't start a release: the workflow's tag trigger is `v*`, the `release` job runs only for a pushed
+`v*` tag, and a tag made with the workflow's own token starts no workflow. shiprig tags `v<version>` only
+(`.changeset/config.json`), and its `status` and release plan come out the same with a `preview` tag at `HEAD`.
 
 ## Signing and notarization
 

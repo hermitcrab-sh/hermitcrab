@@ -32,7 +32,7 @@ non-zero. When `hermitcrab setup` stops, the installer exits with setup's code (
 
 | Variable | What it does |
 | --- | --- |
-| `HERMITCRAB_VERSION` | Install this version (`1.2.3` or `v1.2.3`) instead of the latest release. |
+| `HERMITCRAB_VERSION` | Install this version (`1.2.3` or `v1.2.3`) instead of the latest release, or `preview` for the newest [preview build](#preview-builds). |
 | `HERMITCRAB_SETUP` | `1`: run `hermitcrab setup` without asking, with no terminal needed. `0`: don't offer to set the Mac up. |
 | `HERMITCRAB_SETUP_ARGS` | Arguments for `hermitcrab setup`, e.g. the spec repo: `HERMITCRAB_SETUP_ARGS=you/dotfiles`. A yes then runs `hermitcrab setup` with them rather than opening HermitCrab. |
 | `HERMITCRAB_INSTALL_DIR` | Install somewhere other than `~/.local/bin`. |
@@ -97,6 +97,29 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 
 `irm | iex` isn't subject to the execution policy, since no script file runs; a downloaded `install.ps1` is, hence
 `-ExecutionPolicy Bypass` for that one run.
+
+## Preview builds
+
+A preview build is an untested build from before a release, which may be broken
+([Releasing: preview builds](releasing.md#preview-builds)). `HERMITCRAB_VERSION=preview` installs the newest one,
+from the prerelease tagged `preview`, through the same checksum check:
+
+```bash
+curl -fsSL https://hermitcrab.sh/install.sh | HERMITCRAB_VERSION=preview sh
+```
+
+```powershell
+try { $env:HERMITCRAB_VERSION = 'preview'; irm https://hermitcrab.sh/install.ps1 | iex } finally { $env:HERMITCRAB_VERSION = $null }
+```
+
+In PowerShell a variable set with `$env:` stays set in that window, so the line clears it again; set by hand, it would
+make the ordinary line install the preview too. `hermitcrab --version` says which build is installed: a preview's
+version ends in `-preview.<build>`. When there's no preview, the installer says so and installs nothing; a checksum
+mismatch just as a new preview comes out means one is being replaced, and trying again a minute later works.
+
+To go back to the release, run the ordinary install line (in PowerShell, with `HERMITCRAB_VERSION` cleared:
+`$env:HERMITCRAB_VERSION = $null`). The preview's files are at
+`https://github.com/hermitcrab-sh/hermitcrab/releases/download/preview/<file>`, under the same names as a release's.
 
 ## Downloading it yourself
 
@@ -179,6 +202,11 @@ On Windows, `tests/e2e/install-windows.ps1` does the same from a `win-x64` or `w
 folder as the release does, then installs it with `install.ps1` into a throwaway folder, through `iex` and as a file,
 and checks the files, the version, an upgrade over a running `hermitcrab.exe`, the user's `PATH` and the failures. It
 puts the user's `PATH` back afterwards.
+
+`tests/e2e/install-preview.sh` checks which release the installer downloads for each `HERMITCRAB_VERSION`, the
+preview above all (a missing preview, a checksum mismatch, going back), with a stand-in curl that serves the GitHub
+URLs from a local folder; pass it a built `hermitcrab` to pack that instead of a stand-in. On Windows,
+`tests/e2e/install-preview-windows.ps1` does the same for `install.ps1`, in Windows PowerShell 5.1 and PowerShell 7.
 
 `tests/e2e/install-clean-mac.sh` runs it end to end on a clean Mac: a piped install, a new login shell finding
 `hermitcrab`, a re-run, and, in a terminal, the yes that opens HermitCrab on its prerequisites screen and then its
