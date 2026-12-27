@@ -125,6 +125,8 @@ public sealed partial class AddItemViewModel : ObservableObject
     private readonly RepoActions _actions;
     private readonly Action<string?> _finished;
     private readonly IReadOnlyList<Tweak> _tweaks;
+    private CancellationTokenSource? _readingSettings;
+    private IReadOnlySet<string>? _currentChoices;
 
     // The library tweak the form was last filled from; the add records it only while the check is still that tweak's.
     private string? _tweak;
@@ -157,7 +159,7 @@ public sealed partial class AddItemViewModel : ObservableObject
         _finished = finished;
         _newSearch = search ?? actions.NewPackageSearch;
         _newPairs = pairs ?? (search is null ? actions.NewPackagePairing : _ => null);
-        _tweaks = TweakCatalog.For(actions.TargetOs);
+        _tweaks = [.. TweakCatalog.LibraryFor(actions.TargetOs).Select(WindowsSetting.Describe)];
         _taken = actions.SpecIds;
         Stages = [.. actions.Stages.Select(s => new StageRow(s))];
 
@@ -166,7 +168,8 @@ public sealed partial class AddItemViewModel : ObservableObject
         [
             new(this, ItemKind.Package, "Found by searching, then written to the repo's package list; f installs it."),
             new(this, ItemKind.Toolchain, "A runtime and who installs it. The rest of the repo is written to match; f installs it."),
-            new(this, ItemKind.Setting, $"{OsName} only. Set becomes a chezmoi script: f runs it, and so does chezmoi apply."),
+            new(this, ItemKind.Setting, OnWindows ? "Windows only. Administrator choices require approval from the item's Enter menu."
+                : $"{OsName} only. Set becomes a chezmoi script: f runs it, and so does chezmoi apply."),
             new(this, ItemKind.Folder, "Windows only: Documents, Downloads and the rest somewhere else; f moves them."),
             new(this, ItemKind.Manual, "A step only you can do, ticked off per machine."),
             new(this, ItemKind.Wish, "Something you'd like set up some day."),
@@ -205,7 +208,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     public ObservableCollection<Tweak> Matches { get; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsSetting), nameof(ShowsLibrary), nameof(IsToolchain), nameof(IsPackage), nameof(IsFolder), nameof(ShowsId), nameof(ShowsVersion),
+    [NotifyPropertyChangedFor(nameof(IsSetting), nameof(ShowsMachineSetting), nameof(ShowsEditableSetting), nameof(ShowsLibrary), nameof(IsToolchain), nameof(IsPackage), nameof(IsFolder), nameof(ShowsId), nameof(ShowsVersion),
         nameof(ShowsStage), nameof(ShowsSet), nameof(ShowsLaunch), nameof(CheckLabel), nameof(SetLabel),
         nameof(ShowsDestinations), nameof(VersionLabel), nameof(Title), nameof(IdPlaceholder), nameof(Hint))]
     private AddItemKind _kind;
@@ -240,7 +243,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     private string _query = "";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasSelectedTweak), nameof(SelectedTested))]
+    [NotifyPropertyChangedFor(nameof(HasSelectedTweak), nameof(SelectionFacts), nameof(SelectionAdvice), nameof(SelectionSet))]
     private Tweak? _selectedTweak;
 
     [ObservableProperty]
@@ -286,14 +289,26 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     public bool IsSetting => Kind.Kind == ItemKind.Setting;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowsMachineSetting), nameof(ShowsEditableSetting), nameof(ShowsSet), nameof(ShowsStage))]
+    private string? _machineTitle;
+
+    public bool ShowsMachineSetting => IsSetting && MachineTitle is not null;
+
+    public bool ShowsEditableSetting => IsSetting && MachineTitle is null;
+
     /// <summary>A setting can be picked from this OS's settings library, the first of its two paths.</summary>
     public bool ShowsLibrary => IsSetting && HasCatalog;
 
     /// <summary>The library's line: how many ready-made settings it has for this OS.</summary>
-    public string LibraryText => $"Browse {_tweaks.Count} ready-made {OsName} settings…";
+    public string LibraryText => OnWindows
+        ? $"Browse {_tweaks.DistinctBy(t => t.Slot).Count()} Windows settings ({_tweaks.Count} choices)…"
+        : $"Browse {_tweaks.Count} ready-made {OsName} settings…";
+
+    public string LibraryPlaceholder => OnWindows ? "Search Windows settings, e.g. taskbar or mouse" : "search the settings library: dock, finder, screenshots…";
 
     /// <summary>What setup can run in numbered stages: a setting it waits for, or a package brew or WinGet installs.</summary>
-    public bool ShowsStage => IsSetting || IsPackage && Package is { Ref.Backend: not PackageBackend.Mise };
+    public bool ShowsStage => ShowsEditableSetting || IsPackage && Package is { Ref.Backend: not PackageBackend.Mise };
 
     private bool HasStage => ShowsStage && Stage.Trim().Length > 0;
 
@@ -302,7 +317,7 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     /// <summary>A checkpoint can't have a set command, so its box gives way to <see cref="Launch"/>'s, but not while it
     /// still holds one: that would hide what stops the add.</summary>
-    public bool ShowsSet => IsSetting && !ShowsLaunch;
+    public bool ShowsSet => ShowsEditableSetting && !ShowsLaunch;
 
     public bool ShowsLaunch => IsCheckpoint && string.IsNullOrWhiteSpace(Set);
 
@@ -372,7 +387,26 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     public bool HasSelectedTweak => SelectedTweak is not null;
 
-    public string? SelectedTested => SelectedTweak?.Tested is { } tested ? $"Last tested on {tested}" : null;
+    public string? SelectionSet => SelectedTweak?.MachineSlot is not null
+        ? "All users · Administrator approval required. Apply or undo from the item's Enter menu."
+        : SelectedTweak?.Set;
+
+    public string? SelectionAdvice => SelectedTweak is { } tweak ? WindowsSetting.For(tweak)?.Advice ?? tweak.Description : null;
+
+    public string? SelectionFacts
+    {
+        get
+        {
+            if (SelectedTweak is not { DefaultChoice: { } fallback } tweak)
+            {
+                return SelectedTweak?.Tested is { } tested ? $"Last tested on {tested}" : null;
+            }
+
+            var current = _readingSettings is not null ? "Checking…" : _currentChoices is null ? "Unavailable"
+                : _tweaks.FirstOrDefault(t => t.Slot == tweak.Slot && _currentChoices.Contains(t.Id))?.Choice ?? "Unknown";
+            return $"Current {current}  ·  Windows 11 default {fallback}";
+        }
+    }
 
     public string Title => List is { } list ? list.Title
         : IsBrowsing ? "Settings library"
@@ -654,10 +688,35 @@ public sealed partial class AddItemViewModel : ObservableObject
             Query = "";
             Filter();
             IsBrowsing = true;
+            if (OnWindows)
+            {
+                _ = ReadSettingsAsync();
+            }
         }
     }
 
-    public void CloseBrowser() => IsBrowsing = false;
+    private async Task ReadSettingsAsync()
+    {
+        _readingSettings?.Cancel();
+        using var reading = new CancellationTokenSource();
+        _readingSettings = reading;
+        _currentChoices = null;
+        OnPropertyChanged(nameof(SelectionFacts));
+        var choices = await _actions.CurrentWindowsChoicesAsync(reading.Token);
+        if (!reading.IsCancellationRequested)
+        {
+            _currentChoices = choices;
+            _readingSettings = null;
+            OnPropertyChanged(nameof(SelectionFacts));
+        }
+    }
+
+    public void CloseBrowser()
+    {
+        _readingSettings?.Cancel();
+        _readingSettings = null;
+        IsBrowsing = false;
+    }
 
     /// <summary>↑↓ and PgUp/PgDn on the picker's list.</summary>
     public void MoveMatch(int delta)
@@ -680,21 +739,30 @@ public sealed partial class AddItemViewModel : ObservableObject
 
         Kind = Kinds.Single(k => k.Kind == ItemKind.Setting);
         _tweak = tweak.Id;
+        MachineTitle = tweak.MachineSlot is null ? null : tweak.Title;
+        if (ShowsMachineSetting)
+        {
+            Stage = "";
+            Launch = "";
+        }
         Id = tweak.Id;
-        Note = tweak.Description;
+        Note = OnWindows ? tweak.Title : tweak.Description;
         Check = tweak.Check;
         Set = tweak.Set;
         Problem = null;
-        IsBrowsing = false;
+        CloseBrowser();
         Focus = AddItemField.Id;
     }
 
     private void Filter()
     {
         Matches.Clear();
-        foreach (var tweak in _tweaks.Where(t => TweakCatalog.Matches(t, Query)))
+        foreach (var tweak in _tweaks)
         {
-            Matches.Add(tweak);
+            if (TweakCatalog.Matches(tweak, Query))
+            {
+                Matches.Add(tweak);
+            }
         }
 
         SelectedTweak = Matches.FirstOrDefault();
@@ -703,7 +771,8 @@ public sealed partial class AddItemViewModel : ObservableObject
     /// <summary>Tab and ↑↓: to the next part of the form, wrapping round.</summary>
     public void Move(int delta)
     {
-        AddItemField[] fields = IsSetting ? [AddItemField.Kind, .. ShowsLibrary ? [AddItemField.Library] : Array.Empty<AddItemField>(),
+        AddItemField[] fields = ShowsMachineSetting ? [AddItemField.Kind, AddItemField.Library, AddItemField.Id, AddItemField.Note]
+            : IsSetting ? [AddItemField.Kind, .. ShowsLibrary ? [AddItemField.Library] : Array.Empty<AddItemField>(),
                 AddItemField.Id, AddItemField.Note, AddItemField.Stage, AddItemField.Check, ShowsLaunch ? AddItemField.Launch : AddItemField.Set]
             : IsToolchain && IsFnm ? [AddItemField.Kind, AddItemField.Runtime, AddItemField.Installer, AddItemField.FnmDefault, AddItemField.Version, AddItemField.Id, AddItemField.Note]
             : IsToolchain ? [AddItemField.Kind, AddItemField.Runtime, AddItemField.Installer, AddItemField.Version, AddItemField.Id, AddItemField.Note]
@@ -817,6 +886,7 @@ public sealed partial class AddItemViewModel : ObservableObject
             _searching?.Cancel();
             _pairing?.Cancel();
             _looking?.Cancel();
+            CloseBrowser();
             List?.Close();
             _finished(null);
         }

@@ -1229,6 +1229,190 @@
    }
   },
   {
+   "id": "windows-accent-borders-off",
+   "os": "windows",
+   "category": "Appearance",
+   "title": "Accent on title bars and borders · Off",
+   "choice": "Off",
+   "defaultChoice": "Off",
+   "description": "Use your accent color to spot the active window or leave borders neutral.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\DWM' -ErrorAction SilentlyContinue).'ColorPrevalence' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\DWM')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\DWM' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\DWM' -Name 'ColorPrevalence' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-accent-borders",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\DWM",
+      "name": "ColorPrevalence",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-accent-borders-on",
+   "os": "windows",
+   "category": "Appearance",
+   "title": "Accent on title bars and borders · On",
+   "choice": "On",
+   "defaultChoice": "Off",
+   "description": "Use your accent color to spot the active window or leave borders neutral.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\DWM' -ErrorAction SilentlyContinue).'ColorPrevalence' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\DWM')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\DWM' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\DWM' -Name 'ColorPrevalence' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-accent-borders",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\DWM",
+      "name": "ColorPrevalence",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-app-theme-dark",
+   "os": "windows",
+   "category": "Appearance",
+   "title": "App theme · Dark",
+   "choice": "Dark",
+   "defaultChoice": "Light",
+   "description": "Choose a light or dark background in apps that follow Windows. The taskbar has its own theme.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' -ErrorAction SilentlyContinue).'AppsUseLightTheme' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' -Name 'AppsUseLightTheme' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-app-theme",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+      "name": "AppsUseLightTheme",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-app-theme-light",
+   "os": "windows",
+   "category": "Appearance",
+   "title": "App theme · Light",
+   "choice": "Light",
+   "defaultChoice": "Light",
+   "description": "Choose a light or dark background in apps that follow Windows. The taskbar has its own theme.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' -ErrorAction SilentlyContinue).'AppsUseLightTheme' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' -Name 'AppsUseLightTheme' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-app-theme",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+      "name": "AppsUseLightTheme",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-transparency-off",
+   "os": "windows",
+   "category": "Appearance",
+   "title": "Transparency effects · Off",
+   "choice": "Off",
+   "defaultChoice": "On",
+   "description": "Turn on for translucent surfaces or off for solid backgrounds with less visual distraction.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' -ErrorAction SilentlyContinue).'EnableTransparency' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' -Name 'EnableTransparency' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-transparency",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+      "name": "EnableTransparency",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-transparency-on",
+   "os": "windows",
+   "category": "Appearance",
+   "title": "Transparency effects · On",
+   "choice": "On",
+   "defaultChoice": "On",
+   "description": "Turn on for translucent surfaces or off for solid backgrounds with less visual distraction.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' -ErrorAction SilentlyContinue).'EnableTransparency' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' -Name 'EnableTransparency' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-transparency",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+      "name": "EnableTransparency",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-system-theme-dark",
+   "os": "windows",
+   "category": "Appearance",
+   "title": "Windows system theme · Dark",
+   "choice": "Dark",
+   "defaultChoice": "Light",
+   "description": "Use a light or dark Start menu and taskbar independently of your app theme.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' -ErrorAction SilentlyContinue).'SystemUsesLightTheme' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' -Name 'SystemUsesLightTheme' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-system-theme",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+      "name": "SystemUsesLightTheme",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-system-theme-light",
+   "os": "windows",
+   "category": "Appearance",
+   "title": "Windows system theme · Light",
+   "choice": "Light",
+   "defaultChoice": "Light",
+   "description": "Use a light or dark Start menu and taskbar independently of your app theme.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' -ErrorAction SilentlyContinue).'SystemUsesLightTheme' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' -Name 'SystemUsesLightTheme' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-system-theme",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+      "name": "SystemUsesLightTheme",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
    "os": "windows",
    "category": "Customize Preferences",
    "description": "Toggles Windows prioritizes gaming performance by allocating system resources to games.",
@@ -1761,6 +1945,650 @@
       "name": "TaskbarEndTask",
       "type": "DWord",
       "original": null
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-item-checkboxes-hidden",
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Item checkboxes · Hidden",
+   "choice": "Hidden",
+   "defaultChoice": "Hidden",
+   "description": "Show checkboxes to select several files without Ctrl. Hide them if you prefer keyboard selection.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'AutoCheckSelect' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'AutoCheckSelect' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-item-checkboxes",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "AutoCheckSelect",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-item-checkboxes-shown",
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Item checkboxes · Shown",
+   "choice": "Shown",
+   "defaultChoice": "Hidden",
+   "description": "Show checkboxes to select several files without Ctrl. Hide them if you prefer keyboard selection.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'AutoCheckSelect' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'AutoCheckSelect' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-item-checkboxes",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "AutoCheckSelect",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-file-extensions-hidden",
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Known file extensions · Hidden",
+   "choice": "Hidden",
+   "defaultChoice": "Hidden",
+   "description": "Show extensions to distinguish files like report.pdf and report.exe. Hide them for shorter names.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'HideFileExt' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'HideFileExt' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-file-extensions",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "HideFileExt",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-file-extensions-shown",
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Known file extensions · Shown",
+   "choice": "Shown",
+   "defaultChoice": "Hidden",
+   "description": "Show extensions to distinguish files like report.pdf and report.exe. Hide them for shorter names.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'HideFileExt' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'HideFileExt' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-file-extensions",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "HideFileExt",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-open-to-home",
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Open File Explorer to · Home",
+   "choice": "Home",
+   "defaultChoice": "Home",
+   "description": "Choose Home for recent files and pinned folders or This PC for drives and storage.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'LaunchTo' -eq 2)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'LaunchTo' -Value 2 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-open-to",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "LaunchTo",
+      "type": "DWord",
+      "original": "2"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-open-to-this-pc",
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Open File Explorer to · This PC",
+   "choice": "This PC",
+   "defaultChoice": "Home",
+   "description": "Choose Home for recent files and pinned folders or This PC for drives and storage.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'LaunchTo' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'LaunchTo' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-open-to",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "LaunchTo",
+      "type": "DWord",
+      "original": "2"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-restore-folders-off",
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Restore folders at sign-in · Off",
+   "choice": "Off",
+   "defaultChoice": "Off",
+   "description": "Reopen your previous folders when you sign in or leave this off to start with a clear desktop.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'PersistBrowsers' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'PersistBrowsers' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-restore-folders",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "PersistBrowsers",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-restore-folders-on",
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Restore folders at sign-in · On",
+   "choice": "On",
+   "defaultChoice": "Off",
+   "description": "Reopen your previous folders when you sign in or leave this off to start with a clear desktop.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'PersistBrowsers' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'PersistBrowsers' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-restore-folders",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "PersistBrowsers",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-status-bar-hidden",
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Status bar · Hidden",
+   "choice": "Hidden",
+   "defaultChoice": "Shown",
+   "description": "Show file counts and selection details at the bottom of the window or hide the bar for more space.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'ShowStatusBar' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'ShowStatusBar' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-status-bar",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "ShowStatusBar",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-status-bar-shown",
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Status bar · Shown",
+   "choice": "Shown",
+   "defaultChoice": "Shown",
+   "description": "Show file counts and selection details at the bottom of the window or hide the bar for more space.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'ShowStatusBar' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'ShowStatusBar' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-status-bar",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "ShowStatusBar",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-full-path-folder-name",
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Title bar path · Folder name",
+   "choice": "Folder name",
+   "defaultChoice": "Folder name",
+   "description": "Show the full path to tell same-named folders apart. Use just the folder name for shorter titles.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CabinetState' -ErrorAction SilentlyContinue).'FullPath' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CabinetState')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CabinetState' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CabinetState' -Name 'FullPath' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-full-path",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CabinetState",
+      "name": "FullPath",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-full-path-full-path",
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Title bar path · Full path",
+   "choice": "Full path",
+   "defaultChoice": "Folder name",
+   "description": "Show the full path to tell same-named folders apart. Use just the folder name for shorter titles.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CabinetState' -ErrorAction SilentlyContinue).'FullPath' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CabinetState')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CabinetState' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CabinetState' -Name 'FullPath' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-full-path",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CabinetState",
+      "name": "FullPath",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-typing-search",
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Typing in a folder · Search",
+   "choice": "Search",
+   "defaultChoice": "Select item",
+   "description": "Select a matching name in the current folder or send what you type to the search box.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'TypeAhead' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'TypeAhead' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-typing",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "TypeAhead",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-typing-select-item",
+   "os": "windows",
+   "category": "File Explorer",
+   "title": "Typing in a folder · Select item",
+   "choice": "Select item",
+   "defaultChoice": "Select item",
+   "description": "Select a matching name in the current folder or send what you type to the search box.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'TypeAhead' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'TypeAhead' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-typing",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "TypeAhead",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-snap-assist-hidden",
+   "os": "windows",
+   "category": "Multitasking",
+   "title": "Snap Assist suggestions · Hidden",
+   "choice": "Hidden",
+   "defaultChoice": "Shown",
+   "description": "Suggest windows to fill the remaining space after snapping or hide suggestions to arrange them yourself.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'SnapAssist' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'SnapAssist' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-snap-assist",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "SnapAssist",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-snap-assist-shown",
+   "os": "windows",
+   "category": "Multitasking",
+   "title": "Snap Assist suggestions · Shown",
+   "choice": "Shown",
+   "defaultChoice": "Shown",
+   "description": "Suggest windows to fill the remaining space after snapping or hide suggestions to arrange them yourself.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'SnapAssist' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'SnapAssist' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-snap-assist",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "SnapAssist",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-snap-bar-hidden",
+   "os": "windows",
+   "category": "Multitasking",
+   "title": "Snap bar at top of screen · Hidden",
+   "choice": "Hidden",
+   "defaultChoice": "Shown",
+   "description": "Show layouts when dragging to the top on Windows 11 or hide the bar to avoid accidental activation.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'EnableSnapBar' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'EnableSnapBar' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-snap-bar",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "EnableSnapBar",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-snap-bar-shown",
+   "os": "windows",
+   "category": "Multitasking",
+   "title": "Snap bar at top of screen · Shown",
+   "choice": "Shown",
+   "defaultChoice": "Shown",
+   "description": "Show layouts when dragging to the top on Windows 11 or hide the bar to avoid accidental activation.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'EnableSnapBar' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'EnableSnapBar' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-snap-bar",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "EnableSnapBar",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-snap-flyout-hidden",
+   "os": "windows",
+   "category": "Multitasking",
+   "title": "Snap layouts on maximize hover · Hidden",
+   "choice": "Hidden",
+   "defaultChoice": "Shown",
+   "description": "Show layouts over the maximize button on Windows 11 or hide the popup if you use Win+Z.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'EnableSnapAssistFlyout' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'EnableSnapAssistFlyout' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-snap-flyout",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "EnableSnapAssistFlyout",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-snap-flyout-shown",
+   "os": "windows",
+   "category": "Multitasking",
+   "title": "Snap layouts on maximize hover · Shown",
+   "choice": "Shown",
+   "defaultChoice": "Shown",
+   "description": "Show layouts over the maximize button on Windows 11 or hide the popup if you use Win+Z.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'EnableSnapAssistFlyout' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'EnableSnapAssistFlyout' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-snap-flyout",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "EnableSnapAssistFlyout",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-taskbar-badges-hidden",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "App badges · Hidden",
+   "choice": "Hidden",
+   "defaultChoice": "Shown",
+   "description": "Show unread counts on app icons or hide badges to reduce distractions.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'TaskbarBadges' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'TaskbarBadges' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-badges",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "TaskbarBadges",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-taskbar-badges-shown",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "App badges · Shown",
+   "choice": "Shown",
+   "defaultChoice": "Shown",
+   "description": "Show unread counts on app icons or hide badges to reduce distractions.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'TaskbarBadges' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'TaskbarBadges' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-badges",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "TaskbarBadges",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-clock-seconds-hidden",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "Clock seconds · Hidden",
+   "choice": "Hidden",
+   "defaultChoice": "Hidden",
+   "description": "Show seconds for precise timing on supported Windows 11 builds. Hide them to save power.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'ShowSecondsInSystemClock' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'ShowSecondsInSystemClock' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-clock-seconds",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "ShowSecondsInSystemClock",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-clock-seconds-shown",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "Clock seconds · Shown",
+   "choice": "Shown",
+   "defaultChoice": "Hidden",
+   "description": "Show seconds for precise timing on supported Windows 11 builds. Hide them to save power.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'ShowSecondsInSystemClock' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'ShowSecondsInSystemClock' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-clock-seconds",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "ShowSecondsInSystemClock",
+      "type": "DWord",
+      "original": "0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-taskbar-alignment-center",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "Icon alignment · Center",
+   "choice": "Center",
+   "defaultChoice": "Center",
+   "description": "Choose Left for a fixed Start button position or Center for icons in the middle on Windows 11.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'TaskbarAl' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'TaskbarAl' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-alignment",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "TaskbarAl",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-taskbar-alignment-left",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "Icon alignment · Left",
+   "choice": "Left",
+   "defaultChoice": "Center",
+   "description": "Choose Left for a fixed Start button position or Center for icons in the middle on Windows 11.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'TaskbarAl' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'TaskbarAl' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-alignment",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "TaskbarAl",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-taskbar-monitors-all-displays",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "Show taskbar on · All displays",
+   "choice": "All displays",
+   "defaultChoice": "All displays",
+   "description": "Keep the taskbar within reach on every monitor or free up space on secondary displays.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'MMTaskbarEnabled' -eq 1)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'MMTaskbarEnabled' -Value 1 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-monitors",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "MMTaskbarEnabled",
+      "type": "DWord",
+      "original": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "windows-taskbar-monitors-main-display",
+   "os": "windows",
+   "category": "Taskbar",
+   "title": "Show taskbar on · Main display",
+   "choice": "Main display",
+   "defaultChoice": "All displays",
+   "description": "Keep the taskbar within reach on every monitor or free up space on secondary displays.",
+   "tested": null,
+   "check": "exit [int](-not (((Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -ErrorAction SilentlyContinue).'MMTaskbarEnabled' -eq 0)))",
+   "set": "if (-not (Test-Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced')) { New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Force | Out-Null }; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced' -Name 'MMTaskbarEnabled' -Value 0 -Type DWord -Force",
+   "undo": {
+    "slot": "windows-taskbar-monitors",
+    "registry": [
+     {
+      "path": "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+      "name": "MMTaskbarEnabled",
+      "type": "DWord",
+      "original": "1"
      }
     ]
    }

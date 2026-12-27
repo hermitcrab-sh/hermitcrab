@@ -1,5 +1,6 @@
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Processes;
+using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 
@@ -49,6 +50,8 @@ public sealed class SettingBackend : IBackend
         return result.Failure switch
         {
             CliFailure.None => new ItemResult(item, ItemState.Ok, "The check passed.") { Detail = detail },
+            CliFailure.ExitCode when result.ExitCode == 1 && MachineSetting.Matches(item.Item, context.Target.Os) =>
+                new ItemResult(item, ItemState.Manual, "On the Windows desktop, press Enter and choose Apply as administrator.") { Detail = detail },
             CliFailure.ExitCode => new ItemResult(item, ItemState.Drifted,
                 BackendResults.FirstLine(output) is { Length: > 0 } said
                     ? $"The check exited {result.ExitCode}: {said}"

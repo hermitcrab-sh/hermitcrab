@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Regenerates the tweak catalog the Add item screen offers, src/HermitCrab.Engine/Setup/tweaks.json.
 
-macOS comes from yannbertrand/macos-defaults and Windows from ChrisTitusTech/winutil (both MIT; see tweaks-NOTICE.txt).
+macOS comes from yannbertrand/macos-defaults and Windows from ChrisTitusTech/winutil (both MIT; see tweaks-NOTICE.txt)
+and the per-user preferences in local_windows().
 Whatever lands in the file ends up running on someone's machine, so nothing is copied through on trust: a macOS command
 must be exactly one plain `defaults write` of a scalar, optionally restarting an app (best effort: no app to restart
 isn't a failure), and Windows commands are written
@@ -15,6 +16,7 @@ names the file the previous value is saved in, shared by the tweaks that write t
 
 Needs: gh, signed in. Usage: python3 -I tools/update-tweaks.py   (then review the diff of tweaks.json)
        python3 -I tools/update-tweaks.py --same-sources   regenerates from the commits tweaks.json already records
+       python3 -I tools/update-tweaks.py --local-only     rebuilds just the local pairs without fetching upstream
 """
 import concurrent.futures
 import json
@@ -176,11 +178,77 @@ def windows(sha, skipped):
     return result
 
 
+def local_windows():
+    # Each pair starts with the usual Windows 11 default. Keep the two values independent of
+    # WinUtil's rollback conventions, especially for inverted flags and non-boolean choices.
+    # https://learn.microsoft.com/en-us/windows/apps/develop/settings/settings-common
+    # https://winhance.net/docs/features/customizations/{explorer,theme,taskbar}.html
+    current = r"HKCU:\Software\Microsoft\Windows\CurrentVersion"
+    advanced = current + r"\Explorer\Advanced"
+    personalize = current + r"\Themes\Personalize"
+    result = []
+
+    def pair(category, slug, title, key, name, default, alternative, advice):
+        base = f"windows-{slug}"
+        undo = {"slot": base, "registry": [{"path": key, "name": name, "type": "DWord", "original": str(default[1])}]}
+        for label, value in (default, alternative):
+            registry = [{"Path": key, "Name": name, "Type": "DWord", "Value": str(value)}]
+            result.append({
+                "id": base + "-" + label.lower().replace(" ", "-"),
+                "os": "windows", "category": category, "title": f"{title} · {label}",
+                "choice": label, "defaultChoice": default[0], "description": advice, "tested": None,
+                "check": ps_check(registry, "Value"), "set": ps_set(registry, "Value"), "undo": undo,
+            })
+
+    pair("File Explorer", "file-extensions", "Known file extensions", advanced, "HideFileExt", ("Hidden", 1), ("Shown", 0),
+         "Show extensions to distinguish files like report.pdf and report.exe. Hide them for shorter names.")
+    pair("File Explorer", "full-path", "Title bar path", current + r"\Explorer\CabinetState", "FullPath", ("Folder name", 0), ("Full path", 1),
+         "Show the full path to tell same-named folders apart. Use just the folder name for shorter titles.")
+    pair("File Explorer", "status-bar", "Status bar", advanced, "ShowStatusBar", ("Shown", 1), ("Hidden", 0),
+         "Show file counts and selection details at the bottom of the window or hide the bar for more space.")
+    pair("File Explorer", "item-checkboxes", "Item checkboxes", advanced, "AutoCheckSelect", ("Hidden", 0), ("Shown", 1),
+         "Show checkboxes to select several files without Ctrl. Hide them if you prefer keyboard selection.")
+    pair("File Explorer", "restore-folders", "Restore folders at sign-in", advanced, "PersistBrowsers", ("Off", 0), ("On", 1),
+         "Reopen your previous folders when you sign in or leave this off to start with a clear desktop.")
+    pair("File Explorer", "open-to", "Open File Explorer to", advanced, "LaunchTo", ("Home", 2), ("This PC", 1),
+         "Choose Home for recent files and pinned folders or This PC for drives and storage.")
+    pair("File Explorer", "typing", "Typing in a folder", advanced, "TypeAhead", ("Select item", 0), ("Search", 1),
+         "Select a matching name in the current folder or send what you type to the search box.")
+
+    pair("Appearance", "app-theme", "App theme", personalize, "AppsUseLightTheme", ("Light", 1), ("Dark", 0),
+         "Choose a light or dark background in apps that follow Windows. The taskbar has its own theme.")
+    pair("Appearance", "system-theme", "Windows system theme", personalize, "SystemUsesLightTheme", ("Light", 1), ("Dark", 0),
+         "Use a light or dark Start menu and taskbar independently of your app theme.")
+    pair("Appearance", "transparency", "Transparency effects", personalize, "EnableTransparency", ("On", 1), ("Off", 0),
+         "Turn on for translucent surfaces or off for solid backgrounds with less visual distraction.")
+    pair("Appearance", "accent-borders", "Accent on title bars and borders", r"HKCU:\Software\Microsoft\Windows\DWM", "ColorPrevalence", ("Off", 0), ("On", 1),
+         "Use your accent color to spot the active window or leave borders neutral.")
+
+    pair("Taskbar", "taskbar-alignment", "Icon alignment", advanced, "TaskbarAl", ("Center", 1), ("Left", 0),
+         "Choose Left for a fixed Start button position or Center for icons in the middle on Windows 11.")
+    pair("Taskbar", "taskbar-badges", "App badges", advanced, "TaskbarBadges", ("Shown", 1), ("Hidden", 0),
+         "Show unread counts on app icons or hide badges to reduce distractions.")
+    pair("Taskbar", "taskbar-monitors", "Show taskbar on", advanced, "MMTaskbarEnabled", ("All displays", 1), ("Main display", 0),
+         "Keep the taskbar within reach on every monitor or free up space on secondary displays.")
+    pair("Taskbar", "clock-seconds", "Clock seconds", advanced, "ShowSecondsInSystemClock", ("Hidden", 0), ("Shown", 1),
+         "Show seconds for precise timing on supported Windows 11 builds. Hide them to save power.")
+
+    pair("Multitasking", "snap-assist", "Snap Assist suggestions", advanced, "SnapAssist", ("Shown", 1), ("Hidden", 0),
+         "Suggest windows to fill the remaining space after snapping or hide suggestions to arrange them yourself.")
+    pair("Multitasking", "snap-flyout", "Snap layouts on maximize hover", advanced, "EnableSnapAssistFlyout", ("Shown", 1), ("Hidden", 0),
+         "Show layouts over the maximize button on Windows 11 or hide the popup if you use Win+Z.")
+    pair("Multitasking", "snap-bar", "Snap bar at top of screen", advanced, "EnableSnapBar", ("Shown", 1), ("Hidden", 0),
+         "Show layouts when dragging to the top on Windows 11 or hide the bar to avoid accidental activation.")
+    return result
+
+
 def main():
-    if sys.argv[1:] == ["--same-sources"]:
-        shas = json.loads(OUT.read_text(encoding="utf-8"))["sources"]
+    local_only = sys.argv[1:] == ["--local-only"]
+    if local_only or sys.argv[1:] == ["--same-sources"]:
+        previous = json.loads(OUT.read_text(encoding="utf-8"))
+        shas = previous["sources"]
     elif sys.argv[1:]:
-        sys.exit("usage: update-tweaks.py [--same-sources]")
+        sys.exit("usage: update-tweaks.py [--same-sources | --local-only]")
     else:
         shas = {MACOS: head(MACOS), WINUTIL: head(WINUTIL)}
 
@@ -189,7 +257,9 @@ def main():
             return 0
 
     skipped = Count()
-    tweaks = sorted(macos(shas[MACOS], skipped) + windows(shas[WINUTIL], skipped), key=lambda t: (t["os"], t["category"], t["title"]))
+    imported = ([t for t in previous["tweaks"] if "defaultChoice" not in t] if local_only
+                else macos(shas[MACOS], skipped) + windows(shas[WINUTIL], skipped))
+    tweaks = sorted(imported + local_windows(), key=lambda t: (t["os"], t["category"], t["title"]))
     ids = [t["id"] for t in tweaks]
     if len(ids) != len(set(ids)):
         sys.exit(f"duplicate ids: {sorted({i for i in ids if ids.count(i) > 1})}")

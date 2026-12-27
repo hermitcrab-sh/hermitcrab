@@ -33,6 +33,8 @@ public sealed partial class ShellViewModel
     /// <see cref="AskUndoAsync"/>'s yes calls it.</summary>
     public Action<UndoPlan>? Undo { get; set; }
 
+    public Func<SpecItem, bool, Task<MachineSettingPlan>>? PlanMachineSetting { get; set; }
+
     /// <summary>Opens the Add screen to find this OS's package for another OS's
     /// (<see cref="Setup.AddItemViewModel.FindCounterpartAsync"/>). Null when the host can't.</summary>
     public Action<ForeignPackage>? FindCounterpart { get; set; }
@@ -72,7 +74,12 @@ public sealed partial class ShellViewModel
         // Only a fix the plan has worked out: one it refuses (no script installs it) or is still working out does
         // nothing yet, and pane [4]'s fix line says which.
         var planned = s.Detail.Item == item && s.Detail.FixActions is { Count: > 0 };
-        if (item.IsFixable && planned)
+        if (PlanMachineSetting is not null && MachineSetting.Matches(item.Item.Item, s.Os))
+        {
+            actions.Add(new("a", "Apply as administrator…", () => AskMachineSettingAsync(item, undo: false)));
+            actions.Add(new("u", "Undo as administrator…", () => AskMachineSettingAsync(item, undo: true)));
+        }
+        else if (item.IsFixable && planned)
         {
             var how = s.Detail.Item == item && s.Detail.FixPath is { } path ? path : "through chezmoi apply";
             actions.Add(new("f", $"{(item.Result?.State == ItemState.Missing ? "Fix (install)" : "Fix")} · {how}",
@@ -283,6 +290,32 @@ public sealed partial class ShellViewModel
             Commands = [.. plan.Commands.Select(c => c.Display)],
             Footer = RunsInPane ? "Runs in a pane here; it may ask for a password." : "Runs in the terminal; it may ask for a password.",
             Details = plan.Notes,
+        });
+    }
+
+    private async Task AskMachineSettingAsync(ItemViewModel item, bool undo)
+    {
+        var plan = await PlanMachineSetting!(item.Item.Item, undo);
+        if (plan.Execute is not { } execute || plan.Command is not { } command)
+        {
+            Status.Message = plan.What;
+            return;
+        }
+
+        var verb = undo ? "Undo" : "Apply";
+        Ask(new Question($"{verb} for all users?", plan.What, undo ? "undo" : "apply", async () =>
+        {
+            var result = await execute();
+            if (result.Ok)
+            {
+                await Status.CheckAsync([item]);
+            }
+
+            Status.Message = result.Problem ?? result.Summary;
+        })
+        {
+            Commands = [command],
+            Footer = "Windows may ask for administrator approval. This affects all users.",
         });
     }
 

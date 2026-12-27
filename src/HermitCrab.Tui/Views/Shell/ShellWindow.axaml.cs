@@ -266,6 +266,7 @@ public sealed partial class ShellWindow : Window
             // the screen offers to take the item out of the spec too (or, without the pane, in the plain terminal).
             Uninstall = plan => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(Uninstall: plan, ConfirmedByPerson: true), $"Uninstall {plan.ItemId}", $"Uninstalling {plan.ItemId}")),
             // Undoing a setting goes the same way.
+            PlanMachineSetting = (item, undo) => MachineSetting.PlanAsync(transport, workspace.Context.Target, item, undo),
             PlanUndo = item => SettingUndo.PlanAsync(transport, workspace.Context.Target, item),
             Undo = plan => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(Undo: plan, ConfirmedByPerson: true), $"Undo {plan.ItemId}", $"Undoing {plan.ItemId}")),
             SetUpOnePassword = OnePassword.Supported(workspace.Context.Target) ? () => StartOnePassword() : null,
