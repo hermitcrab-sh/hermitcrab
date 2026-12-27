@@ -554,9 +554,16 @@ public sealed partial class AddItemViewModel
         }
 
         var package = new PackageAddition(hit, where) { Note = Note, Version = Version, Stage = stage };
-        return AddsPair && Pair is { Destination: { } pairWhere } pair
+        var result = AddsPair && Pair is { Destination: { } pairWhere } pair
             ? await _actions.AddPackagesAsync([package, new PackageAddition(pair.Hit, pairWhere) { Note = Note, Stage = stage }])
             : await _actions.AddPackagesAsync([package]);
+        if (result.Ok && Original is { } original)
+        {
+            // What's next counts what's left without looking anything up.
+            await _actions.CounterpartCache.SaveAsync([(original.Package, hit.Ref)]);
+        }
+
+        return result;
     }
 
     /// <summary>Search for <paramref name="query"/> once typing pauses, replacing what an earlier query found. Each

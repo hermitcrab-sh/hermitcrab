@@ -31,9 +31,15 @@ public sealed class CounterpartMenuTests
         }
     }
 
-    private static async Task<Rig> Build(CatalogItem item, bool hooks = true)
+    private static CatalogItem Firefox(params TargetOs[] os) =>
+        new(new SpecItem("Mozilla.Firefox", ItemKind.Package) { Backend = PackageBackend.Winget, Os = os }, new NativeEntry("Mozilla.Firefox") { Subtype = "WinGetPackage" })
+        {
+            InSpec = os.Length > 0,
+        };
+
+    private static async Task<Rig> Build(CatalogItem item, bool hooks = true, params CatalogItem[] more)
     {
-        var status = StatusRig.Build(items: [item, StatusRig.Git]);
+        var status = StatusRig.Build(items: [item, StatusRig.Git, .. more]);
         await status.Status.CheckAsync();
         var shell = new ShellViewModel(status.Status, () => { });
         List<ForeignPackage> found = [];
@@ -102,11 +108,43 @@ public sealed class CounterpartMenuTests
     }
 
     [TestMethod]
+    public async Task E_finds_them_all_from_the_menu_and_the_status_screen_counting_only_the_unmarked()
+    {
+        var rig = await Build(PowerToys(), true, Firefox());
+        var opened = 0;
+        rig.Shell.FindAllCounterparts = () => opened++;
+
+        await rig.Press(Enter);
+
+        rig.Shell.Menu!.Actions.Select(a => (a.Key, a.Label)).Should().Contain(("E", "Find macOS packages for all 2…"));
+        await rig.Press(KeyPress.Of('E'));
+        opened.Should().Be(1);
+        await rig.Press(KeyPress.Of('E'));
+        opened.Should().Be(2, "E on the status screen too");
+
+        // With one left, e does it: the menu doesn't offer all of one. The status screen's E still finds it.
+        var one = await Build(PowerToys(), true, Firefox(TargetOs.Windows));
+        one.Shell.FindAllCounterparts = () => opened++;
+        one.Shell.CounterpartsToFind.Should().Be(1);
+        await one.Press(Enter);
+        one.Shell.Menu!.Actions.Select(a => a.Key).Should().NotContain("E");
+
+        // Once the host has read what's left (the repo lists both counterparts already), neither offers it.
+        var done = await Build(PowerToys(), true, Firefox());
+        done.Shell.FindAllCounterparts = () => opened++;
+        done.Shell.CounterpartsLeft = 0;
+        await done.Press(Enter);
+        done.Shell.Menu!.Actions.Select(a => a.Key).Should().NotContain("E");
+        await done.Press(KeyPress.Named(KeyName.Escape), KeyPress.Of('E'));
+        opened.Should().Be(2, "E on the status screen does nothing with none left");
+    }
+
+    [TestMethod]
     public async Task This_oses_own_package_has_neither_and_neither_does_a_host_without_the_hooks()
     {
         var own = await Build(StatusRig.Ghostty);
         await own.Press(Enter);
-        own.Shell.Menu!.Actions.Select(a => a.Key).Should().NotContain(["e", "n"]);
+        own.Shell.Menu!.Actions.Select(a => a.Key).Should().NotContain(["e", "n", "E"]);
 
         var bare = await Build(PowerToys(), hooks: false);
         await bare.Press(Enter);

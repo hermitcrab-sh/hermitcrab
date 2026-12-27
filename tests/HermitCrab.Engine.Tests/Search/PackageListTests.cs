@@ -380,6 +380,48 @@ public sealed class PackageListTests
         (await PackageMatcher.MatchAsync(unavailable, "zoxide")).Clear!.Id.Should().Be("zoxide", "a source that isn't on this machine can't have had a match");
     }
 
+    [TestMethod]
+    public async Task With_this_OSs_package_manager_missing_a_clear_match_is_still_chosen_but_finding_nothing_proves_nothing()
+    {
+        const string missing = "winget isn't installed here (App Installer, from the Microsoft Store).";
+        var search = new PackageSearch([new Answers(SourceResult.Unavailable("WinGet", missing)), new ByName("mise", q => q == "zoxide" ? [Mise("zoxide")] : [])], []);
+
+        var found = await PackageMatcher.MatchAsync(search, "zoxide");
+        var none = await PackageMatcher.MatchAsync(search, "tmux");
+
+        found.Clear!.Id.Should().Be("zoxide", "mise answered, and its one exact match is still clear");
+        found.Complete.Should().BeFalse();
+        found.Note.Should().Be(missing, "the source says why, in its own words");
+        none.Candidates.Should().BeEmpty();
+        none.Complete.Should().BeFalse("WinGet wasn't asked, so it may have one");
+        none.Note.Should().Be(missing);
+    }
+
+    [TestMethod]
+    public async Task With_only_mise_missing_finding_nothing_is_still_complete()
+    {
+        var search = new PackageSearch([new ByName("Homebrew", _ => []), new Answers(SourceResult.Unavailable("mise", "mise isn't installed here."))], []);
+
+        var match = await PackageMatcher.MatchAsync(search, "tmux");
+
+        match.Candidates.Should().BeEmpty();
+        match.Complete.Should().BeTrue("many machines have no mise, and that says nothing about Homebrew's packages");
+        match.Note.Should().BeNull();
+    }
+
+    [TestMethod]
+    public async Task A_name_too_short_to_search_is_never_complete()
+    {
+        var brew = new ByName("Homebrew", _ => []);
+        var search = new PackageSearch([brew], []);
+
+        var match = await PackageMatcher.MatchAsync(search, "r");
+
+        match.Complete.Should().BeFalse("nothing was searched, so nothing found proves nothing");
+        match.Note.Should().Be("Too short to search: at least 2 letters.");
+        brew.Queries.Should().BeEmpty();
+    }
+
     private sealed class Answers(SourceResult answer) : IPackageSource
     {
         public string Name => answer.Source;

@@ -57,6 +57,9 @@ public sealed partial class ShellWindow : Window
     private GuideViewModel? _guide;
     private AddItemViewModel? _addItem;
     private string? _afterLoad;
+
+    // What's next's step for another OS's packages is put aside once its review has been opened.
+    private bool _counterpartsAside;
     private bool _guideAfterLoad;
 
     // The item the person just uninstalled in the plain terminal: the first status screen offers to take it out of the
@@ -165,6 +168,8 @@ public sealed partial class ShellWindow : Window
 
     private async Task LoadAsync()
     {
+        // A reload (a mark, an add, a leave-out) keeps the selection on the item it was on, when that's still there.
+        var selected = _shell?.Status.SelectedItem?.Id;
         _failed = null;
         _welcome = null;
         _shell = null;
@@ -253,6 +258,7 @@ public sealed partial class ShellWindow : Window
             OpenAddItem = () => OpenAddItem(actions),
             RemoveItem = item => RemoveAsync(actions, item),
             FindCounterpart = foreign => OpenCounterpart(actions, foreign),
+            FindAllCounterparts = () => OpenAllCounterparts(actions),
             MarkNoCounterpart = (foreign, mark) => MarkNoCounterpartAsync(actions, foreign, mark),
             // An uninstall can ask for a password: it runs in the terminal pane, where the person answers it, and then
             // the screen offers to take the item out of the spec too (or, without the pane, in the plain terminal).
@@ -302,6 +308,11 @@ public sealed partial class ShellWindow : Window
         }
 
         Present(shell);
+        if (selected is not null && status.Find(selected) is { } same)
+        {
+            status.Select(same);
+        }
+
         if (_offerRemove is { } uninstalled)
         {
             _offerRemove = null;
@@ -318,7 +329,7 @@ public sealed partial class ShellWindow : Window
             await RunGuardedAsync(() => shell.ShowSpecAsync(edited));
         }
 
-        _ = RunGuardedAsync(async () => shell.NextSteps = await WhatsNext.LoadAsync(actions));
+        _ = RunGuardedAsync(() => RefreshNextStepsAsync(shell, actions));
         if (TuiHost.OpenSettings)
         {
             TuiHost.OpenSettings = false;
@@ -377,11 +388,20 @@ public sealed partial class ShellWindow : Window
         if (_shell is { } shell)
         {
             shell.Status.Message = message ?? shell.Status.Message;
-            _ = RunGuardedAsync(async () => shell.NextSteps = await WhatsNext.LoadAsync(actions));
+            _ = RunGuardedAsync(() => RefreshNextStepsAsync(shell, actions));
         }
 
         Redraw();
         FollowFocus();
+    }
+
+    /// <summary>What's next, and how many of another OS's packages are left for the Enter menu's and E's count: worked
+    /// out once, from the counterpart cache, for both.</summary>
+    private async Task RefreshNextStepsAsync(ShellViewModel shell, RepoActions actions)
+    {
+        var left = await actions.CounterpartsLeftAsync();
+        shell.CounterpartsLeft = left;
+        shell.NextSteps = await WhatsNext.LoadAsync(actions, counterpartsLeft: _counterpartsAside ? 0 : left);
     }
 
     /// <summary>The list is fixed per load, so a package taken out of the repo means loading it again.</summary>
@@ -474,6 +494,21 @@ public sealed partial class ShellWindow : Window
         var form = new AddItemViewModel(actions, FinishAddItem);
         ShowAddItem(form);
         _ = RunGuardedAsync(() => form.FindCounterpartAsync(foreign));
+    }
+
+    /// <summary>The Add screen's review of every one of the repo's packages for another OS. Once it's been opened, What's
+    /// next stops offering it until HermitCrab starts again; E and the Enter menu still open it.</summary>
+    private void OpenAllCounterparts(RepoActions actions)
+    {
+        _counterpartsAside = true;
+        if (_shell is { NextSteps: { } steps } shell)
+        {
+            shell.NextSteps = steps.Where(s => s.Key != "E").ToList() is { Count: > 0 } rest ? rest : null;
+        }
+
+        var form = new AddItemViewModel(actions, FinishAddItem);
+        ShowAddItem(form);
+        _ = RunGuardedAsync(form.FindAllCounterpartsAsync);
     }
 
     /// <summary>A mark is the item's os list in hermitcrab.yaml, which the items are read from per load.</summary>
@@ -1035,6 +1070,18 @@ public sealed partial class ShellWindow : Window
         else if (key.Char == 'P')
         {
             list.ToggleAllPairs();
+        }
+        else if (key.Char == 'n')
+        {
+            list.ToggleMark();
+        }
+        else if (key.Char == 'N')
+        {
+            list.MarkAllNotFound();
+        }
+        else if (key.Char == 'r')
+        {
+            _ = RunGuardedAsync(list.LookAgainAsync);
         }
         else if (key.Char == 'a')
         {

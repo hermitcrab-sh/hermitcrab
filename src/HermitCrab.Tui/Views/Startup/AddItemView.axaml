@@ -205,7 +205,7 @@
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="su:PackageListRow">
                 <StackPanel Orientation="Horizontal">
-                  <TextBlock Width="16" Margin="0,0,1,0" TextTrimming="CharacterEllipsis" Text="{Binding Name}" />
+                  <TextBlock Width="16" Margin="0,0,1,0" TextTrimming="CharacterEllipsis" Text="{Binding Label}" />
                   <TextBlock Width="23" Margin="0,0,1,0" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Hc.Accent100}" Text="{Binding MatchText}" />
                   <TextBlock Width="16" Margin="0,0,1,0" Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding SourceText}" />
                   <TextBlock Classes="state" Classes.ok="{Binding IsReady}" Classes.trouble="{Binding IsTrouble}" Classes.open="{Binding IsOpen}"

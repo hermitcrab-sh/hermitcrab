@@ -189,4 +189,19 @@ Windows. The same goes for a WinGet package on a Mac or Linux. Each one can have
 - **Look again:** once it's marked, `↵` then `n` takes the mark off: `os` goes, and the entry too when the mark was all
   it held, leaving the file as it was. `e` still finds a version by hand without taking the mark off first.
 
+### All of them at once
+
+With more than one, `↵` then `E` (**Find Windows packages for all 64…**), or `E` on the status screen, opens one review of
+them all; What's next offers it too, with the real count, until you've opened it. Packages marked as having no Windows
+version aren't looked up, nor ones whose Windows package the repo has already; the first line says how many it skipped.
+Each row looks up its package as it can, all at once, and shows what it found: **ready** (picked, because pairing is sure
+of it), **needs a choice** (the name search found something, and nothing is picked for you), **not found**, or
+**couldn't look** (offline, or a search that failed). The ones that couldn't look go together at the end, and never count
+as not found: `r` looks again for all of them, `↵` for one.
+
+On a row, `↵` chooses or changes its match, `e` edits the name it searches for, `x` leaves it out and `n` marks it as having
+no Windows version; `N` marks every row not found. Nothing is written until `a`, which adds the ready ones and writes the
+marks in one go, each in the file for its original's machines, and says how many were found and not found. `esc` closes
+without writing anything.
+
 A Mac App Store app, a tap, or a cask on Linux (which Homebrew checks there) isn't offered any of this.

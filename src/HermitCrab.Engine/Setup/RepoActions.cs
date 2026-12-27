@@ -801,11 +801,14 @@ public sealed partial class RepoActions(Workspace workspace)
     /// </summary>
     /// <param name="additions">What to add, in the order it's written.</param>
     /// <param name="ct">Cancels the reads; once writing starts it finishes.</param>
-    public async Task<SetupResult> AddPackagesAsync(IReadOnlyList<PackageAddition> additions, CancellationToken ct = default)
+    /// <param name="marks">Another OS's packages to mark as having no version for this one in the same go
+    /// (<see cref="MarkNoCounterpartAsync"/>): written with the rest, or not at all.</param>
+    public async Task<SetupResult> AddPackagesAsync(IReadOnlyList<PackageAddition> additions, CancellationToken ct = default, IReadOnlyList<ForeignPackage>? marks = null)
     {
+        marks ??= [];
         if (additions.Count == 0)
         {
-            return new SetupResult("There's nothing to add.");
+            return marks.Count > 0 ? await MarkNoCounterpartAsync(marks, ct).ConfigureAwait(false) : new SetupResult("There's nothing to add.");
         }
 
         var versions = new List<string>();
@@ -869,6 +872,17 @@ public sealed partial class RepoActions(Workspace workspace)
             withStages += stage is not null ? 1 : 0;
         }
 
+        if (marks.Count > 0)
+        {
+            var (marked, unmarkable) = WithMarks(spec ?? await Context.Transport.ReadFileAsync(specPath, ct).ConfigureAwait(false) ?? "items: []\n", marks, TargetOs);
+            if (unmarkable is not null)
+            {
+                return new SetupResult(unmarkable);
+            }
+
+            spec = marked;
+        }
+
         // Each package's own entry is the first thing its writer reports; anything after it, and mise itself in the
         // package file, is what it also needed. A file one package changes is what the next one reads (Pending).
         var writes = new List<(string Path, string Text)>();
@@ -923,7 +937,8 @@ public sealed partial class RepoActions(Workspace workspace)
             await Context.Transport.WriteFileAsync(specPath, spec, ct).ConfigureAwait(false);
         }
 
-        return new SetupResult(null, AddedSummary(additions, versions, (withNotes, withStages), extras, notesLeftOut, TargetOs));
+        var summary = AddedSummary(additions, versions, (withNotes, withStages), extras, notesLeftOut, TargetOs);
+        return new SetupResult(null, marks.Count > 0 ? $"{summary} {MarkedSummary(marks, TargetOs)}" : summary);
     }
 
     // "Added brew "ripgrep" to Brewfile." for one; "Added 3 packages: brew "ripgrep", cask "firefox" to Brewfile;
