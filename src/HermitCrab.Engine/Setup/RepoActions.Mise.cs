@@ -10,7 +10,9 @@ namespace HermitCrab.Engine.Setup;
 /// <summary>What installing mise adds to one file of the spec repo.</summary>
 /// <param name="File">The file, as the repo names it: <c>Brewfile</c>, <c>.chezmoiscripts/…</c>.</param>
 /// <param name="Line">The line it gets (<c>brew "mise"</c>), or what the new file is.</param>
-public sealed record MiseAddition(string File, string Line);
+/// <param name="Replaces">The file is a script an earlier HermitCrab wrote, which this replaces: <paramref name="Line"/>
+/// says with what.</param>
+public sealed record MiseAddition(string File, string Line, bool Replaces = false);
 
 /// <summary>What Install mise would do, worked out before anything is written.</summary>
 /// <param name="Additions">What goes into the spec repo; none when mise is in it already.</param>
@@ -27,7 +29,7 @@ public sealed partial class RepoActions
     /// <summary>What adding mise to the spec and installing it would do, without doing any of it.</summary>
     public async Task<MiseOffer> OfferMiseAsync(CancellationToken ct = default)
     {
-        var (writes, problem) = await MiseWritesAsync(ct).ConfigureAwait(false);
+        var (writes, problem, replaced) = await MiseWritesAsync(ct).ConfigureAwait(false);
         if (problem is not null)
         {
             return new MiseOffer([], [], problem);
@@ -36,6 +38,12 @@ public sealed partial class RepoActions
         var additions = new List<MiseAddition>();
         foreach (var (path, text) in writes)
         {
+            if (path == replaced)
+            {
+                additions.Add(new MiseAddition(Relative(path), ReplacedLine, Replaces: true));
+                continue;
+            }
+
             var before = await Context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false);
             var added = (before is not null && text.StartsWith(before, StringComparison.Ordinal) ? text[before.Length..] : text).Trim();
             var file = Relative(path);
@@ -54,7 +62,7 @@ public sealed partial class RepoActions
     /// from. Nothing already there is changed; with mise in the spec already, nothing is written.</summary>
     public async Task<SetupResult> AddMiseAsync(CancellationToken ct = default)
     {
-        var (writes, problem) = await MiseWritesAsync(ct).ConfigureAwait(false);
+        var (writes, problem, replaced) = await MiseWritesAsync(ct).ConfigureAwait(false);
         if (problem is not null)
         {
             return new SetupResult(problem);
@@ -65,12 +73,26 @@ public sealed partial class RepoActions
             await Context.Transport.WriteFileAsync(path, text, ct).ConfigureAwait(false);
         }
 
-        return new SetupResult(null, writes.Count == 0
-            ? "mise is in the spec already."
-            : $"Added mise to the spec: {string.Join(", ", writes.Select(w => Relative(w.Path)))}.");
+        var added = writes.Where(w => w.Path != replaced).Select(w => Relative(w.Path)).ToList();
+        var said = new List<string>();
+        if (added.Count > 0)
+        {
+            said.Add($"Added mise to the spec: {string.Join(", ", added)}.");
+        }
+
+        if (replaced is not null)
+        {
+            said.Add($"Replaced {Relative(replaced)}, {ReplacedLine}. It isn't committed: save the repo to keep it.");
+        }
+
+        return new SetupResult(null, said.Count == 0 ? "mise is in the spec already." : string.Join(" ", said));
     }
 
-    private async Task<(List<(string Path, string Text)> Writes, string? Problem)> MiseWritesAsync(CancellationToken ct)
+    // What an earlier HermitCrab's Windows mise script is replaced with, for the offer and the summary.
+    private const string ReplacedLine = "an earlier HermitCrab's script; the current one also finds mise where WinGet puts it without an administrator";
+
+    // Replaced: the Windows mise script, when it is exactly one an earlier HermitCrab wrote and so gets the current one.
+    private async Task<(List<(string Path, string Text)> Writes, string? Problem, string? Replaced)> MiseWritesAsync(CancellationToken ct)
     {
         var writes = new List<(string, string)>();
         var also = new List<string>();
@@ -87,12 +109,31 @@ public sealed partial class RepoActions
 
         // On Windows mise isn't in the WinGet configuration (InstallTool.WingetByScript): mise's own script installs it,
         // and that script renders only beside a mise config.
+        string? replaced = null;
         if (problem is null && Context.Target.Os == TargetOs.Windows)
         {
             problem = await AddMiseScriptAsync(writes, also, ct).ConfigureAwait(false);
+            replaced = problem is null ? await ReplaceEarlierMiseScriptAsync(writes, ct).ConfigureAwait(false) : null;
         }
 
-        return (writes, problem);
+        return (writes, problem, replaced);
+    }
+
+    // An earlier HermitCrab's Windows mise script looked for mise only where it had put it, and fails on a machine where
+    // WinGet couldn't link mise into its Links folder. Exactly that text is HermitCrab's own, so it gets the current one;
+    // a script a person changed is theirs, and is left (MiseInstall still tries once more with a new shell's PATH).
+    private async Task<string?> ReplaceEarlierMiseScriptAsync(List<(string Path, string Text)> writes, CancellationToken ct)
+    {
+        var path = BackendResults.Combine(Context.SourceDirectory, RepoSetup.MiseScriptName + ".ps1.tmpl", Context.Target);
+        if (Pending(writes, path) is not null
+            || await Context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false) is not { } text
+            || !RepoSetup.IsEarlierMiseWindowsScript(text))
+        {
+            return null;
+        }
+
+        Put(writes, path, RepoSetup.Lf(RepoSetup.MiseWindowsScript));
+        return path;
     }
 
     private async Task<string?> AddMiseScriptAsync(List<(string, string)> writes, List<string> also, CancellationToken ct)

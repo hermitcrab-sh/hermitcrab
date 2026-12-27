@@ -224,7 +224,8 @@ Adding writes everything the choice needs, worked out and checked before anythin
 - and fnm or mise themselves in the Brewfile (`brew "fnm"`) or the WinGet configuration (`Schniz.fnm`): this
   OS's file, created with its install script and `.chezmoiignore` line when the repo has none, and the other OS's when
   the repo has it. On Windows mise isn't put in the WinGet configuration: mise's own script installs it with a plain
-  `winget install --id jdx.mise` when it isn't there. Its package depends on the Visual C++ redistributable
+  `winget install --id jdx.mise` when it isn't there, after looking on the registry's PATH as well as WinGet's Links
+  folder (without an administrator, WinGet puts mise in its package's own folder and that on the PATH). Its package depends on the Visual C++ redistributable
   (`Microsoft.VCRedist.2015+.x64`, in winget-pkgs' `jdx.mise` 2026.12.0 manifest), and inside `winget configure` that
   failed on two fresh Windows Server 2025 VMs with 0x8A150110, `APPINSTALLER_CLI_ERROR_INSTALL_DEPENDENCIES` ("Failed to
   install package dependencies"), while a plain `winget install` worked. A repo that already lists `jdx.mise` in its

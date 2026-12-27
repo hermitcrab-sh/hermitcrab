@@ -33,9 +33,12 @@ public sealed partial class ShellViewModel
         }
 
         var install = InstallMise!;
-        var adds = offer.Additions.Select(a => $"{a.File}: {a.Line}").ToList();
-        Ask(new Question(offer.InSpec ? "Install mise?" : "Add mise to your spec and install it?",
-            offer.InSpec ? "mise is in your spec already; nothing is added." : $"Adds {adds[0]}", "install", () => install(offer))
+        // An earlier HermitCrab's script that is replaced isn't something added.
+        var adds = offer.Additions.Select(a => $"{(a.Replaces ? "replaces" : "adds")} {a.File}: {a.Line}").ToList();
+        var title = offer.InSpec ? "Install mise?"
+            : offer.Additions.All(a => a.Replaces) ? "Update mise's install script and install mise?" : "Add mise to your spec and install it?";
+        Ask(new Question(title,
+            offer.InSpec ? "mise is in your spec already; nothing is added." : char.ToUpperInvariant(adds[0][0]) + adds[0][1..], "install", () => install(offer))
         {
             Commands = offer.Commands,
             Footer = (RunsInPane, offer.InSpec) switch
@@ -45,7 +48,7 @@ public sealed partial class ShellViewModel
                 (false, true) => "Runs in the terminal, then back to Settings.",
                 (false, false) => "Runs in the terminal; save the repo to keep it.",
             },
-            Details = [.. adds.Skip(1).Select(a => $"Also adds {a}")],
+            Details = [.. adds.Skip(1).Select(a => $"Also {a}")],
         });
     }
 }

@@ -82,6 +82,19 @@ install script and a config for it to render beside, since `jdx.mise` fails insi
 fix of that one item in the terminal pane, as **Set up this machine** does ([Where commands run](/docs/setup/#where-commands-run)),
 and comes back to Settings so the backends are found afresh. It asks first, showing each file it will add or change and the exact commands.
 
+On Windows, without an administrator or Developer Mode, WinGet can't link mise into `%LOCALAPPDATA%\Microsoft\WinGet\Links`;
+it puts the package's own folder (`WinGet\Packages\jdx.mise_…\mise\bin`) on the user's PATH in the registry instead,
+which a script already running doesn't see. So mise's script looks in `~\.local\bin`, the Links folder and the
+registry's Machine and User PATH (expanded, after the script's own PATH) before it decides to install, and again
+after. winget's exit code counts only when mise still isn't found: a second run's `winget install` exits
+-1978335189 (nothing newer to install), which is no failure once mise is found. If WinGet says mise is installed and
+it still can't be found, the script says so, lists every folder it looked in, and fails. A repo whose script is exactly
+one an earlier HermitCrab wrote gets the current one when **i** installs mise, uncommitted, and the question says so; a
+script someone changed is left alone. Either way, when the apply fails but mise is then found on the PATH a new shell
+gets, the apply runs once more with that PATH, once only, and a failure with mise there says its tools failed rather
+than that mise wasn't installed. fnm's toolchain script, the other tool WinGet installs as a portable package, reads
+the registry's PATH the same way before it gives up, and HermitCrab's own checks look in both packages' folders too.
+
 ## Item states
 
 Every item ends in one of six states:
