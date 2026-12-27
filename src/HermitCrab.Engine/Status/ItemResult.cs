@@ -138,9 +138,14 @@ public sealed record PackageVersion(string Installed, string? Newest, bool Updat
     /// <summary>Pinned in the package manager, so an upgrade would leave it where it is.</summary>
     public bool Pinned { get; init; }
 
-    /// <summary>The app updates itself (a cask with <c>auto_updates</c>): <see cref="Installed"/> is the version the
-    /// package manager installed, which the app may have moved past, so it isn't counted as outdated.</summary>
+    /// <summary>The app updates itself (a cask with <c>auto_updates</c>). <see cref="Installed"/> is the app's own
+    /// version when <see cref="Recorded"/> is set; otherwise it's the version the package manager installed, which the
+    /// app may have moved past.</summary>
     public bool UpdatesItself { get; init; }
+
+    /// <summary>The version the package manager recorded when it installed the app, set only when
+    /// <see cref="Installed"/> was read from the app itself.</summary>
+    public string? Recorded { get; init; }
 
     /// <summary>Whose index <see cref="Newest"/> comes from: <c>Homebrew</c>, <c>winget</c>.</summary>
     public string Index { get; init; } = "";

@@ -269,6 +269,9 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
                 { UpdateAvailable: true } when spec.Backend == PackageBackend.Brew =>
                     $"{version.Newest} · update available; HermitCrab doesn't update packages (the install script it writes runs brew bundle --no-upgrade)",
                 { UpdateAvailable: true } => $"{version.Newest} · update available",
+                { UpdatesItself: true, Recorded: null } when version.Newest != version.Installed =>
+                    $"{version.Newest} · the app updates itself, so {version.Index} can't say if it's up to date",
+                { UpdatesItself: true } when version.Newest != version.Installed => version.Newest,
                 _ => $"{version.Newest} · up to date",
             }));
         }
@@ -337,9 +340,14 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
     // installed · newest · as of: what the package manager said, and how fresh its idea of "newest" is.
     private void AddVersions(List<(string, string)> facts, PackageVersion version)
     {
-        facts.Add(("installed", version.UpdatesItself
-            ? $"{version.Installed} (as {version.Index} installed it; the app updates itself)"
-            : version.Installed));
+        facts.Add(("installed", version switch
+        {
+            { Recorded: { } recorded } when recorded != version.Installed =>
+                $"{version.Installed} (the app updates itself; {version.Index} installed {recorded})",
+            { Recorded: not null } => $"{version.Installed} (the app updates itself)",
+            { UpdatesItself: true } => $"{version.Installed} (as {version.Index} installed it; the app updates itself)",
+            _ => version.Installed,
+        }));
         facts.Add(("newest", version switch
         {
             { Newest: null, Index: "mise" } => "unknown: mise outdated didn't answer",

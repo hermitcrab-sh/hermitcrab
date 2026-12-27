@@ -131,6 +131,11 @@ internal static class StatusCommand
                 }
 
                 json.WriteBoolean("updateAvailable", version.UpdateAvailable);
+                json.WriteBoolean("updatesItself", version.UpdatesItself);
+                if (version.Recorded is { } recorded)
+                {
+                    json.WriteString("recorded", recorded);
+                }
             }
 
             json.WriteEndObject();

@@ -71,6 +71,53 @@ public sealed class BrewVersionsTests
         version.Installed.Should().Be("1.2.10,4751581200121856");
     }
 
+    // version, bundle_short_version and bundle_version of the first three are what brew info printed on a Mac with those
+    // apps on 2026-12-26 (Homebrew 7.0.22); Homebrew hadn't installed them, so "installed" and "outdated" are made up.
+    // The rest are constructed.
+    [TestMethod]
+    [DataRow("1.4.0", "1.3.1", "15212", "1.2.0", true, "1.3.1", DisplayName = "ghostty: moved on from the record, still behind")]
+    [DataRow("8.12.50", "8.12.50", "8.12.50", "8.11.0", false, "8.12.50", DisplayName = "1password: updated itself to the newest")]
+    [DataRow("1.101.68.0,201.68", "151.1.93.136", "193.136", "1.90.0.0,190.0", false, "151.1.93.136", DisplayName = "brave-browser: numbered unlike its cask")]
+    [DataRow("1.5.3,6604", "1.5.3", "6604", "1.2.0,4751", false, "1.5.3,6604", DisplayName = "version,build is the newest")]
+    [DataRow("27.1.0-58756", "27.1.0", "58756", "26.0.0-57000", false, "27.1.0-58756", DisplayName = "version-build is the newest")]
+    [DataRow("6604", "0.0", "6604", "4751", false, "6604", DisplayName = "a build alone that is the newest")]
+    [DataRow("1.5.3,6604", "1.2.0", "4751", "1.2.0,4751", true, "1.2.0,4751", DisplayName = "still what Homebrew installed")]
+    [DataRow("1.5.3,6604", "1.5.3", "6500", "1.2.0,4751", true, "1.5.3", DisplayName = "the newest version but an older build isn't the newest")]
+    public void A_self_updating_apps_version_is_read_from_the_app(
+        string newest, string shortVersion, string build, string recorded, bool outdated, string installed)
+    {
+        SelfUpdating(newest, $"\"{shortVersion}\"", $"\"{build}\"", recorded, outdated).Should().BeEquivalentTo(
+            new PackageVersion(installed, newest, outdated) { Index = "Homebrew", UpdatesItself = true, Recorded = recorded });
+    }
+
+    [TestMethod]
+    [DataRow("null", "null", """{"app":["Some.app"]}""", DisplayName = "the app isn't where the cask puts it")]
+    [DataRow("\"0.0\"", "\"0\"", """{"app":["Some.app"]}""", DisplayName = "placeholder versions")]
+    [DataRow("null", "\"15212\"", """{"app":["Some.app"]}""", DisplayName = "only a build, which isn't the cask's version")]
+    [DataRow("\"3.0\"", "\"300\"", """{"app":["Some.app"]},{"app":["Other.app"]}""", DisplayName = "two apps")]
+    [DataRow("\"3.0\"", "\"300\"", """{"pkg":["Some.pkg"]}""", DisplayName = "no app")]
+    public void Without_one_apps_version_homebrews_record_is_all_there_is(string shortVersion, string build, string artifacts)
+    {
+        SelfUpdating("3.0", shortVersion, build, "1.0", false, artifacts).Should().BeEquivalentTo(
+            new PackageVersion("1.0", "3.0", false) { Index = "Homebrew", UpdatesItself = true });
+    }
+
+    [TestMethod]
+    public void An_app_that_doesnt_update_itself_keeps_homebrews_record()
+    {
+        // libreoffice on a real Mac: its bundle says 26.2.4.2 for the cask's 26.2.4.
+        SelfUpdating("26.8.4", "\"26.2.4.2\"", "\"26.2.4.2\"", "26.2.4", true, autoUpdates: "null").Should().BeEquivalentTo(
+            new PackageVersion("26.2.4", "26.8.4", true) { Index = "Homebrew" });
+    }
+
+    private static PackageVersion SelfUpdating(string newest, string shortVersion, string build, string recorded, bool outdated,
+        string artifacts = """{"app":["Some.app"],"target":"/Applications/Some.app"},{"zap":[{"trash":["~/x"]}]}""", string autoUpdates = "true") =>
+        BrewInfo.Parse($$"""
+            {"formulae":[],"casks":[{"token":"some","installed":"{{recorded}}","version":"{{newest}}",
+              "bundle_short_version":{{shortVersion}},"bundle_version":{{build}},"auto_updates":{{autoUpdates}},
+              "outdated":{{(outdated ? "true" : "false")}},"artifacts":[{{artifacts}}]}]}
+            """)!.Find(new NativeEntry("some") { Subtype = "cask" })!;
+
     [TestMethod]
     public void Formulae_and_casks_are_separate_and_other_entry_types_have_no_versions()
     {

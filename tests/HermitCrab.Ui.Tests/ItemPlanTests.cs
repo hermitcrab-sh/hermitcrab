@@ -62,6 +62,23 @@ public sealed class ItemPlanTests
     }
 
     [TestMethod]
+    [DataRow("1.2.0,4751", null, "1.5.3,6604 · the app updates itself, so Homebrew can't say if it's up to date")]
+    [DataRow("1.5.3,6604", null, "1.5.3,6604 · up to date")]
+    [DataRow("1.5.3,6604", "1.2.0,4751", "1.5.3,6604 · up to date")]
+    [DataRow("1.6.0", "1.2.0,4751", "1.5.3,6604")]
+    public async Task A_self_updating_app_is_up_to_date_only_at_the_newest_version(string installed, string? recorded, string newest)
+    {
+        var rig = StatusRig.Build();
+        rig.Backend.Answers["ghostty"] = (ItemState.Ok, "Installed.", null);
+        rig.Backend.Versions["ghostty"] = new PackageVersion(installed, "1.5.3,6604", false) { Index = "Homebrew", UpdatesItself = true, Recorded = recorded };
+        await rig.Status.CheckAsync();
+
+        var detail = await Show(rig, "ghostty");
+
+        detail.Plan.Should().Contain(("newest", newest));
+    }
+
+    [TestMethod]
     public async Task A_toolchains_plan_names_its_installer_its_version_and_the_runtimes_page()
     {
         var node = StatusRig.Catalog(new SpecItem("node", ItemKind.Toolchain) { Runtime = "node", Via = ToolchainInstaller.Fnm, Version = "22" });

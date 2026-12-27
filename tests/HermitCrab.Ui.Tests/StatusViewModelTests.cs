@@ -235,6 +235,18 @@ public sealed class StatusViewModelTests
 
         Fact("ghostty", "installed").Should().Be("1.2.0,4751 (as Homebrew installed it; the app updates itself)");
         Fact("ghostty", "newest").Should().Be("1.5.3,6604");
+
+        rig.Backend.Versions["ghostty"] = new PackageVersion("1.3.1", "1.4.0", true) { Index = "Homebrew", UpdatesItself = true, Recorded = "1.2.0" };
+        await rig.Status.CheckAsync();
+
+        Fact("ghostty", "installed").Should().Be("1.3.1 (the app updates itself; Homebrew installed 1.2.0)");
+        Fact("ghostty", "newest").Should().Be("1.4.0 · update available");
+        rig.Status.Items.Single(i => i.Id == "ghostty").VersionText.Should().Be("1.3.1 → 1.4.0", "the row shows the app's own version");
+
+        rig.Backend.Versions["ghostty"] = new PackageVersion("1.4.0", "1.4.0", false) { Index = "Homebrew", UpdatesItself = true, Recorded = "1.4.0" };
+        await rig.Status.CheckAsync();
+
+        Fact("ghostty", "installed").Should().Be("1.4.0 (the app updates itself)");
         Fact("git", "newest").Should().Be("unknown: no winget source lists it");
         rig.Status.Items.Single(i => i.Id == "git").VersionText.Should().Be("2.56.0.3 · newest unknown",
             "the narrow detail shows this alone, so it has to say newest is unknown");

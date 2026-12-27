@@ -128,14 +128,46 @@ public sealed class BrewInfo
         };
     }
 
-    private static PackageVersion? Cask(JsonElement cask) => String(cask, "installed") is { } installed
-        ? new PackageVersion(installed, String(cask, "version"), Bool(cask, "outdated"))
+    private static PackageVersion? Cask(JsonElement cask)
+    {
+        if (String(cask, "installed") is not { } recorded)
+        {
+            return null;
+        }
+
+        var newest = String(cask, "version");
+        var updatesItself = Bool(cask, "auto_updates");
+        var inApp = updatesItself ? AppVersion(cask, newest, recorded) : null;
+        return new PackageVersion(inApp ?? recorded, newest, Bool(cask, "outdated"))
         {
             Pinned = Bool(cask, "pinned"),
-            UpdatesItself = Bool(cask, "auto_updates"),
+            UpdatesItself = updatesItself,
+            Recorded = inApp is null ? null : recorded,
             Index = "Homebrew",
+        };
+    }
+
+    // The version in the app's own Info.plist, which brew reads for a cask's first app; like brew, only a cask with
+    // exactly one app is trusted. A cask may write it as the short version, the build, or both ("1.5.3,6604",
+    // "27.1.0-58756"), so when it's the newest or the recorded version it's given in the cask's own form. A build that
+    // matches neither isn't shown alone: 15212 beside a newest of 1.4.0 says less than Homebrew's labelled record.
+    private static string? AppVersion(JsonElement cask, string? newest, string recorded)
+    {
+        if (!cask.TryGetProperty("artifacts", out var artifacts) || artifacts.ValueKind != JsonValueKind.Array
+            || artifacts.EnumerateArray().Count(a => a.ValueKind == JsonValueKind.Object && a.TryGetProperty("app", out _)) != 1)
+        {
+            return null;
         }
-        : null;
+
+        var version = BundleVersion(cask, "bundle_short_version");
+        var build = BundleVersion(cask, "bundle_version");
+        string?[] forms = [version, build, $"{version},{build}", $"{version}-{build}"];
+        return new[] { newest, recorded }.FirstOrDefault(v => v is not null && forms.Contains(v)) ?? version;
+    }
+
+    // 0 and 0.0 are placeholders some apps ship with; brew ignores them too.
+    private static string? BundleVersion(JsonElement cask, string name) =>
+        String(cask, name) is { } version and not ("0" or "0.0") ? version : null;
 
     private void Add(Dictionary<string, PackageVersion> table, PackageVersion version, JsonElement entry, string name, string fullName, params string[] otherNames)
     {
