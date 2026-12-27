@@ -119,6 +119,58 @@ Expand-Archive hermitcrab-win-x64.zip "$env:LOCALAPPDATA\Programs\HermitCrab"
 & "$env:LOCALAPPDATA\Programs\HermitCrab\hermitcrab.exe" --version
 ```
 
+## Preview builds
+
+A preview build is HermitCrab as it stands before a release, so a change can be tried on a real machine before it
+ships. It hasn't been released, it isn't tested the way a release is, and it may be broken. Each new preview build
+replaces the last. For everyday use, install the release above.
+
+### Install a preview
+
+On a Mac:
+
+```sh
+{{ site.preview.command }}
+```
+
+On Windows, in PowerShell:
+
+```powershell
+{{ site.preview.commandWindows | safe }}
+```
+
+These run the same installers as above, with the same checksum check, but download from the
+[preview release]({{ site.preview.releaseUrl }}) instead of the latest one. The Windows line sets
+`HERMITCRAB_VERSION` only while it runs, so the ordinary install line still installs the release afterwards. When
+there's no preview build, the installer says so and installs nothing.
+
+To see which build you have:
+
+```sh
+hermitcrab --version
+```
+
+A preview build's version ends in `-preview.` and the number of the build.
+
+### Download a preview
+
+| Platform | Download |
+| --- | --- |
+{%- for d in site.preview.downloads %}
+| {{ d.label }} | [`{{ d.name }}`]({{ d.url }}) |
+{%- endfor %}
+| Checksums for all of them | [`{{ site.preview.checksums.name }}`]({{ site.preview.checksums.url }}) |
+
+Check, unpack and run them as you would a release: see [Verify the download](#verify-the-download) and
+[Unpack and run](#unpack-and-run). If the check fails just as a new preview build comes out, download both files
+again.
+
+### Going back to the release
+
+Run the ordinary [install line](#one-line-install) for your machine. It replaces the preview with the latest
+release. If you set `HERMITCRAB_VERSION` in a PowerShell window yourself, clear it there first:
+`$env:HERMITCRAB_VERSION = $null`.
+
 ## Build from source
 
 {% if not site.buildFromSourceReady -%}
