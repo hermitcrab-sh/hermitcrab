@@ -1395,6 +1395,7 @@ public sealed partial class RepoActions
     private static bool SpecDefault(string yaml, SpecItem entry)
     {
         var lines = yaml.Split('\n').ToList();
+        OpenFlow(lines, entry);
         var (start, end, _) = Block(lines, entry);
         return start >= 0 && KeyLines(lines, start, end, entry.Location.Column - 1, "default").Line >= 0;
     }
@@ -1479,6 +1480,23 @@ public sealed partial class RepoActions
 
     private static string? KeysAt(List<string> lines, SpecItem entry, IReadOnlyList<(string Key, string? Value)> keys)
     {
+        var (flow, unopened) = OpenFlow(lines, entry);
+        if (unopened is not null)
+        {
+            return unopened;
+        }
+
+        var problem = BlockKeysAt(lines, entry, keys);
+        if (problem is null && flow is not null)
+        {
+            CloseFlow(lines, entry, flow);
+        }
+
+        return problem;
+    }
+
+    private static string? BlockKeysAt(List<string> lines, SpecItem entry, IReadOnlyList<(string Key, string? Value)> keys)
+    {
         var (start, end, _) = Block(lines, entry);
         if (start < 0)
         {
@@ -1534,9 +1552,10 @@ public sealed partial class RepoActions
     private static string? ReadBackSpec(string text, MachineSpec before, IReadOnlyDictionary<string, SpecItem> expected, bool added = false)
     {
         var parsed = SpecLoader.Parse(text);
-        if (parsed.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error) is { } error || parsed.Spec is not { } after)
+        if (parsed.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error) || parsed.Spec is not { } after)
         {
-            return parsed.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error)?.Message ?? $"{SpecLoader.FileName} wouldn't read after that; edit it by hand.";
+            var ids = string.Join(" and ", expected.Keys);
+            return RefusalFor(text, parsed, $"Changing {ids}", $"Changing {ids} would have left {SpecLoader.FileName} unreadable, so nothing was written; edit it by hand.");
         }
 
         var wanted = before.Items.Select(i => expected.TryGetValue(i.Id, out var changed) ? changed : i)

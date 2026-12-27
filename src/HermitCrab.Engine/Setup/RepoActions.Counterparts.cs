@@ -258,6 +258,12 @@ public sealed partial class RepoActions
     {
         var before = SpecLoader.Parse(yaml).Spec!;
         var lines = yaml.Split('\n').ToList();
+        var (flow, unopened) = OpenFlow(lines, entry);
+        if (unopened is not null)
+        {
+            return (null, unopened);
+        }
+
         var (start, end, _) = Block(lines, entry);
         if (start < 0)
         {
@@ -288,6 +294,11 @@ public sealed partial class RepoActions
             {
                 lines.Insert(osLine, replacement + (comment is null ? "" : " " + comment) + cr);
             }
+        }
+
+        if (flow is not null)
+        {
+            CloseFlow(lines, entry, flow);
         }
 
         return ReadBack(string.Join('\n', lines), before, entry.Id, os, added: false);
@@ -370,6 +381,11 @@ public sealed partial class RepoActions
     private static bool OnlyIdentity(string yaml, SpecItem entry)
     {
         var lines = yaml.Split('\n').ToList();
+        if (OpenFlow(lines, entry) is { Flow.Comment: not null })
+        {
+            return false;   // a comment after its braces is the person's, and taking the entry out would lose it
+        }
+
         var (start, end, _) = Block(lines, entry);
         if (start < 0)
         {
@@ -404,7 +420,7 @@ public sealed partial class RepoActions
         var error = parsed.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error);
         if (error is not null || parsed.Spec is not { } after)
         {
-            return (null, $"Changing {id}'s os would leave {SpecLoader.FileName} with an error ({error?.Message ?? "it doesn't read"}); edit it by hand.");
+            return (null, RefusalFor(text, parsed, $"Changing {id}'s os", $"Changing {id}'s os would have left {SpecLoader.FileName} unreadable, so nothing was written; edit it by hand."));
         }
 
         var ids = before.Items.Select(i => i.Id).Concat(added ? [id] : []).ToList();

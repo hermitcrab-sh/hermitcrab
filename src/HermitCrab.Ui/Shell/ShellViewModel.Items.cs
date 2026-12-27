@@ -358,7 +358,7 @@ public sealed partial class ShellViewModel
         }
 
         var verb = undo ? "Undo" : "Apply";
-        Ask(new Question($"{verb} for all users?", plan.What, undo ? "undo" : "apply", async () =>
+        Ask(new Question($"{verb} for {(plan.AllUsers ? "all users" : "your account")}?", plan.What, undo ? "undo" : "apply", async () =>
         {
             if (!undo)
             {
@@ -373,8 +373,7 @@ public sealed partial class ShellViewModel
         })
         {
             Commands = [command],
-            Footer = plan.Caveat is { } caveat ? $"{caveat} This affects all users."
-                : "Windows may ask for administrator approval. This affects all users.",
+            Footer = $"{plan.Caveat ?? "Windows may ask for administrator approval."} This affects {(plan.AllUsers ? "all users" : "only your account")}.",
         });
     }
 

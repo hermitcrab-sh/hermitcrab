@@ -144,6 +144,11 @@ to fix, it needs an administrator or a terminal, or no script fixes it. When onl
 says which key does: `↵ f`. A built-in Windows administrator setting is fixed only by its own `f`, after its own yes;
 `F`, Fix all and `hermitcrab fix` leave it out and say so.
 
+The detail pane puts these first. Right after the item's state line come the fix's progress or outcome, while there is
+one, and then why the item needs attention (such as "It needs administrator approval: … press f on it"), before the
+longer lines: the check, its output, the apply script and the rest. The narrow layout's detail has the same order under
+its title, so neither has to be scrolled to see how a fix went.
+
 ## Item states
 
 Every item ends in one of six states:
@@ -204,6 +209,9 @@ listed; the group's detail names it with its profile, and it already shows under
 - **Leave it out on this machine**: it moves to **Left out here**, and `↵` there brings it back.
 - **Open its homepage**, only when the package manager's own output named one. Nothing is looked up for it.
 - **Uninstall**: the same question and command as uninstalling an item, run in the terminal pane.
+
+Under a `/` filter, both headers count what the filter leaves of all they have, as the state groups' headers do:
+**Not in setup (1 of 3)**, **Left out here (0 of 2)**.
 
 The detail shows the tool that installed it, its version, its homepage when known, and that the setup doesn't have it.
 What's left out is kept in this machine's `fleet/<host>.yaml`, by kind:

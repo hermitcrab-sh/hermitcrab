@@ -146,6 +146,11 @@ to fix, it needs an administrator or a terminal, or no script fixes it. When onl
 says which key does: `↵ f`. A built-in Windows administrator setting is fixed only by its own `f`, after its own yes;
 `F`, Fix all and `hermitcrab fix` leave it out and say so.
 
+The detail pane puts these first. Right after the item's state line come the fix's progress or outcome, while there is
+one, and then why the item needs attention (its summary, such as "It needs administrator approval: … press f on it"),
+before the longer lines: the check, its output, the apply script and the rest. The narrow layout's detail has the
+same order under its title, so neither has to be scrolled to see how a fix went.
+
 ## The item kinds
 
 The spec (`hermitcrab.yaml`) lists eight kinds of item:
@@ -219,8 +224,9 @@ it wasn't set. A new value applies from the next sign-in (apps opened after it's
 press-and-hold shows accents for a held letter, that letter doesn't repeat at any rate: **Key held down behavior**
 (`ApplePressAndHoldEnabled`), also under Keyboard, turns that off.
 
-**Administrator settings** affect everyone on the PC. Search the Windows library for "administrator" to find
-long paths for compatible apps, detailed startup and shutdown messages, sign-in screen blur and three device policies.
+**Administrator settings** need an administrator's approval to change. All but one affect everyone on the PC. Search
+the Windows library for "administrator" to find long paths for compatible apps, detailed startup and shutdown messages,
+sign-in screen blur, three device policies and the Settings Home Page, which is your account's own.
 
 - [Widgets](https://learn.microsoft.com/windows/client-management/mdm/policy-csp-newsandinterests#allownewsandinterests) controls the Widgets board and taskbar entry on Windows 11.
 - [Clipboard history](https://learn.microsoft.com/windows/client-management/mdm/policy-csp-experience#allowclipboardhistory) controls whether users can keep previous clips with Win+V. Blocking it leaves ordinary copy and paste available.
@@ -230,6 +236,32 @@ These policies require a supported edition (Pro, Enterprise, Education or IoT En
 and lets each person choose whether to use the feature. **Blocked** prevents everyone on the PC from using it.
 The picker shows the stored policy. **Not configured** means there is no explicit override. Undo restores that
 absence or the previous explicit value. It cannot recover clipboard contents.
+
+**Settings Home Page** shows (**On**, the default) or hides (**Off**) the Home page of the Settings app for the
+signed-in account. Windows keeps it as the Settings Page Visibility policy, under User Configuration, in that account's
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer`, and only an administrator can write a Policies key,
+HKCU's included. The approved `reg.exe` may run as the administrator whose password was typed, whose HKCU isn't yours,
+so it names your hive by your SID: `reg.exe add HKU\<SID>\Software\…\Policies\Explorer /v SettingsPageVisibility /t
+REG_SZ /d hide:home` for Off, and `reg.exe delete` of that value for On, since Microsoft documents `hide:` and
+`showonly:` lists but not `show:`. The SID is the signed-in account's own, and only that shape (`S-1-5-21-…`) is
+accepted, so nothing else can be named. Microsoft's list of Settings page ids doesn't include `home`, so whether Windows
+honours it may depend on the build. Its question asks **Apply for your account?** and says it affects only your
+account; the fix line and the outcome say "for your account".
+
+The built-in one's ids are `windows-settings-home-page-on` and `-off`. The library was first published with three
+settings that run as ordinary scripts and write Policies keys, so for a normal account they can only fail, with "Access
+to the registry key … is denied": Settings Home Page (`windows-hide-settings-home-on` and `-off`), S0 Sleep Network
+Connectivity (`windows-standby-fix-on` and `-off`) and Microsoft Outlook New Version (`windows-new-outlook-on`). A
+published version never changes or goes away, so they stay in `library.json`, and a spec that pins one (bare or
+`@1`) still loads, keeps its Undo and can be removed. The Add screen no longer offers them: `MachineSetting.RetiredScripts`
+lists them in code, and `TweakCatalog.For` leaves them out. `f`, `F` and `hermitcrab fix` don't run their scripts; they
+say why and what to do instead. For the Settings Home Page that's to remove the item (`del`) and add "Settings Home
+Page" again from the library, now an Administrator setting. The other two are no longer offered at all: Microsoft
+documents the standby connectivity policy only for the whole PC (Computer Configuration), and documents
+`DoNewOutlookAutoMigration` and `NewOutlookMigrationUserSetting` set to 0, which that setting wrote, as turning the move
+to the new Outlook off. Setup and `chezmoi apply` still run such an item's script, which fails as before.
+`tools/update-tweaks.py` skips any WinUtil tweak that writes a Policies key and says so for the published ones it keeps.
+A test fails if the Add screen offers a script setting that writes one, or if the library has any besides these five.
 
 Adding one records a read-only check in the spec. If it doesn't match, the item is **drifted** and waits on an
 administrator, as Python's installer does on Windows: `hermitcrab status` and `hermitcrab fix` exit 1 for it, the JSON
@@ -261,12 +293,12 @@ process doing the write, no `Registry.pol` or PolicyManager values. The policy t
 nothing in a repo can change what it says.
 
 Only the system copy of `reg.exe` receives elevation. The built-in list fixes the key, value name and allowed
-DWORD values. No repo script runs elevated. These items have no apply script and won't trigger a prompt from
+values (a DWORD, or the Settings Home Page's one string). No repo script runs elevated. These items have no apply script and won't trigger a prompt from
 a check, `F`, Fix all, `hermitcrab fix`, setup or chezmoi: those leave them out and say so ("2 settings need
 administrator approval: press f on each one"), and the engine's fixer refuses them without looking for a script.
 SSH and headless sessions can check them but can't apply them: there, `f` says on the item to open HermitCrab on
 the PC's Windows desktop.
-The first change saves the previous DWORD or its absence under the initiating account's
+The first change saves the previous value or its absence under the initiating account's
 `%LOCALAPPDATA%\HermitCrab\undo` directory. Undo needs that snapshot and its own approval.
 If the value or snapshot has changed since the prompt opened, review the action again.
 
@@ -1211,6 +1243,14 @@ tools with only that version. Anything else refuses with "edit it by hand". Line
 order, indentation, CRLF and comments that aren't HermitCrab's stay. A move takes the line, or the resource with its
 indent re-made for the other file, and creates the profile's file when it isn't there.
 
+An entry written on one line, in braces (`- { id: Amazon.AWSCLI, kind: package, backend: winget, os: windows, stage: 10 } # the CLI`),
+is edited inside its braces (`RepoActions.Flow.cs`): a note, stage, os, version link or "no version here" is written
+there, quoted when it needs to be, and a value taken out takes its key with it; its comment stays after the braces.
+When the one line wouldn't read back as the same entry (a check over several lines, say), just that entry is rewritten
+as a block, its comment moved to its first line. Braces over several lines, or with a comment inside them, are refused
+in plain words, and nothing is written. Removing such an item takes its line out. Whenever a change would leave
+`hermitcrab.yaml` with an error, the refusal says so in HermitCrab's words, not the YAML parser's.
+
 **Saving.** `ItemEditor.SaveAsync` reads each file again and refuses when one changed since the form opened. It writes
 every file or none: a write that fails puts the ones already written back. A plan with no change writes nothing and says
 so. Nothing is committed, installed or upgraded. The repo reloads, the edited item stays selected, and it's checked
@@ -1291,6 +1331,9 @@ listed; the group's detail names it with its profile, and it already shows under
 - **Leave it out on this machine**: it moves to **Left out here**, and `↵` there brings it back.
 - **Open its homepage**, only when the package manager's own output named one. Nothing is looked up for it.
 - **Uninstall**: the same question and command as uninstalling an item, run in the terminal pane.
+
+Under a `/` filter, both headers count what the filter leaves of all they have, as the state groups' headers do:
+**Not in setup (1 of 3)**, **Left out here (0 of 2)**.
 
 The detail shows the tool that installed it, its version, its homepage when known, and that the setup doesn't have it.
 What's left out is kept in this machine's `fleet/<host>.yaml`, by kind:

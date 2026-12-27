@@ -1,5 +1,5 @@
-<!-- [4] <item>: the selected item's facts (state in its colour), its note, what its check said and what a fix would
-     do, and a fix of it while it runs and how it ended; or, for a selected group, what F would do to it. A ScrollViewer that takes focus and scrolls itself (↑↓ j/k PgUp/PgDn), with
+<!-- [4] <item>: the selected item's state (in its colour), a fix of it while it runs and how it ended, what its check
+     said, then the rest of its facts, its note and what a fix would do; or, for a selected group, what F would do to it. A ScrollViewer that takes focus and scrolls itself (↑↓ j/k PgUp/PgDn), with
      where it is in the caption (Controls/ScrollCaption). -->
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -44,11 +44,35 @@
               </TextBlock>
             </StackPanel>
           </DataTemplate>
+          <!-- The state, then what's most worth seeing without scrolling: a fix of it (Views/Status/FixProgressView) while
+               it runs and how it ended, and what its check said (why it needs attention), before the rest of its facts
+               and a setting's long check and apply. -->
           <DataTemplate DataType="st:ItemViewModel">
             <StackPanel>
               <ItemsControl>
                 <ItemsControl.ItemsSource>
-                  <MultiBinding Converter="{x:Static hs:MultiConverters.Facts}">
+                  <MultiBinding Converter="{x:Static hs:MultiConverters.StateFact}">
+                    <Binding Path="$parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.Facts" />
+                    <Binding Path="Group" />
+                    <Binding Path="HasUpdate" />
+                  </MultiBinding>
+                </ItemsControl.ItemsSource>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="hs:FactLine">
+                    <DockPanel>
+                      <TextBlock DockPanel.Dock="Left" MinWidth="10" Classes="key" Text="{Binding Key}" />
+                      <TextBlock Classes="wrap" Text="{Binding Value}" Foreground="{Binding Foreground}" />
+                    </DockPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <Panel IsVisible="{Binding Fix, Converter={x:Static ObjectConverters.IsNotNull}}">
+                <vs:FixProgressView DataContext="{Binding Fix}" />
+              </Panel>
+              <TextBlock Classes="value wrap" Text="{Binding Summary}" />
+              <ItemsControl Margin="0,1,0,0">
+                <ItemsControl.ItemsSource>
+                  <MultiBinding Converter="{x:Static hs:MultiConverters.FactsAfterState}">
                     <Binding Path="$parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.Facts" />
                     <Binding Path="Group" />
                     <Binding Path="HasUpdate" />
@@ -67,11 +91,6 @@
                 <TextBlock DockPanel.Dock="Left" Classes="key" Text="# " />
                 <TextBlock Classes="note wrap" Text="{Binding Note}" />
               </DockPanel>
-              <TextBlock Margin="0,1,0,0" Classes="value wrap" Text="{Binding Summary}" />
-              <!-- A fix of it: what's happening, or how it ended (Views/Status/FixProgressView). -->
-              <Panel Margin="0,1,0,0" IsVisible="{Binding Fix, Converter={x:Static ObjectConverters.IsNotNull}}">
-                <vs:FixProgressView DataContext="{Binding Fix}" />
-              </Panel>
               <DockPanel Margin="0,1,0,0"
                          IsVisible="{Binding $parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.FixPath, Converter={x:Static ObjectConverters.IsNotNull}}">
                 <TextBlock DockPanel.Dock="Left" Classes="key" Text="fix: " />

@@ -1,6 +1,7 @@
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Fix;
+using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
@@ -500,5 +501,37 @@ public sealed class FixerTests
         plan.Actions.Should().BeEmpty();
         plan.Refused.Should().ContainSingle().Which.Summary.Should().Be($"Can't fix: {MachineSetting.OnlyItsOwnYes}");
         transport.Calls.Should().BeEmpty("no chezmoi, no script search, nothing elevated");
+    }
+
+    /// <summary>A published library setting whose script writes a Policies key a normal account can't: it stays in the
+    /// library, so a spec that has it, bare or pinned, still loads, but its fix is refused in plain words instead of running
+    /// a script that can only end in "access denied". The built-in Settings Home Page has ids of its own.</summary>
+    [TestMethod]
+    [DataRow("windows-hide-settings-home-off", "", "add \"Settings Home Page\" again from the library, where it's now an Administrator setting (windows-settings-home-page-on or -off)")]
+    [DataRow("windows-hide-settings-home-on", "@1", "add \"Settings Home Page\" again from the library")]
+    [DataRow("windows-standby-fix-on", "@1", "Microsoft documents that policy only for the whole PC")]
+    [DataRow("windows-standby-fix-off", "", "Microsoft documents that policy only for the whole PC")]
+    [DataRow("windows-new-outlook-on", "@1", "turning the move to the new Outlook off")]
+    public async Task A_published_setting_that_writes_a_policies_key_is_refused_in_plain_words_bare_or_pinned(string id, string pin, string why)
+    {
+        var transport = Target();
+        transport.Target = transport.Target with { Os = TargetOs.Windows, HomeDirectory = @"C:\Users\tester" };
+        var published = LibraryLoader.BuiltIn.Settings.Single(t => t.Id == id && t.Version == 1);
+        var yaml = $"items:\n  - id: {id}\n    kind: setting\n    os: windows\n    tweak: {id}{pin}\n    check: '{published.Check.Replace("'", "''", StringComparison.Ordinal)}'\n";
+        var loaded = SpecLoader.Parse(yaml);
+        loaded.Diagnostics.Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
+        var old = loaded.Spec!.Items.Single();
+        TweakCatalog.ForSetting(old, TargetOs.Windows).Should().BeSameAs(published, "it keeps its link, and its Undo");
+
+        var plan = await new Fixer().PlanAsync([new ItemResult(Item(old), ItemState.Drifted, "not set")], Context(transport));
+
+        plan.Actions.Should().BeEmpty();
+        plan.Refused.Should().ContainSingle().Which.Summary.Should().StartWith("Can't fix: ").And.Contain(why).And.Contain("press del on it");
+        transport.Calls.Should().BeEmpty();
+
+        var builtIn = TweakCatalog.LibraryFor(TargetOs.Windows).Single(t => t.Id == "windows-settings-home-page-off");
+        var current = new ItemResult(Item(old with { Tweak = builtIn.Id, Check = builtIn.Check }), ItemState.Drifted, MachineSetting.NotInPlace);
+        (await new Fixer().PlanAsync([current], Context(transport))).Refused.Single().Summary
+            .Should().Be($"Can't fix: {MachineSetting.OnlyItsOwnYes}");
     }
 }

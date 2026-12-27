@@ -142,6 +142,16 @@ public sealed class Fixer
         // A built-in administrator setting is never fixed here, nor its script looked for: only its own yes elevates reg.exe.
         List<ItemResult> elevated = [.. fixable.Where(r => MachineSetting.Matches(r.Item.Item, context.Target.Os)).Select(r => Refuse(r, MachineSetting.OnlyItsOwnYes))];
         fixable.RemoveAll(r => MachineSetting.Matches(r.Item.Item, context.Target.Os));
+
+        // One an earlier library wrote under a Policies key: its script can only fail, with Windows' "access denied".
+        foreach (var r in fixable.ToList())
+        {
+            if (MachineSetting.Retired(r.Item.Item, context.Target.Os) is { } why)
+            {
+                elevated.Add(Refuse(r, why));
+                fixable.Remove(r);
+            }
+        }
         if (context.DisabledBackends.Contains(BackendSwitches.Chezmoi))
         {
             return new FixPlan([], [.. elevated, .. fixable.Select(r => Refuse(r, "chezmoi is turned off in Settings › Backends, and every fix runs through it."))]);

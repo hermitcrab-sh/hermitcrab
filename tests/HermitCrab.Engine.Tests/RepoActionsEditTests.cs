@@ -232,6 +232,121 @@ public sealed class RepoActionsEditTests
         transport.Files[Spec].Should().Be("items: []\n");
     }
 
+    // ---- Entries written on one line, in braces ----
+
+    private const string WinSpec = "/repo\\hermitcrab.yaml";
+    private const string WinWinget = "/repo\\configuration.dsc.yaml";
+
+    // As the docs write it, with a block item after it, as seen on Windows Server 2025.
+    private const string OneLine = "items:\n  - { id: Amazon.AWSCLI, kind: package, backend: winget, os: windows, stage: 10 } # the CLI\n"
+        + "  - id: Git.Git\n    kind: package\n    backend: winget\n    stage: 10\n";
+
+    /// <summary>The edit seen failing with the parser's "did not find expected '-' indicator": a note on a one-line
+    /// entry goes inside its braces, quoted (commas, a colon, a # and backticks in it), the comment after the brace stays,
+    /// and the block item after it is untouched. Then the stage changes in place, and taking the note and the stage out
+    /// leaves the entry on one line as it was but for them.</summary>
+    [TestMethod]
+    public async Task A_one_line_entrys_note_and_stage_are_edited_inside_its_braces()
+    {
+        var transport = new FakeTransport().WithFile(WinSpec, OneLine).WithFile(WinWinget, WingetHead + AwsCli + GitGit);
+        var editor = await Open(transport, "Amazon.AWSCLI", TargetOs.Windows);
+        const string note = "Sign in, then: run `aws configure` # once";
+
+        var (plan, _) = await Save(transport, editor, editor.Current with { Note = note });
+
+        transport.Files[WinSpec].Should().Be(OneLine.Replace("stage: 10 } # the CLI", "stage: 10, note: \"Sign in, then: run `aws configure` # once\" } # the CLI"));
+        plan.Changes.Should().Equal("hermitcrab.yaml: note");
+        SpecEntry(transport.Files[WinSpec], "Amazon.AWSCLI").Note.Should().Be(note);
+
+        editor = await Open(transport, "Amazon.AWSCLI", TargetOs.Windows);
+        await Save(transport, editor, editor.Current with { Stage = 20 });
+        transport.Files[WinSpec].Should().StartWith("items:\n  - { id: Amazon.AWSCLI, kind: package, backend: winget, os: windows, stage: 20, note: \"Sign in");
+
+        editor = await Open(transport, "Amazon.AWSCLI", TargetOs.Windows);
+        await Save(transport, editor, editor.Current with { Stage = null, Note = "" });
+        transport.Files[WinSpec].Should().Be(OneLine.Replace(", stage: 10 } # the CLI", " } # the CLI"));
+    }
+
+    /// <summary>A CRLF file: the one-line entry keeps its line ending, and so does every other line.</summary>
+    [TestMethod]
+    public async Task A_one_line_entry_in_a_crlf_file_keeps_its_line_endings()
+    {
+        var crlf = OneLine.Replace("\n", "\r\n");
+        var transport = new FakeTransport().WithFile(WinSpec, crlf).WithFile(WinWinget, WingetHead + AwsCli + GitGit);
+        var editor = await Open(transport, "Amazon.AWSCLI", TargetOs.Windows);
+
+        await Save(transport, editor, editor.Current with { Note = "AWS" });
+
+        transport.Files[WinSpec].Should().Be(crlf.Replace("stage: 10 } # the CLI", "stage: 10, note: \"AWS\" } # the CLI"));
+    }
+
+    /// <summary>"No version here" on a one-line entry, from the item menu: the os goes inside the braces, and unmarking
+    /// puts the file back as it was.</summary>
+    [TestMethod]
+    public async Task Marking_a_one_line_entry_as_having_no_version_here_keeps_it_on_one_line()
+    {
+        const string spec = "items:\n  - { id: Git.Git, kind: package, backend: winget, note: \"Git\" } # mine\n  - id: jq\n    kind: wish\n";
+        var transport = Repo(spec).WithFile(Winget, WingetHead + GitGit);
+        var (actions, items) = Load(transport);
+        var foreign = Counterparts.Of(items.Single(i => i.Id == "Git.Git"), TargetOs.MacOS)!;
+
+        (await actions.MarkNoCounterpartAsync([foreign])).Problem.Should().BeNull();
+
+        var marked = transport.Files[Spec];
+        marked.Should().StartWith("items:\n  - { id: Git.Git, kind: package, backend: winget, note: \"Git\", os: [").And.Contain("] } # mine\n  - id: jq\n");
+        SpecEntry(marked, "Git.Git").Os.Should().Equal(TargetOs.Windows);
+
+        (actions, items) = Load(transport);
+        (await actions.UnmarkAsync(Counterparts.Of(items.Single(i => i.Id == "Git.Git"), TargetOs.MacOS)!)).Problem.Should().BeNull();
+        transport.Files[Spec].Should().Be(spec);
+    }
+
+    /// <summary>Braces that go on past their line aren't taken apart: the edit says so in plain words, and nothing is written.</summary>
+    [TestMethod]
+    public async Task A_one_line_entry_over_several_lines_is_refused_in_plain_words()
+    {
+        const string spec = "items:\n  - { id: Amazon.AWSCLI, kind: package,\n      backend: winget, os: windows }\n";
+        var transport = new FakeTransport().WithFile(WinSpec, spec).WithFile(WinWinget, WingetHead + AwsCli);
+        var editor = await Open(transport, "Amazon.AWSCLI", TargetOs.Windows);
+
+        var plan = await editor.PlanAsync(editor.Current with { Note = "AWS" });
+
+        plan.Problem.Should().Be("Amazon.AWSCLI is written in braces in a way HermitCrab can't change safely (over several lines, or with a comment inside them), "
+            + "so nothing was written; edit it in hermitcrab.yaml by hand, or write it as a block.");
+        transport.Files[WinSpec].Should().Be(spec);
+    }
+
+    /// <summary>A value that can't go on one line (a script over several lines) leaves just that entry a block, its
+    /// comment on the dash line; the item after it is as it was.</summary>
+    [TestMethod]
+    public void A_value_that_needs_lines_of_its_own_rewrites_just_that_entry_as_a_block()
+    {
+        const string yaml = "items:\n  - { id: caps, kind: setting, check: \"true\", apply: run.sh } # mine\n  - id: b\n    kind: wish\n";
+        var entry = SpecLoader.Parse(yaml).Spec!.Items[0];
+
+        var (text, problem) = RepoActions.WithKeys(yaml, entry, [("check", "|\n      test -f a\n      test -f b")], entry with { Check = "test -f a\ntest -f b\n" });
+
+        problem.Should().BeNull();
+        text.Should().Be("items:\n  - id: caps # mine\n    kind: setting\n    check: |\n      test -f a\n      test -f b\n    apply: run.sh\n  - id: b\n    kind: wish\n");
+    }
+
+    /// <summary>A one-line entry comes out of the file as its own line, and the block items round it stay.</summary>
+    [TestMethod]
+    public void A_one_line_entry_is_taken_out_with_its_line() =>
+        RepoActions.WithoutSpecItem(OneLine, "Amazon.AWSCLI").Should().Be(((string?)"items:\n  - id: Git.Git\n    kind: package\n    backend: winget\n    stage: 10\n", (string?)null));
+
+    /// <summary>When the text a writer made isn't YAML at all, the refusal says so plainly rather than in the parser's words.</summary>
+    [TestMethod]
+    public void A_spec_a_writer_broke_is_refused_without_the_parsers_words()
+    {
+        const string broken = "items:\n  - { id: a, kind: wish }\n    note: x\n";
+        var refusal = RepoActions.RefusalFor(broken, SpecLoader.Parse(broken), "Changing a", "Changing a would have left hermitcrab.yaml unreadable.");
+
+        refusal.Should().Be("Changing a would have left hermitcrab.yaml unreadable.");
+    }
+
+    private static SpecItem SpecEntry(string yaml, string id) => SpecLoader.Parse(yaml).Spec!.Items.Single(i => i.Id == id);
+
     // ---- Versions ----
 
     [TestMethod]

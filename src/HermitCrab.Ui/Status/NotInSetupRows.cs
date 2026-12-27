@@ -52,13 +52,32 @@ public sealed partial class NotInSetupGroupViewModel : ObservableObject, IStatus
     /// <summary>The States pane's count: <c>…</c> until the first scan is in.</summary>
     public string CountText => HasLooked ? Count.ToString(System.Globalization.CultureInfo.InvariantCulture) : "…";
 
-    /// <summary><c>Not in setup (12)</c>, <c>Not in setup (12, looking again…)</c>, <c>Not in setup (looking…)</c>.</summary>
+    /// <summary>The list's <c>/</c> filter, which <see cref="StatusViewModel"/> keeps here so the header can count
+    /// what it leaves.</summary>
+    public ItemFilter Filter
+    {
+        get => _filter;
+        internal set
+        {
+            if (SetProperty(ref _filter, value))
+            {
+                OnPropertyChanged(nameof(Header));
+            }
+        }
+    }
+
+    private ItemFilter _filter = ItemFilter.None;
+
+    /// <summary><c>Not in setup (12)</c>, <c>Not in setup (12, looking again…)</c>, <c>Not in setup (looking…)</c>; with
+    /// a filter, how many it leaves of them, as the state groups say it: <c>Not in setup (1 of 12)</c>.</summary>
     public string Header => (HasLooked, IsLooking) switch
     {
         (false, _) => $"{Title} (looking…)",
-        (true, true) => $"{Title} ({Count}, looking again…)",
-        _ => $"{Title} ({Count})",
+        (true, true) => $"{Title} ({Counted}, looking again…)",
+        _ => $"{Title} ({Counted})",
     };
+
+    private string Counted => Filter.IsEmpty ? $"{Count}" : $"{Rows.OfType<NotInSetupItemViewModel>().Count(i => NotInSetupWords.Matches(Filter, i))} of {Count}";
 
     /// <summary>What the detail says about the group: what it is, and what's beside it.</summary>
     [ObservableProperty]

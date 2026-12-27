@@ -152,7 +152,7 @@ def ps_set(registry, field):
     return "; ".join(steps)
 
 
-def windows(sha, skipped):
+def windows(sha, skipped, policies):
     tweaks = json.loads(raw(WINUTIL, "config/tweaks.json", sha).lstrip("﻿"), strict=False)
     result = []
     for name, tweak in tweaks.items():
@@ -165,6 +165,12 @@ def windows(sha, skipped):
             skipped["Windows: runs a script or touches services"] += 1
         elif not all(r["Path"].startswith("HKCU:") for r in registry):
             skipped["Windows: needs elevation (HKLM)"] += 1
+        elif any(re.search(r"\\Policies(\\|$)", r["Path"], re.IGNORECASE) for r in registry):
+            # Only administrators can write HKCU's Policies keys: MachineSetting.cs has the ones Microsoft documents. One
+            # published before this rule stays in the library (merge keeps it), and RetiredScripts there stops offering it.
+            skipped["Windows: needs elevation (a Policies key)"] += 1
+            slug = re.sub(r"(?<!^)(?=[A-Z])", "-", re.sub(r"^WPF(Toggle|Tweaks)", "", name)).lower()
+            policies.update({f"windows-{slug}", f"windows-{slug}-on", f"windows-{slug}-off"})
         elif not all(r["Type"] in ("DWord", "String") and all(REG_SAFE.match(str(r[f])) for f in ("Path", "Name", "Value", "OriginalValue")) for r in registry):
             skipped["Windows: value not plain enough"] += 1
         else:
@@ -386,8 +392,9 @@ def main():
             return 0
 
     skipped = Count()
+    policies = set()
     imported = ([unversioned(t) for t in newest_versions(library["settings"]).values() if "defaultChoice" not in t] if local_only
-                else macos(shas[MACOS], skipped) + windows(shas[WINUTIL], skipped))
+                else macos(shas[MACOS], skipped) + windows(shas[WINUTIL], skipped, policies))
     # A local macOS setting's choices stay in its sliders' order, slow to fast, rather than in the order of their names.
     mac = local_macos()
     position = {t["id"]: i for i, t in enumerate(mac)}
@@ -411,7 +418,8 @@ def main():
     for t in added:
         print(f"added    {t['id']}@{t['version']}")
     for i in dropped:
-        print(f"kept     {i}: no longer upstream, but a spec may pin it")
+        print(f"kept     {i}: " + ("writes a Policies key, so it's not offered (MachineSetting.RetiredScripts), but a spec may pin it"
+                                   if i in policies else "no longer upstream, but a spec may pin it"))
     print(f"locked   {len(locked)} new versions in {LOCK.name}")
     for reason, count in sorted(skipped.items()):
         print(f"skipped {count:3}  {reason}")

@@ -106,8 +106,8 @@ public sealed partial class StatusViewModel
     public void EnableNotInSetup(Func<CancellationToken, Task<InstalledScanResult>> scan, InstalledScanResult? earlier = null)
     {
         _scanInstalled = scan;
-        NotInSetupGroup = new NotInSetupGroupViewModel(leftOut: false) { IsLooking = true, Hint = WaitingHint };
-        LeftOutGroup = new NotInSetupGroupViewModel(leftOut: true);
+        NotInSetupGroup = new NotInSetupGroupViewModel(leftOut: false) { IsLooking = true, Hint = WaitingHint, Filter = Filter };
+        LeftOutGroup = new NotInSetupGroupViewModel(leftOut: true) { Filter = Filter };
         _ = StateLines;
         _stateLines.Add(NotInSetupGroup);
         _stateLines.Add(LeftOutGroup);

@@ -42,8 +42,10 @@ public sealed class AdministratorFixTests
 
     private static Tweak Choice(string id) => TweakCatalog.LibraryFor(TargetOs.Windows).Single(t => t.Id == id);
 
-    // The registry value a choice sets: 1 for On and Allowed, except the sign-in blur, whose flag is the other way round.
-    private static int ValueOf(Tweak choice) => (choice.Choice is "On" or "Allowed") != (choice.MachineSlot == "windows-login-blur") ? 1 : 0;
+    // The registry value a choice sets: 1 for On and Allowed, except the sign-in blur, whose flag is the other way round,
+    // and the Settings Home Page, whose Off is its one string (read as 1) and On no value at all.
+    private static int? ValueOf(Tweak choice) => choice.MachineSlot == "windows-settings-home-page" ? (choice.Choice == "Off" ? 1 : null)
+        : (choice.Choice is "On" or "Allowed") != (choice.MachineSlot == "windows-login-blur") ? 1 : 0;
 
     /// <param name="settings">Item id and library choice, each over the one fake registry value.</param>
     private static async Task<Rig> Build(int? current, SessionKind session = SessionKind.Desktop, params (string Id, string Tweak)[] settings)
@@ -133,6 +135,33 @@ public sealed class AdministratorFixTests
         rig.Item().Fix!.Stage.Should().Be(FixStage.Fixed);
         rig.Item().Fix!.Text.Should().StartWith("Fixed: reg.exe finished in");
         rig.Status.Message.Should().Be("Fixed widgets.");
+    }
+
+    /// <summary>The Settings Home Page is the signed-in user's own policy: the question, its footer, the fix line and the
+    /// row's progress say it's for their account, and reg.exe names their hive by SID, never HKCU.</summary>
+    [TestMethod]
+    public async Task Settings_home_page_asks_for_your_account_and_writes_your_hive_by_sid()
+    {
+        var rig = await Build(null, SessionKind.Desktop, ("settings-home", "windows-settings-home-page-off"));
+        var item = rig.Item("settings-home");
+        item.Result!.NeedsPerson.Should().Be(PersonNeeded.Administrator);
+        await rig.Status.Detail.ShowAsync(item);
+        rig.Status.Detail.FixPath.Should().Be("f asks Windows for administrator approval, then reg.exe sets it for your account.");
+
+        await rig.Press(KeyPress.Of('f'));
+        rig.Shell.Question!.Title.Should().Be("Apply for your account?");
+        rig.Shell.Question.Commands.Should().Equal(@"reg.exe add HKU\S-1-5-21-1004336348-1177238915-682003330-1001\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer /v SettingsPageVisibility /t REG_SZ /d hide:home /f /reg:64");
+        rig.Shell.Question.Footer.Should().Be("Windows keeps this as a policy, which only an administrator can change, so it asks for administrator approval. This affects only your account.");
+
+        var prompt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Registry.Prompt = () => prompt.Task;
+        var yes = rig.Shell.HandleKeyAsync(KeyPress.Of('y'));
+        rig.Item("settings-home").Fix!.Text.Should().Be("Asking Windows for administrator approval; then reg.exe sets it for your account.");
+        prompt.SetResult();
+        await yes;
+
+        rig.Item("settings-home").Result!.State.Should().Be(ItemState.Ok);
+        rig.Registry.Current.Should().Be(1);
     }
 
     /// <summary>f again while Windows' approval is open (or the fix is being checked) asks nothing more.</summary>

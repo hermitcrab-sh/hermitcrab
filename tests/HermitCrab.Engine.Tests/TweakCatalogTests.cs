@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
@@ -41,6 +42,27 @@ public sealed class TweakCatalogTests
         var check = new Regex("""^defaults( -currentHost)? read [\w.-]+ "[^"$`\\]+" 2>/dev/null \| grep -qxF "[^"$`\\]*"$""");
 
         Mac.Should().OnlyContain(t => set.IsMatch(t.Set) && check.IsMatch(t.Check));
+    }
+
+    /// <summary>Windows lets only administrators write under a Policies key, HKCU's included, so a library setting whose
+    /// script touches one fails for a normal account with "access denied". The Add screen offers none: only the built-in
+    /// administrator settings, which ask Windows for approval, write one. The five published before this was known stay in
+    /// the library for the specs that pin them, named here, and any other one fails.</summary>
+    [TestMethod]
+    public void The_add_screen_offers_no_setting_that_writes_a_policies_key_except_through_an_administrator_setting()
+    {
+        var policies = new Regex(@"\\Policies(\\|'|$)", RegexOptions.IgnoreCase);
+        bool Writes(Tweak t) => policies.IsMatch(t.Set) || policies.IsMatch(t.Check) || (t.Undo?.Registry ?? []).Any(v => policies.IsMatch(v.Path));
+
+        var offered = TweakCatalog.LibraryFor(TargetOs.Windows).Where(t => t.MachineSlot is null).ToList();
+        offered.Should().NotBeEmpty();
+        offered.Where(Writes).Select(t => t.Ref.ToString()).Should().BeEmpty();
+
+        LibraryLoader.BuiltIn.Settings.Where(t => t.Os == "windows" && Writes(t)).Select(t => t.Ref.ToString()).Should().BeEquivalentTo(
+            "windows-hide-settings-home-on@1", "windows-hide-settings-home-off@1", "windows-standby-fix-on@1", "windows-standby-fix-off@1",
+            "windows-new-outlook-on@1");
+        TweakCatalog.LibraryFor(TargetOs.Windows).Should().Contain(t => t.MachineSlot != null && policies.IsMatch(t.Check),
+            "the pattern does find a Policies key where there is one");
     }
 
     [TestMethod]
