@@ -61,6 +61,11 @@ public sealed class WorkspaceTests
 
         load.Workspace.Should().BeNull();
         load.Diagnostics.Single().Message.Should().Be("Couldn't find the spec repo: chezmoi isn't installed. Pass --source to name it.");
+        load.ChezmoiNotFound.Should().BeTrue("on Windows, status and fix then read the PATH again");
+
+        var answered = await Workspace.LoadAsync(new FakeTransport().Expect(_ => true, Results.Fail("chezmoi: no source directory")));
+        answered.Workspace.Should().BeNull();
+        answered.ChezmoiNotFound.Should().BeFalse("chezmoi ran; the PATH wouldn't change its answer");
 
         var named = await Workspace.LoadAsync(new FakeTransport().Expect(_ => true, Results.NotStarted()), "/elsewhere");
         named.Workspace!.Context.SourceDirectory.Should().Be("/elsewhere");

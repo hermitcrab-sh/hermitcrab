@@ -14,6 +14,10 @@
 #      nothing in the session; -File install.ps1 -Version 1.2.3 runs. -Bogus, and -Preview with -Version, are refused
 #      both ways (exit 1, or $LASTEXITCODE 1 with the session going on), and -Version with no value as a file, with
 #      nothing installed. Through iex (1), nothing is left in the session either.
+#   6. This window's PATH after setup, in each PowerShell, with a stand-in hermitcrab.exe whose `setup` adds a folder to
+#      the user's PATH in the registry, as WinGet does, and exits 3: through iex the window has the folder afterwards,
+#      once, after its own entries, which are all still there in the same order, and the exit code is still 3. As a file
+#      it exits 3 too. With HERMITCRAB_SETUP=0, hermitcrab isn't run and the window doesn't take what the registry has.
 # It changes the user's PATH in the registry while it runs and puts it back, kind and all, at the end.
 #
 # Needs: Windows, a publish folder (dotnet publish src/HermitCrab.Cli -c Release -r win-x64).
@@ -87,10 +91,10 @@ $shells = @('powershell') + @(if (Get-Command pwsh -ErrorAction SilentlyContinue
 
 # Runs the installer in a new PowerShell with these environment variables: through iex (as `irm | iex` does), as a
 # script block with arguments (as the -Preview line does) or as a file with arguments. Returns its exit code and output.
-function Invoke-Installer([string] $shell, [hashtable] $vars, [switch] $AsFile, [switch] $ScriptBlock, [string[]] $Arguments = @()) {
+function Invoke-Installer([string] $shell, [hashtable] $vars, [switch] $AsFile, [switch] $ScriptBlock, [string[]] $Arguments = @(), [string] $PathFile) {
     $all = @{
         HERMITCRAB_RELEASE_BASE = $base; HERMITCRAB_SETUP = '0'; HERMITCRAB_INSTALL_DIR = $null
-        HERMITCRAB_NO_MODIFY_PATH = $null; HERMITCRAB_VERSION = $null; HERMITCRAB_SETUP_ARGS = $null
+        HERMITCRAB_NO_MODIFY_PATH = $null; HERMITCRAB_VERSION = $null; HERMITCRAB_SETUP_ARGS = $null; HERMITCRAB_TEST_ADD_PATH = $null
     }
     foreach ($k in $vars.Keys) { $all[$k] = $vars[$k] }
     $saved = @{}
@@ -107,6 +111,8 @@ function Invoke-Installer([string] $shell, [hashtable] $vars, [switch] $AsFile, 
             $run = if ($ScriptBlock) { "& ([scriptblock]::Create((Get-Content -Raw -LiteralPath '$Installer'))) $($Arguments -join ' ')" }
             else { "Get-Content -Raw -LiteralPath '$Installer' | Invoke-Expression" }
             $left = "'left=[' + (@(Get-Variable -Name HermitCrabPreview, HermitCrabVersion -ErrorAction Ignore | ForEach-Object Name) -join ',') + '] version=[' + `$Version + ']'"
+            # With -PathFile, the window's PATH before and after, written to <PathFile>.before and <PathFile>.after.
+            if ($PathFile) { $run = "[IO.File]::WriteAllText('$PathFile.before', `$env:Path); $run; [IO.File]::WriteAllText('$PathFile.after', `$env:Path)" }
             $command = "`$Version = 'mine'; $run; 'session alive'; $left; exit `$LASTEXITCODE"
             $out = & $shell -NoProfile -ExecutionPolicy Bypass -Command $command 2>&1
         }
@@ -244,6 +250,77 @@ try {
         $r = Invoke-Installer $s @{ HERMITCRAB_INSTALL_DIR = $dir } -AsFile -Arguments '-Version'
         Check ($r.Code -ne 0 -and $r.Out -match "Missing an argument for parameter 'HermitCrabVersion'") "$s, -File install.ps1 -Version: refused (got $($r.Code))"
         Check (-not (Test-Path -LiteralPath $dir)) "$s, refused parameters: nothing installed"
+    }
+
+    Write-Host "== 6. This window's PATH after setup"
+    # The release's files with a stand-in hermitcrab.exe, built by Windows PowerShell's Add-Type (PowerShell 7's can't
+    # make an exe): --version answers, anything else adds HERMITCRAB_TEST_ADD_PATH to the user's PATH and exits 3.
+    $standIn = Join-Path $root 'stand-in'
+    $standInRelease = Join-Path $root 'release-stand-in'
+    New-Item -ItemType Directory -Path $standIn, $standInRelease | Out-Null
+    Copy-Item -Recurse (Join-Path $Publish '*') $standIn
+    Remove-Item -LiteralPath (Join-Path $standIn 'hermitcrab.exe')
+    $source = Join-Path $root 'stand-in.cs'
+    [IO.File]::WriteAllText($source, @'
+using System;
+using Microsoft.Win32;
+
+public static class StandIn
+{
+    public static int Main(string[] args)
+    {
+        if (args.Length > 0 && args[0] == "--version")
+        {
+            Console.WriteLine("hermitcrab 0.0.0-stand-in");
+            return 0;
+        }
+
+        using (RegistryKey key = Registry.CurrentUser.OpenSubKey("Environment", true))
+        {
+            string path = (string)key.GetValue("Path", "", RegistryValueOptions.DoNotExpandEnvironmentNames);
+            key.SetValue("Path", path.TrimEnd(';') + ";" + Environment.GetEnvironmentVariable("HERMITCRAB_TEST_ADD_PATH"), RegistryValueKind.ExpandString);
+        }
+
+        return 3;
+    }
+}
+'@)
+    & powershell -NoProfile -Command "Add-Type -Path '$source' -OutputAssembly '$(Join-Path $standIn 'hermitcrab.exe')' -OutputType ConsoleApplication"
+    if (-not (Test-Path -LiteralPath (Join-Path $standIn 'hermitcrab.exe'))) { throw "The stand-in hermitcrab.exe wasn't built." }
+    $standInZip = Join-Path $standInRelease "hermitcrab-$rid.zip"
+    [IO.Compression.ZipFile]::CreateFromDirectory($standIn, $standInZip, [IO.Compression.CompressionLevel]::Optimal, $false)
+    [IO.File]::WriteAllText((Join-Path $standInRelease 'SHA256SUMS'), "$((Get-FileHash -Algorithm SHA256 $standInZip).Hash.ToLowerInvariant())  hermitcrab-$rid.zip`n")
+    $standInBase = ([Uri] $standInRelease).AbsoluteUri
+    $added = Join-Path $root 'added-by-setup'
+
+    function Get-Entries([string] $file) { @((Get-Content -Raw -LiteralPath $file) -split ';' | Where-Object { $_ }) }
+
+    foreach ($s in $shells) {
+        $envKey.SetValue('Path', $startPath, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+        $dir = Join-Path $root "install-window-$s"
+        $pathFile = Join-Path $root "window-$s"
+        $vars = @{ HERMITCRAB_INSTALL_DIR = $dir; HERMITCRAB_RELEASE_BASE = $standInBase; HERMITCRAB_SETUP = '1'; HERMITCRAB_TEST_ADD_PATH = $added }
+        $r = Invoke-Installer $s $vars -PathFile $pathFile
+        Write-Host $r.Out
+        Check ($r.Code -eq 3 -and $r.Out -match 'session alive') "$s, iex: setup's exit code 3 is kept, the session goes on (got $($r.Code))"
+        Check ((Get-UserPath).Contains($added)) "${s}: the stand-in added $added to the user's PATH"
+        $before = Get-Entries "$pathFile.before"
+        $after = Get-Entries "$pathFile.after"
+        $times = @($after | Where-Object { $_.TrimEnd('\') -eq $added }).Count
+        Check ($times -eq 1) "$s, iex: the window has $added once afterwards (has it $times times)"
+        $kept = @($after | Where-Object { $before -contains $_ })
+        Check (($kept -join ';') -eq ($before -join ';')) "$s, iex: the window's own entries are all there, in the same order"
+        $last = [Array]::LastIndexOf($after, ($before | Select-Object -Last 1))
+        Check ([Array]::IndexOf($after, $added) -gt $last) "$s, iex: $added comes after the window's own entries"
+
+        # The registry already has the folder; hermitcrab isn't run, so the window doesn't take it.
+        $r = Invoke-Installer $s @{ HERMITCRAB_INSTALL_DIR = $dir; HERMITCRAB_RELEASE_BASE = $standInBase; HERMITCRAB_SETUP = '0' } -PathFile $pathFile
+        Check ($r.Code -eq 0) "$s, HERMITCRAB_SETUP=0: exits 0 (got $($r.Code))"
+        Check (@(Get-Entries "$pathFile.after" | Where-Object { $_.TrimEnd('\') -eq $added }).Count -eq 0) "$s, HERMITCRAB_SETUP=0: the window doesn't take $added"
+
+        $envKey.SetValue('Path', $startPath, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+        $r = Invoke-Installer $s $vars -AsFile
+        Check ($r.Code -eq 3) "$s, as a file: setup's exit code 3 is kept (got $($r.Code))"
     }
 } finally {
     if ($hadPath) { $envKey.SetValue('Path', $savedPath, $savedKind) } else { $envKey.DeleteValue('Path', $false) }

@@ -1099,10 +1099,21 @@ How it's run:
   distribution's `sudo sh -c '…'` keeps the terminal, since it asks for the password itself.
 - **Git on a Mac** is checked with `xcode-select -p` before `git` is run: without the Command Line Tools, `/usr/bin/git` is
   a stub that opens Apple's install dialog.
+- **A window older than the install,** on Windows: where Windows doesn't let WinGet make links (no Developer Mode, not
+  an administrator, so most PCs), WinGet leaves `%LOCALAPPDATA%\Microsoft\WinGet\Links` empty, puts chezmoi in its
+  package's own folder under `WinGet\Packages` and adds that folder to the user's PATH in the registry. A window opened
+  before that keeps its old PATH. So when something other than WinGet's configuration feature isn't found, the PATH is
+  read from the registry, as a new window would, and put on this process's PATH, and everything is detected again before
+  anything is offered: what's there isn't offered again, and the TUI started afterwards finds it too. The GitHub step does
+  the same for the GitHub CLI, and `status`, `fix` and the commands that load the spec repo the same way read the PATH
+  again and load again when chezmoi can't be found. When nothing is missing, no PowerShell is started for it.
 - **Afterwards** each is detected again, and what was installed goes on this process's PATH, so chezmoi and the scripts it
   runs find it: Homebrew's prefix (`/opt/homebrew/bin` and `sbin`, what `brew shellenv` adds) and `~/.local/bin` first; on
   Windows the PATH is read back from the registry, where installers write it. A command that failed is named with what
-  it said; without git and chezmoi, setup stops there.
+  it said; without git and chezmoi, setup stops there. On Windows, when what was installed is found only through a PATH
+  this process didn't start with, it says so ("chezmoi works here in HermitCrab now. If a PowerShell window opened before
+  this can't find it, open a new one."): no program can change the PATH of the window it was started from by name.
+  `install.ps1`, which runs in that window, brings it up to date afterwards ([installing.md](installing.md)).
 
 **Homebrew on Linux** is installed only when the repo's Brewfile, or this machine's profile's, has something Linux
 installs: a formula (or a `vscode` or `whalebrew` entry) that the spec doesn't keep to other OSes or profiles. Casks and
@@ -1229,6 +1240,16 @@ pseudo-terminal can't start (an OS Porta.Pty doesn't support, its shim not loadi
 `Tui/Host/HandoffLoop.cs`), writes its request and exits; the host runs it in the plain terminal, showing the plan and
 asking where it asks, waits for ↵ and starts the TUI again. Its keys can't be stolen by the TUI's reader: the process that
 ran the TUI has exited.
+
+**The terminal's modes** are saved before each TUI child and put back after it, however it ended: on macOS and Linux
+with `stty`; on Windows the console's input and output modes, with `GetConsoleMode` and `SetConsoleMode`
+(`Cli/TuiCommand.cs`, `Tui/Plain/ConsoleModes.cs`). Consolonia turns line input, echo and processed input off and leaves
+them off even after an ordinary quit, and PowerShell, unlike Command Prompt, doesn't turn them on again for the next
+program, so a plain prompt there would show nothing typed and need ↵ twice. After a child that crashed, the screen
+modes it left on are left too (the alternate screen, a hidden cursor, mouse reports), where the console handles escape
+sequences. And since a window may already have been left that way, by an earlier run, an older HermitCrab or another
+program, every `hermitcrab` but the TUI child and the terminal pane's command turns those three input modes on when it
+starts, with input that isn't redirected, before it asks anything or saves the modes.
 
 The Spec view's `e` opens the file in `$VISUAL`, else `$EDITOR`, else `vi` or `nano` (Notepad on Windows), and when the
 editor exits the TUI starts again on the Spec view at that file, with the spec read again. With no editor at all the TUI

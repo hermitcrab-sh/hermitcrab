@@ -3,6 +3,7 @@ using System.Text.Json;
 using HermitCrab.Engine;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Processes;
+using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Transport;
@@ -52,6 +53,15 @@ internal static class StatusCommand
     public static async Task<Workspace?> LoadAsync(ITransport transport, string? source, bool quiet = false)
     {
         var load = await Workspace.LoadAsync(transport, source);
+        // On Windows, a window opened before WinGet installed chezmoi has the PATH it had then: read it again, as a new
+        // window would, and load again.
+        if (load.ChezmoiNotFound && OperatingSystem.IsWindows()
+            && await Prerequisites.PathAsync(transport, await transport.DescribeAsync(), Environment.GetEnvironmentVariable("PATH"), CancellationToken.None) is { } path)
+        {
+            Environment.SetEnvironmentVariable("PATH", path);
+            load = await Workspace.LoadAsync(transport, source);
+        }
+
         foreach (var diagnostic in load.Diagnostics)
         {
             if (!quiet || diagnostic.Severity == DiagnosticSeverity.Error)

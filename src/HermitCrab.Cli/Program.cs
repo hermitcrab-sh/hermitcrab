@@ -8,6 +8,14 @@ using HermitCrab.Tui.Plain;
 using var codePage = ConsoleCodePage.UseUtf8();
 var transport = new LocalTransport();
 
+// On Windows, typed answers shown and ended by Enter in this console before anything asks in it: an earlier TUI, an
+// older HermitCrab or another program may have left them off. Not in the TUI child or the terminal pane's command, whose
+// console is Consolonia's or the pane's own.
+if (Environment.GetEnvironmentVariable(TuiHost.RequestVariable) is not { Length: > 0 } && args is not ["--run-in-pane", ..])
+{
+    ConsoleModes.RepairInput();
+}
+
 switch (args)
 {
     // The TUI child this program starts for itself (TuiCommand): it runs the TUI and nothing else, and writes what it

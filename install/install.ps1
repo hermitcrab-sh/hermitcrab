@@ -151,6 +151,22 @@ param([Alias('Preview')] [switch] $HermitCrabPreview, [Alias('Version')] [string
         Say "Added $dir to the user's PATH. This window has it now; so will new terminals."
     }
 
+    # What hermitcrab installed (git, chezmoi) is on the PATH in the registry, where WinGet puts it, and hermitcrab can't
+    # change this window's: the folders this window doesn't have go at the end of it, expanded. Nothing is removed or
+    # reordered, the registry isn't written, and a PATH that can't be read leaves the window as it was.
+    function Update-WindowPath {
+        try {
+            $have = @(Get-PathEntries $env:Path)
+            $new = @()
+            foreach ($scope in 'Machine', 'User') {
+                foreach ($entry in Get-PathEntries ([Environment]::GetEnvironmentVariable('Path', $scope))) {
+                    if ($have -notcontains $entry -and $new -notcontains $entry) { $new += $entry }
+                }
+            }
+            if ($new.Count) { $env:Path = (@("$env:Path".TrimEnd(';')) + $new | Where-Object { $_ }) -join ';' }
+        } catch { }
+    }
+
     # Puts $from's files in $dir. A running hermitcrab.exe (or its conpty.dll, or OpenConsole.exe) can't be overwritten
     # or deleted on Windows, but it can be renamed: each file there is moved aside to .old first, then the new one moved
     # in. A .old still in use (an earlier upgrade's, its hermitcrab still running) can't be replaced either, so the
@@ -207,6 +223,7 @@ param([Alias('Preview')] [switch] $HermitCrabPreview, [Alias('Version')] [string
                 if ($arguments.Count -eq 0) {
                     & $bin
                     $state.Code = $LASTEXITCODE
+                    Update-WindowPath
                     return
                 }
             }
@@ -214,6 +231,7 @@ param([Alias('Preview')] [switch] $HermitCrabPreview, [Alias('Version')] [string
         Say ''
         & $bin setup @arguments
         $state.Code = $LASTEXITCODE
+        Update-WindowPath
         if ($state.Code -ne 0) {
             Say "hermitcrab is installed; hermitcrab setup stopped with exit code $($state.Code)."
         }
