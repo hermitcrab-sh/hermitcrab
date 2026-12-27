@@ -117,6 +117,7 @@ public sealed partial class AddItemViewModel
         AddItemField.Stage => "/ pick a stage · tab move · ↵ save · esc cancel",
         AddItemField.Destination or AddItemField.Os or AddItemField.Installer => "←→ choose · tab move · ↵ save · esc cancel",
         AddItemField.NoneHere or AddItemField.FnmDefault => "space or ←→ tick · tab move · ↵ save · esc cancel",
+        AddItemField.Recipe => RecipeHint("save"),
         _ => "tab move · ↵ save · esc cancel",
     };
 
@@ -143,6 +144,7 @@ public sealed partial class AddItemViewModel
                     ShowsOsChoice ? AddItemField.Os : null,
                     ShowsLink ? AddItemField.Link : null,
                     ShowsNoneHere ? AddItemField.NoneHere : null,
+                    ShowsRecipe ? AddItemField.Recipe : null,
                     EditShowsVersion ? AddItemField.Version : null,
                 }.OfType<AddItemField>());
                 fields.Add(AddItemField.Note);
@@ -222,7 +224,7 @@ public sealed partial class AddItemViewModel
         OnPropertyChanged(string.Empty);
         PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName is nameof(Note) or nameof(Stage) or nameof(Destination) or nameof(OsChoice) or nameof(Link) or nameof(NoneHere)
+            if (e.PropertyName is nameof(Note) or nameof(Stage) or nameof(Destination) or nameof(OsChoice) or nameof(Link) or nameof(NoneHere) or nameof(RecipeOn)
                 or nameof(Version) or nameof(Id) or nameof(Installer) or nameof(FnmDefault) or nameof(Check) or nameof(FolderPath))
             {
                 Planning = PlanEditAsync();
@@ -263,6 +265,8 @@ public sealed partial class AddItemViewModel
         Link = current.Link;
         NoneHere = current.NoneHere;
         Version = current.Version;
+        Recipe = editor.Recipe;
+        RecipeOn = current.Recipe is not null;
 
         void AddOs(string label, IReadOnlyList<TargetOs> value) =>
             OsOptions.Add(new AddItemOption(o => ReferenceEquals(o, OsChoice), o => OsChoice = o, label, value));
@@ -332,6 +336,7 @@ public sealed partial class AddItemViewModel
             Default = IsFnm && FnmDefault,
             Check = Check,
             Path = FolderPath,
+            Recipe = EditRecipe(current.Recipe),
         };
     }
 

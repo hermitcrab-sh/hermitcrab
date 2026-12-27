@@ -169,7 +169,7 @@ public sealed class PackageStageTests
     public async Task Windows_checks_and_launch_commands_parse_without_running_any_launcher()
     {
         var scripts = BuildCatalog(Fixture.Read("cloud-windows.yaml")).Where(i => i.Item.SetupWait)
-            .Concat(BuildCatalog(Fixture.Read("tailscale.yaml")).Where(i => i.Id == "Tailscale.Tailscale"))
+            .Concat(BuildCatalog(Fixture.Read("tailscale-own-check.yaml")).Where(i => i.Id == "Tailscale.Tailscale"))
             .SelectMany(i => new[] { i.Item.SetupCheck!, i.Item.SetupLaunch! });
         var script = string.Join('\n', scripts.Select(s =>
             $"[void][scriptblock]::Create('{s.Replace("'", "''")}')"));
@@ -301,7 +301,7 @@ public sealed class PackageStageTests
             return;
         }
 
-        var check = BuildCatalog(Fixture.Read("tailscale.yaml")).Single(i => i.Id == id).Item.SetupCheck!;
+        var check = BuildCatalog(Fixture.Read("tailscale-own-check.yaml")).Single(i => i.Id == id).Item.SetupCheck!;
         var local = new LocalTransport();
         await local.WithTempDirectoryAsync(async bin =>
         {

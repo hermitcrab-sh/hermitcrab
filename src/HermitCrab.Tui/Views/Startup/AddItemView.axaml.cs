@@ -51,6 +51,8 @@ public sealed partial class AddItemView : UserControl
 
     internal void ScrollSettingNotes(int lines) => WindowsLibrary.ScrollNotes(lines);
 
+    internal void ScrollRecipe(int lines) => RecipeScroll.Offset = new Vector(0, Math.Max(0, RecipeScroll.Offset.Y + lines));
+
     public void Show(AddItemViewModel? form)
     {
         if (_form is not null)
@@ -126,13 +128,18 @@ public sealed partial class AddItemView : UserControl
             SizeBox();
         }
 
+        if (e.PropertyName == nameof(AddItemViewModel.IsShowingRecipe))
+        {
+            RecipeScroll.Offset = default;
+        }
+
         if (e.PropertyName == nameof(AddItemViewModel.List))
         {
             Watch(_form?.List);
         }
 
         if (e.PropertyName is nameof(AddItemViewModel.Focus) or nameof(AddItemViewModel.IsBrowsing) or nameof(AddItemViewModel.IsSearchingPackages)
-            or nameof(AddItemViewModel.IsPickingStage) or nameof(AddItemViewModel.List))
+            or nameof(AddItemViewModel.IsPickingStage) or nameof(AddItemViewModel.IsShowingRecipe) or nameof(AddItemViewModel.List))
         {
             Light();
             Dispatcher.UIThread.Post(MoveFocus, DispatcherPriority.Loaded);
@@ -156,6 +163,7 @@ public sealed partial class AddItemView : UserControl
         Mark(PackageLabel, PackageFrame, at == AddItemField.Package);
         DestinationLabel.Classes.Set("editing", at == AddItemField.Destination);
         PairLabel.Classes.Set("editing", at == AddItemField.Pair);
+        RecipeLabel.Classes.Set("editing", at == AddItemField.Recipe);
         Mark(LibraryLabel, LibraryFrame, at == AddItemField.Library);
         FolderLabel.Classes.Set("editing", at == AddItemField.Folder);
         Mark(FolderPathLabel, FolderPathFrame, at == AddItemField.FolderPath);
@@ -181,7 +189,7 @@ public sealed partial class AddItemView : UserControl
 
         var box = _form?.List is { } list ? list.IsEditing ? ListTextBox : list.IsRenaming ? RenameBox : null
             : _form is { IsBrowsing: true } ? QueryBox : _form is { IsSearchingPackages: true } ? PackageQueryBox
-            : _form is { IsPickingStage: true } ? null : _form?.Focus switch
+            : _form is { IsPickingStage: true } or { IsShowingRecipe: true } ? null : _form?.Focus switch
         {
             AddItemField.Id => IdBox,
             AddItemField.Note => NoteBox,

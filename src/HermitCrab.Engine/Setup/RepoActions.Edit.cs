@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Folders;
+using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Spec;
@@ -54,6 +55,9 @@ public sealed record ItemEdit
 
     /// <summary>A folder item's path on Windows.</summary>
     public string Path { get; init; } = "";
+
+    /// <summary>A package's library recipe (<c>recipe: tailscale@1</c>); null for none.</summary>
+    public LibraryRef? Recipe { get; init; }
 }
 
 /// <summary>Which version an edit can change: none, a mise tool's, a WinGet package's pin, or a toolchain's.</summary>
@@ -148,6 +152,15 @@ public sealed class ItemEditor
 
     /// <summary>A brew or WinGet package can have a setup stage.</summary>
     public bool HasStage { get; init; }
+
+    /// <summary>The recipe the form's recipe row is for: the one the package names, or for one that names none, the newest
+    /// that fits it (<see cref="RecipeMatch.For(CatalogItem, LibraryFile?)"/>). Null when there's no row:
+    /// no recipe fits it.</summary>
+    public Recipe? Recipe { get; init; }
+
+    /// <summary>The package has its own <c>setup-check</c> or <c>setup-launch</c>, which win over a recipe's: the row says so,
+    /// and the edit never takes them out.</summary>
+    public bool HasOwnSetup { get; init; }
 
     /// <summary>A setting's check can change: not one from the library, whose check is what Undo relies on.</summary>
     public bool CanEditCheck { get; init; }
@@ -339,6 +352,7 @@ public sealed partial class RepoActions
         }
 
         var canLink = native is not null && backend != PackageBackend.Mise && native.Subtype is null or "brew" or "cask" or "WinGetPackage";
+        var recipe = entry?.Recipe is { } pinned ? RecipeCatalog.Find(pinned, Library) : RecipeMatch.For(item, Library);
         return new ItemEditor(this, item, current with
         {
             Profile = native?.Profile,
@@ -346,8 +360,11 @@ public sealed partial class RepoActions
             NoneHere = foreign && Counterparts.IsMarked(item, TargetOs),
             Version = versionText,
             Link = linked?.Native?.Id ?? "",
+            Recipe = entry?.Recipe,
         }, snapshot)
         {
+            Recipe = recipe,
+            HasOwnSetup = entry is { SetupCheck: not null } or { SetupLaunch: not null },
             Destinations = destinations,
             ForNote = native is null ? null : forNote,
             OwnOs = own,
@@ -549,11 +566,24 @@ public sealed partial class RepoActions
             return "Choose at least one OS it's for.";
         }
 
-        var specProblem = PackageSpec(ref spec, item, noteChanged ? note : null, stageChanged, stageChanged ? edit.Stage : null, os, work);
-        if (specProblem is null && linked is not null && (noteChanged || stageChanged && linked.Item.Backend != PackageBackend.Mise))
+        // Its recipe: one that fits it on every OS the edit leaves it for, or none. The pair gets the same change when it
+        // had the same recipe as this one and the new one fits it too, as a pair is one app.
+        var recipe = new RecipeChange(edit.Recipe != current.Recipe, edit.Recipe);
+        if (recipe is { Changed: true, To: { } wanted }
+            && (RecipeCatalog.Find(wanted, Library) is not { } found
+                || !RecipeMatch.Covers(found, backend, item.Id, os.Count == 0 ? editor.OwnOs : [.. editor.OwnOs.Where(os.Contains)])))
+        {
+            return $"The {wanted} recipe isn't for {item.Id} on every OS it's for, so it can't name it.";
+        }
+
+        var specProblem = PackageSpec(ref spec, item, noteChanged ? note : null, stageChanged, stageChanged ? edit.Stage : null, os, work, recipe: recipe);
+        var pairRecipe = recipe.Changed && linked is not null && linked.Item.Recipe == current.Recipe
+            && (recipe.To is not { } pairTo || RecipeCatalog.Find(pairTo, Library) is { } pairFound && RecipeMatch.Covers(pairFound, linked.Item.Backend ?? PackageBackend.Brew, linked.Id, RecipeMatch.OsesOf(linked)))
+            ? recipe : default;
+        if (specProblem is null && linked is not null && (noteChanged || stageChanged && linked.Item.Backend != PackageBackend.Mise || pairRecipe.Changed))
         {
             var pairOs = SpecEntry(spec, linked.Id)?.Os ?? [];
-            specProblem = PackageSpec(ref spec, linked, noteChanged ? note : null, stageChanged, stageChanged ? edit.Stage : null, pairOs, work, pair: true);
+            specProblem = PackageSpec(ref spec, linked, noteChanged ? note : null, stageChanged, stageChanged ? edit.Stage : null, pairOs, work, pair: true, recipe: pairRecipe);
         }
 
         if (specProblem is not null)
@@ -655,7 +685,11 @@ public sealed partial class RepoActions
 
     // hermitcrab.yaml with a package's note (null: as it is), stage and os: its entry's keys, a new entry when it has
     // none and now needs one, or no entry when it holds nothing but its id, kind and backend any more.
-    private static string? PackageSpec(ref string spec, CatalogItem item, string? note, bool stageChanged, int? stage, IReadOnlyList<TargetOs> os, EditWork work, bool pair = false)
+    // A recipe an edit writes: whether it changes, and to what (null takes it out).
+    private readonly record struct RecipeChange(bool Changed, LibraryRef? To);
+
+    private static string? PackageSpec(ref string spec, CatalogItem item, string? note, bool stageChanged, int? stage, IReadOnlyList<TargetOs> os, EditWork work, bool pair = false,
+        RecipeChange recipe = default)
     {
         var entry = item.InSpec ? SpecEntry(spec, item.Id) : null;
         var backend = item.Item.Backend ?? PackageBackend.Brew;
@@ -666,7 +700,7 @@ public sealed partial class RepoActions
         }
 
         var osChanged = !os.SequenceEqual(entry?.Os ?? []);
-        if (note is null && !stageChanged && !osChanged)
+        if (note is null && !stageChanged && !osChanged && !recipe.Changed)
         {
             return null;
         }
@@ -687,6 +721,11 @@ public sealed partial class RepoActions
             parts.Add(os.Count == 0 ? "os taken out" : $"os {Counterparts.OsText(os)}");
         }
 
+        if (recipe.Changed)
+        {
+            parts.Add(recipe.To is { } named ? $"recipe {named}" : "recipe taken out");
+        }
+
         if (entry is null)
         {
             var keys = new List<(string Key, string Value)> { ("kind", "package"), ("backend", backend.ToString().ToLowerInvariant()) };
@@ -698,6 +737,11 @@ public sealed partial class RepoActions
             if (stage is { } number)
             {
                 keys.Add(("stage", number.ToString(CultureInfo.InvariantCulture)));
+            }
+
+            if (recipe.To is { } named)
+            {
+                keys.Add(("recipe", named.ToString()));
             }
 
             if (note is { Length: > 0 })
@@ -717,7 +761,7 @@ public sealed partial class RepoActions
                 return trouble;
             }
 
-            var expected = new SpecItem(item.Id, ItemKind.Package) { Backend = backend, Os = os, Stage = stage, Note = note is { Length: > 0 } ? note : null };
+            var expected = new SpecItem(item.Id, ItemKind.Package) { Backend = backend, Os = os, Stage = stage, Note = note is { Length: > 0 } ? note : null, Recipe = recipe.To };
             if (ReadBackSpec(added!, before, item.Id, expected, added: true) is { } unread)
             {
                 return unread;
@@ -747,6 +791,12 @@ public sealed partial class RepoActions
                 expected = expected with { Os = os };
             }
 
+            if (recipe.Changed)
+            {
+                keys.Add(("recipe", recipe.To?.ToString()));
+                expected = expected with { Recipe = recipe.To };
+            }
+
             var (text, problem) = WithKeys(spec, entry, keys, expected);
             if (problem is not null)
             {
@@ -754,7 +804,7 @@ public sealed partial class RepoActions
             }
 
             // Nothing left but what names it: an add wouldn't have written it, so it goes.
-            if (SpecEntry(text!, item.Id) is { Note: null, Stage: null, Os.Count: 0, Profiles.Count: 0, Kind: ItemKind.Package } left && OnlyIdentity(text!, left))
+            if (SpecEntry(text!, item.Id) is { Note: null, Stage: null, Recipe: null, Os.Count: 0, Profiles.Count: 0, Kind: ItemKind.Package } left && OnlyIdentity(text!, left))
             {
                 (text, problem) = WithoutSpecItem(text!, item.Id);
                 if (problem is not null)
@@ -1381,12 +1431,7 @@ public sealed partial class RepoActions
         return line.EndsWith(',') || line.EndsWith('\\');
     }
 
-    private static IReadOnlyList<TargetOs> OwnOs(PackageBackend backend, string? subtype) => backend switch
-    {
-        PackageBackend.Winget => [TargetOs.Windows],
-        PackageBackend.Mise => [TargetOs.MacOS, TargetOs.Windows, TargetOs.Linux],
-        _ => subtype is "cask" or "mas" ? [TargetOs.MacOS] : [TargetOs.MacOS, TargetOs.Linux],
-    };
+    private static IReadOnlyList<TargetOs> OwnOs(PackageBackend backend, string? subtype) => RecipeMatch.OwnOs(backend, subtype);
 
     private static SpecItem? SpecEntry(string yaml, string id) =>
         SpecLoader.Parse(yaml).Spec?.Items.FirstOrDefault(i => string.Equals(i.Id, id, StringComparison.Ordinal));

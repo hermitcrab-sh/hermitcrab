@@ -102,6 +102,11 @@ public sealed partial class ShellViewModel
             actions.Add(edit);
         }
 
+        if (NewerAction(item) is { } newer)
+        {
+            actions.Add(newer);
+        }
+
         // Another OS's package: find this OS's, or say it has none (or look again once it's marked so).
         if (Counterparts.Of(item.Item, s.Os) is { } foreign)
         {
@@ -204,7 +209,7 @@ public sealed partial class ShellViewModel
         }
 
         _ = Close();
-        if (action.Key is "del" or "n" or "e" or "E" or "u" || (action.Key == "f" && FixWithTerminal is not null))
+        if (action.Key is "del" or "n" or "e" or "E" or "u" or "v" || (action.Key == "f" && FixWithTerminal is not null))
         {
             if (CleanupBlocksReload())
             {
