@@ -268,6 +268,18 @@ public sealed class RepoActionsTests
         RepoActions.SetScript("echo {{x}}", TargetOs.Linux).Should().Contain("echo {{ \"{{\" }}x}}");
     }
 
+    /// <summary>A setting's script is LF, whatever line endings its template or a pasted command came with: a Mac or
+    /// Linux can't run <c>#!/bin/sh</c> and a carriage return.</summary>
+    [TestMethod]
+    [DataRow(TargetOs.Linux)]
+    [DataRow(TargetOs.Windows)]
+    public void A_setting_script_is_lf_even_from_a_crlf_command(TargetOs os)
+    {
+        var script = RepoActions.SetScript("defaults write a b 1\r\nkillall Dock", os);
+
+        script.Should().NotContain("\r").And.Contain("defaults write a b 1\nkillall Dock\n");
+    }
+
     [TestMethod]
     public async Task An_id_with_odd_characters_still_makes_a_safe_script_name()
     {

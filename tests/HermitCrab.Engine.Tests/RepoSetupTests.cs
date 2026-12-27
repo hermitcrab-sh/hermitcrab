@@ -124,6 +124,23 @@ public sealed class RepoSetupTests
         SpecLoader.Parse(transport.Files[$"{Source}/hermitcrab.yaml"]).Diagnostics.Should().BeEmpty();
     }
 
+    /// <summary>The draft writes each file LF, whatever line endings its text came with. Its scripts are raw string
+    /// literals, CRLF in a build from a Windows checkout, and a Mac or Linux can't run <c>#!/bin/sh</c> and a carriage
+    /// return: the CRLF scan here goes through the same writer.</summary>
+    [TestMethod]
+    public async Task A_draft_is_written_lf_even_from_crlf_text()
+    {
+        var transport = new FakeTransport().WithChezmoiProfiles();
+
+        await RepoSetup.WriteDraftAsync(transport, transport.Target, Source,
+            new MachineScan("brew \"git\"\r\ncask \"ghostty\"\r\n", "properties:\r\n  configurationVersion: 0.2.0\r\n", [], 2, MiseTools: 1));
+
+        var drafted = transport.Files.Where(f => f.Key.StartsWith(Source, StringComparison.Ordinal)).ToList();
+        drafted.Should().HaveCountGreaterThan(5).And.OnlyContain(f => !f.Value.Contains('\r'));
+        transport.Files[$"{Source}/Brewfile"].Should().Be("brew \"git\"\ncask \"ghostty\"\n");
+        transport.Files[$"{Source}/.chezmoiscripts/run_onchange_before_install-packages.sh.tmpl"].Should().Be(RepoSetup.BrewScript).And.StartWith("{{ if ne .chezmoi.os \"windows\" -}}\n#!/bin/sh\n");
+    }
+
     [TestMethod]
     public async Task A_scan_doesnt_update_homebrew()
     {

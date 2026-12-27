@@ -89,4 +89,20 @@ public sealed class ScriptOrderTests
             .And.Contain($"{Source}/.chezmoiscripts/run_onchange_before_install-packages.ps1.tmpl")
             .And.NotContain(k => k.Contains("run_onchange_install-packages", StringComparison.Ordinal));
     }
+
+    /// <summary>A package script in the repo with CRLF line endings, as an editor on Windows saves it, is still found and
+    /// still renamed with its text as it was.</summary>
+    [TestMethod]
+    public async Task A_crlf_package_script_is_still_found_and_renamed_as_it_is()
+    {
+        var crlf = OlderPackageScripts.Brew.Replace("\n", "\r\n", StringComparison.Ordinal);
+        var transport = Repo((".chezmoiscripts/run_onchange_install-packages.sh.tmpl", crlf));
+
+        var renames = await ScriptOrder.FindAsync(transport, transport.Target, Source);
+        await ScriptOrder.RenameAsync(transport, transport.Target, Source, renames);
+
+        renames.Should().ContainSingle();
+        transport.Files.Should().NotContainKey($"{Source}/.chezmoiscripts/run_onchange_install-packages.sh.tmpl");
+        transport.Files[$"{Source}/.chezmoiscripts/run_onchange_before_install-packages.sh.tmpl"].Should().Be(crlf);
+    }
 }
