@@ -158,11 +158,23 @@ For example, [Task View](https://winhance.net/docs/features/customizations/taskb
 even though WinUtil's rollback hides it. Both Sticky Keys presets leave the feature and shortcut off.
 They differ in the [feedback, locking and two-key flags](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-stickykeys).
 
-The library also has 18 Windows preferences defined in `local_windows()` in `tools/update-tweaks.py`.
-Each writes a single DWORD under the current user's registry hive and has two choices sharing one Undo snapshot.
-These include File Explorer options, app and system colors, taskbar behavior and Snap layouts.
+The library also has 28 Windows preferences defined in `local_windows()` in `tools/update-tweaks.py`.
+Each writes a single DWORD under the current user's registry hive and has two or three choices sharing one Undo snapshot.
+These include File Explorer options (hidden files and protected operating system files among them), app and system colors,
+the taskbar behaviors in Settings › Personalization › Taskbar, the Run dialog and Snap layouts.
 Some depend on Windows 11, the display hardware or snapping being enabled. The check reads the stored preference.
 Explorer and open apps may take until the next sign-in or relaunch to show the change.
+
+A few need more than Windows 11:
+
+- **Taskbar apps on multiple displays** and **Combine buttons on other taskbars** only matter while the taskbar shows on all displays.
+- **Smaller buttons** needs Windows 11 24H2 with the June 2025 update (build 26100.4484) or later.
+- **Run dialog (Win+R)** needs Windows 11 25H2 or 26H2 with the November 2026 update (builds 26200.10075 and 26300.10075)
+  or later, and Microsoft turns it on gradually, so Settings may not show the toggle yet. On a PC without the new dialog,
+  the value is ignored and Win+R keeps opening the classic one, while the picker still reports the stored **Modern**.
+- **Share any window** has more than on and off on newer builds, which can limit it to some apps. Those read as **Unknown**.
+
+Automatic hiding of the taskbar isn't in the library: Windows keeps it inside a binary value (`StuckRects3`), not a DWORD.
 Use `python3 -I tools/update-tweaks.py --local-only` to regenerate those choices without refreshing either upstream source.
 
 **Administrator settings** affect everyone on the PC. Search the Windows library for "administrator" to find
