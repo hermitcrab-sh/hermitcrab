@@ -430,7 +430,7 @@ public sealed class StartupViewTests
         await DraftFrom(window);
 
         var screen = await window.WaitFor("[x] brew git");
-        screen.Find("Step 1 of 3 · Your packages").Should().NotBeNull();
+        screen.Find("Step 1 of 2 · Your packages").Should().NotBeNull("no dotfiles were found, so there are two steps");
         screen.Find("[x] cask ghostty").Should().NotBeNull();
         screen.Find("Drafted from this machine").Should().NotBeNull("what just happened shows on the first page");
 
@@ -440,7 +440,7 @@ public sealed class StartupViewTests
         await window.WaitFor("leave out 1");
         await Press(window, '\r');
 
-        await window.WaitFor("Step 3 of 3");
+        await window.WaitFor("Step 2 of 2 · Save this repo");
         fake.Files["/empty/Brewfile"].Should().Contain("brew \"git\"").And.NotContain("ghostty");
     }
 

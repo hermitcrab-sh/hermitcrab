@@ -135,9 +135,14 @@ public sealed class WingetBackend(string configurationName = "configuration.dsc.
 
         if (verdicts.Count == 0)
         {
-            var why = test.Failure is CliFailure.None or CliFailure.ExitCode
-                ? $"winget configure test gave no verdicts: {BackendResults.FirstLine(test.Message("no output"))}"
-                : BackendResults.Why(test, "winget");
+            // The first line of the output is only the first resource's header; the reason comes after the agreement.
+            var why = test.Failure is not (CliFailure.None or CliFailure.ExitCode) ? BackendResults.Why(test, "winget")
+                : WingetConfigureTest.Failure(test.Stdout + "\n" + test.Stderr) switch
+                {
+                    WingetConfigureTest.NeedsSignedInDesktop => WingetConfigureTest.NeedsSignedInDesktop,
+                    { } reason => $"winget configure test gave no verdicts: {BackendResults.FirstLine(reason)}",
+                    null => "winget configure test gave no verdicts: no output",
+                };
             results.AddRange(BackendResults.AllFailed(resources.Select(r => r.Item), why, test.Message("") is { Length: > 0 } said ? said : null));
             return results;
         }

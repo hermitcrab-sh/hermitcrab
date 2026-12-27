@@ -364,10 +364,15 @@ public sealed class GuideViewModelTests
         rig.Finished.Should().Equal([("Added 1 dotfile(s) to the spec repo.", true)]);
     }
 
-    private static async Task<(GuideViewModel Guide, StatusRig.Rig Status, List<(string? Message, bool Reload)> Finished)> AfterDraft(string? lead = "Drafted.")
+    private static async Task<(GuideViewModel Guide, StatusRig.Rig Status, List<(string? Message, bool Reload)> Finished)> AfterDraft(string? lead = "Drafted.", bool dotfile = false)
     {
         CatalogItem Listed(string id) => new(new SpecItem(id, ItemKind.Package) { Backend = PackageBackend.Brew }, new NativeEntry(id) { Subtype = "brew" });
         var status = StatusRig.Build(items: [Listed("git"), Listed("jq")]);
+        if (dotfile)
+        {
+            status.Transport.WithFile($"{status.Transport.Target.HomeDirectory}/.gitconfig", "x");
+        }
+
         status.Transport.WithFile("/repo/Brewfile", "brew \"git\"\nbrew \"jq\"\n")
             .Expect(c => c.Arguments.Contains("status"), Results.Ok(" M Brewfile\n"))
             .Expect(c => c.Arguments.Contains("get-url"), Results.Fail("no remote"));
@@ -383,7 +388,7 @@ public sealed class GuideViewModelTests
         var (guide, _, _) = await AfterDraft();
 
         guide.Page.Should().Be(GuidePage.Packages);
-        guide.Title.Should().StartWith("Step 1 of 3");
+        guide.Title.Should().StartWith("Step 1 of 2", "no dotfiles were found, so the save step comes next");
         guide.Packages.Select(p => p.Label).Should().Equal("brew git", "brew jq");
         guide.Packages.Should().OnlyContain(p => p.IsTicked, "the draft put them all in");
         guide.Hint.Should().Contain("keep them all");
@@ -395,7 +400,30 @@ public sealed class GuideViewModelTests
         var (guide, _, _) = await AfterDraft(lead: null);
 
         guide.Page.Should().NotBe(GuidePage.Packages);
-        guide.Title.Should().Contain("of 2");
+        guide.Title.Should().Be("Save this repo", "the save step on its own has no other steps to count");
+    }
+
+    [TestMethod]
+    public async Task The_steps_are_numbered_among_the_ones_shown()
+    {
+        var (all, _, _) = await AfterDraft(dotfile: true);
+        all.Title.Should().Be("Step 1 of 3 · Your packages");
+        await all.SkipAsync();
+        all.Title.Should().Be("Step 2 of 3 · Your dotfiles");
+        await all.SkipAsync();
+        all.Title.Should().Be("Step 3 of 3 · Save this repo");
+
+        // No dotfiles found: the save step comes second, not third.
+        var (noDotfiles, _, _) = await AfterDraft();
+        noDotfiles.Title.Should().Be("Step 1 of 2 · Your packages");
+        await noDotfiles.SkipAsync();
+        noDotfiles.Title.Should().Be("Step 2 of 2 · Save this repo");
+
+        // No packages page (not straight after a draft): the dotfiles come first.
+        var dotfilesOnly = (await Build()).Guide;
+        dotfilesOnly.Title.Should().Be("Step 1 of 2 · Your dotfiles");
+        await dotfilesOnly.SkipAsync();
+        dotfilesOnly.Title.Should().Be("Step 2 of 2 · Save this repo");
     }
 
     [TestMethod]
@@ -410,7 +438,7 @@ public sealed class GuideViewModelTests
 
         status.Transport.Files["/repo/Brewfile"].Should().Be("brew \"git\"\n");
         guide.Page.Should().Be(GuidePage.Save);
-        guide.Title.Should().StartWith("Step 3 of 3");
+        guide.Title.Should().StartWith("Step 2 of 2", "no dotfiles were found, so there's no step between");
         await guide.SkipAsync();
         await guide.SkipAsync();
         finished.Should().Equal([("Left jq out of the repo. It stays installed on this machine.", true)]);

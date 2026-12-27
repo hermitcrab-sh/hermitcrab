@@ -1,3 +1,4 @@
+using System.Text;
 using HermitCrab.Tui.Styles;
 
 namespace HermitCrab.Tui.Plain;
@@ -27,6 +28,10 @@ public enum ColorDepth
 /// <param name="Width">Its width in columns now; 80 when it can't say.</param>
 public sealed record TerminalLook(bool Live, ColorDepth Colors, bool Unicode, Func<int> Width)
 {
+    /// <summary>Output is a terminal, so a long line is wrapped to its width (<see cref="Wrap"/>); false when it's piped
+    /// or redirected, where every line is left whole for whatever reads it.</summary>
+    public bool IsTerminal { get; init; } = true;
+
     /// <summary>A terminal of fixed <paramref name="width"/>, for a test.</summary>
     public static TerminalLook Fixed(int width, bool live = true, ColorDepth colors = ColorDepth.None, bool unicode = true) =>
         new(live, colors, unicode, () => width);
@@ -54,7 +59,75 @@ public sealed record TerminalLook(bool Live, ColorDepth Colors, bool Unicode, Fu
         // Unicode, but on the OEM code page the marks never reach it (best fit makes ○ a tab).
         var unicode = windows ? utf8CodePage
             : locale.Contains("UTF-8", StringComparison.OrdinalIgnoreCase) || locale.Contains("utf8", StringComparison.OrdinalIgnoreCase);
-        return new(escapes, colors, unicode, () => outputIsTerminal && width() is > 0 and var w ? w : 80);
+        return new(escapes, colors, unicode, () => outputIsTerminal && width() is > 0 and var w ? w : 80) { IsTerminal = outputIsTerminal };
+    }
+
+    /// <summary><paramref name="text"/> as this terminal should be given it: each of its lines wrapped between words to
+    /// fit <see cref="Width"/> with a column to spare, a line's indent kept on the lines it wraps onto. The terminal
+    /// would otherwise break a long line at its edge, in the middle of a word. A line that fits is left exactly as it
+    /// is, and so is everything when output isn't a terminal. Not for a line someone may copy, such as a command: a
+    /// break would make it two.</summary>
+    public string Wrap(string text)
+    {
+        if (!IsTerminal)
+        {
+            return text;
+        }
+
+        var room = Width() - 1;
+        return string.Join('\n', text.Split('\n').Select(line =>
+        {
+            if (line.Length <= room)
+            {
+                return line;
+            }
+
+            var indent = new string(' ', line.Length - line.TrimStart(' ').Length);
+            return string.Join('\n', Words(line, room - indent.Length).Select(l => indent + l));
+        }));
+    }
+
+    /// <summary><paramref name="text"/>'s words in lines of up to <paramref name="width"/> characters (at least 20); a
+    /// word longer than that has a line to itself, whole. The spaces between two words on the same line are kept as they
+    /// were; only those at a break, and at either end, are dropped.</summary>
+    internal static IEnumerable<string> Words(string text, int width)
+    {
+        width = Math.Max(20, width);
+        var line = new StringBuilder();
+        for (var at = 0; at < text.Length;)
+        {
+            var gapStart = at;
+            while (at < text.Length && text[at] == ' ')
+            {
+                at++;
+            }
+
+            var wordStart = at;
+            while (at < text.Length && text[at] != ' ')
+            {
+                at++;
+            }
+
+            if (at == wordStart)
+            {
+                break;
+            }
+
+            var gap = wordStart - gapStart;
+            if (line.Length > 0 && line.Length + gap + (at - wordStart) > width)
+            {
+                yield return line.ToString();
+                line.Clear();
+            }
+
+            var from = line.Length > 0 ? gapStart : wordStart;
+            line.Append(text, from, at - from);
+        }
+
+        if (line.Length > 0)
+        {
+            yield return line.ToString();
+        }
     }
 
     /// <summary><paramref name="text"/> in <paramref name="token"/>'s colour, when there's colour.

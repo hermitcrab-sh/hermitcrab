@@ -143,17 +143,26 @@ public sealed partial class GuideViewModel(RepoActions actions, string? lead, Ac
 
     private bool CanSignIn => signIn is not null && _github.Login is null;
 
-    private int Steps => _withPackages ? 3 : 2;
-
-    private int Offset => _withPackages ? 1 : 0;
+    // Only the pages this guide shows count: the packages only after a draft, the dotfiles only when some were found.
+    // Both are known once LoadAsync has run, before the first page opens.
+    private IEnumerable<GuidePage> Shown =>
+        new[] { GuidePage.Packages, GuidePage.Dotfiles, GuidePage.Save }.Where(p => p switch
+        {
+            GuidePage.Packages => _withPackages,
+            GuidePage.Dotfiles => Dotfiles.Count > 0,
+            _ => true,
+        });
 
     public string Title => Page switch
     {
-        GuidePage.Packages => $"Step 1 of {Steps} · Your packages",
-        GuidePage.Dotfiles => $"Step {1 + Offset} of {Steps} · Your dotfiles",
-        GuidePage.Save => $"Step {2 + Offset} of {Steps} · Save this repo",
+        GuidePage.Packages => Step("Your packages"),
+        GuidePage.Dotfiles => Step("Your dotfiles"),
+        GuidePage.Save => Step("Save this repo"),
         _ => _pushedTo is not null ? "You're set up" : "That's all for now",
     };
+
+    // A guide of one step (the save step on its own) has no numbers to give.
+    private string Step(string name) => Shown.ToList() is { Count: > 1 } shown ? $"Step {shown.IndexOf(Page) + 1} of {shown.Count} · {name}" : name;
 
     public string Intro => Page switch
     {

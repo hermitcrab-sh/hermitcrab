@@ -119,7 +119,7 @@ public sealed partial class PrerequisiteScreen : IPrerequisiteView, IDisposable
                 _out.WriteLine(Line(row, purpose: true, planning: true));
                 if (row.Mark == Mark.CantInstall)
                 {
-                    foreach (var wrapped in Wrap(row.Item.Detail, Width - 6))
+                    foreach (var wrapped in TerminalLook.Words(row.Item.Detail, Width - 6))
                     {
                         _out.WriteLine("      " + _look.Paint(Tokens.Neutral400, wrapped));
                     }
@@ -460,27 +460,6 @@ public sealed partial class PrerequisiteScreen : IPrerequisiteView, IDisposable
         var plain = Escapes().Replace(line, "");
         var last = plain.Split('\r').LastOrDefault(s => s.Trim().Length > 0) ?? "";
         return new string([.. last.Replace('\t', ' ').Where(c => !char.IsControl(c))]).Trim();
-    }
-
-    private static IEnumerable<string> Wrap(string text, int width)
-    {
-        width = Math.Max(20, width);
-        var line = new StringBuilder();
-        foreach (var word in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (line.Length > 0 && line.Length + 1 + word.Length > width)
-            {
-                yield return line.ToString();
-                line.Clear();
-            }
-
-            line.Append(line.Length > 0 ? " " : "").Append(word);
-        }
-
-        if (line.Length > 0)
-        {
-            yield return line.ToString();
-        }
     }
 
     [GeneratedRegex(@"\x1B(\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1B]*(\x07|\x1B\\)|[@-Z\\-_])")]

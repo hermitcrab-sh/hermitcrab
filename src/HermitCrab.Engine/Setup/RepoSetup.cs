@@ -32,7 +32,12 @@ public sealed record SetupResult(string? Problem, string? Summary = null)
 /// <param name="Problem">Why the package manager couldn't say what's installed; a draft from this would be wrong.</param>
 /// <param name="MiseTools">How many tools mise's config lists, when mise is here and has a config; null otherwise.
 /// The config itself is a dotfile, so it's among <paramref name="Dotfiles"/> to add, not copied.</param>
-public sealed record MachineScan(string? Brewfile, string? WingetConfiguration, IReadOnlyList<string> Dotfiles, int Packages, string? Problem = null, int? MiseTools = null);
+public sealed record MachineScan(string? Brewfile, string? WingetConfiguration, IReadOnlyList<string> Dotfiles, int Packages, string? Problem = null, int? MiseTools = null)
+{
+    /// <summary>WinGet packages that are here but left out of the draft as parts of Windows itself
+    /// (<see cref="RepoSetup.IsPartOfWindows"/>).</summary>
+    public IReadOnlyList<string> PartsOfWindows { get; init; } = [];
+}
 
 /// <summary>
 /// Gets a first-time user from nothing to a spec repo, through the tools HermitCrab already drives: clone one with
@@ -59,6 +64,20 @@ public static class RepoSetup
         ".zshrc", ".zprofile", ".bashrc", ".bash_profile", ".gitconfig", ".vimrc", ".tmux.conf",
         ".config/ghostty/config", ".config/starship.toml", ".config/nvim/init.lua", ".config/wezterm/wezterm.lua",
         ".config/fish/config.fish", ".wezterm.lua", MiseConfigParser.TargetPath,
+    ];
+
+    // WinGet lists these on a clean Windows, but nobody chose them: they come with Windows, or are installed as other apps'
+    // dependencies. A draft leaves them out; added by hand, or already in a repo, they're checked like any other package.
+    // An id ending in a dot is a family, whatever its version. Only these: Visual C++ redistributables (Microsoft.VCRedist),
+    // .NET, PowerShell and Windows Terminal are installed on purpose.
+    private static readonly (string Id, string Why)[] WindowsParts =
+    [
+        ("Microsoft.VCLibs.", "the C++ runtime Store apps are built on, installed with them"),
+        ("Microsoft.WindowsAppRuntime.", "the Windows App SDK's runtime, installed with the apps that use it"),
+        ("Microsoft.UI.Xaml.", "WinUI's framework, installed with the apps that use it"),
+        ("Microsoft.AppInstaller", "App Installer, which is WinGet itself, comes with Windows"),
+        ("Microsoft.Edge", "comes with Windows"),
+        ("Microsoft.EdgeWebView2Runtime", "comes with Windows, and apps install it when it isn't there"),
     ];
 
     /// <summary>Clone <paramref name="repo"/> (a GitHub username, or any repo URL) as the spec repo. When the repo has
@@ -246,7 +265,9 @@ public static class RepoSetup
             dotfiles += $" mise's config, one of them, lists {tools} tool(s).";
         }
 
-        return new SetupResult(null, $"Drafted from this machine, as the {profile} profile: {scan.Packages} package(s).{dotfiles}{kept}");
+        // The guide's first page shows this, so it's where the packages step says what was left out.
+        var windows = scan.PartsOfWindows.Count == 0 ? "" : " Parts of Windows itself were left out.";
+        return new SetupResult(null, $"Drafted from this machine, as the {profile} profile: {scan.Packages} package(s).{windows}{dotfiles}{kept}");
     }
 
     /// <summary>Move chezmoi's config file, if there is one, to a backup beside it, and say where; null when there was
@@ -290,15 +311,20 @@ public static class RepoSetup
         string? winget = null;
         var packages = 0;
         string? problem = null;
+        IReadOnlyList<string> windowsParts = [];
 
         if (target.Os == TargetOs.Windows)
         {
             onStep?.Invoke("Asking WinGet what's installed…");
-            var ids = await ExportWingetAsync(transport, target, ct).ConfigureAwait(false);
-            if (ids is { Count: > 0 })
+            if (await ExportWingetAsync(transport, target, ct).ConfigureAwait(false) is { } exported)
             {
-                winget = WingetConfiguration(ids);
-                packages = ids.Count;
+                var (chosen, parts) = WithoutWindowsParts(exported);
+                windowsParts = parts;
+                if (chosen.Count > 0)
+                {
+                    winget = WingetConfiguration(chosen);
+                    packages = chosen.Count;
+                }
             }
         }
         else
@@ -330,8 +356,23 @@ public static class RepoSetup
         }
 
         onStep?.Invoke("Looking for dotfiles…");
-        return new MachineScan(brewfile, winget, await FindDotfilesAsync(transport, target, ct).ConfigureAwait(false), packages, problem, miseTools);
+        return new MachineScan(brewfile, winget, await FindDotfilesAsync(transport, target, ct).ConfigureAwait(false), packages, problem, miseTools)
+        {
+            PartsOfWindows = windowsParts,
+        };
     }
+
+    /// <summary>Whether WinGet package <paramref name="id"/> is part of Windows itself, which a draft leaves out: it came
+    /// with Windows or with another app, and nobody chose it. Ids are case-insensitive.</summary>
+    public static bool IsPartOfWindows(string id) => WindowsParts.Any(p => p.Id.EndsWith('.')
+        ? id.StartsWith(p.Id, StringComparison.OrdinalIgnoreCase)
+        : string.Equals(id, p.Id, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary><paramref name="packages"/> split into what a draft lists and the parts of Windows it leaves out, each in
+    /// the order winget gave them.</summary>
+    public static (IReadOnlyList<(string Id, string Source)> Chosen, IReadOnlyList<string> PartsOfWindows) WithoutWindowsParts(
+        IReadOnlyList<(string Id, string Source)> packages) =>
+        ([.. packages.Where(p => !IsPartOfWindows(p.Id))], [.. packages.Where(p => IsPartOfWindows(p.Id)).Select(p => p.Id)]);
 
     /// <summary>The well-known dotfiles that exist here, as paths under the home directory.</summary>
     public static async Task<IReadOnlyList<string>> FindDotfilesAsync(ITransport transport, TargetInfo target, CancellationToken ct = default)
