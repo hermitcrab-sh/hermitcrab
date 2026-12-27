@@ -125,7 +125,18 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 
 A preview build is an untested build from before a release, which may be broken
 ([Releasing: preview builds](releasing.md#preview-builds)). `--preview` (`-Preview` in PowerShell) installs the
-newest one, from the prerelease tagged `preview`, through the same checksum check:
+newest one, from the prerelease tagged `preview`, through the same checksum check. The short lines do that:
+
+```bash
+curl -fsSL https://hermitcrab.sh/preview.sh | sh
+```
+
+```powershell
+irm https://hermitcrab.sh/preview.ps1 | iex
+```
+
+`preview.sh` and `preview.ps1` (`install/` in this repository) only download the installer and run it with the
+option, so these longer lines do the same:
 
 ```bash
 curl -fsSL https://hermitcrab.sh/install.sh | sh -s -- --preview
