@@ -240,6 +240,25 @@ public sealed class ToolchainBackendTests
     }
 
     [TestMethod]
+    [DataRow(TargetOs.MacOS, "1.27", ItemState.Ok)]
+    [DataRow(TargetOs.Linux, "1.27.2", ItemState.Ok)]
+    [DataRow(TargetOs.Windows, "1.26", ItemState.Drifted)]
+    public async Task Official_go_checks_the_system_executable_and_does_not_count_it_twice(TargetOs os, string version, ItemState expected)
+    {
+        var path = os == TargetOs.Windows ? @"C:\Program Files\Go\bin\go.exe" : "/usr/local/go/bin/go";
+        var transport = new FakeTransport()
+            .Expect(c => Runs(c, path, "version"), Results.Ok("go version go1.27.2 linux/amd64\n"))
+            .Expect(c => Runs(c, "where.exe", "go") || IsPathLookup(c, "go"), Results.Ok(path))
+            .Expect(_ => true, Results.NotStarted());
+        transport.Target = transport.Target with { Os = os };
+
+        var result = await Check(Toolchain("go", ToolchainInstaller.Official, version), transport);
+
+        result.State.Should().Be(expected);
+        result.Toolchain!.Others.Should().BeEmpty();
+    }
+
+    [TestMethod]
     public async Task Through_mise_a_toolchain_is_judged_by_mise_as_its_other_tools_are()
     {
         var transport = RecordedMac()

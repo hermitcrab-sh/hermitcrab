@@ -301,11 +301,11 @@ A toolchain says which tool owns a dev runtime on every machine:
   installer: user      # where the choice has more than one installer; leave it out for the OS's default
   version: "10"
 
-- id: go-1.26
+- id: go-1.27
   kind: toolchain
   runtime: go
-  via: mise
-  version: "1.26"
+  via: official        # or mise for per-project versions
+  version: "1.27"
 ```
 
 `os:` and `profiles:` work as on any item; an `os:` the choice isn't offered on is an error that says what is
@@ -322,15 +322,15 @@ shell command.
 | Python | `python` | | python.org's install manager, from its MSI (an administrator, once): `pymanager install --update` | python.org's `.pkg` (needs a password) |
 | .NET | `dotnet` | | WinGet `Microsoft.DotNet.SDK.<major>` | Microsoft's `.pkg` into `/usr/local/share/dotnet` (needs a password); `installer: user` for its `dotnet-install.sh`, per user into `~/.dotnet` |
 | Rust | `rust` | | WinGet `Rustlang.Rustup` (stable) | `rustup-init`, per user into `~/.cargo` |
-| Go | `go` | | not offered | not offered |
+| Go | `go` | | go.dev MSI | go.dev `.pkg` |
 
-Official isn't offered on Linux yet, except the per-user .NET and Rust scripts, which run there as on a Mac.
+On Linux, the official choices are the Go archive and the per-user .NET and Rust scripts.
 
 **Where the choice lives.** Through mise, the toolchain *is* mise's `[tools]` entry: the catalog joins them, the mise
 backend checks it, and a fix writes mise's config and runs `mise install`, as for any mise tool. A different version in the
-spec and in mise's config is a load warning, since mise installs what its config says. Official on Windows is a
-`WinGetPackage` resource in the WinGet configuration, checked by `winget configure test`. fnm and the macOS installers are
-scripts that don't hold a version: they read `hermitcrab.yaml` when chezmoi renders them (`include "hermitcrab.yaml" |
+spec and in mise's config is a load warning, since mise installs what its config says. On Windows, official .NET and Rust use a
+`WinGetPackage` resource checked by `winget configure test`. Python and Go use installer scripts.
+Like fnm and the Unix installers, they read `hermitcrab.yaml` when chezmoi renders them (`include "hermitcrab.yaml" |
 fromYaml`) and install every toolchain there for their runtime and installer that applies to this OS and profile. So the
 spec stays the one place a version is written, and a new version changes what the script renders, which runs it again.
 Rendered with chezmoi v2.73.3; with no toolchain for it on a machine, a script renders empty and chezmoi skips it.
@@ -344,6 +344,7 @@ Rendered with chezmoi v2.73.3; with no toolchain for it on a machine, a script r
 | WinGet | `winget configure test` (the WinGet backend) | as any WinGet package |
 | Microsoft's `.pkg` | `/usr/local/share/dotnet/dotnet --list-sdks` | an SDK within the version · only other SDKs · no `dotnet` there |
 | dotnet-install | `~/.dotnet/dotnet --list-sdks` | an SDK within the version · only other SDKs · no `~/.dotnet/dotnet` |
+| Official Go | `go version` at the system location with `GOTOOLCHAIN=local` | requested version or patch within it · different version · no executable |
 | rustup | `~/.cargo/bin/rustup toolchain list` | a `stable-…` toolchain for `stable` · others only · no rustup |
 | nodejs.org `.pkg` | `pkgutil --pkg-info org.nodejs.node.pkg` | its version within the major · another major · no receipt |
 | python.org `.pkg` | `pkgutil --pkgs` (`org.python.Python.PythonFramework-3.14`) | that version's receipt · · none |
@@ -399,6 +400,17 @@ machine has is its default without the field. The fnm script installs every one,
 The Enter menu's **Fix** (**Fix (install)** on a missing item), and "Set up this machine" (below), are different: they run with a terminal, the
 terminal pane ([Where commands run](#where-commands-run)), so there the installers do run, and ask.
 The per-user installers need no password, which is why they're the official choice where the vendor has one.
+
+**Official Go** installs one version for all users. Choose a release line (`"1.27"`) for its newest stable patch at
+install time, or pin a patch (`"1.27.2"`). Use separate OS or profile rules for different versions. The script chooses
+the amd64 or arm64 download from [Go's release list](https://go.dev/dl/?mode=json&include=all) and checks its SHA-256
+before installation. A fix needs a terminal and administrator rights.
+
+- macOS and Linux need `curl` and `jq`. The macOS package installs in `/usr/local/go`. Linux unpacks a fresh tree
+  before switching `/usr/local/go` to it. An existing Go tree stays in the backup directory printed during setup.
+  Add `/usr/local/go/bin` to your Linux PATH.
+- Windows runs the MSI and checks `C:\Program Files\Go\bin\go.exe`. If the session can't show a UAC prompt,
+  run the install from an elevated terminal.
 
 **.NET on a Mac defaults to Microsoft's `.pkg`**, system-wide in `/usr/local/share/dotnet`, where IDEs
 like Rider look, and on PATH through `/etc/paths.d/dotnet`. Its script asks `builds.dotnet.microsoft.com/dotnet/Sdk/<channel>/latest.version`

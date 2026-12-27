@@ -265,6 +265,11 @@ public sealed class ToolchainScriptsTests
                     via: official
                     installer: user
                     version: "9"
+                  - id: go
+                    kind: toolchain
+                    runtime: go
+                    via: official
+                    version: "1.27"
                   - id: signin
                     kind: manual
                 """);
@@ -295,6 +300,9 @@ public sealed class ToolchainScriptsTests
             Commands(Render("profile = \"standard\"\n")).Should().Equal("fnm install 24", "fnm default 24");
             Commands(Render("profile = \"work\"\n")).Should().Equal("fnm install 24", "fnm install 22", "fnm default 22");
             Commands(Render("")).Should().Equal("fnm install 24", "fnm default 24");
+
+            var go = Render("", For("go", ToolchainInstaller.Official, TargetOs.MacOS).Single().Text);
+            go.Should().Contain("--arg v 'go1.27'").And.Contain("as_admin /usr/sbin/installer");
 
             // chezmoi renders for the OS it runs on. dotnet names no installer, so it gets that OS's default: the .pkg on
             // a Mac, the per-user script on Linux, where the .pkg's script renders nothing.

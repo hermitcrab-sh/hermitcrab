@@ -174,6 +174,24 @@ public sealed class RepoActionsToolchainTests
     }
 
     [TestMethod]
+    [DataRow(TargetOs.MacOS, "/repo/", "install-go-official.sh.tmpl")]
+    [DataRow(TargetOs.Linux, "/repo/", "install-go-official.sh.tmpl")]
+    [DataRow(TargetOs.Windows, "/repo\\", "install-go-msi.ps1.tmpl")]
+    public async Task Official_go_writes_the_script_and_an_os_specific_spec(TargetOs os, string root, string script)
+    {
+        var transport = new FakeTransport().WithFile(root + "hermitcrab.yaml", "items: []\n");
+
+        var result = await Build(transport, os).AddToolchainAsync("go", ToolchainInstaller.Official, "1.27");
+
+        result.Problem.Should().BeNull();
+        var item = SpecLoader.Parse(transport.Files[root + "hermitcrab.yaml"]).Spec!.Items.Single();
+        item.Os.Should().Equal(os);
+        item.Via.Should().Be(ToolchainInstaller.Official);
+        transport.Files.Keys.Should().ContainSingle(k => k.EndsWith(script, StringComparison.Ordinal));
+        transport.Files.Should().HaveCount(2);
+    }
+
+    [TestMethod]
     public async Task Node_has_no_official_installer_on_windows_so_that_is_refused()
     {
         var transport = new FakeTransport();

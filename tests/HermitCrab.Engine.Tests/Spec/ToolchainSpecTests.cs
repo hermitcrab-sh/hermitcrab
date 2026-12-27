@@ -101,6 +101,18 @@ public sealed class ToolchainSpecTests
             .Should().Equal("Item `d`: .NET SDK through the official installer (user) isn't offered on Windows; there it's mise or official.");
     }
 
+    [TestMethod]
+    public void Official_go_has_one_numeric_version_per_machine()
+    {
+        const string First = "  - id: go\n    kind: toolchain\n    runtime: go\n    via: official\n    version: \"1.27\"\n    os: linux\n    profiles: home\n";
+        const string Second = "  - id: other\n    kind: toolchain\n    runtime: go\n    via: official\n    version: \"1.26.4\"\n";
+
+        Errors(Parse(First + Second)).Should().ContainSingle().Which.Should().Contain("same system Go installation");
+        Errors(Parse(First + Second + "    profiles: work\n")).Should().BeEmpty();
+        Errors(Parse(First + Second + "    os: windows\n")).Should().BeEmpty();
+        Errors(Parse(First.Replace("1.27", "latest", StringComparison.Ordinal))).Should().ContainSingle().Which.Should().Contain("release line");
+    }
+
     private const string TwoFnm = """
           - id: node
             kind: toolchain

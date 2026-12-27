@@ -461,6 +461,11 @@ public sealed class AddItemViewModelTests
             rig.Form.InstallerFacts.Should().OnlyContain(f => f.Value.Length > 0, runtime);
         }
 
+        rig.ChooseRuntime("go");
+        rig.Form.Installers.Select(i => i.Label).Should().Equal("mise", "official");
+        rig.Form.Installer = rig.Form.Installers[1];
+        (rig.Form.Version, rig.Form.Id).Should().Be(("1.27", "go-1.27"));
+
         rig.ChooseRuntime("dotnet");
         rig.Form.InstallerFacts[0].Value.Should().StartWith("/usr/local/share/dotnet");
         rig.Form.Installers.Select(i => i.Label).Should().Equal("official", "official · user", "mise");

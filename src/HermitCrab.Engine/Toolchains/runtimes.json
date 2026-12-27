@@ -49,6 +49,69 @@
    },
    "ps1": ["pymanager install -y --update {version}"]
   },
+  "install-go-official": {
+   "needs": "curl",
+   "sh": [
+    "command -v jq >/dev/null 2>&1 || { echo 'Install jq to read the Go release list.' >&2; exit 1; }",
+    "case $(uname -s) in Darwin) os=darwin; ext=pkg;; Linux) os=linux; ext=tar.gz;; *) exit 1;; esac",
+    "case $(uname -m) in arm64|aarch64) arch=arm64;; x86_64|amd64) arch=amd64;; *) echo 'Go setup supports amd64 and arm64.' >&2; exit 1;; esac",
+    "curl -fsSL 'https://go.dev/dl/?mode=json&include=all' -o \"$work/releases.json\"",
+    "suffix=\".$os-$arch.$ext\"",
+    "file=$(jq -er --arg v 'go{version}' --arg suffix \"$suffix\" '",
+    "  first(.[] | select(.stable and (.version == $v or (.version | startswith($v + \".\"))))",
+    "    | .files[] | select(.filename == .version + $suffix)",
+    "    | select(.version | test(\"^go[0-9]+(\\\\.[0-9]+)+$\")) | select(.sha256 | test(\"^[0-9a-f]{64}$\"))",
+    "    | .filename + \" \" + .sha256)' \"$work/releases.json\") || { echo \"No official Go {version} download for $os-$arch.\" >&2; exit 1; }",
+    "name=${file% *}",
+    "hash=${file##* }",
+    "curl -fsSL \"https://go.dev/dl/$name\" -o \"$work/$name\"",
+    "if [ \"$os\" = darwin ]; then",
+    "  (cd \"$work\" && printf '%s  %s\\n' \"$hash\" \"$name\" | shasum -a 256 -c -)",
+    "  as_admin /usr/sbin/installer -pkg \"$work/$name\" -target /",
+    "else",
+    "  (cd \"$work\" && printf '%s  %s\\n' \"$hash\" \"$name\" | sha256sum -c -)",
+    "  root=/usr/local/go",
+    "  if [ -L \"$root\" ] || { [ -e \"$root\" ] && [ ! -x \"$root/bin/go\" ]; }; then",
+    "    echo \"Check $root before installing Go there.\" >&2; exit 1",
+    "  fi",
+    "  stage=$(as_admin mktemp -d /usr/local/.go.XXXXXXXX)",
+    "  as_admin tar --no-same-owner -xzf \"$work/$name\" -C \"$stage\"",
+    "  as_admin test -x \"$stage/go/bin/go\"",
+    "  if [ -d \"$root\" ]; then",
+    "    as_admin mv -T \"$root\" \"$stage/previous\"",
+    "    echo \"Previous Go kept at $stage/previous.\"",
+    "  fi",
+    "  if ! as_admin mv -T \"$stage/go\" \"$root\"; then",
+    "    if as_admin test -d \"$stage/previous\"; then as_admin mv -T \"$stage/previous\" \"$root\"; fi",
+    "    exit 1",
+    "  fi",
+    "  as_admin rmdir \"$stage\" 2>/dev/null || :",
+    "fi"
+   ]
+  },
+  "install-go-msi": {
+   "ps1Block": true,
+   "ps1": [
+    "$cpu = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }",
+    "$arch = switch ($cpu) { 'AMD64' { 'amd64' } 'ARM64' { 'arm64' } default { throw \"Unsupported Go architecture: $cpu\" } }",
+    "$wanted = 'go{version}'",
+    "$releases = Invoke-RestMethod -UseBasicParsing -Uri 'https://go.dev/dl/?mode=json&include=all'",
+    "$file = $releases | Where-Object { $_.stable -and ($_.version -eq $wanted -or $_.version.StartsWith(\"$wanted.\")) } |",
+    "    ForEach-Object { $_.files } | Where-Object { $_.filename -eq \"$($_.version).windows-$arch.msi\" -and $_.version -match '^go[0-9]+(\\.[0-9]+)+$' } | Select-Object -First 1",
+    "if (-not $file) { throw \"No official Go {version} installer for Windows $arch.\" }",
+    "$msi = Join-Path $env:TEMP (\"go-\" + [guid]::NewGuid() + \".msi\")",
+    "try {",
+    "    Invoke-WebRequest -UseBasicParsing -Uri \"https://go.dev/dl/$($file.filename)\" -OutFile $msi",
+    "    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $msi).Hash -ne $file.sha256) { throw 'Go installer SHA-256 mismatch.' }",
+    "    $options = @{ FilePath = 'msiexec.exe'; ArgumentList = \"/i `\"$msi`\" /qn /norestart\"; Wait = $true; PassThru = $true }",
+    "    if (-not $admin) { $options.Verb = 'RunAs' }",
+    "    $installed = Start-Process @options",
+    "    if ($installed.ExitCode -notin 0, 3010) { throw \"Go installer exited $($installed.ExitCode).\" }",
+    "} finally {",
+    "    Remove-Item -LiteralPath $msi -Force -ErrorAction SilentlyContinue",
+    "}"
+   ]
+  },
   "install-dotnet-pkg": {
    "needs": "curl",
    "sh": [
@@ -304,7 +367,7 @@
    "name": "Go",
    "page": "https://go.dev/dl/",
    "command": "go",
-   "versions": ["1.26", "1.25"],
+   "versions": ["1.27", "1.26"],
    "idParts": 2,
    "brew": ["go", "go@*"],
    "installs": [
@@ -316,13 +379,29 @@
      "description": "A [tools] entry in mise's config; mise installs Go and puts it on PATH where mise is activated."
     },
     {
-     "os": ["macos", "linux"], "owner": "Go in /usr/local/go",
+     "via": "official", "os": ["macos"], "owner": "go.dev's .pkg installer", "script": "install-go-official", "sudo": true,
+     "why": "Use the Go project's package for one Go installation shared by everyone on the Mac.",
+     "facts": {"where": "/usr/local/go, for every user", "versions": "one version at a time", "updates": "a newer .pkg from go.dev", "admin": "yes", "tools": "the standard Go location", "shell": "open a new terminal after installation"},
+     "description": "Installs the verified go.dev package into /usr/local/go. Requires curl and jq.",
+     "probe": { "command": ["/usr/local/go/bin/go", "version"], "pattern": "^go version go(\\S+)" },
+     "paths": ["/usr/local/go/"],
+     "remove": "For a go.dev install, follow https://go.dev/doc/manage-install#uninstall."
+    },
+    {
+     "via": "official", "os": ["linux"], "owner": "go.dev's Linux archive", "script": "install-go-official", "sudo": true,
+     "why": "Use the Go project's archive in the standard location for all users.",
+     "facts": {"where": "/usr/local/go, for every user", "versions": "one version at a time", "updates": "a newer archive from go.dev", "admin": "yes", "tools": "the standard Go location", "shell": "add /usr/local/go/bin to PATH"},
+     "description": "Installs a verified Go archive into a fresh tree, keeping the previous tree. Requires curl and jq.",
+     "shell": "/usr/local/go/bin on PATH.",
      "probe": { "command": ["/usr/local/go/bin/go", "version"], "pattern": "^go version go(\\S+)" },
      "paths": ["/usr/local/go/"],
      "remove": "Check what installed /usr/local/go before removing it. For a go.dev install, follow https://go.dev/doc/manage-install#uninstall."
     },
     {
-     "os": ["windows"], "owner": "Go in Program Files",
+     "via": "official", "os": ["windows"], "owner": "go.dev's MSI", "script": "install-go-msi", "sudo": true,
+     "why": "Use the Go project's Windows installer for everyone on the machine.",
+     "facts": {"where": "Program Files\\Go, for every user", "versions": "one version at a time", "updates": "a newer MSI from go.dev", "admin": "yes", "tools": "the standard Go location", "shell": "open a new terminal after installation"},
+     "description": "Installs the verified go.dev MSI with administrator rights.",
      "probe": { "command": ["{programfiles}\\Go\\bin\\go.exe", "version"], "pattern": "^go version go(\\S+)" },
      "paths": ["{programfiles}\\Go\\"],
      "remove": "For a go.dev install, uninstall Go from Installed apps in Windows Settings."

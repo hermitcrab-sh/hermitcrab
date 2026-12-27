@@ -188,6 +188,9 @@ public sealed record InstallScript
     /// <summary>The PowerShell lines, run for each version; none means there's no script for Windows.</summary>
     public IReadOnlyList<string> Ps1 { get; set; } = [];
 
+    /// <summary>PowerShell statements form a single block that handles its own exit codes, instead of one native command per line.</summary>
+    public bool Ps1Block { get; set; }
+
     /// <summary>Lines run once, after every version is in, for the one that's the machine's default (fnm's): the
     /// toolchain marked <c>default: true</c>, or the only one there is.</summary>
     public IReadOnlyList<string> ShDefault { get; set; } = [];
