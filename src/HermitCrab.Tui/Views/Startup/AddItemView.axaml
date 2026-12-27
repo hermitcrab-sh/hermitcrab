@@ -410,6 +410,14 @@
           </ItemsControl>
         </StackPanel>
         <TextBlock Classes="wrap dim" MaxHeight="3" Text="{Binding PackageWrites}" />
+        <!-- For another OS's package (Find its Windows package…): which one it's for, who publishes the match and its
+             homepage, and why it matched or that it was picked from the search. -->
+        <StackPanel IsVisible="{Binding ShowsCounterpart}">
+          <TextBlock Classes="label" TextTrimming="CharacterEllipsis" Text="{Binding CounterpartFor}" />
+          <TextBlock Classes="dim" Margin="2,0,0,0" TextTrimming="CharacterEllipsis" Text="{Binding CounterpartDetail}"
+                     IsVisible="{Binding CounterpartDetail, Converter={x:Static ObjectConverters.IsNotNull}}" />
+          <TextBlock Margin="2,0,0,0" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Hc.Accent100}" Text="{Binding CounterpartWhy}" />
+        </StackPanel>
         <StackPanel IsVisible="{Binding ShowsPair}">
           <CheckBox Classes="kind" Focusable="False" IsChecked="{Binding PairOn, Mode=TwoWay}" IsEnabled="{Binding !PairBlocked}">
             <TextBlock Name="PairLabel" Classes="label" TextTrimming="CharacterEllipsis" Text="{Binding PairHeading}" />

@@ -47,6 +47,11 @@ moves to a split below it. `v` switches the list to a board, one column per stat
 ↵ on an item opens its menu, with the actions that need a terminal of their own: **Fix (install)**, **Uninstall…** and
 **Undo…** (see [Removing and undoing](/docs/removing/)).
 
+On a package for another OS (a Homebrew package on Windows, a WinGet package on a Mac or Linux), the menu also has
+**Find its Windows package…** (`e`, named for this OS), which adds this OS's version beside it, and **No Windows
+version…** (`n`), which marks it as having none so it isn't looked for again; `n` on a marked one looks again. See [A repo
+made on another OS](/docs/adding-packages/#a-repo-made-on-another-os).
+
 ## The views
 
 The TUI's views are along the tab bar's right: **Status**, **Spec**, **Log** and **Settings**. `]` goes to the next and

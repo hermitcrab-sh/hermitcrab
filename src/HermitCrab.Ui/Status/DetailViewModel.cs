@@ -5,6 +5,7 @@ using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Fix;
 using HermitCrab.Engine.Processes;
+using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Toolchains;
@@ -232,6 +233,16 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
         return facts;
     }
 
+    // Why there's nothing to do, and for another OS's package what the Enter menu can do about it: find this OS's, or
+    // look again for one marked as having none. A marked one isn't something wrong, so it says only that.
+    private string NothingHere(ItemViewModel item)
+    {
+        var os = workspace.Context.Target.Os;
+        return Counterparts.Of(item.Item, os) is null ? item.Summary
+            : Counterparts.IsMarked(item.Item, os) ? $"marked as having no {Counterparts.OsName(os)} version, so it isn't looked for · ↵ n looks again"
+            : $"{item.Summary.TrimEnd('.')} · ↵ e finds its {Counterparts.OsName(os)} package";
+    }
+
     // source · installed · wanted · newest, then the fix: what it does, and the commands it runs, as a person would type them.
     private IReadOnlyList<(string, string)> BuildPlan(ItemViewModel item)
     {
@@ -278,7 +289,7 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
 
         if (!item.IsFixable)
         {
-            plan.Add(("fix", item.Group == DisplayGroup.Ok ? "nothing to do: it's in place" : $"nothing to do here: {item.Summary}"));
+            plan.Add(("fix", item.Group == DisplayGroup.Ok ? "nothing to do: it's in place" : $"nothing to do here: {NothingHere(item)}"));
             return plan;
         }
 

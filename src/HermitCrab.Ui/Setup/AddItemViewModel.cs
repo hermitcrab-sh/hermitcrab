@@ -381,6 +381,7 @@ public sealed partial class AddItemViewModel : ObservableObject
         : Kind.Kind switch
         {
             ItemKind.Toolchain => "Add a toolchain",
+            ItemKind.Package when Original is { } original => $"Find {original.PlainName}'s {ThisOs} version",
             ItemKind.Package => "Add a package",
             ItemKind.Setting => "Add a setting",
             ItemKind.Folder => "Add a folder",
@@ -815,6 +816,7 @@ public sealed partial class AddItemViewModel : ObservableObject
         {
             _searching?.Cancel();
             _pairing?.Cancel();
+            _looking?.Cancel();
             List?.Close();
             _finished(null);
         }

@@ -9,6 +9,7 @@ using HermitCrab.Engine;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Processes;
+using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Transport;
@@ -248,6 +249,8 @@ public sealed partial class ShellWindow : Window
             LeaveOut = item => LeaveOutAsync(actions, item),
             OpenAddItem = () => OpenAddItem(actions),
             RemoveItem = item => RemoveAsync(actions, item),
+            FindCounterpart = foreign => OpenCounterpart(actions, foreign),
+            MarkNoCounterpart = (foreign, mark) => MarkNoCounterpartAsync(actions, foreign, mark),
             // An uninstall can ask for a password: it runs in the terminal pane, where the person answers it, and then
             // the screen offers to take the item out of the spec too (or, without the pane, in the plain terminal).
             Uninstall = plan => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(Uninstall: plan, ConfirmedByPerson: true), $"Uninstall {plan.ItemId}", $"Uninstalling {plan.ItemId}")),
@@ -459,6 +462,30 @@ public sealed partial class ShellWindow : Window
     }
 
     private void OpenAddItem(RepoActions actions) => ShowAddItem(new AddItemViewModel(actions, FinishAddItem));
+
+    /// <summary>The Add screen, looking for this OS's package for <paramref name="foreign"/>: it shows at once, saying it's
+    /// looking, and the form or the search follows.</summary>
+    private void OpenCounterpart(RepoActions actions, ForeignPackage foreign)
+    {
+        var form = new AddItemViewModel(actions, FinishAddItem);
+        ShowAddItem(form);
+        _ = RunGuardedAsync(() => form.FindCounterpartAsync(foreign));
+    }
+
+    /// <summary>A mark is the item's os list in hermitcrab.yaml, which the items are read from per load.</summary>
+    private async Task MarkNoCounterpartAsync(RepoActions actions, ForeignPackage foreign, bool mark)
+    {
+        var result = mark ? await actions.MarkNoCounterpartAsync([foreign]) : await actions.UnmarkAsync(foreign);
+        if (result.Ok)
+        {
+            _afterLoad = result.Summary;
+            await LoadAsync();
+        }
+        else if (_shell is { } shell)
+        {
+            shell.Status.Message = result.Problem;
+        }
+    }
 
     /// <summary>Show <paramref name="form"/> in place of the status screen; its keys come through <see cref="AddItemKey"/>.
     /// The tests open one this way, to send it keys as a person would.</summary>

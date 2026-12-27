@@ -202,6 +202,49 @@ public sealed class PackagePairingTests
         pairs.Should().AllSatisfy(p => p.Should().BeNull()).And.HaveCount(2);
     }
 
+    /// <summary>Offline isn't "no match": the lookup says it couldn't look, so the screen doesn't tell the person there's
+    /// no equivalent.</summary>
+    [TestMethod]
+    public async Task Offline_a_lookup_says_it_could_not_look()
+    {
+        var lookup = await Pairing(Target(TargetOs.MacOS), new FakeDownloader()).LookUpAsync(Brew("cask:firefox"));
+
+        lookup.Should().Be(PairLookup.CouldNotLook);
+    }
+
+    [TestMethod]
+    public async Task With_the_indexes_but_no_manifests_a_lookup_says_it_could_not_look()
+    {
+        RequireSqlite();
+        var downloader = new FakeDownloader()
+            .Serve(BrewSearchSource.FormulaUrl, Fixtures.Fixture.Read("pairing/brew-formula.json"))
+            .Serve(BrewSearchSource.CaskUrl, Fixtures.Fixture.Read("pairing/brew-cask.json"))
+            .Serve(WingetIndex.IndexUrl, Bytes("source2.msix"));
+
+        var lookup = await Pairing(Target(TargetOs.MacOS), downloader).LookUpAsync(Brew("cask:firefox"));
+
+        lookup.Looked.Should().BeFalse("firefox's manifests couldn't be read, so one of them may have been its package");
+    }
+
+    /// <summary>Online, a match is found and a package with nothing to match is a normal answer, not a failure; the
+    /// lookups for a list come back each with its place in it.</summary>
+    [TestMethod]
+    public async Task Online_a_lookup_finds_the_match_or_says_there_is_none_and_one_for_a_list_answers_each()
+    {
+        var pairing = Pairing(Target(TargetOs.MacOS), Online());
+        var asked = new[] { Brew("cask:firefox"), Brew("formula:no-such-formula-anywhere") };
+
+        var answers = new Dictionary<int, PairLookup>();
+        await foreach (var (index, lookup) in pairing.LookUpAllAsync(asked))
+        {
+            answers[index] = lookup;
+        }
+
+        answers.Keys.Should().BeEquivalentTo([0, 1]);
+        answers[0].Pair!.Package.Id.Should().Be("Mozilla.Firefox");
+        answers[1].Should().Be(PairLookup.None, "it isn't in Homebrew's index, so there's nothing to match and nothing failed");
+    }
+
     [TestMethod]
     public async Task With_the_indexes_but_no_manifests_there_is_no_pair()
     {

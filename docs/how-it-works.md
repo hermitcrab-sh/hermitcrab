@@ -741,6 +741,55 @@ package makes a row a repeat: a pair two rows share is written once, with the fi
 found (Homebrew's index, WinGet's `source2.msix` read with the system's SQLite, and a candidate's manifest from
 WinGet's CDN, which is all that's sent) is in `site/src/docs/adding-packages.md`, "The same app on the other OS".
 
+### Another OS's packages: finding this OS's, or marking them as having none
+
+A repo made on one OS lists packages another can't install: Homebrew's on Windows, WinGet's on a Mac or Linux
+(`Counterparts.Of`, which leaves out a cask on Linux, since Homebrew checks it there and pairing has nothing for it, and
+`mas`, tap and other Brewfile lines). Each shows as "can't check here". The Enter menu on one has **Find its Windows
+package…** (`e`, named for this OS) and **No Windows version…** (`n`).
+
+```mermaid
+graph LR
+  E["↵ e on firefox (cask)"] --> L["PackagePairing.LookUpAsync"]
+  L -->|a match that installs here| F["the form: Mozilla.Firefox, picked, with why"]
+  L -->|none| S["the search, on the plain name"]
+  L -->|couldn't look| S
+  S -->|"^n"| M["hermitcrab.yaml: os: [macos, linux]"]
+  F -->|"↵"| W["configuration(.profile).dsc.yaml"]
+```
+
+**Finding it.** `e` opens the Add screen (`AddItemViewModel.FindCounterpartAsync`) at once, saying it's looking, while
+pairing looks up the original as it does for a pair. `LookUpAsync` says whether it could look: a missing index or a
+manifest that couldn't be read where it might have decided the answer is `PairLookup.CouldNotLook`, not "none". A match
+is used only when it installs here (`RepoActions.OtherOs` is null for it), and goes on the form as a picked search
+result would, with the original, the match's publisher and homepage, and its reason, and with no other-OS pair offered:
+the original is that. Its file is this OS's for the same machines as the original's (`RepoActions.CounterpartDestination`,
+the same rule as a pair's): the shared file's package goes in the shared file, a profile's in that profile's file, whatever
+this machine's profile is. The original stays. When the repo lists the match already, the form says which file has it,
+and the add refuses it as any listed package. With no match the search opens on `Counterparts.PlainName` (a tap's
+formula by its own name, a WinGet id without its publisher) and says no package is clearly the same app, or that it
+couldn't look; esc there closes the Add screen, since the form was never shown. What the person does while it looks wins:
+a search they open or a package they pick isn't replaced by a late answer.
+
+**Marking.** A package with no version for this OS is marked in its own `os` list in `hermitcrab.yaml`, not with a key of
+its own, so every version of HermitCrab reads the file as before (the spec loader refuses unknown keys). A Homebrew
+package with no Windows version gets `os: [macos, linux]`, a WinGet package with no Homebrew version `os: [windows]`
+(`Counterparts.Taken`): only OSes its package manager can't run on come out, so on its own OS nothing changes. Everything
+that reads `os` goes through `SpecItem.AppliesTo`, which still holds there: the check (`Applicability`), Homebrew on Linux
+(`Prerequisites.WantsLinuxHomebrew`), shell setup, profile switching and machine setup. The package scripts run
+`brew bundle` and `winget configure` on whole files and don't read `os` at all. A hand-written `os` list that leaves this
+OS out counts as a mark.
+
+`RepoActions.MarkNoCounterpartAsync` edits the text, never re-serialises it: with no entry it writes one after the last item
+(`id`, `kind: package`, `backend`, `os`), turning `items: []` into a list; an entry already there keeps its keys and
+comments and gets an `os` line, or its `os` list loses this OS, keeping the line's comment. CRLF files stay CRLF. The result
+is read back (no errors, the same items in the same order, the entry's other fields unchanged) before it's written, and
+never committed. `UnmarkAsync` puts the OSes back, drops `os` when that's every OS, and drops the entry when the mark was
+all it held, leaving the file as it was before, byte for byte. Nothing marks a package by itself: `n` asks first, and `^n`
+in the search is the person's own key. Marked, the package's entry makes it a spec item, so `x` (leave out, for packages
+the spec doesn't mention) no longer offers it. The detail pane's fix line says it's marked,
+with `n` to look again; for one that isn't, it points at `e`.
+
 ## Item states
 
 Every item ends in one of six states, listed here in the order a status list shows them:
