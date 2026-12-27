@@ -25,6 +25,34 @@ public sealed class HermitCrabPreferences : IPreferencesModel
 
     public StatusPreferences Status { get; set; } = new();
 
+    /// <summary>Whether Download library updates is on, read before anything else runs (every command, <c>--version</c>
+    /// included), without writing or watching anything. It never throws. No preferences file means on, the default;
+    /// one that can't be found, read or parsed means off for this run, since the person may have turned it off, and the
+    /// note says so.</summary>
+    public static (bool On, string? Note) PeekLibraryUpdates() =>
+        PeekLibraryUpdates(() => PreferencesLocation.Resolve([], AppFolder, DirectoryVariable));
+
+    internal static (bool On, string? Note) PeekLibraryUpdates(Func<string> folder)
+    {
+        try
+        {
+            using var service = new PreferencesService<HermitCrabPreferences>(folder(), JsonResolver, watch: false);
+            return service.Peek() switch
+            {
+                null => (true, null),
+                { Status: { } status } => (status.LibraryUpdates, null),
+                _ => (false, LibraryUpdatesOff("its status is null")),
+            };
+        }
+        catch (Exception e)
+        {
+            return (false, LibraryUpdatesOff(e.Message));
+        }
+    }
+
+    private static string LibraryUpdatesOff(string why) =>
+        $"Library updates are off for this run: HermitCrab couldn't read its settings ({why}), and you may have turned them off.";
+
     public void RegisterMutationHandler(PropertyChangedEventHandler handler) => Status.PropertyChanged += handler;
 
     public void UnregisterMutationHandler(PropertyChangedEventHandler handler) => Status.PropertyChanged -= handler;
@@ -44,6 +72,7 @@ public sealed partial class StatusPreferences : ObservableObject
         CheckOnLaunch = true;
         ConfirmFixAll = true;
         DisabledBackends = [];
+        LibraryUpdates = true;
     }
 
     /// <summary>"Run all checks on launch": otherwise the screen shows the fleet file's last results until R.</summary>
@@ -101,6 +130,11 @@ public sealed partial class StatusPreferences : ObservableObject
     /// starts on. Replaced whole, so the change is seen and saved.</summary>
     [ObservableProperty]
     public partial string[] DisabledBackends { get; set; }
+
+    /// <summary>"Download library updates": once a day, fetch the signed library of settings and recipes from
+    /// GitHub (Engine's <c>LibraryUpdates</c>). Off, nothing is fetched and a copy downloaded earlier isn't used.</summary>
+    [ObservableProperty]
+    public partial bool LibraryUpdates { get; set; }
 
     /// <summary>The spec repo, when it isn't where chezmoi says (<c>chezmoi source-path</c>). <c>--source</c>
     /// still wins.</summary>

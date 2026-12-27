@@ -2089,7 +2089,7 @@ person's choice, for this computer only, and nothing else does it.
   a time. Their folder goes too only when nothing else is left in it.
 - chezmoi's cache folder, when it's chezmoi's own: one named `chezmoi` that isn't inside, and doesn't hold, the repo,
   chezmoi's config folder or HermitCrab's folders.
-- HermitCrab's cache (the package index and remembered package matches), its preferences (`preferences.json`, with the
+- HermitCrab's cache (the package index, remembered package matches and the library update), its preferences (`preferences.json`, with the
   repo's place) and `first-run.txt` (the setup questions asked once on a computer).
 
 | | chezmoi, by default | HermitCrab's cache | HermitCrab's preferences and first-run.txt |
@@ -2133,6 +2133,88 @@ running it again finishes the job. At the end it says that `hermitcrab` starts t
 is still there, but only when the remote confirmed it just before. For a completely blank start, delete the repo on
 GitHub yourself.
 
+## Library updates
+
+The library of settings and recipes ships inside the binary, and a newer one can arrive between releases, signed by
+the maintainer ([Releasing: Library updates](releasing.md#library-updates) has the signing side). Repos pin what they
+use to a version, so a newer library never changes by itself what a machine runs; it can only offer more.
+
+**When.** At most once a day, in the background, started the first time a run of HermitCrab reads the library (the
+TUI and every command that loads the spec; not `--version`, `info` or `prompt`): nothing waits for it, not the first
+screen, a check, setup or a fix, and a new library is used from the next time HermitCrab starts. It's skipped entirely
+when **Download library updates** is off in Settings (on by default, saved in `preferences.json` as `libraryUpdates`;
+headless commands read it too), or when the binary trusts no key (`LibraryKeys.Trusted` is empty until the maintainer
+makes one).
+
+**A recipe the library hasn't got.** When the spec names a `recipe:` (a version of one included) that the library in use
+lacks, a newer library may have it, so this run doesn't wait for tomorrow: before the items are built
+(`Workspace.LoadAsync`), HermitCrab waits for the background check if it's still going, and uses what it got when it
+ran. When it didn't run (it ran earlier today, or another HermitCrab is checking), and every later time the run loads
+the spec (a TUI reload), it checks at once, ignoring the daily limit. When another HermitCrab holds the lock, it waits
+for that one to finish and looks at the copy it saved before downloading. After any such check it looks at the copy
+again, whatever came of the check. The waiting is over in about 10 seconds whatever happens. A library it accepts is
+used in the same run, adding to the built-in library exactly as one loaded at startup does, and the Log says so. The
+same missing recipes are asked about at most once an hour (the state keeps when it last asked, and a SHA-256 of the
+sorted `id@version` list it asked for; another list asks at once), so a typo in the spec doesn't make every run
+download. Only `recipe:` does this; a setting's `tweak:` never does. Updates off, it doesn't happen, and the item's problem says to turn
+them on (unless the binary trusts no key, when turning them on would fetch nothing); a failed download says so in the
+problem too.
+
+**What it sends.** One GET of
+`https://github.com/hermitcrab-sh/hermitcrab/releases/download/library/hermitcrab-library.signed`, through the same
+downloader as the package indexes (`HttpIndexDownloader`), with HermitCrab's version in the User-Agent. The file is
+small and fetched at most once a day, so it's downloaded whole each time, with no ETag. Nothing about the person, the
+machine or the repo.
+
+**The file** is one line, `hermitcrab-library-signed 1 <signature>`, then the library's exact bytes. The signature is
+ECDSA P-256 with SHA-256 (IEEE P1363, base64), over a fixed context string followed by those bytes, so it means only
+"this is HermitCrab's library" and can't be reused for anything else the key signs. Library and signature are one file,
+so a download never pairs one version's library with another's signature.
+
+**What's checked, in order** (`SignedLibrary.Accept`), before anything inside the library is read:
+
+1. HTTPS only, redirects included: the address the body came from after redirects (`IndexFetch.From`) must be HTTPS.
+   .NET doesn't follow a redirect from HTTPS to HTTP in the first place; this is the second lock.
+2. At most 4 MB: the download stops reading within one buffer past that.
+3. The header line, exactly as above, and a signature that verifies with one of the public keys built into the binary.
+   Each must be a P-256 key; another curve or a malformed entry verifies nothing.
+4. Only then, the library's top-level `format` and `serial`: whole numbers, each named once, in a JSON object with
+   nothing after it.
+5. A `format` this HermitCrab reads, and a `serial` higher than both the built-in library's and the copy's, when the
+   copy verifies. Nothing else is remembered. **If the copy is lost** (deleted, damaged, or the cache cleared), an older
+   signed library can be accepted again. That's harmless: published versions of settings and recipes never change, and
+   specs pin them, so an older library can only lack newer entries for a while, never change one.
+
+Every sentence below goes to the TUI's Log, or to stderr for a headless command, out of the way of output a script
+reads. A refused file changes nothing and leaves one sentence, such as "A library update was refused, and nothing
+changed: its signature doesn't match any key this HermitCrab trusts." A file no newer than the built-in library (a
+release has caught up with it) is passed over without a word. The same bytes as the copy are unchanged, and nothing is
+said. Offline or a server error is a failed check, said once in the Log, and tried again the next day; so is a check
+that hasn't finished, body and all, within 60 seconds (the HTTP client's own timeout stops counting once the headers
+are in), and any 304, since nothing asked whether the file had changed. The time of a check is written as it starts,
+so one that stalls waits for its next turn like any other.
+
+**One at a time.** A check holds `library-updates.lock` in the cache folder (opened so no other process can open it)
+from reading the copy and the state to writing them. A second HermitCrab's daily check that finds it held skips: the
+one holding it is checking already. A missing-recipe check waits for it instead, as above. A lock file that can't be
+created at all is a failed check, said in the Log.
+
+**The last good copy** is `library.signed` in HermitCrab's cache folder, the whole signed file, written to a temp file
+and renamed over the old one, so it's never half written. Any program can write to the cache, so it's **verified again
+every time it's loaded**, the same way as a download. With no copy, the built-in library is used. A corrupt, tampered or
+oversized copy is set aside with a sentence in the Log and the built-in library is used; the next check, whatever the
+day, deletes it and downloads again. (Deleted, rather than kept, so a refused download doesn't bring the check back at
+every start.) A copy that can't be read at all is set aside the same way but left alone, and checks keep to the daily
+schedule. A copy no newer than the built-in library (after updating HermitCrab) is ignored quietly. Turned off in
+Settings, the copy isn't used, even though it stays. `library-updates.json` beside it holds when it last checked, and
+when it last checked for missing recipes with the hash of their list. Over 8 KB, or damaged, it counts as no state,
+which only means checking again. `hermitcrab reset` deletes the whole cache folder, all three files with it: the
+folder updates use is found from the same home as everything else on the machine (`LocalTargetProbe.ResolveHome`).
+
+**The setting itself** is read before every command, `--version` included, and that read never stops one. With no
+`preferences.json`, updates are on. A preferences file that can't be read or parsed turns them off for that run, since
+the person may have turned them off, and the Log says so.
+
 ## Where things live
 
 - `hermitcrab.yaml`: what every machine should have, at the root of the chezmoi source repo.
@@ -2154,6 +2236,9 @@ GitHub yourself.
   those changes.
 - `brew-index.json` in HermitCrab's cache directory (not the repo): the package search's copy of Homebrew's index. Deleting
   it only means the next search downloads it again.
+- `library.signed` and `library-updates.json` in HermitCrab's cache directory (not the repo): the last good library update,
+  verified again whenever it's loaded, and when it was last checked ([Library updates](#library-updates)). Deleting them
+  only means HermitCrab uses its built-in library until the next check.
 
 All of these are in chezmoi's source directory, so **list them in `.chezmoiignore`**, or chezmoi copies them
 into your home directory as if they were dotfiles:
@@ -2191,4 +2276,10 @@ HermitCrab warns when they aren't ignored, and leaves them out of the item list.
 - **`FolderExclusions`** is `hermitcrab exclude` on a Mac: `tmutil` for backups, and **`MacSpotlightPrivacy`** for search.
   **`WindowsSearchExclusions`** is it on Windows, over **`WindowsSearch`**. Those two are where the engine calls the OS
   itself rather than going through `ITransport`, since neither search has a command for it.
+- **`SignedLibrary`** is the signed library file: signing, and the checks a file must pass (`Accept`), against
+  **`LibraryKeys.Trusted`**. **`LibraryUpdates`** is the daily download and the last good copy in the cache.
+  **`LibraryUpdater`** is one run's part: made in `Program.cs` before anything reads the library, it plugs the copy into
+  `LibraryLoader.Newer`, starts the background check, looks for missing recipes, and moves the run to a newer library
+  with `LibraryLoader.Advance`. **`LibrarySigning`** is what `tools/library-signing.cs` decides before it signs. All are in
+  `src/HermitCrab.Engine/Library/Updates/`, and the tool signs with the same code.
 - **`Workspace`** loads all of it for one machine; the CLI, and later the TUI, start there.

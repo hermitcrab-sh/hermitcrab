@@ -118,10 +118,10 @@ public sealed class SettingsViewTests
         await XamlHost.Ui(() =>
         {
             var view = View(window);
-            view.GetVisualDescendants().OfType<CheckBox>().Count(c => c.IsEffectivelyVisible).Should().Be(7, "three backends and four toggles");
+            view.GetVisualDescendants().OfType<CheckBox>().Count(c => c.IsEffectivelyVisible).Should().Be(8, "three backends and five toggles");
             view.GetVisualDescendants().OfType<RadioButton>().Count(c => c.IsEffectivelyVisible).Should().Be(4, "state, kind, backend and stage");
             view.GetVisualDescendants().OfType<TextBox>().Count(t => t.IsEffectivelyVisible).Should().Be(2, "the spec repo, and Enable profiles: the rig's repo has none");
-            FormList(window).ItemCount.Should().Be(10, "three backends, the radios, four toggles and the two fields");
+            FormList(window).ItemCount.Should().Be(11, "three backends, the radios, five toggles and the two fields");
         });
 
         // Three columns: Sections, the form (focused), help.
@@ -171,9 +171,11 @@ public sealed class SettingsViewTests
         screen.Fg(off.X, off.Y).Should().Be(colors[Tokens.Neutral500], "an empty box is neutral-500");
         screen.Fg(off.X + 4, off.Y).Should().Be(colors[Tokens.Neutral200]);
 
-        // The field: a blank line, its label, and a frame with the placeholder.
+        // The field: a blank line after the last toggle, its label, and a frame with the placeholder.
+        var last = At(screen, "[x] Download library updates");
+        last.Y.Should().Be(off.Y + 1);
         var label = Label(screen);
-        label.Y.Should().Be(off.Y + 2);
+        label.Y.Should().Be(last.Y + 2);
         screen.Fg(label.X, label.Y).Should().Be(colors[Tokens.Neutral500]);
         screen.Row(label.Y + 1).Substring(label.X).Should().StartWith("┌─");
         var placeholder = At(screen, "where `chezmoi source-path` says");
@@ -310,7 +312,7 @@ public sealed class SettingsViewTests
         await Saved(rig, "\"specRepo\": \"~/dotfiles\"");
         await window.WaitFor(_ => XamlHost.Ui(() => FocusedRow(window)).Result?.IsText == true, "focus back on the row");
         await XamlHost.Ui(() => window.Console.Type('k'));
-        await window.WaitFor(_ => rig.Shell.Settings!.Selected.Label == "Show ok items expanded", "k moves again");
+        await window.WaitFor(_ => rig.Shell.Settings!.Selected.Label == "Download library updates", "k moves again");
     }
 
     [TestMethod]
@@ -573,7 +575,7 @@ public sealed class SettingsViewTests
     {
         await XamlHost.Ui(() =>
         {
-            for (var i = 0; i < 5; i++)
+            for (var i = 0; i < 6; i++)
             {
                 window.Console.Type('j');
             }

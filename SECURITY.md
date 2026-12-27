@@ -36,6 +36,38 @@ you'd take before running `chezmoi apply` on it.
 On a clean machine, `hermitcrab setup` may install its own prerequisites (Homebrew or the Linux distribution's
 package manager, git, chezmoi) through their official installers, after showing you the exact commands and asking.
 
+## Library updates
+
+HermitCrab's library of settings and recipes is a list of commands that can run on your machine. Between releases,
+HermitCrab downloads a newer library from this repository's GitHub release tagged `library`, at most once a day, and
+also when your spec names a recipe its library hasn't got, at most once an hour for the same missing recipes
+([How it works: Library updates](docs/how-it-works.md#library-updates)). It uses one only when:
+
+- its signature matches a public key built into HermitCrab. The private key is kept by the maintainer, off GitHub and
+  off the website, and is never given to CI, so taking over the GitHub account alone can't get a library accepted;
+- it's newer than both the library HermitCrab was built with and the copy it keeps, so an older signed library can't
+  replace a newer one;
+- it came over HTTPS, redirects included, and is at most 4 MB.
+
+Anything else is refused, changes nothing, and is noted in the Log, except a library no newer than the one HermitCrab
+was built with, which is passed over without a word (that's how it ends once a release catches up). The copy kept in
+HermitCrab's cache is checked again each time it's loaded.
+
+The copy is kept in HermitCrab's cache folder, which any program running as you can change. Such a program can't make
+HermitCrab use a library that isn't signed. If the copy is lost (that program deletes it, the cache is cleared, or
+`hermitcrab reset` deletes it), the machine is like a fresh install: it accepts any signed library newer than the one it
+was built with, an older published one included. That's harmless, which is why nothing more is remembered: a published
+version of a setting or recipe never changes, and your repo pins the versions it uses, so an older library can only
+lack newer entries for a while, never change one. A new library doesn't change by itself what runs on your machines.
+
+The download sends nothing about you, the machine or your repo: a plain GET, with HermitCrab's version in the
+User-Agent. To turn it off, untick **Download library updates** in Settings (`,`); HermitCrab then downloads nothing
+and uses only the library it was built with.
+
+If the signing key ever leaked, installed copies would keep trusting it until they were updated to a HermitCrab that
+doesn't: a key can't be taken out of a binary already installed. The maintainer would publish an advisory here, and
+the advice would be to update HermitCrab, and until then to turn library updates off.
+
 ## Secrets
 
 HermitCrab redacts token-shaped strings (GitHub, GitLab, Slack and AWS keys) from the tool output it collects into

@@ -260,6 +260,17 @@ public sealed class PreferencesService<T> : IDisposable
     /// </summary>
     public void Load() => Reload(onlyIfChanged: false);
 
+    /// <summary>
+    /// What the file holds, without writing, watching or replacing <see cref="Current"/>: null when there's no
+    /// file, defaults when it's blank. Unlike <see cref="Load"/>, a file that can't be read or parsed throws.
+    /// </summary>
+    public T? Peek()
+    {
+        if (!_io.File.Exists(_prefsPath)) return default;
+        var text = _io.File.ReadAllText(_prefsPath);
+        return string.IsNullOrWhiteSpace(text) ? new T() : JsonSerializer.Deserialize(text, _readTypeInfo) ?? new T();
+    }
+
     /// <param name="onlyIfChanged">When true (an external-change notification),
     /// do nothing if the file still holds what this service last wrote or read.</param>
     private void Reload(bool onlyIfChanged)

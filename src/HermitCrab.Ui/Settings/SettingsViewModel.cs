@@ -428,6 +428,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         yield return new SettingRow(SettingKind.Toggle, "General", "Show ok items expanded",
             "Open the Ok group when the screen starts. It's usually the longest group and the least interesting. Only when grouped by state.")
         { Get = () => status.ShowOkExpanded, Set = v => status.ShowOkExpanded = v };
+        yield return new SettingRow(SettingKind.Toggle, "General", LibraryUpdatesLabel,
+            "Once a day, in the background, download the newest library of settings and recipes from HermitCrab's GitHub releases, and at once when your spec names a recipe the library hasn't got. It's used only if it's signed with the HermitCrab maintainer's key and newer than the one here, and it changes nothing your repo has already pinned. It sends nothing about you, this machine or your repo. Off, nothing is downloaded and HermitCrab uses the library it was built with. Takes effect next launch.")
+        { Get = () => status.LibraryUpdates, Set = v => status.LibraryUpdates = v };
         yield return new SettingRow(SettingKind.Text, "General", "Spec repo",
             "The chezmoi source with hermitcrab.yaml. Empty means wherever `chezmoi source-path` says. --source on the command line wins. Takes effect next launch.")
         {
@@ -476,6 +479,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     public const string EnableProfilesLabel = "Enable profiles";
+
+    public const string LibraryUpdatesLabel = "Download library updates";
 
     /// <summary>The name "Enable profiles" offers: this machine's profile if chezmoi's config has one already, else
     /// <see cref="Profiles.DefaultProfile"/>.</summary>

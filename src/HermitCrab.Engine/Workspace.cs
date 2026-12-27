@@ -230,6 +230,12 @@ public sealed class Workspace
             await ReadPackagesAsync(Profiles.BrewfileName(name), Profiles.WingetConfigurationName(name), name).ConfigureAwait(false);
         }
 
+        // A recipe the library hasn't got may be in a newer one: a brand-new machine gets it on its first run.
+        if (Library.Updates.LibraryUpdater.Shared is { } updates)
+        {
+            await updates.FindMissingAsync(spec.Items, ct).ConfigureAwait(false);
+        }
+
         var catalog = ItemCatalog.Build(spec, sources, profile, target.Os);
         diagnostics.AddRange(catalog.Diagnostics);
         var revision = await SourceRevision.ReadAsync(transport, sourceDirectory, ct).ConfigureAwait(false);

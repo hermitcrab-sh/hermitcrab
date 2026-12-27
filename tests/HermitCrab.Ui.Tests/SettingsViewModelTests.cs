@@ -96,6 +96,35 @@ public sealed class SettingsViewModelTests
         shell.Status.Groups.Single(g => g.Group == DisplayGroup.Ok).IsExpanded.Should().BeTrue();
     }
 
+    /// <summary>Library updates start on; ␣ turns them off, and off is what's saved.</summary>
+    [TestMethod]
+    public async Task Library_updates_start_on_and_space_turns_them_off_in_the_saved_preferences()
+    {
+        var (shell, prefs) = await Build();
+        prefs.Status.LibraryUpdates.Should().BeTrue("on by default");
+        await shell.HandleKeyAsync(KeyPress.Of(','));
+        var settings = shell.Settings!;
+
+        settings.Selected = settings.Rows.Single(r => r.Label == SettingsViewModel.LibraryUpdatesLabel);
+        settings.Selected.IsToggle.Should().BeTrue();
+        settings.Selected.IsOn.Should().BeTrue();
+        await shell.HandleKeyAsync(KeyPress.Of(' '));
+
+        prefs.Status.LibraryUpdates.Should().BeFalse();
+        // As PreferencesService writes and reads it.
+        var options = new System.Text.Json.JsonSerializerOptions
+        {
+            TypeInfoResolver = HermitCrabPreferences.JsonResolver,
+            PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,
+            WriteIndented = true,
+        };
+        var json = System.Text.Json.JsonSerializer.Serialize(prefs, options);
+        json.Should().Contain("\"libraryUpdates\": false");
+        System.Text.Json.JsonSerializer.Deserialize<HermitCrabPreferences>(json, options)!.Status.LibraryUpdates.Should().BeFalse();
+        System.Text.Json.JsonSerializer.Deserialize<HermitCrabPreferences>("{\"status\":{}}", options)!.Status.LibraryUpdates
+            .Should().BeTrue("a file that doesn't say gets the default");
+    }
+
     [TestMethod]
     public async Task Enter_edits_the_spec_repo_and_escape_abandons_the_edit()
     {

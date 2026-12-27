@@ -1,12 +1,24 @@
 using HermitCrab.Cli;
+using HermitCrab.Engine.Library.Updates;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
 using HermitCrab.Tui;
 using HermitCrab.Tui.Plain;
+using HermitCrab.Ui.Settings;
 
 // On Windows, the console on UTF-8 before anything is written, and back as it was when this process ends.
 using var codePage = ConsoleCodePage.UseUtf8();
 var transport = new LocalTransport();
+
+// Library updates, before anything reads the library: for every command, and the TUI. A command says what they say on
+// stderr, out of the way of output a script reads. With no command, the TUI child writes it in its Log, and the TUI's
+// host only while its child isn't running (TuiCommand): a line from a check finishing late would land on top of a TUI.
+var (libraryUpdatesOn, libraryUpdatesNote) = HermitCrabPreferences.PeekLibraryUpdates();
+var libraryUpdates = LibraryUpdater.Start(libraryUpdatesOn, libraryUpdatesNote);
+if (args is not ([] or ["--source", _]))
+{
+    libraryUpdates.Report(note => Console.Error.WriteLine(note));
+}
 
 // On Windows, typed answers shown and ended by Enter in this console before anything asks in it: an earlier TUI, an
 // older HermitCrab or another program may have left them off. Not in the TUI child or the terminal pane's command, whose

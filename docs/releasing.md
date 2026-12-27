@@ -24,7 +24,8 @@ website and the installer link to these exact names: renaming one breaks them.
 
 A version with a prerelease suffix
 (`1.2.0-beta.1`) is released as a GitHub prerelease, which `releases/latest` skips. A [preview build](#preview-builds)
-carries the same five files on the prerelease tagged `preview`.
+carries the same five files on the prerelease tagged `preview`. The library of settings and recipes is published apart,
+on the prerelease tagged `library` ([Library updates](#library-updates)).
 
 ## Platforms
 
@@ -240,6 +241,154 @@ carried archive and no preview to carry from refused), and `tests/e2e/install-pr
 A `preview` tag can't start a release: the workflow's tag trigger is `v*`, the `release` job runs only for a pushed
 `v*` tag, and a tag made with the workflow's own token starts no workflow. shiprig tags `v<version>` only
 (`.changeset/config.json`), and its `status` and release plan come out the same with a `preview` tag at `HEAD`.
+
+## Library updates
+
+HermitCrab's library of settings and recipes ships inside the binary, and it can also be updated between releases:
+each installed copy downloads
+`https://github.com/hermitcrab-sh/hermitcrab/releases/download/library/hermitcrab-library.signed` at most once a day
+([How it works: Library updates](how-it-works.md#library-updates)). Its entries are commands that run on people's
+machines, so a downloaded library is used only when it's **signed with a key the maintainer keeps off GitHub and off
+the website**, and HermitCrab checks that signature against public keys built into the binary. Whoever takes over the
+GitHub account can replace the file, but can't sign one; whoever has the key can sign one, but has to get it published
+too.
+
+Until a key is made, `LibraryKeys.Trusted` (`src/HermitCrab.Engine/Library/Updates/LibraryKeys.cs`) is empty, nothing
+is downloaded, and every machine uses the library it was built with. With no `library/hermitcrab-library.signed` in the
+repository, the Library workflow does nothing.
+
+The tool is `tools/library-signing.cs`, a .NET file-based app that signs and verifies with HermitCrab's own code. Run
+it from the repository's root, on the Mac, with the .NET SDK installed (as for building HermitCrab). Each command
+builds it first, which takes a minute the first time. `create-key` refuses to run on Windows, where it can't make the
+key file readable only by you.
+
+**Signing builds and runs the code in your checkout, with the key open.** Anything in that checkout (a changed tool, a
+build step, a package) could read the key or sign something else. Sign only from a clean checkout of `main` that you
+have reviewed: `git status` shows nothing, and `git log origin/main..` shows nothing either.
+
+### Making the key (once)
+
+1. Pick a folder **outside every git repository** and outside anything synced to a shared place, such as
+   `~/Keys`, and make it (`mkdir -m 700 ~/Keys`). The tool refuses a path inside a repository, with links followed as
+   the system follows them (`/bin/pwd -P` in the folder), writes the key at that resolved path, and never writes over
+   a file (or a link) that's there.
+2. Make the key pair:
+
+   ```bash
+   dotnet run --file tools/library-signing.cs -- create-key ~/Keys/hermitcrab-library.pem
+   ```
+
+   It asks for a passphrase twice (at least 12 characters; a long random one from a password manager). The private
+   key is written readable only by you, encrypted with the passphrase. It prints one line, the public half.
+3. **Back it up now** (below), before anything depends on it.
+4. Paste the printed line into the list in `LibraryKeys.cs`, commit, and release HermitCrab. Only copies of HermitCrab
+   built with the key trust it, so a library signed with it reaches people as they update HermitCrab.
+
+A **spare key** is worth making at the same time: run `create-key` again with another path and another passphrase,
+back it up separately in the same way (its file and its passphrase never in the same place), and paste both lines
+into `LibraryKeys.cs`. Any listed key is trusted, so if the first is lost or leaks, the spare already works on every
+installed copy. `public-key` prints a key's public line again:
+
+```bash
+dotnet run --file tools/library-signing.cs -- public-key ~/Keys/hermitcrab-library.pem
+```
+
+### Backing the key up
+
+The key file is useless without its passphrase, and the passphrase without the file, so the two are never kept in the
+same place: whoever gets one place then has only half.
+
+- The key file: copy `~/Keys/hermitcrab-library.pem` to two places that aren't this Mac and hold no passphrase: an
+  encrypted USB drive kept at home, and a secret store of its own (not the password manager that holds the
+  passphrase). That store must not be one CI or any GitHub workflow can read, and you shouldn't sign in to it with
+  GitHub: taking over the GitHub account would open it too.
+- The passphrase: in the password manager only. Not on paper beside the USB drive, and not in the store that holds the
+  file.
+- Check a backup works once: `public-key` on the copy prints the same line.
+
+Never commit it, put it in a repository secret, or copy it to a CI machine: signing in CI would let whoever controls the
+GitHub account sign too, which is exactly what the key is there to prevent.
+
+### Publishing a library
+
+1. Change the library, and raise its top-level `serial` by one: HermitCrab takes only a serial higher than both its
+   built-in library's and the copy it keeps, so an old signed file can't replace a newer one.
+2. Sign it over the published file:
+
+   ```bash
+   dotnet run --file tools/library-signing.cs -- sign ~/Keys/hermitcrab-library.pem src/HermitCrab.Engine/Library/library.json library/hermitcrab-library.signed
+   ```
+
+   It checks the published `library/hermitcrab-library.signed` first, shows the serials and a diff of everything that
+   changed since it, and signs only when you type `yes` and the passphrase. It refuses a serial that isn't higher, a
+   published file that doesn't verify (see [If the key is lost](#if-the-key-is-lost)), and a key that isn't in
+   `LibraryKeys.cs`, and verifies what it signed before writing it. It also refuses a library HermitCrab wouldn't read
+   whole (one it refuses, or one with any entry it would leave out), and one that changes or leaves out a setting or
+   recipe version the published file or the checkout's built-in library has: a version, once out, never changes, so
+   give a change a new version. (The built-in library is the checkout's own `library.json`, which is usually the file
+   being signed, so in practice the published file is the comparison that counts; `tools/check-library-published.py`
+   guards released versions in pull requests.)
+3. Commit `library/hermitcrab-library.signed` and push it to `main`. The **Library** workflow
+   (`.github/workflows/library.yml`, `.github/scripts/publish-library.sh`) checks the signature against the keys in
+   that commit's `LibraryKeys.cs`, refuses a serial no higher than the published library's, and replaces the asset of
+   the prerelease tagged `library`, the way the preview is replaced. It holds no secret but its `GITHUB_TOKEN`, runs
+   only from `main`, publishes only the file on `main`'s tip (so re-running an old run can't put back an older
+   library), and never makes the release GitHub's latest, so the installers never see it. When that same file is
+   published already, it changes nothing, but still checks that GitHub has it as a prerelease, not latest, under the
+   tag, and serves it byte for byte.
+
+**When a publish fails**, run the workflow again (Actions → Library → Re-run, or Run workflow on `main`). Every step is
+safe to repeat: a draft left behind is deleted, and if it failed between deleting the old release and publishing the
+new one (the download is a 404 meanwhile, which installed copies take as a failed check for the day), the rerun
+publishes it.
+
+To check a file by hand:
+
+```bash
+dotnet run --file tools/library-signing.cs -- verify library/hermitcrab-library.signed
+```
+
+The committed file is the library, byte for byte, after one line holding the signature, so its history shows what each
+publish changed. The library inside the binary should catch up at each release: once a release's built-in library has
+the published serial, the download is passed over on machines with that release.
+
+### If the key is lost
+
+Nothing can be signed with it again, and nothing already published stops working.
+
+- With a spare in `LibraryKeys.cs`: sign with the spare from now on, and add a new spare in the next release.
+- Without one: make a new key, add it to `LibraryKeys.cs` (take the lost one out), and release HermitCrab. Installed
+  copies built without the new key keep their last library until they update HermitCrab.
+
+Once the lost key is out of `LibraryKeys.cs`, the published file no longer verifies, so `sign` refuses to go over it
+until you say that's why:
+
+```bash
+dotnet run --file tools/library-signing.cs -- sign ~/Keys/hermitcrab-library-spare.pem src/HermitCrab.Engine/Library/library.json library/hermitcrab-library.signed --replace-untrusted
+```
+
+It says the published file isn't signed by a trusted key, shows the serial it claims as unverified, still shows the
+whole diff, and still needs `yes`. The push of that file then fails the Library workflow on purpose, for the same
+reason; publish it by hand: Actions → **Library** → **Run workflow** on `main`, with **replace_untrusted** ticked. It's
+off by default and never set by a push.
+
+### If the key leaks
+
+Assume someone else can sign libraries every installed HermitCrab will accept. **A leaked key stays trusted by every
+installed copy until it updates HermitCrab**: nothing can take a key out of a binary already on a machine. To use it,
+they also have to get their file served from this repository's `library` release (the GitHub account) or break HTTPS,
+so keep the account's sign-in and its tokens tight. Then:
+
+1. Take the leaked key out of `LibraryKeys.cs`, add the spare if it isn't there already (or a new key), and release
+   HermitCrab straight away. A copy that updates no longer trusts the copy the leaked key signed, and deletes it at
+   its next check, so an enormous serial published with that key doesn't hold good libraries off.
+2. If a library you didn't sign may have been published, publish a good one with a serial above it, signed with a key
+   installed copies already trust (the spare), so machines that took the bad one replace it at their next check. This
+   doesn't stop the leaked key: whoever holds it can sign a higher serial still, for as long as installed copies trust
+   it, so step 1 is the fix and this only limits the damage meanwhile. Sign it with `--replace-untrusted` and publish
+   it with **replace_untrusted** ticked, as in [If the key is lost](#if-the-key-is-lost).
+3. Publish a security advisory (SECURITY.md) saying which versions trust the leaked key, asking people to update
+   HermitCrab, and, until they can, to turn off **Download library updates** in Settings.
 
 ## Owlwatch runners
 

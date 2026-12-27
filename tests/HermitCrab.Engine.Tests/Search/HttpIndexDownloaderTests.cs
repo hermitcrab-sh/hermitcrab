@@ -110,4 +110,20 @@ public sealed class HttpIndexDownloaderTests
         fetch.Detail.Should().Contain("TaskCanceledException");
         script.Requests.Should().Be(2);
     }
+
+    /// <summary>Where the body came from after redirects is reported, for a caller that accepts HTTPS only.</summary>
+    [TestMethod]
+    public async Task It_says_where_the_body_came_from_after_redirects()
+    {
+        var landed = new Uri("https://objects.githubusercontent.com/asset");
+        var script = new Script(() => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("index"),
+            RequestMessage = new HttpRequestMessage(HttpMethod.Get, landed),
+        });
+
+        var (fetch, _) = await Get(script);
+
+        fetch.From.Should().Be(landed);
+    }
 }

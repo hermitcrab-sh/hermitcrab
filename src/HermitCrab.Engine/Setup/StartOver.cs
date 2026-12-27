@@ -277,7 +277,7 @@ public static class StartOver
         switch (await transport.GetPathKindAsync(cache, ct).ConfigureAwait(false))
         {
             case PathKind.Directory:
-                delete.Add(new ResetTarget(cache, "HermitCrab's cache: package indexes, and the package matches it remembered", ResetHow.DeleteFolder));
+                delete.Add(new ResetTarget(cache, "HermitCrab's cache: package indexes, the package matches it remembered, and the library update it downloaded", ResetHow.DeleteFolder));
                 break;
             case PathKind.Link or PathKind.File:
                 stop ??= $"{cache}, where HermitCrab keeps its cache, isn't a folder of its own (it's a link or a file). Nothing was changed. Remove it yourself if you're sure.";
