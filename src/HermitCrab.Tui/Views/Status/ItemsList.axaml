@@ -68,6 +68,15 @@
         </ItemsPanelTemplate>
       </ListBox.ItemsPanel>
       <ListBox.DataTemplates>
+        <DataTemplate DataType="st:CleanupViewModel">
+          <Button Focusable="False" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="0"
+                  Background="Transparent" Command="{Binding $parent[vs:ItemsList].((sh:ShellViewModel)DataContext).ToggleCleanupCommand}">
+            <TextBlock Classes="wrap" Foreground="{DynamicResource Hc.Accent200}" Text="{Binding Header}" />
+          </Button>
+        </DataTemplate>
+        <DataTemplate DataType="st:CleanupAppRow">
+          <vs:CleanupRow />
+        </DataTemplate>
         <DataTemplate DataType="st:GroupViewModel">
           <StackPanel Orientation="Horizontal">
             <TextBlock Foreground="{Binding Group, Converter={x:Static hs:GroupConverter.Brush}}">

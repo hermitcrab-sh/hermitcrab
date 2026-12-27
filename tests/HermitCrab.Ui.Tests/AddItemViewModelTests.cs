@@ -224,6 +224,54 @@ public sealed class AddItemViewModelTests
         target.Calls.Should().HaveCount(3);
     }
 
+    /// <summary>On a Mac the choices read as on Windows: the one that matches, the macOS default when the key isn't set
+    /// (a fresh Mac), Unknown for a slider position no choice names, and Unavailable when the read fails.</summary>
+    [TestMethod]
+    public void Mac_choices_show_the_current_one_and_read_a_key_thats_not_set_as_the_macos_default()
+    {
+        var answer = Results.Ok("keyboard-key-repeat-rate-fast\nNSGlobalDomain.InitialKeyRepeat\n");
+        var rig = new Rig();
+        rig.Status.Transport.Expect("/bin/sh", ["-c"], _ => answer);
+        var form = rig.Form;
+
+        form.Browse();
+        form.Query = "repeat rate";
+        form.Matches.Where(t => t.Choice is not null).Select(t => t.Choice).Should().Equal("Slow", "Medium", "Standard", "Fast", "Faster than Settings");
+        form.SelectedTweak = form.Matches.Single(t => t.Choice == "Standard");
+        form.SelectionFacts.Should().Be("Current Fast  ·  macOS default Standard");
+        form.SelectionAdvice.Should().Contain("see Key held down behavior");
+        form.Query = "repeat delay short";
+        form.SelectedTweak = form.Matches.Single(t => t.Choice == "Short");
+        form.SelectionFacts.Should().Be("Current Standard (not set)  ·  macOS default Standard");
+
+        var script = rig.Status.Transport.Calls.Single().Arguments.Last();
+        foreach (var choice in TweakCatalog.For(TargetOs.MacOS).Where(t => t.DefaultChoice is not null))
+        {
+            script.Should().Contain($"if {choice.Check}; then echo '{choice.Id}'; fi");
+        }
+
+        script.Should().Contain("defaults read-type NSGlobalDomain \"KeyRepeat\" >/dev/null 2>&1 || echo 'NSGlobalDomain.KeyRepeat'")
+            .And.Contain("defaults read-type NSGlobalDomain \"InitialKeyRepeat\" >/dev/null 2>&1 || echo 'NSGlobalDomain.InitialKeyRepeat'")
+            .And.NotContain("defaults write").And.NotContain("defaults delete");
+
+        form.UseSelected();
+        var picked = TweakCatalog.For(TargetOs.MacOS).Single(t => t.Id == "keyboard-repeat-delay-short");
+        (form.Id, form.Note, form.Check, form.Set).Should().Be((picked.Id, "Delay until repeat · Short (225 ms)", picked.Check, picked.Set));
+
+        answer = Results.Ok("keyboard-repeat-delay-short\n");
+        form.Browse();
+        form.Query = "repeat rate fast";
+        form.SelectedTweak = form.Matches.First(t => t.Choice == "Fast");
+        form.SelectionFacts.Should().Be("Current Unknown  ·  macOS default Standard", "a value no choice names isn't one of them");
+
+        answer = Results.TimedOut();
+        form.Browse();
+        form.Query = "repeat rate fast";
+        form.SelectionFacts.Should().Be("Current Unavailable  ·  macOS default Standard");
+        rig.Status.Transport.Calls.Should().HaveCount(3, "each visit reads once");
+        rig.Yaml.Should().Be("items: []\n");
+    }
+
     [TestMethod]
     public void A_search_with_no_matches_leaves_nothing_to_use()
     {

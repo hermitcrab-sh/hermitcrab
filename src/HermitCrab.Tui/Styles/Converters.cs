@@ -78,6 +78,7 @@ public sealed class ValueConverters : OneWayConverter
     {
         ItemViewModel item => $"[4] {item.Id}",
         GroupViewModel group => $"[4] {group.Title}",
+        CleanupViewModel or CleanupAppRow => "[4] Windows cleanup",
         _ => "[4] Detail",
     });
 

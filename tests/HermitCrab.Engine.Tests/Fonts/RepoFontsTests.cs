@@ -280,6 +280,36 @@ public sealed class RepoFontsTests
         transport.Files.Keys.Should().NotContain(k => k.StartsWith("/repo/fonts/JetBrains Mono", StringComparison.Ordinal)).And.NotContain(MacScript);
     }
 
+    // ---- Editing ----
+
+    [TestMethod]
+    public async Task A_note_on_a_font_only_fonts_lists_makes_its_spec_entry_and_a_later_edit_changes_that_one()
+    {
+        var transport = Repo().WithFile("/repo/hermitcrab.yaml", "items:\n  - id: hack-font   # taken\n    kind: wish\n");
+        var items = await Items(transport, transport.Files["/repo/hermitcrab.yaml"]);
+        var editor = await Actions(transport, [.. items]).BeginEditAsync(items.Single(i => i.Id == "fonts/Hack.ttf"));
+
+        editor.Refusal.Should().BeNull();
+        (await editor.PlanAsync(editor.Current)).IsEmpty.Should().BeTrue();
+        var plan = await editor.PlanAsync(editor.Current with { Note = "For \"code\"" });
+        plan.Problem.Should().BeNull();
+        plan.Id.Should().Be("hack-ttf-font");
+        plan.Changes.Should().Equal("hermitcrab.yaml: note");
+        (await editor.SaveAsync(plan)).Problem.Should().BeNull();
+
+        var yaml = transport.Files["/repo/hermitcrab.yaml"];
+        yaml.Should().StartWith("items:\n  - id: hack-font   # taken\n    kind: wish\n");
+        items = await Items(transport, yaml);
+        var font = items.Single(i => i.Kind == ItemKind.Font && i.Item.Path == "fonts/Hack.ttf");
+        (font.Id, font.Item.Note, font.Native is not null).Should().Be(("hack-ttf-font", "For \"code\"", true));
+
+        editor = await Actions(transport, [.. items]).BeginEditAsync(font);
+        editor.Current.Note.Should().Be("For \"code\"");
+        plan = await editor.PlanAsync(editor.Current with { Note = "Mono" });
+        (await editor.SaveAsync(plan)).Problem.Should().BeNull();
+        SpecLoader.Parse(transport.Files["/repo/hermitcrab.yaml"]).Spec!.Items.Select(i => (i.Id, i.Note)).Should().Equal(("hack-font", null), ("hack-ttf-font", "Mono"));
+    }
+
     // ---- Loading ----
 
     [TestMethod]

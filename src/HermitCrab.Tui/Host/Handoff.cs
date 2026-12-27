@@ -36,13 +36,12 @@ public sealed record HandoffRequest(
     string? CloneAfterSignIn = null,
     bool OnePasswordSetup = false,
     string? ResumeInitSource = null,
-    string? ResumeProfile = null,
-    string? CleanupSource = null)
+    string? ResumeProfile = null)
 {
     /// <summary>One thing asked for, as the TUI only ever writes.</summary>
     [JsonIgnore]
     internal bool IsOne => (ResumeInitSource is null || OnePasswordSetup) && (ResumeProfile is null || ResumeInitSource is not null)
-        && (SetupSource is not null ? 1 : 0) + (CleanupSource is not null ? 1 : 0) + (Uninstall is not null ? 1 : 0) + (Undo is not null ? 1 : 0) + (Edit is not null ? 1 : 0)
+        && (SetupSource is not null ? 1 : 0) + (Uninstall is not null ? 1 : 0) + (Undo is not null ? 1 : 0) + (Edit is not null ? 1 : 0)
         + (MiseInstallSource is not null ? 1 : 0) + (Fix is not null ? 1 : 0) + (GitHubSignIn ? 1 : 0) + (OnePasswordSetup ? 1 : 0) == 1;
 
     /// <summary>No null inside a plan's lists: the serializer's nullable checks stop at a collection's elements.</summary>

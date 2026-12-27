@@ -4,6 +4,16 @@ using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Setup;
 
+/// <summary>What <see cref="OnePassword.FindAsync"/> found. Whether op can reach a vault isn't part of it.</summary>
+/// <param name="App">The desktop app is installed.</param>
+/// <param name="Cli">op is on PATH.</param>
+/// <param name="CliVersion">What <c>op --version</c> said, or null when it didn't answer.</param>
+public sealed record OnePasswordInstall(bool App, bool Cli, string? CliVersion)
+{
+    /// <summary>The guided setup needs both, and op 2.</summary>
+    public bool IsComplete => App && Cli && CliVersion?.StartsWith("2.", StringComparison.Ordinal) == true;
+}
+
 public static class OnePassword
 {
     public static bool Supported(TargetInfo target) =>
@@ -23,6 +33,47 @@ public static class OnePassword
         ct.ThrowIfCancellationRequested();
         return result.Ok;
     }
+
+    /// <summary>Why HermitCrab can't guide 1Password setup on <paramref name="target"/>; null where it can.</summary>
+    public static string? Unsupported(TargetInfo target) =>
+        Supported(target) ? null
+        : target.Os is not (TargetOs.MacOS or TargetOs.Windows)
+            ? "HermitCrab sets up 1Password on Macs and Windows PCs. Here, install the 1Password CLI and sign in with op signin."
+        : target.Session == SessionKind.Ssh
+            ? "HermitCrab can't set up 1Password over SSH: the desktop app has to approve access at the computer itself. Run hermitcrab 1password there, or sign in here with op signin."
+            : "HermitCrab sets up 1Password only from a desktop session, where the desktop app can approve access. Run hermitcrab 1password there, or sign in here with op signin.";
+
+    /// <summary>Whether chezmoi stopped because a template needs 1Password: op isn't installed, isn't signed in, or
+    /// wasn't allowed. What chezmoi said can name the secret's reference (its vault and item), so say
+    /// <see cref="TemplateNeedsIt"/> instead of echoing it.</summary>
+    public static bool NeededBy(CliResult run) =>
+        run.Failure == CliFailure.ExitCode && (run.Stderr.Contains("error calling onepassword", StringComparison.OrdinalIgnoreCase)
+            || run.Stderr.Contains("<onepassword", StringComparison.OrdinalIgnoreCase)
+            || run.Stderr.Contains("exec: \"op\"", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>What to say when <see cref="NeededBy"/>: in plain words, and where to set it up.</summary>
+    public static string TemplateNeedsIt(TargetInfo target) =>
+        Supported(target)
+            ? "A chezmoi template needs 1Password, and chezmoi couldn't use it. Set up 1Password with hermitcrab 1password, or in HermitCrab from Settings › 1Password, then check again."
+            : "A chezmoi template needs 1Password, and chezmoi couldn't use it. Sign in with op signin on this machine, then check again.";
+
+    /// <summary>What's installed, without asking 1Password anything: a file check for the desktop app and
+    /// <c>op --version</c>. Neither can make 1Password ask for Touch ID, a password or approval, so whether op can
+    /// reach a vault isn't known here. Runs nothing where <see cref="Supported"/> is false.</summary>
+    public static async Task<OnePasswordInstall> FindAsync(ITransport transport, TargetInfo target, CancellationToken ct = default)
+    {
+        if (!Supported(target))
+        {
+            return new OnePasswordInstall(false, false, null);
+        }
+
+        var (desktop, op) = await Prerequisites.FindOnePasswordAsync(transport, target, ct).ConfigureAwait(false);
+        return Install(desktop, op);
+    }
+
+    internal static OnePasswordInstall Install(CliResult desktop, CliResult op) =>
+        new(desktop.Ok, op.Failure != CliFailure.NotStarted,
+            op.Ok && op.Stdout.Trim() is { Length: > 0 } version ? ToolText.Line(version) : null);
 
     // A desktop integration can authorize access even when there's no manual shell session.
     // No terminal or progress callback. Vault names and diagnostics stay out of the log.
@@ -53,12 +104,19 @@ public static partial class Prerequisites
             : CommandRequest.Of("/bin/sh", "-c", "test -d /Applications/1Password.app || test -d \"$HOME/Applications/1Password.app\""))
         with { Timeout = ProbeTimeout };
 
+    // The app's folder and op --version, nothing that signs in. op is probed on the same PATH chezmoi will inherit,
+    // including after the installers have run.
+    internal static async Task<(CliResult Desktop, CliResult Op)> FindOnePasswordAsync(ITransport transport, TargetInfo target, CancellationToken ct)
+    {
+        var desktop = await transport.RunAsync(OnePasswordApp(target, launch: false), ct).ConfigureAwait(false);
+        var op = await transport.RunAsync(new CommandRequest("op", ["--version"]) { Timeout = ProbeTimeout }, ct).ConfigureAwait(false);
+        return (desktop, op);
+    }
+
     internal static async Task<PrerequisitePlan> DetectOnePasswordAsync(ITransport transport, TargetInfo target, CancellationToken ct)
     {
         const string App = "1Password";
-        var desktop = await transport.RunAsync(OnePasswordApp(target, launch: false), ct).ConfigureAwait(false);
-        // Probe the same PATH chezmoi will inherit, including after the installers have run.
-        var op = await transport.RunAsync(new CommandRequest("op", ["--version"]) { Timeout = ProbeTimeout }, ct).ConfigureAwait(false);
+        var (desktop, op) = await FindOnePasswordAsync(transport, target, ct).ConfigureAwait(false);
         var mac = target.Os == TargetOs.MacOS;
         var manager = mac ? Homebrew : WinGet;
         var needsInstall = !desktop.Ok || op.Failure == CliFailure.NotStarted;

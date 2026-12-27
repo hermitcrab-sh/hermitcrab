@@ -685,6 +685,101 @@
    }
   },
   {
+   "id": "keyboard-repeat-delay-long",
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Delay until repeat · Long (1800 ms)",
+   "choice": "Long",
+   "defaultChoice": "Standard",
+   "description": "How long a key is held before it repeats (keyboard speed), from the next sign-in. Very short delays can repeat a key on an ordinary tap.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"InitialKeyRepeat\" 2>/dev/null | grep -qxF \"120\"",
+   "set": "defaults write NSGlobalDomain \"InitialKeyRepeat\" -int \"120\"",
+   "undo": {
+    "slot": "NSGlobalDomain.InitialKeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "InitialKeyRepeat",
+    "currentHost": false,
+    "restart": null
+   }
+  },
+  {
+   "id": "keyboard-repeat-delay-medium",
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Delay until repeat · Medium (1020 ms)",
+   "choice": "Medium",
+   "defaultChoice": "Standard",
+   "description": "How long a key is held before it repeats (keyboard speed), from the next sign-in. Very short delays can repeat a key on an ordinary tap.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"InitialKeyRepeat\" 2>/dev/null | grep -qxF \"68\"",
+   "set": "defaults write NSGlobalDomain \"InitialKeyRepeat\" -int \"68\"",
+   "undo": {
+    "slot": "NSGlobalDomain.InitialKeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "InitialKeyRepeat",
+    "currentHost": false,
+    "restart": null
+   }
+  },
+  {
+   "id": "keyboard-repeat-delay-standard",
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Delay until repeat · Standard (375 ms)",
+   "choice": "Standard",
+   "defaultChoice": "Standard",
+   "description": "How long a key is held before it repeats (keyboard speed), from the next sign-in. Very short delays can repeat a key on an ordinary tap.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"InitialKeyRepeat\" 2>/dev/null | grep -qxF \"25\"",
+   "set": "defaults write NSGlobalDomain \"InitialKeyRepeat\" -int \"25\"",
+   "undo": {
+    "slot": "NSGlobalDomain.InitialKeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "InitialKeyRepeat",
+    "currentHost": false,
+    "restart": null
+   }
+  },
+  {
+   "id": "keyboard-repeat-delay-short",
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Delay until repeat · Short (225 ms)",
+   "choice": "Short",
+   "defaultChoice": "Standard",
+   "description": "How long a key is held before it repeats (keyboard speed), from the next sign-in. Very short delays can repeat a key on an ordinary tap.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"InitialKeyRepeat\" 2>/dev/null | grep -qxF \"15\"",
+   "set": "defaults write NSGlobalDomain \"InitialKeyRepeat\" -int \"15\"",
+   "undo": {
+    "slot": "NSGlobalDomain.InitialKeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "InitialKeyRepeat",
+    "currentHost": false,
+    "restart": null
+   }
+  },
+  {
+   "id": "keyboard-repeat-delay-shorter-than-settings",
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Delay until repeat · Shorter than Settings (150 ms)",
+   "choice": "Shorter than Settings",
+   "defaultChoice": "Standard",
+   "description": "How long a key is held before it repeats (keyboard speed), from the next sign-in. Very short delays can repeat a key on an ordinary tap.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"InitialKeyRepeat\" 2>/dev/null | grep -qxF \"10\"",
+   "set": "defaults write NSGlobalDomain \"InitialKeyRepeat\" -int \"10\"",
+   "undo": {
+    "slot": "NSGlobalDomain.InitialKeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "InitialKeyRepeat",
+    "currentHost": false,
+    "restart": null
+   }
+  },
+  {
    "id": "keyboard-applepressandholdenabled",
    "os": "macos",
    "category": "Keyboard",
@@ -697,6 +792,101 @@
     "slot": "NSGlobalDomain.ApplePressAndHoldEnabled",
     "domain": "NSGlobalDomain",
     "key": "ApplePressAndHoldEnabled",
+    "currentHost": false,
+    "restart": null
+   }
+  },
+  {
+   "id": "keyboard-key-repeat-rate-slow",
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Key repeat rate · Slow (1800 ms)",
+   "choice": "Slow",
+   "defaultChoice": "Standard",
+   "description": "How fast a held key repeats (keyboard speed), from the next sign-in. Held letters may show accents instead: see Key held down behavior.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"KeyRepeat\" 2>/dev/null | grep -qxF \"120\"",
+   "set": "defaults write NSGlobalDomain \"KeyRepeat\" -int \"120\"",
+   "undo": {
+    "slot": "NSGlobalDomain.KeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "KeyRepeat",
+    "currentHost": false,
+    "restart": null
+   }
+  },
+  {
+   "id": "keyboard-key-repeat-rate-medium",
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Key repeat rate · Medium (450 ms)",
+   "choice": "Medium",
+   "defaultChoice": "Standard",
+   "description": "How fast a held key repeats (keyboard speed), from the next sign-in. Held letters may show accents instead: see Key held down behavior.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"KeyRepeat\" 2>/dev/null | grep -qxF \"30\"",
+   "set": "defaults write NSGlobalDomain \"KeyRepeat\" -int \"30\"",
+   "undo": {
+    "slot": "NSGlobalDomain.KeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "KeyRepeat",
+    "currentHost": false,
+    "restart": null
+   }
+  },
+  {
+   "id": "keyboard-key-repeat-rate-standard",
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Key repeat rate · Standard (90 ms)",
+   "choice": "Standard",
+   "defaultChoice": "Standard",
+   "description": "How fast a held key repeats (keyboard speed), from the next sign-in. Held letters may show accents instead: see Key held down behavior.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"KeyRepeat\" 2>/dev/null | grep -qxF \"6\"",
+   "set": "defaults write NSGlobalDomain \"KeyRepeat\" -int \"6\"",
+   "undo": {
+    "slot": "NSGlobalDomain.KeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "KeyRepeat",
+    "currentHost": false,
+    "restart": null
+   }
+  },
+  {
+   "id": "keyboard-key-repeat-rate-fast",
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Key repeat rate · Fast (30 ms)",
+   "choice": "Fast",
+   "defaultChoice": "Standard",
+   "description": "How fast a held key repeats (keyboard speed), from the next sign-in. Held letters may show accents instead: see Key held down behavior.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"KeyRepeat\" 2>/dev/null | grep -qxF \"2\"",
+   "set": "defaults write NSGlobalDomain \"KeyRepeat\" -int \"2\"",
+   "undo": {
+    "slot": "NSGlobalDomain.KeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "KeyRepeat",
+    "currentHost": false,
+    "restart": null
+   }
+  },
+  {
+   "id": "keyboard-key-repeat-rate-faster-than-settings",
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Key repeat rate · Faster than Settings (15 ms)",
+   "choice": "Faster than Settings",
+   "defaultChoice": "Standard",
+   "description": "How fast a held key repeats (keyboard speed), from the next sign-in. Held letters may show accents instead: see Key held down behavior.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"KeyRepeat\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write NSGlobalDomain \"KeyRepeat\" -int \"1\"",
+   "undo": {
+    "slot": "NSGlobalDomain.KeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "KeyRepeat",
     "currentHost": false,
     "restart": null
    }

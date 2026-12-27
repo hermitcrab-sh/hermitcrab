@@ -137,6 +137,15 @@
                              Foreground="{Binding Backend, Converter={x:Static vset:BackendConverter.PathBrush}}" />
                 </Grid>
 
+                <!-- 1Password: not a backend, so no box; in the table's columns, what's installed and that access
+                     wasn't checked. ↵ starts its guided setup (ShellViewModel.OnePassword.cs). -->
+                <Grid ColumnDefinitions="1,3,11,12,*" IsVisible="{Binding IsTool}">
+                  <TextBlock Grid.Column="2" Classes="id" TextTrimming="CharacterEllipsis" Text="{Binding Label}" />
+                  <TextBlock Grid.Column="3" Classes="value" TextTrimming="CharacterEllipsis" Text="{Binding Version, TargetNullValue=—, FallbackValue=—}" />
+                  <TextBlock Grid.Column="4" TextTrimming="CharacterEllipsis" Text="{Binding State, FallbackValue=''}"
+                             Foreground="{Binding Converter={x:Static vset:ToolConverter.StateBrush}}" />
+                </Grid>
+
                 <!-- The key (␣) and the view model toggle it; a click on the box toggles it through IsOn. -->
                 <CheckBox Classes="setting" Focusable="False" IsVisible="{Binding IsToggle}" IsChecked="{Binding IsOn, Mode=TwoWay}">
                   <TextBlock Classes="id" TextTrimming="CharacterEllipsis" Text="{Binding Label}" />

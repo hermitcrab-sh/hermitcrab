@@ -52,7 +52,8 @@ check "wide: the three panes and the item count" 'screen | grep -qF "[1] States"
 check "wide: the states pane counts drifted and missing" 'wait_for "✗ missing                3" && screen | grep -qF "~ drifted                2"'
 check "wide: groups in the design's order, Ok closed" 'screen | grep -nE "▾ Drifted|▾ Missing|▾ Can.t check|▾ Manual|▸ Ok" | cut -d: -f1 | sort -n -c'
 check "wide: the selected dotfile's diff is shown" 'wait_for "+alias ll=\"eza -la --git\""'
-check "wide: status bar badge and key hints" 'screen | tail -1 | grep -qE "^ LOCAL .*\^p palette"'
+# c edit comes early in the hints, so at 156 columns the bar ends at : cmd (^p palette and [ ] views are cut).
+check "wide: status bar badge and key hints" 'screen | tail -1 | grep -qE "^ LOCAL .* c edit  o home .*: cmd"'
 
 key R
 echo_states=""
@@ -62,7 +63,7 @@ check "a recheck never turns terminal echo back on" '[[ "$echo_states" != *on* ]
 tmux resize-window -t "$session" -x 80 -y 24
 sleep 1
 check "narrow: no side panes, detail split at the bottom" '! screen | grep -qF "[1] States" && screen | grep -qF ".zshrc ~ drifted  dotfile · chezmoi"'
-check "narrow: short key hints" 'screen | tail -1 | grep -qF "f fix · : cmd · ? keys"'
+check "narrow: short key hints" 'screen | tail -1 | grep -qF "f fix · : cmd · ? keys · c edit"'
 tmux resize-window -t "$session" -x 156 -y 42
 sleep 1
 

@@ -140,6 +140,11 @@ public sealed partial class ShellViewModel
             return Say($"HermitCrab writes {Spec.SelectedPath} itself; it isn't for editing.");
         }
 
+        if (CleanupBlocksReload())
+        {
+            return Task.CompletedTask;
+        }
+
         if (EditFile is null)
         {
             return Say($"HermitCrab can't open an editor here. The file is at {path}");

@@ -20,6 +20,10 @@ public enum SettingKind
 
     /// <summary>Radio buttons: <c>␣</c> moves to the next.</summary>
     Choice,
+
+    /// <summary>A tool HermitCrab can set up but doesn't check items with (1Password), in the backends' columns:
+    /// <c>↵</c> starts its guided setup.</summary>
+    Tool,
 }
 
 /// <summary>One radio button of a <see cref="SettingKind.Choice"/> row. A radio button binds <see cref="IsSelected"/>
@@ -222,14 +226,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     public string Path { get; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Selected), nameof(SelectedSection), nameof(MiseMissing))]
+    [NotifyPropertyChangedFor(nameof(Selected), nameof(SelectedSection), nameof(MiseMissing), nameof(OnOnePassword), nameof(OnePasswordMissing))]
     private int _selectedIndex;
 
     /// <summary>The text being typed into a field, or null when not editing.</summary>
     [ObservableProperty]
     private string? _editing;
-
-    public IReadOnlyList<string> Sections { get; } = ["Backends", "General"];
 
     /// <summary>The highlighted row. A list sets it when the user picks a row; a null write (a list clearing its
     /// selection while its items change) is ignored. Picking another row while a field is being edited keeps the
@@ -275,7 +277,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     /// <summary>The recheck the last backend change started, for whoever needs to wait for it.</summary>
     public Task BackendsApplied { get; private set; } = Task.CompletedTask;
 
-    /// <summary>Find the backends (once): runs the tools' <c>--version</c>.</summary>
+    /// <summary>Find the backends (once): runs the tools' <c>--version</c>. Then 1Password's row, which looks for the
+    /// app and runs <c>op --version</c>, nothing that asks 1Password for access.</summary>
     public async Task LoadAsync(CancellationToken ct = default)
     {
         if (_probed)
@@ -284,6 +287,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
 
         var found = await _probe(ct);
+        var onePassword = await OnePasswordRowAsync(ct);
         if (_probed)
         {
             return;
@@ -295,6 +299,11 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             var backend = found[i];
             _rows.Insert(i, BackendRow(backend));
+        }
+
+        if (onePassword is not null)
+        {
+            _rows.Insert(found.Count, onePassword);
         }
 
         SelectedIndex = _rows.IndexOf(selected);

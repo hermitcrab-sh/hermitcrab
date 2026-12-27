@@ -276,6 +276,10 @@
     </Panel>
 
     <StackPanel Margin="1,0" IsVisible="{Binding ShowsForm}">
+      <!-- An edit (AddItemViewModel.ForEdit) names what it edits and the files it may write in place of the kinds, which
+           it doesn't change; under the hint, what saving would change where, or why it can't. -->
+      <TextBlock Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding EditWhat}" IsVisible="{Binding IsEditing}" />
+      <StackPanel IsVisible="{Binding ShowsKinds}">
       <!-- The label beside the kinds, not over them: seven don't fit on one line, and a second one would push a setting's
            Check off a 24-line terminal. -->
       <Grid ColumnDefinitions="11,*">
@@ -296,6 +300,7 @@
         </ItemsControl>
       </Grid>
       <TextBlock Classes="dim" Text="{Binding Kind.Help}" />
+      </StackPanel>
 
       <!-- Up here so a short terminal, which cuts the box off at the bottom, still shows it. -->
       <Panel Height="2">
@@ -303,11 +308,19 @@
         <TextBlock Classes="wrap" Foreground="{DynamicResource Hc.MissingFg}" Text="{Binding Problem}"
                    IsVisible="{Binding Problem, Converter={x:Static ObjectConverters.IsNotNull}}" />
       </Panel>
+      <StackPanel IsVisible="{Binding IsEditing}">
+        <Panel Height="2">
+          <TextBlock Classes="wrap" Foreground="{DynamicResource Hc.Accent100}" Text="{Binding EditChanges}" />
+          <TextBlock Classes="wrap" Foreground="{DynamicResource Hc.DriftedFg}" Text="{Binding EditBlocked}" />
+        </Panel>
+        <TextBlock Classes="wrap dim" MaxHeight="2" Text="{Binding EditNote}"
+                   IsVisible="{Binding EditNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      </StackPanel>
 
       <!-- The runtime on one line; then who installs it, a list with the recommended one first, beside the facts that
            tell the choices apart (below it when the box is narrow: AddItemView.Arrange), and why to choose it. -->
       <StackPanel IsVisible="{Binding IsToolchain}">
-        <StackPanel Orientation="Horizontal">
+        <StackPanel Orientation="Horizontal" IsVisible="{Binding ShowsKinds}">
           <TextBlock Name="RuntimeLabel" Classes="label" Width="11" Text="Runtime" />
           <ItemsControl ItemsSource="{Binding Runtimes}">
             <ItemsControl.ItemsPanel>
@@ -324,6 +337,7 @@
             </ItemsControl.ItemTemplate>
           </ItemsControl>
         </StackPanel>
+        <StackPanel IsVisible="{Binding ShowsInstallers}">
         <Grid Name="InstallerGrid" ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto">
           <StackPanel>
             <TextBlock Name="InstallerLabel" Classes="label" Text="Installed by" />
@@ -352,6 +366,7 @@
           </ItemsControl>
         </Grid>
         <TextBlock Foreground="{DynamicResource Hc.Accent100}" TextTrimming="CharacterEllipsis" Text="{Binding InstallerHelp}" />
+        </StackPanel>
         <StackPanel Orientation="Horizontal" IsVisible="{Binding IsFnm}">
           <TextBlock Name="FnmDefaultLabel" Classes="label" Width="11" Text="Default" />
           <CheckBox Classes="kind" Focusable="False" IsChecked="{Binding FnmDefault, Mode=TwoWay}">
@@ -363,7 +378,7 @@
       <!-- A folder: which one, its RadioButtons wrapping onto a second line (seven don't fit on one), what f does about
            it, and where it goes. -->
       <StackPanel IsVisible="{Binding IsFolder}">
-        <Grid ColumnDefinitions="11,*">
+        <Grid ColumnDefinitions="11,*" IsVisible="{Binding ShowsKinds}">
           <TextBlock Name="FolderLabel" Classes="label" Text="Folder" />
           <ItemsControl Grid.Column="1" ItemsSource="{Binding Folders}">
             <ItemsControl.ItemsPanel>
@@ -380,7 +395,7 @@
             </ItemsControl.ItemTemplate>
           </ItemsControl>
         </Grid>
-        <TextBlock Foreground="{DynamicResource Hc.Accent100}" TextTrimming="CharacterEllipsis" Text="{Binding FolderHelp}" />
+        <TextBlock Foreground="{DynamicResource Hc.Accent100}" TextTrimming="CharacterEllipsis" Text="{Binding FolderHelp}" IsVisible="{Binding ShowsKinds}" />
         <TextBlock Name="FolderPathLabel" Classes="label" Text="{Binding FolderPathLabel}" />
         <Border Name="FolderPathFrame" Classes="field" BorderThickness="1">
           <TextBox Name="FolderPathBox" Classes="field" Margin="1,0" Text="{Binding FolderPath, Mode=TwoWay}" PlaceholderText="{Binding FolderPathPlaceholder}" />
@@ -388,7 +403,7 @@
       </StackPanel>
 
       <!-- A font: the file or folder to copy into the repo. -->
-      <StackPanel IsVisible="{Binding IsFont}">
+      <StackPanel IsVisible="{Binding ShowsFontPath}">
         <TextBlock Name="FontPathLabel" Classes="label" Text="Font: a font file, a folder of them, or a name ending in *" />
         <Border Name="FontPathFrame" Classes="field" BorderThickness="1">
           <TextBox Name="FontPathBox" Classes="field" Margin="1,0" Text="{Binding FontPath, Mode=TwoWay}" PlaceholderText="{Binding FontPathPlaceholder}" />
@@ -399,11 +414,13 @@
            several. Then, once its lookup answers, the other OS's package: ticked to add it too, who publishes it and
            its homepage, and why it's offered (or, dimmed, why it can't go in). Nothing shows when there's none. -->
       <StackPanel IsVisible="{Binding IsPackage}">
+        <StackPanel IsVisible="{Binding ShowsKinds}">
         <TextBlock Name="PackageLabel" Classes="label" Text="Package" />
         <Border Name="PackageFrame" Classes="field" BorderThickness="1">
           <TextBlock Margin="1,0" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Hc.Accent100}" Text="{Binding PackageSummary}" />
         </Border>
         <TextBlock Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding PackageDescription}" />
+        </StackPanel>
         <StackPanel Orientation="Horizontal" IsVisible="{Binding ShowsDestinations}">
           <TextBlock Name="DestinationLabel" Classes="label" Width="5" Text="For" />
           <ItemsControl ItemsSource="{Binding Destinations}">
@@ -421,6 +438,34 @@
             </ItemsControl.ItemTemplate>
           </ItemsControl>
         </StackPanel>
+        <!-- An edit's: the OSes it's for (as radios: all of them, or one), the other OS's package it's linked to, and
+             for another OS's package, none for this one. -->
+        <Grid ColumnDefinitions="5,*" IsVisible="{Binding ShowsOsChoice}">
+          <TextBlock Name="OsLabel" Classes="label" Text="OS" />
+          <ItemsControl Grid.Column="1" ItemsSource="{Binding OsOptions}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <WrapPanel />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="su:AddItemOption">
+                <RadioButton Classes="kind" Focusable="False" IsChecked="{Binding IsSelected, Mode=TwoWay}">
+                  <TextBlock Text="{Binding Label}" />
+                </RadioButton>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </Grid>
+        <StackPanel IsVisible="{Binding ShowsLink}">
+          <TextBlock Name="LinkLabel" Classes="label" TextTrimming="CharacterEllipsis" Text="{Binding LinkLabel}" />
+          <Border Name="LinkFrame" Classes="field" BorderThickness="1">
+            <TextBox Name="LinkBox" Classes="field" Margin="1,0" Text="{Binding Link, Mode=TwoWay}" PlaceholderText="none" />
+          </Border>
+        </StackPanel>
+        <CheckBox Classes="kind" Focusable="False" IsChecked="{Binding NoneHere, Mode=TwoWay}" IsVisible="{Binding ShowsNoneHere}">
+          <TextBlock Name="NoneHereLabel" Classes="label" TextTrimming="CharacterEllipsis" Text="{Binding NoneHereLabel}" />
+        </CheckBox>
         <TextBlock Classes="wrap dim" MaxHeight="3" Text="{Binding PackageWrites}" />
         <!-- For another OS's package (Find its Windows package…): which one it's for, who publishes the match and its
              homepage, and why it matched or that it was picked from the search. -->
@@ -455,7 +500,7 @@
           <TextBlock Margin="1,0" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Hc.Accent100}" Text="{Binding LibraryText}" />
         </Border>
       </StackPanel>
-      <TextBlock Classes="value" Text="Write your own" IsVisible="{Binding ShowsEditableSetting}" />
+      <TextBlock Classes="value" Text="Write your own" IsVisible="{Binding ShowsWriteYourOwn}" />
       <StackPanel IsVisible="{Binding ShowsMachineSetting}">
         <TextBlock Foreground="{DynamicResource Hc.Accent200}" Text="{Binding MachineTitle}" />
         <TextBlock Classes="wrap" Text="This affects all users. Adding it records a check only. Press Enter on the saved item to apply or undo with administrator approval." />
@@ -485,10 +530,12 @@
       </Grid>
 
       <StackPanel IsVisible="{Binding ShowsEditableSetting}">
+        <StackPanel IsVisible="{Binding ShowsCheck}">
         <TextBlock Name="CheckLabel" Classes="label" Text="{Binding CheckLabel}" />
         <Border Name="CheckFrame" Classes="field" BorderThickness="1">
           <TextBox Name="CheckBox" Classes="field" Margin="1,0" Text="{Binding Check, Mode=TwoWay}" PlaceholderText="{Binding CheckPlaceholder}" />
         </Border>
+        </StackPanel>
         <StackPanel IsVisible="{Binding ShowsSet}">
           <TextBlock Name="SetLabel" Classes="label" Text="{Binding SetLabel}" />
           <Border Name="SetFrame" Classes="field" BorderThickness="1">

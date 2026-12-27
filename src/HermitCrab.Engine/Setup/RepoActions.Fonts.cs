@@ -150,18 +150,53 @@ public sealed partial class RepoActions
 
         return new SetupResult(null,
             $"Added {item}{(files.Count == 1 ? "" : $" ({files.Count} files)")} to the repo. f installs it here; other Macs and Windows PCs get it from chezmoi apply.");
+    }
 
-        string FontId(string font)
+    // An id for a font's spec entry that no item has: jetbrains-mono-font.
+    private string FontId(string font)
+    {
+        var id = $"{NotInId().Replace(font, "-").Trim('-').ToLowerInvariant()}-font".TrimStart('-');
+        var unique = id;
+        for (var n = 2; SpecIds.Contains(unique); n++)
         {
-            var id = $"{NotInId().Replace(font, "-").Trim('-').ToLowerInvariant()}-font".TrimStart('-');
-            var unique = id;
-            for (var n = 2; SpecIds.Contains(unique); n++)
-            {
-                unique = $"{id}-{n}";
-            }
-
-            return unique;
+            unique = $"{id}-{n}";
         }
+
+        return unique;
+    }
+
+    // An edit of a font changes its note. Most have no spec entry, as fonts/ is the list, so a first note makes one.
+    private string? PlanFont(ItemEditor editor, ItemEdit edit, string spec, EditWork work)
+    {
+        if (editor.Item.InSpec)
+        {
+            return PlanSpecOnly(editor, edit, spec, work);
+        }
+
+        var note = edit.Note.Trim();
+        if (note.Length == 0)
+        {
+            return null;
+        }
+
+        if (SpecLoader.Parse(spec).Spec is not { } before)
+        {
+            return $"{SpecLoader.FileName} has errors, so nothing in it can be edited safely; fix it first.";
+        }
+
+        var path = editor.Item.Id;
+        var id = FontId(RepoFonts.FileName(path));
+        var (added, problem) = WithNewEntry(spec, id, [("kind", "font"), ("path", Quote(path)), ("note", Quote(note))]);
+        problem ??= ReadBackSpec(added!, before, id, new SpecItem(id, ItemKind.Font) { Path = path, Os = RepoFonts.Oses, Note = note }, added: true);
+        if (problem is not null)
+        {
+            return problem;
+        }
+
+        Put(work.Writes, RepoPath(SpecLoader.FileName), added!);
+        work.Change(SpecLoader.FileName, "note");
+        work.Id = id;
+        return null;
     }
 
     // A path as a person gives it: dragged onto a terminal (quoted, or with its spaces escaped on a Mac), or from ~.

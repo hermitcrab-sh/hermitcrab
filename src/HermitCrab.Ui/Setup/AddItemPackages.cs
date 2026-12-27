@@ -122,7 +122,7 @@ public sealed partial class AddItemViewModel
     public bool ShowsDestinations => IsPackage && Destinations.Count > 1;
 
     /// <summary>The version box: a toolchain's, or a mise package's.</summary>
-    public bool ShowsVersion => IsToolchain || IsPackage && Package?.Ref.Kind == PackageSourceKind.Mise;
+    public bool ShowsVersion => IsEditing ? EditShowsVersion : IsToolchain || IsPackage && Package?.Ref.Kind == PackageSourceKind.Mise;
 
     public string SearchSources => _search is null ? "" : string.Join(", ", _search.Sources.Select(s => s.Name));
 

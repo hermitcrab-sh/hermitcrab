@@ -316,6 +316,11 @@ public sealed partial class ShellViewModel : ObservableObject
             return global;
         }
 
+        if (CleanupRowKey(key) is { } cleanup)
+        {
+            return cleanup;
+        }
+
         if (Board && BoardKey(key))
         {
             return Task.CompletedTask;
@@ -384,7 +389,7 @@ public sealed partial class ShellViewModel : ObservableObject
         switch (key)
         {
             case { Ctrl: true, Char: 'c' }:
-                _quit();
+                RequestQuit();
                 return Task.CompletedTask;
             case { Ctrl: false, Char: 'q' }:
                 // A fix still running would be cut off: say so, and quit on a second q.
@@ -395,7 +400,7 @@ public sealed partial class ShellViewModel : ObservableObject
                     return Task.CompletedTask;
                 }
 
-                _quit();
+                RequestQuit();
                 return Task.CompletedTask;
             case { Ctrl: true, Char: 'p' }:
                 OpenPalette();
@@ -626,6 +631,8 @@ public sealed partial class ShellViewModel : ObservableObject
                 () => LeaveOut is not null && s.SelectedItem is { Kind: ItemKind.Package, Item: { InSpec: false, Native: not null } }, LeaveOutSelected),
             new("remove", () => $"Remove from the spec · {s.SelectedItem?.Id}, asks first", "del",
                 () => RemoveItem is not null && s.SelectedItem is not null, () => Do(() => AskRemove(s.SelectedItem!))) { Hint = "remove" },
+            new("edit", () => $"Edit · {s.SelectedItem?.Id}: its note, file, version and more", EditKey,
+                () => EditItem is not null && Editable(s.SelectedItem), () => EditItem!(s.SelectedItem!.Item)) { Hint = "edit" },
             new("add-item", () => AddItemViewModel.EntryName, "a",
                 () => OpenAddItem is not null, () => Do(OpenAddItem!)),
             new("setup.1password", () => "Set up 1Password · check access or sign in", "",
@@ -641,7 +648,7 @@ public sealed partial class ShellViewModel : ObservableObject
             new("command-line", () => "Command line", ":", () => true, () => Do(() => Open(Overlay.CommandLine))) { Hint = "cmd" },
             new("palette", () => "Command palette", "^p", () => true, () => Do(OpenPalette)) { Hint = "palette" },
             new("help", () => "Keys and commands", "?", () => true, () => Do(() => Open(Overlay.Help))) { Hint = "keys" },
-            new("quit", () => "Quit", "q", () => true, () => Do(_quit)),
+            new("quit", () => "Quit", "q", () => true, () => Do(RequestQuit)),
         ];
 
         static string Items(int n) => n == 1 ? "1 item" : $"{n} items";
@@ -727,7 +734,7 @@ public sealed partial class ShellViewModel : ObservableObject
                 Open(Overlay.Help);
                 break;
             case "q" or "quit":
-                _quit();
+                RequestQuit();
                 break;
             case "debloat" when HasCleanup:
                 await ShowViewAsync(ShellView.Cleanup);
@@ -747,9 +754,21 @@ public sealed partial class ShellViewModel : ObservableObject
     /// <summary>The status bar's key hints, in the design's order, for the commands that have one.</summary>
     public IEnumerable<(string Key, string Label)> Hints(LayoutMode layout)
     {
+        if (View == ShellView.Status && OnCleanupRow)
+        {
+            yield return ("↵", Status.Selected is CleanupViewModel group ? (group.IsExpanded ? "collapse" : "expand") : "cleanup");
+            yield return ("␣", "toggle");
+            yield return ("s", "save");
+            yield return ("p", "preview");
+            yield return ("r", "check");
+            yield break;
+        }
+
         if (View == ShellView.Cleanup)
         {
-            yield return ("↵", "review apps");
+            yield return ("␣", "toggle");
+            yield return ("p", "preview");
+            yield return ("s", "save");
             yield return ("r", "refresh");
             yield return ("[ ]", "views");
             yield return ("esc", "back");
@@ -762,6 +781,13 @@ public sealed partial class ShellViewModel : ObservableObject
             if (Settings is { OnProfile: true } && SwitchProfile is not null && Status.RepoProfiles.Count > 0)
             {
                 yield return ("↵", "switch");
+            }
+            else if (Settings is { Selected.IsTool: true })
+            {
+                foreach (var hint in OnePasswordSettingsHints())
+                {
+                    yield return hint;
+                }
             }
             else
             {
@@ -816,8 +842,9 @@ public sealed partial class ShellViewModel : ObservableObject
 
         string[] ids = layout == LayoutMode.Wide
             // [ ] last: the bar drops hints from the end when they don't fit, and the design's come first.
-            ? ["fix.selected", "fix.group", "tick", "open.page", "view.board", "view.log", "save", "command-line", "palette", "view.next"]
-            : ["fix.selected", "command-line", "help"];
+            ? ["fix.selected", "fix.group", "tick", "edit", "open.page", "view.board", "view.log", "save", "command-line", "palette", "view.next"]
+            // Edit last: at 50 columns it's the one cut, and ? keys, which lists it, stays.
+            : ["fix.selected", "command-line", "help", "edit"];
         foreach (var id in ids)
         {
             var command = Commands.First(c => c.Id == id);
@@ -899,6 +926,10 @@ public sealed partial class ShellViewModel : ObservableObject
 
         switch (key)
         {
+            case { Key: KeyName.Enter } when settings.Selected.IsTool:
+                return CanSetUpOnePasswordHere ? SetUpOnePasswordNow() : Task.CompletedTask;
+            case { Char: 'i' } when CanSetUpOnePasswordHere && settings.OnePasswordMissing:
+                return SetUpOnePasswordNow();
             case { Char: ' ' } or { Key: KeyName.Enter } when settings.OnProfile:
                 OpenProfilePicker();
                 break;
@@ -1069,6 +1100,10 @@ public sealed partial class ShellViewModel : ObservableObject
             case ItemViewModel { Kind: ItemKind.Package or ItemKind.Toolchain or ItemKind.Setting } item:
                 OpenMenu(item);
                 break;
+            // A dotfile a template's 1Password stopped has no diff yet: its menu, with Set up 1Password.
+            case ItemViewModel item when OnePasswordAction(item) is not null:
+                OpenMenu(item);
+                break;
             case ItemViewModel when Layout == LayoutMode.Compact:
                 Open(Overlay.Detail);
                 break;
@@ -1183,12 +1218,19 @@ public sealed partial class ShellViewModel : ObservableObject
                 "open.package-page" when Status.Detail.Pages.Site is not null => "It has no package page; o opens its homepage.",
                 "open.package-page" => "HermitCrab doesn't know a page for that.",
                 "remove" when RemoveItem is not null => "Select an item to remove first.",
+                "edit" when EditItem is not null => "Select an item in the repo to edit first.",
                 "check.selected" or "check.all" when Status.IsChecking => "A check is already running.",
                 "view.board" => "The board needs at least 60 columns; widen the terminal.",
                 "setup.1password" when SetUpOnePassword is not null => "Wait for the check or fix that's running, then set up 1Password.",
                 "setup.machine" when SetUpMachine is not null => "Wait for the check or fix that's running, then set up.",
                 _ => $"{command.Label()} isn't available right now.",
             };
+            return Task.CompletedTask;
+        }
+
+        if (command.Id is "setup.machine" or "setup.1password" or "add-item" or "guide" or "save" or "leave-out" or "remove" or "find-counterparts"
+            && CleanupBlocksReload())
+        {
             return Task.CompletedTask;
         }
 

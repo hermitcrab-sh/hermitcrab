@@ -59,7 +59,8 @@ hermitcrab prompt [--verbose]                  prints an audit prompt for an age
 hermitcrab fix (ID... | --all) [--dry-run]      shows chezmoi's plan and diffs, asks, applies, checks again
 ```
 
-On Windows, open **Cleanup** to review apps and optionally save a per-profile list for automatic cleanup.
+On a Windows desktop, expand **Windows cleanup** in Status Items or open **Cleanup**. Press Space to
+select apps, `s` to save for review, `a` to opt into automatic setup, or `p` to preview local removal.
 [Windows cleanup](site/src/docs/setup.md#optional-windows-app-cleanup) explains how the selection and automatic mode follow your profile.
 
 Interactive setup on macOS and Windows looks for 1Password use in your templates and scripts.

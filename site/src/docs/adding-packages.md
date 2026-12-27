@@ -246,3 +246,39 @@ OS's ([Removing](/docs/removing/)).
 A link whose WinGet package isn't in the repo counts as none, and a WinGet package links to one Homebrew package: when
 two lines name it, the first is linked and the second shows on its own. `backend:winget` and `backend:brew` in the
 filter both find a linked item. The Spec tab still shows each file as it's written, with both lines marked.
+
+## Editing an item
+
+`c` on an item in the Repo tab opens Add's form, filled in with what the item has now. **Edit…** near the top of its ↵
+menu, and **Edit** in the command palette (`:`), do the same. Change what you want and `↵` saves; `esc` closes without
+writing anything. The first line says which files it would write, and the line under the hint says what changes in each
+before you save.
+
+| Kind | What you can change |
+| --- | --- |
+| Package | which machines it's for (every machine, or one profile, which moves it to that profile's file), the OSes it's for, its version (a mise tool's, or a WinGet pin; empty unpins it), its link to the other OS's package, its note and setup stage |
+| Toolchain | its version, its installer, fnm's default, its id and note. Going from `dotnet-10` to .NET 11 is one edit: the id follows the version |
+| Setting | its note, and its check unless it came from the settings library |
+| Folder | its path and note |
+| Font | its note |
+| Manual step, wish | its note |
+
+A Brewfile has no versions, so a Homebrew package's form says so instead of showing a version box. A linked package
+(`brew "awscli" # winget: Amazon.AWSCLI`) is one item in two files, and an edit that applies to both changes both: its
+note, its stage, and which profile it's in. Making one fnm toolchain the default takes the default off the one that had
+it, in the same save.
+
+Saving writes every file or none, and edits only the item's own lines: comments, order, indentation and Windows line
+endings stay. If one of the files changed since the form opened, nothing is written and it says so; open the form again.
+Saving with no change writes nothing. The repo reloads with the item still selected and checks it again. Nothing is
+installed or upgraded, and like every change to the repo it's uncommitted until `s` saves it.
+
+Some things aren't edited here, and the form says why instead of opening, offering the file in the Spec view, where `e`
+opens your editor:
+
+- a dotfile, which is its own file: edit it from the Spec view, or with `chezmoi edit`;
+- a version in a mise config that's a template or encrypted, and a line HermitCrab can't read back exactly, such as a
+  Brewfile entry over several lines;
+- anything at all while `hermitcrab.yaml` has errors;
+- moving a package that's in more than one file, or that has `profiles:` in its entry;
+- a package's own name: remove it and add the other one instead.

@@ -150,7 +150,8 @@ the blank form with its check and set. What either saves is an ordinary `setting
 it's only Write your own.
 
 On Windows, the library counts separate settings and the choices available for each. Opening it reads the
-target's built-in registry checks together in one PowerShell call. **Current** shows the matching choice
+target's built-in registry checks together in one PowerShell call (on macOS, the checks of the settings with named
+choices, below, in one `/bin/sh` call). **Current** shows the matching choice
 even when a search hides it. **Unknown** means no choice matched (for example, the value might be absent
 or managed by policy). **Unavailable** means the read failed. Reopen the library to refresh it.
 
@@ -178,6 +179,25 @@ A few need more than Windows 11:
 
 Automatic hiding of the taskbar isn't in the library: Windows keeps it inside a binary value (`StuckRects3`), not a DWORD.
 Use `python3 -I tools/update-tweaks.py --local-only` to regenerate those choices without refreshing either upstream source.
+
+On macOS, `local_macos()` adds two settings with named choices under Keyboard, **Key repeat rate** (`KeyRepeat`) and
+**Delay until repeat** (`InitialKeyRepeat`), found by searches such as "key repeat", "keyboard speed", "repeat rate" and
+"repeat delay". Each is one integer in `NSGlobalDomain`, in steps of 15 ms, written with `defaults write … -int`, and its
+choices are positions of the slider in System Settings › Keyboard, in the slider's order:
+
+| Setting | Choices (value, time) | macOS default |
+| --- | --- | --- |
+| Key repeat rate | Slow (120, 1800 ms), Medium (30), Standard (6, 90 ms), Fast (2, 30 ms), Faster than Settings (1, 15 ms) | Standard |
+| Delay until repeat | Long (120, 1800 ms), Medium (68), Standard (25, 375 ms), Short (15, 225 ms), Shorter than Settings (10, 150 ms) | Standard |
+
+The rate slider's other stops (90, 60, 12) and the delay's (94, 35) aren't offered, and neither is the rate's Off.
+The last choice of each goes one step past the slider, which System Settings can't set; a delay that short can repeat a
+key on an ordinary tap. A fresh Mac has neither key, and then uses the default, so opening the library (which reads these
+choices' checks in one `/bin/sh` call, and which keys aren't set) shows **Current Standard (not set)**; a value no choice
+names, such as one of the stops not offered, reads **Unknown**. Undo writes back what was saved, or deletes the key when
+it wasn't set. A new value applies from the next sign-in (apps opened after it's set may pick it up sooner). Where
+press-and-hold shows accents for a held letter, that letter doesn't repeat at any rate: **Key held down behavior**
+(`ApplePressAndHoldEnabled`), also under Keyboard, turns that off.
 
 **Administrator settings** affect everyone on the PC. Search the Windows library for "administrator" to find
 long paths for compatible apps, detailed startup and shutdown messages, sign-in screen blur and three device policies.
@@ -1074,6 +1094,63 @@ if it has one. With only this OS's on Windows, the Brewfile line stays and loses
 which keeps the rest of the comment and the line endings); on a Mac or Linux, the Brewfile line goes and the link with
 it. Either way the other OS's package is an item of its own again, and the summary says where it stays and for which OS.
 
+### Editing an item: Add's form, filled in
+
+`c` on the Repo tab, **Edit…** near the top of an item's ↵ menu, and **Edit** in the command palette all open the same
+thing: Add's form (`AddItemViewModel.ForEdit`, in `AddItemViewModel.Edit.cs`), filled in with what the item has now,
+titled `Edit <id>`, with ↵ saving instead of adding. Its first line names the item and the files an edit would write. Only
+an item the repo lists can be edited (`InSpec`, or a native line); something only on this machine has nothing to edit.
+
+| Kind | What the form can change |
+| --- | --- |
+| Package | its machines (the shared file or one profile's, which moves the line or resource), the OSes it's for (in `hermitcrab.yaml`), its version (a mise tool's, or WinGet's `settings.version` pin, empty to unpin), its other-OS link (change, unlink, or "no version for this OS"), note and stage (not mise, which has no stages) |
+| Toolchain | its version, its id (which follows the version while it's the suggested one, so `dotnet-10` becomes `dotnet-11`), its installer when it runs here, fnm's default, note |
+| Setting | note, and its check unless it's from the settings library |
+| Folder | its path (with the same Dropbox rule as Add), note |
+| Font | note, which makes its `hermitcrab.yaml` entry when it has none |
+| Manual step, wish | note |
+
+A Brewfile has no versions, so a Homebrew package's form says Homebrew installs its current one instead of showing a
+version field. A linked pair (`brew "awscli" # winget: Amazon.AWSCLI`) is one item in two files: its note and stage
+change on both spec entries, a move takes both sides to the same profile, and the version field names the WinGet side's.
+
+**Planning.** `RepoActions.BeginEditAsync(item)` reads every file the item lives in and keeps a snapshot of each text, then
+returns an `ItemEditor` (`RepoActions.Edit.cs`): its `Current` fields, what the form may show, or a `Refusal` and the file
+to open instead. Each keystroke re-plans after a short pause (`ItemEditor.PlanAsync`): the new text of every file, made
+from the snapshot by line-level helpers (`WithKeys` and `WithNewEntry` for `hermitcrab.yaml`, `MoveBrewLine`,
+`MoveWingetResource`, `WithWingetVersion`, `WithMiseVersion`, `PackageLinks.WithLink`/`WithoutLink`) and Add's own `ToolchainFilesAsync` for an
+installer's files, and one plain sentence per change, which the form shows under the hint as
+`↵ saves …` (or why it can't). Names, versions and paths go through Add's own validation, since the Brewfile is Ruby and
+the WinGet configuration YAML.
+
+**Reading back.** Each new text is parsed again before anything is written: `hermitcrab.yaml` must hold the same items
+in the same order with only the edited entries' fingerprints changed; a Brewfile, the same declarations with only the
+edited line changed; a WinGet configuration, the same resources with only that one's settings; mise's config, the same
+tools with only that version. Anything else refuses with "edit it by hand". Lines are edited in place, so comments,
+order, indentation, CRLF and comments that aren't HermitCrab's stay. A move takes the line, or the resource with its
+indent re-made for the other file, and creates the profile's file when it isn't there.
+
+**Saving.** `ItemEditor.SaveAsync` reads each file again and refuses when one changed since the form opened. It writes
+every file or none: a write that fails puts the ones already written back. A plan with no change writes nothing and says
+so. Nothing is committed, installed or upgraded. The repo reloads, the edited item stays selected, and it's checked
+again (just that item when Check on launch is off).
+
+**fnm's default.** fnm has one default per runtime. Making a toolchain the default takes `default: true` off the one that
+had it, in the same save; taking it off the only default is refused, since one has to stay.
+
+**Not edited here**, each with a reason and, where it helps, an offer to open the file in the Spec view (where `e` opens
+your editor):
+
+- a dotfile, which is its own file;
+- a version in a templated or encrypted mise config (`.tmpl`, `encrypted_`), or a line HermitCrab can't read back
+  exactly, such as a Brewfile entry over several lines or a mise tool written as a table;
+- anything in a `hermitcrab.yaml` with errors, until they're fixed;
+- a package listed in more than one file, or with `profiles:` in its spec entry, isn't moved;
+- a WinGet resource with its settings written inline doesn't get a pin;
+- a package's own identity: to swap it for another, remove it and add the other. Replacing from search was left out,
+  since a new id also changes its spec entry, links and other machines' results;
+- a setting's Set and Open commands and its stage, a toolchain's runtime, and the id of anything but a toolchain.
+
 ## Item states
 
 Every item ends in one of six states, listed here in the order a status list shows them:
@@ -1476,6 +1553,15 @@ install missing tools through Homebrew (`1password` and `1password-cli` casks) o
 and `AgileBits.1Password.CLI`). This requires a local desktop and an interactive terminal. If access remains
 unverified, interactive setup stops before applying the repo. `hermitcrab 1password` checks access independently.
 
+In the TUI, Settings › **1Password** is a row after the backends (it isn't one: nothing is checked with it, and it
+can't be turned off). It shows what `OnePassword.FindAsync` found: the app's folder and `op --version`, never
+`op vault list` or anything else that could make 1Password ask for approval, so it says "access not checked". ↵ on it
+(or `i` while the app or op is missing, as on mise's row) runs the `setup.1password` command, the same as `:1password`,
+so it waits for a check or fix that's running. Over SSH or on Linux the row says why it can't set up there and offers
+no key. When `chezmoi status` fails because a template needs 1Password (`OnePassword.NeededBy`, the text `RepoSetup`
+recognises at init), each dotfile says so in plain words, with no detail (chezmoi's error can name the vault and item),
+and its Enter menu offers **Set up 1Password**. Spec loading, a fix's preview and apply say the same.
+
 **Two other optional prerequisites** are offered only to a person, never with `--yes` or without a terminal (which ask nothing
 new). WinGet's is asked about once per machine, and GitHub's until you're signed in or say no. A no, a failure or a
 cancelled sign-in never stops setup:
@@ -1690,10 +1776,11 @@ things, and HermitCrab keeps them apart:
   the repo, never leads to an uninstall.
 - **Uninstalling** is a person's explicit choice, for one item at a time, from the TUI's Enter menu on a package or
   toolchain HermitCrab has seen installed. Apply, fix, setup and sync never uninstall these items automatically.
-- **Windows app cleanup** uses a separate, opt-in list for the current account. Open the **Cleanup** tab or run
-  `hermitcrab debloat` to preview it. The picker asks before each removal. Setup can apply an approved profile
-  automatically, including with `--yes`. The app list and automatic mode follow the repo profile to new machines.
-  Higher-risk apps always need a person to confirm.
+- **Windows app cleanup** has a collapsed group in Status Items and a **Cleanup** tab. Space toggles the same
+  selection in both. Press `p` to preview removals for the current account, then `y` to apply. Fix all leaves
+  these apps alone. Saving for review (`s`) or opting into automatic setup (`a`) changes the repo profile
+  without removing anything now. Automatic setup includes `--yes` and skips manual-only apps. The standalone
+  `hermitcrab debloat` picker asks before each removal.
 
 Before a package or toolchain uninstall, the TUI shows exactly what will run: the command for each place the item came from, as the package
 manager's own documentation gives it. For a toolchain that's its chosen installer's command only: other copies of the
@@ -1730,7 +1817,7 @@ when the uninstall worked, offers to remove the item from the spec too: kept the
 ### Undoing a setting
 
 An ordinary per-user setting picked from the settings library (`tools/update-tweaks.py` generates `src/HermitCrab.Engine/Setup/tweaks.json`
-from the local Windows pairs, yannbertrand/macos-defaults and ChrisTitusTech/winutil) can be undone, and only as a person's choice, the way an
+from the local Windows and macOS choices, yannbertrand/macos-defaults and ChrisTitusTech/winutil) can be undone, and only as a person's choice, the way an
 uninstall is: **Undo…** (`u`) in the Enter menu of that setting. Nothing else undoes one: apply, fix, setup, saving and
 taking it out of the spec never do, nothing in a pulled change to the spec leads to it, and there's no `hermitcrab` verb
 or flag for it. A setting written by hand has no Undo, since HermitCrab can't know what it changed.

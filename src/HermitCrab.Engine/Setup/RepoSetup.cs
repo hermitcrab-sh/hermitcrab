@@ -136,9 +136,7 @@ public static class RepoSetup
     private static SetupResult InitFailure(CliResult run, string fallback)
     {
         // Template errors can include the secret reference. Don't echo them or mistake them for a private GitHub repo.
-        if (run.Failure == CliFailure.ExitCode && (run.Stderr.Contains("error calling onepassword", StringComparison.OrdinalIgnoreCase)
-            || run.Stderr.Contains("<onepassword", StringComparison.OrdinalIgnoreCase)
-            || run.Stderr.Contains("exec: \"op\"", StringComparison.OrdinalIgnoreCase)))
+        if (OnePassword.NeededBy(run))
         {
             return new SetupResult("chezmoi couldn't use 1Password during init.") { NeedsOnePassword = true };
         }

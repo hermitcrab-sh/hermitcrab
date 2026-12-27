@@ -79,7 +79,8 @@ public sealed class WideStatusViewTests
         var bar = screen.Row(41);
         bar.Should().StartWith(" LOCAL   test-mac · ");
         bar.Should().Contain("main@4f2a1c · checked 0s ago");
-        bar.TrimEnd().Should().EndWith("f fix  F fix all  ␣ tick  o home  v board  L log  s save  : cmd  ^p palette");
+        // c edit comes early so 80 columns show it; at 156 the bar ends at : cmd, ^p palette and [ ] views cut.
+        bar.TrimEnd().Should().EndWith("f fix  F fix all  ␣ tick  c edit  o home  v board  L log  s save  : cmd");
     }
 
     [TestMethod]
