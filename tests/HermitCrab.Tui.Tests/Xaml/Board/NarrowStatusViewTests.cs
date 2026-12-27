@@ -46,7 +46,8 @@ public sealed class NarrowStatusViewTests
         screen.Row(Split).Should().Be(new string('─', 80), "the split's rule runs the full width");
         screen.Fg(0, Split).Should().Be(colors[Tokens.Neutral800], "and is neutral-800 while the list has focus");
         screen.Row(Split + 1).Should().StartWith(" .zshrc ~ drifted  dotfile · chezmoi");
-        screen.Row(Split + 2).Should().StartWith(" # Shell setup.");
+        screen.Row(Split + 2).Should().StartWith(" ~ Differs from the source; chezmoi apply would change it.", "why it needs attention comes first");
+        screen.Row(Split + 3).Should().StartWith(" # Shell setup.");
         screen.Row(23).TrimEnd().Should().EndWith("f fix · : cmd · ? keys · c edit");
         screen.Row(23).Should().StartWith(" LOCAL   test-mac ").And.NotContain("checked", "narrow drops the OS and how long ago");
 
