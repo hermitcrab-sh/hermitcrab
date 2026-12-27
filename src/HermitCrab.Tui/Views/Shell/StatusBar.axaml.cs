@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Markup.Xaml;
 using HermitCrab.Ui.Settings;
 using HermitCrab.Ui.Shell;
+using HermitCrab.Ui.Spec;
 using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Tui.Views.Shell;
@@ -27,6 +28,7 @@ public sealed partial class StatusBar : UserControl
         {
             _shell.PropertyChanged -= OnChanged;
             _shell.Status.PropertyChanged -= OnChanged;
+            _shell.Spec.PropertyChanged -= OnChanged;
             if (_shell.Settings is { } before)
             {
                 before.PropertyChanged -= OnChanged;
@@ -38,6 +40,8 @@ public sealed partial class StatusBar : UserControl
         {
             _shell.PropertyChanged += OnChanged;
             _shell.Status.PropertyChanged += OnChanged;
+            // The Spec view's hints depend on its file: no e edit on a fleet file.
+            _shell.Spec.PropertyChanged += OnChanged;
             // Settings' hints depend on its selected row (i install mise on mise's row).
             if (_shell.Settings is { } settings)
             {
@@ -51,7 +55,8 @@ public sealed partial class StatusBar : UserControl
     private void OnChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(ShellViewModel.Layout) or nameof(ShellViewModel.View) or nameof(ShellViewModel.Board)
-            or nameof(StatusViewModel.CheckedAgo) or nameof(StatusViewModel.IsChecking) or nameof(SettingsViewModel.MiseMissing))
+            or nameof(StatusViewModel.CheckedAgo) or nameof(StatusViewModel.IsChecking) or nameof(SettingsViewModel.MiseMissing)
+            || (sender is SpecViewModel && e.PropertyName == nameof(SpecViewModel.Selected)))
         {
             FitHints();
         }

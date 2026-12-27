@@ -140,6 +140,16 @@ internal static class SpecRig
     public static StatusRig.Rig BuildWithoutProfiles() =>
         Build(StatusRig.Build(items: [Ripgrep, Git, Caps, Zshrc], profile: null, repoProfiles: []));
 
+    /// <summary>The rig's repo with another machine's fleet file beside this Mac's (which the check writes, and
+    /// <see cref="Build"/>'s git status has changed), as git lists them.</summary>
+    public static StatusRig.Rig WithFleet(StatusRig.Rig rig)
+    {
+        rig.Transport
+            .WithFile("/repo/fleet/build-box.yaml", "host: build-box\n")
+            .Expect(c => c.Executable == "git" && c.Arguments.Contains("ls-files"), Results.Ok("fleet/build-box.yaml\nfleet/test-mac.yaml\n"));
+        return rig;
+    }
+
     /// <summary>A shell over the rig, checked, with Settings when <paramref name="settings"/>.</summary>
     public static async Task<ShellViewModel> Shell(StatusRig.Rig rig, bool settings = false)
     {

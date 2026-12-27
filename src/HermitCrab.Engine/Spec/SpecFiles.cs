@@ -3,6 +3,7 @@ using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Folders;
 using HermitCrab.Engine.Fix;
+using HermitCrab.Engine.Fleet;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Toolchains;
@@ -24,6 +25,9 @@ public enum SpecFileGroup
 
     /// <summary>The chezmoi scripts HermitCrab writes: the package, mise, toolchain and setting scripts.</summary>
     Scripts,
+
+    /// <summary>The fleet files, one per machine, that HermitCrab writes after each check.</summary>
+    Machines,
 }
 
 /// <summary>One file of the spec repo that HermitCrab reads or wrote.</summary>
@@ -125,6 +129,21 @@ public static partial class SpecFiles
             var forOs = setting.Apply!.Contains(".ps1", StringComparison.Ordinal) ? TargetOs.Windows : (TargetOs?)null;
             var applies = setting.AppliesTo(os) && setting.AppliesToProfile(profile) && (forOs == TargetOs.Windows) == (os == TargetOs.Windows);
             candidates.Add(new SpecFile(SpecFileGroup.Scripts, setting.Apply, applies, $"{setting.Id} · {SettingFor(setting)}") { Profiles = setting.Profiles });
+        }
+
+        // Every machine's fleet file: this one's, and the others' as git knows them (committed or not).
+        var host = FleetFile.NormalizeHost(context.Target.Hostname);
+        var fleetFiles = await GitAsync(context, ["ls-files", "--cached", "--others", "--exclude-standard", "--", FleetFile.DirectoryName + "/"], ct).ConfigureAwait(false);
+        var hosts = (fleetFiles.Ok ? fleetFiles.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries) : [])
+            .Select(l => l.Trim().TrimEnd('\r'))
+            .Where(l => l.StartsWith(FleetFile.DirectoryName + "/", StringComparison.Ordinal) && l.EndsWith(FleetFile.Extension, StringComparison.Ordinal) && l.Count(c => c == '/') == 1)
+            .Select(l => l[(FleetFile.DirectoryName.Length + 1)..^FleetFile.Extension.Length])
+            .Where(h => !sameFile.Equals(h, host))
+            .Order(StringComparer.Ordinal);
+        foreach (var machine in hosts.Prepend(host))
+        {
+            var mine = sameFile.Equals(machine, host);
+            candidates.Add(new SpecFile(SpecFileGroup.Machines, FleetFile.RepoPath(machine), mine, mine ? "this machine" : machine));
         }
 
         var found = new List<SpecFile>();

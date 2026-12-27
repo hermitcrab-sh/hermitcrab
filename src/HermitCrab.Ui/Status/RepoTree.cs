@@ -1,4 +1,5 @@
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Fleet;
 using HermitCrab.Engine.Spec;
 
 namespace HermitCrab.Ui.Status;
@@ -56,7 +57,8 @@ public static class RepoTree
             }
         }
 
-        entries.Add(("fleet", $"fleet/{status.Host}.yaml", [], false));
+        // Named as the file is written: the host in file-name form, which may differ from the host name in case.
+        entries.Add(("fleet", FleetFile.RepoPath(FleetFile.NormalizeHost(status.Host)), [], false));
 
         return [.. entries.Select(e => new RepoFile(e.Key, e.Name, e.Items, e.Child,
             // The dotfiles folder lists its problem files below it, so it doesn't repeat their glyph.

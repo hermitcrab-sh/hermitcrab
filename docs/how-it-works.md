@@ -1031,7 +1031,11 @@ the Log and Settings, and `esc` back.
 HermitCrab uses, found by the names the engine reads and writes rather than by looking around: `hermitcrab.yaml`; the
 Brewfile and WinGet configuration and each profile's (`Brewfile.<profile>`, `configuration.<profile>.dsc.yaml`, for the
 profiles the loader reads); mise's config as chezmoi names its source; and the chezmoi scripts HermitCrab writes (the
-package and mise scripts, the toolchains' and each setting's `apply:` script). A file for another OS or profile is muted;
+package and mise scripts, the toolchains' and each setting's `apply:` script). Last, **Machines** lists every
+`fleet/<host>.yaml` git knows of (this machine's even without git): this machine's applies here and the others are
+muted. A fleet file is a machine's, not a profile's, so it shows only while `p` is on all, carries no profile tag and
+never `+` or `~`, since the save step leaves it out. HermitCrab writes these files, so `e` doesn't open them. With no
+`fleet/` folder there is no Machines group. A file for another OS or profile is muted;
 ✓ marks one that applies here, `+` one not in the last commit and `~` one changed since, by the save step's rule (`git
 status --porcelain`, the fleet file left out). `[2]` is the file with its lines numbered: the Status selection's lines on
 the accent band (its Brewfile line, its WinGet resource, its `[tools]` lines, its entry in `hermitcrab.yaml`), found with

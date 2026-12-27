@@ -91,6 +91,46 @@ public sealed class SpecFilesTests
         files.Single(f => f.Name == "install-rust-official.sh").Applies.Should().BeTrue("rustup's script runs on macOS and Linux");
     }
 
+    private static Workspace FleetRepo(FakeTransport transport) =>
+        new(new CheckContext(transport.WithFile("/repo/hermitcrab.yaml", "items: []\n"), transport.Target, "/repo", new HermitCrab.Engine.Fleet.FleetState("test-mac")), [], []);
+
+    [TestMethod]
+    public async Task Every_machines_fleet_file_is_listed_last_this_ones_first_and_applying_here()
+    {
+        var transport = new FakeTransport()
+            .WithFile("/repo/fleet/test-mac.yaml", "results: {}\n")
+            .WithFile("/repo/fleet/build-box.yaml", "results: {}\n")
+            .Expect("git", ["-C", "/repo", "ls-files"], Results.Ok("fleet/build-box.yaml\nfleet/test-mac.yaml\nfleet/notes.txt\n"));
+
+        var files = await SpecFiles.ListAsync(FleetRepo(transport));
+
+        files.Select(f => f.Group).Should().EndWith([SpecFileGroup.Machines, SpecFileGroup.Machines]);
+        files.Where(f => f.Group == SpecFileGroup.Machines).Select(f => (f.Path, f.Applies, f.For, f.Profiles.Count)).Should().Equal(
+            ("fleet/test-mac.yaml", true, "this machine", 0),
+            ("fleet/build-box.yaml", false, "build-box", 0));
+    }
+
+    [TestMethod]
+    public async Task Without_git_this_machines_fleet_file_is_still_listed()
+    {
+        var transport = new FakeTransport().WithFile("/repo/fleet/test-mac.yaml", "results: {}\n");
+
+        var files = await SpecFiles.ListAsync(FleetRepo(transport));
+
+        files.Where(f => f.Group == SpecFileGroup.Machines).Select(f => f.Path).Should().Equal("fleet/test-mac.yaml");
+    }
+
+    [TestMethod]
+    public async Task With_no_fleet_folder_there_is_no_machines_group()
+    {
+        var transport = new FakeTransport().Expect("git", ["-C", "/repo", "ls-files"], Results.Ok(""));
+
+        var files = await SpecFiles.ListAsync(FleetRepo(transport));
+
+        files.Should().NotBeEmpty();
+        files.Should().NotContain(f => f.Group == SpecFileGroup.Machines);
+    }
+
     [TestMethod]
     public void A_mise_tool_is_its_lines_in_the_tools_table()
     {

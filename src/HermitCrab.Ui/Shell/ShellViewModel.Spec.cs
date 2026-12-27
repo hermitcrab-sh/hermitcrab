@@ -130,6 +130,11 @@ public sealed partial class ShellViewModel
             return Say("Choose a file to edit first.");
         }
 
+        if (Spec.SelectedIsHermitCrabs)
+        {
+            return Say($"HermitCrab writes {Spec.SelectedPath} itself; it isn't for editing.");
+        }
+
         if (EditFile is null)
         {
             return Say($"HermitCrab can't open an editor here. The file is at {path}");
