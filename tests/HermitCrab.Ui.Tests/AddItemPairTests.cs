@@ -223,7 +223,7 @@ public sealed class AddItemPairTests
         rig.Form.Hint.Should().Be("space or ←→ leave it out · tab move · ↵ add · esc cancel");
         rig.Form.PackageWrites.Should().Be("Writes cask \"firefox\" to Brewfile and Mozilla.Firefox (from winget) to configuration.dsc.yaml, each with the note and stage in hermitcrab.yaml.");
         rig.Form.Focus = AddItemField.Note;
-        rig.Form.Hint.Should().StartWith("↵ add to Brewfile and configuration.dsc.yaml · ");
+        rig.Form.Hint.Should().Be("↵ add to Brewfile and configuration.dsc.yaml\n/ search again · tab move · esc cancel", "both files are too long for one line with the rest");
 
         await rig.Form.AddAsync();
 
@@ -297,20 +297,80 @@ public sealed class AddItemPairTests
         rig.Form.ShowsPair.Should().BeFalse();
     }
 
-    /// <summary>For picks the pair's file too: a profile's package pairs with that profile's WinGet configuration, which
-    /// needs the shared configuration beside it; without one the pair says why and can't be turned on, and choosing every
-    /// machine puts it in the shared one.</summary>
+    /// <summary>A new repo, as a Mac drafts one: a profile, a Brewfile and no WinGet configuration. For starts on this
+    /// machine's profile, and the pair can be turned on straight away: it goes in that profile's configuration, so only
+    /// work machines get it, and no shared configuration is written.</summary>
     [TestMethod]
-    public async Task For_picks_the_pairs_file_and_a_profile_file_with_no_shared_one_beside_it_is_a_reason_not_a_fallback()
+    public async Task In_a_new_repo_a_profiles_pair_can_be_turned_on_and_goes_in_that_profiles_file_only()
     {
         var rig = new Rig(profile: "work", profiles: ["work"]);
+        await rig.PickAsync("firefox", "firefox");
+        await rig.Form.Pairing;
+
+        (rig.Form.Destination!.Value as PackageDestination)!.File.Should().Be("Brewfile.work", "For keeps its default");
+        rig.Form.PairBlocked.Should().BeFalse();
+        rig.Form.TogglePair();
+        rig.Form.PairOn.Should().BeTrue();
+        rig.Form.PackageWrites.Should().Be("Writes cask \"firefox\" to Brewfile.work and Mozilla.Firefox (from winget) to configuration.work.dsc.yaml.");
+        rig.Form.Hint.Should().Be("↵ add to Brewfile.work and configuration.work.dsc.yaml\n/ search again · tab move · esc cancel", "too long for one line, it breaks between keys");
+
+        await rig.Form.AddAsync();
+
+        rig.Form.Problem.Should().BeNull();
+        rig.Finished.Single().Should().Be("Added 2 packages: cask \"firefox\" to Brewfile.work; Mozilla.Firefox (from winget) to configuration.work.dsc.yaml. "
+            + "firefox shows as missing until f installs it. Mozilla.Firefox is for work machines on Windows, so nothing installs it here.");
+        WingetConfigurationParser.Parse(rig.File("configuration.work.dsc.yaml")!).Packages.Single().PackageId.Should().Be("Mozilla.Firefox");
+        rig.File("configuration.dsc.yaml").Should().BeNull("a shared configuration would give it to every machine");
+        rig.File(".chezmoiscripts/run_onchange_before_install-packages.ps1.tmpl").Should().Contain("{{ if stat (joinPath .chezmoi.sourceDir \"configuration.dsc.yaml\") -}}",
+            "the new script, which runs the shared configuration only when the repo has it");
+    }
+
+    /// <summary>The same on Windows, where a drafted repo has no Brewfile: the cask goes in the profile's Brewfile.</summary>
+    [TestMethod]
+    public async Task On_windows_in_a_new_repo_a_profiles_cask_goes_in_that_profiles_brewfile()
+    {
+        var rig = new Rig(TargetOs.Windows, profile: "standard", profiles: ["standard"], winget: true);
+        await rig.Transport.DeleteFileAsync(rig.Path("Brewfile"));
+        await rig.PickAsync("firefox", "Mozilla.Firefox");
+        await rig.Form.Pairing;
+
+        rig.Form.Hint.Should().Be("↵ add to configuration.standard.dsc.yaml\n/ search again · tab move · esc cancel", "as reported at 110 columns, cut off on one line");
+        rig.Form.PairBlocked.Should().BeFalse();
+        rig.Form.TogglePair();
+        rig.Form.PackageWrites.Should().Be("Writes Mozilla.Firefox (from winget) to configuration.standard.dsc.yaml and cask \"firefox\" to Brewfile.standard.");
+
+        await rig.Form.AddAsync();
+
+        rig.Finished.Single().Should().EndWith("firefox is for standard machines on macOS, so nothing installs it here.");
+        rig.File("Brewfile.standard").Should().Be("cask \"firefox\"\n");
+        rig.File("Brewfile").Should().BeNull();
+    }
+
+    /// <summary>A short hint stays on one line.</summary>
+    [TestMethod]
+    public async Task A_short_hint_stays_on_one_line()
+    {
+        var rig = new Rig();
+        await rig.PickAsync("firefox", "firefox");
+
+        rig.Form.Hint.Should().Be("↵ add to Brewfile · / search again · tab move · esc cancel");
+    }
+
+    /// <summary>For picks the pair's file too, and beside an install script drafted before a profile's file could go
+    /// without the shared one, a profile's pair says why it can't go in and can't be turned on; choosing every machine
+    /// puts it in the shared configuration.</summary>
+    [TestMethod]
+    public async Task For_picks_the_pairs_file_and_beside_an_older_install_script_a_profile_file_with_no_shared_one_is_a_reason()
+    {
+        var rig = new Rig(profile: "work", profiles: ["work"]);
+        rig.Transport.WithFile("/repo/.chezmoiscripts/run_onchange_before_install-packages.ps1.tmpl", HermitCrab.Engine.Tests.Setup.OlderPackageScripts.Winget);
         await rig.PickAsync("firefox", "firefox");
         await rig.Form.Pairing;
 
         (rig.Form.Destination!.Value as PackageDestination)!.File.Should().Be("Brewfile.work");
         rig.Form.ShowsPair.Should().BeTrue();
         rig.Form.PairBlocked.Should().BeTrue();
-        rig.Form.PairReason.Should().Be("Mozilla.Firefox can't go in configuration.work.dsc.yaml yet: the repo has no configuration.dsc.yaml, which the install script reads first. Choose every machine to add both.");
+        rig.Form.PairReason.Should().Be("Mozilla.Firefox can't go in configuration.work.dsc.yaml yet: the repo has no configuration.dsc.yaml, which its install script reads first. Choose every machine to add both.");
         rig.Form.TogglePair();
         rig.Form.PairOn.Should().BeFalse();
         rig.Form.Focus = AddItemField.Destination;
@@ -435,15 +495,38 @@ public sealed class AddItemPairTests
         WingetConfigurationParser.Parse(rig.File("configuration.dsc.yaml")!).Packages.Select(p => p.PackageId).Should().Equal("Mozilla.Firefox", "jqlang.jq");
     }
 
+    /// <summary>A new repo's list: p and P show, and the pair goes in the profile's file, which Writes names.</summary>
     [TestMethod]
-    public async Task In_a_list_a_pair_whose_profile_file_cant_go_in_says_why_and_is_left_off_by_p_and_shift_p()
+    public async Task In_a_new_repo_a_lists_pairs_show_p_and_go_in_the_profiles_file()
     {
         var rig = new Rig(profile: "work", profiles: ["work"]);
+        var list = await rig.ReviewAsync("firefox");
+
+        list.Hint.Should().StartWith("↑↓ move · ↵ choose · e edit · x skip · p pair · P all pairs\n");
+        rig.Row("firefox").StateText.Should().Be("ready, pair off");
+        list.SelectedRow = rig.Row("firefox");
+        list.SelectedPairBlocked.Should().BeFalse();
+        list.TogglePair();
+        rig.Row("firefox").StateText.Should().Be("ready + pair");
+        list.Writes.Should().Be("Adds 2 packages to Brewfile.work and configuration.work.dsc.yaml.");
+
+        await list.AddAsync();
+
+        rig.Finished.Single().Should().EndWith("Mozilla.Firefox is for work machines on Windows, so nothing installs it here.");
+        WingetConfigurationParser.Parse(rig.File("configuration.work.dsc.yaml")!).Packages.Single().PackageId.Should().Be("Mozilla.Firefox");
+        rig.File("configuration.dsc.yaml").Should().BeNull();
+    }
+
+    [TestMethod]
+    public async Task In_a_list_beside_an_older_install_script_a_pair_whose_profile_file_cant_go_in_says_why_and_is_left_off_by_p_and_shift_p()
+    {
+        var rig = new Rig(profile: "work", profiles: ["work"]);
+        rig.Transport.WithFile("/repo/.chezmoiscripts/run_onchange_before_install-packages.ps1.tmpl", HermitCrab.Engine.Tests.Setup.OlderPackageScripts.Winget);
         var list = await rig.ReviewAsync("firefox");
         list.SelectedRow = rig.Row("firefox");
 
         list.SelectedPairBlocked.Should().BeTrue();
-        list.SelectedPairReason.Should().Be("Mozilla.Firefox can't go in configuration.work.dsc.yaml yet: the repo has no configuration.dsc.yaml, which the install script reads first. Choose every machine to add both.");
+        list.SelectedPairReason.Should().Be("Mozilla.Firefox can't go in configuration.work.dsc.yaml yet: the repo has no configuration.dsc.yaml, which its install script reads first. Choose every machine to add both.");
         rig.Row("firefox").StateText.Should().Be("ready");
         list.TogglePair();
         list.ToggleAllPairs();

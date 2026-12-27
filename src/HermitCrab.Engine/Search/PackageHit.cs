@@ -25,6 +25,12 @@ public sealed partial record PackageRef(PackageSourceKind Kind, string Id)
     /// <summary>WinGet's source for the package (<c>winget</c>, <c>msstore</c>); null for the others.</summary>
     public string? Channel { get; init; }
 
+    /// <summary>A WinGet package from a source other than <c>winget</c>'s: the Microsoft Store, or one a company adds.
+    /// The WinGet configuration installs from <c>winget</c>'s only, so none of these can be added
+    /// (<c>RepoActions.WingetRefusal</c>), and a search ranks them after the ones that can.</summary>
+    public bool FromOtherWingetSource =>
+        Kind == PackageSourceKind.Winget && Channel is not null && !string.Equals(Channel, "winget", StringComparison.OrdinalIgnoreCase);
+
     public PackageBackend Backend => Kind switch
     {
         PackageSourceKind.BrewFormula or PackageSourceKind.BrewCask => PackageBackend.Brew,

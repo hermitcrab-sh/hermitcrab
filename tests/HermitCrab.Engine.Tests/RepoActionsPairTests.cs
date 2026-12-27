@@ -130,8 +130,7 @@ public sealed class RepoActionsPairTests
     }
 
     /// <summary>For: the shared file's pair goes in the other shared file, and a profile's in that profile's file,
-    /// never installed here; a profile file with no shared file beside it (which the install script reads first) is
-    /// a reason, not somewhere else to write it.</summary>
+    /// never installed here, whether or not the repo has the other shared file.</summary>
     [TestMethod]
     public async Task For_maps_to_the_same_machines_file_on_the_other_os()
     {
@@ -146,8 +145,94 @@ public sealed class RepoActionsPairTests
             (new PackageDestination("configuration.work.dsc.yaml", "work", ThisMachine: false), (string?)null));
         (await actions.PairDestinationAsync(winget, new PackageDestination("Brewfile.travel", "travel", ThisMachine: false))).Should().Be(
             (new PackageDestination("configuration.travel.dsc.yaml", "travel", ThisMachine: false), (string?)null));
-        (await Build(brewOnly, profile: "work").PairDestinationAsync(winget, new PackageDestination("Brewfile.work", "work"))).Should().Be(((PackageDestination?)null,
-            "Mozilla.Firefox can't go in configuration.work.dsc.yaml yet: the repo has no configuration.dsc.yaml, which the install script reads first. Choose every machine to add both."));
+        (await Build(brewOnly, profile: "work").PairDestinationAsync(winget, new PackageDestination("Brewfile.work", "work"))).Should().Be(
+            (new PackageDestination("configuration.work.dsc.yaml", "work", ThisMachine: false), (string?)null), "a profile's file needs no shared one beside it");
+    }
+
+    /// <summary>A new repo, as a drafted one is on either OS: a profile chosen, this OS's shared file, and no shared file
+    /// for the other OS. The pair goes in the profile's file for the other OS, so only that profile's machines get it:
+    /// no shared file is written, and the new install script is the one that runs only the files the repo has.</summary>
+    [TestMethod]
+    [DataRow(TargetOs.Windows, "configuration.standard.dsc.yaml", PackageSourceKind.BrewCask, "firefox", "Brewfile.standard", "Brewfile", "run_onchange_before_install-packages.sh.tmpl")]
+    [DataRow(TargetOs.MacOS, "Brewfile.standard", PackageSourceKind.Winget, "Mozilla.Firefox", "configuration.standard.dsc.yaml", "configuration.dsc.yaml", "run_onchange_before_install-packages.ps1.tmpl")]
+    public async Task In_a_new_repo_a_profiles_pair_goes_in_that_profiles_file_and_no_shared_file_is_written(
+        TargetOs os, string mainFile, PackageSourceKind pairKind, string pairId, string pairFile, string otherShared, string script)
+    {
+        // As drafted before this change: this OS's shared file and its script, which includes that file whatever.
+        var windows = os == TargetOs.Windows;
+        var transport = Repo(os, windows ? ("configuration.dsc.yaml", GitOnly) : ("Brewfile", "brew \"git\"\n"),
+            windows ? (".chezmoiscripts/run_onchange_before_install-packages.ps1.tmpl", Setup.OlderPackageScripts.Winget)
+                : (".chezmoiscripts/run_onchange_before_install-packages.sh.tmpl", Setup.OlderPackageScripts.Brew),
+            (".chezmoiignore", "hermitcrab.yaml\nBrewfile\nconfiguration.dsc.yaml\nBrewfile.*\nconfiguration.*.dsc.yaml\n.hermitcrab/**\n"));
+        var actions = Build(transport, os, profile: "standard", profiles: ["standard"]);
+        var main = new PackageAddition(windows ? Hit(PackageSourceKind.Winget, "Mozilla.Firefox") : Hit(PackageSourceKind.BrewCask, "firefox"), new PackageDestination(mainFile, "standard"));
+        var pair = Pair(pairKind, pairId, pairId);
+
+        (await actions.PackageDestinationsAsync(pair.Ref)).Select(d => d.File).Should().Equal(otherShared, pairFile);
+        var (where, problem) = await actions.PairDestinationAsync(pair.Ref, main.Destination);
+        var result = await actions.AddPackagesAsync([main, new PackageAddition(pair, where!)]);
+
+        problem.Should().BeNull();
+        where.Should().Be(new PackageDestination(pairFile, "standard", ThisMachine: false));
+        result.Problem.Should().BeNull();
+        result.Summary.Should().EndWith($"{pairId} is for standard machines on {(windows ? "macOS" : "Windows")}, so nothing installs it here.");
+        var files = ByName(transport);
+        files.Should().NotContainKey("/repo/" + otherShared, "a shared file would give the pair to every machine");
+        files["/repo/.chezmoiscripts/" + script].Should().Be(windows ? RepoSetup.BrewScript : RepoSetup.WingetScript);
+        files["/repo/" + pairFile].Should().Contain(windows ? "cask \"firefox\"" : "id: Mozilla.Firefox");
+        files["/repo/.chezmoiignore"].Should().Be("hermitcrab.yaml\nBrewfile\nconfiguration.dsc.yaml\nBrewfile.*\nconfiguration.*.dsc.yaml\n.hermitcrab/**\n", "a drafted repo ignores both already");
+    }
+
+    /// <summary>An install script drafted before the shared file had its stat fails without that file, under its
+    /// name now or the one before scripts ran first: beside one, a profile's file isn't offered, the pair says why, and
+    /// AddPackagesAsync writes nothing rather than a file that script would fail on.</summary>
+    [TestMethod]
+    [DataRow("run_onchange_before_install-packages.ps1.tmpl")]
+    [DataRow("run_onchange_install-packages.ps1.tmpl")]
+    public async Task Beside_an_older_install_script_a_profile_file_with_no_shared_one_is_refused(string script)
+    {
+        var transport = Repo(TargetOs.MacOS, ("Brewfile", "brew \"git\"\n"), (".chezmoiscripts/" + script, Setup.OlderPackageScripts.Winget));
+        var actions = Build(transport, profile: "work", profiles: ["work"]);
+        var pair = Pair(PackageSourceKind.Winget, "Mozilla.Firefox", "Mozilla Firefox");
+        var before = ByName(transport);
+
+        (await actions.PackageDestinationsAsync(pair.Ref)).Select(d => d.File).Should().Equal("configuration.dsc.yaml");
+        (await actions.PairDestinationAsync(pair.Ref, new PackageDestination("Brewfile.work", "work"))).Should().Be(((PackageDestination?)null,
+            "Mozilla.Firefox can't go in configuration.work.dsc.yaml yet: the repo has no configuration.dsc.yaml, which its install script reads first. Choose every machine to add both."));
+        var result = await actions.AddPackagesAsync([new PackageAddition(pair, new PackageDestination("configuration.work.dsc.yaml", "work", ThisMachine: false))]);
+
+        result.Problem.Should().Be("Mozilla.Firefox can't go in configuration.work.dsc.yaml yet: the repo has no configuration.dsc.yaml, which its install script reads first. Choose every machine to add it.");
+        ByName(transport).Should().BeEquivalentTo(before);
+    }
+
+    [TestMethod]
+    public void Only_a_script_that_includes_the_shared_file_without_its_stat_needs_it()
+    {
+        RepoActions.ReadsSharedFile(Setup.OlderPackageScripts.Brew, "Brewfile").Should().BeTrue();
+        RepoActions.ReadsSharedFile(Setup.OlderPackageScripts.Winget, "configuration.dsc.yaml").Should().BeTrue();
+        RepoActions.ReadsSharedFile(RepoSetup.BrewScript, "Brewfile").Should().BeFalse();
+        RepoActions.ReadsSharedFile(RepoSetup.WingetScript, "configuration.dsc.yaml").Should().BeFalse();
+        RepoActions.ReadsSharedFile("#!/bin/sh\nbrew bundle --file=\"{{ .chezmoi.sourceDir }}/Brewfile.work\"\n", "Brewfile").Should().BeFalse("a profile's file isn't the shared one");
+        RepoActions.ReadsSharedFile("#!/bin/sh\nbrew bundle --file=\"$HOME/dotfiles/Brewfile\"\n", "Brewfile").Should().BeTrue("written by hand, it still runs the shared file");
+    }
+
+    /// <summary>A repo with only a profile's file, then a package for every machine: the shared file is created as any
+    /// first one is, the script stays as it was, and it runs both from then on (PackageScriptRenderTests).</summary>
+    [TestMethod]
+    public async Task A_shared_package_added_later_beside_only_a_profile_file_creates_the_shared_file()
+    {
+        var transport = Repo(TargetOs.Windows, ("configuration.dsc.yaml", GitOnly), ("Brewfile.standard", "cask \"firefox\"\n"),
+            (".chezmoiscripts/run_onchange_before_install-packages.sh.tmpl", RepoSetup.BrewScript));
+        var actions = Build(transport, TargetOs.Windows, profile: "standard", profiles: ["standard"]);
+        var jq = Pair(PackageSourceKind.BrewFormula, "jq", "jq");
+
+        var result = await actions.AddPackagesAsync([new PackageAddition(jq, new PackageDestination("Brewfile", null, ThisMachine: false))]);
+
+        result.Problem.Should().BeNull();
+        var files = ByName(transport);
+        files["/repo/Brewfile"].Should().Be("brew \"jq\"\n");
+        files["/repo/Brewfile.standard"].Should().Be("cask \"firefox\"\n");
+        files["/repo/.chezmoiscripts/run_onchange_before_install-packages.sh.tmpl"].Should().Be(RepoSetup.BrewScript);
     }
 
     [TestMethod]

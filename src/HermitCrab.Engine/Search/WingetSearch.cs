@@ -8,7 +8,7 @@ namespace HermitCrab.Engine.Search;
 /// <c>winget search &lt;query&gt;</c>, which matches the query anywhere in a package's name, id, moniker, tags or
 /// commands, across every source winget has (<c>winget</c>, and <c>msstore</c> when it's set up). winget 1.29 has no
 /// structured output for it, so the table is read as <c>winget list</c>'s is (<see cref="WingetSearchOutput"/>).
-/// What's installed comes from one <c>winget list</c>.
+/// What's installed comes from one <c>winget list</c>. Results from <c>winget</c>'s own source come first.
 /// </summary>
 public sealed class WingetSearchSource(ITransport transport) : IPackageSource
 {
@@ -49,8 +49,11 @@ public sealed class WingetSearchSource(ITransport transport) : IPackageSource
                     : $"winget search failed: {BackendResults.Why(run, "winget")}");
         }
 
+        // winget's own source first, each source in winget's order: what's from another (the Store) can't be added, so
+        // it never comes before, or is highlighted ahead of, what can (PackageRef.FromOtherWingetSource).
         var installed = await Installed().WaitAsync(ct).ConfigureAwait(false);
-        return new SourceResult(Name, SearchOutcome.Answered, [.. hits.Select(h => h with { Installed = installed?.Contains(h.Id) })]);
+        return new SourceResult(Name, SearchOutcome.Answered,
+            [.. hits.OrderBy(h => h.Ref.FromOtherWingetSource).Select(h => h with { Installed = installed?.Contains(h.Id) })]);
     }
 
     private Task<IReadOnlySet<string>?> Installed()

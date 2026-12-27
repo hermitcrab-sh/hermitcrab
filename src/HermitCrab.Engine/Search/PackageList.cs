@@ -104,7 +104,8 @@ public static partial class PackageList
 /// <summary>What the search found for one name of a list.</summary>
 /// <param name="Name">The name, as the list had it.</param>
 /// <param name="Candidates">Every source's results, the ones the name matches exactly first, then in the sources'
-/// order; at most <see cref="PackageMatcher.MaxCandidates"/>.</param>
+/// order, with any from a WinGet source other than <c>winget</c>'s (<see cref="PackageRef.FromOtherWingetSource"/>)
+/// after all the rest, since none of those can be added; at most <see cref="PackageMatcher.MaxCandidates"/>.</param>
 /// <param name="Clear">The one result the name clearly means (<see cref="PackageMatcher.ClearMatch"/>), to preselect;
 /// null when there's none, or more than one could be it.</param>
 /// <param name="Note">Why the results may be short (a source that failed or timed out, a name too short to search), or
@@ -182,7 +183,8 @@ public static class PackageMatcher
     /// (<paramref name="complete"/> false), nothing is clear: the one that didn't may have had another match.</summary>
     public static PackageMatch Classify(string name, IReadOnlyList<PackageHit> hits, string? note = null, bool complete = true)
     {
-        var candidates = hits.Where(h => IsExact(name, h)).Concat(hits.Where(h => !IsExact(name, h))).Take(MaxCandidates).ToList();
+        // OrderBy keeps the sources' order within each group.
+        var candidates = hits.OrderBy(h => h.Ref.FromOtherWingetSource).ThenBy(h => !IsExact(name, h)).Take(MaxCandidates).ToList();
         var clear = complete ? ClearMatch(name, hits) : null;
         if (complete && clear is null && Unproven(name, hits) is { } unproven)
         {
@@ -205,28 +207,36 @@ public static class PackageMatcher
     /// <c>task</c> is Taskwarrior and mise's is go-task. Then this OS's is the one chosen, and mise's stays
     /// offered;</item>
     /// <item>with none from this OS's package manager, exactly one from mise's is clear;</item>
+    /// <item>a WinGet result from a source other than <c>winget</c>'s (the Microsoft Store's
+    /// <c>XPDM1ZW6815MQM</c> for <c>vlc</c>) can't be added, so it doesn't count against one that can: <c>vlc</c> is
+    /// <c>VideoLAN.VLC</c>. Only when nothing that can be added matches is exactly one of those clear, so the name
+    /// says why it can't be added rather than offering a choice of nothing that can;</item>
     /// <item>anything else isn't: no exact match (<c>chrome</c> for the <c>google-chrome</c> cask), two (a formula
     /// and a cask both called <c>docker</c>), or two that may be different projects are left to the person.</item>
     /// </list>
     /// </summary>
     public static PackageHit? ClearMatch(string name, IReadOnlyList<PackageHit> hits)
     {
-        var (native, mise) = Exact(name, hits);
+        var (native, mise, otherSource) = Exact(name, hits);
         return native.Count == 1 ? mise.All(m => SameProject(native[0], m)) ? native[0] : null
             : native.Count == 0 && mise.Count == 1 ? mise[0]
+            : native.Count == 0 && mise.Count == 0 && otherSource.Count == 1 ? otherSource[0]
             : null;
     }
 
     // Why a likely match wasn't chosen: one from this OS's package manager and one from mise's that may differ.
     private static string? Unproven(string name, IReadOnlyList<PackageHit> hits) =>
-        Exact(name, hits) is ([var native], { Count: > 0 } mise) && mise.FirstOrDefault(m => !SameProject(native, m)) is { } other
+        Exact(name, hits) is ([var native], { Count: > 0 } mise, _) && mise.FirstOrDefault(m => !SameProject(native, m)) is { } other
             ? $"{native.Ref.SourceLabel} {native.Id} and mise's {other.Id} may be different projects: nothing shows they're the same."
             : null;
 
-    private static (List<PackageHit> Native, List<PackageHit> Mise) Exact(string name, IReadOnlyList<PackageHit> hits)
+    // The exact matches: this OS's package manager's that can be added, mise's, and WinGet's from another source.
+    private static (List<PackageHit> Native, List<PackageHit> Mise, List<PackageHit> OtherSource) Exact(string name, IReadOnlyList<PackageHit> hits)
     {
         var exact = hits.Where(h => IsExact(name, h)).DistinctBy(h => (h.Ref.Kind, h.Id.ToLowerInvariant())).ToList();
-        return ([.. exact.Where(h => h.Ref.Backend != PackageBackend.Mise)], [.. exact.Where(h => h.Ref.Backend == PackageBackend.Mise)]);
+        return ([.. exact.Where(h => h.Ref.Backend != PackageBackend.Mise && !h.Ref.FromOtherWingetSource)],
+            [.. exact.Where(h => h.Ref.Backend == PackageBackend.Mise)],
+            [.. exact.Where(h => h.Ref.FromOtherWingetSource)]);
     }
 
     /// <summary>

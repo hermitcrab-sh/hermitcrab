@@ -605,8 +605,9 @@ public sealed partial class RepoActions(Workspace workspace)
 
     /// <summary>Where the other OS's <paramref name="pair"/> goes when its package goes in <paramref name="main"/>: its
     /// own package manager's file for the same machines (the shared file for the shared file, <c>work</c>'s for
-    /// <c>work</c>'s), never installed here. A profile's file needs the shared one beside it, which the install script
-    /// reads first, so with none the pair can't go in and the problem says why rather than writing it elsewhere.</summary>
+    /// <c>work</c>'s), never installed here. A profile's file needs no shared one beside it, unless the repo's install
+    /// script for it is one that reads the shared file whatever (<see cref="ReadsSharedFile"/>): then the pair can't go
+    /// in, and the problem says why rather than writing it where it would give it to every machine.</summary>
     public async Task<(PackageDestination? Destination, string? Problem)> PairDestinationAsync(PackageRef pair, PackageDestination main, CancellationToken ct = default) =>
         PairDestination(pair, main, await PackageDestinationsAsync(pair, ct).ConfigureAwait(false));
 
@@ -621,13 +622,15 @@ public sealed partial class RepoActions(Workspace workspace)
 
         return options.FirstOrDefault(d => d.Profile == profile) is { } same
             ? (same with { ThisMachine = false }, null)
-            : (null, $"{pair.Id} can't go in {(pair.Backend == PackageBackend.Brew ? Profiles.BrewfileName(profile) : Profiles.WingetConfigurationName(profile))} yet: "
-                + $"the repo has no {options[0].File}, which the install script reads first. Choose every machine to add both.");
+            : (null, NoSharedFile(pair.Id, pair.Backend == PackageBackend.Brew ? Profiles.BrewfileName(profile) : Profiles.WingetConfigurationName(profile),
+                options[0].File, "both"));
     }
 
-    /// <summary>Where a package a search found can go: the shared file first, then, when the repo has the shared file
-    /// beside them (the install script runs both), this machine's profile's file and each of the repo's other profiles'.
-    /// A repo with no profiles has only the shared file. mise's config has no profile files: a template's <c>if</c> does that.</summary>
+    /// <summary>Where a package a search found can go: the shared file first, then this machine's profile's file and
+    /// each of the repo's other profiles'. A profile's file needs no shared one beside it: the install script runs each
+    /// file the repo has. The exception is an install script drafted before that (<see cref="ReadsSharedFile"/>), which
+    /// fails without the shared file: with one of those and no shared file, only the shared file is offered. A repo with
+    /// no profiles has only the shared file. mise's config has no profile files: a template's <c>if</c> does that.</summary>
     public async Task<IReadOnlyList<PackageDestination>> PackageDestinationsAsync(PackageRef package, CancellationToken ct = default)
     {
         if (package.Backend == PackageBackend.Mise)
@@ -639,14 +642,54 @@ public sealed partial class RepoActions(Workspace workspace)
         var shared = new PackageDestination(brew ? Workspace.BrewfileName : Workspace.WingetConfigurationName, null);
         var here = workspace.Profile is { } own && Profiles.IsValidName(own) ? own : null;
         var profiles = Workspace.ProfileFileProfiles(here, workspace.RepoProfiles, [], Context.Target.Os).ToList();
-        if (profiles.Count == 0
-            || await Context.Transport.ReadFileAsync(BackendResults.Combine(Context.SourceDirectory, shared.File, Context.Target), ct).ConfigureAwait(false) is null)
+        if (profiles.Count == 0 || await NeedsSharedFileAsync(package.Backend, [], ct).ConfigureAwait(false))
         {
             return [shared];
         }
 
         return [shared, .. profiles.Select(p => new PackageDestination(brew ? Profiles.BrewfileName(p) : Profiles.WingetConfigurationName(p), p, ThisMachine: p == here))];
     }
+
+    // The names the package scripts have been drafted under, without their .sh.tmpl or .ps1.tmpl: now, and before they
+    // ran first (ScriptOrder).
+    private static readonly string[] PackageScriptNames = [RepoSetup.PackageScriptName, ".chezmoiscripts/run_onchange_install-packages"];
+
+    /// <summary>Whether <paramref name="script"/> reads the shared file <paramref name="shared"/> (<c>Brewfile</c>,
+    /// <c>configuration.dsc.yaml</c>) without asking whether the repo has it, as the install scripts drafted before
+    /// <see cref="RepoSetup.BrewScript"/> had its <c>stat</c> did: chezmoi can't render one of those without the file.</summary>
+    internal static bool ReadsSharedFile(string script, string shared) =>
+        (script.Contains($"\"{shared}\"", StringComparison.Ordinal) || script.Contains($"/{shared}\"", StringComparison.Ordinal)
+            || script.Contains($"\\{shared}\"", StringComparison.Ordinal))
+        && !script.Contains($"stat (joinPath .chezmoi.sourceDir \"{shared}\")", StringComparison.Ordinal);
+
+    // A profile's file can't go in: the repo, as writes leaves it, has no shared file for backend, and has an install
+    // script for it that fails without one.
+    private async Task<bool> NeedsSharedFileAsync(PackageBackend backend, List<(string Path, string Text)> writes, CancellationToken ct)
+    {
+        var brew = backend == PackageBackend.Brew;
+        var shared = brew ? Workspace.BrewfileName : Workspace.WingetConfigurationName;
+        var sharedPath = BackendResults.Combine(Context.SourceDirectory, shared, Context.Target);
+        if (Pending(writes, sharedPath) is not null || await Context.Transport.ReadFileAsync(sharedPath, ct).ConfigureAwait(false) is not null)
+        {
+            return false;
+        }
+
+        foreach (var name in PackageScriptNames)
+        {
+            var path = BackendResults.Combine(Context.SourceDirectory, name + (brew ? ".sh.tmpl" : ".ps1.tmpl"), Context.Target);
+            if ((Pending(writes, path) ?? await Context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false)) is { } script && ReadsSharedFile(script, shared))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Why a profile's file can't be written beside an install script that fails without the shared file; adding is
+    // what choosing every machine adds ("both" for a pair).
+    private static string NoSharedFile(string id, string file, string shared, string adding = "it") =>
+        $"{id} can't go in {file} yet: the repo has no {shared}, which its install script reads first. Choose every machine to add {adding}.";
 
     /// <summary>Why <paramref name="package"/> can't go in <paramref name="destination"/> because the repo lists it
     /// already, or null when it can: the shared file is every machine's, so a package there is refused everywhere, and
@@ -707,7 +750,7 @@ public sealed partial class RepoActions(Workspace workspace)
         }
 
         // The configuration installs from the winget source; an id only another source has wouldn't be found there.
-        return package.Channel is null || string.Equals(package.Channel, "winget", StringComparison.OrdinalIgnoreCase)
+        return !package.FromOtherWingetSource
             ? null
             : $"{id} comes from the {package.Channel} source, but the WinGet configuration installs from winget's, where {id} wouldn't be found, and failing would stop the whole configuration. Install it with winget install --source {package.Channel}, or add it as a manual step.";
     }
@@ -1257,12 +1300,18 @@ public sealed partial class RepoActions(Workspace workspace)
 
     // A `brew` or `cask` line at the end of the Brewfile or a profile's Brewfile.<profile>, unless that file lists it
     // already as that kind. A file the repo hasn't got is created when it's needed (required), with what makes chezmoi
-    // run it: the install script and the ignore lines. A profile's file is only offered beside a shared one
-    // (PackageDestinationsAsync), which the install script includes.
+    // run it: the install script and the ignore lines. A profile's file needs no shared one beside it, since the
+    // install script runs only the files the repo has, unless the repo's script is an older one that reads the shared
+    // file whatever: then it's refused, as PackageDestinationsAsync doesn't offer it.
     private async Task<string?> AddBrewEntryAsync(string word, string name, string file, List<(string, string)> writes, List<string> also, bool required, CancellationToken ct)
     {
         var entry = $"{word} \"{name}\"";
         var label = file == Workspace.BrewfileName ? "the Brewfile" : file;
+        if (file != Workspace.BrewfileName && await NeedsSharedFileAsync(PackageBackend.Brew, writes, ct).ConfigureAwait(false))
+        {
+            return NoSharedFile(name, file, Workspace.BrewfileName);
+        }
+
         var path = BackendResults.Combine(Context.SourceDirectory, file, Context.Target);
         var text = Pending(writes, path) ?? await Context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false);
         if (text is null)
@@ -1308,10 +1357,15 @@ public sealed partial class RepoActions(Workspace workspace)
 
     // A WinGetPackage resource at the end of the configuration's resources, indented as its others are; a new
     // configuration, its install script and its ignore line when there's none and it's needed (required). A profile's
-    // configuration.<profile>.dsc.yaml works the same way, beside the shared one.
+    // configuration.<profile>.dsc.yaml works the same way, with or without the shared one, as a profile's Brewfile does.
     private async Task<string?> AddWingetPackageAsync(
         string package, List<(string, string)> writes, List<string> also, bool required, CancellationToken ct, string file = Workspace.WingetConfigurationName)
     {
+        if (file != Workspace.WingetConfigurationName && await NeedsSharedFileAsync(PackageBackend.Winget, writes, ct).ConfigureAwait(false))
+        {
+            return NoSharedFile(package, file, Workspace.WingetConfigurationName);
+        }
+
         var path = BackendResults.Combine(Context.SourceDirectory, file, Context.Target);
         var text = Pending(writes, path) ?? await Context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false);
         if (text is null)

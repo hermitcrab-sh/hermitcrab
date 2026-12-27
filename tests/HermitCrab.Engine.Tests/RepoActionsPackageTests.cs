@@ -121,13 +121,21 @@ public sealed class RepoActionsPackageTests
         transport.Files["/repo/.chezmoiignore"].Should().Be("hermitcrab.yaml\nBrewfile\nBrewfile.*\n");
     }
 
+    /// <summary>The install script runs only the files the repo has, so a profile's file is offered with no shared one
+    /// beside it; beside a script drafted before that, which includes the shared file whatever, it isn't.</summary>
     [TestMethod]
-    public async Task A_profile_file_is_offered_only_beside_a_shared_one_and_mises_config_has_none()
+    public async Task A_profile_file_needs_no_shared_one_unless_an_older_script_reads_it_and_mises_config_has_none()
     {
         var transport = new FakeTransport();
         var actions = Build(transport, "work");
 
+        (await actions.PackageDestinationsAsync(new PackageRef(PackageSourceKind.BrewFormula, "jq"))).Should().Equal(
+            new PackageDestination("Brewfile", null), new PackageDestination("Brewfile.work", "work"));
+        transport.WithFile("/repo/.chezmoiscripts/run_onchange_before_install-packages.sh.tmpl", Setup.OlderPackageScripts.Brew);
         (await actions.PackageDestinationsAsync(new PackageRef(PackageSourceKind.BrewFormula, "jq"))).Should().Equal(new PackageDestination("Brewfile", null));
+        (await actions.AddPackageAsync(Hit(PackageSourceKind.BrewFormula, "jq"), new PackageDestination("Brewfile.work", "work"))).Problem.Should().Be(
+            "jq can't go in Brewfile.work yet: the repo has no Brewfile, which its install script reads first. Choose every machine to add it.");
+        transport.Files.Should().NotContainKey("/repo/Brewfile.work");
         (await actions.PackageDestinationsAsync(new PackageRef(PackageSourceKind.Mise, "jq"))).Should().Equal(new PackageDestination("mise's config", null));
         (await Build(Repo(), "../x").PackageDestinationsAsync(new PackageRef(PackageSourceKind.BrewFormula, "jq"))).Should().HaveCount(1);
     }
