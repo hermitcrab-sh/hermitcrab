@@ -345,6 +345,24 @@ public sealed class PackageLinkTests
         transport.Files[Path(TargetOs.Windows, "hermitcrab.yaml")].Should().Be("items: []\n", "the note on the Homebrew side goes with it");
     }
 
+    /// <summary>The configuration's only package goes as in a single removal, leaving <c>resources: []</c>, with or
+    /// without its Homebrew side.</summary>
+    [TestMethod]
+    [DataRow(true, "brew \"git\"\n")]
+    [DataRow(false, "brew \"git\"\nbrew \"awscli\"\n")]
+    public async Task The_configurations_only_package_can_be_removed_with_or_without_its_link(bool both, string brewfileAfter)
+    {
+        const string brewfile = "brew \"git\"\nbrew \"awscli\" # winget: Amazon.AWSCLI\n";
+        var (actions, transport) = Repo(TargetOs.Windows, brewfile, AwsCli);
+        var aws = Catalog(TargetOs.Windows, brewfile, AwsCli).Single(i => i.Id == "Amazon.AWSCLI");
+
+        var result = await actions.RemoveAsync(aws, withLinked: both);
+
+        result.Problem.Should().BeNull();
+        Reloaded(transport, TargetOs.Windows).Should().Be(brewfileAfter);
+        transport.Files[Path(TargetOs.Windows, "configuration.dsc.yaml")].Should().Be("properties:\n  configurationVersion: 0.2.0\n  resources: []\n");
+    }
+
     [TestMethod]
     public async Task On_a_mac_removing_only_the_homebrew_package_takes_its_line_and_the_link_and_the_winget_one_stays()
     {
