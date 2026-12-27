@@ -31,6 +31,20 @@ public sealed record GitHubAccount(bool Installed, string? Login);
 /// installs nothing here, and its packages show as "can't check here".</param>
 public sealed record PackageDestination(string File, string? Profile, bool ThisMachine = true);
 
+/// <summary>One package for <see cref="RepoActions.AddPackagesAsync"/> to add: what a search found and the file it
+/// goes in. A batch may mix package managers, and an app's packages for different OSes (the cask <c>firefox</c>, WinGet's
+/// <c>Mozilla.Firefox</c>) are an addition each.</summary>
+/// <param name="Package">What the search found.</param>
+/// <param name="Destination">One of <see cref="RepoActions.PackageDestinationsAsync"/>'s for it.</param>
+public sealed record PackageAddition(PackageHit Package, PackageDestination Destination)
+{
+    /// <summary>Why it's there, for the detail pane: a package item in <c>hermitcrab.yaml</c>. Nothing goes in the spec without one.</summary>
+    public string? Note { get; init; }
+
+    /// <summary>mise only: the version to ask for; <c>latest</c> when empty.</summary>
+    public string? Version { get; init; }
+}
+
 /// <summary>
 /// What a new user does next with a spec repo: bring in dotfiles, save it, add what chezmoi can't see. Each is an
 /// explicit step the user asked for. Failures come back in the tool's words rather than being thrown.
@@ -609,79 +623,120 @@ public sealed partial class RepoActions(Workspace workspace)
     /// resource in the WinGet configuration or a profile's, or a <c>[tools]</c> entry in mise's config (in its source,
     /// with the scripts that run <c>mise install</c> and mise itself in the package file, as a mise toolchain has). A
     /// <paramref name="note"/> becomes a package item in <c>hermitcrab.yaml</c>. Every file is worked out and checked
-    /// before any is written. A package any of the repo's files lists already is refused, saying which file.
+    /// before any is written. A package any of the repo's files lists already is refused, saying which file. One
+    /// package is <see cref="AddPackagesAsync"/> with one addition.
     /// </summary>
     /// <param name="package">What the search found.</param>
     /// <param name="destination">One of <see cref="PackageDestinationsAsync"/>'s.</param>
     /// <param name="note">Why it's there, for the detail pane; nothing goes in the spec without one.</param>
     /// <param name="version">mise only: the version to ask for; <c>latest</c> when empty.</param>
     /// <param name="ct">Cancels the reads; once writing starts it finishes.</param>
-    public async Task<SetupResult> AddPackageAsync(PackageHit package, PackageDestination destination, string? note = null, string? version = null, CancellationToken ct = default)
+    public Task<SetupResult> AddPackageAsync(PackageHit package, PackageDestination destination, string? note = null, string? version = null, CancellationToken ct = default) =>
+        AddPackagesAsync([new PackageAddition(package, destination) { Note = note, Version = version }], ct);
+
+    /// <summary>Why <paramref name="package"/> can't be added to <paramref name="destination"/>, or null when it can:
+    /// a name that isn't written like a package's, a WinGet package the configuration can't take
+    /// (<see cref="WingetRefusal"/>), or one the repo lists already (<see cref="AlreadyListed"/>). What
+    /// <see cref="AddPackagesAsync"/> checks first, for a screen to show before anything is written.</summary>
+    public string? PackageRefusal(PackageHit package, PackageDestination destination) =>
+        !package.Ref.IsWritable ? $"{package.Id} isn't written like a package name, so it isn't added to {destination.File}."
+        : WingetRefusal(package.Ref) ?? AlreadyListed(package, destination);
+
+    /// <summary>
+    /// Add every one of <paramref name="additions"/> in one go, for any mix of package managers and files, by the rules
+    /// <see cref="AddPackageAsync"/> has for one: each is checked (<see cref="PackageRefusal"/>, a mise version), then
+    /// every file is worked out and read back, each package's on top of the ones before it, and only then is anything
+    /// written. So one that can't be added (refused, listed twice, a name its file has as another kind) leaves every file
+    /// as it was, and the result says which and why. Nothing is installed: the usual fix does that.
+    /// </summary>
+    /// <param name="additions">What to add, in the order it's written.</param>
+    /// <param name="ct">Cancels the reads; once writing starts it finishes.</param>
+    public async Task<SetupResult> AddPackagesAsync(IReadOnlyList<PackageAddition> additions, CancellationToken ct = default)
     {
-        var id = package.Id;
-        if (!package.Ref.IsWritable)
+        if (additions.Count == 0)
         {
-            return new SetupResult($"{id} isn't written like a package name, so it isn't added to {destination.File}.");
+            return new SetupResult("There's nothing to add.");
         }
 
-        if (WingetRefusal(package.Ref) is { } refused)
+        var versions = new List<string>();
+        foreach (var addition in additions)
         {
-            return new SetupResult(refused);
+            if (PackageRefusal(addition.Package, addition.Destination) is { } refused)
+            {
+                return new SetupResult(refused);
+            }
+
+            var version = string.IsNullOrWhiteSpace(addition.Version) ? "latest" : addition.Version.Trim();
+            if (addition.Package.Ref.Backend == PackageBackend.Mise && !MiseVersion().IsMatch(version))
+            {
+                return new SetupResult($"mise doesn't take {version} as a version: use latest, a number such as 22, or one with a prefix such as lts.");
+            }
+
+            versions.Add(version);
         }
 
-        if (AlreadyListed(package, destination) is { } listed)
+        if (additions.GroupBy(a => (a.Package.Ref.Kind, a.Package.Id.ToLowerInvariant())).FirstOrDefault(g => g.Count() > 1) is { } twice)
         {
-            return new SetupResult(listed);
+            return new SetupResult($"{twice.First().Package.Id} is in the list twice; add it once.");
         }
 
-        version = string.IsNullOrWhiteSpace(version) ? "latest" : version.Trim();
-        if (package.Ref.Backend == PackageBackend.Mise && !MiseVersion().IsMatch(version))
-        {
-            return new SetupResult($"mise doesn't take {version} as a version: use latest, a number such as 22, or one with a prefix such as lts.");
-        }
-
+        // The notes, each going into the spec as the ones before it left it.
         var specPath = BackendResults.Combine(Context.SourceDirectory, SpecLoader.FileName, Context.Target);
         string? spec = null;
-        var noteLeftOut = "";
-        if (!string.IsNullOrWhiteSpace(note))
+        var notesLeftOut = new List<string>();
+        var withNotes = 0;
+        foreach (var addition in additions.Where(a => !string.IsNullOrWhiteSpace(a.Note)))
         {
-            var yaml = await Context.Transport.ReadFileAsync(specPath, ct).ConfigureAwait(false) ?? "items: []\n";
+            var id = addition.Package.Id;
+            var yaml = spec ?? await Context.Transport.ReadFileAsync(specPath, ct).ConfigureAwait(false) ?? "items: []\n";
             if (SpecLoader.Parse(yaml, specPath).Spec?.Items.Any(i => string.Equals(i.Id, id, StringComparison.OrdinalIgnoreCase)) == true)
             {
-                noteLeftOut = $" {SpecLoader.FileName} already has an item called {id}, so the note wasn't added.";
+                notesLeftOut.Add(id);
+                continue;
             }
-            else
+
+            spec = WithPackage(yaml, id, addition.Package.Ref.Backend, addition.Note!);
+            if (SpecLoader.Parse(spec, specPath).Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error) is { } error)
             {
-                spec = WithPackage(yaml, id, package.Ref.Backend, note);
-                if (SpecLoader.Parse(spec, specPath).Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error) is { } error)
-                {
-                    return new SetupResult(error.Message);
-                }
+                return new SetupResult(error.Message);
             }
+
+            withNotes++;
         }
 
-        // The package's own entry is the first thing its writer reports; anything after it, and mise itself in the
-        // package file, is what it also needed.
+        // Each package's own entry is the first thing its writer reports; anything after it, and mise itself in the
+        // package file, is what it also needed. A file one package changes is what the next one reads (Pending).
         var writes = new List<(string Path, string Text)>();
-        var written = new List<string>();
-        var also = new List<string>();
-        var problem = package.Ref.Kind switch
+        var extras = new List<string>();
+        var miseSource = new Lazy<Task<string?>>(() => MiseConfigSourceAsync(ct));
+        // mise tools last: each puts mise itself in the package file, and Homebrew's mise in the same list would then
+        // find it there and add nothing.
+        foreach (var i in Enumerable.Range(0, additions.Count).OrderBy(i => additions[i].Package.Ref.Backend == PackageBackend.Mise))
         {
-            PackageSourceKind.BrewFormula or PackageSourceKind.BrewCask =>
-                await AddBrewEntryAsync(package.Ref.BrewfileWord!, id, destination.File, writes, written, required: true, ct).ConfigureAwait(false),
-            PackageSourceKind.Winget =>
-                await AddWingetPackageAsync(id, writes, written, required: true, ct, destination.File).ConfigureAwait(false),
-            _ => await AddMiseToolAsync(id, version, writes, written, ct).ConfigureAwait(false)
-                ?? await AddToolPackageAsync(RuntimeCatalog.Tools["mise"], writes, also, ct).ConfigureAwait(false),
-        };
-        if (problem is not null)
-        {
-            return new SetupResult(problem);
-        }
+            var (package, destination) = (additions[i].Package, additions[i].Destination);
+            var id = package.Id;
+            var written = new List<string>();
+            var also = new List<string>();
+            var problem = package.Ref.Kind switch
+            {
+                PackageSourceKind.BrewFormula or PackageSourceKind.BrewCask =>
+                    await AddBrewEntryAsync(package.Ref.BrewfileWord!, id, destination.File, writes, written, required: true, ct).ConfigureAwait(false),
+                PackageSourceKind.Winget =>
+                    await AddWingetPackageAsync(id, writes, written, required: true, ct, destination.File).ConfigureAwait(false),
+                _ => await AddMiseToolAsync(id, versions[i], writes, written, ct, miseSource).ConfigureAwait(false)
+                    ?? await AddToolPackageAsync(RuntimeCatalog.Tools["mise"], writes, also, ct).ConfigureAwait(false),
+            };
+            if (problem is not null)
+            {
+                return new SetupResult(problem);
+            }
 
-        if (written.Count == 0)
-        {
-            return new SetupResult($"{id} is already in {destination.File}.");
+            if (written.Count == 0)
+            {
+                return new SetupResult($"{id} is already in {destination.File}.");
+            }
+
+            extras.AddRange(written.Skip(1).Concat(also));
         }
 
         foreach (var (path, text) in writes)
@@ -694,17 +749,57 @@ public sealed partial class RepoActions(Workspace workspace)
             await Context.Transport.WriteFileAsync(specPath, spec, ct).ConfigureAwait(false);
         }
 
-        var summary = new StringBuilder($"Added {PackageEntry(package.Ref, version)} to {destination.File}");
-        summary.Append(spec is null ? "." : $", with its note in {SpecLoader.FileName}.");
-        if (written.Skip(1).Concat(also).ToList() is { Count: > 0 } extra)
+        return new SetupResult(null, AddedSummary(additions, versions, withNotes, extras, notesLeftOut));
+    }
+
+    // "Added brew "ripgrep" to Brewfile." for one; "Added 3 packages: brew "ripgrep", cask "firefox" to Brewfile;
+    // ripgrep = "latest" to mise's config." for several. Then what else was written, and whether f has anything to do.
+    private static string AddedSummary(IReadOnlyList<PackageAddition> additions, IReadOnlyList<string> versions, int withNotes, IReadOnlyList<string> also, IReadOnlyList<string> notesLeftOut)
+    {
+        var one = additions.Count == 1;
+        var summary = new StringBuilder(one
+            ? $"Added {PackageEntry(additions[0].Package.Ref, versions[0])} to {additions[0].Destination.File}"
+            : $"Added {additions.Count} packages: " + string.Join("; ", additions.Select((a, i) => (a, Entry: PackageEntry(a.Package.Ref, versions[i])))
+                .GroupBy(x => x.a.Destination.File)
+                .Select(g => $"{string.Join(", ", g.Select(x => x.Entry))} to {g.Key}")));
+        summary.Append(withNotes == 0 ? "." : one ? $", with its note in {SpecLoader.FileName}." : $", with {(withNotes == 1 ? "one note" : $"{withNotes} notes")} in {SpecLoader.FileName}.");
+        if (also.Count > 0)
         {
-            summary.Append($" Also wrote {string.Join(", ", extra)}.");
+            summary.Append($" Also wrote {string.Join(", ", also)}.");
         }
 
-        summary.Append(!destination.ThisMachine
-            ? $" Nothing is installed here: it's for {destination.Profile} machines, so here it shows as \"can't check here\"."
-            : package.Installed == true ? " It's installed here already." : " It shows as missing until f installs it.");
-        return new SetupResult(null, summary.Append(noteLeftOut).ToString());
+        var elsewhere = additions.Where(a => !a.Destination.ThisMachine).Select(a => a.Destination.Profile).Distinct().ToList();
+        if (one)
+        {
+            summary.Append(elsewhere.Count > 0
+                ? $" Nothing is installed here: it's for {elsewhere[0]} machines, so here it shows as \"can't check here\"."
+                : additions[0].Package.Installed == true ? " It's installed here already." : " It shows as missing until f installs it.");
+        }
+        else if (elsewhere.Count > 0 && additions.All(a => !a.Destination.ThisMachine))
+        {
+            summary.Append($" Nothing is installed here: they're for {string.Join(" and ", elsewhere)} machines, so here they show as \"can't check here\".");
+        }
+        else
+        {
+            var installed = additions.Count(a => a.Destination.ThisMachine && a.Package.Installed == true);
+            var missing = additions.Count(a => a.Destination.ThisMachine) - installed;
+            summary.Append(missing == 0 ? " They're installed here already."
+                : installed == 0 ? " They show as missing until f installs them."
+                : $" {installed} {(installed == 1 ? "is" : "are")} installed here already; the rest show as missing until f installs them.");
+            if (elsewhere.Count > 0)
+            {
+                summary.Append($" The ones for {string.Join(" and ", elsewhere)} machines aren't installed here.");
+            }
+        }
+
+        if (notesLeftOut.Count > 0)
+        {
+            summary.Append(notesLeftOut.Count == 1
+                ? $" {SpecLoader.FileName} already has an item called {notesLeftOut[0]}, so the note wasn't added."
+                : $" {SpecLoader.FileName} already has items called {string.Join(", ", notesLeftOut)}, so their notes weren't added.");
+        }
+
+        return summary.ToString();
     }
 
     private const string MiseConfigName = "mise's config";
@@ -836,13 +931,16 @@ public sealed partial class RepoActions(Workspace workspace)
 
     // The tool's [tools] entry, in the source chezmoi writes mise's config from. A config that's on this machine but not
     // in the repo is the user's own, and chezmoi would overwrite it with one that has only this tool, so that's refused.
-    private async Task<string?> AddMiseToolAsync(string tool, string version, List<(string, string)> writes, List<string> also, CancellationToken ct)
+    // A batch passes the source it asked chezmoi for once (source), and finds the config an earlier tool of it created
+    // among the writes.
+    private async Task<string?> AddMiseToolAsync(
+        string tool, string version, List<(string Path, string Text)> writes, List<string> also, CancellationToken ct, Lazy<Task<string?>>? chezmoiSource = null)
     {
-        var source = await MiseConfigSourceAsync(ct).ConfigureAwait(false);
+        var source = await (chezmoiSource?.Value ?? MiseConfigSourceAsync(ct)).ConfigureAwait(false);
         foreach (var candidate in MiseConfigSources.Where(_ => source is null))
         {
             var path = BackendResults.Combine(Context.SourceDirectory, candidate, Context.Target);
-            if (await Context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false) is not null)
+            if (Pending(writes, path) is not null || await Context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false) is not null)
             {
                 source = path;
             }
@@ -865,7 +963,7 @@ public sealed partial class RepoActions(Workspace workspace)
                 return $"mise's config is encrypted in the spec repo; add {tool} = \"{version}\" under [tools] with chezmoi edit ~/{MiseConfigParser.TargetPath}.";
             }
 
-            var text = await Context.Transport.ReadFileAsync(source, ct).ConfigureAwait(false) ?? "";
+            var text = Pending(writes, source) ?? await Context.Transport.ReadFileAsync(source, ct).ConfigureAwait(false) ?? "";
             if (MiseConfigParser.ReadTools(text).Select(t => t.Entry).FirstOrDefault(e => string.Equals(e.Id, tool, StringComparison.OrdinalIgnoreCase)) is { } listed)
             {
                 if (!listed.Requested.SequenceEqual([version]))
@@ -881,7 +979,7 @@ public sealed partial class RepoActions(Workspace workspace)
                     return trouble;
                 }
 
-                writes.Add((source, updated!));
+                Put(writes, source, updated!);
                 also.Add($"{tool} in mise's config");
             }
         }

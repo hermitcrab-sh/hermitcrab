@@ -96,6 +96,10 @@ public sealed record PackageHit(PackageRef Ref, string Name)
 
     public string? Homepage { get; init; }
 
+    /// <summary>Where its package manager downloads it from, when its index says: a formula's source release, a cask's
+    /// download. Like <see cref="Homepage"/>, it can name the project's repository.</summary>
+    public string? SourceUrl { get; init; }
+
     /// <summary>Its package manager has deprecated it: it still installs, but won't for ever.</summary>
     public bool Deprecated { get; init; }
 

@@ -1,8 +1,11 @@
+using Avalonia.Input;
 using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Tests;
+using HermitCrab.Tui.Views.Shell;
 using HermitCrab.Tui.Views.Startup;
 using HermitCrab.Ui.Setup;
+using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Tests;
 
 namespace HermitCrab.Tui.Tests.Xaml;
@@ -103,5 +106,88 @@ public sealed class AddItemPackageViewTests
         work!.Value.Y.Should().Be(shared!.Value.Y + 1, "the For row lists one file a line, the shared one first, as a repo can have several profiles");
         screen.Find("Note: optional").Should().NotBeNull("the note fits in the box below the package's rows");
         screen.Find("Id: a short name").Should().BeNull("a package's id is its name");
+    }
+
+    /// <summary>A source that answers each name from a table.</summary>
+    private sealed class ByName(string name, IReadOnlyDictionary<string, PackageHit[]> hits) : IPackageSource
+    {
+        public string Name => name;
+
+        public TimeSpan Timeout => TimeSpan.FromSeconds(10);
+
+        public Task WarmAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+        public Task<SourceResult> SearchAsync(string query, CancellationToken ct = default) =>
+            Task.FromResult(new SourceResult(name, SearchOutcome.Answered, hits.GetValueOrDefault(query.ToLowerInvariant()) ?? []));
+    }
+
+    /// <summary>
+    /// A list pasted into the search as a terminal pastes it (one text input, carriage returns between the lines, an
+    /// escape sequence in it), one more name typed as keys with ↵ between, then ⇥: the review, through ShellWindow's
+    /// own keys, at 80 columns. Every row fits with its state, the clear matches are ready and the doubtful one waits.
+    /// </summary>
+    [TestMethod]
+    public async Task A_pasted_list_is_reviewed_through_the_window_at_80_columns()
+    {
+        var rig = StatusRig.Build(profile: "work");
+        rig.Transport.WithFile("/repo/hermitcrab.yaml", "items: []\n").WithFile("/repo/Brewfile", "brew \"git\"\n");
+        await rig.Status.CheckAsync();
+        var chrome = new PackageHit(new PackageRef(PackageSourceKind.BrewCask, "google-chrome"), "Google Chrome") { Description = "Web browser", Version = "143.0" };
+        var code = new PackageHit(new PackageRef(PackageSourceKind.BrewCask, "visual-studio-code"), "Microsoft Visual Studio Code") { OtherIds = ["vscode"] };
+        var brew = new Dictionary<string, PackageHit[]>
+        {
+            ["chrome"] = [chrome, new(new PackageRef(PackageSourceKind.BrewFormula, "chrome-cli"), "chrome-cli")],
+            ["vscode"] = [code],
+            ["ripgrep"] = [Ripgrep],
+            ["jq"] = [new(new PackageRef(PackageSourceKind.BrewFormula, "jq"), "jq")],
+        };
+        var form = new AddItemViewModel(new RepoActions(rig.Workspace), _ => { },
+            () => new PackageSearch([new ByName("Homebrew", brew), new ByName("mise", new Dictionary<string, PackageHit[]>())], rig.Workspace.Items)) { SearchDelay = TimeSpan.Zero };
+        await using var window = await XamlHost.Open(new ShellViewModel(rig.Status, () => { }), 80, 26);
+        var shell = (ShellWindow)window.Window;
+
+        await XamlHost.Ui(() =>
+        {
+            shell.ShowAddItem(form);
+            form.SearchPackages();
+        });
+        await window.WaitFor("Find a package");
+        await XamlHost.Ui(() => window.Console.Paste("chrome\rvscode\r- ripgrep\r\u001b[31mnothing-here\u001b[0m"));
+        var editing = await window.WaitFor("4 names");
+
+        editing.Find("List the packages to add").Should().NotBeNull();
+        editing.Find("⇥ find these · ↵ new line · esc back").Should().NotBeNull();
+        form.List!.Text.Should().NotContain("\u001b").And.NotContain("[31m", "the paste's escape sequences are taken out before it's shown");
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter));
+        foreach (var c in "jq")
+        {
+            await XamlHost.Ui(() => window.Console.Type(c));
+        }
+
+        await window.WaitFor("5 names");
+        await XamlHost.Ui(() => window.Console.Press(Key.Tab));
+        var screen = await window.WaitFor("5 names: 3 ready · 1 needs a choice · 1 not found");
+
+        screen.Find("Add packages from a list").Should().NotBeNull();
+        screen.Row(screen.Find("ripgrep ")!.Value.Y).Should().Contain("Homebrew formula").And.Contain("ready");
+        screen.Row(screen.Find("vscode ")!.Value.Y).Should().Contain("visual-studio-code").And.Contain("Homebrew cask").And.Contain("ready");
+        screen.Row(screen.Find("chrome ")!.Value.Y).Should().Contain("2 to choose from").And.Contain("needs a choice");
+        screen.Row(screen.Find("nothing-here")!.Value.Y).Should().Contain("not found");
+        screen.Find("No clear match for \"chrome\": ↵ shows what was found.").Should().NotBeNull("the highlighted row, chrome, says why it waits");
+        screen.Find("work machines, like this one (Brewfile.work)").Should().NotBeNull();
+        screen.Find("Adds 3 packages to Brewfile.work. 2 more aren't ready.").Should().NotBeNull();
+        screen.Find("↑↓ move · ↵ choose · e edit · x skip · ←→ for · a add 3 · esc back").Should().NotBeNull("the hint fits on the box's last lines");
+        screen.Rows.Should().OnlyContain(r => r.TrimEnd().Length <= 80);
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter));
+        var choosing = await window.WaitFor("What \"chrome\" means: ↵ picks one");
+        choosing.Row(choosing.Find("google-chrome")!.Value.Y).Should().Contain("cask").And.Contain("143.0");
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter));
+        await window.WaitFor("a add 4");
+
+        await XamlHost.Ui(() => window.Console.Type('a'));
+        await window.WaitFor(_ => rig.Transport.Files.ContainsKey("/repo/Brewfile.work"), "the ready packages written");
+        rig.Transport.Files["/repo/Brewfile.work"].Should().Be("cask \"google-chrome\"\ncask \"visual-studio-code\"\nbrew \"ripgrep\"\nbrew \"jq\"\n");
     }
 }

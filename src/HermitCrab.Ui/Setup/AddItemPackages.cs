@@ -24,6 +24,35 @@ public sealed partial class AddItemViewModel
     [NotifyPropertyChangedFor(nameof(Title), nameof(ShowsForm))]
     private bool _isSearchingPackages;
 
+    /// <summary>The list of packages to add in one go, showing in place of the form; null when it isn't open.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Title), nameof(ShowsForm), nameof(IsListing))]
+    private PackageListViewModel? _list;
+
+    public bool IsListing => List is not null;
+
+    // The box's title is the list's while it shows.
+    partial void OnListChanged(PackageListViewModel? oldValue, PackageListViewModel? newValue)
+    {
+        if (oldValue is not null)
+        {
+            oldValue.PropertyChanged -= OnListPropertyChanged;
+        }
+
+        if (newValue is not null)
+        {
+            newValue.PropertyChanged += OnListPropertyChanged;
+        }
+    }
+
+    private void OnListPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(PackageListViewModel.Title))
+        {
+            OnPropertyChanged(nameof(Title));
+        }
+    }
+
     [ObservableProperty]
     private string _packageQuery = "";
 
@@ -217,7 +246,48 @@ public sealed partial class AddItemViewModel
     // One decimal, dropped when it's 0: 1.5, 2.
     private static string Shorten(double value) => Math.Round(value, 1, MidpointRounding.AwayFromZero).ToString("0.#", CultureInfo.InvariantCulture);
 
-    partial void OnPackageQueryChanged(string value) => _ = SearchAsync(value);
+    // A comma typed into the query starts a list of names rather than one search.
+    partial void OnPackageQueryChanged(string value)
+    {
+        if (PackageList.IsList(value))
+        {
+            OpenList(value);
+            return;
+        }
+
+        _ = SearchAsync(value);
+    }
+
+    /// <summary>Open the list of packages, starting from <paramref name="text"/>: what was pasted or typed into the
+    /// search, or nothing. Its names are searched in the same sources as the search's.</summary>
+    public void OpenList(string text = "")
+    {
+        StartSearch();
+        Kind = Kinds.Single(k => k.Kind == ItemKind.Package);
+        _searching?.Cancel();
+        ResultsFocused = false;
+        IsSearchingPackages = false;
+        Problem = null;
+        List?.Close();
+        List = new PackageListViewModel(_actions, _search!, text.TrimStart(), summary => _finished(summary), () => List = null);
+        if (PackageQuery.Length > 0)
+        {
+            PackageQuery = "";
+        }
+    }
+
+    /// <summary>A paste with more than one name in it (<see cref="PackageList.IsList"/>) while the search has the keys:
+    /// the list, from what was typed and the paste. False when it's a single name, for the query box to take.</summary>
+    public bool PasteIntoSearch(string text)
+    {
+        if (!IsSearchingPackages || !PackageList.IsList(text))
+        {
+            return false;
+        }
+
+        OpenList(PackageQuery + text);
+        return true;
+    }
 
     partial void OnNoteChanged(string value) => OnPropertyChanged(nameof(PackageWrites));
 
@@ -227,14 +297,7 @@ public sealed partial class AddItemViewModel
     /// start getting ready (an index to load, what's installed) the first time.</summary>
     public void SearchPackages(string? typed = null)
     {
-        if (_search is null)
-        {
-            _search = _newSearch();
-            _search.Warm();
-            OnPropertyChanged(nameof(SearchSources));
-            OnPropertyChanged(nameof(PackageSummary));
-        }
-
+        StartSearch();
         Kind = Kinds.Single(k => k.Kind == ItemKind.Package);
         Problem = null;
         IsSearchingPackages = true;
@@ -244,7 +307,19 @@ public sealed partial class AddItemViewModel
         }
         else if (PackageQuery.Length == 0)
         {
-            SearchStatus = $"Type a name or what it does: {SearchSourcesOrDefault} are searched.";
+            SearchStatus = $"Type a name or what it does, or a list with commas: {SearchSourcesOrDefault} are searched.";
+        }
+    }
+
+    // The search's sources start getting ready (an index to load, what's installed) the first time.
+    private void StartSearch()
+    {
+        if (_search is null)
+        {
+            _search = _newSearch();
+            _search.Warm();
+            OnPropertyChanged(nameof(SearchSources));
+            OnPropertyChanged(nameof(PackageSummary));
         }
     }
 
@@ -293,7 +368,7 @@ public sealed partial class AddItemViewModel
 
     // "every machine (Brewfile)", "standard machines, like this one (Brewfile.standard)", "minimal-dev machines
     // (Brewfile.minimal-dev)"; just the file when it's the only choice.
-    private static string DestinationLabel(PackageDestination where, int count) => where.Profile is { } profile
+    internal static string DestinationLabel(PackageDestination where, int count) => where.Profile is { } profile
         ? $"{profile} machines{(where.ThisMachine ? ", like this one" : "")} ({where.File})"
         : count > 1 ? $"every machine ({where.File})" : where.File;
 

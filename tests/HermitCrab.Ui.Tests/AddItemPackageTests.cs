@@ -40,6 +40,7 @@ public sealed class AddItemPackageTests
     {
         Description = "Search tool like grep and The Silver Searcher",
         Version = "15.2.0",
+        SourceUrl = "https://github.com/BurntSushi/ripgrep/archive/refs/tags/15.2.0.tar.gz",
     };
 
     private static readonly PackageHit MiseRipgrep = new(new PackageRef(PackageSourceKind.Mise, "ripgrep"), "ripgrep");
@@ -388,5 +389,332 @@ public sealed class AddItemPackageTests
         rig.Form.ShowsId.Should().BeTrue();
         rig.Form.ShowsVersion.Should().BeTrue();
         rig.Form.Version.Should().Be("24");
+    }
+
+    /// <summary>A source that answers each name from a table, at once or once the test lets that name through.</summary>
+    private sealed class ByName(string name, IReadOnlyDictionary<string, PackageHit[]> hits) : IPackageSource
+    {
+        public Dictionary<string, TaskCompletionSource> Held { get; } = [];
+
+        public string Name => name;
+
+        public TimeSpan Timeout => TimeSpan.FromSeconds(10);
+
+        public Task WarmAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+        public async Task<SourceResult> SearchAsync(string query, CancellationToken ct = default)
+        {
+            if (Held.GetValueOrDefault(query) is { } gate)
+            {
+                await gate.Task.WaitAsync(ct);
+            }
+
+            return new SourceResult(name, SearchOutcome.Answered, hits.GetValueOrDefault(query.ToLowerInvariant()) ?? []);
+        }
+    }
+
+    private static readonly PackageHit Chrome = new(new PackageRef(PackageSourceKind.BrewCask, "google-chrome"), "Google Chrome") { Description = "Web browser" };
+
+    private static readonly PackageHit Code = new(new PackageRef(PackageSourceKind.BrewCask, "visual-studio-code"), "Microsoft Visual Studio Code") { OtherIds = ["vscode"] };
+
+    private static PackageHit Formula(string id) => new(new PackageRef(PackageSourceKind.BrewFormula, id), id);
+
+    private static PackageHit Tool(string id) => new(new PackageRef(PackageSourceKind.Mise, id), id);
+
+    private static readonly Dictionary<string, PackageHit[]> BrewTable = new()
+    {
+        ["ripgrep"] = [Ripgrep],
+        ["chrome"] = [Chrome, Formula("chrome-cli")],
+        ["vscode"] = [Code],
+        ["visual studio code"] = [Code],
+        ["git"] = [Formula("git")],
+        ["node"] = [Formula("node")],
+        ["jq"] = [Formula("jq")],
+        ["task"] = [Formula("task") with { Homepage = "https://taskwarrior.org/" }],
+    };
+
+    // As mise's registry has them: its ripgrep installs from ripgrep's repository and its node is its own, so both are
+    // Homebrew's too; its task is go-task, which Homebrew's isn't.
+    private static readonly Dictionary<string, PackageHit[]> MiseTable = new()
+    {
+        ["ripgrep"] = [MiseRipgrep with { OtherIds = ["aqua:BurntSushi/ripgrep"] }],
+        ["node"] = [Tool("node") with { OtherIds = ["core:node"] }],
+        ["usage"] = [Tool("usage")],
+        ["task"] = [Tool("task") with { OtherIds = ["aqua:go-task/task"] }],
+    };
+
+    private sealed class ListRig
+    {
+        public ListRig(string? profile = null, IReadOnlyList<CatalogItem>? items = null, Dictionary<string, PackageHit[]>? brew = null)
+        {
+            Status = StatusRig.Build(profile: profile, items: items);
+            Status.Transport.WithFile("/repo/hermitcrab.yaml", "items: []\n").WithFile("/repo/Brewfile", "brew \"git\"\n")
+                .Expect(c => c.Arguments.Contains("source-path"), Results.Ok("/repo/dot_config/mise/config.toml\n"))
+                .WithFile("/repo/dot_config/mise/config.toml", "[tools]\n");
+            Brew = new ByName("Homebrew", brew ?? BrewTable);
+            Form = new AddItemViewModel(new RepoActions(Status.Workspace), Finished.Add,
+                () => new PackageSearch([Brew, new ByName("mise", MiseTable)], Status.Workspace.Items)) { SearchDelay = TimeSpan.Zero };
+        }
+
+        public StatusRig.Rig Status { get; }
+
+        public ByName Brew { get; }
+
+        public AddItemViewModel Form { get; }
+
+        public PackageListViewModel List => Form.List!;
+
+        public List<string?> Finished { get; } = [];
+
+        public string File(string name) => Status.Transport.Files[$"/repo/{name}"];
+
+        /// <summary>The list with <paramref name="text"/>, every name of it searched.</summary>
+        public async Task<PackageListViewModel> ReviewAsync(string text)
+        {
+            Form.OpenList(text);
+            await List.FindAsync();
+            return List;
+        }
+
+        public PackageListRow Row(string name) => List.Rows.Single(r => r.Name == name);
+    }
+
+    [TestMethod]
+    public void A_comma_typed_into_the_search_or_lines_pasted_into_it_open_the_list_and_esc_goes_back_to_the_form()
+    {
+        var rig = new ListRig();
+        rig.Form.SearchPackages();
+        rig.Form.SearchStatus.Should().Contain("or a list with commas");
+
+        rig.Form.PackageQuery = "chrome,";
+
+        rig.Form.IsListing.Should().BeTrue();
+        rig.Form.IsSearchingPackages.Should().BeFalse();
+        rig.Form.ShowsForm.Should().BeFalse();
+        rig.Form.Title.Should().Be("List the packages to add");
+        rig.List.Text.Should().Be("chrome,");
+        rig.List.NameCount.Should().Be("1 name");
+        rig.List.Hint.Should().Be("⇥ find these · ↵ new line · esc back");
+
+        rig.List.Back();
+        rig.Form.IsListing.Should().BeFalse();
+        rig.Form.ShowsForm.Should().BeTrue();
+
+        rig.Form.SearchPackages();
+        rig.Form.PackageQuery = "node";
+        rig.Form.PasteIntoSearch("ripgrep").Should().BeFalse("one name is the query box's to take");
+        rig.Form.PasteIntoSearch("\nripgrep\r\njq").Should().BeTrue();
+        rig.List.Text.Should().Be("node\nripgrep\r\njq");
+        rig.List.NameCount.Should().Be("3 names");
+    }
+
+    [TestMethod]
+    public async Task Only_a_clear_match_is_preselected_and_every_name_says_where_it_stands()
+    {
+        var listed = new CatalogItem(new SpecItem("git", ItemKind.Package) { Backend = PackageBackend.Brew }, new NativeEntry("git") { Subtype = "brew" });
+        var rig = new ListRig(items: [listed]);
+
+        var list = await rig.ReviewAsync("ripgrep, chrome, git, nothing-here, node");
+
+        list.Title.Should().Be("Add packages from a list");
+        rig.Row("ripgrep").Should().BeEquivalentTo(new { State = PackageRowState.Ready, MatchText = "ripgrep", SourceText = "Homebrew formula", StateText = "ready" });
+        rig.Row("chrome").Should().BeEquivalentTo(new { State = PackageRowState.NeedsChoice, MatchText = "2 to choose from", StateText = "needs a choice" });
+        rig.Row("chrome").Packages.Should().BeEmpty("google-chrome only contains the name, so it isn't picked for the person");
+        rig.Row("git").Should().BeEquivalentTo(new { State = PackageRowState.AlreadyListed, Problem = "git is already in Brewfile." });
+        rig.Row("nothing-here").State.Should().Be(PackageRowState.NotFound);
+        rig.Row("node").Packages.Single().Ref.Kind.Should().Be(PackageSourceKind.BrewFormula, "Homebrew's node, which mise's own node is too");
+        list.Progress.Should().Be("5 names: 2 ready · 1 needs a choice · 1 already listed · 1 not found");
+        list.Writes.Should().Be("Adds 2 packages to Brewfile. 2 more aren't ready.");
+        list.Hint.Should().Contain("a add 2").And.EndWith("esc back");
+
+        await list.AddAsync();
+
+        rig.Finished.Single().Should().Be("Added 2 packages: brew \"ripgrep\", brew \"node\" to Brewfile. They show as missing until f installs them."
+            + " Left out: chrome (needs a choice), nothing-here (not found).");
+        rig.File("Brewfile").Should().Be("brew \"git\"\nbrew \"ripgrep\"\nbrew \"node\"\n");
+    }
+
+    /// <summary>Homebrew's task is Taskwarrior and mise's is go-task: the shared name is all they have in common.</summary>
+    [TestMethod]
+    public async Task A_name_homebrew_and_mise_share_for_different_projects_needs_a_choice_with_both_offered()
+    {
+        var rig = new ListRig();
+        var list = await rig.ReviewAsync("task, ripgrep");
+
+        rig.Row("ripgrep").State.Should().Be(PackageRowState.Ready);
+        rig.Row("task").Should().BeEquivalentTo(new { State = PackageRowState.NeedsChoice, MatchText = "2 to choose from" });
+        list.SelectedRow = rig.Row("task");
+        list.SelectedDetail.Should().Be("Homebrew formula task and mise's task may be different projects: nothing shows they're the same.");
+
+        await list.ChooseAsync();
+        list.Choices.Select(c => (c.Ref.Kind, c.Id)).Should().Equal((PackageSourceKind.BrewFormula, "task"), (PackageSourceKind.Mise, "task"));
+    }
+
+    [TestMethod]
+    public async Task Enter_on_a_name_that_needs_a_choice_shows_what_was_found_and_the_one_picked_is_added()
+    {
+        var rig = new ListRig();
+        var list = await rig.ReviewAsync("chrome");
+
+        await list.ChooseAsync();
+
+        list.IsChoosing.Should().BeTrue();
+        list.ChoiceTitle.Should().Be("What \"chrome\" means: ↵ picks one");
+        list.Choices.Should().Equal(Chrome, Formula("chrome-cli"));
+        list.UseChoice();
+
+        list.IsChoosing.Should().BeFalse();
+        rig.Row("chrome").Should().BeEquivalentTo(new { State = PackageRowState.Ready, MatchText = "google-chrome", SourceText = "Homebrew cask" });
+        await list.AddAsync();
+        rig.File("Brewfile").Should().EndWith("cask \"google-chrome\"\n");
+    }
+
+    [TestMethod]
+    public async Task Two_names_for_the_same_package_add_it_once_in_one_write_and_one_reload()
+    {
+        var rig = new ListRig();
+        var list = await rig.ReviewAsync("vscode\nvisual studio code\nripgrep");
+
+        rig.Row("vscode").State.Should().Be(PackageRowState.Ready);
+        rig.Row("visual studio code").Should().BeEquivalentTo(new { State = PackageRowState.Duplicate, StateText = "same as vscode" });
+        list.Writes.Should().Be("Adds 2 packages to Brewfile.");
+
+        await list.AddAsync();
+
+        rig.Finished.Should().ContainSingle("the repo is loaded again once, for the whole list")
+            .Which.Should().StartWith("Added 2 packages: cask \"visual-studio-code\", brew \"ripgrep\" to Brewfile.");
+        rig.File("Brewfile").Should().Be("brew \"git\"\ncask \"visual-studio-code\"\nbrew \"ripgrep\"\n");
+    }
+
+    /// <summary>The review can't know the Brewfile has git as a formula when the catalog doesn't list it, so the write
+    /// finds out: nothing is written, the review stays, and it says why.</summary>
+    [TestMethod]
+    public async Task A_batch_that_fails_while_its_files_are_worked_out_writes_nothing_and_stays_open()
+    {
+        var brew = new Dictionary<string, PackageHit[]>(BrewTable) { ["git"] = [new(new PackageRef(PackageSourceKind.BrewCask, "git"), "git")] };
+        var rig = new ListRig(brew: brew);
+        var list = await rig.ReviewAsync("ripgrep, usage, git");
+        var before = rig.Status.Transport.Files.ToDictionary(f => f.Key, f => f.Value);
+
+        await list.AddAsync();
+
+        list.Problem.Should().Be("the Brewfile has brew \"git\" already, and HermitCrab keeps one item per name, so cask \"git\" can't go beside it.");
+        list.IsReviewing.Should().BeTrue();
+        rig.Finished.Should().BeEmpty();
+        rig.Status.Transport.Files.Should().BeEquivalentTo(before);
+    }
+
+    [TestMethod]
+    public async Task Who_they_are_for_is_chosen_once_and_mises_config_stays_every_machines()
+    {
+        var rig = new ListRig(profile: "work");
+        var list = await rig.ReviewAsync("ripgrep, usage");
+
+        list.Destinations.Select(d => d.Label).Should().Equal("every machine (Brewfile)", "work machines, like this one (Brewfile.work)");
+        list.Writes.Should().Be("Adds 2 packages to Brewfile.work and mise's config. mise's config is every machine's.");
+        list.MoveDestination(-1);
+        list.Writes.Should().Be("Adds 2 packages to Brewfile and mise's config.");
+        list.MoveDestination(1);
+
+        await list.AddAsync();
+
+        rig.File("Brewfile.work").Should().Be("brew \"ripgrep\"\n");
+        rig.File("Brewfile").Should().Be("brew \"git\"\nbrew \"mise\"\n");
+        rig.File("dot_config/mise/config.toml").Should().Be("[tools]\nusage = \"latest\"\n");
+    }
+
+    [TestMethod]
+    public async Task Esc_while_searching_stops_the_rest_and_enter_searches_a_stopped_name_again()
+    {
+        var rig = new ListRig();
+        var jq = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Brew.Held["jq"] = jq;
+        rig.Form.OpenList("ripgrep, jq");
+        var list = rig.List;
+
+        var finding = list.FindAsync();
+        await Until(() => rig.Row("ripgrep").IsReady);
+        list.IsSearching.Should().BeTrue();
+        list.Hint.Should().EndWith("esc stop");
+        rig.Row("jq").StateText.Should().Be("searching…");
+
+        list.Back();
+        await finding;
+
+        list.IsSearching.Should().BeFalse();
+        list.IsReviewing.Should().BeTrue("esc stopped the search; another esc goes back to the text");
+        rig.Row("jq").State.Should().Be(PackageRowState.NotSearched);
+
+        jq.SetResult();
+        list.SelectedRow = rig.Row("jq");
+        await list.ChooseAsync();
+        rig.Row("jq").Should().BeEquivalentTo(new { State = PackageRowState.Ready, MatchText = "jq" });
+
+        list.Back();
+        list.IsEditing.Should().BeTrue();
+        list.Text.Should().Be("ripgrep, jq");
+    }
+
+    [TestMethod]
+    public async Task A_name_edited_while_searching_is_searched_with_the_rest_and_esc_stops_it_too()
+    {
+        var rig = new ListRig();
+        rig.Brew.Held["jq"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Brew.Held["node"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Form.OpenList("ripgrep, jq, nodee");
+        var list = rig.List;
+        var finding = list.FindAsync();
+        await Until(() => rig.Row("ripgrep").IsReady && rig.Row("nodee").Match is not null);
+
+        list.SelectedRow = rig.Row("nodee");
+        list.Rename();
+        list.RenameText = "node";
+        var renaming = list.RenameDoneAsync();
+
+        list.IsSearching.Should().BeTrue();
+        rig.Row("node").StateText.Should().Be("searching…");
+        list.Progress.Should().Contain("for 2 names", "the edited name and jq, still waiting, are searched together");
+        list.Back();
+        await Task.WhenAll(finding, renaming);
+
+        list.IsSearching.Should().BeFalse();
+        rig.Row("node").State.Should().Be(PackageRowState.NotSearched, "esc stopped its search too");
+        rig.Row("jq").State.Should().Be(PackageRowState.NotSearched);
+        rig.Row("ripgrep").State.Should().Be(PackageRowState.Ready, "a name already answered isn't searched again");
+    }
+
+    [TestMethod]
+    public async Task Adding_while_a_name_is_still_searching_names_it_as_left_out()
+    {
+        var rig = new ListRig();
+        rig.Brew.Held["jq"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Form.OpenList("ripgrep, jq");
+        var finding = rig.List.FindAsync();
+        await Until(() => rig.Row("ripgrep").IsReady);
+
+        await rig.List.AddAsync();
+        await finding;
+
+        rig.Finished.Single().Should().EndWith("Left out: jq (not searched).", "a name still searching is named, not dropped, and adding stops its search");
+        rig.File("Brewfile").Should().Be("brew \"git\"\nbrew \"ripgrep\"\n");
+    }
+
+    [TestMethod]
+    public async Task A_name_edited_in_the_review_is_searched_again_and_a_skipped_one_is_left_out()
+    {
+        var rig = new ListRig();
+        var list = await rig.ReviewAsync("nodee, ripgrep");
+
+        list.SelectedRow = rig.Row("nodee");
+        list.Rename();
+        list.RenameText = "node";
+        await list.RenameDoneAsync();
+        list.SelectedRow = rig.Row("ripgrep");
+        list.ToggleSkip();
+
+        rig.Row("node").State.Should().Be(PackageRowState.Ready);
+        rig.Row("ripgrep").State.Should().Be(PackageRowState.Skipped);
+        await list.AddAsync();
+        rig.File("Brewfile").Should().Be("brew \"git\"\nbrew \"node\"\n");
     }
 }
