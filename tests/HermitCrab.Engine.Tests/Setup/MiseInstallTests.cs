@@ -24,6 +24,10 @@ public sealed class MiseInstallTests
         return new CheckContext(transport, transport.Target, "/repo", new FleetState("t"));
     }
 
+    /// <summary>The terminal apply of mise's Windows install script, the run after mise's config.</summary>
+    private static bool MiseScriptApply(CommandRequest c) =>
+        c.Interactive && c.Arguments.Contains("apply") && c.Arguments[^1].EndsWith("install-mise-tools.ps1", StringComparison.Ordinal);
+
     /// <summary>chezmoi is called as `chezmoi --source DIR --no-tty VERB …`; match on the verb.</summary>
     private static bool Chezmoi(CommandRequest c, params string[] verb) =>
         c.Arguments.Count >= 3 + verb.Length && c.Arguments.Skip(3).Take(verb.Length).SequenceEqual(verb);
@@ -138,6 +142,54 @@ public sealed class MiseInstallTests
 
         (await Build(transport, TargetOs.Windows).OfferMiseAsync()).Problem.Should().StartWith("~/.config/mise/config.toml is on this machine but not in the spec repo.");
         transport.Files.Should().BeEquivalentTo(before);
+    }
+
+    /// <summary>A new Windows machine has no ~/.config/mise, and chezmoi doesn't create a missing parent of a target it's
+    /// named: the apply failed with "open C:/Users/…/.config/mise/config.toml: The system cannot find the path
+    /// specified". The offer shows the folders being made, as the fix it runs makes them; with the folder there, it's the
+    /// plain apply.</summary>
+    [TestMethod]
+    [DataRow(false, "apply --force --recursive=false /Users/t\\.config /Users/t\\.config\\mise /Users/t\\.config\\mise\\config.toml")]
+    [DataRow(true, "apply --force /Users/t\\.config\\mise\\config.toml")]
+    public async Task On_windows_the_offer_makes_mises_config_folder_when_the_home_folder_lacks_it(bool there, string config)
+    {
+        var transport = new FakeTransport()
+            .WithFile("/repo\\hermitcrab.yaml", "items: []\n")
+            .Expect(c => c.Arguments.Contains("source-path"), Results.Fail("not managed"));
+        if (there)
+        {
+            transport.WithFolder("/Users/t\\.config\\mise");
+        }
+
+        var offer = await Build(transport, TargetOs.Windows).OfferMiseAsync();
+
+        offer.Problem.Should().BeNull();
+        offer.Commands.Should().Equal(
+            $"chezmoi --source /repo --no-tty {config}",
+            "chezmoi --source /repo --no-tty apply --force /Users/t\\.chezmoiscripts\\install-mise-tools.ps1");
+    }
+
+    [TestMethod]
+    public async Task On_windows_installing_mise_makes_its_configs_folder_and_shows_the_command_that_does()
+    {
+        var transport = WindowsRepo(RepoSetup.MiseWindowsScript)
+            .Expect(c => c.Interactive && c.Arguments.Contains("apply"), Results.Ok())
+            .Expect(c => c.Arguments is ["--version"], Results.NotStarted())
+            .Expect(c => c.Executable == "powershell", Results.Ok("C:\\Windows\n"));
+        var said = new List<string>();
+
+        await MiseInstall.InstallAsync(Context(transport, TargetOs.Windows), said.Add);
+
+        // The config first, in its own run: named together, chezmoi ran the after_ script first (path order), and mise
+        // installed nothing from a config that wasn't there yet.
+        transport.Calls.Where(c => c.Interactive).Select(c => c.Arguments).Should().BeEquivalentTo(new[]
+        {
+            new[] { "--source", "/repo", "apply", "--force", "--recursive=false", "/Users/t\\.config", "/Users/t\\.config\\mise", "/Users/t\\.config\\mise\\config.toml" },
+            ["--source", "/repo", "apply", "--force", "/Users/t\\.chezmoiscripts\\install-mise-tools.ps1"],
+        }, o => o.WithStrictOrdering());
+        said.Should().Equal(
+            "chezmoi --source /repo --no-tty apply --force --recursive=false /Users/t\\.config /Users/t\\.config\\mise /Users/t\\.config\\mise\\config.toml",
+            "chezmoi --source /repo --no-tty apply --force /Users/t\\.chezmoiscripts\\install-mise-tools.ps1");
     }
 
     private static FakeTransport Installable(FakeTransport transport, CliResult apply) => WithBrewScript(transport)
@@ -343,11 +395,13 @@ public sealed class MiseInstallTests
 
     /// <summary>Windows where WinGet put mise in its package's folder and that folder on the registry's PATH. The apply's
     /// script, with only chezmoi's PATH, couldn't find it (an earlier script, or one a person changed); a new shell's PATH
-    /// finds it at <c>C:\Tools\mise</c>. <paramref name="retry"/> answers the apply that has that PATH.</summary>
+    /// finds it at <c>C:\Tools\mise</c>. <paramref name="retry"/> answers the script's apply that has that PATH; mise's
+    /// config, applied first in a run of its own, is written each time.</summary>
     private static FakeTransport MiseInPackageFolder(CliResult retry) => WindowsRepo(OlderMiseScripts.LinksOnly + "# mine\n")
-        .Expect(c => c.Interactive && c.Arguments.Contains("apply") && c.Environment is { } env
+        .Expect(c => MiseScriptApply(c) && c.Environment is { } env
             && env.TryGetValue("PATH", out var path) && path == "C:\\Windows;C:\\Tools\\mise", retry)
-        .Expect(c => c.Interactive && c.Arguments.Contains("apply"), Results.Fail("", 1))
+        .Expect(MiseScriptApply, Results.Fail("", 1))
+        .Expect(c => c.Interactive && c.Arguments.Contains("apply"), Results.Ok())
         .Expect(c => c.Executable == "C:\\Tools\\mise\\mise.exe" && c.Arguments is ["--version"], Results.Ok("2026.12.0 windows-x64\n"))
         .Expect(c => c.Arguments is ["--version"], Results.NotStarted())
         .Expect(c => c.Executable == "powershell" && c.Arguments.Any(a => a.Contains("GetEnvironmentVariable('Path','Machine')")), Results.Ok("C:\\Windows;C:\\Tools\\mise\n"))
@@ -362,10 +416,12 @@ public sealed class MiseInstallTests
         var outcome = await MiseInstall.InstallAsync(Context(transport, TargetOs.Windows), said.Add);
 
         var applies = transport.Calls.Where(c => c.Interactive).ToList();
-        applies.Should().HaveCount(2);
-        applies[0].Environment.Should().BeNull("the first apply has chezmoi's own PATH");
-        applies[1].Environment.Should().Equal(new Dictionary<string, string> { ["PATH"] = "C:\\Windows;C:\\Tools\\mise" });
+        applies.Should().HaveCount(4, "mise's config, then its script, twice");
+        applies.Select(MiseScriptApply).Should().Equal(false, true, false, true);
+        applies.Take(2).Should().OnlyContain(c => c.Environment == null, "the first apply has chezmoi's own PATH");
+        applies.Skip(2).Should().OnlyContain(c => c.Environment!["PATH"] == "C:\\Windows;C:\\Tools\\mise");
         said.Should().HaveCount(4, "each apply is shown before it runs").And.Contain(c => c.EndsWith("apply --force /Users/t\\.chezmoiscripts\\install-mise-tools.ps1"));
+        said[1].Should().EndWith("install-mise-tools.ps1", "shown in the order it runs: the config, then the script");
         said.Skip(2).Should().Equal(said.Take(2));
         outcome.Ok.Should().BeTrue();
         outcome.Summary.Should().StartWith("mise 2026.12.0 is installed at C:\\Tools\\mise\\mise.exe")
@@ -381,7 +437,7 @@ public sealed class MiseInstallTests
 
         var outcome = await MiseInstall.InstallAsync(Context(transport, TargetOs.Windows));
 
-        transport.Calls.Count(c => c.Interactive).Should().Be(2);
+        transport.Calls.Count(MiseScriptApply).Should().Be(2);
         outcome.Ok.Should().BeFalse();
         outcome.Mise.Found.Should().BeTrue();
         outcome.Summary.Should().Be("mise 2026.12.0 is installed at C:\\Tools\\mise\\mise.exe, but installing the tools in its config failed: " +
@@ -393,14 +449,15 @@ public sealed class MiseInstallTests
     public async Task On_windows_mise_found_off_the_new_shells_path_isnt_applied_again()
     {
         var transport = WindowsRepo(RepoSetup.MiseWindowsScript)
-            .Expect(c => c.Interactive && c.Arguments.Contains("apply"), Results.Fail("", 1))
+            .Expect(MiseScriptApply, Results.Fail("", 1))
+            .Expect(c => c.Interactive && c.Arguments.Contains("apply"), Results.Ok())
             .Expect(c => c.Executable == "/Users/t\\AppData\\Local\\Microsoft\\WinGet\\Links\\mise.exe" && c.Arguments is ["--version"], Results.Ok("2026.12.0 windows-x64\n"))
             .Expect(c => c.Arguments is ["--version"], Results.NotStarted())
             .Expect(c => c.Executable == "powershell", Results.Ok("C:\\Windows\n"));
 
         var outcome = await MiseInstall.InstallAsync(Context(transport, TargetOs.Windows));
 
-        transport.Calls.Count(c => c.Interactive).Should().Be(1);
+        transport.Calls.Count(MiseScriptApply).Should().Be(1);
         outcome.Summary.Should().StartWith("mise 2026.12.0 is installed at /Users/t\\AppData\\Local\\Microsoft\\WinGet\\Links\\mise.exe, but installing the tools in its config failed:");
     }
 

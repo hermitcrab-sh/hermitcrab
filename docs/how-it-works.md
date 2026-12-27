@@ -74,12 +74,37 @@ Which script fixes what:
 - **A package:** the scripts in the source repo that mention `brew bundle` (Homebrew), `winget configure`
   (WinGet) or `mise install` (mise; only this OS's script, `.ps1` on Windows and the other elsewhere). If there's
   none, HermitCrab says so instead of guessing. A mise tool also applies `~/.config/mise/config.toml`, because
-  `mise install` installs what the config on disk lists; its install script is an `after_` one, so chezmoi writes the
-  config first, and the fix's preview shows what writing it would change.
+  `mise install` installs what the config on disk lists; the fix writes the config in a run before the script's (see
+  below), and the fix's preview shows what writing it would change.
 - **A toolchain:** as a package when its choice is mise's config or the WinGet configuration; otherwise its installer's
   own script (`.chezmoiscripts/run_onchange_after_install-<runtime>-<installer>.sh.tmpl`). An installer that needs an
   administrator password, and a toolchain whose only drift is another install, aren't run: see [Toolchains](#toolchains-who-installs-a-runtime).
 - **A dotfile:** `chezmoi apply ~/<path>` for that file alone.
+
+chezmoi doesn't create a missing folder above a file it's told to apply: `chezmoi apply ~/.config/mise/config.toml` on
+a machine with no `~/.config/mise` fails with "no such file or directory" ("The system cannot find the path specified"
+on Windows). So when folders above a dotfile, or above mise's config, aren't in the home folder, the fix names them
+too, outermost first, with `--recursive=false`: `chezmoi apply --force --recursive=false ~/.config ~/.config/mise
+~/.config/mise/config.toml`. That makes each folder alone, not everything the source has in it, and the commands
+HermitCrab shows, the apply and the preview's dry run all name the same folders. Only a folder that isn't there at all
+is named: one that is there, in any form, is left as it is, and so is everything above it. When every folder is there,
+the apply is the plain one.
+
+It doesn't use `chezmoi apply --parent-dirs`, which applies every folder above the file, including those already there.
+Tested with chezmoi v2.73.3: a symlinked `~/.config` was replaced with an empty folder, and a `private_` folder that
+was `0755` on disk was changed to `0700`, neither of which the fix had said it would do. An `exact_` folder's files
+that chezmoi doesn't manage were kept either way. `--parent-dirs` is also new in chezmoi v2.53.0 (October 2024), and an
+older chezmoi fails on it; `--recursive` was already in v2.10.0.
+
+chezmoi applies the targets it's named in path order, and ignores a script's `before_` and `after_` while it does: with
+chezmoi v2.73.3 and v2.75.0, `chezmoi apply ~/.config/mise/config.toml ~/.chezmoiscripts/install-mise-tools.sh` ran
+mise's `after_` install script before it wrote the config, in whichever order the two were named, since
+`~/.chezmoiscripts` sorts before `~/.config`; `mise install` found nothing to install, and the apply still succeeded.
+A whole `chezmoi apply` keeps the order. So a fix with both files and scripts is separate chezmoi runs: the `before_`
+scripts, then the files, then the other scripts, each run deleting its own scripts' state entries just before it
+applies them. A fix of only files, or only scripts, is one run, as before. The first run that fails stops the fix, with
+every run's output kept, and a script that didn't run keeps the state it had, so it isn't counted as run. The fix's
+steps, and the commands HermitCrab shows for them, are listed in the order they run.
 
 mise itself is installed the same way, never by HermitCrab directly. Settings › mise › **i**, offered only while mise
 isn't found, adds mise to the spec as a mise toolchain would (the Brewfile on macOS and Linux; on Windows mise's own

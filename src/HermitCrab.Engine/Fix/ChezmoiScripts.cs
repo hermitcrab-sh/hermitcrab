@@ -22,6 +22,9 @@ public enum ScriptRun
 /// <param name="Run">How often chezmoi runs it, which decides where its state lives.</param>
 public sealed record ChezmoiScript(string SourcePath, string TargetName, ScriptRun Run)
 {
+    /// <summary>A <c>before_</c> script: a whole apply runs it before it writes any file.</summary>
+    public bool Before { get; init; }
+
     /// <summary>Read a script's run kind and target name from its source path. Null when the file isn't a script.</summary>
     public static ChezmoiScript? FromSourcePath(string sourcePath)
     {
@@ -46,13 +49,14 @@ public sealed record ChezmoiScript(string SourcePath, string TargetName, ScriptR
             run = ScriptRun.Once;
         }
 
-        _ = Strip(ref name, "before_") || Strip(ref name, "after_");
+        var before = Strip(ref name, "before_");
+        _ = before || Strip(ref name, "after_");
         if (name.EndsWith(".tmpl", StringComparison.Ordinal))
         {
             name = name[..^".tmpl".Length];
         }
 
-        return new ChezmoiScript(path, TargetDirectory(directory) + name, run);
+        return new ChezmoiScript(path, TargetDirectory(directory) + name, run) { Before = before };
     }
 
     private static bool Strip(ref string name, string prefix)

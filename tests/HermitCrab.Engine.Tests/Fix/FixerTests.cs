@@ -104,13 +104,14 @@ public sealed class FixerTests
     }
 
     [TestMethod]
-    [DataRow(".chezmoiscripts/run_onchange_after_install-packages.sh.tmpl", ".chezmoiscripts/install-packages.sh", ScriptRun.OnChange)]
-    [DataRow(".chezmoiscripts/run_once_before_setup.sh", ".chezmoiscripts/setup.sh", ScriptRun.Once)]
-    [DataRow("run_bootstrap.ps1", "bootstrap.ps1", ScriptRun.Always)]
-    [DataRow("private_dot_config/exact_tools/run_onchange_x.sh", ".config/tools/x.sh", ScriptRun.OnChange)]
-    public void A_scripts_source_path_gives_its_target_name_and_run_kind(string source, string target, ScriptRun run)
+    [DataRow(".chezmoiscripts/run_onchange_after_install-packages.sh.tmpl", ".chezmoiscripts/install-packages.sh", ScriptRun.OnChange, false)]
+    [DataRow(".chezmoiscripts/run_once_before_setup.sh", ".chezmoiscripts/setup.sh", ScriptRun.Once, true)]
+    [DataRow(".chezmoiscripts/run_before_prepare.sh", ".chezmoiscripts/prepare.sh", ScriptRun.Always, true)]
+    [DataRow("run_bootstrap.ps1", "bootstrap.ps1", ScriptRun.Always, false)]
+    [DataRow("private_dot_config/exact_tools/run_onchange_x.sh", ".config/tools/x.sh", ScriptRun.OnChange, false)]
+    public void A_scripts_source_path_gives_its_target_name_run_kind_and_whether_it_runs_before_the_files(string source, string target, ScriptRun run, bool before)
     {
-        ChezmoiScript.FromSourcePath(source).Should().Be(new ChezmoiScript(source, target, run));
+        ChezmoiScript.FromSourcePath(source).Should().Be(new ChezmoiScript(source, target, run) { Before = before });
     }
 
     [TestMethod]
@@ -201,25 +202,109 @@ public sealed class FixerTests
         }, "manual and ok items aren't fixable, so they're neither planned nor refused");
     }
 
+    private static readonly ItemResult Git =
+        Result(new SpecItem("git", ItemKind.Package) { Backend = PackageBackend.Brew }, ItemState.Missing, new NativeEntry("git"));
+
+    private static bool ApplyOf(CommandRequest c, string target) => Chezmoi(c, "apply") && c.Arguments.Contains(target);
+
+    /// <summary>chezmoi applies the targets it's named in path order and ignores after_ (chezmoi v2.73.3 and v2.75.0):
+    /// named with mise's config, mise's after_ install script ran first, found no config, and installed nothing. So the
+    /// files are one run and the scripts another, after it; each script's state is cleared just before its run.</summary>
     [TestMethod]
-    public async Task Apply_clears_each_scripts_state_then_runs_one_apply_over_every_target()
+    public async Task Apply_writes_the_files_first_then_clears_each_scripts_state_and_runs_the_scripts()
     {
         var transport = WithScripts(Target())
             .Expect(c => Chezmoi(c, "state", "delete"), Results.Ok())
+            .Expect(c => ApplyOf(c, "/home/tester/.zshrc"), Results.Ok("wrote .zshrc\n"))
             .Expect(c => Chezmoi(c, "apply"), Results.Ok("installed git\n"));
-        var git = Result(new SpecItem("git", ItemKind.Package) { Backend = PackageBackend.Brew }, ItemState.Missing, new NativeEntry("git"));
-        var zshrc = Result(new SpecItem(".zshrc", ItemKind.Dotfile) { Path = "~/.zshrc" }, ItemState.Drifted, new NativeEntry(".zshrc"));
         var fixer = new Fixer();
-        var plan = await fixer.PlanAsync([zshrc, git], Context(transport));
+        var plan = await fixer.PlanAsync([Git, Zshrc], Context(transport));
 
         var outcome = await fixer.ApplyAsync(plan, Context(transport));
 
-        outcome.Should().Be(new FixOutcome(true, "chezmoi apply finished.", "installed git"));
+        plan.Actions.Select(a => a.Target).Should().Equal(["/home/tester/.zshrc", "/home/tester/.chezmoiscripts/install-packages.sh"],
+            "the plan lists them in the order they run, so the commands shown are too");
+        outcome.Should().Be(new FixOutcome(true, "chezmoi apply finished.", "wrote .zshrc\ninstalled git"));
         var changes = transport.Calls.Where(c => Chezmoi(c, "state", "delete") || Chezmoi(c, "apply")).Select(c => c.Arguments.Skip(3)).ToList();
-        changes.Should().HaveCount(2);
-        changes[0].Should().Equal("state", "delete", "--bucket=entryState", "--key=/home/tester/.chezmoiscripts/install-packages.sh");
-        changes[1].Should().Equal("apply", "--force", "/home/tester/.zshrc", "/home/tester/.chezmoiscripts/install-packages.sh");
-        transport.Calls.Single(c => Chezmoi(c, "apply")).Timeout.Should().Be(Fixer.ApplyTimeout);
+        changes.Should().HaveCount(3);
+        changes[0].Should().Equal("apply", "--force", "/home/tester/.zshrc");
+        changes[1].Should().Equal("state", "delete", "--bucket=entryState", "--key=/home/tester/.chezmoiscripts/install-packages.sh");
+        changes[2].Should().Equal("apply", "--force", "/home/tester/.chezmoiscripts/install-packages.sh");
+        transport.Calls.Where(c => Chezmoi(c, "apply")).Should().OnlyContain(c => c.Timeout == Fixer.ApplyTimeout);
+        plan.Actions.SelectMany(a => Fixer.Commands(a, Context(transport))).Should().Equal(
+            "chezmoi --source /repo --no-tty apply --force /home/tester/.zshrc",
+            "chezmoi --source /repo --no-tty state delete --bucket=entryState --key=/home/tester/.chezmoiscripts/install-packages.sh",
+            "chezmoi --source /repo --no-tty apply --force /home/tester/.chezmoiscripts/install-packages.sh");
+    }
+
+    /// <summary>A failed files run stops the fix: the scripts don't run over files that weren't written, and their state
+    /// isn't cleared, so nothing counts as run that didn't.</summary>
+    [TestMethod]
+    public async Task A_failed_files_run_stops_before_the_scripts_and_their_state_is_left_alone()
+    {
+        var transport = WithScripts(Target())
+            .Expect(c => ApplyOf(c, "/home/tester/.zshrc"), Results.Fail("chezmoi: .zshrc: permission denied"))
+            .Expect(c => Chezmoi(c, "apply"), Results.Ok("installed git\n"));
+        var fixer = new Fixer();
+        var plan = await fixer.PlanAsync([Zshrc, Git], Context(transport));
+
+        var outcome = await fixer.ApplyAsync(plan, Context(transport));
+
+        outcome.Ok.Should().BeFalse();
+        outcome.Summary.Should().Be("chezmoi apply failed: chezmoi: .zshrc: permission denied");
+        outcome.Output.Should().Be("chezmoi: .zshrc: permission denied");
+        transport.Calls.Should().ContainSingle(c => Chezmoi(c, "apply"));
+        transport.Calls.Should().NotContain(c => Chezmoi(c, "state", "delete"));
+    }
+
+    /// <summary>A before_ script still runs before the files: its own run, first. Every run's output is kept.</summary>
+    [TestMethod]
+    public async Task A_before_script_runs_before_the_files_and_the_other_scripts_after_them()
+    {
+        var prepare = new SpecItem("prepare", ItemKind.Setting) { Check = "true", Apply = ".chezmoiscripts/run_onchange_before_prepare.sh" };
+        var transport = Target()
+            .Expect(c => Chezmoi(c, "managed"), Results.Ok(".chezmoiscripts/run_onchange_before_prepare.sh\n.chezmoiscripts/run_onchange_install-packages.sh\n"))
+            .Expect(c => Chezmoi(c, "state", "dump"), Results.Ok("{\"entryState\":{\"/home/tester/.chezmoiscripts/prepare.sh\":{},\"/home/tester/.chezmoiscripts/install-packages.sh\":{}}}"))
+            .WithFile("/repo/.chezmoiscripts/run_onchange_install-packages.sh", "#!/bin/sh\nbrew bundle --file=Brewfile --no-upgrade\n")
+            .WithFile("/repo/.chezmoiscripts/run_onchange_before_prepare.sh", "#!/bin/sh\necho prepare\n")
+            .Expect(c => Chezmoi(c, "state", "delete"), Results.Ok())
+            .Expect(c => ApplyOf(c, "/home/tester/.chezmoiscripts/prepare.sh"), Results.Ok("prepared\n"))
+            .Expect(c => ApplyOf(c, "/home/tester/.zshrc"), Results.Ok("wrote .zshrc\n"))
+            .Expect(c => Chezmoi(c, "apply"), Results.Ok("installed git\n"));
+        var fixer = new Fixer();
+        var plan = await fixer.PlanAsync([Git, Zshrc, Result(prepare, ItemState.Drifted)], Context(transport));
+
+        var outcome = await fixer.ApplyAsync(plan, Context(transport));
+
+        outcome.Output.Should().Be("prepared\nwrote .zshrc\ninstalled git");
+        transport.Calls.Where(c => Chezmoi(c, "state", "delete") || Chezmoi(c, "apply")).Select(c => string.Join(' ', c.Arguments.Skip(3))).Should().Equal(
+            "state delete --bucket=entryState --key=/home/tester/.chezmoiscripts/prepare.sh",
+            "apply --force /home/tester/.chezmoiscripts/prepare.sh",
+            "apply --force /home/tester/.zshrc",
+            "state delete --bucket=entryState --key=/home/tester/.chezmoiscripts/install-packages.sh",
+            "apply --force /home/tester/.chezmoiscripts/install-packages.sh");
+        plan.Actions.Select(a => a.Step).Should().Equal(FixStep.ScriptBeforeFiles, FixStep.File, FixStep.ScriptAfterFiles);
+    }
+
+    /// <summary>Only files, or only scripts (a before_ one among them), is one run, as it always was.</summary>
+    [TestMethod]
+    public async Task A_plan_of_only_files_or_only_scripts_is_one_run()
+    {
+        var gitconfig = Result(new SpecItem(".gitconfig", ItemKind.Dotfile) { Path = "~/.gitconfig" }, ItemState.Missing, new NativeEntry(".gitconfig"));
+        var files = Target().Expect(c => Chezmoi(c, "apply"), Results.Ok());
+        var fixer = new Fixer();
+        await fixer.ApplyAsync(await fixer.PlanAsync([Zshrc, gitconfig], Context(files)), Context(files));
+        files.Calls.Single(c => Chezmoi(c, "apply")).Arguments.Skip(3).Should().Equal("apply", "--force", "/home/tester/.zshrc", "/home/tester/.gitconfig");
+
+        var scripts = Target()
+            .Expect(c => Chezmoi(c, "managed"), Results.Ok(".chezmoiscripts/run_onchange_before_prepare.sh\n.chezmoiscripts/run_onchange_install-packages.sh\n"))
+            .Expect(c => Chezmoi(c, "state", "dump"), Results.Ok("{}"))
+            .WithFile("/repo/.chezmoiscripts/run_onchange_install-packages.sh", "#!/bin/sh\nbrew bundle --file=Brewfile --no-upgrade\n")
+            .Expect(c => Chezmoi(c, "apply"), Results.Ok());
+        var prepare = new SpecItem("prepare", ItemKind.Setting) { Check = "true", Apply = ".chezmoiscripts/run_onchange_before_prepare.sh" };
+        await fixer.ApplyAsync(await fixer.PlanAsync([Git, Result(prepare, ItemState.Drifted)], Context(scripts)), Context(scripts));
+        scripts.Calls.Single(c => Chezmoi(c, "apply")).Arguments.Skip(3).Should().Equal(
+            "apply", "--force", "/home/tester/.chezmoiscripts/prepare.sh", "/home/tester/.chezmoiscripts/install-packages.sh");
     }
 
     [TestMethod]
@@ -289,9 +374,9 @@ public sealed class FixerTests
 
         plan.Refused.Should().BeEmpty();
         plan.Actions.Select(a => (a.Description, a.Target)).Should().Equal(
-            ("Re-run .chezmoiscripts/run_onchange_after_install-mise-tools.sh.tmpl", "/home/tester/.chezmoiscripts/install-mise-tools.sh"),
-            ("Write ~/.config/mise/config.toml from the source where it differs, replacing any edits made on disk", "/home/tester/.config/mise/config.toml"));
-        plan.Actions[0].ClearState.Should().Equal(("entryState", "/home/tester/.chezmoiscripts/install-mise-tools.sh"));
+            ("Write ~/.config/mise/config.toml from the source where it differs, replacing any edits made on disk", "/home/tester/.config/mise/config.toml"),
+            ("Re-run .chezmoiscripts/run_onchange_after_install-mise-tools.sh.tmpl", "/home/tester/.chezmoiscripts/install-mise-tools.sh"));
+        plan.Actions[1].ClearState.Should().Equal(("entryState", "/home/tester/.chezmoiscripts/install-mise-tools.sh"));
         plan.Actions.Should().OnlyContain(a => a.Items.Select(i => i.Id).SequenceEqual(new[] { "node", "go" }));
 
         var windows = WithMiseScripts(Target())
@@ -299,7 +384,7 @@ public sealed class FixerTests
             .WithFile(@"/repo\.chezmoiscripts\run_onchange_after_install-mise-tools.ps1.tmpl", RepoSetup.MiseWindowsScript);
         windows.Target = windows.Target with { Os = TargetOs.Windows };   // which reads the scripts at Windows paths
         var onWindows = await new Fixer().PlanAsync([MiseTool("node", ItemState.Missing)], Context(windows));
-        onWindows.Actions[0].Description.Should().Be("Re-run .chezmoiscripts/run_onchange_after_install-mise-tools.ps1.tmpl");
+        onWindows.Actions[1].Description.Should().Be("Re-run .chezmoiscripts/run_onchange_after_install-mise-tools.ps1.tmpl");
     }
 
     [TestMethod]
@@ -315,7 +400,7 @@ public sealed class FixerTests
     [TestMethod]
     public async Task Preview_shows_what_writing_mises_config_would_change()
     {
-        var transport = WithMiseScripts(Target()).Expect(c => Chezmoi(c, "apply"), Results.Ok("diff\n"));
+        var transport = WithMiseScripts(Target()).WithFolder("/home/tester/.config/mise").Expect(c => Chezmoi(c, "apply"), Results.Ok("diff\n"));
         var fixer = new Fixer();
         var plan = await fixer.PlanAsync([MiseTool("node", ItemState.Missing)], Context(transport));
 
@@ -323,5 +408,79 @@ public sealed class FixerTests
 
         transport.Calls.Single(c => Chezmoi(c, "apply")).Arguments.Skip(3).Should().Equal(
             "apply", "--dry-run", "--verbose", "--force", "/home/tester/.config/mise/config.toml");
+    }
+
+    /// <summary>chezmoi doesn't create a missing parent of a target it's named, and the apply fails ("open
+    /// C:/Users/…/.config/mise/config.toml: The system cannot find the path specified"). So every apply that names targets
+    /// names the missing folders too, outermost first, without recursion: the folder itself, not everything the source
+    /// has in it. The shown commands, the apply and the dry run all say the same.</summary>
+    [TestMethod]
+    public async Task A_dotfile_whose_folders_are_missing_names_them_first_without_recursion()
+    {
+        var transport = Target()
+            .Expect(c => Chezmoi(c, "apply", "--dry-run"), Results.Ok("diff\n"))
+            .Expect(c => Chezmoi(c, "apply"), Results.Ok());
+        var gitConfig = Result(new SpecItem(".config/git/config", ItemKind.Dotfile) { Path = "~/.config/git/config" }, ItemState.Missing, new NativeEntry(".config/git/config"));
+        var fixer = new Fixer();
+        var plan = await fixer.PlanAsync([gitConfig, Zshrc], Context(transport));
+
+        plan.Actions[0].Folders.Should().Equal("/home/tester/.config", "/home/tester/.config/git");
+        plan.Actions[1].Folders.Should().BeEmpty("the home folder itself is never named");
+        Fixer.Commands(plan.Actions[0], Context(transport)).Should().Equal(
+            "chezmoi --source /repo --no-tty apply --force --recursive=false /home/tester/.config /home/tester/.config/git /home/tester/.config/git/config");
+        Fixer.Commands(plan.Actions[1], Context(transport)).Should().Equal("chezmoi --source /repo --no-tty apply --force /home/tester/.zshrc");
+
+        await fixer.PreviewAsync(plan, Context(transport));
+        (await fixer.ApplyAsync(plan, Context(transport))).Ok.Should().BeTrue();
+
+        var applies = transport.Calls.Where(c => Chezmoi(c, "apply")).Select(c => c.Arguments.Skip(3).ToList()).ToList();
+        applies.Should().HaveCount(2);
+        applies[0].Should().Equal("apply", "--dry-run", "--verbose", "--force", "--recursive=false",
+            "/home/tester/.config", "/home/tester/.config/git", "/home/tester/.config/git/config", "/home/tester/.zshrc");
+        applies[1].Should().Equal("apply", "--force", "--recursive=false",
+            "/home/tester/.config", "/home/tester/.config/git", "/home/tester/.config/git/config", "/home/tester/.zshrc");
+    }
+
+    /// <summary>Only a folder that isn't there at all is named. Naming one that is there would apply it: a symlinked
+    /// ~/.config would become a plain folder, and a private_ folder's permissions would change. So the search stops at
+    /// anything there, a link included, and never follows it; with every folder there, the apply is what it always was.</summary>
+    [TestMethod]
+    [DataRow("link", "/home/tester/.config", new[] { "/home/tester/.config/mise" })]
+    [DataRow("link", "/home/tester/.config/mise", new string[0])]
+    [DataRow("folder", "/home/tester/.config", new[] { "/home/tester/.config/mise" })]
+    [DataRow("folder", "/home/tester/.config/mise", new string[0])]
+    [DataRow("file", "/home/tester/.config", new[] { "/home/tester/.config/mise" })]
+    public async Task Only_a_folder_that_isnt_there_at_all_is_named(string kind, string path, string[] named)
+    {
+        var transport = WithMiseScripts(Target());
+        _ = kind switch
+        {
+            "link" => transport.WithLink(path),
+            "folder" => transport.WithFolder(path),
+            _ => transport.WithFile(path, ""),
+        };
+
+        var plan = await new Fixer().PlanAsync([MiseTool("node", ItemState.Missing)], Context(transport));
+
+        var config = plan.Actions.Single(a => a.Target == "/home/tester/.config/mise/config.toml");
+        config.Folders.Should().Equal(named);
+        Fixer.Commands(config, Context(transport)).Single().Should().Be(named.Length == 0
+            ? "chezmoi --source /repo --no-tty apply --force /home/tester/.config/mise/config.toml"
+            : $"chezmoi --source /repo --no-tty apply --force --recursive=false {string.Join(' ', named)} /home/tester/.config/mise/config.toml");
+        plan.Actions.Single(a => a.Target != config.Target).Folders.Should().BeEmpty("a script's target isn't a file in a folder: ~/.chezmoiscripts is never made");
+    }
+
+    [TestMethod]
+    public async Task On_windows_the_missing_folders_are_windows_paths()
+    {
+        var transport = Target();
+        transport.Target = transport.Target with { Os = TargetOs.Windows, HomeDirectory = @"C:\Users\tester" };
+        transport.WithFolder(@"C:\Users\tester\.config");
+        var miseConfig = Result(new SpecItem(".config/mise/config.toml", ItemKind.Dotfile), ItemState.Missing, new NativeEntry(".config/mise/config.toml"));
+
+        var plan = await new Fixer().PlanAsync([miseConfig], Context(transport));
+
+        Fixer.Commands(plan.Actions.Single(), Context(transport)).Should().Equal(
+            @"chezmoi --source /repo --no-tty apply --force --recursive=false C:\Users\tester\.config\mise C:\Users\tester\.config\mise\config.toml");
     }
 }

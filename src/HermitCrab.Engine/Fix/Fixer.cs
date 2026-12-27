@@ -23,6 +23,31 @@ public sealed record FixAction(
     /// <summary>Files to write in the source repo before chezmoi runs, by full path: a script HermitCrab writes that the
     /// repo doesn't have yet. The description says so, and the files are left uncommitted.</summary>
     public IReadOnlyList<(string Path, string Text)> Writes { get; init; } = [];
+
+    /// <summary>The folders above a file's <see cref="Target"/> that aren't in the home folder yet, outermost first, by full
+    /// path. chezmoi doesn't create a missing parent of a target it's given, so the apply names them too (see
+    /// <see cref="Fixer.MissingFoldersAsync"/>).</summary>
+    public IReadOnlyList<string> Folders { get; init; } = [];
+
+    /// <summary>Which of the fix's chezmoi runs applies <see cref="Target"/>: a file, unless it's a script.</summary>
+    public FixStep Step { get; init; }
+}
+
+/// <summary>When a fix applies an action's target, in this order. chezmoi applies the targets it's named in path order
+/// and ignores a script's <c>before_</c> and <c>after_</c> (chezmoi v2.73.3 and v2.75.0), and
+/// <c>~/.chezmoiscripts/…</c> sorts before <c>~/.config/…</c>: named together, mise's <c>after_</c> install script ran
+/// before mise's config was written, so <c>mise install</c> found nothing to install. So a plan with files and scripts
+/// is applied in separate runs, one per step.</summary>
+public enum FixStep
+{
+    /// <summary>A <c>before_</c> script, run before the files are written.</summary>
+    ScriptBeforeFiles = -1,
+
+    /// <summary>A dotfile or mise's config.</summary>
+    File = 0,
+
+    /// <summary>Any other script, run once the files are written.</summary>
+    ScriptAfterFiles = 1,
 }
 
 /// <summary>What a fix will do, and what it can't fix and why.</summary>
@@ -56,7 +81,8 @@ public sealed record FixOutcome(bool Ok, string Summary, string Output)
 /// Turns drifted and missing items into <c>chezmoi apply</c> runs. HermitCrab never writes a dotfile or installs
 /// a package itself; every fix goes through chezmoi:
 /// <list type="bullet">
-/// <item>A dotfile: <c>chezmoi apply ~/path</c> for that file.</item>
+/// <item>A dotfile: <c>chezmoi apply ~/path</c> for that file. When folders above it aren't in the home folder yet, they're
+/// named first, with <c>--recursive=false</c> (<see cref="FixAction.Folders"/>); so is mise's config's.</item>
 /// <item>A setting: the chezmoi script its <c>apply</c> names, by source path.</item>
 /// <item>A package: the scripts in the source repo that mention <c>brew bundle</c>, <c>winget configure</c> or
 /// <c>mise install</c>; for mise, its config file too.</item>
@@ -67,6 +93,9 @@ public sealed record FixOutcome(bool Ok, string Summary, string Output)
 /// when it isn't there, since it reads every folder from the spec and a spec written by hand has no other way to get it.
 /// Dropbox's folder is refused with the steps: only Dropbox moves it.</item>
 /// </list>
+/// A plan with both files and scripts is applied in separate chezmoi runs, <c>before_</c> scripts, then the files, then
+/// the other scripts, since chezmoi doesn't keep that order among targets it's named (<see cref="FixStep"/>); the plan's
+/// actions are listed in that order.
 /// A script whose contents haven't changed won't run again on its own, so its state entry is deleted first.
 /// Which bucket holds it depends on the script (see docs/how-it-works.md); the mechanism was tested against
 /// chezmoi v2.73.3, and the recordings are in tests/…/Fixtures/chezmoi.
@@ -124,7 +153,10 @@ public sealed class Fixer
                         : $"Overwrite ~/{entry.Id} with the source version, replacing the edits made on disk",
                     BackendResults.Combine(context.Target.HomeDirectory, entry.Id, context.Target),
                     [],
-                    [dotfile.Item]));
+                    [dotfile.Item])
+                {
+                    Folders = await MissingFoldersAsync(entry.Id, context, ct).ConfigureAwait(false),
+                });
             }
             else
             {
@@ -149,7 +181,8 @@ public sealed class Fixer
             refused.Add(Refuse(other, "Only a person can fix this."));
         }
 
-        return new FixPlan(Merge(actions), refused);
+        // In the order the runs apply them, so every list of the plan's commands is in the order they run.
+        return new FixPlan([.. Merge(actions).OrderBy(a => a.Step)], refused);
     }
 
     /// <summary>What applying the plan would change in the dotfiles, without changing anything:
@@ -161,13 +194,13 @@ public sealed class Fixer
         var miseConfig = BackendResults.Combine(context.Target.HomeDirectory, MiseConfigParser.TargetPath, context.Target);
         var files = plan.Actions
             .Where(a => a.ClearState.Count == 0 && (a.Items.All(i => i.Kind == ItemKind.Dotfile) || a.Target == miseConfig))
-            .Select(a => a.Target).ToList();
+            .ToList();
         if (files.Count == 0)
         {
             return "";
         }
 
-        var run = await RunAsync(context, ["apply", "--dry-run", "--verbose", "--force", .. files], QueryTimeout, ct).ConfigureAwait(false);
+        var run = await RunAsync(context, ["apply", "--dry-run", "--verbose", "--force", .. TargetArguments(files)], QueryTimeout, ct).ConfigureAwait(false);
         // The user's own files, so printable but not redacted, as the TUI's fix confirmation and Log show it.
         return run.Ok ? ToolText.Printable(run.Stdout) : $"(chezmoi couldn't preview the change: {BackendResults.FirstLine(run.Message("no output"))})";
     }
@@ -182,10 +215,11 @@ public sealed class Fixer
         return $"Only Dropbox moves its folder. In Dropbox, open Settings › Sync › Dropbox folder location › Move, and choose {parent}: Dropbox puts its folder inside it, as {normalized}. If Dropbox isn't signed in here yet, sign in first.";
     }
 
-    /// <summary>Apply the plan: write the scripts it adds to the repo, delete each script's state entry, then one
-    /// <c>chezmoi apply</c> over every target.
+    /// <summary>Apply the plan: write the scripts it adds to the repo, then each of its runs (<see cref="Runs"/>) in turn:
+    /// delete the run's scripts' state entries, then one <c>chezmoi apply</c> over its targets. It stops at the first run
+    /// that fails, so the scripts never run over files that weren't written, and their state is left as it was.
     /// Re-check the items afterwards; this only reports whether chezmoi itself succeeded. <c>onOutputLine</c> gets
-    /// each line chezmoi (and the scripts it runs) prints, as it arrives.</summary>
+    /// each line chezmoi (and the scripts it runs) prints, as it arrives; the outcome's output is every run's.</summary>
     public async Task<FixOutcome> ApplyAsync(FixPlan plan, CheckContext context, Action<string>? onOutputLine = null, CancellationToken ct = default)
     {
         if (plan.IsEmpty)
@@ -193,23 +227,15 @@ public sealed class Fixer
             return new FixOutcome(true, "Nothing to apply.", "");
         }
 
-        if (await ClearStateAsync(plan, context, ct).ConfigureAwait(false) is { } failed)
-        {
-            return failed;
-        }
-
         // --force: chezmoi otherwise stops to ask before overwriting a file edited by hand, and with no terminal
         // the question hits end-of-input and the whole apply fails. The user has already confirmed this plan,
         // whose descriptions say which files get overwritten, so HermitCrab's confirmation stands in for chezmoi's.
-        var apply = await RunAsync(context, ApplyArguments(plan.Actions.Select(a => a.Target).Distinct()), ApplyTimeout, ct, onOutputLine).ConfigureAwait(false);
-        var output = string.Join('\n', new[] { apply.Stdout.Trim(), apply.Stderr.Trim() }.Where(s => s.Length > 0));
-        return apply.Ok
-            ? new FixOutcome(true, "chezmoi apply finished.", output)
-            : new FixOutcome(false,
-                apply.Failure == CliFailure.ExitCode
-                    ? $"chezmoi apply failed: {BackendResults.FirstLine(apply.Message("no output"))}"
-                    : BackendResults.Why(apply, "chezmoi"),
-                output);
+        return await ApplyRunsAsync(plan, context, Runs(plan.Actions), ApplyArguments,
+            arguments => RunAsync(context, arguments, ApplyTimeout, ct, onOutputLine),
+            apply => apply.Failure == CliFailure.ExitCode
+                ? $"chezmoi apply failed: {BackendResults.FirstLine(apply.Message("no output"))}"
+                : BackendResults.Why(apply, "chezmoi"),
+            ct).ConfigureAwait(false);
     }
 
     /// <summary>Apply everything, with the terminal: clear the state of the plan's scripts, so the drifted and missing
@@ -223,7 +249,7 @@ public sealed class Fixer
     {
         string[] tty = terminal ? [] : ["--no-tty"];
         string[] force = overwrite ? ["--force"] : [];
-        return ApplyWithTerminalAsync(plan, context, [.. tty, "apply", .. force], ct);
+        return ApplyWithTerminalAsync(plan, context, [plan.Actions], _ => [.. tty, "apply", .. force], ct);
     }
 
     // Package prerequisites use setup's overwrite and terminal policy, even if the plan includes mise's config.
@@ -233,7 +259,7 @@ public sealed class Fixer
         string[] force = overwrite ? ["--force"] : [];
         return plan.IsEmpty
             ? Task.FromResult(new FixOutcome(true, "Nothing to install.", ""))
-            : ApplyWithTerminalAsync(plan, context, [.. tty, "apply", .. force, .. plan.Actions.Select(a => a.Target)], ct);
+            : ApplyWithTerminalAsync(plan, context, Runs(plan.Actions), run => [.. tty, "apply", .. force, .. TargetArguments(run)], ct);
     }
 
     /// <summary>Apply the plan as <see cref="ApplyAsync"/> does, with the terminal: chezmoi's and the scripts' output goes
@@ -244,34 +270,70 @@ public sealed class Fixer
         FixPlan plan, CheckContext context, CancellationToken ct = default, IReadOnlyDictionary<string, string>? environment = null) =>
         plan.IsEmpty
             ? Task.FromResult(new FixOutcome(true, "Nothing to apply.", ""))
-            : ApplyWithTerminalAsync(plan, context, ApplyArguments(plan.Actions.Select(a => a.Target).Distinct()), ct, environment);
+            : ApplyWithTerminalAsync(plan, context, Runs(plan.Actions), ApplyArguments, ct, environment);
 
-    // Clear the plan's scripts' state, then run chezmoi with the terminal: its output and any prompt are the person's, so
-    // only the exit code comes back.
-    private static async Task<FixOutcome> ApplyWithTerminalAsync(
-        FixPlan plan, CheckContext context, string[] arguments, CancellationToken ct, IReadOnlyDictionary<string, string>? environment = null)
+    // The runs as ApplyRunsAsync makes them, with the terminal: chezmoi's output and any prompt are the person's, so only
+    // the exit code comes back.
+    private static Task<FixOutcome> ApplyWithTerminalAsync(
+        FixPlan plan, CheckContext context, IReadOnlyList<IReadOnlyList<FixAction>> runs, Func<IReadOnlyList<FixAction>, string[]> arguments,
+        CancellationToken ct, IReadOnlyDictionary<string, string>? environment = null) =>
+        ApplyRunsAsync(plan, context, runs, arguments,
+            args => ToolLocator.RunAsync(context.Transport, ToolLocator.Chezmoi(context.Target), exe =>
+                new CommandRequest(exe, ["--source", context.SourceDirectory, .. args])
+                {
+                    Timeout = ApplyTimeout,
+                    Interactive = true,
+                    Environment = environment,
+                }, ct),
+            apply => apply.Failure == CliFailure.ExitCode
+                ? $"chezmoi apply failed (exit code {apply.ExitCode}); what it said is above."
+                : BackendResults.Why(apply, "chezmoi"),
+            ct);
+
+    /// <summary>The chezmoi runs that apply <paramref name="actions"/>, in order: <c>before_</c> scripts, then the files,
+    /// then the other scripts (<see cref="FixStep"/>). One run when they're all files or all scripts.</summary>
+    internal static IReadOnlyList<IReadOnlyList<FixAction>> Runs(IReadOnlyList<FixAction> actions) =>
+        actions.All(a => a.Step == FixStep.File) || actions.All(a => a.Step != FixStep.File)
+            ? [actions]
+            : [.. actions.GroupBy(a => a.Step).OrderBy(g => g.Key).Select(g => (IReadOnlyList<FixAction>)[.. g])];
+
+    // Write the scripts the plan adds to the repo, then each run in turn: delete its scripts' state entries, so chezmoi
+    // runs them again, then apply its targets. Stops at the first run that fails, with what every run so far printed: a
+    // later run's scripts then keep the state they had, so nothing counts as run that didn't run.
+    private static async Task<FixOutcome> ApplyRunsAsync(
+        FixPlan plan, CheckContext context, IReadOnlyList<IReadOnlyList<FixAction>> runs, Func<IReadOnlyList<FixAction>, string[]> arguments,
+        Func<string[], Task<CliResult>> chezmoi, Func<CliResult, string> failure, CancellationToken ct)
     {
-        if (await ClearStateAsync(plan, context, ct).ConfigureAwait(false) is { } failed)
+        if (await WriteScriptsAsync(plan, context, ct).ConfigureAwait(false) is { } notWritten)
         {
-            return failed;
+            return notWritten;
         }
 
-        var apply = await ToolLocator.RunAsync(context.Transport, ToolLocator.Chezmoi(context.Target), exe =>
-            new CommandRequest(exe, ["--source", context.SourceDirectory, .. arguments])
+        var output = new List<string>();
+        string Output() => string.Join('\n', output.Where(s => s.Length > 0));
+        foreach (var run in runs)
+        {
+            if (await ClearStateAsync(run, context, ct).ConfigureAwait(false) is { } notCleared)
             {
-                Timeout = ApplyTimeout,
-                Interactive = true,
-                Environment = environment,
-            }, ct).ConfigureAwait(false);
-        return apply.Ok
-            ? new FixOutcome(true, "chezmoi apply finished.", "")
-            : new FixOutcome(false,
-                apply.Failure == CliFailure.ExitCode ? $"chezmoi apply failed (exit code {apply.ExitCode}); what it said is above." : BackendResults.Why(apply, "chezmoi"),
-                "");
+                output.Add(notCleared.Output);
+                return notCleared with { Output = Output() };
+            }
+
+            var apply = await chezmoi(arguments(run)).ConfigureAwait(false);
+            output.Add(apply.Stdout.Trim());
+            output.Add(apply.Stderr.Trim());
+            if (!apply.Ok)
+            {
+                return new FixOutcome(false, failure(apply), Output());
+            }
+        }
+
+        return new FixOutcome(true, "chezmoi apply finished.", Output());
     }
 
     /// <summary>The chezmoi commands applying <paramref name="action"/> alone runs, as a person would type them: the state
-    /// deletions, then the apply. Built from the same arguments <see cref="ApplyAsync"/> passes. None for an action that
+    /// deletions, then the apply. Built from the same arguments <see cref="ApplyAsync"/> passes; a plan's actions are in the
+    /// order its runs apply them, so its actions' commands, one after another, are in the order they run. None for an action that
     /// first writes a script into the repo: without that file, its apply would do nothing, and its description says what
     /// the fix writes.</summary>
     public static IReadOnlyList<string> Commands(FixAction action, CheckContext context)
@@ -282,10 +344,59 @@ public sealed class Fixer
         }
 
         string Line(string[] args) => string.Join(' ', new[] { "chezmoi", "--source", context.SourceDirectory, "--no-tty" }.Concat(args).Select(w => ShellWord(w, context.Target.Os)));
-        return [.. action.ClearState.Select(c => Line(ClearArguments(c.Bucket, c.Key))), Line(ApplyArguments([action.Target]))];
+        return [.. action.ClearState.Select(c => Line(ClearArguments(c.Bucket, c.Key))), Line(ApplyArguments([action]))];
     }
 
-    private static string[] ApplyArguments(IEnumerable<string> targets) => ["apply", "--force", .. targets];
+    private static string[] ApplyArguments(IEnumerable<FixAction> actions) => ["apply", "--force", .. TargetArguments(actions)];
+
+    // The targets to name, after any missing folders above them. chezmoi doesn't create a target's missing parent (it fails
+    // with "no such file or directory"), so those folders are named too, with --recursive=false: that applies only the
+    // folder itself, not everything the source has in it. Never --parent-dirs: that also applies every parent that IS
+    // there, replacing a symlinked ~/.config with a plain folder and changing a private_ folder's permissions, and
+    // chezmoi before v2.53.0 doesn't know it. Every target named is a file, a symlink or a script, which recursion doesn't
+    // touch, and a fix whose folders are all there passes exactly what it did before.
+    private static string[] TargetArguments(IEnumerable<FixAction> actions)
+    {
+        var list = actions.ToList();
+        var folders = list.SelectMany(a => a.Folders).Distinct(StringComparer.Ordinal).ToList();
+        var targets = list.Select(a => a.Target).Distinct(StringComparer.Ordinal);
+        return folders.Count == 0 ? [.. targets] : ["--recursive=false", .. folders, .. targets];
+    }
+
+    /// <summary>The folders above <paramref name="relativePath"/> (under the home folder, forward slashes) that aren't there,
+    /// outermost first, as full paths. The search stops at the first one that is there in any form: a folder, a file, or a
+    /// link (a symlink or junction, never followed), so only a folder that is really missing is ever named. Empty when the
+    /// transport can't say.</summary>
+    internal static async Task<IReadOnlyList<string>> MissingFoldersAsync(string relativePath, CheckContext context, CancellationToken ct)
+    {
+        var folders = new List<string>();
+        var parts = relativePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        for (var depth = parts.Length - 1; depth > 0; depth--)
+        {
+            var folder = BackendResults.Combine(context.Target.HomeDirectory, string.Join('/', parts[..depth]), context.Target);
+            PathKind kind;
+            try
+            {
+                kind = await context.Transport.GetPathKindAsync(folder, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is NotSupportedException or IOException or UnauthorizedAccessException)
+            {
+                break;
+            }
+
+            if (kind != PathKind.None)
+            {
+                break;
+            }
+
+            folders.Insert(0, folder);
+        }
+
+        return folders;
+    }
+
+    /// <summary>Which run applies <paramref name="script"/>'s target.</summary>
+    internal static FixStep StepOf(ChezmoiScript script) => script.Before ? FixStep.ScriptBeforeFiles : FixStep.ScriptAfterFiles;
 
     private static string[] ClearArguments(string bucket, string key) => ["state", "delete", $"--bucket={bucket}", $"--key={key}"];
 
@@ -295,9 +406,8 @@ public sealed class Fixer
         : os == TargetOs.Windows ? $"'{word.Replace("'", "''", StringComparison.Ordinal)}'"
         : ShellQuote(word);
 
-    // Write the scripts the plan adds to the repo, then delete each script's state entry, so chezmoi runs it again. Null
-    // when that worked.
-    private static async Task<FixOutcome?> ClearStateAsync(FixPlan plan, CheckContext context, CancellationToken ct)
+    // Write the scripts the plan adds to the repo. Null when that worked.
+    private static async Task<FixOutcome?> WriteScriptsAsync(FixPlan plan, CheckContext context, CancellationToken ct)
     {
         foreach (var (path, text) in plan.Actions.SelectMany(a => a.Writes).DistinctBy(w => w.Path))
         {
@@ -315,7 +425,13 @@ public sealed class Fixer
             }
         }
 
-        foreach (var (bucket, key) in plan.Actions.SelectMany(a => a.ClearState).Distinct())
+        return null;
+    }
+
+    // Delete the state entry of each of the run's scripts, so chezmoi runs it again. Null when that worked.
+    private static async Task<FixOutcome?> ClearStateAsync(IEnumerable<FixAction> run, CheckContext context, CancellationToken ct)
+    {
+        foreach (var (bucket, key) in run.SelectMany(a => a.ClearState).Distinct())
         {
             var cleared = await RunAsync(context, ClearArguments(bucket, key), QueryTimeout, ct).ConfigureAwait(false);
             if (!cleared.Ok)
@@ -356,7 +472,10 @@ public sealed class Fixer
             $"Re-run {script.SourcePath}",
             BackendResults.Combine(context.Target.HomeDirectory, script.TargetName, context.Target),
             state.ToClear(script),
-            [item]);
+            [item])
+        {
+            Step = StepOf(script),
+        };
 
         foreach (var setting in scripted.Where(r => r.Item.Kind == ItemKind.Setting))
         {
@@ -415,6 +534,7 @@ public sealed class Fixer
                     [.. folders.Select(f => f.Item)])
                 {
                     Writes = [(BackendResults.Combine(context.SourceDirectory, WindowsFolders.SourcePath, context.Target), WindowsFolders.Script())],
+                    Step = StepOf(ChezmoiScript.FromSourcePath(WindowsFolders.SourcePath)!),
                 });
             }
         }
@@ -517,7 +637,10 @@ public sealed class Fixer
                     $"Write ~/{MiseConfigParser.TargetPath} from the source where it differs, replacing any edits made on disk",
                     BackendResults.Combine(context.Target.HomeDirectory, MiseConfigParser.TargetPath, context.Target),
                     [],
-                    [package.Item]));
+                    [package.Item])
+                {
+                    Folders = await MissingFoldersAsync(MiseConfigParser.TargetPath, context, ct).ConfigureAwait(false),
+                });
             }
         }
     }
@@ -531,6 +654,7 @@ public sealed class Fixer
                 ClearState = [.. g.SelectMany(a => a.ClearState).Distinct()],
                 Items = [.. g.SelectMany(a => a.Items).Distinct()],
                 Writes = [.. g.SelectMany(a => a.Writes).DistinctBy(w => w.Path)],
+                Folders = [.. g.SelectMany(a => a.Folders).Distinct(StringComparer.Ordinal)],
             })];
 
     /// <summary>What re-runs <paramref name="script"/> from a terminal, where its installer can ask for a password: the

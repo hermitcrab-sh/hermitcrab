@@ -144,8 +144,8 @@ public sealed class ToolchainFixerTests
 
         plan.Refused.Should().BeEmpty();
         plan.Actions.Select(a => a.Target).Should().Equal(
-            "/Users/tester/.chezmoiscripts/install-mise-tools.sh",
-            "/Users/tester/.config/mise/config.toml");
+            "/Users/tester/.config/mise/config.toml",
+            "/Users/tester/.chezmoiscripts/install-mise-tools.sh");
     }
 
     [TestMethod]
