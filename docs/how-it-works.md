@@ -659,9 +659,77 @@ Every file is worked out and read back before any is written, as the other adds 
   whose apps are mostly MSIX and install only while someone is signed in at the desktop, or from any source but
   `winget`'s, which the configuration installs from. Each says so as soon as it's picked.
 
-A result is one package for one package manager. Adding the same app for several OSes at once (the cask `firefox` with
-WinGet's `Mozilla.Firefox`) isn't built yet; the search hands back each source's results separately so that pairing can be
-added on top.
+### Adding a list of packages
+
+Someone who knows what they want can give the Add screen a list instead of one query: `+` on the Package kind opens it,
+and so does typing a comma into the search or pasting lines into it. The names are separated by commas or new lines,
+never spaces, since a name can have them (`visual studio code`). A line with a comma is read as a sentence lists things:
+its last name may follow a separate `and` or `&`, with or without a comma before it (`chrome, ripgrep, node and task`),
+and a full stop at the end of the line goes, while dots inside a name (`Google.Chrome`) stay. A name on a line of its
+own is kept whole, since an app's name can have `and` or `&` in it, and only a separate word counts (`pandoc` is
+untouched). Blank entries, list bullets (`-`, `*`, `•`, `1.`, `[ ]`), quotes and repeats (compared without case, spaces
+or hyphens) are dropped. The text is untrusted: a paste on the Add screen has its escape sequences and control
+characters taken out before it's shown, each name again before it's searched, and a leading `-` goes too. In the list's
+box ↵ is a new line, so a terminal that sends a paste as keys (no bracketed paste) still gives the whole list; ⇥
+searches. At most 100 names are searched.
+
+```mermaid
+graph LR
+  L[names: commas or lines] --> S["each searched in every source, 3 names at once"]
+  S --> C{clear match?}
+  C -->|yes| R[ready]
+  C -->|no| N[needs a choice / not found]
+  R --> V["review: refused? already listed? same as another name?"]
+  N --> V
+  V --> A["a: one write for every ready row"]
+```
+
+**Matching.** Each name is searched as a query is, in every source at once, with at most three names searching at a time
+(`winget search` is a process a query); the review shows how many are done, and esc stops the rest, which stay as "not
+searched" for ↵ to search again. A name's match is picked for the person only when it's clear
+(`PackageMatcher.ClearMatch`):
+
+- a result is an *exact* match when the name is its id, its own name or another of its names (an alias, an old name), with
+  case, spaces, hyphens and underscores not counting, so `Visual Studio Code` is `visual-studio-code`; a tap's formula
+  counts by its short name, and a WinGet id by what follows the publisher (`Google.Chrome` for `chrome`);
+- exactly one exact match from this OS's package manager (Homebrew, WinGet), and none from mise's, is clear;
+- one from this OS's package manager and one from mise's is clear only when something shows they're the same project
+  (`PackageMatcher.SameProject`). A shared name isn't enough: Homebrew's `task` is Taskwarrior and mise's is go-task, and
+  `air`, `nu`, `grok` and `coreutils` differ the same way. What counts is a repository both name
+  (`PackageMatcher.Repositories`): for Homebrew, the GitHub or GitLab repository in the formula's homepage or source
+  download (kept in HermitCrab's copy of the index for this), for mise, the one its `aqua:`, `ubi:`, `github:`,
+  `gitlab:` or `go:` backend installs from. On Windows, `winget search` gives no homepage, so a WinGet id's publisher
+  being the repository's owner counts (`sharkdp.bat`, `jqlang.jq`). mise's own tools (a `core:` backend: `node`,
+  `python`, `go`) are the language they're named for. Descriptions don't count: different tools can be described alike.
+  When it's clear, this OS's package manager's is the one picked and mise's stays offered; when it isn't, both are offered
+  and the review says why;
+- with none from this OS's package manager, exactly one exact match from mise's is clear;
+- when any source failed or timed out for a name, nothing is clear for it: the one that didn't answer may have had another
+  match. A source that isn't on the machine (WinGet on a Mac) doesn't count against it;
+- anything else needs a choice: no exact match (`chrome` only appears in the `google-chrome` cask's name) or more than one
+  (a formula and a cask both answering to `docker`). Picking a doubtful match would install the wrong software.
+
+**Review.** One screen lists every name with its match, its source and its state: ready, needs a choice (↵ shows what
+was found, exact matches first, with the highlighted one in full under them as the search shows its results: name,
+source, version and installs, the description over two lines, and the page, which ^o opens), already listed (by the same
+rule as one package, for the file chosen), refused (the reason is under the rows), not found (e edits the name and
+searches again), the same package as an earlier name (it's added once), or skipped (x, and x again brings it back). Who
+they're for is chosen once, from the For choices of this OS's package manager; each package then goes to its own package
+manager's file for that choice, and mise's config, which has no profile files, is every machine's whichever is chosen.
+`a` adds every ready row; the rest are left out, and the confirmation names them. A list has no Setup stage or note: a
+package that needs one is added on its own. A stage or note already typed on the form when the list opens isn't applied
+to the list's packages; the list says so, and they stay on the form for esc.
+
+**Writing.** Adding one package and adding a list are the same call, `RepoActions.AddPackagesAsync`, which takes any mix
+of package managers and files (`PackageAddition`: a search result and its destination). Every addition is checked first
+(the refusals above, a mise version, the same package twice, a stage its `hermitcrab.yaml` item already has otherwise),
+then every file is worked out on top of the ones before it (the second mise tool goes into the config the first one
+created) and read back, then each staged package is checked against its file as the whole batch leaves it, and only then
+is anything written. So one that fails, even the last, leaves every file as it was, and the review stays open saying
+why. chezmoi is asked where mise's config is once for the whole list, and the repo is reloaded once.
+
+A review row holds a list of packages, one today. Adding the same app for several OSes at once (the cask `firefox` with
+WinGet's `Mozilla.Firefox`) isn't built yet; when it is, that's a second package in the row, written in the same call.
 
 ## Item states
 

@@ -24,6 +24,35 @@ public sealed partial class AddItemViewModel
     [NotifyPropertyChangedFor(nameof(Title), nameof(ShowsForm))]
     private bool _isSearchingPackages;
 
+    /// <summary>The list of packages to add in one go, showing in place of the form; null when it isn't open.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Title), nameof(ShowsForm), nameof(IsListing))]
+    private PackageListViewModel? _list;
+
+    public bool IsListing => List is not null;
+
+    // The box's title is the list's while it shows.
+    partial void OnListChanged(PackageListViewModel? oldValue, PackageListViewModel? newValue)
+    {
+        if (oldValue is not null)
+        {
+            oldValue.PropertyChanged -= OnListPropertyChanged;
+        }
+
+        if (newValue is not null)
+        {
+            newValue.PropertyChanged += OnListPropertyChanged;
+        }
+    }
+
+    private void OnListPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(PackageListViewModel.Title))
+        {
+            OnPropertyChanged(nameof(Title));
+        }
+    }
+
     [ObservableProperty]
     private string _packageQuery = "";
 
@@ -31,14 +60,14 @@ public sealed partial class AddItemViewModel
     public ObservableCollection<PackageHit> PackageResults { get; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasSelectedResult), nameof(SelectedTitle), nameof(SelectedDescription), nameof(SelectedNote),
+    [NotifyPropertyChangedFor(nameof(HasSelectedResult), nameof(SelectedDetails), nameof(SelectedTitle), nameof(SelectedDescription), nameof(SelectedNote),
         nameof(SelectedPage), nameof(SelectedLink), nameof(HasSelectedPage), nameof(SearchHint))]
     private PackageHit? _selectedResult;
 
     /// <summary>The keys are on the results rather than the query box: <c>⇥</c> moves between them. Letters then don't
     /// type, so <c>o</c> opens the highlighted result's page; any other letter goes back to the query and types.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(SearchHint), nameof(PageKey))]
+    [NotifyPropertyChangedFor(nameof(SearchHint), nameof(PageKey), nameof(SelectedDetails))]
     private bool _resultsFocused;
 
     /// <summary>How opening a page went, shown on the hint line until the highlight or the query moves.</summary>
@@ -83,7 +112,7 @@ public sealed partial class AddItemViewModel
     public string SearchSources => _search is null ? "" : string.Join(", ", _search.Sources.Select(s => s.Name));
 
     public string PackageSummary => Package is { } hit
-        ? string.Join(" · ", new[] { Named(hit), hit.Ref.SourceLabel, hit.Version, Popularity(hit.Installs), hit.State }.OfType<string>())
+        ? string.Join(" · ", new[] { PackageDetails.Named(hit), hit.Ref.SourceLabel, hit.Version, Popularity(hit.Installs), hit.State }.OfType<string>())
         : $"none yet: ↵ or / searches {SearchSourcesOrDefault}";
 
     public string? PackageDescription => Package?.Description;
@@ -94,32 +123,23 @@ public sealed partial class AddItemViewModel
             + (where.ThisMachine ? "" : $" Nothing is installed here: it's for {where.Profile} machines.")
         : null;
 
-    /// <summary>The highlighted result's first footer line: its name, source, version and installs.</summary>
-    public string? SelectedTitle => SelectedResult is { } hit
-        ? string.Join(" · ", new[] { Named(hit), hit.Ref.SourceLabel, hit.Version, Popularity(hit.Installs) }.OfType<string>())
-        : null;
+    /// <summary>The highlighted result in full, for the footer: the same view a list's choices have.</summary>
+    public PackageDetails? SelectedDetails => SelectedResult is { } hit ? new PackageDetails(hit, _actions.TargetOs, PageKey) : null;
 
-    /// <summary>Its description, on a line of its own, which the view trims to fit.</summary>
-    public string? SelectedDescription => SelectedResult?.Description;
+    /// <summary>The highlighted result's first footer line: its name, source, version and installs.</summary>
+    public string? SelectedTitle => SelectedDetails?.Title;
+
+    /// <summary>Its description, which the footer wraps to two lines.</summary>
+    public string? SelectedDescription => SelectedDetails?.Description;
 
     /// <summary>What's worth knowing before picking it: deprecated, already listed, or why it can't be added.</summary>
-    public string? SelectedNote => SelectedResult is { } hit
-        ? string.Join("  ", new[]
-        {
-            hit.Deprecated ? "Deprecated: it still installs, but may stop." : null,
-            hit.ListedIn is { } file ? $"Already in {file}." : null,
-            RepoActions.WingetRefusal(hit.Ref),
-        }.OfType<string>()) is { Length: > 0 } note ? note : null
-        : null;
+    public string? SelectedNote => SelectedDetails?.Note;
 
     /// <summary>Its page (<see cref="RepoActions.PageFor"/>), which <c>o</c> opens; null when it has none.</summary>
-    public string? SelectedPage => SelectedResult is { } hit ? RepoActions.PageFor(hit, _actions.TargetOs) : null;
+    public string? SelectedPage => SelectedDetails?.Page;
 
     /// <summary>The page as the footer shows it, without its scheme: <c>formulae.brew.sh/formula/ripgrep</c>.</summary>
-    public string? SelectedLink => SelectedPage is { } url
-        ? url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? url["https://".Length..]
-        : url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? url["http://".Length..] : url
-        : null;
+    public string? SelectedLink => SelectedDetails?.Link;
 
     public bool HasSelectedPage => SelectedPage is not null;
 
@@ -199,8 +219,6 @@ public sealed partial class AddItemViewModel
 
     private string SearchSourcesOrDefault => SearchSources is { Length: > 0 } names ? names : "this machine's package managers";
 
-    private static string Named(PackageHit hit) => hit.Name.Equals(hit.Id, StringComparison.OrdinalIgnoreCase) ? hit.Id : $"{hit.Name} ({hit.Id})";
-
     /// <summary>Homebrew's installs in the last 30 days, compactly: "777 installs/30d", "1.5k", "65k", "1.2M"; null
     /// when the source has no count or nobody installed it.</summary>
     internal static string? Popularity(long? installs) => installs switch
@@ -217,7 +235,51 @@ public sealed partial class AddItemViewModel
     // One decimal, dropped when it's 0: 1.5, 2.
     private static string Shorten(double value) => Math.Round(value, 1, MidpointRounding.AwayFromZero).ToString("0.#", CultureInfo.InvariantCulture);
 
-    partial void OnPackageQueryChanged(string value) => _ = SearchAsync(value);
+    // A comma typed into the query starts a list of names rather than one search.
+    partial void OnPackageQueryChanged(string value)
+    {
+        if (PackageList.IsList(value))
+        {
+            OpenList(value);
+            return;
+        }
+
+        _ = SearchAsync(value);
+    }
+
+    /// <summary>Open the list of packages, starting from <paramref name="text"/>: what was pasted or typed into the
+    /// search, or nothing. Its names are searched in the same sources as the search's.</summary>
+    public void OpenList(string text = "")
+    {
+        StartSearch();
+        Kind = Kinds.Single(k => k.Kind == ItemKind.Package);
+        _searching?.Cancel();
+        ResultsFocused = false;
+        IsSearchingPackages = false;
+        Problem = null;
+        List?.Close();
+        List = new PackageListViewModel(_actions, _search!, text.TrimStart(), summary => _finished(summary), () => List = null)
+        {
+            FormUnused = [.. new[] { HasStage ? $"stage {Stage.Trim()}" : null, Note.Trim().Length > 0 ? "note" : null }.OfType<string>()],
+        };
+        if (PackageQuery.Length > 0)
+        {
+            PackageQuery = "";
+        }
+    }
+
+    /// <summary>A paste with more than one name in it (<see cref="PackageList.IsList"/>) while the search has the keys:
+    /// the list, from what was typed and the paste. False when it's a single name, for the query box to take.</summary>
+    public bool PasteIntoSearch(string text)
+    {
+        if (!IsSearchingPackages || !PackageList.IsList(text))
+        {
+            return false;
+        }
+
+        OpenList(PackageQuery + text);
+        return true;
+    }
 
     partial void OnNoteChanged(string value) => OnPropertyChanged(nameof(PackageWrites));
 
@@ -227,14 +289,7 @@ public sealed partial class AddItemViewModel
     /// start getting ready (an index to load, what's installed) the first time.</summary>
     public void SearchPackages(string? typed = null)
     {
-        if (_search is null)
-        {
-            _search = _newSearch();
-            _search.Warm();
-            OnPropertyChanged(nameof(SearchSources));
-            OnPropertyChanged(nameof(PackageSummary));
-        }
-
+        StartSearch();
         Kind = Kinds.Single(k => k.Kind == ItemKind.Package);
         Problem = null;
         IsSearchingPackages = true;
@@ -244,7 +299,19 @@ public sealed partial class AddItemViewModel
         }
         else if (PackageQuery.Length == 0)
         {
-            SearchStatus = $"Type a name or what it does: {SearchSourcesOrDefault} are searched.";
+            SearchStatus = $"Type a name or what it does, or a list with commas: {SearchSourcesOrDefault} are searched.";
+        }
+    }
+
+    // The search's sources start getting ready (an index to load, what's installed) the first time.
+    private void StartSearch()
+    {
+        if (_search is null)
+        {
+            _search = _newSearch();
+            _search.Warm();
+            OnPropertyChanged(nameof(SearchSources));
+            OnPropertyChanged(nameof(PackageSummary));
         }
     }
 
@@ -293,7 +360,7 @@ public sealed partial class AddItemViewModel
 
     // "every machine (Brewfile)", "standard machines, like this one (Brewfile.standard)", "minimal-dev machines
     // (Brewfile.minimal-dev)"; just the file when it's the only choice.
-    private static string DestinationLabel(PackageDestination where, int count) => where.Profile is { } profile
+    internal static string DestinationLabel(PackageDestination where, int count) => where.Profile is { } profile
         ? $"{profile} machines{(where.ThisMachine ? ", like this one" : "")} ({where.File})"
         : count > 1 ? $"every machine ({where.File})" : where.File;
 

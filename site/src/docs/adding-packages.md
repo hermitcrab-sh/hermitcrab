@@ -2,7 +2,7 @@
 title: "Adding packages"
 navTitle: "Adding packages"
 order: 3
-description: "Search Homebrew, WinGet and mise, then write the package into the repo's own file."
+description: "Search Homebrew, WinGet and mise for one package or a whole list, then write them into the repo's own files."
 ---
 
 The **Package** kind of Add packages, toolchains or settings (`a`), the one it opens on, finds a package and writes it into the repo's file for it, so the usual fix
@@ -13,6 +13,29 @@ straight away.
 1. **Query.** Homebrew (its JSON index, cached), WinGet (`winget search`) and mise (`mise registry --json`) are searched at once.
 2. **Results** go up as each source answers.
 3. **Pick one** and HermitCrab shows what it will write, and where: the Brewfile (or a profile's), the WinGet configuration (or a profile's), or mise's `[tools]`, plus `hermitcrab.yaml` when you add a note or a setup stage.
+
+**A list of packages.** Know what you want already? Press `+` on the Package kind, or just type a comma or paste a few
+lines into the search, and give it a list: `chrome, vscode, ripgrep, node`, or one name a line. Names are separated by
+commas or new lines (spaces are part of a name, as in `visual studio code`), and a list written as a sentence works too:
+`chrome, ripgrep, node and task.` gives four names. A name on a line of its own is kept whole, `and` and all. Blank
+lines, bullets and repeats are ignored. `⇥` searches every name, three at a time, and `esc` stops it.
+
+The review shows each name with its match, source and state:
+
+| State | What it means |
+| --- | --- |
+| ready | One clear match: the name is the package's id, name or alias (`rg` for `ripgrep`). When mise has a tool of the same name too, it's only ready if they're plainly the same project, such as both installing from the same GitHub repository; then Homebrew's or WinGet's is picked. |
+| needs a choice | Something was found, but nothing the name clearly means (`chrome` for the `google-chrome` cask), or two packages share the name and may be different software (Homebrew's `task` is Taskwarrior, mise's is go-task). It's also never picked for you when a package manager didn't answer. `↵` lists what was found, with the highlighted one in full under them, as the search shows it: its installs, its description and its page (`^o` opens it). |
+| already listed | The repo has it already, in the file chosen. |
+| refused | It can't be added; the reason is shown under the rows. |
+| not found | Nothing by that name. `e` edits the name and searches again. |
+| same as … | An earlier name has the same match: it's added once. |
+| skipped | `x` leaves it out; `x` again brings it back. |
+
+Choose who they're for once with `←→` (the same choices as one package's For row; mise's config is always every
+machine's), then `a` adds every ready row in one go. Nothing is written until every file has been worked out and checked,
+so if one package can't go in, none do, and the review says why. A list has no Setup stage or note: add a package that
+needs one on its own. One typed on the form before you open the list isn't used, and the list says so.
 
 **Where it searches.** This machine's own package managers: Homebrew's formulae (and its casks on a Mac) and mise on
 macOS and Linux; WinGet and mise on Windows. A backend turned off in Settings isn't searched. The sources run at once and
@@ -71,5 +94,4 @@ Every file is worked out and read back before any is written, as the other adds 
   `winget`'s, which the configuration installs from. Each says so as soon as it's picked.
 
 A result is one package for one package manager. Adding the same app for several OSes at once (the cask `firefox` with
-WinGet's `Mozilla.Firefox`) isn't built yet; the search hands back each source's results separately so that pairing can be
-added on top.
+WinGet's `Mozilla.Firefox`) isn't built yet.

@@ -11,13 +11,17 @@ namespace HermitCrab.Engine.Search;
 // search shows is read; the rest of each entry (bottles, dependencies, artifacts) is skipped as it streams past.
 internal sealed record BrewApiVersions(string? Stable);
 
+internal sealed record BrewApiUrl(string? Url);
+
+internal sealed record BrewApiUrls(BrewApiUrl? Stable, BrewApiUrl? Head);
+
 internal sealed record BrewApiFormula(
     string? Name, string? FullName, IReadOnlyList<string>? Aliases, IReadOnlyList<string>? Oldnames, string? Desc,
-    string? Homepage, BrewApiVersions? Versions, bool Deprecated, bool Disabled);
+    string? Homepage, BrewApiVersions? Versions, bool Deprecated, bool Disabled, BrewApiUrls? Urls = null);
 
 internal sealed record BrewApiCask(
     string? Token, string? FullToken, IReadOnlyList<string>? Name, IReadOnlyList<string>? OldTokens, string? Desc,
-    string? Homepage, string? Version, bool Deprecated, bool Disabled);
+    string? Homepage, string? Version, bool Deprecated, bool Disabled, string? Url = null);
 
 internal sealed record BrewApiInfo(IReadOnlyList<BrewApiFormula>? Formulae, IReadOnlyList<BrewApiCask>? Casks);
 
@@ -35,12 +39,18 @@ internal sealed record BrewApiAnalytics(IReadOnlyList<BrewApiAnalyticsItem>? Ite
 /// <param name="Homepage">Its homepage.</param>
 /// <param name="Others">Other names a Brewfile may use: aliases, old names, the tap's full name.</param>
 /// <param name="Deprecated">Homebrew has deprecated it.</param>
-internal sealed record BrewIndexEntry(string Name, string? Title, string? Description, string? Version, string? Homepage, IReadOnlyList<string> Others, bool Deprecated);
+/// <param name="Source">Where it's downloaded from: a formula's source (its stable release, else its repository), a
+/// cask's download. Kept for the repository it names (<see cref="PackageMatcher.SameProject"/>).</param>
+internal sealed record BrewIndexEntry(
+    string Name, string? Title, string? Description, string? Version, string? Homepage, IReadOnlyList<string> Others, bool Deprecated, string? Source = null);
 
 /// <summary>The cache file: both indexes cut down to what a search needs (about 3 MB of the 50 the two weigh), with
-/// when they were fetched and their ETags, so a refresh downloads only what changed.</summary>
+/// when they were fetched and their ETags, so a refresh downloads only what changed. <paramref name="Format"/> is
+/// <see cref="BrewSearchSource.IndexFormat"/> when it was written; a cache from before then is missing what was added
+/// since, so it's downloaded again in full.</summary>
 internal sealed record BrewIndexFile(
-    DateTimeOffset Fetched, string? FormulaETag, string? CaskETag, IReadOnlyList<BrewIndexEntry> Formulae, IReadOnlyList<BrewIndexEntry>? Casks);
+    DateTimeOffset Fetched, string? FormulaETag, string? CaskETag, IReadOnlyList<BrewIndexEntry> Formulae, IReadOnlyList<BrewIndexEntry>? Casks,
+    int Format = 0);
 
 /// <summary>The analytics cache file: each formula's and cask's installs in the last 30 days, by name, with when they
 /// were fetched and their ETags. A file of its own, so analytics that don't download never cost the index. A kind whose
@@ -86,6 +96,9 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
     public static readonly TimeSpan MaxAge = TimeSpan.FromDays(1);
 
     internal const string CacheName = "brew-index.json";
+
+    /// <summary>What the cache keeps, by number: 1 added each package's <see cref="BrewIndexEntry.Source"/>.</summary>
+    internal const int IndexFormat = 1;
     internal const string AnalyticsCacheName = "brew-analytics.json";
 
     /// <summary>Results per kind: enough to scroll through, few enough to read.</summary>
@@ -179,6 +192,7 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
         Description = entry.Description,
         Version = entry.Version,
         Homepage = entry.Homepage,
+        SourceUrl = entry.Source,
         Deprecated = entry.Deprecated,
         OtherIds = entry.Others,
     };
@@ -226,20 +240,23 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
     {
         var cached = await ReadCacheAsync(ct).ConfigureAwait(false);
         var now = clock.GetUtcNow();
-        if (cached is not null && now - cached.Fetched < MaxAge && (cached.Casks is not null || !WithCasks))
+        // An older cache isn't asked about by its ETags: the index hasn't changed, but what the cache keeps of it has.
+        // Offline, it's still searched.
+        var current = cached?.Format == IndexFormat;
+        if (cached is not null && current && now - cached.Fetched < MaxAge && (cached.Casks is not null || !WithCasks))
         {
             return (cached, null);
         }
 
-        var (formulae, formulaETag, formulaProblem) = await FetchAsync(FormulaUrl, cached?.FormulaETag, cached?.Formulae, ReadFormulaeAsync, ct).ConfigureAwait(false);
+        var (formulae, formulaETag, formulaProblem) = await FetchAsync(FormulaUrl, current ? cached?.FormulaETag : null, cached?.Formulae, ReadFormulaeAsync, ct).ConfigureAwait(false);
         var (casks, caskETag, caskProblem) = WithCasks
-            ? await FetchAsync(CaskUrl, cached?.CaskETag, cached?.Casks, ReadCasksAsync, ct).ConfigureAwait(false)
+            ? await FetchAsync(CaskUrl, current ? cached?.CaskETag : null, cached?.Casks, ReadCasksAsync, ct).ConfigureAwait(false)
             : ([], null, null);
         var problem = formulaProblem ?? caskProblem;
 
         if (problem is null)
         {
-            var fresh = new BrewIndexFile(now, formulaETag, caskETag, formulae!, WithCasks ? casks : null);
+            var fresh = new BrewIndexFile(now, formulaETag, caskETag, formulae!, WithCasks ? casks : null, IndexFormat);
             try
             {
                 await transport.WriteFileAsync(CachePath, JsonSerializer.Serialize(fresh, BrewIndexJsonContext.Default.BrewIndexFile), ct).ConfigureAwait(false);
@@ -382,7 +399,8 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
         }
 
         return new BrewIndexEntry(name, null, SearchText.Clean(formula.Desc), SearchText.Clean(formula.Versions?.Stable), SearchText.Clean(formula.Homepage),
-            Others(name, [formula.FullName, .. formula.Aliases ?? [], .. formula.Oldnames ?? []]), formula.Deprecated);
+            Others(name, [formula.FullName, .. formula.Aliases ?? [], .. formula.Oldnames ?? []]), formula.Deprecated,
+            SearchText.Clean(formula.Urls?.Stable?.Url) ?? SearchText.Clean(formula.Urls?.Head?.Url));
     }
 
     internal static BrewIndexEntry? Entry(BrewApiCask cask)
@@ -394,7 +412,7 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
 
         var title = cask.Name?.Select(SearchText.Clean).FirstOrDefault(n => n is not null);
         return new BrewIndexEntry(token, title, SearchText.Clean(cask.Desc) ?? title, SearchText.Clean(cask.Version), SearchText.Clean(cask.Homepage),
-            Others(token, [cask.FullToken, .. cask.OldTokens ?? []]), cask.Deprecated);
+            Others(token, [cask.FullToken, .. cask.OldTokens ?? []]), cask.Deprecated, SearchText.Clean(cask.Url));
     }
 
     private static IReadOnlyList<string> Others(string name, IEnumerable<string?> names) =>
@@ -484,8 +502,10 @@ public sealed class BrewSearchSource(ITransport transport, TargetInfo target, II
     private static bool NothingFound(CliResult search) =>
         search.Failure == CliFailure.ExitCode && search.Stderr.Contains("No formulae or casks found", StringComparison.Ordinal);
 
-    /// <summary>The query as an argument: one starting with <c>-</c> would read as an option.</summary>
-    internal static string? CommandQuery(string query) => query.Trim().TrimStart('-').Trim() is { Length: >= PackageSearch.MinimumQuery } text ? text : null;
+    /// <summary>The query as an argument: one starting with <c>-</c> would read as an option, so every dash and space it
+    /// starts with goes (<c>- - -x</c> is <c>x</c>).</summary>
+    internal static string? CommandQuery(string query) =>
+        new string([.. query.SkipWhile(c => c == '-' || char.IsWhiteSpace(c))]).TrimEnd() is { Length: >= PackageSearch.MinimumQuery } text ? text : null;
 
     private async Task<(IReadOnlySet<string>?, IReadOnlySet<string>?)> ListInstalledAsync(CancellationToken ct)
     {

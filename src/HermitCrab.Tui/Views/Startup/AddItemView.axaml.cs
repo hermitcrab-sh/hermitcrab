@@ -18,6 +18,7 @@ public sealed partial class AddItemView : UserControl
     private const int StackedBoxHeight = 33;
 
     private AddItemViewModel? _form;
+    private PackageListViewModel? _list;
 
     public AddItemView()
     {
@@ -28,7 +29,6 @@ public sealed partial class AddItemView : UserControl
             var sideBySide = Box.Width >= SideBySideWidth;
             Box.Height = Math.Max(0, Math.Min(sideBySide ? BoxHeight : StackedBoxHeight, (int)Bounds.Height - 1));
             Arrange(sideBySide);
-            ShowLink();
         };
 
         // A click puts focus in a field without going through the keys.
@@ -51,17 +51,36 @@ public sealed partial class AddItemView : UserControl
 
         _form = form;
         DataContext = form;
+        Watch(form?.List);
         if (form is not null)
         {
             form.PropertyChanged += OnFormChanged;
             Light();
-            ShowLink();
         }
     }
 
-    // The page, cut in the middle to fit beside its key: the box's width less its frame, the search's margins and the key.
-    private void ShowLink() =>
-        PageLink.Text = _form?.SelectedLink is { } link ? AddItemViewModel.TrimMiddle(link, Math.Max(0, (int)Box.Width - 2 - 2 - 4)) : "";
+    // The list's own modes move the keys too: its text, a name being edited, or the rows.
+    private void Watch(PackageListViewModel? list)
+    {
+        if (_list is not null)
+        {
+            _list.PropertyChanged -= OnListChanged;
+        }
+
+        _list = list;
+        if (list is not null)
+        {
+            list.PropertyChanged += OnListChanged;
+        }
+    }
+
+    private void OnListChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(PackageListViewModel.IsReviewing) or nameof(PackageListViewModel.IsRenaming) or nameof(PackageListViewModel.IsChoosing))
+        {
+            Dispatcher.UIThread.Post(MoveFocus, DispatcherPriority.Loaded);
+        }
+    }
 
     // The installer facts beside the list, or under it.
     private void Arrange(bool sideBySide)
@@ -82,12 +101,12 @@ public sealed partial class AddItemView : UserControl
 
     private void OnFormChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(AddItemViewModel.SelectedLink))
+        if (e.PropertyName == nameof(AddItemViewModel.List))
         {
-            ShowLink();
+            Watch(_form?.List);
         }
 
-        if (e.PropertyName is nameof(AddItemViewModel.Focus) or nameof(AddItemViewModel.IsBrowsing) or nameof(AddItemViewModel.IsSearchingPackages))
+        if (e.PropertyName is nameof(AddItemViewModel.Focus) or nameof(AddItemViewModel.IsBrowsing) or nameof(AddItemViewModel.IsSearchingPackages) or nameof(AddItemViewModel.List))
         {
             Light();
             Dispatcher.UIThread.Post(MoveFocus, DispatcherPriority.Loaded);
@@ -123,7 +142,8 @@ public sealed partial class AddItemView : UserControl
 
     private void MoveFocus()
     {
-        var box = _form is { IsBrowsing: true } ? QueryBox : _form is { IsSearchingPackages: true } ? PackageQueryBox : _form?.Focus switch
+        var box = _form?.List is { } list ? list.IsEditing ? ListTextBox : list.IsRenaming ? RenameBox : null
+            : _form is { IsBrowsing: true } ? QueryBox : _form is { IsSearchingPackages: true } ? PackageQueryBox : _form?.Focus switch
         {
             AddItemField.Id => IdBox,
             AddItemField.Note => NoteBox,
