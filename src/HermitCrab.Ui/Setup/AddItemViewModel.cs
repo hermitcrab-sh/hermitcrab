@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using HermitCrab.Engine.Folders;
 using HermitCrab.Engine.Search;
@@ -36,6 +37,12 @@ public enum AddItemField
 
     /// <summary>Where a folder item puts it, on Windows.</summary>
     FolderPath,
+
+    /// <summary>The setup stage of a package or a setting.</summary>
+    Stage,
+
+    /// <summary>What setup offers to run while it waits for a setting with a stage.</summary>
+    Launch,
 }
 
 /// <summary>One radio button of the form's kinds. A radio button writes false to the one it replaces, which only
@@ -177,6 +184,7 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSetting), nameof(ShowsLibrary), nameof(IsToolchain), nameof(IsPackage), nameof(IsFolder), nameof(ShowsId), nameof(ShowsVersion),
+        nameof(ShowsStage), nameof(ShowsSet), nameof(ShowsLaunch), nameof(CheckLabel), nameof(SetLabel),
         nameof(ShowsDestinations), nameof(VersionLabel), nameof(Title), nameof(IdPlaceholder), nameof(Hint))]
     private AddItemKind _kind;
 
@@ -227,7 +235,16 @@ public sealed partial class AddItemViewModel : ObservableObject
     private string _check = "";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowsSet), nameof(ShowsLaunch))]
     private string _set = "";
+
+    /// <summary>The setup stage as typed; empty for none.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowsSet), nameof(ShowsLaunch), nameof(CheckLabel), nameof(SetLabel), nameof(PackageWrites), nameof(Hint))]
+    private string _stage = "";
+
+    [ObservableProperty]
+    private string _launch = "";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowsHint))]
@@ -244,6 +261,20 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     /// <summary>The library's line: how many ready-made settings it has for this OS.</summary>
     public string LibraryText => $"Browse {_tweaks.Count} ready-made {OsName} settings…";
+
+    /// <summary>What setup can run in numbered stages: a setting it waits for, or a package brew or WinGet installs.</summary>
+    public bool ShowsStage => IsSetting || IsPackage && Package is { Ref.Backend: not PackageBackend.Mise };
+
+    private bool HasStage => ShowsStage && Stage.Trim().Length > 0;
+
+    /// <summary>A setting with a stage, which setup waits for and nothing sets.</summary>
+    private bool IsCheckpoint => IsSetting && HasStage;
+
+    /// <summary>A checkpoint can't have a set command, so its box gives way to <see cref="Launch"/>'s, but not while it
+    /// still holds one: that would hide what stops the add.</summary>
+    public bool ShowsSet => IsSetting && !ShowsLaunch;
+
+    public bool ShowsLaunch => IsCheckpoint && string.IsNullOrWhiteSpace(Set);
 
     public bool IsToolchain => Kind.Kind == ItemKind.Toolchain;
 
@@ -328,6 +359,8 @@ public sealed partial class AddItemViewModel : ObservableObject
     public string Hint => Focus switch
     {
         _ when IsPackage && Package is null => "↵ or / search packages · tab move · ←→ kind · esc cancel",
+        AddItemField.Stage when IsPackage => "setup installs lower stages first · tab move · ↵ add · esc cancel",
+        AddItemField.Stage => "setup waits here until the check passes · tab move · ↵ add · esc cancel",
         AddItemField.Destination => "←→ choose · tab move · ↵ add · esc cancel",
         _ when IsPackage => $"↵ add to {(Destination?.Value as PackageDestination)?.File} · / search again · tab move · esc cancel",
         AddItemField.Library => "↵ or / open the settings library · tab move · esc cancel",
@@ -348,9 +381,22 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     private string Shell => OnWindows ? "PowerShell" : "sh";
 
-    public string CheckLabel => $"Check: a {Shell} command that exits 0 when it's set";
+    public string CheckLabel => IsCheckpoint
+        ? $"Check: a {Shell} command that exits 0 when it's done, 1 until then"
+        : $"Check: a {Shell} command that exits 0 when it's set";
 
-    public string SetLabel => $"Set: optional, the {Shell} command that sets it";
+    public string SetLabel => IsCheckpoint
+        ? "Set: clear this, as setup only waits for a setting with a stage"
+        : $"Set: optional, the {Shell} command that sets it";
+
+    public string LaunchLabel => $"Open: optional, the {Shell} command setup offers to run";
+
+    public string LaunchPlaceholder => _actions.TargetOs switch
+    {
+        TargetOs.Windows => "Start-Process ms-settings:",
+        TargetOs.MacOS => "open -a \"System Settings\"",
+        _ => "xdg-open https://example.com",
+    };
 
     public string CheckPlaceholder => OnWindows
         ? "exit [int]((Get-ItemProperty 'HKCU:\\Control Panel\\Desktop').AutoColorization -ne 1)"
@@ -367,7 +413,8 @@ public sealed partial class AddItemViewModel : ObservableObject
             kind.Refresh();
         }
 
-        if (Focus is AddItemField.Check or AddItemField.Set or AddItemField.Library && !IsSetting
+        if (Focus is AddItemField.Check or AddItemField.Set or AddItemField.Launch or AddItemField.Library && !IsSetting
+            || Focus == AddItemField.Stage && !ShowsStage
             || Focus is AddItemField.Runtime or AddItemField.Installer or AddItemField.FnmDefault && !IsToolchain
             || Focus == AddItemField.Version && !ShowsVersion
             || Focus is AddItemField.Package or AddItemField.Destination && !IsPackage
@@ -515,6 +562,15 @@ public sealed partial class AddItemViewModel : ObservableObject
         Installer = Installers.FirstOrDefault(i => i.IsRecommended) ?? Installers.FirstOrDefault();
     }
 
+    // The box with the keys gave way to the other one.
+    partial void OnSetChanged(string value)
+    {
+        if (Focus == AddItemField.Set && ShowsLaunch)
+        {
+            Focus = AddItemField.Launch;
+        }
+    }
+
     partial void OnQueryChanged(string value) => Filter();
 
     /// <summary>Open the picker over the whole catalog. Does nothing on an OS without one.</summary>
@@ -575,12 +631,13 @@ public sealed partial class AddItemViewModel : ObservableObject
     public void Move(int delta)
     {
         AddItemField[] fields = IsSetting ? [AddItemField.Kind, .. ShowsLibrary ? [AddItemField.Library] : Array.Empty<AddItemField>(),
-                AddItemField.Id, AddItemField.Note, AddItemField.Check, AddItemField.Set]
+                AddItemField.Id, AddItemField.Note, AddItemField.Stage, AddItemField.Check, ShowsLaunch ? AddItemField.Launch : AddItemField.Set]
             : IsToolchain && IsFnm ? [AddItemField.Kind, AddItemField.Runtime, AddItemField.Installer, AddItemField.FnmDefault, AddItemField.Version, AddItemField.Id, AddItemField.Note]
             : IsToolchain ? [AddItemField.Kind, AddItemField.Runtime, AddItemField.Installer, AddItemField.Version, AddItemField.Id, AddItemField.Note]
             : IsFolder ? [AddItemField.Kind, AddItemField.Folder, AddItemField.FolderPath, AddItemField.Id, AddItemField.Note]
             : IsPackage ? [AddItemField.Kind, AddItemField.Package, .. ShowsDestinations ? [AddItemField.Destination] : Array.Empty<AddItemField>(),
-                .. ShowsVersion ? [AddItemField.Version] : Array.Empty<AddItemField>(), AddItemField.Note]
+                .. ShowsVersion ? [AddItemField.Version] : Array.Empty<AddItemField>(), AddItemField.Note,
+                .. ShowsStage ? [AddItemField.Stage] : Array.Empty<AddItemField>()]
             : [AddItemField.Kind, AddItemField.Id, AddItemField.Note];
         Focus = fields[(Array.IndexOf(fields, Focus) + delta + fields.Length) % fields.Length];
     }
@@ -631,15 +688,27 @@ public sealed partial class AddItemViewModel : ObservableObject
             return;
         }
 
+        int? stage = null;
+        if (HasStage)
+        {
+            if (!int.TryParse(Stage.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number == 0)
+            {
+                Problem = "Stage is a whole number from 1 up, such as 10, or empty for none.";
+                return;
+            }
+
+            stage = number;
+        }
+
         Problem = null;
         IsBusy = true;
         try
         {
-            var result = IsPackage ? await AddPackageAsync()
+            var result = IsPackage ? await AddPackageAsync(stage)
                 : IsToolchain && ChosenInstall is { } install
                 ? await _actions.AddToolchainAsync((string)Runtime.Value, Via(install), Version, Id, Note, install.Variant, IsFnm && FnmDefault)
                 : IsFolder ? await _actions.AddFolderAsync(ChosenFolder, FolderPath, Id, Note)
-                : await _actions.AddItemAsync(Kind.Kind, Id, Note, Check, Set, _tweak);
+                : await _actions.AddItemAsync(Kind.Kind, Id, Note, Check, Set, _tweak, stage, Launch);
             if (result is null)
             {
                 return;   // nothing picked yet: the search opened instead

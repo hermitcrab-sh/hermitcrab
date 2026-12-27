@@ -91,6 +91,43 @@ public sealed class AddItemPackageTests
     }
 
     [TestMethod]
+    public async Task A_stage_is_offered_for_a_brew_package_and_written_without_a_note()
+    {
+        var rig = new Rig();
+        rig.Form.ShowsStage.Should().BeFalse("nothing is picked yet");
+        await rig.PickAsync(Ripgrep);
+
+        rig.Form.ShowsStage.Should().BeTrue();
+        rig.Form.Move(1);
+        rig.Form.Focus.Should().Be(AddItemField.Stage, "it follows the note");
+        rig.Form.IsTyping.Should().BeTrue();
+        rig.Form.Stage = "20";
+        rig.Form.PackageWrites.Should().Be("Writes brew \"ripgrep\" to Brewfile, and its stage to hermitcrab.yaml.");
+        rig.Form.Note = "Search";
+        rig.Form.PackageWrites.Should().Contain("and its note and stage to hermitcrab.yaml");
+        rig.Form.Note = "";
+        await rig.Form.AddAsync();
+
+        rig.Form.Problem.Should().BeNull();
+        SpecLoader.Parse(rig.File("hermitcrab.yaml")).Spec!.Items.Single().Stage.Should().Be(20);
+        rig.File("Brewfile").Should().EndWith("brew \"ripgrep\"\n");
+    }
+
+    [TestMethod]
+    public async Task A_mise_tool_has_no_stage_even_when_one_was_typed_for_another_package()
+    {
+        var rig = new Rig();
+        rig.Form.Stage = "20";
+        await rig.PickAsync(MiseRipgrep);
+
+        rig.Form.ShowsStage.Should().BeFalse();
+        await rig.Form.AddAsync();
+
+        rig.Form.Problem.Should().BeNull();
+        rig.File("hermitcrab.yaml").Should().Be("items: []\n");
+    }
+
+    [TestMethod]
     public async Task Adding_with_nothing_picked_opens_the_search_and_writes_nothing()
     {
         var rig = new Rig();
