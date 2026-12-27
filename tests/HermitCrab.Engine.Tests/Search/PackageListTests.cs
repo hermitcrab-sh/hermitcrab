@@ -102,6 +102,28 @@ public sealed class PackageListTests
     }
 
     [TestMethod]
+    [DataRow("chrome, ripgrep, node and task")]
+    [DataRow("chrome, ripgrep, node, and task")]
+    [DataRow("chrome, ripgrep, node AND task.")]
+    [DataRow("chrome, ripgrep, node & task")]
+    [DataRow("chrome, ripgrep, node, & task.  ")]
+    public void A_list_written_as_a_sentence_splits_its_last_name_on_and_and_loses_its_full_stop(string text)
+    {
+        PackageList.Parse(text).Should().Equal("chrome", "ripgrep", "node", "task");
+    }
+
+    [TestMethod]
+    public void Only_a_separate_and_on_a_line_with_a_comma_splits_and_only_the_last_full_stop_goes()
+    {
+        PackageList.Parse("Google.Chrome, Mozilla.Firefox.").Should().Equal("Google.Chrome", "Mozilla.Firefox");
+        PackageList.Parse("pandoc, android-studio, brand&co, sandbox").Should().Equal("pandoc", "android-studio", "brand&co", "sandbox");
+        // A name on a line of its own is kept whole: a line without a comma isn't a sentence.
+        PackageList.Parse("Barnes and Noble\nAT & T\nnode.js").Should().Equal("Barnes and Noble", "AT & T", "node.js");
+        // Only the last name of a line splits.
+        PackageList.Parse("jq,\nfd and bat, eza").Should().Equal("jq", "fd and bat", "eza");
+    }
+
+    [TestMethod]
     public void Blanks_bullets_quotes_and_repeats_are_dropped()
     {
         PackageList.Parse("- chrome\n* vscode\n• ripgrep\n1. node\n2) jq\n- [ ] fd\n[x] bat\n\"fzf\"\n,, ,\n  \nChrome\nVisual Studio Code\nvisual-studio-code")

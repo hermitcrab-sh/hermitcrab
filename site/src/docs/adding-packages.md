@@ -15,9 +15,10 @@ straight away.
 3. **Pick one** and HermitCrab shows what it will write, and where: the Brewfile (or a profile's), the WinGet configuration (or a profile's), or mise's `[tools]`, plus `hermitcrab.yaml` when you add a note or a setup stage.
 
 **A list of packages.** Know what you want already? Press `+` on the Package kind, or just type a comma or paste a few
-lines into the search, and give it a list: `chrome, vscode, ripgrep, node`, or one name a line. Names are separated by commas
-or new lines (spaces are part of a name, as in `visual studio code`); blank lines, bullets and repeats are ignored. `⇥`
-searches every name, three at a time, and `esc` stops it.
+lines into the search, and give it a list: `chrome, vscode, ripgrep, node`, or one name a line. Names are separated by
+commas or new lines (spaces are part of a name, as in `visual studio code`), and a list written as a sentence works too:
+`chrome, ripgrep, node and task.` gives four names. A name on a line of its own is kept whole, `and` and all. Blank
+lines, bullets and repeats are ignored. `⇥` searches every name, three at a time, and `esc` stops it.
 
 The review shows each name with its match, source and state:
 

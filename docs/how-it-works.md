@@ -662,12 +662,16 @@ Every file is worked out and read back before any is written, as the other adds 
 ### Adding a list of packages
 
 Someone who knows what they want can give the Add screen a list instead of one query: `+` on the Package kind opens it,
-and so does typing a comma into the search or pasting lines into it. The names are separated by commas or new lines, never
-spaces, since a name can have them (`visual studio code`). Blank entries, list bullets (`-`, `*`, `•`, `1.`, `[ ]`), quotes
-and repeats (compared without case, spaces or hyphens) are dropped. The text is untrusted: a paste on the Add screen has its
-escape sequences and control characters taken out before it's shown, each name again before it's searched, and a leading
-`-` goes too. In the list's box ↵ is a new line, so a terminal that sends a paste as keys (no bracketed paste) still gives
-the whole list; ⇥ searches. At most 100 names are searched.
+and so does typing a comma into the search or pasting lines into it. The names are separated by commas or new lines,
+never spaces, since a name can have them (`visual studio code`). A line with a comma is read as a sentence lists things:
+its last name may follow a separate `and` or `&`, with or without a comma before it (`chrome, ripgrep, node and task`),
+and a full stop at the end of the line goes, while dots inside a name (`Google.Chrome`) stay. A name on a line of its
+own is kept whole, since an app's name can have `and` or `&` in it, and only a separate word counts (`pandoc` is
+untouched). Blank entries, list bullets (`-`, `*`, `•`, `1.`, `[ ]`), quotes and repeats (compared without case, spaces
+or hyphens) are dropped. The text is untrusted: a paste on the Add screen has its escape sequences and control
+characters taken out before it's shown, each name again before it's searched, and a leading `-` goes too. In the list's
+box ↵ is a new line, so a terminal that sends a paste as keys (no bracketed paste) still gives the whole list; ⇥
+searches. At most 100 names are searched.
 
 ```mermaid
 graph LR

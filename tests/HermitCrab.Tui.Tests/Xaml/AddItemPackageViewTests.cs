@@ -176,6 +176,7 @@ public sealed class AddItemPackageViewTests
         var editing = await window.WaitFor("4 names");
 
         editing.Find("List the packages to add").Should().NotBeNull();
+        editing.Find("Names, by commas or new lines (\"a, b and c\"); a name may have spaces").Should().NotBeNull("the box's own line fits whole");
         editing.Find("⇥ find these · ↵ new line · esc back").Should().NotBeNull();
         form.List!.Text.Should().NotContain("\u001b").And.NotContain("[31m", "the paste's escape sequences are taken out before it's shown");
 

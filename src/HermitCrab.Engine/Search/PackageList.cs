@@ -8,10 +8,13 @@ namespace HermitCrab.Engine.Search;
 
 /// <summary>
 /// A list of names someone pasted or typed (<c>chrome, vscode, ripgrep, node</c>), as the names to search for. Names
-/// are separated by commas or line breaks, never spaces, since a name can have them (<c>visual studio code</c>). Blank
-/// entries, list bullets (<c>-</c>, <c>*</c>, <c>•</c>, <c>1.</c>, <c>[ ]</c>), quotes and repeats are dropped. The
-/// text is untrusted: escape sequences and control characters are taken out, and a leading <c>-</c> too, so no name
-/// reads as an option where a source passes it to a command.
+/// are separated by commas or line breaks, never spaces, since a name can have them (<c>visual studio code</c>). A line
+/// with a comma is read as a sentence would list them: its last name may follow a separate <c>and</c> or <c>&amp;</c>
+/// (<c>chrome, ripgrep, node and task</c>, or <c>…, node, and task</c>), and a full stop may end it. A name on a line
+/// of its own is kept whole, as an app's name may have <c>and</c> in it. Blank entries, list bullets (<c>-</c>,
+/// <c>*</c>, <c>•</c>, <c>1.</c>, <c>[ ]</c>), quotes and repeats are dropped. The text is untrusted: escape sequences
+/// and control characters are taken out, and a leading <c>-</c> too, so no name reads as an option where a source
+/// passes it to a command.
 /// </summary>
 public static partial class PackageList
 {
@@ -25,7 +28,7 @@ public static partial class PackageList
     {
         var names = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var piece in text.Split([',', '\n', '\r', '\u2028', '\u2029']))
+        foreach (var piece in text.Split(['\n', '\r', '\u2028', '\u2029']).SelectMany(Pieces))
         {
             if (Clean(piece) is { } name && seen.Add(Normalize(name)))
             {
@@ -34,6 +37,20 @@ public static partial class PackageList
         }
 
         return names;
+    }
+
+    // A line's names: the line itself, or with a comma, its names as a sentence lists them. Only the full stop that
+    // ends the line goes, so Google.Chrome keeps its dot; only a separate "and" or "&" counts, so pandoc keeps its own.
+    private static IEnumerable<string> Pieces(string line)
+    {
+        if (!line.Contains(','))
+        {
+            return [line];
+        }
+
+        var text = line.TrimEnd();
+        var pieces = (text.EndsWith('.') ? text[..^1] : text).Split(',');
+        return pieces[..^1].Concat(SeparateAnd().Split(LeadingAnd().Replace(pieces[^1], "")));
     }
 
     /// <summary>The text has more than one name in it, or the start of a list: a comma or a line break.</summary>
@@ -60,6 +77,14 @@ public static partial class PackageList
     /// <summary>A name compared loosely: case, and runs of spaces, hyphens and underscores, don't count, so
     /// <c>Visual Studio Code</c> is <c>visual-studio-code</c>.</summary>
     public static string Normalize(string name) => Separators().Replace(name.Trim().ToLowerInvariant(), "-").Trim('-');
+
+    // ", and task": the last name's own "and" (an Oxford comma's).
+    [GeneratedRegex(@"^\s*(?:and|&)\s+", RegexOptions.IgnoreCase)]
+    private static partial Regex LeadingAnd();
+
+    // "node and task", "node & task": a separate word, never one inside a name.
+    [GeneratedRegex(@"\s+(?:and|&)\s+", RegexOptions.IgnoreCase)]
+    private static partial Regex SeparateAnd();
 
     // "- ", "* ", "• ", "+ ", "1. ", "2) " at the start of an entry.
     [GeneratedRegex(@"^(?:[-*•·+–—>]|\d{1,3}[.)])\s+")]

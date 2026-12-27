@@ -155,7 +155,7 @@
     <Panel IsVisible="{Binding IsListing}">
       <Grid DataContext="{Binding List}" x:DataType="su:PackageListViewModel">
         <Grid Margin="1,0" RowDefinitions="1,*,1,Auto,1" IsVisible="{Binding IsEditing}">
-          <TextBlock Classes="label editing" TextTrimming="CharacterEllipsis" Text="Names, separated by commas or new lines; a name may have spaces" />
+          <TextBlock Classes="label editing" TextTrimming="CharacterEllipsis" Text="Names, by commas or new lines (&quot;a, b and c&quot;); a name may have spaces" />
           <Border Grid.Row="1" Classes="field editing" BorderThickness="1">
             <TextBox Name="ListTextBox" Classes="field" Margin="1,0" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top"
                      Text="{Binding Text, Mode=TwoWay}" PlaceholderText="chrome, vscode, ripgrep, node" />
