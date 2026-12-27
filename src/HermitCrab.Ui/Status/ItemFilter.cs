@@ -1,9 +1,12 @@
+using System.Globalization;
+
 namespace HermitCrab.Ui.Status;
 
 /// <summary>
 /// The <c>/</c> filter (design/README.md › Interactions › Filter): words that each item must match. A word is
-/// text found in the id, or a <c>state:</c>, <c>kind:</c> or <c>backend:</c> token; a leading <c>-</c> negates
-/// it. <c>-state:ok brew</c> is every brew item that isn't ok.
+/// text found in the id, or a <c>state:</c>, <c>kind:</c>, <c>backend:</c> or <c>stage:</c> token; a leading <c>-</c>
+/// negates it. <c>-state:ok brew</c> is every brew item that isn't ok; <c>stage:10</c> is stage 10's items, and
+/// <c>stage:none</c> those without a stage.
 /// </summary>
 public sealed class ItemFilter
 {
@@ -37,7 +40,7 @@ public sealed class ItemFilter
         return new ItemFilter(text, terms);
     }
 
-    private static readonly string[] Keys = ["state", "kind", "backend"];
+    private static readonly string[] Keys = ["state", "kind", "backend", "stage"];
 
     public bool Matches(ItemViewModel item) => _terms.All(t => Term(item, t.Key, t.Value) != t.Negated);
 
@@ -48,6 +51,11 @@ public sealed class ItemFilter
         "kind" => item.KindLabel.StartsWith(value, StringComparison.OrdinalIgnoreCase),
         // A linked package answers to either OS's backend and either id: backend:brew and awscli find Amazon.AWSCLI.
         "backend" => item.BackendLabel.Split(" + ").Any(b => b.StartsWith(value, StringComparison.OrdinalIgnoreCase)),
+        // A whole number, not a prefix: stage:1 isn't stage 10. A linked package answers to either OS's stage.
+        "stage" => value.Equals("none", StringComparison.OrdinalIgnoreCase)
+            ? item.Stage is null
+            : int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var stage)
+                && (item.Item.Item.Stage == stage || item.Item.Linked?.Item.Stage == stage),
         _ => item.Id.Contains(value, StringComparison.OrdinalIgnoreCase) || item.Item.Linked?.Id.Contains(value, StringComparison.OrdinalIgnoreCase) == true,
     };
 

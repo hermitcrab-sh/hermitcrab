@@ -394,7 +394,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         var status = _prefs.Status;
         var row = new SettingRow(SettingKind.Choice, "General", "Group status by",
-            "How the Items pane groups the list. By kind or backend, the items that need attention come first in each group. The States pane and the board are always by state.")
+            "How the Items pane groups the list. By stage, the stages come in the order setup runs them, then the items with no stage. By kind, backend or stage, the items that need attention come first in each group. The States pane and the board are always by state.")
         {
             GetChoice = () => status.GroupBy.ToString(),
             SetChoice = v => status.GroupBy = Enum.Parse<GroupBy>(v),

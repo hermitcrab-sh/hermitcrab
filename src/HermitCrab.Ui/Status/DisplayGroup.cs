@@ -26,6 +26,10 @@ public enum GroupBy
     State,
     Kind,
     Backend,
+
+    /// <summary>Never written to <c>preferences.json</c> as <c>groupBy</c>, which an older HermitCrab couldn't read
+    /// (<see cref="StatusPreferences.GroupBy"/>).</summary>
+    Stage,
 }
 
 public static class DisplayGroups

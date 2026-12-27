@@ -60,6 +60,16 @@ public sealed partial class ItemViewModel(CatalogItem item) : ObservableObject, 
     /// <summary>Its note in <c>hermitcrab.yaml</c>, else the linked package's.</summary>
     public string? Note => Item.Item.Note ?? Item.Linked?.Item.Note;
 
+    /// <summary>Its setup stage in <c>hermitcrab.yaml</c>, else the linked package's: what the stage column shows and
+    /// grouping by stage groups it under.</summary>
+    public int? Stage => Item.Item.Stage ?? Item.Linked?.Item.Stage;
+
+    /// <summary>The stage column: <c>stage 10</c>, or null without a stage.</summary>
+    public string? StageLabel => Stage is { } stage ? $"stage {stage}" : null;
+
+    /// <summary>The stage column where the list is too narrow for <see cref="StageLabel"/>: <c>s10</c>.</summary>
+    public string? ShortStageLabel => Stage is { } stage ? $"s{stage}" : null;
+
     public bool IsTickable => Item.Kind is ItemKind.Manual or ItemKind.Wish;
 
     /// <summary>The latest result, or null before the first check.</summary>

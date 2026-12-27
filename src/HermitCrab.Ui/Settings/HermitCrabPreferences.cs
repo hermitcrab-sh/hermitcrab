@@ -58,9 +58,39 @@ public sealed partial class StatusPreferences : ObservableObject
     [ObservableProperty]
     public partial bool ShowOkExpanded { get; set; }
 
-    /// <summary>"Group status by".</summary>
+    /// <summary>"Group status by". Saved as <see cref="SavedGroupBy"/> and <see cref="GroupByStage"/>, not as one
+    /// value: a HermitCrab from before grouping by stage fails to read a <c>groupBy</c> it doesn't know, and would put
+    /// every setting back to its default. It ignores <c>groupByStage</c>, and groups by state.</summary>
+    [JsonIgnore]
+    public GroupBy GroupBy
+    {
+        get => GroupByStage ? GroupBy.Stage : SavedGroupBy;
+        set
+        {
+            // In the order that never shows a grouping in between.
+            if (value == GroupBy.Stage)
+            {
+                GroupByStage = true;
+                SavedGroupBy = GroupBy.State;
+            }
+            else
+            {
+                SavedGroupBy = value;
+                GroupByStage = false;
+            }
+        }
+    }
+
+    /// <summary><c>groupBy</c> in the file: <see cref="GroupBy"/>, but state for stage.</summary>
     [ObservableProperty]
-    public partial GroupBy GroupBy { get; set; }
+    [NotifyPropertyChangedFor(nameof(GroupBy))]
+    [JsonPropertyName("groupBy")]
+    public partial GroupBy SavedGroupBy { get; set; }
+
+    /// <summary>Grouped by stage, which <see cref="SavedGroupBy"/> can't say.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(GroupBy))]
+    public partial bool GroupByStage { get; set; }
 
     /// <summary>"Commit manual ticks to fleet/&lt;host&gt;.yaml". Off unless asked for, unlike the design: it writes to the
     /// user's git history (decided 2026-11-08).</summary>

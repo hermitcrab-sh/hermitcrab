@@ -3,7 +3,8 @@
      headers are rows you can select and fold (h/l, ↵), Rows already holds the order, the filter and what's folded
      for every layout, and an item that changes state moves between groups as a move in one list, which keeps its
      container and selection. A blank line before every group but the first (ItemsList.axaml.cs). The narrow and
-     compact layouts show the same list without the kind column (ShowKind). -->
+     compact layouts show the same list without the kind column (ShowKind). The stage column is as wide as the list
+     can spare while the id keeps room to read: in full, short, or not at all (ItemsList.axaml.cs). -->
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
@@ -91,7 +92,8 @@
             </TextBlock>
           </StackPanel>
         </DataTemplate>
-        <!-- glyph (2) · id · ↑ when the package has an update · kind (9, ShowKind) · backend (9, or 13 with a linked item). -->
+        <!-- glyph (2) · id · ↑ when the package has an update · stage (stage 10, or s10; none without stages) · kind (9,
+             ShowKind) · backend (9, or 13 with a linked item). -->
         <DataTemplate DataType="st:ItemViewModel">
           <DockPanel Classes="row"
                      Classes.cantcheck="{Binding Group, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=CantCheck}">
@@ -107,6 +109,12 @@
                        Text="{Binding BackendLabel}" />
             <TextBlock DockPanel.Dock="Right" Width="9" Margin="1,0,0,0" Classes="meta" TextTrimming="CharacterEllipsis"
                        Text="{Binding KindLabel}" IsVisible="{Binding $parent[vs:ItemsList].ShowKind}" />
+            <TextBlock DockPanel.Dock="Right" Margin="1,0,0,0" Classes="meta"
+                       Width="{Binding $parent[UserControl].((sh:ShellViewModel)DataContext).Status.StageColumnWidth}"
+                       Text="{Binding StageLabel}" IsVisible="{Binding $parent[vs:ItemsList].Stage, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Full}" />
+            <TextBlock DockPanel.Dock="Right" Margin="1,0,0,0" Classes="meta"
+                       Width="{Binding $parent[UserControl].((sh:ShellViewModel)DataContext).Status.ShortStageColumnWidth}"
+                       Text="{Binding ShortStageLabel}" IsVisible="{Binding $parent[vs:ItemsList].Stage, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Short}" />
             <TextBlock Name="UpdateMark" DockPanel.Dock="Right" Margin="1,0,0,0" Classes="update" Text="↑"
                        IsVisible="{Binding HasUpdate}" />
             <TextBlock Classes="id" TextTrimming="CharacterEllipsis" Text="{Binding Id}" />

@@ -1,8 +1,17 @@
 using Avalonia;
 using Avalonia.Controls;
+using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Tui.Views.Status;
+
+/// <summary>How the list shows the stage column: <c>stage 10</c>, <c>s10</c>, or not at all.</summary>
+public enum StageColumn
+{
+    None,
+    Short,
+    Full,
+}
 
 public sealed partial class ItemsList : UserControl
 {
@@ -10,17 +19,62 @@ public sealed partial class ItemsList : UserControl
     public static readonly StyledProperty<bool> ShowKindProperty =
         AvaloniaProperty.Register<ItemsList, bool>(nameof(ShowKind), true);
 
+    /// <summary>The stage column as the list's width allows it (<see cref="FitStage"/>).</summary>
+    public static readonly StyledProperty<StageColumn> StageProperty =
+        AvaloniaProperty.Register<ItemsList, StageColumn>(nameof(Stage));
+
+    /// <summary>The id keeps this many cells with the stage in full, else it's shortened…</summary>
+    public const int IdRoomBesideFullStage = 24;
+
+    /// <summary>…and this many with it short, else the list has no stage column: the id matters most.</summary>
+    public const int IdRoomBesideShortStage = 16;
+
     public ItemsList()
     {
         InitializeComponent();
         List.ContainerPrepared += (_, e) => Space(e.Container, e.Index);
         List.ContainerIndexChanged += (_, e) => Space(e.Container, e.NewIndex);
+        List.SizeChanged += (_, _) => FitStage();
+        DataContextChanged += (_, _) => FitStage();
     }
 
     public bool ShowKind
     {
         get => GetValue(ShowKindProperty);
         set => SetValue(ShowKindProperty, value);
+    }
+
+    public StageColumn Stage
+    {
+        get => GetValue(StageProperty);
+        private set => SetValue(StageProperty, value);
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == ShowKindProperty)
+        {
+            FitStage();
+        }
+    }
+
+    /// <summary>The stage column in full while the id keeps <see cref="IdRoomBesideFullStage"/> cells, short while it
+    /// keeps <see cref="IdRoomBesideShortStage"/>, else not at all; none when no item has a stage.</summary>
+    private void FitStage()
+    {
+        if (DataContext is not ShellViewModel { Status: { StageColumnWidth: > 0 } status })
+        {
+            Stage = StageColumn.None;
+            return;
+        }
+
+        // What the id has once the other columns have theirs, each after its one-cell gap: the glyph, ↑, the kind
+        // and the backend. A row is the list's width less a scroll bar's cell.
+        var id = List.Bounds.Width - 1 - 2 - 2 - (ShowKind ? 10 : 0) - (status.BackendColumnWidth + 1);
+        Stage = id - (status.StageColumnWidth + 1) >= IdRoomBesideFullStage ? StageColumn.Full
+            : id - (status.ShortStageColumnWidth + 1) >= IdRoomBesideShortStage ? StageColumn.Short
+            : StageColumn.None;
     }
 
     /// <summary>A blank line before every group header but the first: a margin outside the row, so a selected
