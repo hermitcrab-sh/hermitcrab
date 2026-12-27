@@ -82,6 +82,7 @@ public static class NotInSetup
                 }
 
                 var entry = new UnlistedPackage(package, tool.Tool);
+                // One item per package: the catalog joins every file's line into it, so its profiles are all of them.
                 if (PackageSearch.Listing(repo, hit) is { } item)
                 {
                     if (!item.Item.AppliesToProfile(profile))

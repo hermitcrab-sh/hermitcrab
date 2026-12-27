@@ -324,6 +324,23 @@ public sealed class NotInSetupTests
     }
 
     [TestMethod]
+    public async Task A_package_also_in_a_file_this_machine_uses_isnt_called_another_profiles()
+    {
+        var repo = await Repo(new()
+        {
+            ["hermitcrab.yaml"] = "items: []\n",
+            ["Brewfile"] = "cask \"claude-code\"\n",
+            ["Brewfile.work"] = "cask \"claude-code\"\n",
+            ["Brewfile.home"] = "",
+        }, profile: "home");
+
+        var result = Compare(repo, Mac());
+
+        Ids(result.Unlisted).Should().NotContain("claude-code");
+        result.OtherProfiles.Should().BeEmpty("the base Brewfile has it for every profile, and the catalog joins both lines into one item");
+    }
+
+    [TestMethod]
     public async Task What_a_person_left_out_here_is_apart_and_a_tool_that_failed_is_a_problem_beside_the_others()
     {
         var repo = await Repo(new() { ["Brewfile"] = "" });
