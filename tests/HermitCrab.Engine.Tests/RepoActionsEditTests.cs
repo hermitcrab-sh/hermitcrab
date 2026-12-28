@@ -664,6 +664,11 @@ public sealed class RepoActionsEditTests
         (actions, _) = Load(unrelated, profile: "home", profiles: ["home", "work", "play"]);
         (await actions.PlanMoveSharedPackagesAsync("play")).Problem.Should().BeNull();
 
+        // The same name as another kind is one item to the catalog: the shared formula and this machine's cask.
+        var kinds = Repo().WithFile(Brewfile, "brew \"git\"\nbrew \"docker\"\n").WithFile("/repo/Brewfile.home", "cask \"docker\"\n");
+        (actions, _) = Load(kinds, profile: "home", profiles: ["home", "work"]);
+        (await actions.PlanMoveSharedPackagesAsync("work")).Problem.Should().Contain("is in both the Brewfile and Brewfile.home");
+
         // Its profiles named in hermitcrab.yaml: moving to that one profile is fine, to another isn't.
         var named = Repo("items:\n  - id: jq\n    kind: package\n    backend: brew\n    profiles: [work]\n").WithFile(Brewfile, "brew \"jq\"\n");
         (actions, _) = Load(named, profiles: ["home", "work"]);

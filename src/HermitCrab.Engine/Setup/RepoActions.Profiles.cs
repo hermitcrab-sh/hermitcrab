@@ -248,7 +248,7 @@ public sealed partial class RepoActions
 
     // Whether a shared file lists the package `native` names, as it's written in its own file.
     private static bool Lists(PackageBackend backend, string text, NativeEntry native) => backend == PackageBackend.Brew
-        ? BrewfileParser.Declarations(text).Any(e => ItemCatalog.SamePackage(e.Id, native.Id) && (e.Subtype ?? "brew") == (native.Subtype ?? "brew"))
+        ? BrewfileParser.Declarations(text).Any(e => SameBrewPackage(e, native))
         : WingetConfigurationParser.Parse(text).Packages.Any(p => string.Equals(p.PackageId, native.Id, StringComparison.OrdinalIgnoreCase));
 
     // Why a shared file can't be taken apart one package at a time without changing which machines get what: a Brewfile

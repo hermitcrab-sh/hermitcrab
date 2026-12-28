@@ -1362,10 +1362,14 @@ public sealed partial class RepoActions
         new[] { Workspace.WingetConfigurationName }.Concat(Workspace.ProfileFileProfiles(workspace.Profile is { } own && Profiles.IsValidName(own) ? own : null,
             workspace.RepoProfiles, [], Context.Target.Os).Select(Profiles.WingetConfigurationName));
 
-    // The files of backend's that list native's package: the shared one and the profiles'. The same name is the same
-    // package whatever its kind, as the catalog groups entries by name (brew "docker" and cask "docker" are one item). A
-    // tap's package named in full in one and not the other is the same package only as the same kind of entry:
-    // cask "docker" isn't brew "some/tap/docker".
+    // Whether a Brewfile entry is native's package. The same name is the same package whatever its kind, as the catalog
+    // groups entries by name (brew "docker" and cask "docker" are one item). A tap's package named in full in one and not
+    // the other is the same package only as the same kind of entry: cask "docker" isn't brew "some/tap/docker".
+    private static bool SameBrewPackage(NativeEntry entry, NativeEntry native) =>
+        string.Equals(entry.Id, native.Id, StringComparison.OrdinalIgnoreCase)
+        || ItemCatalog.SamePackage(entry.Id, native.Id) && (entry.Subtype ?? "brew") == (native.Subtype ?? "brew");
+
+    // The files of backend's that list native's package (SameBrewPackage): the shared one and the profiles'.
     private async Task<IReadOnlyList<string>> ListingFilesAsync(PackageBackend backend, NativeEntry native, Func<string, Task<string?>> read)
     {
         var here = workspace.Profile is { } own && Profiles.IsValidName(own) ? own : null;
@@ -1380,8 +1384,7 @@ public sealed partial class RepoActions
             }
 
             var listed = backend == PackageBackend.Brew
-                ? BrewfileParser.Declarations(text).Any(e => string.Equals(e.Id, native.Id, StringComparison.OrdinalIgnoreCase)
-                    || ItemCatalog.SamePackage(e.Id, native.Id) && (e.Subtype ?? "brew") == (native.Subtype ?? "brew"))
+                ? BrewfileParser.Declarations(text).Any(e => SameBrewPackage(e, native))
                 : WingetConfigurationParser.Parse(text).Packages.Any(p => string.Equals(p.PackageId, native.Id, StringComparison.OrdinalIgnoreCase));
             if (listed)
             {
