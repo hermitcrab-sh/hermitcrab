@@ -25,7 +25,9 @@ public sealed class ProfileSettingsViewTests
         .WithFile("/repo/Brewfile.minimal-dev", "brew \"docker\"\n")
         .WithChezmoiProfiles(saved: "standard");
 
-    /// <summary>Settings, on its last row (Add a profile) and then <paramref name="up"/> rows above it.</summary>
+    /// <summary>Settings, on its last row and then <paramref name="up"/> rows above it. The repo's shared Brewfile lists a
+    /// package, so the last row is "Move shared packages to a profile", with Add a profile above it and the profile row
+    /// above that.</summary>
     private static async Task OpenSettingsAtEnd(XamlHost.OpenWindow window, int up)
     {
         await window.WaitFor("test-mac · standard profile");
@@ -61,7 +63,7 @@ public sealed class ProfileSettingsViewTests
     {
         var fake = Repo();
         await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/repo", Prefs()), columns: 140, rows: 40);
-        await OpenSettingsAtEnd(window, up: 1);
+        await OpenSettingsAtEnd(window, up: 2);
         await window.WaitFor("↵ switch");
 
         await Press(window, "\r");
@@ -86,7 +88,7 @@ public sealed class ProfileSettingsViewTests
     {
         var fake = Repo();
         await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/repo", Prefs()), columns: 140, rows: 40);
-        await OpenSettingsAtEnd(window, up: 0);
+        await OpenSettingsAtEnd(window, up: 1);
 
         await Press(window, "\r");
         await window.WaitFor(_ => XamlHost.Ui(() => Avalonia.Controls.TopLevel.GetTopLevel(window.Window)?.FocusManager?.GetFocusedElement() is Avalonia.Controls.TextBox).Result,
@@ -99,10 +101,11 @@ public sealed class ProfileSettingsViewTests
         fake.Files.Should().NotContainKey("/repo/Brewfile.kiosk");
         fake.Calls.Should().NotContain(c => c.Arguments.Contains("commit") || c.Arguments.Contains("init"));
 
-        // Settings opens again on its first general row: down to the end, then up to the profile.
+        // Settings opens again on its first general row: down to the end, then up past Add a profile to the profile.
         await XamlHost.Ui(() =>
         {
             window.Console.Press(Key.End);
+            window.Console.Press(Key.Up);
             window.Console.Press(Key.Up);
         });
         await window.WaitFor("↵ switch");

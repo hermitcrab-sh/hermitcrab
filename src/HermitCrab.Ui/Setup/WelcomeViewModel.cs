@@ -29,7 +29,8 @@ public sealed record WelcomeChoice(WelcomeAction Action, string Label, string He
 ///
 /// <para>Both ways of getting a repo say which profile this machine is: a new repo starts with the one typed into
 /// its field (<c>standard</c> unless changed), and a clone of a repo with profiles offers them as a second list,
-/// <see cref="ProfileChoices"/>, before chezmoi can finish.</para>
+/// <see cref="ProfileChoices"/>, before chezmoi can finish. Its last entry, <see cref="NewProfile"/>, opens the field
+/// for a name the repo doesn't have yet, which is added to its list (<see cref="RepoSetup.AddProfileAsync"/>).</para>
 ///
 /// <para>GitHub answers a clone of a private repo as it does one that doesn't exist, so a github.com clone over HTTPS
 /// that fails while gh isn't signed in offers the sign-in (<c>tab</c>): it may be private.</para>
@@ -65,6 +66,17 @@ public sealed partial class WelcomeViewModel(
     public const string ProfileHelp =
         "The repo has profiles. Which kind of machine is this? It decides which packages and items apply here; chezmoi keeps the answer in this machine's config.";
 
+    /// <summary>The profile list's last entry: a profile the repo doesn't have yet. Never one of its names, which can't
+    /// hold a space (<see cref="Profiles.IsValidName"/>).</summary>
+    public const string NewProfile = "A new profile…";
+
+    /// <summary>What the help says while <see cref="NewProfile"/> is highlighted or being named.</summary>
+    public const string NewProfileHelp =
+        "A kind of machine the repo doesn't have yet. Its name is added to the repo's profile question, left for you to save, and this machine starts with only what every profile has.";
+
+    /// <summary>What the field asks for while naming a new profile.</summary>
+    public const string NewProfilePlaceholder = "Name for the new profile, such as work-laptop";
+
     public IReadOnlyList<WelcomeChoice> Choices { get; } =
         setUpOnePassword is not null && OnePassword.Supported(target)
             ? [.. AllChoices, new(WelcomeAction.OnePassword, "Set up 1Password",
@@ -73,18 +85,24 @@ public sealed partial class WelcomeViewModel(
 
     /// <summary>The cloned repo's profiles, while this machine's is being chosen; empty otherwise.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsChoosingProfile), nameof(IsChoosingAction), nameof(ShowsField), nameof(HelpText), nameof(Hint))]
+    [NotifyPropertyChangedFor(nameof(IsChoosingProfile), nameof(IsChoosingAction), nameof(ShowsField), nameof(HelpText), nameof(Hint), nameof(Placeholder))]
     private IReadOnlyList<string> _profileChoices = [];
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HelpText))]
     private string? _selectedProfile;
 
     public bool IsChoosingProfile => ProfileChoices.Count > 0;
 
     public bool IsChoosingAction => !IsChoosingProfile;
 
+    private bool IsNewProfile => IsChoosingProfile && SelectedProfile == NewProfile;
+
     /// <summary>The highlighted choice's help, or the profile question's.</summary>
-    public string HelpText => IsChoosingProfile ? ProfileHelp : Current.Help;
+    public string HelpText => IsNewProfile ? NewProfileHelp : IsChoosingProfile ? ProfileHelp : Current.Help;
+
+    /// <summary>What the field asks for: the highlighted choice's, or a new profile's name.</summary>
+    public string? Placeholder => IsChoosingProfile ? NewProfilePlaceholder : Current.Placeholder;
 
     // What the clone said, kept for after the profile is chosen.
     private string? _cloned;
@@ -102,7 +120,7 @@ public sealed partial class WelcomeViewModel(
     public bool CanSignIn => signIn is not null && _signInFor is not null && !IsBusy && !IsChoosingProfile;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowsField), nameof(HelpText))]
+    [NotifyPropertyChangedFor(nameof(ShowsField), nameof(HelpText), nameof(Placeholder))]
     private WelcomeChoice? _selected = AllChoices[0];
 
     /// <summary>The text field, while <see cref="IsEditing"/>.</summary>
@@ -110,7 +128,7 @@ public sealed partial class WelcomeViewModel(
     private string _field = "";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Hint))]
+    [NotifyPropertyChangedFor(nameof(Hint), nameof(ShowsField))]
     private bool _isEditing;
 
     /// <summary>What's running, or null when nothing is.</summary>
@@ -127,7 +145,7 @@ public sealed partial class WelcomeViewModel(
 
     public bool IsIdle => Step is null;
 
-    public bool ShowsField => Current.NeedsText && !IsChoosingProfile;
+    public bool ShowsField => IsChoosingProfile ? IsEditing : Current.NeedsText;
 
     /// <summary>The hint shares its rows with what's running and what went wrong.</summary>
     public bool ShowsHint => IsIdle && Problem is null;
@@ -140,7 +158,7 @@ public sealed partial class WelcomeViewModel(
 
     public void Move(int delta)
     {
-        if (IsChoosingProfile && !IsBusy)
+        if (IsChoosingProfile && !IsBusy && !IsEditing)
         {
             var at = Math.Max(0, ProfileChoices.ToList().IndexOf(SelectedProfile ?? ""));
             SelectedProfile = ProfileChoices[Math.Clamp(at + delta, 0, ProfileChoices.Count - 1)];
@@ -189,7 +207,28 @@ public sealed partial class WelcomeViewModel(
 
         if (IsChoosingProfile)
         {
-            await ChooseProfileAsync();
+            if (IsEditing)
+            {
+                if (Field.Trim().Length == 0)
+                {
+                    Problem = "Type a name for the new profile, then ↵.";
+                    return;
+                }
+
+                IsEditing = false;
+                await SaveProfileAsync(Field.Trim(), isNew: true);
+            }
+            else if (IsNewProfile)
+            {
+                Field = "";
+                Problem = null;
+                IsEditing = true;
+            }
+            else
+            {
+                await SaveProfileAsync(SelectedProfile ?? ProfileChoices[0], isNew: false);
+            }
+
             return;
         }
 
@@ -215,9 +254,17 @@ public sealed partial class WelcomeViewModel(
         await GoAsync();
     }
 
-    /// <summary><c>esc</c>: leave the field, or the profiles. The clone stays; Clone again asks again.</summary>
+    /// <summary><c>esc</c>: leave the field, or the profiles. The clone stays; Clone again asks again. Naming a new
+    /// profile, it goes back to the profiles.</summary>
     public void CancelEdit()
     {
+        if (IsChoosingProfile && IsEditing)
+        {
+            IsEditing = false;
+            Problem = null;
+            return;
+        }
+
         IsEditing = false;
         Problem = IsChoosingProfile ? "Cloned, but this machine has no profile yet. Clone again to choose one." : null;
         ProfileChoices = [];
@@ -251,7 +298,7 @@ public sealed partial class WelcomeViewModel(
                     if (cloned.NeedsProfile)
                     {
                         _cloned = cloned.Summary;
-                        ProfileChoices = cloned.ProfileChoices!;
+                        ProfileChoices = [.. cloned.ProfileChoices!, NewProfile];
                         SelectedProfile = ProfileChoices[0];
                         break;
                     }
@@ -313,14 +360,17 @@ public sealed partial class WelcomeViewModel(
         return true;
     }
 
-    private async Task ChooseProfileAsync()
+    /// <summary>Save <paramref name="profile"/> as this machine's: one of the repo's, or, when <paramref name="isNew"/>,
+    /// one added to its list first. A new name that's refused waits in the field again, to be corrected.</summary>
+    private async Task SaveProfileAsync(string profile, bool isNew)
     {
-        var profile = SelectedProfile ?? ProfileChoices[0];
         Problem = null;
-        Step = $"Saving this machine as the {profile} profile…";
+        Step = $"Saving this machine as the {Profiles.Printable(profile)} profile…";
         try
         {
-            var chosen = await RepoSetup.ChooseProfileAsync(transport, target, sourceDirectory, profile);
+            var chosen = isNew
+                ? await RepoSetup.AddProfileAsync(transport, target, sourceDirectory, profile)
+                : await RepoSetup.ChooseProfileAsync(transport, target, sourceDirectory, profile);
             if (chosen.NeedsOnePassword && resumeInit is not null && OnePassword.Supported(target))
             {
                 resumeInit(sourceDirectory, profile);
@@ -339,6 +389,7 @@ public sealed partial class WelcomeViewModel(
             }
 
             await FinishAsync(chosen, guide: false);
+            IsEditing = isNew && !chosen.Ok;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {

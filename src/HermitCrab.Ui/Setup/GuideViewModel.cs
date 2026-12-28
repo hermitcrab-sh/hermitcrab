@@ -166,7 +166,7 @@ public sealed partial class GuideViewModel(RepoActions actions, string? lead, Ac
 
     public string Intro => Page switch
     {
-        GuidePage.Packages => "Everything installed here is in your repo now, so every machine you set it up on gets it too. Untick anything only this machine should have; it stays installed here.",
+        GuidePage.Packages => "Everything installed here is in your repo now, as this machine's profile, so every machine you set up as the same profile gets it too. Untick anything only this machine should have; it stays installed here.",
         GuidePage.Dotfiles => "These are on this machine and chezmoi isn't looking after them yet. Tick the ones you want in your repo.",
         GuidePage.Save => Stage switch
         {

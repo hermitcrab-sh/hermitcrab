@@ -748,11 +748,16 @@ public sealed partial class RepoActions(Workspace workspace)
         var brew = backend == PackageBackend.Brew;
         var shared = brew ? Workspace.BrewfileName : Workspace.WingetConfigurationName;
         var sharedPath = BackendResults.Combine(Context.SourceDirectory, shared, Context.Target);
-        if (Pending(writes, sharedPath) is not null || await Context.Transport.ReadFileAsync(sharedPath, ct).ConfigureAwait(false) is not null)
-        {
-            return false;
-        }
+        return Pending(writes, sharedPath) is null && await Context.Transport.ReadFileAsync(sharedPath, ct).ConfigureAwait(false) is null
+            && await ScriptReadsSharedFileAsync(backend, writes, ct).ConfigureAwait(false);
+    }
 
+    // The repo, as writes leaves it, has an install script for backend that reads the shared file whatever, and fails
+    // without it (ReadsSharedFile).
+    private async Task<bool> ScriptReadsSharedFileAsync(PackageBackend backend, List<(string Path, string Text)> writes, CancellationToken ct)
+    {
+        var brew = backend == PackageBackend.Brew;
+        var shared = brew ? Workspace.BrewfileName : Workspace.WingetConfigurationName;
         foreach (var name in PackageScriptNames)
         {
             var path = BackendResults.Combine(Context.SourceDirectory, name + (brew ? ".sh.tmpl" : ".ps1.tmpl"), Context.Target);

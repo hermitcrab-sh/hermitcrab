@@ -326,9 +326,12 @@ public sealed partial class ShellWindow : Window
             SwitchProfile = profile => SwitchProfileAsync(transport, workspace, profile),
             PlanEnableProfiles = profile => actions.PlanEnableProfilesAsync(profile),
             EnableProfiles = plan => EnableProfilesAsync(actions, plan),
+            PlanMoveShared = profile => actions.PlanMoveSharedPackagesAsync(profile),
+            MoveShared = plan => ReloadOnSettingsAsync(() => actions.MoveSharedPackagesAsync(plan)),
         };
         shell.Settings!.AddProfile = profile => shell.CleanupBlocksReload() ? Task.CompletedTask : AddProfileAsync(actions, profile);
         shell.Settings.EnableProfiles = shell.AskEnableProfilesAsync;
+        shell.Settings.MoveShared = shell.AskMoveSharedAsync;
         if (_prefs.LastLoadError is { } error)
         {
             status.Message = $"Settings didn't load ({error.Message}); using the defaults.";

@@ -246,12 +246,16 @@ How chezmoi's questions behave, as tested with chezmoi v2.73.3 and `--no-tty`:
 | `--promptDefaults` with no default | Fails with EOF, like no answer. |
 
 So the welcome screen clones, and when chezmoi stops at the profile question, offers the repo's profiles and answers
-with `--promptChoice` keyed by the question it read from the template. "Start a new repo from this machine" names
+with `--promptChoice` keyed by the question it read from the template. The list's last entry, "A new profile…", takes a
+name the repo doesn't have yet: HermitCrab adds it to the end of the question's list, left uncommitted like any spec
+edit, then answers with it; if chezmoi can't save it, the template is put back. "Start a new repo from this machine" names
 this machine's profile (`standard` unless changed), writes the template with that one profile, and answers it the same
 way. The status bar and Settings show the profile.
 
 **What a draft lists:** every package Homebrew or WinGet says is installed, all ticked on the guide's first page, where
-you untick what only this machine should have. On Windows, WinGet also lists parts of Windows itself, which come with
+you untick what only this machine should have. They go in that profile's files, `Brewfile.<profile>` and
+`configuration.<profile>.dsc.yaml`, not the shared ones: they're what one machine has, so a profile added later starts
+with only what's shared, which is nothing until a package is added for every machine. On Windows, WinGet also lists parts of Windows itself, which come with
 Windows or are installed as other apps' dependencies, and nobody chose them, so the draft leaves them out: the VCLibs,
 Windows App Runtime and WinUI frameworks (`Microsoft.VCLibs.*`, `Microsoft.WindowsAppRuntime.*` and
 `Microsoft.UI.Xaml.*`, whatever their version), App Installer (`Microsoft.AppInstaller`), Edge (`Microsoft.Edge`)
@@ -276,6 +280,24 @@ it to the end of the question's `list`, inline or in the variable the question p
 byte for byte and uncommitted until it's saved. Its `Brewfile.<profile>` is made when a package is first added for it.
 A template HermitCrab can't edit safely (the question asked twice, its list built some other way, its variable set
 twice) is left alone and it says so. A repo with no profile question has no list to add to: turn profiles on first.
+
+**Moving shared packages into a profile:** a package in the shared Brewfile or WinGet configuration goes to every
+profile, so a repo drafted before drafts used the profile's files, or one that had packages before profiles were on,
+gives a new profile everything the first machine had. Settings' "Move shared packages to a profile" (shown while a
+shared file lists a package) takes one of the repo's profiles (↵ alone for this machine's), says how many move from
+which file to which (and which file is deleted, and any install script or `.chezmoiignore` line it adds) before it
+asks, no being the default. Each package moves as the edit
+form's For moves one, its comment and link with it, both sides of a linked pair. A shared file left with nothing in it
+but comments (or a WinGet configuration with no resources and nothing else) is deleted. One that still does something
+stays: a Brewfile with a `tap`, a WinGet configuration with a setting resource. So does one that something needs: an
+install script drafted before the shared file was optional, or any other script or template in the repo that names
+it. Refused, with nothing changed, if any one package can't move as the edit form's For would refuse it (listed in a
+profile's file as well, its profiles named in `hermitcrab.yaml`, its pair in another profile's file), if a shared line
+isn't a package of its own to HermitCrab (another line of the same name stands for it), if the shared
+Brewfile has anything but plain one-line `brew`, `cask`, `mas`, `vscode`, `whalebrew` and `tap` lines (an `if OS.mac?`,
+`cask_args`, a `uv` line), if the
+WinGet configuration's resources depend on each other or it has `assertions` or anything else beside its resources, or if a file changed since the move was worked out. Nothing is
+installed or uninstalled, and the files are left for you to save.
 
 **Turning profiles on:** a repo with no profile question (or no `.chezmoi.*.tmpl` at all) has Settings' "Enable
 profiles" in place of the two rows above. It takes this machine's profile (↵ alone for `standard`, or the profile

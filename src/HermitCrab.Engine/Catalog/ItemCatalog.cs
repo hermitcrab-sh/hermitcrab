@@ -322,10 +322,14 @@ public static class ItemCatalog
 
         // Package names are case-insensitive in both Homebrew and WinGet. A Brewfile may name a tap's package in
         // full (homebrew/cask/ghostty) while the spec just says ghostty, and the other way round.
-        return string.Equals(entry.Id, item.Id, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(ShortName(entry.Id), ShortName(item.Id), StringComparison.OrdinalIgnoreCase)
-               && (!entry.Id.Contains('/') || !item.Id.Contains('/'));
+        return SamePackage(entry.Id, item.Id);
     }
+
+    /// <summary>Whether two names are one package: the same, ignoring case, or the same once one names the tap and the
+    /// other doesn't (<c>homebrew/cask/ghostty</c> and <c>ghostty</c>).</summary>
+    internal static bool SamePackage(string one, string other) =>
+        string.Equals(one, other, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(ShortName(one), ShortName(other), StringComparison.OrdinalIgnoreCase) && (!one.Contains('/') || !other.Contains('/'));
 
     private static string ShortName(string id) => id[(id.LastIndexOf('/') + 1)..];
 }

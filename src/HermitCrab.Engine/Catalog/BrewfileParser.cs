@@ -21,6 +21,10 @@ public static partial class BrewfileParser
     /// options and a comment; 0 for a line that isn't one.</summary>
     internal static int NameEnd(string line) => Entry().Match(line) is { Success: true } match ? match.Index + match.Length : 0;
 
+    /// <summary>The word a declaration on <paramref name="line"/> starts with (<c>brew</c>, <c>tap</c>, <c>uv</c>), or null
+    /// for a line that isn't one.</summary>
+    internal static string? Word(string line) => Entry().Match(line) is { Success: true } match ? match.Groups["word"].Value : null;
+
     public static NativeSource Parse(string brewfile, string name = "Brewfile") =>
         new(NativeSourceKind.Brewfile, name, [.. Declarations(brewfile).DistinctBy(e => e.Id, StringComparer.OrdinalIgnoreCase)]);
 

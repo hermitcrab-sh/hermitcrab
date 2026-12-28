@@ -524,6 +524,270 @@ public sealed class RepoActionsEditTests
         transport.Files[Brewfile].Should().StartWith("brew \"git\"\n");
     }
 
+    // ---- Moving every shared package into one profile ----
+
+    /// <summary>A repo drafted before drafts used the profile's files: every package is shared, so a new profile gets
+    /// them all. Both sides of a linked pair move, the emptied shared files are deleted, and the other profile gets none.</summary>
+    [TestMethod]
+    public async Task Every_shared_package_moves_into_the_profile_and_the_emptied_shared_files_go()
+    {
+        var transport = Repo()
+            .WithFile(Brewfile, "brew \"git\"\nbrew \"awscli\" # winget: Amazon.AWSCLI\n")
+            .WithFile(Winget, WingetHead + AwsCli + GitGit)
+            .WithFile("/repo/.chezmoiignore", "hermitcrab.yaml\nBrewfile\nconfiguration.dsc.yaml\n")
+            .Expect(c => c.Arguments.Contains("grep"), Results.Fail(""));
+        var (actions, _) = Load(transport, profile: "home", profiles: ["home", "work"]);
+
+        var plan = await actions.PlanMoveSharedPackagesAsync("home");
+
+        plan.Problem.Should().BeNull();
+        plan.Packages.Should().Be(4, "git, awscli, and both WinGet packages, Amazon.AWSCLI as awscli's linked side");
+        plan.Changes.Should().Equal(
+            "2 package(s) from Brewfile to Brewfile.home, and Brewfile is deleted, with nothing left in it",
+            "2 package(s) from configuration.dsc.yaml to configuration.home.dsc.yaml, and configuration.dsc.yaml is deleted, with nothing left in it",
+            ".chezmoiscripts/run_onchange_before_install-packages.sh.tmpl is new: the chezmoi script that, at each Mac or Linux machine's next apply, installs the shared Brewfile and that machine's profile's",
+            ".chezmoiscripts/run_onchange_before_install-packages.ps1.tmpl is new: the chezmoi script that, at each Windows machine's next apply, installs the shared WinGet configuration and that machine's profile's",
+            ".chezmoiignore lists the profiles' package files, so chezmoi doesn't copy them into the home directory");
+        transport.Files[Brewfile].Should().NotBeEmpty("nothing is written until the move is said yes to");
+
+        var result = await actions.MoveSharedPackagesAsync(plan);
+
+        result.Summary.Should().StartWith("Moved 4 shared package(s) into the home profile: ");
+        transport.Files.Should().NotContainKey(Brewfile).And.NotContainKey(Winget);
+        transport.Files["/repo/Brewfile.home"].Should().Be("brew \"git\"\nbrew \"awscli\" # winget: Amazon.AWSCLI\n");
+        WingetConfigurationParser.Parse(transport.Files["/repo/configuration.home.dsc.yaml"]).Packages.Select(p => p.PackageId)
+            .Should().Equal("Amazon.AWSCLI", "Git.Git");
+        transport.Files["/repo/.chezmoiignore"].Should().Contain("Brewfile.*").And.Contain("configuration.*.dsc.yaml");
+
+        var (_, items) = Load(transport, profile: "work", profiles: ["home", "work"]);
+        items.Where(i => i.Kind == ItemKind.Package).Should().OnlyContain(i => i.Item.Profiles.SequenceEqual(new[] { "home" }));
+        items.Single(i => i.Id == "awscli").Linked.Should().NotBeNull("the pair is still linked, in the profile's files");
+    }
+
+    /// <summary>A tap still does something for every machine, so a Brewfile left with one stays.</summary>
+    [TestMethod]
+    public async Task A_shared_brewfile_left_with_a_tap_stays()
+    {
+        var transport = Repo().WithFile(Brewfile, "tap \"hashicorp/tap\"\nbrew \"hashicorp/tap/terraform\"\n");
+        var (actions, _) = Load(transport, profiles: ["work"]);
+
+        var plan = await actions.PlanMoveSharedPackagesAsync("work");
+        await actions.MoveSharedPackagesAsync(plan);
+
+        plan.Removed.Should().BeEmpty();
+        transport.Files[Brewfile].Should().Be("tap \"hashicorp/tap\"\n");
+        transport.Files["/repo/Brewfile.work"].Should().Be("brew \"hashicorp/tap/terraform\"\n");
+    }
+
+    /// <summary>A Brewfile left with only comments goes; a WinGet configuration left with a setting resource still does
+    /// something on every machine, so it stays.</summary>
+    [TestMethod]
+    public async Task A_shared_file_goes_only_when_nothing_but_comments_is_left_in_it()
+    {
+        const string DeveloperMode = "    - resource: Microsoft.Windows.Developer/DeveloperMode\n      id: devmode\n      settings:\n        Ensure: Present\n";
+        var transport = Repo()
+            .WithFile(Brewfile, "# my packages\nbrew \"git\"\n")
+            .WithFile(Winget, WingetHead + GitGit + DeveloperMode)
+            .Expect(c => c.Arguments.Contains("grep"), Results.Fail(""));
+        var (actions, _) = Load(transport, profiles: ["work"]);
+
+        var plan = await actions.PlanMoveSharedPackagesAsync("work");
+        await actions.MoveSharedPackagesAsync(plan);
+
+        plan.Changes.Take(2).Should().Equal(
+            "1 package(s) from Brewfile to Brewfile.work, and Brewfile is deleted, with nothing left in it",
+            "1 package(s) from configuration.dsc.yaml to configuration.work.dsc.yaml");
+        transport.Files.Should().NotContainKey(Brewfile);
+        transport.Files[Winget].Should().Contain("DeveloperMode").And.NotContain("Git.Git");
+    }
+
+    /// <summary>An emptied shared file stays when something would fail without it: an install script drafted before the
+    /// shared file was optional, another script or template that names it, or a repo git can't search. HermitCrab's own
+    /// script and .chezmoiignore naming it don't count.</summary>
+    [TestMethod]
+    [DataRow(false, ".chezmoiscripts/run_onchange_darwin-packages.sh.tmpl\n", 0, ", and Brewfile stays, with no packages, as .chezmoiscripts/run_onchange_darwin-packages.sh.tmpl names it")]
+    [DataRow(false, "", 128, ", and Brewfile stays, with no packages, as git couldn't say whether one of the repo's scripts reads it")]
+    [DataRow(true, "", 1, ", and Brewfile stays, with no packages, as an install script HermitCrab drafted earlier reads it")]
+    [DataRow(false, ".chezmoiscripts/run_onchange_before_install-packages.sh.tmpl\n.chezmoiignore\n", 0, ", and Brewfile is deleted, with nothing left in it")]
+    public async Task An_emptied_shared_file_stays_when_a_script_needs_it(bool oldScript, string named, int exit, string ending)
+    {
+        var transport = Repo()
+            .WithFile(Brewfile, "brew \"git\"\n")
+            .Expect(c => c.Arguments.Contains("grep"), exit == 0 ? Results.Ok(named) : Results.Fail(exit == 1 ? "" : "fatal: not a git repository", exit));
+        if (oldScript)
+        {
+            transport.WithFile("/repo/.chezmoiscripts/run_onchange_before_install-packages.sh.tmpl", "# {{ include \"Brewfile\" | sha256sum }}\nbrew bundle --file=\"{{ .chezmoi.sourceDir }}/Brewfile\"\n");
+        }
+
+        var (actions, _) = Load(transport, profiles: ["work"]);
+
+        var plan = await actions.PlanMoveSharedPackagesAsync("work");
+        await actions.MoveSharedPackagesAsync(plan);
+
+        plan.Problem.Should().BeNull();
+        plan.Changes[0].Should().Be("1 package(s) from Brewfile to Brewfile.work" + ending);
+        if (!oldScript)
+        {
+            // Every kind of file chezmoi renders or runs is searched: a narrower search would delete a file one needs.
+            var grep = transport.Calls.Single(c => c.Arguments.Contains("grep")).Arguments;
+            grep.Should().ContainInOrder("-E", "-e", "Brewfile([^.]|$)", "--");
+            grep.SkipWhile(a => a != "--").Skip(1).Should().Equal(
+                "*.tmpl", ".chezmoitemplates/*", "*/.chezmoitemplates/*", ".chezmoiscripts/*", "*/.chezmoiscripts/*", "run_*", "*/run_*", "*.sh", "*.ps1");
+        }
+        transport.Files["/repo/Brewfile.work"].Should().Be("brew \"git\"\n");
+        if (ending.Contains("stays", StringComparison.Ordinal))
+        {
+            transport.Files[Brewfile].Should().BeEmpty();
+        }
+        else
+        {
+            transport.Files.Should().NotContainKey(Brewfile);
+        }
+    }
+
+    /// <summary>What the edit form's For refuses for one package stops the move for all of them, rather than leaving
+    /// that one shared, or putting it in a profile hermitcrab.yaml doesn't give it.</summary>
+    [TestMethod]
+    public async Task A_package_the_edit_form_wouldnt_move_stops_the_whole_move()
+    {
+        // In a profile's file too: the catalog has it there, and its shared line would stay.
+        var both = Repo().WithFile(Brewfile, "brew \"jq\"\n").WithFile("/repo/Brewfile.home", "brew \"jq\"\n");
+        var (actions, _) = Load(both, profile: "home", profiles: ["home", "work"]);
+        (await actions.PlanMoveSharedPackagesAsync("work")).Problem.Should().Be(
+            "brew \"jq\" is in both the Brewfile and Brewfile.home, so it can't move with the rest; take it out of one first. Nothing changed.");
+
+        // In another profile's file: that profile would go on getting it from its own.
+        var other = Repo().WithFile(Brewfile, "brew \"git\"\nbrew \"jq\"\n").WithFile("/repo/Brewfile.work", "brew \"jq\"\n");
+        (actions, _) = Load(other, profile: "home", profiles: ["home", "work", "play"]);
+        (await actions.PlanMoveSharedPackagesAsync("play")).Problem.Should().Be(
+            "brew \"jq\" is in both the Brewfile and Brewfile.work, so it can't move with the rest; take it out of one first. Nothing changed.");
+
+        // Named with its tap in the other file: the catalog has the two as one package.
+        var tapped = Repo("items:\n  - id: ghostty\n    kind: package\n    backend: brew\n")
+            .WithFile(Brewfile, "cask \"ghostty\"\n").WithFile("/repo/Brewfile.work", "cask \"homebrew/cask/ghostty\"\n");
+        (actions, _) = Load(tapped, profile: "home", profiles: ["home", "work", "play"]);
+        (await actions.PlanMoveSharedPackagesAsync("play")).Problem.Should().Be(
+            "cask \"ghostty\" is in both the Brewfile and Brewfile.work, so it can't move with the rest; take it out of one first. Nothing changed.");
+
+        // The other way round, with this machine's file naming it short: the catalog has it there, and the shared line
+        // names its tap.
+        var swapped = Repo("items:\n  - id: ghostty\n    kind: package\n    backend: brew\n")
+            .WithFile(Brewfile, "brew \"git\"\ncask \"homebrew/cask/ghostty\"\n").WithFile("/repo/Brewfile.home", "cask \"ghostty\"\n");
+        (actions, _) = Load(swapped, profile: "home", profiles: ["home", "work"]);
+        (await actions.PlanMoveSharedPackagesAsync("work")).Problem.Should().Contain("is in both the Brewfile and Brewfile.home");
+
+        // The same short name as another kind of entry is another package: a tap's formula isn't the shared cask.
+        var unrelated = Repo().WithFile(Brewfile, "cask \"docker\"\n").WithFile("/repo/Brewfile.work", "brew \"some/tap/docker\"\n");
+        (actions, _) = Load(unrelated, profile: "home", profiles: ["home", "work", "play"]);
+        (await actions.PlanMoveSharedPackagesAsync("play")).Problem.Should().BeNull();
+
+        // hermitcrab.yaml's docker folds the shared cask and this machine's tap formula into one item, in Brewfile.home: the
+        // cask line is no shared item's, and would stay behind.
+        var folded = Repo("items:\n  - id: docker\n    kind: package\n    backend: brew\n")
+            .WithFile(Brewfile, "brew \"git\"\ncask \"docker\"\n").WithFile("/repo/Brewfile.home", "brew \"some/tap/docker\"\n");
+        (actions, _) = Load(folded, profile: "home", profiles: ["home", "work"]);
+        (await actions.PlanMoveSharedPackagesAsync("work")).Problem.Should().Be(
+            "cask \"docker\" in the Brewfile isn't a package of its own to HermitCrab (another line of the same name stands for it), so it wouldn't move and would stay shared. Nothing changed; move it by hand, or take one of the two lines out.");
+
+        // The same name as another kind is one item to the catalog: the shared formula and this machine's cask.
+        var kinds = Repo().WithFile(Brewfile, "brew \"git\"\nbrew \"docker\"\n").WithFile("/repo/Brewfile.home", "cask \"docker\"\n");
+        (actions, _) = Load(kinds, profile: "home", profiles: ["home", "work"]);
+        (await actions.PlanMoveSharedPackagesAsync("work")).Problem.Should().Contain("is in both the Brewfile and Brewfile.home");
+
+        // Its profiles named in hermitcrab.yaml: moving to that one profile is fine, to another isn't.
+        var named = Repo("items:\n  - id: jq\n    kind: package\n    backend: brew\n    profiles: [work]\n").WithFile(Brewfile, "brew \"jq\"\n");
+        (actions, _) = Load(named, profiles: ["home", "work"]);
+        (await actions.PlanMoveSharedPackagesAsync("home")).Problem.Should().Be(
+            "hermitcrab.yaml names jq's profiles itself (profiles: [work]), so it doesn't move with the rest; change them there first. Nothing changed.");
+        (await actions.PlanMoveSharedPackagesAsync("work")).Problem.Should().BeNull();
+
+        // A pair whose other side is in another profile's file.
+        var split = Repo().WithFile(Brewfile, "brew \"awscli\" # winget: Amazon.AWSCLI\n").WithFile("/repo/configuration.work.dsc.yaml", WingetHead + AwsCli);
+        (actions, _) = Load(split, profile: "work", profiles: ["home", "work"]);
+        (await actions.PlanMoveSharedPackagesAsync("home")).Problem.Should().Be(
+            "awscli is linked to Amazon.AWSCLI, which is in configuration.work.dsc.yaml, so moving it to home's file would split the pair. Nothing changed; move them with the edit form's For.");
+    }
+
+    /// <summary>A Brewfile is Ruby: a package inside a condition, or beside a line HermitCrab doesn't read, can't be moved
+    /// out on its own without changing which machines get it.</summary>
+    [TestMethod]
+    [DataRow("brew \"git\"\nif OS.mac?\n  cask \"ghostty\"\nend\n", 2, "if OS.mac?")]
+    [DataRow("brew \"git\"\nuv \"ruff\"\n", 2, "uv \"ruff\"")]
+    [DataRow("cask_args appdir: \"~/Applications\"\ncask \"ghostty\"\n", 1, "cask_args appdir: \"~/Applications\"")]
+    [DataRow("brew \"git\",\n  link: true\n", 1, "brew \"git\",")]
+    public async Task A_shared_brewfile_that_isnt_plain_lines_isnt_taken_apart(string brewfile, int line, string shown)
+    {
+        var transport = Repo().WithFile(Brewfile, brewfile);
+        var (actions, _) = Load(transport, profiles: ["work"]);
+
+        (await actions.PlanMoveSharedPackagesAsync("work")).Problem.Should().Be(
+            $"Line {line} of the Brewfile, \"{shown}\", isn't a plain brew, cask, mas, vscode, whalebrew or tap line, so moving its packages out one by one could change which machines get them. Nothing changed; move them by hand.");
+    }
+
+    /// <summary>Resources that depend on each other, or assertions that gate the whole file: its packages can't leave it
+    /// one by one.</summary>
+    [TestMethod]
+    public async Task A_winget_configuration_its_packages_cant_leave_one_by_one_isnt_taken_apart()
+    {
+        var depends = Repo().WithFile(Winget, WingetHead + GitGit + AwsCli.Replace("      settings:", "      dependsOn:\n        - Git.Git\n      settings:", StringComparison.Ordinal));
+        var (actions, _) = Load(depends, profiles: ["work"]);
+        (await actions.PlanMoveSharedPackagesAsync("work")).Problem.Should().Be(
+            "configuration.dsc.yaml has resources that depend on others (dependsOn), which moving its packages one by one would break. Nothing changed; move them by hand.");
+
+        const string Assertion = "  assertions:\n    - resource: Microsoft.Windows.Developer/OsVersion\n      settings:\n        MinVersion: '10.0.22000'\n";
+        var asserted = Repo().WithFile(Winget, "properties:\n  configurationVersion: 0.2.0\n" + Assertion + "  resources:\n" + GitGit);
+        (actions, _) = Load(asserted, profiles: ["work"]);
+        (await actions.PlanMoveSharedPackagesAsync("work")).Problem.Should().Be(
+            "configuration.dsc.yaml has assertions beside its resources, which the moved packages would leave behind. Nothing changed; move them by hand.");
+    }
+
+    /// <summary>Every file or none: a delete that fails after the writes puts the writes back too.</summary>
+    [TestMethod]
+    public async Task A_move_that_fails_part_way_puts_every_file_back()
+    {
+        const string Brew = "brew \"git\"\n";
+        var transport = Repo()
+            .WithFile(Brewfile, Brew)
+            .WithFile(Winget, WingetHead + GitGit)
+            .Expect(c => c.Arguments.Contains("grep"), Results.Fail(""));
+        transport.FailDelete = path => path == Winget;
+        var (actions, _) = Load(transport, profiles: ["work"]);
+        var plan = await actions.PlanMoveSharedPackagesAsync("work");
+        plan.Removed.Select(r => r.Path).Should().Equal(Brewfile, Winget);
+
+        var result = await actions.MoveSharedPackagesAsync(plan);
+
+        result.Problem.Should().StartWith("Couldn't move the shared packages (").And.EndWith("), so every file is as it was.");
+        transport.Files[Brewfile].Should().Be(Brew);
+        transport.Files[Winget].Should().Be(WingetHead + GitGit);
+        transport.Files.Should().NotContainKey("/repo/Brewfile.work").And.NotContainKey("/repo/configuration.work.dsc.yaml");
+    }
+
+    [TestMethod]
+    public async Task Moving_shared_packages_is_refused_for_a_name_the_repo_hasnt_got_or_with_nothing_shared()
+    {
+        var transport = Repo().WithFile("/repo/Brewfile.work", "brew \"jq\"\n");
+        var (actions, _) = Load(transport, profiles: ["work"]);
+
+        (await actions.PlanMoveSharedPackagesAsync("home")).Problem.Should().Be("home isn't one of the repo's profiles (work), so nothing changed.");
+        (await actions.PlanMoveSharedPackagesAsync("work")).Problem.Should().Be("No package is in the shared Brewfile or WinGet configuration, so there's nothing to move.");
+    }
+
+    [TestMethod]
+    public async Task A_file_changed_since_the_move_was_worked_out_stops_it_with_nothing_written()
+    {
+        var transport = Repo().WithFile(Brewfile, "brew \"git\"\n");
+        var (actions, _) = Load(transport, profiles: ["work"]);
+        var plan = await actions.PlanMoveSharedPackagesAsync("work");
+        transport.WithFile(Brewfile, "brew \"git\"\nbrew \"gh\"\n");
+
+        var result = await actions.MoveSharedPackagesAsync(plan);
+
+        result.Problem.Should().Be("Brewfile changed since HermitCrab worked out the move, so nothing was written. Try again.");
+        transport.Files[Brewfile].Should().Be("brew \"git\"\nbrew \"gh\"\n");
+        transport.Files.Should().NotContainKey("/repo/Brewfile.work");
+    }
+
     // ---- Moving between the shared file and a profile's ----
 
     [TestMethod]

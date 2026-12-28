@@ -1,3 +1,4 @@
+using System.Text.Json;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Transport;
@@ -77,12 +78,55 @@ public static class OnePassword
 
     // A desktop integration can authorize access even when there's no manual shell session.
     // No terminal or progress callback. Vault names and diagnostics stay out of the log.
-    internal static async Task<bool> HasAccessAsync(ITransport transport, CancellationToken ct = default)
+    // environment reads a variable; the process's own when null.
+    internal static async Task<bool> HasAccessAsync(ITransport transport, CancellationToken ct = default, Func<string, string?>? environment = null)
     {
+        // With no account (a new Mac, the app integration not on yet), op vault list asks on the terminal whether to add
+        // one, though its stdin is closed, and nothing typed reaches it. op account list answers without asking.
+        if (await HasNoAccountAsync(transport, environment ?? Environment.GetEnvironmentVariable, ct).ConfigureAwait(false))
+        {
+            return false;
+        }
+
         var result = await transport.RunAsync(new CommandRequest("op", ["vault", "list"])
             { Timeout = TimeSpan.FromMinutes(2) }, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         return result.Ok;
+    }
+
+    /// <summary>Only when op says so, as <c>[]</c> or nothing at all: an error, or output that isn't a list, leaves it to
+    /// the vault check.
+    /// A service account or Connect server signs in from the environment, with no account listed.</summary>
+    private static async Task<bool> HasNoAccountAsync(ITransport transport, Func<string, string?> environment, CancellationToken ct)
+    {
+        if (environment("OP_SERVICE_ACCOUNT_TOKEN") is { Length: > 0 } || environment("OP_CONNECT_TOKEN") is { Length: > 0 })
+        {
+            return false;
+        }
+
+        var result = await transport.RunAsync(new CommandRequest("op", ["account", "list", "--format", "json"])
+            { Timeout = TimeSpan.FromSeconds(30) }, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (!result.Ok)
+        {
+            return false;
+        }
+
+        // Without --format json, op 2.42 prints nothing for no account; an op that ignored the flag would too.
+        if (string.IsNullOrWhiteSpace(result.Stdout))
+        {
+            return true;
+        }
+
+        try
+        {
+            using var accounts = JsonDocument.Parse(result.Stdout);
+            return accounts.RootElement.ValueKind == JsonValueKind.Array && accounts.RootElement.GetArrayLength() == 0;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 }
 
