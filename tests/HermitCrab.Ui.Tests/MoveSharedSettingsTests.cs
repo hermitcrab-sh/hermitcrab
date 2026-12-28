@@ -1,4 +1,6 @@
 using HermitCrab.Engine.Backends;
+using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Ui.Settings;
 using HermitCrab.Ui.Shell;
@@ -66,6 +68,9 @@ public sealed class MoveSharedSettingsTests
         var inProfile = StatusRig.Git with { Native = StatusRig.Git.Native! with { File = "Brewfile.home" } };
         Rows(StatusRig.Build(profile: "home", repoProfiles: ["home"], items: [StatusRig.Zshrc, inProfile]))
             .Should().NotContain(SettingsViewModel.MoveSharedLabel, "nothing is shared");
+        var toolchain = new CatalogItem(StatusRig.Git.Item with { Kind = ItemKind.Toolchain }, StatusRig.Git.Native);
+        Rows(StatusRig.Build(profile: "home", repoProfiles: ["home"], items: [StatusRig.Zshrc, toolchain]))
+            .Should().NotContain(SettingsViewModel.MoveSharedLabel, "a toolchain in the shared file isn't a package the move takes");
 
         static IEnumerable<string> Rows(StatusRig.Rig rig) =>
             new SettingsViewModel(new HermitCrabPreferences(), "/prefs/preferences.json", rig.Status, _ => Task.FromResult(Found)).Rows.Select(r => r.Label);
@@ -84,6 +89,7 @@ public sealed class MoveSharedSettingsTests
         var question = shell.Question!;
         question.Title.Should().Be("Move 2 shared package(s) into the home profile?");
         question.Yes.Should().Be("move");
+        question.ShowsDetails.Should().BeTrue("which files change, and that one is deleted, shows before the yes");
         question.Details.Should().StartWith("2 package(s) from Brewfile to Brewfile.home, and Brewfile is deleted, with nothing left in it");
 
         await shell.HandleKeyAsync(KeyPress.Named(KeyName.Enter));

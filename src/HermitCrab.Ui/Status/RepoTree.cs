@@ -1,3 +1,4 @@
+using HermitCrab.Engine;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Fleet;
 using HermitCrab.Engine.Spec;
@@ -25,17 +26,18 @@ public static class RepoTree
         {
             (SpecLoader.FileName, SpecLoader.FileName, [.. status.Items.Where(i => i.Kind is ItemKind.Setting or ItemKind.Manual or ItemKind.Wish or ItemKind.Toolchain or ItemKind.Folder)], false),
         };
-        var brew = status.Items.Where(i => i.Item.Item.Backend == PackageBackend.Brew).ToList();
-        // A file whose every package is linked to another OS's still holds them.
-        if (brew.Count > 0 || status.Items.Any(i => i.Item.Linked?.Item.Backend == PackageBackend.Brew))
+        // Each package under the file that lists it, the shared one first, then the profiles' (Brewfile.work). A file whose
+        // every package is linked to another OS's still holds them.
+        foreach (var backend in new[] { PackageBackend.Brew, PackageBackend.Winget })
         {
-            entries.Add(("Brewfile", "Brewfile", brew, false));
-        }
-
-        var winget = status.Items.Where(i => i.Item.Item.Backend == PackageBackend.Winget).ToList();
-        if (winget.Count > 0 || status.Items.Any(i => i.Item.Linked?.Item.Backend == PackageBackend.Winget))
-        {
-            entries.Add(("configuration.dsc.yaml", "configuration.dsc.yaml", winget, false));
+            var files = status.Items.Where(i => i.Item.Item.Backend == backend).Select(i => FileOf(i.Item))
+                .Concat(status.Items.Select(i => i.Item.Linked).Where(l => l?.Item.Backend == backend).Select(l => FileOf(l!)))
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(f => f == SharedFile(backend) ? 0 : 1).ThenBy(f => f, StringComparer.Ordinal);
+            foreach (var file in files)
+            {
+                entries.Add((file, file, [.. status.Items.Where(i => i.Item.Item.Backend == backend && FileOf(i.Item) == file)], false));
+            }
         }
 
         // mise's config is a dotfile too, but its tools are packages: it stands for them, under its home path.
@@ -76,12 +78,14 @@ public static class RepoTree
 
     // The other OS's package of a linked item is in that package manager's file, so the file is highlighted for it too. Its
     // state isn't that file's: on Windows the Brewfile isn't checked, so a missing WinGet package doesn't mark it.
-    private static bool LinkedIn(ItemViewModel selected, string key) => selected.Item.Linked?.Item.Backend switch
-    {
-        PackageBackend.Brew => key == "Brewfile",
-        PackageBackend.Winget => key == "configuration.dsc.yaml",
-        _ => false,
-    };
+    private static bool LinkedIn(ItemViewModel selected, string key) =>
+        selected.Item.Linked is { Item.Backend: PackageBackend.Brew or PackageBackend.Winget } linked && key == FileOf(linked);
+
+    // The package file that lists a Homebrew or WinGet package: a profile's, or the shared one.
+    private static string FileOf(CatalogItem side) => side.Native?.File ?? SharedFile(side.Item.Backend ?? PackageBackend.Brew);
+
+    private static string SharedFile(PackageBackend backend) =>
+        backend == PackageBackend.Winget ? Workspace.WingetConfigurationName : Workspace.BrewfileName;
 
     /// <summary>The worst problem among <paramref name="items"/>: missing, then drifted, then can't check.</summary>
     private static DisplayGroup? Worst(IReadOnlyList<ItemViewModel> items) =>

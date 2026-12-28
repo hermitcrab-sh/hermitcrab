@@ -425,7 +425,7 @@ public sealed class StartupViewTests
     {
         var fake = EmptyRepo();
         fake.Expect(c => c.Arguments.Contains("bundle"), Results.Ok("brew \"git\"\ncask \"ghostty\"\n"))
-            .Expect(c => c.Arguments.Contains("status"), Results.Ok(" M Brewfile\n"))
+            .Expect(c => c.Arguments.Contains("status"), Results.Ok(" M Brewfile.standard\n"))
             .Expect(c => c.Arguments.Contains("get-url"), Results.Fail("no remote"));
         await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/empty", Prefs()), columns: 100, rows: 30);
         await DraftFrom(window);
@@ -442,7 +442,8 @@ public sealed class StartupViewTests
         await Press(window, '\r');
 
         await window.WaitFor("Step 2 of 2 · Save this repo");
-        fake.Files["/empty/Brewfile"].Should().Contain("brew \"git\"").And.NotContain("ghostty");
+        fake.Files["/empty/Brewfile.standard"].Should().Contain("brew \"git\"").And.NotContain("ghostty");
+        fake.Files.Should().NotContainKey("/empty/Brewfile", "a draft goes to this machine's profile, not to every profile");
     }
 
     private static async Task DraftFrom(XamlHost.OpenWindow window)

@@ -467,7 +467,8 @@ public sealed partial class SettingsViewModel : ObservableObject
 
             // Packages in the shared files go to every profile: a draft from before drafts used the profile's files put
             // them all there.
-            if (_status.Items.Any(i => new[] { i.Item, i.Item.Linked }.Any(s => s is { Native.File: null, Item.Backend: PackageBackend.Brew or PackageBackend.Winget })))
+            if (_status.Items.Any(i => i.Kind == ItemKind.Package
+                && new[] { i.Item, i.Item.Linked }.Any(s => s is { Native.File: null, Item.Backend: PackageBackend.Brew or PackageBackend.Winget })))
             {
                 yield return new SettingRow(SettingKind.Text, "General", MoveSharedLabel,
                     "The packages in the shared Brewfile and WinGet configuration go to every profile. ↵, name one profile (↵ alone for " + DefaultProfile + "), ↵: HermitCrab shows what moves where and asks first, then moves every one into that profile's files, so the other profiles stop getting them. Nothing is installed or uninstalled, and the files are left for you to save.")

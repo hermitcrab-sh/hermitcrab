@@ -469,6 +469,21 @@ public sealed class RepoSetupTests
         }
     }
 
+    /// <summary>Cancelled, or the transport failing, while chezmoi saves it: the new name is taken out again all the same.</summary>
+    [TestMethod]
+    public async Task A_new_profile_is_taken_out_again_when_saving_it_throws()
+    {
+        var template = Profiles.Template(["standard"]);
+        var transport = new FakeTransport()
+            .WithFile($"{Source}/.chezmoi.toml.tmpl", template)
+            .Expect(c => c.Arguments.Contains("init"), _ => throw new OperationCanceledException());
+
+        var add = () => RepoSetup.AddProfileAsync(transport, transport.Target, Source, "work-laptop");
+
+        await add.Should().ThrowAsync<OperationCanceledException>();
+        transport.Files[$"{Source}/.chezmoi.toml.tmpl"].Should().Be(template);
+    }
+
     [TestMethod]
     public async Task A_new_profile_the_repo_has_already_is_just_chosen()
     {

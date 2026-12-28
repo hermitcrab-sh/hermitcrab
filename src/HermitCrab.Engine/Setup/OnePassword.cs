@@ -78,11 +78,12 @@ public static class OnePassword
 
     // A desktop integration can authorize access even when there's no manual shell session.
     // No terminal or progress callback. Vault names and diagnostics stay out of the log.
-    internal static async Task<bool> HasAccessAsync(ITransport transport, CancellationToken ct = default)
+    // environment reads a variable; the process's own when null.
+    internal static async Task<bool> HasAccessAsync(ITransport transport, CancellationToken ct = default, Func<string, string?>? environment = null)
     {
         // With no account (a new Mac, the app integration not on yet), op vault list asks on the terminal whether to add
         // one, though its stdin is closed, and nothing typed reaches it. op account list answers without asking.
-        if (await HasNoAccountAsync(transport, ct).ConfigureAwait(false))
+        if (await HasNoAccountAsync(transport, environment ?? Environment.GetEnvironmentVariable, ct).ConfigureAwait(false))
         {
             return false;
         }
@@ -96,10 +97,9 @@ public static class OnePassword
     /// <summary>Only when op says so, as <c>[]</c> or nothing at all: an error, or output that isn't a list, leaves it to
     /// the vault check.
     /// A service account or Connect server signs in from the environment, with no account listed.</summary>
-    private static async Task<bool> HasNoAccountAsync(ITransport transport, CancellationToken ct)
+    private static async Task<bool> HasNoAccountAsync(ITransport transport, Func<string, string?> environment, CancellationToken ct)
     {
-        if (Environment.GetEnvironmentVariable("OP_SERVICE_ACCOUNT_TOKEN") is { Length: > 0 }
-            || Environment.GetEnvironmentVariable("OP_CONNECT_TOKEN") is { Length: > 0 })
+        if (environment("OP_SERVICE_ACCOUNT_TOKEN") is { Length: > 0 } || environment("OP_CONNECT_TOKEN") is { Length: > 0 })
         {
             return false;
         }

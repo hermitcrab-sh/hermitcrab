@@ -47,6 +47,8 @@ public sealed partial class ShellViewModel
             "Other profiles stop getting them; only machines of this profile do.", "move", () => move(plan))
         {
             Footer = "Left uncommitted, for you to save. Installs and uninstalls nothing.",
+            // Which files change, and any that's deleted, before the yes.
+            ShowsDetails = true,
             Details =
             [
                 .. plan.Changes,

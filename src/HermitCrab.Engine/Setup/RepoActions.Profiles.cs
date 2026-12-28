@@ -2,6 +2,7 @@ using System.Text.Json;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Spec;
+using YamlDotNet.RepresentationModel;
 
 namespace HermitCrab.Engine.Setup;
 
@@ -48,9 +49,13 @@ public sealed partial class RepoActions
     /// <paramref name="profile"/>'s files, changing nothing: for a repo whose packages went in the shared files (drafted
     /// before drafts used the profile's, or there before profiles were on), so that another profile stops getting them.
     /// Each is moved as the edit form's For moves one (<see cref="MoveBrewLine"/>, <see cref="MoveWingetResource"/>), its
-    /// comment and link with it. A shared file left with nothing to install is deleted, unless an install script drafted
-    /// before the shared file was optional reads it whatever. Refused, with nothing changed, when the name isn't one of
-    /// the repo's profiles, there's nothing shared, or any one package can't be moved.</summary>
+    /// comment and link with it. A shared file left with nothing in it at all (comments and blank lines, an empty
+    /// resources list) is deleted, unless an install script drafted before the shared file was optional, or any other
+    /// script or template of the repo's, names it. Refused, with nothing changed, when the name isn't one of the repo's
+    /// profiles, there's nothing shared, or any one package can't be moved as the edit form's For would refuse it (listed
+    /// in a profile's file too, its profiles named in hermitcrab.yaml, its pair in another profile's file), or a shared
+    /// file isn't plain enough to take apart line by line (a Brewfile condition, WinGet resources that depend on each
+    /// other).</summary>
     public async Task<MoveSharedPlan> PlanMoveSharedPackagesAsync(string profile, CancellationToken ct = default)
     {
         profile = profile.Trim();
@@ -59,20 +64,66 @@ public sealed partial class RepoActions
             return MoveSharedPlan.Refused(profile, $"{Profiles.Printable(profile)} isn't one of the repo's profiles ({string.Join(", ", workspace.RepoProfiles.Where(Profiles.IsValidName))}), so nothing changed.");
         }
 
-        // A linked pair is one item, the other OS's package its Linked: each side in the shared file moves.
-        var shared = workspace.AllItems
+        var texts = new Dictionary<PackageBackend, string>();
+        foreach (var backend in new[] { PackageBackend.Brew, PackageBackend.Winget })
+        {
+            if (await Context.Transport.ReadFileAsync(RepoPath(SharedFile(backend)), ct).ConfigureAwait(false) is { } text)
+            {
+                texts[backend] = text;
+            }
+        }
+
+        // A linked pair is one item, the other OS's package its Linked: each side is checked and moved, with its other side.
+        var sides = workspace.AllItems
             .Where(i => i.Kind == ItemKind.Package)
-            .SelectMany(i => new[] { i, i.Linked }.OfType<CatalogItem>())
-            .Where(i => i.Native is { File: null } && i.Item.Backend is PackageBackend.Brew or PackageBackend.Winget)
-            .Distinct(ReferenceEqualityComparer.Instance).Cast<CatalogItem>()
+            .SelectMany(i => new[] { (Side: i, Other: i.Linked), (Side: i.Linked, Other: (CatalogItem?)i) })
+            .Where(p => p.Side is { Native: not null, Item.Backend: PackageBackend.Brew or PackageBackend.Winget })
+            .Select(p => (Side: p.Side!, p.Other))
+            .DistinctBy(p => (object)p.Side, ReferenceEqualityComparer.Instance)
             .ToList();
+
+        // One a profile's file lists that the shared file lists too: the catalog has it in the profile's file, so it
+        // wouldn't move, and its shared line would go on giving it to every profile.
+        foreach (var (side, _) in sides.Where(p => p.Side.Native!.File is not null))
+        {
+            var backend = side.Item.Backend!.Value;
+            if (texts.GetValueOrDefault(backend) is { } text && Lists(backend, text, side.Native!))
+            {
+                return MoveSharedPlan.Refused(profile, $"{EntryOf(side)} is in both {Label(SharedFile(backend))} and {side.Native!.File}, so it can't move with the rest; take it out of one first. Nothing changed.");
+            }
+        }
+
+        var shared = sides.Where(p => p.Side.Native!.File is null).ToList();
         if (shared.Count == 0)
         {
             return MoveSharedPlan.Refused(profile, "No package is in the shared Brewfile or WinGet configuration, so there's nothing to move.");
         }
 
+        // What the edit form's For refuses for one package, it refuses for all of them.
+        var spec = await Context.Transport.ReadFileAsync(RepoPath(SpecLoader.FileName), ct).ConfigureAwait(false) ?? "";
+        foreach (var (side, other) in shared)
+        {
+            if (SpecEntry(spec, side.Id) is { Profiles.Count: > 0 } entry && !entry.Profiles.SequenceEqual([profile]))
+            {
+                return MoveSharedPlan.Refused(profile, $"{SpecLoader.FileName} names {side.Id}'s profiles itself (profiles: [{string.Join(", ", entry.Profiles)}]), so it doesn't move with the rest; change them there first. Nothing changed.");
+            }
+
+            if (other?.Native is { File: { } otherFile } otherNative && otherNative.Profile != profile)
+            {
+                return MoveSharedPlan.Refused(profile, $"{side.Id} is linked to {other.Id}, which is in {otherFile}, so moving it to {profile}'s file would split the pair. Nothing changed; move them with the edit form's For.");
+            }
+        }
+
+        foreach (var backend in shared.Select(p => p.Side.Item.Backend!.Value).Distinct())
+        {
+            if (texts.GetValueOrDefault(backend) is { } text && NotPlain(backend, text) is { } why)
+            {
+                return MoveSharedPlan.Refused(profile, why);
+            }
+        }
+
         var work = new EditWork(profile);
-        foreach (var item in shared)
+        foreach (var (item, _) in shared)
         {
             var file = item.Item.Backend == PackageBackend.Brew ? Profiles.BrewfileName(profile) : Profiles.WingetConfigurationName(profile);
             if (await MoveAsync(item, file, work, ct).ConfigureAwait(false) is { } problem)
@@ -85,7 +136,7 @@ public sealed partial class RepoActions
         var removed = new List<EditWrite>();
         foreach (var backend in new[] { PackageBackend.Brew, PackageBackend.Winget })
         {
-            var count = shared.Count(i => i.Item.Backend == backend);
+            var count = shared.Count(p => p.Side.Item.Backend == backend);
             if (count == 0)
             {
                 continue;
@@ -94,15 +145,24 @@ public sealed partial class RepoActions
             var from = SharedFile(backend);
             var path = RepoPath(from);
             var to = backend == PackageBackend.Brew ? Profiles.BrewfileName(profile) : Profiles.WingetConfigurationName(profile);
-            var emptied = Pending(work.Writes, path) is { } left && NothingToInstall(backend, left)
-                && !await ScriptReadsSharedFileAsync(backend, work.Writes, ct).ConfigureAwait(false);
+            string? kept = null;
+            var emptied = false;
+            if (Pending(work.Writes, path) is { } left && Empty(backend, left))
+            {
+                kept = await ScriptReadsSharedFileAsync(backend, work.Writes, ct).ConfigureAwait(false) ? "an install script HermitCrab drafted earlier reads it"
+                    : await ScriptsNamingAsync(from, ct).ConfigureAwait(false) is not { } naming ? "git couldn't say whether one of the repo's scripts reads it"
+                    : naming.Count > 0 ? $"{naming[0]} names it"
+                    : null;
+                emptied = kept is null;
+            }
+
             if (emptied)
             {
                 work.Writes.RemoveAll(w => w.Path == path);
                 removed.Add(new EditWrite(from, path, await Context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false), ""));
             }
 
-            changes.Add($"{count} package(s) from {from} to {to}{(emptied ? $", and {from} is deleted, with nothing left in it" : "")}");
+            changes.Add($"{count} package(s) from {from} to {to}{(emptied ? $", and {from} is deleted, with nothing left in it" : kept is not null ? $", and {from} stays, with no packages, as {kept}" : "")}");
         }
 
         var writes = new List<EditWrite>();
@@ -159,10 +219,84 @@ public sealed partial class RepoActions
         return new SetupResult(null, $"Moved {plan.Packages} shared package(s) into the {plan.Profile} profile: {string.Join("; ", plan.Changes)}. Save the repo to keep it. Nothing was installed or uninstalled.");
     }
 
-    // Nothing a shared file left after the move would install: no Brewfile entry or tap, no WinGet package.
-    private static bool NothingToInstall(PackageBackend backend, string text) => backend == PackageBackend.Brew
-        ? BrewfileParser.Parse(text).Entries.Count == 0 && !text.Split('\n').Any(l => l.TrimStart().StartsWith("tap ", StringComparison.Ordinal))
-        : WingetConfigurationParser.Parse(text).Packages.Count == 0;
+    // Whether a shared file lists the package `native` names, as it's written in its own file.
+    private static bool Lists(PackageBackend backend, string text, NativeEntry native) => backend == PackageBackend.Brew
+        ? BrewfileParser.Declarations(text).Any(e => string.Equals(e.Id, native.Id, StringComparison.OrdinalIgnoreCase) && (e.Subtype ?? "brew") == (native.Subtype ?? "brew"))
+        : WingetConfigurationParser.Parse(text).Packages.Any(p => string.Equals(p.PackageId, native.Id, StringComparison.OrdinalIgnoreCase));
+
+    // Why a shared file can't be taken apart one package at a time without changing which machines get what: a Brewfile
+    // line that isn't blank, a comment, or one whole declaration (a condition such as `if OS.mac?` and its `end`,
+    // `cask_args`, a `uv` or `cargo` line, a declaration broken over lines), or WinGet resources that depend on others.
+    private static string? NotPlain(PackageBackend backend, string text)
+    {
+        if (backend == PackageBackend.Winget)
+        {
+            return text.Contains("dependsOn", StringComparison.Ordinal)
+                ? $"{Workspace.WingetConfigurationName} has resources that depend on others (dependsOn), which moving its packages one by one would break. Nothing changed; move them by hand."
+                : null;
+        }
+
+        var lines = text.Split('\n');
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i].TrimEnd('\r').Trim();
+            if (line.Length == 0 || line.StartsWith('#')
+                || BrewfileParser.Word(line) is "brew" or "cask" or "mas" or "vscode" or "whalebrew" or "tap" && !line.EndsWith(',') && !line.EndsWith('\\'))
+            {
+                continue;
+            }
+
+            var shown = line.Length > 60 ? line[..57] + "…" : line;
+            return $"Line {i + 1} of the Brewfile, \"{shown}\", isn't a plain brew, cask, mas, vscode, whalebrew or tap line, so moving its packages out one by one could change which machines get them. Nothing changed; move them by hand.";
+        }
+
+        return null;
+    }
+
+    // Nothing at all left in a shared file after the move: comments and blank lines, or a WinGet configuration with no
+    // resources and nothing else. A tap, a uv line, a setting resource or assertions still do something.
+    private static bool Empty(PackageBackend backend, string text)
+    {
+        if (backend == PackageBackend.Brew)
+        {
+            return text.Split('\n').All(l => l.Trim() is { Length: 0 } or ['#', ..]);
+        }
+
+        var stream = new YamlStream();
+        try
+        {
+            stream.Load(new StringReader(text));
+        }
+        catch (YamlDotNet.Core.YamlException)
+        {
+            return false;
+        }
+
+        return stream.Documents.Count == 1 && stream.Documents[0].RootNode is YamlMappingNode root
+            && root.Children.All(r => r.Key is YamlScalarNode { Value: "properties" } && r.Value is YamlMappingNode properties
+                && properties.Children.All(p => p.Key is YamlScalarNode { Value: "configurationVersion" }
+                    || p.Key is YamlScalarNode { Value: "resources" } && p.Value is YamlSequenceNode { Children.Count: 0 } or YamlScalarNode { Value: null or "" }));
+    }
+
+    // The repo's scripts and templates that name a shared file, other than HermitCrab's own install scripts (whose
+    // reading it is ScriptReadsSharedFileAsync's) and .chezmoiignore: chezmoi can't render one that includes the file once
+    // it's gone. Null when git can't say.
+    private async Task<IReadOnlyList<string>?> ScriptsNamingAsync(string shared, CancellationToken ct)
+    {
+        // Not followed by a dot: Brewfile, but not Brewfile.work, a profile's file.
+        var run = await GitAsync(["grep", "--no-index", "--exclude-standard", "-l", "-I", "-E", "-e", shared.Replace(".", "\\.", StringComparison.Ordinal) + "([^.]|$)", "--",
+            "*.tmpl", ".chezmoitemplates/*", "*/.chezmoitemplates/*", ".chezmoiscripts/*", "*/.chezmoiscripts/*", "run_*", "*/run_*", "*.sh", "*.ps1"], ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (!run.Ok)
+        {
+            // git grep exits 1, saying nothing, when nothing matches.
+            return run.ExitCode == 1 && run.Stderr.Trim().Length == 0 ? [] : null;
+        }
+
+        var own = PackageScriptNames.SelectMany(n => new[] { n + ".sh.tmpl", n + ".ps1.tmpl" }).ToHashSet(StringComparer.Ordinal);
+        return [.. run.Stdout.Split('\n').Select(l => l.Trim().Replace('\\', '/'))
+            .Where(l => l.Length > 0 && !own.Contains(l) && !l.StartsWith(".chezmoiignore", StringComparison.Ordinal))];
+    }
 
     /// <summary>Offer <paramref name="profile"/> as another of the repo's profiles: added to the list in its chezmoi config
     /// template's profile question (<see cref="Profiles.AddChoice"/>), and nothing else. Left uncommitted, as every spec

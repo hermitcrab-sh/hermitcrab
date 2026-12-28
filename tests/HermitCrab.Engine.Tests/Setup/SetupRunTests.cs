@@ -1072,6 +1072,23 @@ public sealed class SetupRunTests
         host.Said.Should().Contain(s => s.Contains("Integrate with 1Password CLI"));
     }
 
+    /// <summary>A service account or Connect server signs op in from the environment, with no account listed: the vault
+    /// check decides, not the empty account list.</summary>
+    [TestMethod]
+    [DataRow("OP_SERVICE_ACCOUNT_TOKEN")]
+    [DataRow("OP_CONNECT_TOKEN")]
+    public async Task A_token_in_the_environment_leaves_access_to_the_vault_check(string variable)
+    {
+        var transport = new FakeTransport()
+            .Expect("op", ["account", "list", "--format", "json"], Results.Ok("[]"))
+            .Expect("op", ["vault", "list"], Results.Ok());
+
+        (await OnePassword.HasAccessAsync(transport, environment: name => name == variable ? "a-token" : null)).Should().BeTrue();
+
+        transport.Calls.Count(c => c.Arguments is ["vault", "list"]).Should().Be(1);
+        transport.Calls.Count(c => c.Arguments is ["account", "list", ..]).Should().Be(0);
+    }
+
     [TestMethod]
     public async Task Only_confirmed_missing_casks_install_then_a_timed_out_check_can_be_retried()
     {

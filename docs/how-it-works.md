@@ -1577,11 +1577,17 @@ twice) is left alone and it says so. A repo with no profile question has no list
 profile, so a repo drafted before drafts used the profile's files, or one that had packages before profiles were on,
 gives a new profile everything the first machine had. Settings' "Move shared packages to a profile" (shown while a
 shared file lists a package) takes one of the repo's profiles (↵ alone for this machine's), says how many move from
-which file to which, and asks, no being the default. Each package moves as the edit form's For moves one, its comment
-and link with it, both sides of a linked pair. A shared file left with nothing to install is deleted; a Brewfile that
-still has a `tap` stays, and so does a file an install script drafted before the shared file was optional still reads.
-Refused, with nothing changed, if any one package can't move (one already in the profile's file, say), or if a file
-changed since the move was worked out. Nothing is installed or uninstalled, and the files are left for you to save.
+which file to which (and which file is deleted) before it asks, no being the default. Each package moves as the edit
+form's For moves one, its comment and link with it, both sides of a linked pair. A shared file left with nothing in it
+but comments (or a WinGet configuration with no resources and nothing else) is deleted. One that still does something
+stays: a Brewfile with a `tap`, a WinGet configuration with a setting resource. So does one that something needs: an
+install script drafted before the shared file was optional, or any other script or template in the repo that names
+it. Refused, with nothing changed, if any one package can't move as the edit form's For would refuse it (listed in a
+profile's file as well, its profiles named in `hermitcrab.yaml`, its pair in another profile's file), if the shared
+Brewfile has anything but plain one-line `brew`, `cask`, `mas`, `vscode`, `whalebrew` and `tap` lines (an `if OS.mac?`,
+`cask_args`, a `uv` line), if the
+WinGet configuration's resources depend on each other, or if a file changed since the move was worked out. Nothing is
+installed or uninstalled, and the files are left for you to save.
 
 **Turning profiles on:** a repo with no profile question (or no `.chezmoi.*.tmpl` at all) has Settings' "Enable
 profiles" in place of the two rows above. It takes this machine's profile (↵ alone for `standard`, or the profile
