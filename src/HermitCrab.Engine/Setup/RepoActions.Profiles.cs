@@ -194,9 +194,9 @@ public sealed partial class RepoActions
         foreach (var write in writes.Where(w => !packageFiles.Contains(w.File)))
         {
             changes.Add(write.File.EndsWith(".sh.tmpl", StringComparison.Ordinal) && write.Before is null
-                    ? $"{write.File} is new: the chezmoi script that installs each Brewfile's packages on the next apply"
+                    ? $"{write.File} is new: the chezmoi script that, at each Mac or Linux machine's next apply, installs the shared Brewfile and that machine's profile's"
                 : write.File.EndsWith(".ps1.tmpl", StringComparison.Ordinal) && write.Before is null
-                    ? $"{write.File} is new: the chezmoi script that installs each WinGet configuration's packages on the next apply"
+                    ? $"{write.File} is new: the chezmoi script that, at each Windows machine's next apply, installs the shared WinGet configuration and that machine's profile's"
                 : write.File == ".chezmoiignore"
                     ? ".chezmoiignore lists the profiles' package files, so chezmoi doesn't copy them into the home directory"
                 : $"{write.File} is {(write.Before is null ? "new" : "changed")}");
@@ -248,7 +248,7 @@ public sealed partial class RepoActions
 
     // Whether a shared file lists the package `native` names, as it's written in its own file.
     private static bool Lists(PackageBackend backend, string text, NativeEntry native) => backend == PackageBackend.Brew
-        ? BrewfileParser.Declarations(text).Any(e => string.Equals(e.Id, native.Id, StringComparison.OrdinalIgnoreCase) && (e.Subtype ?? "brew") == (native.Subtype ?? "brew"))
+        ? BrewfileParser.Declarations(text).Any(e => ItemCatalog.SamePackage(e.Id, native.Id) && (e.Subtype ?? "brew") == (native.Subtype ?? "brew"))
         : WingetConfigurationParser.Parse(text).Packages.Any(p => string.Equals(p.PackageId, native.Id, StringComparison.OrdinalIgnoreCase));
 
     // Why a shared file can't be taken apart one package at a time without changing which machines get what: a Brewfile

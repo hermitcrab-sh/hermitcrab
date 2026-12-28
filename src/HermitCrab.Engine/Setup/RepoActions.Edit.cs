@@ -1362,7 +1362,7 @@ public sealed partial class RepoActions
         new[] { Workspace.WingetConfigurationName }.Concat(Workspace.ProfileFileProfiles(workspace.Profile is { } own && Profiles.IsValidName(own) ? own : null,
             workspace.RepoProfiles, [], Context.Target.Os).Select(Profiles.WingetConfigurationName));
 
-    // The files of backend's that list id: the shared one and the profiles'.
+    // The files of backend's that list id: the shared one and the profiles', a tap's package named in full or not.
     private async Task<IReadOnlyList<string>> ListingFilesAsync(PackageBackend backend, string id, Func<string, Task<string?>> read)
     {
         var here = workspace.Profile is { } own && Profiles.IsValidName(own) ? own : null;
@@ -1377,7 +1377,7 @@ public sealed partial class RepoActions
             }
 
             var listed = backend == PackageBackend.Brew
-                ? BrewfileParser.Parse(text).Entries.Any(e => string.Equals(e.Id, id, StringComparison.OrdinalIgnoreCase))
+                ? BrewfileParser.Parse(text).Entries.Any(e => ItemCatalog.SamePackage(e.Id, id))
                 : WingetConfigurationParser.Parse(text).Packages.Any(p => string.Equals(p.PackageId, id, StringComparison.OrdinalIgnoreCase));
             if (listed)
             {

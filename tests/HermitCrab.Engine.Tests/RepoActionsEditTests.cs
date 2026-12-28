@@ -528,8 +528,8 @@ public sealed class RepoActionsEditTests
         plan.Changes.Should().Equal(
             "2 package(s) from Brewfile to Brewfile.home, and Brewfile is deleted, with nothing left in it",
             "2 package(s) from configuration.dsc.yaml to configuration.home.dsc.yaml, and configuration.dsc.yaml is deleted, with nothing left in it",
-            ".chezmoiscripts/run_onchange_before_install-packages.sh.tmpl is new: the chezmoi script that installs each Brewfile's packages on the next apply",
-            ".chezmoiscripts/run_onchange_before_install-packages.ps1.tmpl is new: the chezmoi script that installs each WinGet configuration's packages on the next apply",
+            ".chezmoiscripts/run_onchange_before_install-packages.sh.tmpl is new: the chezmoi script that, at each Mac or Linux machine's next apply, installs the shared Brewfile and that machine's profile's",
+            ".chezmoiscripts/run_onchange_before_install-packages.ps1.tmpl is new: the chezmoi script that, at each Windows machine's next apply, installs the shared WinGet configuration and that machine's profile's",
             ".chezmoiignore lists the profiles' package files, so chezmoi doesn't copy them into the home directory");
         transport.Files[Brewfile].Should().NotBeEmpty("nothing is written until the move is said yes to");
 
@@ -644,6 +644,20 @@ public sealed class RepoActionsEditTests
         (actions, _) = Load(other, profile: "home", profiles: ["home", "work", "play"]);
         (await actions.PlanMoveSharedPackagesAsync("play")).Problem.Should().Be(
             "brew \"jq\" is in both the Brewfile and Brewfile.work, so it can't move with the rest; take it out of one first. Nothing changed.");
+
+        // Named with its tap in the other file: the catalog has the two as one package.
+        var tapped = Repo("items:\n  - id: ghostty\n    kind: package\n    backend: brew\n")
+            .WithFile(Brewfile, "cask \"ghostty\"\n").WithFile("/repo/Brewfile.work", "cask \"homebrew/cask/ghostty\"\n");
+        (actions, _) = Load(tapped, profile: "home", profiles: ["home", "work", "play"]);
+        (await actions.PlanMoveSharedPackagesAsync("play")).Problem.Should().Be(
+            "cask \"ghostty\" is in both the Brewfile and Brewfile.work, so it can't move with the rest; take it out of one first. Nothing changed.");
+
+        // The other way round, with this machine's file naming it short: the catalog has it there, and the shared line
+        // names its tap.
+        var swapped = Repo("items:\n  - id: ghostty\n    kind: package\n    backend: brew\n")
+            .WithFile(Brewfile, "brew \"git\"\ncask \"homebrew/cask/ghostty\"\n").WithFile("/repo/Brewfile.home", "cask \"ghostty\"\n");
+        (actions, _) = Load(swapped, profile: "home", profiles: ["home", "work"]);
+        (await actions.PlanMoveSharedPackagesAsync("work")).Problem.Should().Contain("is in both the Brewfile and Brewfile.home");
 
         // Its profiles named in hermitcrab.yaml: moving to that one profile is fine, to another isn't.
         var named = Repo("items:\n  - id: jq\n    kind: package\n    backend: brew\n    profiles: [work]\n").WithFile(Brewfile, "brew \"jq\"\n");
