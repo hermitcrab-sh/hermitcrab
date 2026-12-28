@@ -63,6 +63,10 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
     /// <summary>The check's own output for a setting ("got"), else null.</summary>
     public string? CheckOutput => Item is { Kind: ItemKind.Setting } item ? Got(item.Result?.Detail, item.Item.Item.Check) : null;
 
+    /// <summary>The newer version the library has of what an item pins (<see cref="RepoActions.NewerFor"/>): the host
+    /// sets it. Null shows none. It adds a line to the facts and nothing else: the item's state and the counts stay.</summary>
+    public Func<CatalogItem, Engine.Library.LibraryRef?>? NewerFor { get; set; }
+
     /// <summary>Key/value facts, in the design's order: state, kind, os, source, then installed, newest and as of for an
     /// installed package, check, apply, expected, got for a setting, and the last local result for an item that
     /// can't be checked here.</summary>
@@ -283,6 +287,11 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
             facts.Add(("source", native.Id));
         }
 
+        if (PinFact(item) is { } pin)
+        {
+            facts.Add(pin);
+        }
+
         if (item.Result?.Version is { } version)
         {
             AddVersions(facts, version);
@@ -309,6 +318,19 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
         }
 
         return facts;
+    }
+
+    // The recipe a package names, and a newer version of it or of a setting from the library, with how to review it.
+    private (string, string)? PinFact(ItemViewModel item)
+    {
+        var spec = item.Item.Item;
+        var newer = NewerFor?.Invoke(item.Item) is { } next ? $"version {next.Version} is in the library · ↵ v reviews it" : null;
+        return spec switch
+        {
+            { Kind: ItemKind.Package, Recipe: { } recipe } => ("recipe", newer is null ? recipe.ToString() : $"{recipe} · {newer}"),
+            { Kind: ItemKind.Setting } when newer is not null => ("library", newer),
+            _ => null,
+        };
     }
 
     // Why there's nothing to do, and for another OS's package what the Enter menu can do about it: find this OS's, or

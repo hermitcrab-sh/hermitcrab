@@ -529,8 +529,55 @@ without one. A published version of a recipe never changes, so `tailscale@1` run
 until you change the line to a newer version. The recipes are in `src/HermitCrab.Engine/Library/library.json` (its
 README says how they're written). A value that isn't `name@version` is an error in the spec. A recipe or version this
 HermitCrab's library doesn't have, or one with nothing for this package or OS, doesn't stop the spec loading: that item
-shows **check failed** with the reason, and never counts as set up. A HermitCrab older than recipes doesn't know
-`recipe:` and refuses a spec that uses it.
+shows **check failed** with the reason, and never counts as set up. `recipe:` arrives in HermitCrab 0.3.0; an older
+one doesn't know it and refuses a spec that uses it.
+
+A recipe *covers* a package when it has an entry with the same OS, backend and id (exactly, case included) for every OS
+the package installs on (`RecipeMatch.Covers`): a cask is macOS only, a formula macOS and Linux, a WinGet package
+Windows, a mise tool all three, each cut down by the item's `os:` list. So `tailscale@1`, which has `cask
+"tailscale-app"` on macOS, covers that cask but not a formula of the same name, which would have no check on Linux.
+
+**On the Add screen.** Picking a package the library has a recipe for (`RecipeMatch.For`, the newest version that
+covers it) adds a row under the package and its pair (`AddItemRecipe.cs`): the recipe's title and version, its
+description, and `i shows what it runs, on macOS and Windows`. It's on. `space` or `←→` turns it off; `i` replaces the
+form with what it runs for each OS (`LibraryText.Lines`: the package, its check, what opens it, what to do to finish),
+which `↑↓` scrolls and `i` or `esc` closes, as the stage picker does. With the row on, `↵` passes
+`PackageAddition.Recipe`, and `RepoActions.AddPackagesAsync` writes `recipe: tailscale@1` on the package's item,
+creating it when there's none, after refusing, with nothing written, a recipe that doesn't cover the package. With the
+pair turned on and covered too, its item gets the line as well, and the row says `For both packages`. An item the
+package already has gets the key added; one that names a recipe already keeps it, and the summary says so. With the row
+off, or for a package no recipe covers (which has no row), nothing changes from before.
+
+**Editing.** A package's edit form has the same row when the library has a recipe that covers it, off, so saving
+without touching it writes nothing, or on for an item that names one, so turning it off takes the line out. Only the
+`recipe:` key is written or removed (`WithKeys`): an item's own `setup-check` and `setup-launch` stay, and the row says
+they still win. A linked pair's other entry follows when it named the same recipe and the new one covers it. Status
+gets no new state or count for a package that could use a recipe and doesn't.
+
+**A newer version.** When the library in use has a higher version of the recipe an item pins that still covers it
+(`RecipeMatch.Newer`), or of the library setting an item pins (`TweakCatalog.Newer`), the item's details add a line
+(`recipe  tailscale@1 · version 2 is in the library · ↵ v reviews it`) and its ↵ menu a `v` row, **Review
+tailscale@2…**. The item still checks with the version it pins, so its state, group and the counts stay as they were.
+`v` asks a question with every change open (`RepoActions.ReviewNewerAsync`, which writes nothing): which items move,
+each OS's package with its check and what opens it as a line diff (`- ` taken out, `+ ` put in) and what to do to
+finish, before and after. An item with its own `setup-check` or `setup-launch` is named as keeping it, since it still
+wins. An item pinned to the old version that the new one doesn't cover is named as staying where it is. Only `y` moves
+anything (`RepoActions.AcceptNewerAsync`): it reads `hermitcrab.yaml` again and refuses, writing nothing, when the
+item's pin changed since, or when the version isn't still the newer one that covers it, so a pin never moves to the
+version it has or a lower one. Then every item pinned to the old version that the new one covers gets the new pin, in
+one write. The pin is in the repo, but the commands come from each machine's own library: a machine whose library hasn't
+got the new version yet shows those items as **check failed** until its library or HermitCrab updates, so the review and
+the result both say so. A setting has no such gap, since its check is written in `hermitcrab.yaml` itself.
+
+For a setting, the review shows its title, its check and what sets it, before and after. Accepting writes its check and
+`tweak:` in `hermitcrab.yaml` and its script, which runs again on each machine's next apply, every file or none. It's
+refused, and the review says why, when Undo couldn't put back what was there: the new version saves a different value
+first (`TweakUndo`'s slot, domain, key or registry values). It's refused too when the setting has more than the library
+gave it (a stage, a launch, an expected value, or a script of its own, shared or changed by hand), since its script
+can't then be replaced cleanly.
+
+Everything shown from the library goes through `LibraryText`, which turns it into plain text
+(`ToolText.Printable`: no escape sequences or control characters), so a library can't change what the terminal does.
 
 Set **`setup-wait: true`** on a package when later setup depends on it. Without a stage, if installation is needed,
 HermitCrab first applies just the package's chezmoi targets. A shared WinGet or Homebrew script can
@@ -550,7 +597,8 @@ path case-insensitively and tells you when to use Advanced Settings or Preferenc
 It never signs in for you, moves files or writes Dropbox preferences. A different path on another
 machine needs a different expected value. A matching path does not verify that syncing has finished.
 
-For **Tailscale**, copy the entry for your OS from the [Tailscale example](examples/tailscale.yaml). Setup offers to open
+For **Tailscale**, copy the entry for your OS from the [Tailscale example](examples/tailscale.yaml), which names the
+`tailscale@1` recipe, or from [the same check written out](examples/tailscale-own-check.yaml). Setup offers to open
 the app, you sign in there, and the check reads `tailscale status --json`. Signed in counts as set up, even while
 Tailscale is turned off. A device still waiting for a tailnet admin's approval says so. Add a `stage` and
 `setup-wait: true` when later setup needs your tailnet.
@@ -1244,7 +1292,7 @@ an item the repo lists can be edited (`InSpec`, or a native line); something onl
 
 | Kind | What the form can change |
 | --- | --- |
-| Package | its machines (the shared file or one profile's, which moves the line or resource), the OSes it's for (in `hermitcrab.yaml`), its version (a mise tool's, or WinGet's `settings.version` pin, empty to unpin), its other-OS link (change, unlink, or "no version for this OS"), note and stage (not mise, which has no stages) |
+| Package | its machines (the shared file or one profile's, which moves the line or resource), the OSes it's for (in `hermitcrab.yaml`), its version (a mise tool's, or WinGet's `settings.version` pin, empty to unpin), its other-OS link (change, unlink, or "no version for this OS"), note and stage (not mise, which has no stages), and its recipe when the library has one that covers it ([Recipes](#recipes)) |
 | Toolchain | its version, its id (which follows the version while it's the suggested one, so `dotnet-10` becomes `dotnet-11`), its installer when it runs here, fnm's default, note |
 | Setting | note, and its check unless it's from the settings library |
 | Folder | its path (with the same Dropbox rule as Add), note |

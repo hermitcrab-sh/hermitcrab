@@ -111,6 +111,15 @@ Every file is worked out and read back before any is written, as the other adds 
   whose apps are mostly MSIX and install only while someone is signed in at the desktop, or from any source but
   `winget`'s, which the configuration installs from. Each says so as soon as it's picked.
 
+## A package with a recipe
+
+Some apps need a person to finish setting them up, such as signing in to Tailscale. When HermitCrab's library has a
+[recipe](/docs/recipes/) for the package you pick, the form shows it under the package, already on: its name and version,
+and what counts as set up. `i` shows the commands it runs on each OS, and `i` or `esc` goes back. Leave it on and `↵`
+writes `recipe: tailscale@1` on the package's entry in `hermitcrab.yaml`; turn it off with space and the package is added
+as any other. When you add the other OS's package too and the recipe has it, that one gets the line as well. A package
+the library has no recipe for looks as it always has.
+
 ## The same app on the other OS
 
 Pick a Homebrew cask or formula and the form also offers its WinGet package, when HermitCrab can show it's the same app
@@ -256,7 +265,7 @@ before you save.
 
 | Kind | What you can change |
 | --- | --- |
-| Package | which machines it's for (every machine, or one profile, which moves it to that profile's file), the OSes it's for, its version (a mise tool's, or a WinGet pin; empty unpins it), its link to the other OS's package, its note and setup stage |
+| Package | which machines it's for (every machine, or one profile, which moves it to that profile's file), the OSes it's for, its version (a mise tool's, or a WinGet pin; empty unpins it), its link to the other OS's package, its note and setup stage, and its [recipe](/docs/recipes/) when the library has one for it (off until you turn it on; a `setup-check` or `setup-launch` written on the entry is kept and still wins) |
 | Toolchain | its version, its installer, fnm's default, its id and note. Going from `dotnet-10` to .NET 11 is one edit: the id follows the version |
 | Setting | its note, and its check unless it came from the settings library |
 | Folder | its path and note |

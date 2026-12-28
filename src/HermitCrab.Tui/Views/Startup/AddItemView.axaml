@@ -13,6 +13,7 @@
              xmlns:su="clr-namespace:HermitCrab.Ui.Setup;assembly=HermitCrab.Ui"
              xmlns:se="clr-namespace:HermitCrab.Engine.Setup;assembly=HermitCrab.Engine"
              xmlns:ss="clr-namespace:HermitCrab.Engine.Search;assembly=HermitCrab.Engine"
+             xmlns:sl="clr-namespace:HermitCrab.Engine.Library;assembly=HermitCrab.Engine"
              x:Class="HermitCrab.Tui.Views.Startup.AddItemView"
              x:DataType="su:AddItemViewModel"
              Focusable="True"
@@ -167,6 +168,24 @@
           </DataTemplate>
         </ListBox.ItemTemplate>
       </ListBox>
+    </Grid>
+
+    <!-- What a package's recipe runs, in the form's place: for each OS, the package, what counts as set up, what opens
+         it to finish, and what the person does then. All of it is the library's text, shown as plain text. -->
+    <Grid Margin="1,0" RowDefinitions="1,*" IsVisible="{Binding IsShowingRecipe}">
+      <TextBlock Classes="dim" TextTrimming="CharacterEllipsis" Text="↑↓ scroll · i or esc back to the form" />
+      <ScrollViewer Name="RecipeScroll" Grid.Row="1" Focusable="False" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+        <ItemsControl ItemsSource="{Binding RecipeLines}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="sl:LibraryLine">
+              <Grid ColumnDefinitions="11,*">
+                <TextBlock Classes="label" TextTrimming="CharacterEllipsis" Text="{Binding Key}" />
+                <TextBlock Grid.Column="1" Classes="wrap" Text="{Binding Value}" />
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
     </Grid>
 
     <!-- A list of packages (PackageListViewModel): first the names, typed or pasted into a box that takes line breaks;
@@ -484,6 +503,14 @@
                      IsVisible="{Binding PairDetail, Converter={x:Static ObjectConverters.IsNotNull}}" />
           <TextBlock Margin="4,0,0,0" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Hc.Accent100}" Text="{Binding PairReason}" IsVisible="{Binding !PairBlocked}" />
           <TextBlock Margin="4,0,0,0" Classes="wrap" MaxHeight="2" Foreground="{DynamicResource Hc.DriftedFg}" Text="{Binding PairReason}" IsVisible="{Binding PairBlocked}" />
+        </StackPanel>
+        <!-- The library's recipe for the package, when it has one: on or off, what counts as set up, and i for what it runs. -->
+        <StackPanel IsVisible="{Binding ShowsRecipe}">
+          <CheckBox Classes="kind" Focusable="False" IsChecked="{Binding RecipeOn, Mode=TwoWay}">
+            <TextBlock Name="RecipeLabel" Classes="label" TextTrimming="CharacterEllipsis" Text="{Binding RecipeHeading}" />
+          </CheckBox>
+          <TextBlock Classes="wrap dim" Margin="4,0,0,0" MaxHeight="2" TextTrimming="CharacterEllipsis" Text="{Binding RecipeDescription}" />
+          <TextBlock Margin="4,0,0,0" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Hc.Accent100}" Text="{Binding RecipeReason}" />
         </StackPanel>
       </StackPanel>
 

@@ -5,6 +5,7 @@ using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Fleet;
 using HermitCrab.Engine.Folders;
+using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Spec;
@@ -57,6 +58,11 @@ public sealed record PackageAddition(PackageHit Package, PackageDestination Dest
     /// (<see cref="PackageLinks"/>), so the two show as one. When the repo lists <see cref="Package"/> already, only the
     /// link is written. A Homebrew package's counterpart is a WinGet one and the other way round; null for none.</summary>
     public PackageRef? Counterpart { get; init; }
+
+    /// <summary>The library recipe its item names (<c>recipe: tailscale@1</c>), which the person accepted on the Add
+    /// screen: it goes in <c>hermitcrab.yaml</c> with the note and stage, creating the item when there's none. Refused
+    /// unless that version fits the package on every OS it's for (<see cref="RecipeMatch.Covers"/>); null for none.</summary>
+    public LibraryRef? Recipe { get; init; }
 }
 
 /// <summary>
@@ -904,12 +910,23 @@ public sealed partial class RepoActions(Workspace workspace)
             return new SetupResult($"{twice.First().Package.Id} is in the list twice; add it once.");
         }
 
+        // A recipe goes only on a package it's for, on every OS the package is for, or setup would check nothing there.
+        foreach (var addition in additions.Where(a => a.Recipe is not null))
+        {
+            var recipe = RecipeCatalog.Find(addition.Recipe!.Value, Library);
+            if (recipe is null || !RecipeMatch.Covers(recipe, addition.Package.Ref.Backend, addition.Package.Id, RecipeMatch.OsesOf(addition.Package.Ref, PackageOs(addition))))
+            {
+                return new SetupResult($"The {addition.Recipe} recipe isn't for {addition.Package.Id} on every OS it installs on, so nothing was added.");
+            }
+        }
+
         // The notes and stages, each item going into the spec as the ones before it left it.
         var specPath = BackendResults.Combine(Context.SourceDirectory, SpecLoader.FileName, Context.Target);
         string? spec = null;
         var notesLeftOut = new List<string>();
-        var (withNotes, withStages) = (0, 0);
-        foreach (var addition in additions.Where(a => (!string.IsNullOrWhiteSpace(a.Note) || a.Stage is not null) && !LinksOnly(a)))
+        var recipesLeftOut = new List<string>();
+        var (withNotes, withStages, withRecipes) = (0, 0, 0);
+        foreach (var addition in additions.Where(a => (!string.IsNullOrWhiteSpace(a.Note) || a.Stage is not null || a.Recipe is not null) && !LinksOnly(a)))
         {
             var (package, stage) = (addition.Package, addition.Stage);
             var id = package.Id;
@@ -928,12 +945,45 @@ public sealed partial class RepoActions(Workspace workspace)
                     notesLeftOut.Add(id);
                 }
 
+                // The item it has gets the recipe when the recipe is for that item itself (its own backend, id and OSes, so
+                // never a mise tool's or an id in another case), and it names none already: one it names stays.
+                if (addition.Recipe is { } wanted)
+                {
+                    var subtype = existing.Backend == package.Ref.Backend && package.Ref.Kind == PackageSourceKind.BrewCask ? "cask" : null;
+                    if (existing.Kind != ItemKind.Package)
+                    {
+                        recipesLeftOut.Add($"{SpecLoader.FileName} already has an item called {existing.Id} that isn't a package, so the {wanted} recipe wasn't written on it.");
+                    }
+                    else if (existing.Recipe is { } named)
+                    {
+                        recipesLeftOut.Add($"{SpecLoader.FileName}'s item {existing.Id} names {named} already, so it keeps that one.");
+                    }
+                    else if (RecipeCatalog.Find(wanted, Library) is not { } recipe
+                        || !RecipeMatch.Covers(recipe, existing.Backend ?? PackageBackend.Brew, existing.Id, RecipeMatch.OsesOf(existing, subtype)))
+                    {
+                        var backend = existing.Backend ?? PackageBackend.Brew;
+                        var why = !string.Equals(existing.Id, id, StringComparison.Ordinal) ? $"its id is written {existing.Id}"
+                            : backend != package.Ref.Backend ? $"it's a {RecipeMatch.BackendName(backend)} package"
+                            : "it's for an OS the recipe has nothing for";
+                        recipesLeftOut.Add($"{SpecLoader.FileName} already has an item called {existing.Id}, and the {wanted} recipe isn't for it ({why}), so that item is left as it is.");
+                    }
+                    else
+                    {
+                        var (withRecipe, problem) = WithKeys(yaml, existing, [("recipe", wanted.ToString())], existing with { Recipe = wanted });
+                        if (problem is not null)
+                        {
+                            return new SetupResult(problem);
+                        }
+
+                        spec = withRecipe;
+                        withRecipes++;
+                    }
+                }
+
                 continue;
             }
 
-            // Homebrew runs on Linux too, but casks don't install there, and setup would stop at the stage.
-            var os = stage is not null && package.Ref.Kind == PackageSourceKind.BrewCask ? TargetOs.MacOS : (TargetOs?)null;
-            spec = WithPackage(yaml, id, package.Ref.Backend, addition.Note, stage, os);
+            spec = WithPackage(yaml, id, package.Ref.Backend, addition.Note, stage, PackageOs(addition), addition.Recipe);
             if (SpecLoader.Parse(spec, specPath).Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error) is { } error)
             {
                 return new SetupResult(error.Message);
@@ -941,6 +991,7 @@ public sealed partial class RepoActions(Workspace workspace)
 
             withNotes += hasNote ? 1 : 0;
             withStages += stage is not null ? 1 : 0;
+            withRecipes += addition.Recipe is not null ? 1 : 0;
         }
 
         if (marks.Count > 0)
@@ -1017,7 +1068,7 @@ public sealed partial class RepoActions(Workspace workspace)
 
         var added = Enumerable.Range(0, additions.Count).Where(i => !LinksOnly(additions[i])).ToList();
         var summary = LinkedSummary(added.Count == 0 ? ""
-            : AddedSummary([.. added.Select(i => additions[i])], [.. added.Select(i => versions[i])], (withNotes, withStages), extras, notesLeftOut, TargetOs), links);
+            : AddedSummary([.. added.Select(i => additions[i])], [.. added.Select(i => versions[i])], (withNotes, withStages, withRecipes), extras, notesLeftOut, TargetOs, recipesLeftOut), links);
         return new SetupResult(null, marks.Count == 0 ? summary
             : summary.Length == 0 ? MarkedSummary(marks, TargetOs)
             : $"{summary} {MarkedSummary(marks, TargetOs)}");
@@ -1027,8 +1078,8 @@ public sealed partial class RepoActions(Workspace workspace)
     // ripgrep = "latest" to mise's config." for several. Then what else was written, and whether f has anything to do.
     // Another OS's package (a pair's) is named apart: "Mozilla.Firefox is for Windows, so nothing installs it here."
     private static string AddedSummary(
-        IReadOnlyList<PackageAddition> additions, IReadOnlyList<string> versions, (int Notes, int Stages) items, IReadOnlyList<string> also, IReadOnlyList<string> notesLeftOut,
-        TargetOs os)
+        IReadOnlyList<PackageAddition> additions, IReadOnlyList<string> versions, (int Notes, int Stages, int Recipes) items, IReadOnlyList<string> also, IReadOnlyList<string> notesLeftOut,
+        TargetOs os, IReadOnlyList<string> recipesLeftOut)
     {
         var otherOs = additions.Where(a => OtherOs(a.Package.Ref, os) is not null).ToList();
         var here = additions.Where(a => OtherOs(a.Package.Ref, os) is null).ToList();
@@ -1047,6 +1098,11 @@ public sealed partial class RepoActions(Workspace workspace)
                 : $" {SpecLoader.FileName} already has items called {string.Join(", ", notesLeftOut)}, so their notes weren't added.");
         }
 
+        foreach (var why in recipesLeftOut)
+        {
+            summary.Append(' ').Append(why);
+        }
+
         return summary.ToString();
 
         static string Join(IReadOnlyList<string> ids) => ids.Count == 1 ? ids[0] : $"{string.Join(", ", ids.Take(ids.Count - 1))} and {ids[^1]}";
@@ -1054,7 +1110,7 @@ public sealed partial class RepoActions(Workspace workspace)
 
     // What was added and written, then whether what installs here is installed: the summary before its other OS's part.
     private static string AddedHere(
-        IReadOnlyList<PackageAddition> additions, IReadOnlyList<string> versions, (int Notes, int Stages) items, IReadOnlyList<string> also, IReadOnlyList<PackageAddition> here)
+        IReadOnlyList<PackageAddition> additions, IReadOnlyList<string> versions, (int Notes, int Stages, int Recipes) items, IReadOnlyList<string> also, IReadOnlyList<PackageAddition> here)
     {
         var one = additions.Count == 1;
         var summary = new StringBuilder(one
@@ -1062,9 +1118,9 @@ public sealed partial class RepoActions(Workspace workspace)
             : $"Added {additions.Count} packages: " + string.Join("; ", additions.Select((a, i) => (a, Entry: PackageEntry(a.Package.Ref, versions[i])))
                 .GroupBy(x => x.a.Destination.File)
                 .Select(g => $"{string.Join(", ", g.Select(x => x.Entry))} to {g.Key}")));
-        summary.Append(items is (0, 0) ? "."
-            : one ? $", with its {ItemParts(items.Notes > 0, items.Stages > 0)} in {SpecLoader.FileName}."
-            : $", with {string.Join(" and ", new[] { Count(items.Notes, "note"), Count(items.Stages, "stage") }.OfType<string>())} in {SpecLoader.FileName}.");
+        summary.Append(items is (0, 0, 0) ? "."
+            : one ? $", with its {ItemParts(items.Notes > 0, items.Stages > 0, items.Recipes > 0)} in {SpecLoader.FileName}."
+            : $", with {LibraryText.Join([.. new[] { Count(items.Notes, "note"), Count(items.Stages, "stage"), Count(items.Recipes, "recipe") }.OfType<string>()])} in {SpecLoader.FileName}.");
         if (also.Count > 0)
         {
             summary.Append($" Also wrote {string.Join(", ", also)}.");
@@ -1113,8 +1169,16 @@ public sealed partial class RepoActions(Workspace workspace)
 
     private const string MiseConfigName = "mise's config";
 
-    /// <summary>What a package's item in <c>hermitcrab.yaml</c> holds, in words: "note", "stage" or "note and stage".</summary>
-    public static string ItemParts(bool note, bool stage) => note && stage ? "note and stage" : stage ? "stage" : "note";
+    /// <summary>What a package's item in <c>hermitcrab.yaml</c> holds, in words: "note", "stage", "recipe", "note and
+    /// stage", "note, stage and recipe"; "note" when it's none of them.</summary>
+    public static string ItemParts(bool note, bool stage, bool recipe = false) =>
+        LibraryText.Join([.. new[] { note ? "note" : null, stage ? "stage" : null, recipe ? "recipe" : null }.OfType<string>()]) is { Length: > 0 } parts ? parts : "note";
+
+
+    // The os: an add writes on a package's item: a staged cask is macOS's, since Homebrew runs on Linux too but casks
+    // don't install there, and setup would stop at the stage. Null for none.
+    private static TargetOs? PackageOs(PackageAddition addition) =>
+        addition.Stage is not null && addition.Package.Ref.Kind == PackageSourceKind.BrewCask ? TargetOs.MacOS : null;
 
     // Setup takes a stage's packages out of the whole file, which a conditional or multi-line Brewfile, or a WinGet
     // dependency, can stop. Found now rather than halfway through setting up a machine.
@@ -1137,7 +1201,7 @@ public sealed partial class RepoActions(Workspace workspace)
         }
     }
 
-    internal static string WithPackage(string yaml, string id, PackageBackend backend, string? note, int? stage = null, TargetOs? os = null)
+    internal static string WithPackage(string yaml, string id, PackageBackend backend, string? note, int? stage = null, TargetOs? os = null, LibraryRef? recipe = null)
     {
         var text = new StringBuilder(EmptyItems().Replace(yaml, "items:\n").TrimEnd());
         if (!Regex.IsMatch(text.ToString(), @"^items:", RegexOptions.Multiline))
@@ -1154,6 +1218,11 @@ public sealed partial class RepoActions(Workspace workspace)
         if (stage is { } number)
         {
             text.Append(CultureInfo.InvariantCulture, $"\n    stage: {number}");
+        }
+
+        if (recipe is { } named)
+        {
+            text.Append($"\n    recipe: {named}");
         }
 
         if (!string.IsNullOrWhiteSpace(note))

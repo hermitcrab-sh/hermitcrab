@@ -79,6 +79,22 @@ public static class TweakCatalog
             ? tweak
             : null;
 
+    /// <summary>The highest version of the setting <paramref name="setting"/> is pinned to that's above its pin, for the
+    /// person to review; null when there's none, and for a setting that isn't pinned to a library one
+    /// (<see cref="ForSetting(SpecItem, TargetOs)"/>), an administrator action, or one no longer offered. Only ever a
+    /// higher version: a library never moves a pin down.</summary>
+    public static Tweak? Newer(SpecItem setting, LibraryFile? library = null)
+    {
+        library ??= LibraryLoader.Current;
+        if (setting.Os is not [var os] || ForSetting(setting, os, library) is not { MachineSlot: null } pinned
+            || MachineSetting.RetiredScripts.ContainsKey(pinned.Id))
+        {
+            return null;
+        }
+
+        return AllVersions(os, library).Where(t => t.Id == pinned.Id && t.Version > pinned.Version && t.MachineSlot is null).MaxBy(t => t.Version);
+    }
+
     private static IEnumerable<Tweak> AllVersions(TargetOs os, LibraryFile library)
     {
         var name = os.ToString().ToLowerInvariant();

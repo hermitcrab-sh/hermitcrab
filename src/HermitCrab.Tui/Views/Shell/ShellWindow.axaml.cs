@@ -262,6 +262,7 @@ public sealed partial class ShellWindow : Window
 
         var transport = _transport!;
         var actions = new RepoActions(workspace);
+        status.Detail.NewerFor = actions.Newer;
         ShellViewModel? created = null;
         var shell = created = new ShellViewModel(status, Close)
         {
@@ -280,6 +281,8 @@ public sealed partial class ShellWindow : Window
             EditItem = item => EditAsync(actions, item),
             RemoveItem = item => RemoveAsync(actions, item),
             RemoveLinked = item => RemoveAsync(actions, item, withLinked: true),
+            ReviewNewer = item => actions.ReviewNewerAsync(item),
+            AcceptNewer = (item, to) => AcceptNewerAsync(actions, item, to),
             FindCounterpart = foreign => OpenCounterpart(actions, foreign),
             FindAllCounterparts = () => OpenAllCounterparts(actions),
             MarkNoCounterpart = (foreign, mark) => MarkNoCounterpartAsync(actions, foreign, mark),
@@ -468,6 +471,20 @@ public sealed partial class ShellWindow : Window
     private async Task RemoveAsync(RepoActions actions, CatalogItem item, bool withLinked = false)
     {
         var result = await actions.RemoveAsync(item, withLinked);
+        if (result.Ok)
+        {
+            _afterLoad = result.Summary;
+            await LoadAsync();
+        }
+        else if (_shell is { } shell)
+        {
+            shell.Status.Message = result.Problem;
+        }
+    }
+
+    private async Task AcceptNewerAsync(RepoActions actions, CatalogItem item, Engine.Library.LibraryRef to)
+    {
+        var result = await actions.AcceptNewerAsync(item, to);
         if (result.Ok)
         {
             _afterLoad = result.Summary;
@@ -924,6 +941,10 @@ public sealed partial class ShellWindow : Window
         {
             StageKey(form, key);
         }
+        else if (form.IsShowingRecipe)
+        {
+            RecipeKey(form, key);
+        }
         else if (key.Key == KeyName.Enter)
         {
             _ = RunGuardedAsync(form.AddAsync);
@@ -952,9 +973,13 @@ public sealed partial class ShellWindow : Window
         {
             Deliver(key);
         }
-        else if (key.Char == ' ' && form.Focus is AddItemField.FnmDefault or AddItemField.Pair or AddItemField.NoneHere)
+        else if (key.Char == ' ' && form.Focus is AddItemField.FnmDefault or AddItemField.Pair or AddItemField.Recipe or AddItemField.NoneHere)
         {
             form.MoveChoice(1);
+        }
+        else if (key.Char == 'i' && form.Focus == AddItemField.Recipe)
+        {
+            form.ShowRecipe();
         }
         else if (key.Char == '/' && form.IsPackage && form.Focus is AddItemField.Kind or AddItemField.Package)
         {
@@ -983,6 +1008,23 @@ public sealed partial class ShellWindow : Window
         else if (key.Char == 'l' || key.Key == KeyName.Right)
         {
             form.MoveChoice(1);
+        }
+    }
+
+    // What a recipe runs, in place of the form: it scrolls, and esc or i goes back.
+    private void RecipeKey(AddItemViewModel form, KeyPress key)
+    {
+        var move = key.Key switch
+        {
+            KeyName.Up => -1, KeyName.Down => 1, KeyName.PageUp => -8, KeyName.PageDown => 8, _ => key.Char switch { 'k' => -1, 'j' => 1, _ => 0 },
+        };
+        if (key.Key == KeyName.Escape || key.Char == 'i')
+        {
+            form.CloseRecipe();
+        }
+        else if (move != 0)
+        {
+            this.FindControl<AddItemView>("AddItem")!.ScrollRecipe(move);
         }
     }
 

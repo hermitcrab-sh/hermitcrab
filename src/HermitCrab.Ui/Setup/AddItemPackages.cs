@@ -88,7 +88,7 @@ public sealed partial class AddItemViewModel
     /// <summary>The package picked from the search, which ↵ on the form adds.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasPackage), nameof(PackageSummary), nameof(PackageDescription), nameof(PackageWrites), nameof(ShowsVersion), nameof(ShowsStage),
-        nameof(VersionLabel), nameof(ShowsPair), nameof(Hint))]
+        nameof(VersionLabel), nameof(ShowsPair), nameof(ShowsRecipe), nameof(Hint))]
     private PackageHit? _package;
 
     partial void OnPackageChanged(PackageHit? value) => _searchLead = null;
@@ -96,12 +96,12 @@ public sealed partial class AddItemViewModel
     /// <summary>The other OS's package for <see cref="Package"/> (<see cref="PairOffer"/>); null until the lookup
     /// answers, and when there's none. The form never waits for it: it shows when it arrives.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowsPair), nameof(PairHeading), nameof(PairDetail), nameof(PairReason), nameof(PairBlocked), nameof(PackageWrites), nameof(Hint))]
+    [NotifyPropertyChangedFor(nameof(ShowsPair), nameof(PairHeading), nameof(PairDetail), nameof(PairReason), nameof(PairBlocked), nameof(PackageWrites), nameof(Hint), nameof(RecipeReason))]
     private PairOffer? _pair;
 
     /// <summary>The pair is added with the package. Off until the person turns it on.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(PackageWrites), nameof(Hint))]
+    [NotifyPropertyChangedFor(nameof(PackageWrites), nameof(Hint), nameof(RecipeReason))]
     private bool _pairOn;
 
     /// <summary>Where <see cref="Package"/> can go: the shared file, then this machine's profile's and the repo's other
@@ -137,15 +137,26 @@ public sealed partial class AddItemViewModel
     /// same app, and stage numbers order every OS's setup alike.</summary>
     public string? PackageWrites => LinkOnlyWrites ?? (Package is { } hit && Destination?.Value is PackageDestination where
         ? (AddsPair && Pair is { } pair
-            ? $"Writes {RepoActions.PackageEntry(hit.Ref, Version)} to {where.File} and {pair.Writes}{(HasItemParts ? $", each with the {ItemParts} in {SpecLoader.FileName}" : "")}."
+            ? $"Writes {RepoActions.PackageEntry(hit.Ref, Version)} to {where.File} and {pair.Writes}{PairItemWrites(hit)}."
             : $"Writes {RepoActions.PackageEntry(hit.Ref, Version)} to {where.File}{(HasItemParts ? $", and its {ItemParts} to {SpecLoader.FileName}" : "")}.")
             + (where.ThisMachine ? "" : $" Nothing is installed here: it's for {where.Profile} machines.")
             + LinkWrites
         : null);
 
-    private bool HasItemParts => Note.Trim().Length > 0 || HasStage;
+    private bool HasNote => Note.Trim().Length > 0;
 
-    private string ItemParts => RepoActions.ItemParts(Note.Trim().Length > 0, HasStage);
+    private bool HasItemParts => HasNote || HasStage || AddsRecipe;
+
+    private string ItemParts => RepoActions.ItemParts(HasNote, HasStage, AddsRecipe);
+
+    // With the pair on, its item gets the note and stage too, and the recipe when it's for the pair as well.
+    private string PairItemWrites(PackageHit hit)
+    {
+        var shared = AddsRecipe && RecipeForPair;
+        var each = HasNote || HasStage || shared ? $", each with the {RepoActions.ItemParts(HasNote, HasStage, shared)}" : "";
+        var own = AddsRecipe && !shared ? $"{(each.Length > 0 ? "," : "")} with {hit.Id}'s recipe" : "";
+        return each.Length + own.Length == 0 ? "" : $"{each}{own} in {SpecLoader.FileName}";
+    }
 
     /// <summary>The pair's three lines show: a package is picked and its pair arrived.</summary>
     public bool ShowsPair => IsPackage && Package is not null && Pair is not null;
@@ -507,6 +518,7 @@ public sealed partial class AddItemViewModel
 
         Version = hit.Ref.Kind == PackageSourceKind.Mise ? "latest" : "";
         Package = hit;
+        OfferRecipe(hit);
         Problem = placing ?? PackageProblem();
         IsSearchingPackages = false;
         OnPropertyChanged(nameof(ShowsDestinations));
@@ -555,9 +567,9 @@ public sealed partial class AddItemViewModel
             return null;
         }
 
-        var package = Addition(hit, where, stage);
+        var package = Addition(hit, where, stage) with { Recipe = RecipeForAdd };
         var result = AddsPair && Pair is { Destination: { } pairWhere } pair
-            ? await _actions.AddPackagesAsync([package, new PackageAddition(pair.Hit, pairWhere) { Note = Note, Stage = stage }])
+            ? await _actions.AddPackagesAsync([package, new PackageAddition(pair.Hit, pairWhere) { Note = Note, Stage = stage, Recipe = RecipeForPairAdd }])
             : await _actions.AddPackagesAsync([package]);
         if (result.Ok && Original is { } original)
         {

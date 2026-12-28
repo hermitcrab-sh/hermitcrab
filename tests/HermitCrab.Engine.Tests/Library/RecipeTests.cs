@@ -63,15 +63,29 @@ public sealed class RecipeTests
     }
 
     [TestMethod]
-    public void The_recipe_ships_the_commands_of_the_tailscale_example()
+    public void The_recipe_ships_the_commands_of_the_written_out_tailscale_example()
     {
-        var example = BuildCatalog(Fixtures.Fixture.Read("tailscale.yaml"));
+        var example = BuildCatalog(Fixtures.Fixture.Read("tailscale-own-check.yaml"));
 
         foreach (var package in Tailscale.Packages)
         {
             var written = example.Single(i => i.Id == package.Id).Item;
             package.CheckCommand.Should().Be(written.SetupCheck!.TrimEnd('\n'), package.Id);
             package.LaunchCommand.Should().Be(written.SetupLaunch, package.Id);
+        }
+    }
+
+    [TestMethod]
+    public void The_tailscale_example_names_the_recipe_in_one_line_for_each_os()
+    {
+        var example = Fixtures.Fixture.Read("tailscale.yaml");
+
+        foreach (var package in Tailscale.Packages)
+        {
+            var os = package.Os == "macos" ? TargetOs.MacOS : TargetOs.Windows;
+            var item = Catalog(example, os).Single(i => i.Id == package.Id);
+            (item.Item.Recipe, item.Item.SetupCheck, item.Item.SetupLaunch).Should().Be((Tailscale.Ref, null, null), package.Id);
+            (item.SetupCheck, item.SetupLaunch, item.RecipeProblem).Should().Be((package.CheckCommand, package.LaunchCommand, null), package.Id);
         }
     }
 

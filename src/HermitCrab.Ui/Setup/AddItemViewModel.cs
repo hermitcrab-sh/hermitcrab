@@ -33,6 +33,9 @@ public enum AddItemField
     /// <summary>The other OS's package, offered beside the one picked: on or off.</summary>
     Pair,
 
+    /// <summary>The library's recipe for the package: used or not.</summary>
+    Recipe,
+
     /// <summary>A setting's first path: where ↵ opens the settings library.</summary>
     Library,
 
@@ -437,10 +440,10 @@ public sealed partial class AddItemViewModel : ObservableObject
     public bool ShowsHint => !IsBusy && Problem is null;
 
     /// <summary>No picker is showing in its place.</summary>
-    public bool ShowsForm => !IsBrowsing && !IsSearchingPackages && !IsPickingStage && List is null;
+    public bool ShowsForm => !IsBrowsing && !IsSearchingPackages && !IsPickingStage && !IsShowingRecipe && List is null;
 
     public bool IsTyping => Focus is not (AddItemField.Kind or AddItemField.Runtime or AddItemField.Installer or AddItemField.FnmDefault
-        or AddItemField.Package or AddItemField.Destination or AddItemField.Pair or AddItemField.Library or AddItemField.Folder or AddItemField.Os or AddItemField.NoneHere);
+        or AddItemField.Package or AddItemField.Destination or AddItemField.Pair or AddItemField.Recipe or AddItemField.Library or AddItemField.Folder or AddItemField.Os or AddItemField.NoneHere);
 
     public bool HasCatalog => _tweaks.Count > 0;
 
@@ -475,6 +478,7 @@ public sealed partial class AddItemViewModel : ObservableObject
         : IsBrowsing ? "Settings library"
         : IsSearchingPackages ? "Find a package"
         : IsPickingStage ? "Setup stages"
+        : IsShowingRecipe ? RecipeTitle ?? "Recipe"
         : IsEditing ? EditTitle
         : Kind.Kind switch
         {
@@ -496,6 +500,7 @@ public sealed partial class AddItemViewModel : ObservableObject
         AddItemField.Stage => "/ pick a stage · setup waits there · tab move · ↵ add · esc cancel",
         AddItemField.Destination => "←→ choose · tab move · ↵ add · esc cancel",
         AddItemField.Pair => $"space or ←→ {(PairOn ? "leave it out" : "add it too")} · tab move · ↵ add · esc cancel",
+        AddItemField.Recipe => RecipeHint("add"),
         _ when IsPackage => PackageHint,
         _ when IsFont => "tab move · ←→ kind · ↵ copy into the repo · esc cancel",
         AddItemField.Library => "↵ or / open the settings library · tab move · esc cancel",
@@ -507,6 +512,9 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     /// <summary>The columns the form's hint line has in an 80-column terminal, the narrowest the box is drawn whole at.</summary>
     internal const int HintColumns = 74;
+
+    // The recipe row's keys, with ↵'s word: add, or save on an edit.
+    private string RecipeHint(string enter) => $"space or ←→ {(RecipeOn ? "don't use it" : "use it")} · i what it runs · tab move · ↵ {enter} · esc cancel";
 
     // "↵ add to <files>" and the other keys, on two lines when one would be cut off: long file names, or a pair's file
     // beside the package's. The hint has two lines' room, and breaks between keys, never inside one.
@@ -571,7 +579,7 @@ public sealed partial class AddItemViewModel : ObservableObject
             || Focus == AddItemField.Stage && !ShowsStage
             || Focus is AddItemField.Runtime or AddItemField.Installer or AddItemField.FnmDefault && !IsToolchain
             || Focus == AddItemField.Version && !ShowsVersion
-            || Focus is AddItemField.Package or AddItemField.Destination or AddItemField.Pair && !IsPackage
+            || Focus is AddItemField.Package or AddItemField.Destination or AddItemField.Pair or AddItemField.Recipe && !IsPackage
             || Focus is AddItemField.Folder or AddItemField.FolderPath && !IsFolder
             || Focus == AddItemField.FontPath && !IsFont
             || Focus == AddItemField.Id && !ShowsId)
@@ -879,6 +887,7 @@ public sealed partial class AddItemViewModel : ObservableObject
             : IsFont ? [AddItemField.Kind, AddItemField.FontPath, AddItemField.Note]
             : IsPackage ? [AddItemField.Kind, AddItemField.Package, .. ShowsDestinations ? [AddItemField.Destination] : Array.Empty<AddItemField>(),
                 .. ShowsPair && !PairBlocked ? [AddItemField.Pair] : Array.Empty<AddItemField>(),
+                .. ShowsRecipe ? [AddItemField.Recipe] : Array.Empty<AddItemField>(),
                 .. ShowsVersion ? [AddItemField.Version] : Array.Empty<AddItemField>(), AddItemField.Note,
                 .. ShowsStage ? [AddItemField.Stage] : Array.Empty<AddItemField>()]
             : [AddItemField.Kind, AddItemField.Id, AddItemField.Note];
@@ -912,6 +921,9 @@ public sealed partial class AddItemViewModel : ObservableObject
                 break;
             case AddItemField.Pair:
                 TogglePair();
+                break;
+            case AddItemField.Recipe:
+                ToggleRecipe();
                 break;
             default:
                 MoveKind(delta);
