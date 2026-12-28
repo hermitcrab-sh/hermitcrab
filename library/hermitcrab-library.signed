@@ -1,7 +1,7 @@
-hermitcrab-library-signed 1 ZgNNbX4A/wGxYgeI2hchS4d5Z4hlU51Yts+CjlReTobD2huy67o1WVlnm5ZKwdEol5aOI/epDVrGeohiQg64mA==
+hermitcrab-library-signed 1 vKFjwowgu6nViLIlghrVO6LUeLABhJd5t8G66d/NJKu8Hvh6zYr9BKVq0ADLunsZiQbo4KJjQcEzm8ZHTr3Wng==
 {
  "format": 1,
- "serial": 2,
+ "serial": 3,
  "sources": {
   "yannbertrand/macos-defaults": "ae534d931241dd8c62a813818bcb921c8c9313d8",
   "ChrisTitusTech/winutil": "2ef5e5dc7852634bc40ad789a3d1115ee3913c41",
@@ -5128,6 +5128,1885 @@ hermitcrab-library-signed 1 ZgNNbX4A/wGxYgeI2hchS4d5Z4hlU51Yts+CjlReTobD2huy67o1
      ],
      "instructions": "Choose Log in from the Tailscale icon in the taskbar notification area."
     }
+   ]
+  }
+ ],
+ "windowsSettings": {
+  "revision": "3d9cf0438b3a9e09cf2d86bd78e9cc974913a1d3",
+  "categories": [
+   "Desktop & appearance",
+   "Start & taskbar",
+   "File Explorer",
+   "Privacy & tracking",
+   "AI & Copilot",
+   "Ads & recommendations",
+   "Apps & defaults",
+   "System & performance",
+   "Updates & security",
+   "Input & accessibility"
+  ],
+  "recommended": [
+   "windows-advertising-id-off",
+   "windows-tailored-experiences-off",
+   "windows-online-speech-off",
+   "windows-input-diagnostics-off",
+   "windows-input-personalization-off",
+   "windows-app-tracking-off",
+   "windows-feedback-frequency-never",
+   "windows-language-sharing-off",
+   "windows-diagnostic-data-minimum",
+   "windows-publish-activities-off",
+   "windows-upload-activities-off",
+   "windows-feedback-prompts-off",
+   "windows-application-telemetry-off",
+   "windows-edge-personalization-off",
+   "windows-edge-diagnostics-off",
+   "windows-welcome-off",
+   "windows-start-suggestions-off",
+   "windows-tips-off",
+   "windows-settings-suggestions-off",
+   "windows-settings-notifications-off",
+   "windows-finish-setup-off",
+   "windows-sync-provider-ads-off",
+   "windows-promoted-apps-off",
+   "windows-suggestion-toasts-off",
+   "windows-mobility-off",
+   "windows-start-account-notifications-off",
+   "windows-backup-reminders-off",
+   "windows-share-promotions-off",
+   "windows-copilot-pin-prompt-off",
+   "windows-get-started-off",
+   "windows-personalized-sites-off",
+   "windows-edge-new-tab-feed-off",
+   "windows-edge-top-sites-off",
+   "windows-edge-shopping-off",
+   "windows-edge-tab-services-off",
+   "windows-edge-error-pages-off",
+   "windows-edge-feedback-off",
+   "windows-edge-recommendations-off",
+   "windows-edge-donations-off",
+   "windows-edge-first-run-off",
+   "windows-edge-rewards-off",
+   "windows-edge-default-browser-off",
+   "windows-edge-default-campaign-off",
+   "windows-edge-spotlight-off",
+   "windows-edge-acrobat-off",
+   "windows-lock-screen-tips-off",
+   "windows-search-suggestions-off",
+   "windows-bing-search-off",
+   "windows-cortana-off",
+   "windows-cortana-consent-off",
+   "windows-store-suggestions-off",
+   "windows-copilot-off",
+   "windows-copilot-user-off",
+   "windows-copilot-device-off",
+   "windows-recall-pin-hidden",
+   "windows-click-to-do-off",
+   "windows-click-to-do-device-off",
+   "windows-ai-service-manual",
+   "windows-widgets-blocked",
+   "windows-chat-hidden",
+   "windows-meet-now-hidden",
+   "windows-file-extensions-shown",
+   "windows-3d-objects-hidden",
+   "windows-standby-ac-disconnected",
+   "windows-standby-dc-disconnected"
+  ],
+  "notes": [
+   "For a one-time restore point, open Create a restore point in Windows and choose Create before applying changes. HermitCrab won't create one.",
+   "Device settings and account policies need individual administrator approval. Windows may ignore policies depending on edition, build or hardware. Some changes need a restart.",
+   "This limits diagnostics and suggestions, including online speech, app tracking and backup reminders. Telemetry services and scheduled tasks stay unchanged.",
+   "Widgets uses a blocking policy. No apps are removed, and Copilot's shell extension and Store database permissions stay unchanged.",
+   "Recall pinning and Click to Do are turned off. Snapshot policies are skipped because Windows can delete existing snapshots.",
+   "Chat and hiding 3D Objects target older builds. AI service startup requires an existing automatic service. Standby network policies only affect PCs with Modern Standby."
+  ],
+  "guidance": [
+   {
+    "slot": "windows-game-mode",
+    "category": "System & performance",
+    "description": "Turn on to prioritize games. Try off if other apps stutter while you play."
+   },
+   {
+    "slot": "windows-mouse-acceleration",
+    "category": "Input & accessibility",
+    "description": "Acceleration moves farther on fast swipes. Constant speed gives repeatable movement."
+   },
+   {
+    "slot": "windows-scrollbars",
+    "category": "Input & accessibility",
+    "description": "Keep scrollbars visible to see your position at a glance. Auto-hide reduces clutter."
+   },
+   {
+    "slot": "windows-bing-search",
+    "category": "Start & taskbar",
+    "description": "Choose on for web results or off for local searches. Newer builds may ignore this preference."
+   },
+   {
+    "slot": "windows-sticky-keys",
+    "category": "Input & accessibility",
+    "description": "Both disable the Shift shortcut. Feedback also allows modifier locking if you later enable Sticky Keys."
+   },
+   {
+    "slot": "windows-battery-percentage",
+    "category": "Start & taskbar",
+    "description": "Show the remaining charge as a number on supported laptops without hovering over the icon."
+   },
+   {
+    "slot": "windows-taskbar-search",
+    "category": "Start & taskbar",
+    "description": "Keep the icon for mouse access. Hide it to save space if you use Win+S."
+   },
+   {
+    "slot": "windows-task-view",
+    "category": "Start & taskbar",
+    "description": "Show the button to switch desktops with the mouse. Hide it if you use Win+Tab."
+   },
+   {
+    "slot": "windows-window-snapping",
+    "category": "Desktop & appearance",
+    "description": "Turn on to tile windows at screen edges. Turn off for free placement near the edges."
+   },
+   {
+    "slot": "windows-end-task-on-taskbar",
+    "category": "Start & taskbar",
+    "description": "Show a shortcut to force quit frozen apps. Ending a task can discard unsaved work."
+   },
+   {
+    "slot": "windows-recall-pin",
+    "category": "AI & Copilot",
+    "description": "Hiding the pin does not stop snapshot collection. Snapshot policies are skipped because Windows can delete existing snapshots."
+   }
+  ],
+  "administrator": [
+   {
+    "id": "windows-long-paths-off",
+    "category": "Administrator",
+    "description": "Enable long paths for compatible apps working with deep folders. You may need to restart Windows."
+   },
+   {
+    "id": "windows-long-paths-on",
+    "category": "Administrator",
+    "description": "Enable long paths for compatible apps working with deep folders. You may need to restart Windows."
+   },
+   {
+    "id": "windows-verbose-logon-off",
+    "category": "Administrator",
+    "description": "Turn on to see startup and shutdown progress in detail. Turn off for the usual short messages."
+   },
+   {
+    "id": "windows-verbose-logon-on",
+    "category": "Administrator",
+    "description": "Turn on to see startup and shutdown progress in detail. Turn off for the usual short messages."
+   },
+   {
+    "id": "windows-login-blur-off",
+    "category": "Administrator",
+    "description": "Turn off for a clear sign-in background or on to blur it. Organization policies may override this."
+   },
+   {
+    "id": "windows-login-blur-on",
+    "category": "Administrator",
+    "description": "Turn off for a clear sign-in background or on to blur it. Organization policies may override this."
+   },
+   {
+    "id": "windows-widgets-blocked",
+    "category": "Administrator",
+    "description": "Windows 11 Pro or higher. Allow or block the Widgets board and taskbar entry for everyone. If Windows won't let apps set it, Group Policy can."
+   },
+   {
+    "id": "windows-widgets-allowed",
+    "category": "Administrator",
+    "description": "Windows 11 Pro or higher. Allow or block the Widgets board and taskbar entry for everyone. If Windows won't let apps set it, Group Policy can."
+   },
+   {
+    "id": "windows-clipboard-history-blocked",
+    "category": "Administrator",
+    "description": "Windows Pro or higher. Allow users to opt into Win+V history or block it on shared PCs. Ordinary paste still works."
+   },
+   {
+    "id": "windows-clipboard-history-allowed",
+    "category": "Administrator",
+    "description": "Windows Pro or higher. Allow users to opt into Win+V history or block it on shared PCs. Ordinary paste still works."
+   },
+   {
+    "id": "windows-clipboard-sync-blocked",
+    "category": "Administrator",
+    "description": "Windows Pro or higher. Allow users to opt into syncing copied text or block sync to keep it on this PC."
+   },
+   {
+    "id": "windows-clipboard-sync-allowed",
+    "category": "Administrator",
+    "description": "Windows Pro or higher. Allow users to opt into syncing copied text or block sync to keep it on this PC."
+   },
+   {
+    "id": "windows-settings-home-page-on",
+    "category": "Administrator",
+    "description": "Show or hide the Home page of the Settings app for your account. Windows keeps it as a policy, so changing it needs administrator approval."
+   },
+   {
+    "id": "windows-settings-home-page-off",
+    "category": "Administrator",
+    "description": "Show or hide the Home page of the Settings app for your account. Windows keeps it as a policy, so changing it needs administrator approval."
+   },
+   {
+    "id": "windows-search-suggestions-off",
+    "category": "Start & taskbar",
+    "description": "Disable Bing suggestions for your account. This can also hide search history."
+   },
+   {
+    "id": "windows-copilot-user-off",
+    "category": "AI & Copilot",
+    "description": "Disable Windows Copilot where supported. Keeps the app."
+   },
+   {
+    "id": "windows-click-to-do-off",
+    "category": "AI & Copilot",
+    "description": "Set DisableClickToDo for your account where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-meet-now-hidden",
+    "category": "Start & taskbar",
+    "description": "Hide Meet Now on older taskbars through build 22621."
+   },
+   {
+    "id": "windows-desktop-spotlight-disabled",
+    "category": "Desktop & appearance",
+    "description": "Control the collection independently of the desktop icon."
+   },
+   {
+    "id": "windows-desktop-spotlight-allowed",
+    "category": "Desktop & appearance",
+    "description": "Control the collection independently of the desktop icon."
+   },
+   {
+    "id": "windows-start-recommended-off",
+    "category": "Start & taskbar",
+    "description": "Hide the Recommended section in Start where supported."
+   },
+   {
+    "id": "windows-start-all-apps-visibility-hidden",
+    "category": "Start & taskbar",
+    "description": "Hide All apps without changing its layout."
+   },
+   {
+    "id": "windows-diagnostic-data-minimum",
+    "category": "Privacy & tracking",
+    "description": "Request the lowest diagnostic data level the Windows edition permits."
+   },
+   {
+    "id": "windows-publish-activities-off",
+    "category": "Privacy & tracking",
+    "description": "Set PublishUserActivities for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-upload-activities-off",
+    "category": "Privacy & tracking",
+    "description": "Set UploadUserActivities for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-feedback-prompts-off",
+    "category": "Privacy & tracking",
+    "description": "Set DoNotShowFeedbackNotifications for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-application-telemetry-off",
+    "category": "Privacy & tracking",
+    "description": "Set AITEnable for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-personalization-off",
+    "category": "Privacy & tracking",
+    "description": "Set PersonalizationReportingEnabled for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-diagnostics-off",
+    "category": "Privacy & tracking",
+    "description": "Set DiagnosticData for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-copilot-pin-prompt-off",
+    "category": "Ads & recommendations",
+    "description": "Set DisableCopilotPinScreen for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-get-started-off",
+    "category": "Ads & recommendations",
+    "description": "Set DisableGetStarted for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-personalized-sites-off",
+    "category": "Ads & recommendations",
+    "description": "Set HideRecommendedPersonalizedSites for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-new-tab-feed-off",
+    "category": "Ads & recommendations",
+    "description": "Set NewTabPageContentEnabled for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-top-sites-off",
+    "category": "Ads & recommendations",
+    "description": "Set NewTabPageHideDefaultTopSites for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-shopping-off",
+    "category": "Ads & recommendations",
+    "description": "Set EdgeShoppingAssistantEnabled for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-tab-services-off",
+    "category": "Ads & recommendations",
+    "description": "Set TabServicesEnabled for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-error-pages-off",
+    "category": "Ads & recommendations",
+    "description": "Set AlternateErrorPagesEnabled for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-feedback-off",
+    "category": "Ads & recommendations",
+    "description": "Set UserFeedbackAllowed for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-recommendations-off",
+    "category": "Ads & recommendations",
+    "description": "Set ShowRecommendationsEnabled for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-donations-off",
+    "category": "Ads & recommendations",
+    "description": "Set WalletDonationEnabled for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-first-run-off",
+    "category": "Ads & recommendations",
+    "description": "Set HideFirstRunExperience for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-rewards-off",
+    "category": "Ads & recommendations",
+    "description": "Set ShowMicrosoftRewards for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-default-browser-off",
+    "category": "Ads & recommendations",
+    "description": "Set DefaultBrowserSettingEnabled for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-default-campaign-off",
+    "category": "Ads & recommendations",
+    "description": "Set DefaultBrowserSettingsCampaignEnabled for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-spotlight-off",
+    "category": "Ads & recommendations",
+    "description": "Set SpotlightExperiencesAndRecommendationsEnabled for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-acrobat-off",
+    "category": "Ads & recommendations",
+    "description": "Set ShowAcrobatSubscriptionButton for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-cortana-off",
+    "category": "Start & taskbar",
+    "description": "Set AllowCortana for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-cortana-consent-off",
+    "category": "Start & taskbar",
+    "description": "Set CortanaConsent for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-copilot-device-off",
+    "category": "AI & Copilot",
+    "description": "Set TurnOffWindowsCopilot for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-click-to-do-device-off",
+    "category": "AI & Copilot",
+    "description": "Set DisableClickToDo for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-ai-service-manual",
+    "category": "AI & Copilot",
+    "description": "Switch the installed Windows AI service from automatic to manual startup. Does not stop a running service."
+   },
+   {
+    "id": "windows-standby-ac-disconnected",
+    "category": "System & performance",
+    "description": "Disconnect networking while plugged in on PCs with Modern Standby. Background updates may wait."
+   },
+   {
+    "id": "windows-standby-dc-disconnected",
+    "category": "System & performance",
+    "description": "Disconnect networking on battery on PCs with Modern Standby. Messages may arrive later."
+   },
+   {
+    "id": "windows-location-off",
+    "category": "Privacy & tracking",
+    "description": "Block location for all users. This can affect maps and device recovery."
+   },
+   {
+    "id": "windows-game-dvr-off",
+    "category": "Apps & defaults",
+    "description": "Set AllowGameDVR for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-settings-365-off",
+    "category": "Ads & recommendations",
+    "description": "Set DisableConsumerAccountStateContent for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-boost-off",
+    "category": "Apps & defaults",
+    "description": "Set StartupBoostEnabled for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-background-off",
+    "category": "Apps & defaults",
+    "description": "Set BackgroundModeEnabled for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-fast-startup-off",
+    "category": "System & performance",
+    "description": "Set HiberbootEnabled for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-early-updates-off",
+    "category": "Updates & security",
+    "description": "Set IsContinuousInnovationOptedIn for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-device-metadata-off",
+    "category": "Apps & defaults",
+    "description": "Set PreventDeviceMetadataFromNetwork for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-device-coinstallers-off",
+    "category": "Apps & defaults",
+    "description": "Block device co-installers. Some peripherals may need manual setup."
+   },
+   {
+    "id": "windows-firmware-apps-off",
+    "category": "Apps & defaults",
+    "description": "Block software delivered through the Windows Platform Binary Table. Check vendor requirements first."
+   },
+   {
+    "id": "windows-edge-copilot-cdp-off",
+    "category": "AI & Copilot",
+    "description": "Set CopilotCDPPageContext for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-copilot-context-off",
+    "category": "AI & Copilot",
+    "description": "Set CopilotPageContext for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-sidebar-off",
+    "category": "AI & Copilot",
+    "description": "Set HubsSidebarEnabled for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-copilot-icon-off",
+    "category": "AI & Copilot",
+    "description": "Set Microsoft365CopilotChatIconEnabled for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-entra-context-off",
+    "category": "AI & Copilot",
+    "description": "Set EdgeEntraCopilotPageContext for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-history-ai-off",
+    "category": "AI & Copilot",
+    "description": "Set EdgeHistoryAISearchEnabled for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-compose-off",
+    "category": "AI & Copilot",
+    "description": "Set ComposeInlineEnabled for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-local-ai-off",
+    "category": "AI & Copilot",
+    "description": "Set GenAILocalFoundationalModelSettings for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-bing-chat-off",
+    "category": "AI & Copilot",
+    "description": "Set NewTabPageBingChatEnabled for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-ai-apis-off",
+    "category": "AI & Copilot",
+    "description": "Set BuiltInAIAPIsEnabled for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-ai-themes-off",
+    "category": "AI & Copilot",
+    "description": "Set AIGenThemesEnabled for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-edge-history-sharing-off",
+    "category": "AI & Copilot",
+    "description": "Set ShareBrowsingHistoryWithCopilotSearchAllowed for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-chrome-ai-mode-off",
+    "category": "AI & Copilot",
+    "description": "Set AIModeSettings for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-chrome-autofill-ai-off",
+    "category": "AI & Copilot",
+    "description": "Set AutofillPredictionSettings for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-chrome-suggestions-off",
+    "category": "AI & Copilot",
+    "description": "Set ChromeSuggestionsSettings for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-chrome-ai-themes-off",
+    "category": "AI & Copilot",
+    "description": "Set CreateThemesSettings for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-chrome-devtools-ai-off",
+    "category": "AI & Copilot",
+    "description": "Set DevToolsGenAiSettings for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-chrome-gemini-fill-off",
+    "category": "AI & Copilot",
+    "description": "Set FindAndFillWithGeminiSettings for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-chrome-gemini-off",
+    "category": "AI & Copilot",
+    "description": "Set GeminiSettings for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-chrome-gemini-spark-off",
+    "category": "AI & Copilot",
+    "description": "Set GeminiSparkSettings for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-chrome-local-ai-off",
+    "category": "AI & Copilot",
+    "description": "Set GenAILocalFoundationalModelSettings for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-chrome-writing-off",
+    "category": "AI & Copilot",
+    "description": "Set HelpMeWriteSettings for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-chrome-history-ai-off",
+    "category": "AI & Copilot",
+    "description": "Set HistorySearchSettings for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-chrome-content-sharing-off",
+    "category": "AI & Copilot",
+    "description": "Set SearchContentSharingSettings for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-chrome-tab-sharing-off",
+    "category": "AI & Copilot",
+    "description": "Set SmartTabSharingSettings for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-chrome-tab-compare-off",
+    "category": "AI & Copilot",
+    "description": "Set TabCompareSettings for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-chrome-ai-chat-off",
+    "category": "AI & Copilot",
+    "description": "Set ThirdPartyAiChatSettings for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-chrome-voice-off",
+    "category": "AI & Copilot",
+    "description": "Set VoiceTypingSettings for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-paint-cocreator-off",
+    "category": "AI & Copilot",
+    "description": "Set DisableCocreator for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-paint-fill-off",
+    "category": "AI & Copilot",
+    "description": "Set DisableGenerativeFill for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-paint-creator-off",
+    "category": "AI & Copilot",
+    "description": "Set DisableImageCreator for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-paint-erase-off",
+    "category": "AI & Copilot",
+    "description": "Set DisableGenerativeErase for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-paint-background-off",
+    "category": "AI & Copilot",
+    "description": "Set DisableRemoveBackground for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-notepad-ai-off",
+    "category": "AI & Copilot",
+    "description": "Set DisableAIFeatures for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-brave-wallet-off",
+    "category": "Apps & defaults",
+    "description": "Set BraveWalletDisabled for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-brave-chat-off",
+    "category": "AI & Copilot",
+    "description": "Set BraveAIChatEnabled for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-brave-rewards-off",
+    "category": "Apps & defaults",
+    "description": "Set BraveRewardsDisabled for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-brave-talk-off",
+    "category": "Apps & defaults",
+    "description": "Set BraveTalkDisabled for all users where supported. Undo restores the previous value."
+   },
+   {
+    "id": "windows-brave-news-off",
+    "category": "Apps & defaults",
+    "description": "Set BraveNewsDisabled for all users where supported. Undo restores the previous value."
+   }
+  ]
+ },
+ "windowsApps": [
+  {
+   "category": "Creative tools",
+   "title": "3D Builder",
+   "names": [
+    "Microsoft.3DBuilder"
+   ]
+  },
+  {
+   "category": "Creative tools",
+   "title": "3D Viewer",
+   "names": [
+    "Microsoft.Microsoft3DViewer"
+   ]
+  },
+  {
+   "category": "Creative tools",
+   "title": "Adobe Express",
+   "names": [
+    "AdobeSystemsIncorporated.AdobeCreativeCloudExpress"
+   ]
+  },
+  {
+   "category": "Creative tools",
+   "title": "Adobe Express Photos",
+   "names": [
+    "AdobeSystemsIncorporated.AdobePhotoshopExpress"
+   ]
+  },
+  {
+   "category": "Creative tools",
+   "title": "Autodesk SketchBook",
+   "names": [
+    "AutodeskSketchBook"
+   ]
+  },
+  {
+   "category": "Creative tools",
+   "title": "Camera",
+   "names": [
+    "Microsoft.WindowsCamera"
+   ]
+  },
+  {
+   "category": "Creative tools",
+   "title": "Paint",
+   "names": [
+    "Microsoft.Paint"
+   ]
+  },
+  {
+   "category": "Creative tools",
+   "title": "Paint 3D",
+   "names": [
+    "Microsoft.MSPaint"
+   ]
+  },
+  {
+   "category": "Creative tools",
+   "title": "Photos",
+   "names": [
+    "Microsoft.Windows.Photos"
+   ],
+   "warning": "You may need another default image viewer."
+  },
+  {
+   "category": "Creative tools",
+   "title": "Phototastic Collage",
+   "names": [
+    "PhototasticCollage"
+   ]
+  },
+  {
+   "category": "Creative tools",
+   "title": "Picsart - Photo Studio",
+   "names": [
+    "PicsArt-PhotoStudio"
+   ]
+  },
+  {
+   "category": "Creative tools",
+   "title": "Polarr Pro Photo Editor",
+   "names": [
+    "PolarrPhotoEditorAcademicEdition"
+   ]
+  },
+  {
+   "category": "Creative tools",
+   "title": "Print 3D",
+   "names": [
+    "Microsoft.Print3D"
+   ]
+  },
+  {
+   "category": "Creative tools",
+   "title": "Snipping Tool",
+   "names": [
+    "Microsoft.ScreenSketch"
+   ],
+   "warning": "The Windows screenshot shortcut may stop working."
+  },
+  {
+   "category": "Creative tools",
+   "title": "Sound Recorder",
+   "names": [
+    "Microsoft.WindowsSoundRecorder"
+   ]
+  },
+  {
+   "category": "Entertainment",
+   "title": "ACG Player",
+   "names": [
+    "ACGMediaPlayer"
+   ]
+  },
+  {
+   "category": "Entertainment",
+   "title": "Clipchamp",
+   "names": [
+    "Clipchamp.Clipchamp"
+   ]
+  },
+  {
+   "category": "Entertainment",
+   "title": "CyberLink Media Suite",
+   "names": [
+    "CyberLinkMediaSuiteEssentials"
+   ]
+  },
+  {
+   "category": "Entertainment",
+   "title": "Disney+",
+   "names": [
+    "Disney.37853FC22B2CE"
+   ]
+  },
+  {
+   "category": "Entertainment",
+   "title": "Hulu",
+   "names": [
+    "HULULLC.HULUPLUS"
+   ]
+  },
+  {
+   "category": "Entertainment",
+   "title": "iHeart: Radio, Music, Podcasts",
+   "names": [
+    "iHeartRadio"
+   ]
+  },
+  {
+   "category": "Entertainment",
+   "title": "Media Player",
+   "names": [
+    "Microsoft.ZuneMusic"
+   ],
+   "warning": "You may need another default media player."
+  },
+  {
+   "category": "Entertainment",
+   "title": "Movies & TV",
+   "names": [
+    "Microsoft.ZuneVideo"
+   ]
+  },
+  {
+   "category": "Entertainment",
+   "title": "Netflix",
+   "names": [
+    "4DF9E0F8.Netflix"
+   ]
+  },
+  {
+   "category": "Entertainment",
+   "title": "Pandora",
+   "names": [
+    "PandoraMediaInc"
+   ]
+  },
+  {
+   "category": "Entertainment",
+   "title": "Prime Video",
+   "names": [
+    "AmazonVideo.PrimeVideo"
+   ]
+  },
+  {
+   "category": "Entertainment",
+   "title": "Sling TV",
+   "names": [
+    "SlingTV"
+   ]
+  },
+  {
+   "category": "Entertainment",
+   "title": "Spotify",
+   "names": [
+    "SpotifyAB.SpotifyMusic"
+   ]
+  },
+  {
+   "category": "Entertainment",
+   "title": "TikTok",
+   "names": [
+    "BytedancePte.Ltd.TikTok"
+   ]
+  },
+  {
+   "category": "Entertainment",
+   "title": "TuneIn Radio",
+   "names": [
+    "TuneInRadio"
+   ]
+  },
+  {
+   "category": "Gaming",
+   "title": "Asphalt 8: Airborne",
+   "names": [
+    "Asphalt8Airborne",
+    "Asphalt8AirborneWP"
+   ]
+  },
+  {
+   "category": "Gaming",
+   "title": "Bubble Witch 3 Saga",
+   "names": [
+    "king.com.BubbleWitch3Saga"
+   ]
+  },
+  {
+   "category": "Gaming",
+   "title": "Caesars Casino - Casino Slots Game",
+   "names": [
+    "CaesarsSlotsFreeCasino"
+   ]
+  },
+  {
+   "category": "Gaming",
+   "title": "Candy Crush Saga",
+   "names": [
+    "king.com.CandyCrushSaga"
+   ]
+  },
+  {
+   "category": "Gaming",
+   "title": "Candy Crush Soda Saga",
+   "names": [
+    "king.com.CandyCrushSodaSaga"
+   ]
+  },
+  {
+   "category": "Gaming",
+   "title": "Cooking Fever",
+   "names": [
+    "COOKINGFEVER"
+   ]
+  },
+  {
+   "category": "Gaming",
+   "title": "Disney Magic Kingdoms",
+   "names": [
+    "DisneyMagicKingdoms"
+   ]
+  },
+  {
+   "category": "Gaming",
+   "title": "FarmVille 2: Country Escape",
+   "names": [
+    "FarmVille2CountryEscape"
+   ]
+  },
+  {
+   "category": "Gaming",
+   "title": "Game Bar",
+   "names": [
+    "Microsoft.XboxGamingOverlay"
+   ],
+   "warning": "Some games need this overlay. Removing it may reduce game performance."
+  },
+  {
+   "category": "Gaming",
+   "title": "Game Speech Window",
+   "names": [
+    "Microsoft.XboxSpeechToTextOverlay"
+   ],
+   "warning": "Game chat accessibility features may be difficult to reinstall.",
+   "manual": true
+  },
+  {
+   "category": "Gaming",
+   "title": "Hidden City: Hidden Object Adventure",
+   "names": [
+    "HiddenCity",
+    "HiddenCityMysteryofShadows"
+   ]
+  },
+  {
+   "category": "Gaming",
+   "title": "March of Empires",
+   "names": [
+    "MarchofEmpires"
+   ]
+  },
+  {
+   "category": "Gaming",
+   "title": "Microsoft Solitaire Collection",
+   "names": [
+    "Microsoft.MicrosoftSolitaireCollection"
+   ]
+  },
+  {
+   "category": "Gaming",
+   "title": "NYT Crossword",
+   "names": [
+    "NYTCrossword"
+   ]
+  },
+  {
+   "category": "Gaming",
+   "title": "Royal Revolt! / Royal Revolt 2",
+   "names": [
+    "flaregamesGmbH.RoyalRevolt",
+    "flaregamesGmbH.RoyalRevolt2"
+   ]
+  },
+  {
+   "category": "Gaming",
+   "title": "Xbox",
+   "names": [
+    "Microsoft.GamingApp"
+   ],
+   "warning": "Installing some PC games requires the Xbox app."
+  },
+  {
+   "category": "Gaming",
+   "title": "Xbox Console Companion",
+   "names": [
+    "Microsoft.XboxApp"
+   ]
+  },
+  {
+   "category": "Gaming",
+   "title": "Xbox Game Overlay",
+   "names": [
+    "Microsoft.XboxGameOverlay"
+   ],
+   "warning": "Some games need this overlay. Removing it may reduce game performance."
+  },
+  {
+   "category": "Gaming",
+   "title": "Xbox Identity Provider",
+   "names": [
+    "Microsoft.XboxIdentityProvider"
+   ],
+   "warning": "Games and services that depend on Xbox sign-in may stop working.",
+   "manual": true
+  },
+  {
+   "category": "Gaming",
+   "title": "Xbox Live (TCUI)",
+   "names": [
+    "Microsoft.Xbox.TCUI"
+   ],
+   "warning": "Xbox invitations and in-game profile screens may stop working.",
+   "manual": true
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "Clock",
+   "names": [
+    "Microsoft.WindowsAlarms"
+   ],
+   "warning": "Alarms and timers set in Clock will stop."
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "Copilot (standalone)",
+   "names": [
+    "Microsoft.Copilot"
+   ]
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "Copilot+ AI Hub",
+   "names": [
+    "Microsoft.Windows.AIHub"
+   ]
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "Cortana",
+   "names": [
+    "Microsoft.549981C3F5F10"
+   ]
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "Family",
+   "names": [
+    "MicrosoftCorporationII.MicrosoftFamily"
+   ],
+   "warning": "The Family Safety dashboard will be unavailable."
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "Feedback Hub",
+   "names": [
+    "Microsoft.WindowsFeedbackHub"
+   ]
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "Get Help",
+   "names": [
+    "Microsoft.GetHelp"
+   ],
+   "warning": "Some Windows troubleshooters need Get Help.",
+   "manual": true
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "Maps",
+   "names": [
+    "Microsoft.WindowsMaps"
+   ]
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "Microsoft Bing",
+   "names": [
+    "Microsoft.BingSearch"
+   ]
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "Microsoft News",
+   "names": [
+    "Microsoft.BingNews"
+   ]
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "Microsoft Store",
+   "names": [
+    "Microsoft.WindowsStore"
+   ],
+   "warning": "Installing, updating or recovering Store apps may become difficult.",
+   "manual": true
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "Microsoft Translator",
+   "names": [
+    "Microsoft.BingTranslator"
+   ]
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "Mixed Reality Portal",
+   "names": [
+    "Microsoft.MixedReality.Portal"
+   ]
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "Mobile devices",
+   "names": [
+    "MicrosoftWindows.CrossDevice"
+   ],
+   "warning": "Connected phone features may stop working."
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "Mobile Plans",
+   "names": [
+    "Microsoft.OneConnect"
+   ]
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "Money",
+   "names": [
+    "Microsoft.BingFinance"
+   ]
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "MSN Food & Drink",
+   "names": [
+    "Microsoft.BingFoodAndDrink"
+   ]
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "MSN Health & Fitness",
+   "names": [
+    "Microsoft.BingHealthAndFitness"
+   ]
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "MSN Sports",
+   "names": [
+    "Microsoft.BingSports"
+   ]
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "MSN Travel",
+   "names": [
+    "Microsoft.BingTravel"
+   ]
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "Network Speed Test",
+   "names": [
+    "Microsoft.NetworkSpeedTest"
+   ]
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "PC Manager",
+   "names": [
+    "Microsoft.PCManager",
+    "Microsoft.MicrosoftPCManager"
+   ]
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "Quick Assist",
+   "names": [
+    "MicrosoftCorporationII.QuickAssist"
+   ],
+   "warning": "Quick Assist remote support will be unavailable."
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "Start Experiences App",
+   "names": [
+    "Microsoft.StartExperiencesApp"
+   ]
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "Terminal",
+   "names": [
+    "Microsoft.WindowsTerminal"
+   ],
+   "warning": "Removing Terminal can end this session and interrupt setup.",
+   "manual": true
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "Tips",
+   "names": [
+    "Microsoft.Getstarted"
+   ]
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "Weather",
+   "names": [
+    "Microsoft.BingWeather"
+   ]
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "Widgets Platform Runtime",
+   "names": [
+    "Microsoft.WidgetsPlatformRuntime"
+   ],
+   "warning": "Windows Widgets depends on this runtime."
+  },
+  {
+   "category": "Microsoft apps",
+   "title": "Windows Widgets",
+   "names": [
+    "MicrosoftWindows.Client.WebExperience"
+   ],
+   "warning": "The Windows Widgets board may stop working."
+  },
+  {
+   "category": "OEM software",
+   "title": "Acer Care Center",
+   "names": [
+    "AcerIncorporated.AcerCareCenterS"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "Acer Product Registration",
+   "names": [
+    "AcerIncorporated.AcerRegistration"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "ASUS GlideX",
+   "names": [
+    "B9ECED6F.Glidex"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "ASUS ScreenXpert",
+   "names": [
+    "B9ECED6F.ScreenPadMaster"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "Dell Digital Delivery",
+   "names": [
+    "DellInc.DellDigitalDelivery"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "Dell Mobile Connect",
+   "names": [
+    "DellInc.DellMobileConnect"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "Dell SupportAssist",
+   "names": [
+    "DellInc.DellSupportAssistforPCs"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "HP",
+   "names": [
+    "AD2F1837.myHP"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "HP AI Experience Center",
+   "names": [
+    "AD2F1837.HPAIExperienceCenter"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "HP Connected Music",
+   "names": [
+    "AD2F1837.HPConnectedMusic"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "HP Connected Photo",
+   "names": [
+    "AD2F1837.HPConnectedPhotopoweredbySnapfish"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "HP Desktop Support Utilities",
+   "names": [
+    "AD2F1837.HPDesktopSupportUtilities"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "HP Easy Clean",
+   "names": [
+    "AD2F1837.HPEasyClean"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "HP File Viewer",
+   "names": [
+    "AD2F1837.HPFileViewer"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "HP JumpStarts",
+   "names": [
+    "AD2F1837.HPJumpStarts"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "HP OMEN Gaming Hub",
+   "names": [
+    "AD2F1837.OMENCommandCenter"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "HP PC Hardware Diagnostics Windows",
+   "names": [
+    "AD2F1837.HPPCHardwareDiagnosticsWindows"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "HP PC Privacy Settings",
+   "names": [
+    "AD2F1837.HPPrivacySettings"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "HP Power Manager",
+   "names": [
+    "AD2F1837.HPPowerManager"
+   ],
+   "warning": "Battery and charging controls may become unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "HP QuickDrop",
+   "names": [
+    "AD2F1837.HPQuickDrop"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "HP QuickTouch",
+   "names": [
+    "AD2F1837.HPQuickTouch"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "HP Registration",
+   "names": [
+    "AD2F1837.HPRegistration"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "HP Smart",
+   "names": [
+    "AD2F1837.HPPrinterControl"
+   ],
+   "warning": "HP Smart printer setup and scanning features will be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "HP Support Assistant",
+   "names": [
+    "AD2F1837.HPSupportAssistant"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "HP Sure Shield AI",
+   "names": [
+    "AD2F1837.HPSureShieldAI"
+   ],
+   "warning": "Removing this app may affect HP security features."
+  },
+  {
+   "category": "OEM software",
+   "title": "HP System Information",
+   "names": [
+    "AD2F1837.HPSystemInformation"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "HP Welcome",
+   "names": [
+    "AD2F1837.HPWelcome"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "HP WorkWell",
+   "names": [
+    "AD2F1837.HPWorkWell"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "Lenovo Smart Appearance",
+   "names": [
+    "E0469640.SmartAppearance"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "Lenovo Vantage",
+   "names": [
+    "E046963F.LenovoCompanion"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "Lenovo Vantage Service",
+   "names": [
+    "LenovoCompanyLimited.LenovoVantageService"
+   ],
+   "warning": "Lenovo Vantage device controls may stop working."
+  },
+  {
+   "category": "OEM software",
+   "title": "LG Monitor App Installer",
+   "names": [
+    "LGElectronics.LGMonitorApp"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "MSI Center",
+   "names": [
+    "9426MICRO-STARINTERNATION.MSICenter"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "MSI Center Pro",
+   "names": [
+    "9426MICRO-STARINTERNATION.BusinessCenter"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "MyASUS",
+   "names": [
+    "B9ECED6F.ASUSPCAssistant"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "Samsung Bixby",
+   "names": [
+    "SAMSUNGELECTRONICSCO.LTD.Bixby"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "Samsung Flow",
+   "names": [
+    "SAMSUNGELECTRONICSCoLtd.SamsungFlux"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "Samsung Galaxy Book Experience",
+   "names": [
+    "SAMSUNGELECTRONICSCO.LTD.SamsungWelcome"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "Samsung Gallery",
+   "names": [
+    "SAMSUNGELECTRONICSCO.LTD.PCGallery"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "Samsung Live Wallpaper",
+   "names": [
+    "Sidia.LiveWallpaper"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "Samsung Multi control",
+   "names": [
+    "SAMSUNGELECTRONICSCoLtd.MultiControl"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "Samsung Notes",
+   "names": [
+    "SAMSUNGELECTRONICSCoLtd.SamsungNotes"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "Samsung PENUP",
+   "names": [
+    "SAMSUNGELECTRONICSCO.LTD.PENUP"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "Samsung Quick Share",
+   "names": [
+    "SAMSUNGELECTRONICSCoLtd.SamsungQuickShare"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "Samsung Screen recorder",
+   "names": [
+    "SAMSUNGELECTRONICSCO.LTD.SamsungScreenRecording"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "Samsung Second screen",
+   "names": [
+    "SAMSUNGELECTRONICSCoLtd.SecondScreen"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "Samsung SmartThings",
+   "names": [
+    "SAMSUNGELECTRONICSCO.LTD.SmartThingsWindows"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "Samsung Studio",
+   "names": [
+    "SAMSUNGELECTRONICSCO.LTD.SamsungStudio"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "OEM software",
+   "title": "Surface",
+   "names": [
+    "Microsoft.SurfaceHub"
+   ],
+   "warning": "Manufacturer tools for this device may be unavailable."
+  },
+  {
+   "category": "Other apps",
+   "title": "Amazon",
+   "names": [
+    "Amazon.com.Amazon"
+   ]
+  },
+  {
+   "category": "Other apps",
+   "title": "Duolingo",
+   "names": [
+    "Duolingo-LearnLanguagesforFree"
+   ]
+  },
+  {
+   "category": "Other apps",
+   "title": "Flipboard",
+   "names": [
+    "Flipboard"
+   ]
+  },
+  {
+   "category": "Productivity",
+   "title": "Actipro apps (Code Writer)",
+   "names": [
+    "ActiproSoftwareLLC"
+   ]
+  },
+  {
+   "category": "Productivity",
+   "title": "Calculator",
+   "names": [
+    "Microsoft.WindowsCalculator"
+   ]
+  },
+  {
+   "category": "Productivity",
+   "title": "Dev Home",
+   "names": [
+    "Microsoft.Windows.DevHome"
+   ]
+  },
+  {
+   "category": "Productivity",
+   "title": "Drawboard PDF",
+   "names": [
+    "DrawboardPDF"
+   ]
+  },
+  {
+   "category": "Productivity",
+   "title": "Journal",
+   "names": [
+    "Microsoft.MicrosoftJournal"
+   ]
+  },
+  {
+   "category": "Productivity",
+   "title": "Mail and Calendar",
+   "names": [
+    "Microsoft.windowscommunicationsapps"
+   ],
+   "warning": "Save any unsynced mail and calendar entries first."
+  },
+  {
+   "category": "Productivity",
+   "title": "Microsoft 365 Companions",
+   "names": [
+    "Microsoft.M365Companions"
+   ]
+  },
+  {
+   "category": "Productivity",
+   "title": "Microsoft 365 Copilot",
+   "names": [
+    "Microsoft.MicrosoftOfficeHub"
+   ]
+  },
+  {
+   "category": "Productivity",
+   "title": "Microsoft Teams (New)",
+   "names": [
+    "MSTeams"
+   ]
+  },
+  {
+   "category": "Productivity",
+   "title": "Microsoft Teams (Old)",
+   "names": [
+    "MicrosoftTeams"
+   ]
+  },
+  {
+   "category": "Productivity",
+   "title": "Microsoft To Do",
+   "names": [
+    "Microsoft.Todos"
+   ]
+  },
+  {
+   "category": "Productivity",
+   "title": "Microsoft Whiteboard",
+   "names": [
+    "Microsoft.Whiteboard"
+   ]
+  },
+  {
+   "category": "Productivity",
+   "title": "Notepad",
+   "names": [
+    "Microsoft.WindowsNotepad"
+   ],
+   "warning": "You may need another default text editor."
+  },
+  {
+   "category": "Productivity",
+   "title": "One Calendar",
+   "names": [
+    "OneCalendar"
+   ]
+  },
+  {
+   "category": "Productivity",
+   "title": "OneNote for Windows 10",
+   "names": [
+    "Microsoft.Office.OneNote"
+   ],
+   "warning": "Sync notebooks before removal."
+  },
+  {
+   "category": "Productivity",
+   "title": "Outlook",
+   "names": [
+    "Microsoft.OutlookForWindows"
+   ],
+   "warning": "Save any local drafts and mail first."
+  },
+  {
+   "category": "Productivity",
+   "title": "Power Automate",
+   "names": [
+    "Microsoft.PowerAutomateDesktop"
+   ]
+  },
+  {
+   "category": "Productivity",
+   "title": "Power BI",
+   "names": [
+    "Microsoft.MicrosoftPowerBIForWindows"
+   ]
+  },
+  {
+   "category": "Productivity",
+   "title": "Remote Desktop",
+   "names": [
+    "Microsoft.RemoteDesktop"
+   ]
+  },
+  {
+   "category": "Productivity",
+   "title": "Sticky Notes",
+   "names": [
+    "Microsoft.MicrosoftStickyNotes"
+   ],
+   "warning": "Back up unsynced notes first."
+  },
+  {
+   "category": "Productivity",
+   "title": "Sway",
+   "names": [
+    "Microsoft.Office.Sway"
+   ]
+  },
+  {
+   "category": "Productivity",
+   "title": "Windows App",
+   "names": [
+    "MicrosoftCorporationII.Windows365"
+   ]
+  },
+  {
+   "category": "Productivity",
+   "title": "WinZip Universal",
+   "names": [
+    "WinZipUniversal"
+   ]
+  },
+  {
+   "category": "Social and messaging",
+   "title": "Facebook",
+   "names": [
+    "FACEBOOK.FACEBOOK"
+   ]
+  },
+  {
+   "category": "Social and messaging",
+   "title": "Instagram",
+   "names": [
+    "Facebook.Instagram",
+    "Facebook.InstagramBeta"
+   ]
+  },
+  {
+   "category": "Social and messaging",
+   "title": "LinkedIn",
+   "names": [
+    "LinkedInforWindows"
+   ]
+  },
+  {
+   "category": "Social and messaging",
+   "title": "Operator messages",
+   "names": [
+    "Microsoft.Messaging"
+   ]
+  },
+  {
+   "category": "Social and messaging",
+   "title": "People",
+   "names": [
+    "Microsoft.People"
+   ]
+  },
+  {
+   "category": "Social and messaging",
+   "title": "Phone Link",
+   "names": [
+    "Microsoft.YourPhone"
+   ],
+   "warning": "Phone calls and messages through Phone Link will be unavailable."
+  },
+  {
+   "category": "Social and messaging",
+   "title": "Skype",
+   "names": [
+    "Microsoft.SkypeApp"
+   ]
+  },
+  {
+   "category": "Social and messaging",
+   "title": "WhatsApp",
+   "names": [
+    "5319275A.WhatsAppDesktop"
    ]
   }
  ]
