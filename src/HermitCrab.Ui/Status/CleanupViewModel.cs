@@ -74,7 +74,9 @@ public sealed partial class CleanupViewModel(StatusViewModel status) : Observabl
     public string Mode => _inventory?.Mode ?? "Unchecked";
     public string Scope => Apps.Any(a => a.App.AllAccounts) ? "Office · all accounts" : $"for {User} only";
     public string Profile => $"{_inventory?.File} · {Mode}" + (_inventory?.OfficeUnavailable == true ? " · Office unavailable" : "");
-    public string Counts => $"{Apps.Count(a => a.IsChecked)} selected · {Apps.Count(a => a.IsChecked && a.App.Installed)} pending{(Dirty ? " · unsaved" : "")}";
+    public IReadOnlyList<string> Skipped => _inventory?.Skipped ?? [];
+    public string Counts => $"{Apps.Count(a => a.IsChecked)} selected · {Apps.Count(a => a.IsChecked && a.App.Installed)} pending"
+        + (Skipped.Count > 0 ? $" · {Skipped.Count} skipped (see Log)" : "") + (Dirty ? " · unsaved" : "");
     public string Header => $"{(IsExpanded ? "▾" : "▸")} Windows cleanup · "
         + (Activity ?? (Error is not null ? "Check failed · r retry" : Loaded ? $"{Mode} · {Counts}" : "r check"));
     public string Detail => Error ?? (Loaded
@@ -117,6 +119,14 @@ public sealed partial class CleanupViewModel(StatusViewModel status) : Observabl
 
             var family = Current?.App.Family;
             var selected = status.Selected is CleanupAppRow;
+            if (!Skipped.SequenceEqual(inventory.Skipped, StringComparer.OrdinalIgnoreCase))
+            {
+                foreach (var skipped in inventory.Skipped)
+                {
+                    status.Log.Append($"Skipped {skipped}. This catalog doesn't recognize it. Kept in {inventory.File}.");
+                }
+            }
+
             _inventory = inventory;
             Error = null;
             Apps = [.. inventory.Apps.Select(app => new CleanupAppRow(this, app, keep?.Contains(app.Family) ?? app.Saved))];

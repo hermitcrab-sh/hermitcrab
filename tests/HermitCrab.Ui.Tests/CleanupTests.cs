@@ -235,6 +235,25 @@ public sealed class CleanupTests
     }
 
     [TestMethod]
+    public async Task Unknown_saved_families_are_reported_and_survive_clearing_visible_apps()
+    {
+        const string future = "Example.Future_other12345678";
+        var rig = StatusRig.Build(os: TargetOs.Windows, profile: "work");
+        rig.Transport.WithFile(File, $"mode=automatic\n{Weather}\n{future}\n").Expect("powershell.exe", [], Results.Ok(Weather));
+        var shell = new ShellViewModel(rig.Status, () => { });
+        await shell.ExecuteAsync("debloat");
+        var cleanup = rig.Status.Cleanup!;
+        cleanup.CanEdit.Should().BeTrue();
+        cleanup.Counts.Should().Contain("1 skipped");
+        cleanup.Skipped.Should().Equal(future);
+        cleanup.Apps.Should().ContainSingle().Which.App.Family.Should().Be(Weather);
+        await shell.HandleKeyAsync(KeyPress.Of('c'));
+        await shell.HandleKeyAsync(KeyPress.Of('s'));
+        await shell.HandleKeyAsync(KeyPress.Of('y'));
+        rig.Transport.Files[File].Should().Be($"mode=review\n{future}\n");
+    }
+
+    [TestMethod]
     public async Task Invalid_profile_scan_and_write_errors_are_visible_and_recoverable()
     {
         var rig = StatusRig.Build(os: TargetOs.Windows, profile: "work");
@@ -244,7 +263,7 @@ public sealed class CleanupTests
         var cleanup = rig.Status.Cleanup!;
         Task Key(char c) => shell.HandleKeyAsync(KeyPress.Of(c));
         await shell.ExecuteAsync("debloat");
-        cleanup.Error.Should().Contain("exact catalog");
+        cleanup.Error.Should().Contain("exact package");
         rig.Transport.Calls.Should().BeEmpty();
         rig.Transport.WithFile(File, "");
         await Key('r');

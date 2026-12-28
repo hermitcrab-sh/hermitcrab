@@ -2,44 +2,41 @@ using HermitCrab.Engine.Setup;
 
 namespace HermitCrab.Ui.Setup;
 
-/// <summary>Picker copy for a Windows preference. Its usual Windows 11 default is separate from
-/// WinUtil's rollback value. Choices share the same slot even when search hides one of them.</summary>
-internal sealed record WindowsSetting(string Category, string Name, string Default, string On, string? Off, string Advice)
+/// <summary>Picker labels for WinUtil pins that predate named choices. Keep the meaning of each
+/// choice fixed even when the library changes its advice or heading.</summary>
+internal sealed record WindowsSetting(string Name, string Default, string On, string? Off)
 {
-    internal static readonly string[] Sections =
-    [
-        "Desktop & appearance", "Start & taskbar", "File Explorer", "Privacy & tracking", "AI & Copilot",
-        "Ads & recommendations", "Apps & defaults", "System & performance", "Updates & security", "Input & accessibility",
-    ];
-
-    internal static string Section(Tweak tweak)
+    internal static string Section(Tweak tweak, WindowsSettingsData settings)
     {
-        if (Sections.Contains(tweak.Category, StringComparer.OrdinalIgnoreCase))
+        var categories = settings.Categories;
+        if (categories.FirstOrDefault(c => c.Equals(tweak.Category, StringComparison.OrdinalIgnoreCase)) is { } category)
         {
-            return Sections.First(s => s.Equals(tweak.Category, StringComparison.OrdinalIgnoreCase));
+            return category;
         }
 
-        return tweak.Slot switch
+        // Older pins and the original administrator choices use the source's own headings.
+        var heading = tweak.Slot switch
         {
-            "windows-login-blur" => Sections[0],
-            "windows-widgets" => Sections[1],
-            "windows-settings-home-page" => Sections[6],
-            "windows-clipboard-sync" or "windows-clipboard-history" => Sections[3],
+            "windows-login-blur" => "Desktop & appearance",
+            "windows-widgets" => "Start & taskbar",
+            "windows-settings-home-page" => "Apps & defaults",
+            "windows-clipboard-sync" or "windows-clipboard-history" => "Privacy & tracking",
             _ => tweak.Category switch
             {
-                "Appearance" or "Multitasking" or "Desktop" => Sections[0],
-                "Taskbar" or "Start" or "Search" => Sections[1],
-                "Office" or "Apps" or "Settings" => Sections[6],
-                "Mouse" or "Accessibility" or "Input" => Sections[9],
-                _ => Sections[7],
+                "Appearance" or "Multitasking" or "Desktop" => "Desktop & appearance",
+                "Taskbar" or "Start" or "Search" => "Start & taskbar",
+                "Office" or "Apps" or "Settings" => "Apps & defaults",
+                "Mouse" or "Accessibility" or "Input" => "Input & accessibility",
+                _ => "System & performance",
             },
         };
+        return categories.Contains(heading) ? heading : categories[0];
     }
 
     internal static string Aliases(Tweak tweak, string category)
     {
-        var keywords = category == Sections[3] ? "spyware telemetry diagnostics tracking"
-            : category == Sections[5] ? "ads advertising promotions suggestions" : "";
+        var keywords = category == "Privacy & tracking" ? "spyware telemetry diagnostics tracking"
+            : category == "Ads & recommendations" ? "ads advertising promotions suggestions" : "";
         if (tweak.Slot.Contains("advertising") || tweak.Slot.Contains("tailored"))
         {
             keywords += " ads advertising";
@@ -53,8 +50,32 @@ internal sealed record WindowsSetting(string Category, string Name, string Defau
         return tweak.MachineSlot is null ? keywords : keywords + " administrator policy";
     }
 
-    public static Tweak Describe(Tweak tweak)
+    internal static string Advice(Tweak tweak, WindowsSettingsData settings)
     {
+        if (tweak.MachineSlot is not null)
+        {
+            return WindowsSettingsData.AdministratorAdvice(tweak);
+        }
+
+        var text = settings.Guidance.FirstOrDefault(g => g.Slot == tweak.Slot)?.Description ?? tweak.Description;
+        return tweak.Slot switch
+        {
+            "windows-recall-pin" when !text.StartsWith("Hiding the pin does not stop snapshot collection.", StringComparison.Ordinal) =>
+                $"Hiding the pin does not stop snapshot collection. {text}",
+            "windows-end-task-on-taskbar" when !text.EndsWith("Ending a task can discard unsaved work.", StringComparison.Ordinal) =>
+                $"Ending a task can discard unsaved work. {text}",
+            _ => text,
+        };
+    }
+
+    internal static Tweak Describe(Tweak tweak, WindowsSettingsData settings)
+    {
+        var guidance = settings.Guidance.FirstOrDefault(g => g.Slot == tweak.Slot);
+        if (guidance is not null)
+        {
+            tweak = tweak with { Category = guidance.Category };
+        }
+
         if (tweak.Choice is not null || For(tweak) is not { } setting)
         {
             return tweak;
@@ -63,7 +84,6 @@ internal sealed record WindowsSetting(string Category, string Name, string Defau
         var choice = tweak.Id.EndsWith("-off", StringComparison.Ordinal) ? setting.Off ?? "Off" : setting.On;
         return tweak with
         {
-            Category = setting.Category,
             Title = $"{setting.Name} · {choice}",
             Choice = choice,
             DefaultChoice = setting.Default,
@@ -72,28 +92,18 @@ internal sealed record WindowsSetting(string Category, string Name, string Defau
         };
     }
 
-    public static WindowsSetting? For(Tweak tweak) => tweak.Undo?.Slot switch
+    private static WindowsSetting? For(Tweak tweak) => tweak.Undo?.Slot switch
     {
-        "windows-game-mode" => new("Gaming", "Game Mode", "On", "On", "Off",
-            "Turn on to prioritize games. Try off if other apps stutter while you play."),
-        "windows-mouse-acceleration" => new("Mouse", "Mouse acceleration", "Accelerated", "Accelerated", "Constant",
-            "Acceleration moves farther on fast swipes. Constant speed gives repeatable movement."),
-        "windows-scrollbars" => new("Accessibility", "Scrollbars", "Auto-hide", "Always visible", "Auto-hide",
-            "Keep scrollbars visible to see your position at a glance. Auto-hide reduces clutter."),
-        "windows-bing-search" => new("Search", "Bing in Start search", "Varies", "On", "Off",
-            "Choose on for web results or off for local searches. Newer builds may ignore this preference."),
-        "windows-sticky-keys" => new("Accessibility", "Sticky Keys", "Off", "Off with feedback", "Off without feedback",
-            "Both disable the Shift shortcut. Feedback also allows modifier locking if you later enable Sticky Keys."),
-        "windows-battery-percentage" => new("Taskbar", "Battery percentage", "Hidden", "Shown", null,
-            "Show the remaining charge as a number on supported laptops without hovering over the icon."),
-        "windows-taskbar-search" => new("Taskbar", "Search", "Search box", "Icon only", "Hidden",
-            "Keep the icon for mouse access. Hide it to save space if you use Win+S."),
-        "windows-task-view" => new("Taskbar", "Task View button", "Shown", "Shown", "Hidden",
-            "Show the button to switch desktops with the mouse. Hide it if you use Win+Tab."),
-        "windows-window-snapping" => new("Multitasking", "Window snapping", "On", "On", "Off",
-            "Turn on to tile windows at screen edges. Turn off for free placement near the edges."),
-        "windows-end-task-on-taskbar" => new("Taskbar", "End task on right-click", "Hidden", "Shown", null,
-            "Show a shortcut to force quit frozen apps. Ending a task can discard unsaved work."),
+        "windows-game-mode" => new("Game Mode", "On", "On", "Off"),
+        "windows-mouse-acceleration" => new("Mouse acceleration", "Accelerated", "Accelerated", "Constant"),
+        "windows-scrollbars" => new("Scrollbars", "Auto-hide", "Always visible", "Auto-hide"),
+        "windows-bing-search" => new("Bing in Start search", "Varies", "On", "Off"),
+        "windows-sticky-keys" => new("Sticky Keys", "Off", "Off with feedback", "Off without feedback"),
+        "windows-battery-percentage" => new("Battery percentage", "Hidden", "Shown", null),
+        "windows-taskbar-search" => new("Search", "Search box", "Icon only", "Hidden"),
+        "windows-task-view" => new("Task View button", "Shown", "Shown", "Hidden"),
+        "windows-window-snapping" => new("Window snapping", "On", "On", "Off"),
+        "windows-end-task-on-taskbar" => new("End task on right-click", "Hidden", "Shown", null),
         _ => null,
     };
 }

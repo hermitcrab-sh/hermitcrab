@@ -1,4 +1,5 @@
 using HermitCrab.Engine.Backends;
+using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Setup;
@@ -64,6 +65,7 @@ public static class WindowsAppCleanup
 
         public IReadOnlyList<App> Apps { get; }
         public string File => _config.File;
+        public IReadOnlyList<string> Skipped => _config.Skipped;
         public bool Automatic => _config.Automatic;
         public bool AllAccounts => _config.AllAccounts;
         public bool OfficeUnavailable { get; }
@@ -82,7 +84,7 @@ public static class WindowsAppCleanup
                 throw new InvalidDataException("Check Windows apps again before saving.");
             }
 
-            var current = await WindowsCleanupConfig.ReadAsync(_workspace, ct).ConfigureAwait(false);
+            var current = await WindowsCleanupConfig.ReadAsync(_workspace, ct, _config.Library).ConfigureAwait(false);
             if (!Matches(current))
             {
                 throw new InvalidDataException($"{File} changed. Reload before saving.");
@@ -128,7 +130,7 @@ public static class WindowsAppCleanup
         { Timeout = TimeSpan.FromMinutes(2) };
 
     internal static async Task<(bool Ok, string? Summary)> RunAsync(
-        Workspace workspace, ISetupHost host, bool unattended, bool edit, CancellationToken ct)
+        Workspace workspace, ISetupHost host, bool unattended, bool edit, CancellationToken ct, LibraryFile? library = null)
     {
         var target = workspace.Context.Target;
         if (!Supported(workspace))
@@ -143,7 +145,12 @@ public static class WindowsAppCleanup
                 return (true, null);
             }
 
-            var config = await WindowsCleanupConfig.ReadAsync(workspace, ct).ConfigureAwait(false);
+            var config = await WindowsCleanupConfig.ReadAsync(workspace, ct, library).ConfigureAwait(false);
+            foreach (var family in config.Skipped)
+            {
+                host.Say($"Skipped {family}. This catalog doesn't recognize it. Kept in {config.File}.");
+            }
+
             var automatic = !edit && config.Automatic;
             if (!automatic)
             {
@@ -187,7 +194,7 @@ public static class WindowsAppCleanup
             return new App(pair.Value, pair.Key, products.Length > 0, saved.Contains(pair.Key), products, office is null);
         }).Where(a => a.Installed || wanted.Contains(a.Family));
         var available = installed.Union(wanted, StringComparer.OrdinalIgnoreCase)
-            .Select(f => (Family: f, Info: WindowsAppCatalog.Find(f)))
+            .Select(f => (Family: f, Info: WindowsAppCatalog.Find(f, config.Library)))
             .Where(a => a.Info is not null)
             .Select(a => new App(a.Info!, a.Family, installed.Contains(a.Family), saved.Contains(a.Family)))
             .Concat(desktop)
@@ -259,7 +266,7 @@ public static class WindowsAppCleanup
                 continue;
             }
 
-            if (automatic && app.AllAccounts && !inventory.Matches(await WindowsCleanupConfig.ReadAsync(workspace, ct).ConfigureAwait(false)))
+            if (automatic && app.AllAccounts && !inventory.Matches(await WindowsCleanupConfig.ReadAsync(workspace, ct, config.Library).ConfigureAwait(false)))
             {
                 return (false, $"{config.File} changed. Review again before removing Office.");
             }
@@ -287,7 +294,7 @@ public static class WindowsAppCleanup
             return;
         }
 
-        var question = apps.Count == 0 ? $"Clear the selection and disable automatic cleanup in {inventory.File}?"
+        var question = apps.Count == 0 ? $"Clear the visible selection and disable automatic cleanup in {inventory.File}?"
             : $"Save this selection in {inventory.File} for every machine using this profile?";
         if (!host.Confirm(question))
         {

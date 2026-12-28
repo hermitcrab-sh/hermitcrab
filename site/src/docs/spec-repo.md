@@ -43,9 +43,8 @@ person's file: its check still shows the value in place, and changing that line 
 fixes the script.
 
 On Windows, the library's settings that need an administrator are approved one at a time: select one on the PC's
-desktop and press `f`, and Windows asks for approval before `reg.exe` sets it. All but one are for everyone on the PC;
-**Settings Home Page**, which shows or hides the Home page of the Settings app, is for your account only, and its
-question says so. Until 2026-12 the library offered three settings whose scripts write Windows policies a normal
+desktop and press `f`, and Windows asks for approval before `reg.exe` sets it. The prompt tells you whether
+the change affects everyone or just your account. For example, **Settings Home Page** affects your account only. Until 2026-12 the library offered three settings whose scripts write Windows policies a normal
 account can't change, so they can only fail: Settings Home Page, S0 Sleep Network Connectivity and Microsoft Outlook
 New Version. They're no longer offered, but a spec that has one still loads, and `f`, `F` and `hermitcrab fix` say why
 instead of running it. Remove the Settings Home Page item (`del`) and add "Settings Home Page" again from the library
@@ -88,6 +87,10 @@ and conflicts with a recommendation.
 HC adapts [Raphire’s Win11Debloat recommendations](https://github.com/Raphire/Win11Debloat)
 using its own settings engine. Hiding the Recall pin leaves snapshot capture unchanged.
 If you want a restore point, create one in Windows before applying changes.
+
+With **Download library updates** enabled, HC can refresh the recommended choices, categories, compatibility
+notes and cleanup app list between releases. You can still browse the built-in choices offline. A new preset
+leaves your saved profile alone. Open the preview again to choose which changes to adopt.
 [App cleanup](/docs/setup/#optional-windows-app-cleanup) is separate.
 
 ## Fonts: kept in the repo, installed on Mac and Windows

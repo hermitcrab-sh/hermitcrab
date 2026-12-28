@@ -61,8 +61,8 @@ public static class TweakCatalog
     /// <summary>The picker adds administrator actions to the ordinary script-backed catalog on Windows.</summary>
     public static IReadOnlyList<Tweak> LibraryFor(TargetOs os) => LibraryFor(os, LibraryLoader.Current);
 
-    internal static IReadOnlyList<Tweak> LibraryFor(TargetOs os, LibraryFile library) =>
-        os == TargetOs.Windows ? [.. For(os, library), .. MachineSetting.Library] : For(os, library);
+    public static IReadOnlyList<Tweak> LibraryFor(TargetOs os, LibraryFile library) =>
+        os == TargetOs.Windows ? [.. For(os, library), .. (library.WindowsSettings?.Actions() ?? MachineSetting.Library)] : For(os, library);
 
     /// <summary>The tweak <paramref name="setting"/> was added from: the add screen records its id and version
     /// (<c>tweak: id@2</c>; a bare id is version 1) when it adds one from the library. Every published version stays in
@@ -71,7 +71,7 @@ public static class TweakCatalog
     /// longer is that version's, since then it may not be the same setting any more.</summary>
     public static Tweak? ForSetting(SpecItem setting, TargetOs os) => ForSetting(setting, os, LibraryLoader.Current);
 
-    internal static Tweak? ForSetting(SpecItem setting, TargetOs os, LibraryFile library) =>
+    public static Tweak? ForSetting(SpecItem setting, TargetOs os, LibraryFile library) =>
         setting.Kind == ItemKind.Setting && setting.Tweak is { Length: > 0 } id
         && (os == TargetOs.Windows ? AllVersions(os, library).Concat(MachineSetting.Library) : AllVersions(os, library))
             .FirstOrDefault(t => t.Id == id && t.Version == setting.TweakVersion) is { } tweak

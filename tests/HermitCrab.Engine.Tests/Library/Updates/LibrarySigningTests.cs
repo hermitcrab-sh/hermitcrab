@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json.Nodes;
 using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Library.Updates;
 using static HermitCrab.Engine.Tests.Library.Updates.SignedLibraryTests;
@@ -178,6 +179,33 @@ public sealed class LibrarySigningTests
         plan.Heading.Should().Be("What changed since the published library (serial 11 → 12, format 1):");
         plan.Previous.Should().Equal(Lib(11));
         same.Refusal.Should().StartWith("The library has serial 11, and the published library has 11. Raise the serial");
+    }
+
+    [TestMethod]
+    public void Windows_catalog_updates_can_refresh_guidance_but_cannot_supply_registry_paths_or_removal_commands()
+    {
+        using var key = NewKey();
+        string[] keys = [SignedLibrary.PublicKey(key)];
+        var original = PublishedLibraryTests.BuiltInBytes();
+        var published = SignedLibrary.Sign(key, original);
+        var next = JsonNode.Parse(original)!;
+        next["serial"] = LibraryLoader.BuiltIn.Serial + 1;
+        var settings = next["windowsSettings"]!;
+        settings["notes"]!.AsArray().Add("Review the settings for your Windows edition.");
+        var app = next["windowsApps"]![0]!;
+        app["title"] = "Updated display name";
+
+        SigningPlan Plan() => LibrarySigning.Plan(Encoding.UTF8.GetBytes(next.ToJsonString()), published, keys,
+            replaceUntrusted: false, LibraryLoader.BuiltIn);
+
+        Plan().Refusal.Should().BeNull();
+
+        var action = settings["administrator"]![0]!.AsObject();
+        action["path"] = @"HKLM\Software\Other";
+        Plan().Refusal.Should().Contain("windowsSettings");
+        action.Remove("path");
+        app["command"] = "custom removal";
+        Plan().Refusal.Should().Contain("windowsApps");
     }
 
     [TestMethod]

@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using HermitCrab.Engine.Folders;
+using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
@@ -136,7 +137,9 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     private readonly RepoActions _actions;
     private readonly Action<string?> _finished;
-    private readonly IReadOnlyList<Tweak> _tweaks;
+    private LibraryFile _library;
+    private IReadOnlyList<Tweak> _tweaks;
+    internal Func<LibraryFile> ReadLibrary { get; init; } = () => LibraryLoader.Current;
     private CancellationTokenSource? _readingSettings;
     private IReadOnlySet<string>? _currentChoices;
 
@@ -171,7 +174,8 @@ public sealed partial class AddItemViewModel : ObservableObject
         _finished = finished;
         _newSearch = search ?? actions.NewPackageSearch;
         _newPairs = pairs ?? (search is null ? actions.NewPackagePairing : _ => null);
-        _tweaks = [.. TweakCatalog.LibraryFor(actions.TargetOs).Select(WindowsSetting.Describe)];
+        _library = ReadLibrary();
+        _tweaks = Choices(_library);
         _taken = actions.SpecIds;
         Stages = [.. actions.Stages.Select(s => new StageRow(s))];
 
@@ -263,7 +267,24 @@ public sealed partial class AddItemViewModel : ObservableObject
     [ObservableProperty]
     private WindowsSettingsPicker? _windowsPicker;
 
-    public WindowsPreset Preset { get; init; } = new(WindowsRecommendations.TweakIds, WindowsRecommendations.Notes, WindowsRecommendations.Revision);
+    private readonly WindowsPreset? _preset;
+    public WindowsPreset Preset
+    {
+        get => _preset ?? WindowsPreset.From(WindowsRecommendations.For(_library));
+        init => _preset = value;
+    }
+
+    private IReadOnlyList<Tweak> Choices(LibraryFile library)
+    {
+        var choices = TweakCatalog.LibraryFor(_actions.TargetOs, library);
+        if (!OnWindows)
+        {
+            return choices;
+        }
+
+        var settings = WindowsRecommendations.For(library);
+        return [.. choices.Select(t => WindowsSetting.Describe(t, settings))];
+    }
 
     [ObservableProperty]
     private string _query = "";
@@ -425,11 +446,12 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     public bool HasSelectedTweak => SelectedTweak is not null;
 
-    public string? SelectionSet => SelectedTweak?.MachineSlot is not null
-        ? "All users · Administrator approval required. Press f on the saved item to set it; its Enter menu has undo."
+    public string? SelectionSet => SelectedTweak is { MachineSlot: not null } action
+        ? $"{(MachineSetting.IsUserPolicy(action) ? "Your account" : "All users")} · Administrator approval required. Press f on the saved item to set it; its Enter menu has undo."
         : SelectedTweak?.Set;
 
-    public string? SelectionAdvice => SelectedTweak is { } tweak ? WindowsSetting.For(tweak)?.Advice ?? tweak.Description : null;
+    public string? SelectionAdvice => SelectedTweak is { } tweak && OnWindows
+        ? WindowsSetting.Advice(tweak, WindowsRecommendations.For(_library)) : SelectedTweak?.Description;
 
     public string? SelectionFacts
     {
@@ -735,7 +757,15 @@ public sealed partial class AddItemViewModel : ObservableObject
             Query = "";
             if (OnWindows)
             {
-                WindowsPicker = new WindowsSettingsPicker(this, _actions, _tweaks, Preset);
+                var library = ReadLibrary();
+                if (!ReferenceEquals(library, _library))
+                {
+                    _library = library;
+                    _tweaks = Choices(library);
+                    OnPropertyChanged(nameof(LibraryText));
+                }
+
+                WindowsPicker = new WindowsSettingsPicker(this, _actions, _tweaks, Preset, library);
             }
 
             Filter();
