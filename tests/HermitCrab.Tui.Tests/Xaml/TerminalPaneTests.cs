@@ -74,7 +74,8 @@ public sealed class TerminalPaneTests
     public async Task Typing_and_enter_reach_a_program_reading_the_terminal_and_esc_closes_once_it_exits()
     {
         await using var window = await Open();
-        await Run(window, "printf 'Password: '; stty -echo; read secret; stty echo; echo; echo \"got [$secret]\"");
+        // Echo off before the prompt, which is what the typing below waits for.
+        await Run(window, "stty -echo; printf 'Password: '; read secret; stty echo; echo; echo \"got [$secret]\"");
         await window.WaitFor("Password:");
 
         await XamlHost.Ui(() =>
