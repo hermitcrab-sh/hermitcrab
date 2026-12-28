@@ -108,7 +108,7 @@ public sealed partial class RepoActions
         foreach (var (side, other) in shared)
         {
             var backend = side.Item.Backend!.Value;
-            if ((await ListingFilesAsync(backend, side.Native!.Id, ReadOnce).ConfigureAwait(false))
+            if ((await ListingFilesAsync(backend, side.Native!, ReadOnce).ConfigureAwait(false))
                 .FirstOrDefault(f => f != SharedFile(backend)) is { } alsoIn)
             {
                 return MoveSharedPlan.Refused(profile, $"{EntryOf(side)} is in both {Label(SharedFile(backend))} and {alsoIn}, so it can't move with the rest; take it out of one first. Nothing changed.");

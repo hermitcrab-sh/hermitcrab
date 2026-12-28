@@ -296,7 +296,7 @@ public sealed partial class RepoActions
         string? forNote = null;
         if (native is not null && backend != PackageBackend.Mise && Ref(item) is { } package)
         {
-            var listedIn = await ListingFilesAsync(backend, native.Id, read).ConfigureAwait(false);
+            var listedIn = await ListingFilesAsync(backend, native, read).ConfigureAwait(false);
             var options = await PackageDestinationsAsync(package, ct).ConfigureAwait(false);
             foreach (var option in options)
             {
@@ -1362,8 +1362,11 @@ public sealed partial class RepoActions
         new[] { Workspace.WingetConfigurationName }.Concat(Workspace.ProfileFileProfiles(workspace.Profile is { } own && Profiles.IsValidName(own) ? own : null,
             workspace.RepoProfiles, [], Context.Target.Os).Select(Profiles.WingetConfigurationName));
 
-    // The files of backend's that list id: the shared one and the profiles', a tap's package named in full or not.
-    private async Task<IReadOnlyList<string>> ListingFilesAsync(PackageBackend backend, string id, Func<string, Task<string?>> read)
+    // The files of backend's that list native's package: the shared one and the profiles'. The same name is the same
+    // package whatever its kind, as the catalog groups entries by name (brew "docker" and cask "docker" are one item). A
+    // tap's package named in full in one and not the other is the same package only as the same kind of entry:
+    // cask "docker" isn't brew "some/tap/docker".
+    private async Task<IReadOnlyList<string>> ListingFilesAsync(PackageBackend backend, NativeEntry native, Func<string, Task<string?>> read)
     {
         var here = workspace.Profile is { } own && Profiles.IsValidName(own) ? own : null;
         var files = new[] { SharedFile(backend) }.Concat(Workspace.ProfileFileProfiles(here, workspace.RepoProfiles, [], Context.Target.Os)
@@ -1377,8 +1380,9 @@ public sealed partial class RepoActions
             }
 
             var listed = backend == PackageBackend.Brew
-                ? BrewfileParser.Parse(text).Entries.Any(e => ItemCatalog.SamePackage(e.Id, id))
-                : WingetConfigurationParser.Parse(text).Packages.Any(p => string.Equals(p.PackageId, id, StringComparison.OrdinalIgnoreCase));
+                ? BrewfileParser.Declarations(text).Any(e => string.Equals(e.Id, native.Id, StringComparison.OrdinalIgnoreCase)
+                    || ItemCatalog.SamePackage(e.Id, native.Id) && (e.Subtype ?? "brew") == (native.Subtype ?? "brew"))
+                : WingetConfigurationParser.Parse(text).Packages.Any(p => string.Equals(p.PackageId, native.Id, StringComparison.OrdinalIgnoreCase));
             if (listed)
             {
                 listing.Add(file);
