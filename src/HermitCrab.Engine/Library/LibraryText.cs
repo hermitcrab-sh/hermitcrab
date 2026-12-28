@@ -60,7 +60,8 @@ public static class LibraryText
     public static string Oses(Recipe recipe) => Join([.. OsOrder.Where(o => recipe.Packages.Any(p => p.Os == o)).Select(OsDisplay)]);
 
     /// <summary>What changes from <paramref name="from"/> to <paramref name="to"/>, package by package (macOS first):
-    /// each one's check and what opens it as a line diff (<c>- </c> taken out, <c>+ </c> put in, the rest as it was), and
+    /// each one's check and what opens it as a line diff (<c>- </c> taken out, <c>+ </c> put in, a line either side as it
+    /// was and a longer stretch as it was folded into one line), and
     /// what to do to finish, before and after. A package only one version has says so.</summary>
     public static IReadOnlyList<string> Changes(Recipe from, Recipe to)
     {
@@ -101,7 +102,8 @@ public static class LibraryText
         static IReadOnlyList<string> Split(string command) => command.Replace("\r", "", StringComparison.Ordinal).Split('\n');
     }
 
-    // "  check: the same", or "  check:" and its lines, each marked as kept, taken out or put in.
+    // "  check: the same", or "  check:" and the lines that change, each marked as taken out or put in, with the line
+    // either side of them as it was; a longer stretch as it was is one "… 4 lines as before". A line keeps its indent.
     private static void Compare(List<string> lines, string what, IReadOnlyList<string> before, IReadOnlyList<string> after)
     {
         if (before.SequenceEqual(after, StringComparer.Ordinal))
@@ -111,11 +113,25 @@ public static class LibraryText
         }
 
         lines.Add(after.Count == 0 ? $"  {what}: taken out" : before.Count == 0 ? $"  {what}: new" : $"  {what}:");
-        foreach (var (mark, line) in Diff(before, after))
+        var diff = Diff(before, after);
+        var shown = diff.Select((_, i) => Enumerable.Range(i - Context, 2 * Context + 1).Any(n => n >= 0 && n < diff.Count && diff[n].Mark != ' ')).ToList();
+        for (var i = 0; i < diff.Count;)
         {
-            lines.Add($"    {mark} {Line(line)}");
+            if (shown[i])
+            {
+                lines.Add($"    {diff[i].Mark} {Plain(diff[i].Line).TrimEnd()}");
+                i++;
+                continue;
+            }
+
+            var run = shown.Skip(i).TakeWhile(s => !s).Count();
+            lines.Add(run == 1 ? "      … 1 line as before" : string.Create(CultureInfo.InvariantCulture, $"      … {run} lines as before"));
+            i += run;
         }
     }
+
+    // How many unchanged lines show either side of a change.
+    private const int Context = 1;
 
     private static void CompareText(List<string> lines, string what, string? before, string? after)
     {

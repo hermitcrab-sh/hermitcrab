@@ -28,10 +28,14 @@ public static class RecipeMatch
 
     /// <summary>The OSes a package item in the repo is for: those its package manager installs it on, as its
     /// <c>os:</c> list limits them.</summary>
-    public static IReadOnlyList<TargetOs> OsesOf(CatalogItem item)
+    public static IReadOnlyList<TargetOs> OsesOf(CatalogItem item) => OsesOf(item.Item, item.Native?.Subtype);
+
+    /// <summary>The OSes a package entry in <c>hermitcrab.yaml</c> is for, given the kind of package its file lists
+    /// (<paramref name="subtype"/>: <c>cask</c> for a cask, null when not known).</summary>
+    public static IReadOnlyList<TargetOs> OsesOf(SpecItem item, string? subtype)
     {
-        var own = OwnOs(item.Item.Backend ?? PackageBackend.Brew, item.Native?.Subtype);
-        return item.Item.Os.Count == 0 ? own : [.. own.Where(item.Item.Os.Contains)];
+        var own = OwnOs(item.Backend ?? PackageBackend.Brew, subtype);
+        return item.Os.Count == 0 ? own : [.. own.Where(item.Os.Contains)];
     }
 
     /// <summary><paramref name="recipe"/> has an entry for <paramref name="backend"/>'s <paramref name="id"/> on every one

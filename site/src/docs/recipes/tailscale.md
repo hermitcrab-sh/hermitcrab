@@ -82,6 +82,8 @@ Everything in a later stage, and everything with no stage, then waits until you'
 HermitCrab never moves `tailscale@1` by itself. When its library has a newer version of the recipe, the item's details
 say so: press `↵` on the item, then `v`, to see what changes on each OS: each line of the check and of what it opens, taken out or put in.
 Only `y` moves your repo to it. Until then the item keeps checking with the version it names, and looks the same.
+Once you've moved, a machine whose HermitCrab hasn't got the new version yet shows the item as **check failed** until
+its library or HermitCrab updates.
 
 ## Write your own check
 

@@ -565,7 +565,9 @@ wins. An item pinned to the old version that the new one doesn't cover is named 
 anything (`RepoActions.AcceptNewerAsync`): it reads `hermitcrab.yaml` again and refuses, writing nothing, when the
 item's pin changed since, or when the version isn't still the newer one that covers it, so a pin never moves to the
 version it has or a lower one. Then every item pinned to the old version that the new one covers gets the new pin, in
-one write.
+one write. The pin is in the repo, but the commands come from each machine's own library: a machine whose library hasn't
+got the new version yet shows those items as **check failed** until its library or HermitCrab updates, so the review and
+the result both say so. A setting has no such gap, since its check is written in `hermitcrab.yaml` itself.
 
 For a setting, the review shows its title, its check and what sets it, before and after. Accepting writes its check and
 `tweak:` in `hermitcrab.yaml` and its script, which runs again on each machine's next apply, every file or none. It's

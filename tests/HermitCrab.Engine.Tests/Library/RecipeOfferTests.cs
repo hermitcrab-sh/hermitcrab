@@ -169,6 +169,48 @@ public sealed class RecipeOfferTests
     }
 
     [TestMethod]
+    [DataRow("    backend: mise\n", "tailscale-app", "it's a mise package", DisplayName = "an item of another backend with the same name")]
+    [DataRow("    backend: brew\n", "Tailscale-App", "its id is written Tailscale-App", DisplayName = "an item whose id is in another case")]
+    public async Task An_item_the_recipe_isnt_for_is_left_as_it_is_and_the_summary_says_why(string backend, string id, string why)
+    {
+        var spec = $"items:\n  - id: {id}\n    kind: package\n{backend}";
+        var transport = Repo(spec);
+        var (actions, _) = Load(transport);
+
+        var result = await actions.AddPackagesAsync([new PackageAddition(Hit(PackageSourceKind.BrewCask, "tailscale-app"), new PackageDestination("Brewfile", null)) { Recipe = V1.Ref }]);
+
+        result.Problem.Should().BeNull();
+        transport.Files[Spec].Should().Be(spec, "the recipe would make that item's check fail");
+        result.Summary.Should().EndWith($"hermitcrab.yaml already has an item called {id}, and the tailscale@1 recipe isn't for it ({why}), so that item is left as it is.");
+    }
+
+    [TestMethod]
+    public async Task An_item_that_isnt_a_package_is_left_as_it_is_and_the_summary_says_so()
+    {
+        var spec = "items:\n  - id: tailscale-app\n    kind: manual\n";
+        var transport = Repo(spec);
+        var (actions, _) = Load(transport);
+
+        var result = await actions.AddPackagesAsync([new PackageAddition(Hit(PackageSourceKind.BrewCask, "tailscale-app"), new PackageDestination("Brewfile", null)) { Recipe = V1.Ref }]);
+
+        transport.Files[Spec].Should().Be(spec);
+        result.Summary.Should().EndWith("hermitcrab.yaml already has an item called tailscale-app that isn't a package, so the tailscale@1 recipe wasn't written on it.");
+    }
+
+    [TestMethod]
+    public async Task An_item_that_names_a_recipe_already_keeps_it_and_the_summary_names_it()
+    {
+        var spec = "items:\n  - id: tailscale-app\n    kind: package\n    backend: brew\n    recipe: tailscale@1\n";
+        var transport = Repo(spec);
+        var (actions, _) = Load(transport, With(V2));
+
+        var result = await actions.AddPackagesAsync([new PackageAddition(Hit(PackageSourceKind.BrewCask, "tailscale-app"), new PackageDestination("Brewfile", null)) { Recipe = V2.Ref }]);
+
+        transport.Files[Spec].Should().Be(spec, "the add never moves a pin");
+        result.Summary.Should().EndWith("hermitcrab.yaml's item tailscale-app names tailscale@1 already, so it keeps that one.");
+    }
+
+    [TestMethod]
     public async Task Both_packages_of_a_pair_get_the_recipe_when_it_has_each_of_them()
     {
         var transport = Repo().WithFile(Winget, WingetHead);
@@ -304,6 +346,8 @@ public sealed class RecipeOfferTests
         review!.Title.Should().Be("Move to tailscale@2?");
         (review.From, review.To, review.Refusal).Should().Be((V1.Ref, V2.Ref, null));
         review.Details[0].Should().Be("Moves tailscale-app and Tailscale.Tailscale from version 1 to version 2.");
+        review.Details[1].Should().Be("This machine's library has version 2; another machine whose library hasn't got it yet shows check failed for it until its library or HermitCrab updates.",
+            "said before the changes, since the commands come from each machine's own library");
         review.Details.Should().Contain("macOS · tailscale-app (Homebrew)").And.Contain("Windows · Tailscale.Tailscale (WinGet)");
         review.Details.Should().Contain("    + exit 0").And.Contain("    - exit 1");
         transport.Files.Should().Equal(before);
@@ -332,7 +376,8 @@ public sealed class RecipeOfferTests
         var result = await actions.AcceptNewerAsync(items.Single(i => i.Id == "tailscale-app"), V2.Ref);
 
         result.Problem.Should().BeNull();
-        result.Summary.Should().Be("Moved tailscale-app and Tailscale.Tailscale to tailscale@2 in hermitcrab.yaml, uncommitted until you save it. Each machine uses version 2 from its next check.");
+        result.Summary.Should().Be("Moved tailscale-app and Tailscale.Tailscale to tailscale@2 in hermitcrab.yaml, uncommitted until you save it. "
+            + "This machine's library has version 2; another machine whose library hasn't got it yet shows check failed for it until its library or HermitCrab updates.");
         transport.Files[Spec].Should().Be(PinnedPair.Replace("recipe: tailscale@1", "recipe: tailscale@2", StringComparison.Ordinal));
         transport.Files[Brewfile].Should().Be("cask \"tailscale-app\"\n");
     }
@@ -413,5 +458,30 @@ public sealed class RecipeOfferTests
             (' ', "a"), ('-', "b"), ('+', "x"), (' ', "c"), ('+', "d"));
         LibraryText.Diff([], ["a"]).Should().Equal(('+', "a"));
         LibraryText.Diff(["a"], []).Should().Equal(('-', "a"));
+    }
+
+    [TestMethod]
+    public void A_check_shows_its_changes_with_a_line_either_side_and_folds_the_rest_keeping_each_lines_indent()
+    {
+        var mac = V1.Packages.Single(p => p.Os == "macos");
+        string[] before = ["if true; then", "  one", "  two", "  three", "  old", "  a", "  b", "  c", "fi", "exit 1"];
+        string[] after = ["if false; then", "  one", "  two", "  three", "  new", "  a", "  b", "  c", "fi", "exit 0"];
+        var from = V1 with { Packages = [mac with { Check = before }] };
+        var to = V1 with { Version = 2, Packages = [mac with { Check = after }] };
+
+        LibraryText.Changes(from, to).Skip(1).TakeWhile(l => !l.StartsWith("  open", StringComparison.Ordinal)).Should().Equal(
+            "  check:",
+            "    - if true; then",
+            "    + if false; then",
+            "        one",
+            "      … 1 line as before",
+            "        three",
+            "    -   old",
+            "    +   new",
+            "        a",
+            "      … 2 lines as before",
+            "      fi",
+            "    - exit 1",
+            "    + exit 0");
     }
 }

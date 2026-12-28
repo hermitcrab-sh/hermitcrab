@@ -683,11 +683,11 @@ public sealed partial class RepoActions
         return list.Count == EveryOs.Length ? [] : list;
     }
 
-    // hermitcrab.yaml with a package's note (null: as it is), stage and os: its entry's keys, a new entry when it has
-    // none and now needs one, or no entry when it holds nothing but its id, kind and backend any more.
     // A recipe an edit writes: whether it changes, and to what (null takes it out).
     private readonly record struct RecipeChange(bool Changed, LibraryRef? To);
 
+    // hermitcrab.yaml with a package's note (null: as it is), stage, os and recipe: its entry's keys, a new entry when it
+    // has none and now needs one, or no entry when it holds nothing but its id, kind and backend any more.
     private static string? PackageSpec(ref string spec, CatalogItem item, string? note, bool stageChanged, int? stage, IReadOnlyList<TargetOs> os, EditWork work, bool pair = false,
         RecipeChange recipe = default)
     {

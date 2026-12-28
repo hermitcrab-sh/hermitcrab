@@ -945,12 +945,27 @@ public sealed partial class RepoActions(Workspace workspace)
                     notesLeftOut.Add(id);
                 }
 
-                // The item it has gets the recipe, unless it names one already: that one stays.
+                // The item it has gets the recipe when the recipe is for that item itself (its own backend, id and OSes, so
+                // never a mise tool's or an id in another case), and it names none already: one it names stays.
                 if (addition.Recipe is { } wanted)
                 {
-                    if (existing.Recipe is not null || existing.Kind != ItemKind.Package)
+                    var subtype = existing.Backend == package.Ref.Backend && package.Ref.Kind == PackageSourceKind.BrewCask ? "cask" : null;
+                    if (existing.Kind != ItemKind.Package)
                     {
-                        recipesLeftOut.Add(id);
+                        recipesLeftOut.Add($"{SpecLoader.FileName} already has an item called {existing.Id} that isn't a package, so the {wanted} recipe wasn't written on it.");
+                    }
+                    else if (existing.Recipe is { } named)
+                    {
+                        recipesLeftOut.Add($"{SpecLoader.FileName}'s item {existing.Id} names {named} already, so it keeps that one.");
+                    }
+                    else if (RecipeCatalog.Find(wanted, Library) is not { } recipe
+                        || !RecipeMatch.Covers(recipe, existing.Backend ?? PackageBackend.Brew, existing.Id, RecipeMatch.OsesOf(existing, subtype)))
+                    {
+                        var backend = existing.Backend ?? PackageBackend.Brew;
+                        var why = !string.Equals(existing.Id, id, StringComparison.Ordinal) ? $"its id is written {existing.Id}"
+                            : backend != package.Ref.Backend ? $"it's a {RecipeMatch.BackendName(backend)} package"
+                            : "it's for an OS the recipe has nothing for";
+                        recipesLeftOut.Add($"{SpecLoader.FileName} already has an item called {existing.Id}, and the {wanted} recipe isn't for it ({why}), so that item is left as it is.");
                     }
                     else
                     {
@@ -1083,11 +1098,9 @@ public sealed partial class RepoActions(Workspace workspace)
                 : $" {SpecLoader.FileName} already has items called {string.Join(", ", notesLeftOut)}, so their notes weren't added.");
         }
 
-        if (recipesLeftOut.Count > 0)
+        foreach (var why in recipesLeftOut)
         {
-            summary.Append(recipesLeftOut.Count == 1
-                ? $" {SpecLoader.FileName}'s item {recipesLeftOut[0]} names a recipe already, so it keeps that one."
-                : $" {SpecLoader.FileName}'s items {string.Join(", ", recipesLeftOut)} name recipes already, so they keep those.");
+            summary.Append(' ').Append(why);
         }
 
         return summary.ToString();

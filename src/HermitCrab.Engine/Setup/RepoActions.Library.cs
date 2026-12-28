@@ -109,6 +109,8 @@ public sealed partial class RepoActions
             details.Add($"{stay.Id} stays on {from.Ref}: version {to.Version} has nothing for it on every OS it's for.");
         }
 
+        // The pin is in the repo but the commands come from each machine's library, which may not have them yet.
+        details.Add(Elsewhere(to.Version));
         details.Add("");
         details.AddRange(LibraryText.Changes(from, to));
         return new LibraryReview($"Move to {to.Ref}?",
@@ -165,8 +167,11 @@ public sealed partial class RepoActions
 
         await Context.Transport.WriteFileAsync(path, text!, ct).ConfigureAwait(false);
         return new SetupResult(null,
-            $"Moved {LibraryText.Join([.. moves.Select(m => m.Id)])} to {to} in {SpecLoader.FileName}, uncommitted until you save it. Each machine uses version {to.Version} from its next check.");
+            $"Moved {LibraryText.Join([.. moves.Select(m => m.Id)])} to {to} in {SpecLoader.FileName}, uncommitted until you save it. {Elsewhere(to.Version)}");
     }
+
+    private static string Elsewhere(int version) =>
+        $"This machine's library has version {version}; another machine whose library hasn't got it yet shows check failed for it until its library or HermitCrab updates.";
 
     private async Task<SetupResult> MoveSettingAsync(CatalogItem item, LibraryRef to, CancellationToken ct)
     {
