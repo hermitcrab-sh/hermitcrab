@@ -295,6 +295,13 @@ public static class SpecLoader
 
         private static string OsDisplay(TargetOs os) => RuntimeCatalog.DisplayOs(os);
 
+        // A Homebrew package's id is its name in the Brewfile, and a Mac App Store app's there (`mas "1Password for Safari"`)
+        // can have spaces inside it. Nothing else's can.
+        private static bool IsAppName(string id, Dictionary<string, (YamlNode Key, YamlNode Value)> fields) =>
+            fields.TryGetValue("kind", out var kind) && kind.Value is YamlScalarNode { Value: "package" }
+            && fields.TryGetValue("backend", out var backend) && backend.Value is YamlScalarNode { Value: "brew" }
+            && id.Trim() == id && !id.Any(char.IsControl);
+
         private SpecItem? ParseItem(YamlNode node)
         {
             if (node is not YamlMappingNode map)
@@ -322,7 +329,7 @@ public static class SpecLoader
 
             if (id is not null)
             {
-                if (id.Any(char.IsWhiteSpace))
+                if (id.Any(char.IsWhiteSpace) && !IsAppName(id, fields))
                 {
                     Error($"{label}: `id` can't contain spaces.", At(fields["id"].Value));
                 }

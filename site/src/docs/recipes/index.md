@@ -10,6 +10,8 @@ HermitCrab's library tells it how to check for that, and what to open so you can
 `hermitcrab.yaml`.
 
 - [Tailscale](/docs/recipes/tailscale/): install it, sign in, and check that this machine is on your tailnet.
+- [Safari extensions](/docs/recipes/safari-extensions/): install one from the App Store, and check that it's turned on in
+  Safari.
 
 `recipe:` needs HermitCrab 0.3.0 or later.
 

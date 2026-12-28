@@ -1,6 +1,6 @@
 {
  "format": 1,
- "serial": 4,
+ "serial": 5,
  "sources": {
   "yannbertrand/macos-defaults": "ae534d931241dd8c62a813818bcb921c8c9313d8",
   "ChrisTitusTech/winutil": "2ef5e5dc7852634bc40ad789a3d1115ee3913c41",
@@ -5162,6 +5162,114 @@
       "Start-Process -FilePath (Join-Path $env:ProgramFiles 'Tailscale\\tailscale-ipn.exe') -ErrorAction Stop"
      ],
      "instructions": "Choose Log in from the Tailscale icon in the taskbar notification area."
+    }
+   ]
+  },
+  {
+   "id": "1password-safari",
+   "version": 1,
+   "title": "1Password for Safari",
+   "description": "Counts as set up once the extension is turned on in Safari.",
+   "packages": [
+    {
+     "os": "macos",
+     "backend": "brew",
+     "id": "1Password for Safari",
+     "check": [
+      "list=\"$HOME/Library/Containers/com.apple.Safari/Data/Library/Safari/WebExtensions/Extensions.plist\"",
+      "on=$(plutil -extract 'com\\.1password\\.safari\\.extension (2BUA8C4S2C).Enabled' raw \"$list\" 2>/dev/null)",
+      "[ \"$on\" = true ] && exit 0",
+      "case \"$(cat \"$list\" 2>&1 >/dev/null)\" in",
+      "  *\"not permitted\"*|*\"Permission denied\"*) echo \"macOS won't let this terminal see Safari's extensions. Allow it in System Settings › Privacy & Security › Full Disk Access.\" ;;",
+      "  *) echo \"Turn on 1Password in Safari › Settings › Extensions.\" ;;",
+      "esac",
+      "exit 1"
+     ],
+     "launch": [
+      "open -a \"1Password for Safari\""
+     ],
+     "instructions": "Turn on 1Password in Safari › Settings › Extensions."
+    }
+   ]
+  },
+  {
+   "id": "kagi-safari",
+   "version": 1,
+   "title": "Kagi for Safari",
+   "description": "Counts as set up once the extension is turned on in Safari.",
+   "packages": [
+    {
+     "os": "macos",
+     "backend": "brew",
+     "id": "Kagi for Safari",
+     "check": [
+      "list=\"$HOME/Library/Containers/com.apple.Safari/Data/Library/Safari/WebExtensions/Extensions.plist\"",
+      "on=$(plutil -extract 'com\\.kagimacOS\\.Kagi-Search\\.Extension (TFVG979488).Enabled' raw \"$list\" 2>/dev/null)",
+      "[ \"$on\" = true ] && exit 0",
+      "case \"$(cat \"$list\" 2>&1 >/dev/null)\" in",
+      "  *\"not permitted\"*|*\"Permission denied\"*) echo \"macOS won't let this terminal see Safari's extensions. Allow it in System Settings › Privacy & Security › Full Disk Access.\" ;;",
+      "  *) echo \"Turn on Kagi for Safari in Safari › Settings › Extensions.\" ;;",
+      "esac",
+      "exit 1"
+     ],
+     "launch": [
+      "open -a \"Kagi for Safari\""
+     ],
+     "instructions": "Turn on Kagi for Safari in Safari › Settings › Extensions."
+    }
+   ]
+  },
+  {
+   "id": "raindrop-safari",
+   "version": 1,
+   "title": "Save to Raindrop.io",
+   "description": "Counts as set up once the extension is turned on in Safari.",
+   "packages": [
+    {
+     "os": "macos",
+     "backend": "brew",
+     "id": "Save to Raindrop.io",
+     "check": [
+      "list=\"$HOME/Library/Containers/com.apple.Safari/Data/Library/Safari/WebExtensions/Extensions.plist\"",
+      "on=$(plutil -extract 'io\\.raindrop\\.safari\\.extension (7459JWM5TY).Enabled' raw \"$list\" 2>/dev/null)",
+      "[ \"$on\" = true ] && exit 0",
+      "case \"$(cat \"$list\" 2>&1 >/dev/null)\" in",
+      "  *\"not permitted\"*|*\"Permission denied\"*) echo \"macOS won't let this terminal see Safari's extensions. Allow it in System Settings › Privacy & Security › Full Disk Access.\" ;;",
+      "  *) echo \"Turn on Raindrop.io in Safari › Settings › Extensions.\" ;;",
+      "esac",
+      "exit 1"
+     ],
+     "launch": [
+      "open -a \"Save to Raindrop.io\""
+     ],
+     "instructions": "Turn on Raindrop.io in Safari › Settings › Extensions."
+    }
+   ]
+  },
+  {
+   "id": "simplify-gmail-safari",
+   "version": 1,
+   "title": "Simplify for Gmail",
+   "description": "Counts as set up once the extension is turned on in Safari.",
+   "packages": [
+    {
+     "os": "macos",
+     "backend": "brew",
+     "id": "Simplify for Gmail",
+     "check": [
+      "list=\"$HOME/Library/Containers/com.apple.Safari/Data/Library/Safari/WebExtensions/Extensions.plist\"",
+      "on=$(plutil -extract 'fyi\\.simpl\\.SimplifyGmail\\.Extension (JBF8Z9CE2Q).Enabled' raw \"$list\" 2>/dev/null)",
+      "[ \"$on\" = true ] && exit 0",
+      "case \"$(cat \"$list\" 2>&1 >/dev/null)\" in",
+      "  *\"not permitted\"*|*\"Permission denied\"*) echo \"macOS won't let this terminal see Safari's extensions. Allow it in System Settings › Privacy & Security › Full Disk Access.\" ;;",
+      "  *) echo \"Turn on Simplify for Gmail in Safari › Settings › Extensions.\" ;;",
+      "esac",
+      "exit 1"
+     ],
+     "launch": [
+      "open -a \"Simplify for Gmail\""
+     ],
+     "instructions": "Turn on Simplify for Gmail in Safari › Settings › Extensions."
     }
    ]
   }

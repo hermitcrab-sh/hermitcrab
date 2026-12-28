@@ -358,18 +358,17 @@ public sealed class RepoActionsPackageTests
     }
 
     [TestMethod]
-    public async Task An_app_store_app_with_a_space_in_its_name_gets_no_item_since_an_items_id_cant_have_one()
+    public async Task An_app_store_app_with_a_space_in_its_name_takes_a_note_and_stage()
     {
         var transport = Repo();
-        var actions = Build(transport);
-        var app = App("Microsoft Remote Desktop", 1295203466);
 
-        var staged = await actions.AddPackageAsync(app, Shared(), "For work", stage: 20);
+        var result = await Build(transport).AddPackageAsync(App("1Password for Safari", 1569813296), Shared(), "For work", stage: 20);
 
-        staged.Problem.Should().Be("Microsoft Remote Desktop has a space in its name, which an item in hermitcrab.yaml can't have, so it can't have a note and stage. Add it without one.");
-        transport.Files[Brewfile].Should().Be("brew \"git\"\n");
-        transport.Files[Spec].Should().Be("items: []\n");
-        (await actions.AddPackageAsync(app, Shared())).Problem.Should().BeNull("on its own it's only a Brewfile line");
+        result.Problem.Should().BeNull();
+        transport.Files[Brewfile].Should().Be("brew \"git\"\nmas \"1Password for Safari\", id: 1569813296\n");
+        var item = SpecLoader.Parse(transport.Files[Spec]).Spec!.Items.Single();
+        (item.Id, item.Backend, item.Stage, item.Note).Should().Be(("1Password for Safari", (PackageBackend?)PackageBackend.Brew, 20, "For work"));
+        item.Os.Should().Equal(TargetOs.MacOS);
     }
 
     [TestMethod]

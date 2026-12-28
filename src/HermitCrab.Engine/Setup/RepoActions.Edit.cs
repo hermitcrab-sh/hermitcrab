@@ -755,15 +755,6 @@ public sealed partial class RepoActions
                 return null;   // nothing to write: no entry, and none needed
             }
 
-            // Only an App Store app's name can have a space, and an item in hermitcrab.yaml can't (as Add refuses it).
-            if (item.Id.Any(char.IsWhiteSpace))
-            {
-                var what = note is { Length: > 0 } || stage is not null || recipe.To is not null
-                    ? $"a {ItemParts(note is { Length: > 0 }, stage is not null, recipe.To is not null)}"
-                    : "an os list";
-                return $"{item.Id} has a space in its name, which an item in {SpecLoader.FileName} can't have, so it can't have {what}.";
-            }
-
             var before = SpecLoader.Parse(spec).Spec!;
             var (added, trouble) = WithNewEntry(spec, item.Id, keys);
             if (trouble is not null)

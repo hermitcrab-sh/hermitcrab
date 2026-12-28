@@ -169,6 +169,7 @@ public sealed class RepoActionsEditTests
     [TestMethod]
     [DataRow("cask \"firefox\"\n", "firefox")]
     [DataRow("mas \"Xcode\", id: 497799835\n", "Xcode")]
+    [DataRow("mas \"1Password for Safari\", id: 1569813296\n", "1Password for Safari")]
     public async Task Staging_a_cask_or_app_store_app_makes_it_macos_only_since_linux_would_stop_at_it(string line, string id)
     {
         var transport = Repo().WithFile(Brewfile, line);
@@ -179,20 +180,6 @@ public sealed class RepoActionsEditTests
         var item = Item(transport, id);
         item.Stage.Should().Be(20);
         item.Os.Should().Equal(TargetOs.MacOS);
-        transport.Files[Brewfile].Should().Be(line);
-    }
-
-    [TestMethod]
-    public async Task An_app_store_app_with_a_space_in_its_name_is_refused_a_note_or_stage_and_says_why()
-    {
-        const string line = "mas \"Microsoft Remote Desktop\", id: 1295203466\n";
-        var transport = Repo().WithFile(Brewfile, line);
-        var editor = await Open(transport, "Microsoft Remote Desktop");
-
-        var plan = await editor.PlanAsync(editor.Current with { Note = "For work", Stage = 20 });
-
-        plan.Problem.Should().Be("Microsoft Remote Desktop has a space in its name, which an item in hermitcrab.yaml can't have, so it can't have a note and stage.");
-        transport.Files[Spec].Should().Be("items: []\n");
         transport.Files[Brewfile].Should().Be(line);
     }
 

@@ -544,6 +544,16 @@ HermitCrab's library doesn't have, or one with nothing for this package or OS, d
 shows **check failed** with the reason, and never counts as set up. `recipe:` arrives in HermitCrab 0.3.0; an older
 one doesn't know it and refuses a spec that uses it.
 
+An `id` has no spaces, except a `brew` package's: a Mac App Store app's id is its name in the Brewfile, and many have them
+(`1Password for Safari`). It can't start or end with one. That arrives in HermitCrab 0.3.0 too, and an older one refuses
+the spec.
+
+A Safari extension from the App Store installs with `mas`, but only a person can turn it on. Its recipe
+(`1password-safari`, `kagi-safari`, `raindrop-safari`, `simplify-gmail-safari`) reads whether it's on from Safari's own
+list, `~/Library/Containers/com.apple.Safari/Data/Library/Safari/WebExtensions/Extensions.plist`, keyed by the
+extension's bundle id and team id, which is the list for Safari's default profile. macOS can keep a terminal out of that
+folder; the check then says to allow it, and never counts the extension as on. `setup-launch` opens the app.
+
 A recipe *covers* a package when it has an entry with the same OS, backend and id (exactly, case included) for every OS
 the package installs on (`RecipeMatch.Covers`): a cask is macOS only, a formula macOS and Linux, a WinGet package
 Windows, a mise tool all three, each cut down by the item's `os:` list. So `tailscale@1`, which has `cask
@@ -1056,8 +1066,8 @@ mention Firefox.
 - a formula or cask: `brew "ripgrep"` or `cask "firefox"` at the end of the Brewfile;
 - an App Store app: `mas "Xcode", id: 497799835` at the end of the Brewfile, which `brew bundle` installs with mas
   (installing mas first when it isn't there). Its name goes in the line as the store has it, so a name with a quote, a
-  backslash or a `#` is refused. A name with a space can't be an item's id in `hermitcrab.yaml`, so such an app is added
-  without a note, stage or recipe. A staged one is `os: macos`, as a staged cask is;
+  backslash or a `#` is refused. Its item in `hermitcrab.yaml`, when it has one, has the same name as its id, spaces and
+  all (`id: 1Password for Safari`). A staged one is `os: macos`, as a staged cask is;
 - a WinGet package: a `WinGetPackage` resource in `configuration.dsc.yaml`, from the `winget` source, indented
   as the others are;
 - a mise tool: `ripgrep = "latest"` (or the version typed) under `[tools]` in mise's config, in its source as chezmoi names

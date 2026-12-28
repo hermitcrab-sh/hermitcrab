@@ -61,8 +61,8 @@ mention Firefox.
 - a formula or cask: `brew "ripgrep"` or `cask "firefox"` at the end of the Brewfile;
 - an App Store app: `mas "Xcode", id: 497799835` at the end of the Brewfile, which `brew bundle` installs with mas
   (installing mas first when it isn't there). Its name goes in the line as the store has it, so a name with a quote, a
-  backslash or a `#` is refused. A name with a space can't be an item's id in `hermitcrab.yaml`, so such an app is added
-  without a note, stage or recipe. A staged one is `os: macos`, as a staged cask is;
+  backslash or a `#` is refused. Its item in `hermitcrab.yaml`, when it has one, has the same name as its id, spaces and
+  all (`id: 1Password for Safari`). A staged one is `os: macos`, as a staged cask is;
 - a WinGet package: a `WinGetPackage` resource in `configuration.dsc.yaml`, from the `winget` source, indented
   as the others are;
 - a mise tool: `ripgrep = "latest"` (or the version typed) under `[tools]` in mise's config, in its source as chezmoi names

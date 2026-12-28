@@ -901,13 +901,6 @@ public sealed partial class RepoActions(Workspace workspace)
                 return new SetupResult(refused);
             }
 
-            // Only an App Store app's name can have a space, and an item in hermitcrab.yaml can't.
-            if (!LinksOnly(addition) && addition.Package.Id.Any(char.IsWhiteSpace)
-                && (!string.IsNullOrWhiteSpace(addition.Note) || addition.Stage is not null || addition.Recipe is not null))
-            {
-                return new SetupResult($"{addition.Package.Id} has a space in its name, which an item in {SpecLoader.FileName} can't have, so it can't have a {ItemParts(!string.IsNullOrWhiteSpace(addition.Note), addition.Stage is not null, addition.Recipe is not null)}. Add it without one.");
-            }
-
             var version = string.IsNullOrWhiteSpace(addition.Version) ? "latest" : addition.Version.Trim();
             if (addition.Package.Ref.Backend == PackageBackend.Mise && !MiseVersion().IsMatch(version))
             {
