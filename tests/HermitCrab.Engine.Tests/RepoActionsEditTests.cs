@@ -664,6 +664,14 @@ public sealed class RepoActionsEditTests
         (actions, _) = Load(unrelated, profile: "home", profiles: ["home", "work", "play"]);
         (await actions.PlanMoveSharedPackagesAsync("play")).Problem.Should().BeNull();
 
+        // hermitcrab.yaml's docker folds the shared cask and this machine's tap formula into one item, in Brewfile.home: the
+        // cask line is no shared item's, and would stay behind.
+        var folded = Repo("items:\n  - id: docker\n    kind: package\n    backend: brew\n")
+            .WithFile(Brewfile, "brew \"git\"\ncask \"docker\"\n").WithFile("/repo/Brewfile.home", "brew \"some/tap/docker\"\n");
+        (actions, _) = Load(folded, profile: "home", profiles: ["home", "work"]);
+        (await actions.PlanMoveSharedPackagesAsync("work")).Problem.Should().Be(
+            "cask \"docker\" in the Brewfile isn't a package of its own to HermitCrab (another line of the same name stands for it), so it wouldn't move and would stay shared. Nothing changed; move it by hand, or take one of the two lines out.");
+
         // The same name as another kind is one item to the catalog: the shared formula and this machine's cask.
         var kinds = Repo().WithFile(Brewfile, "brew \"git\"\nbrew \"docker\"\n").WithFile("/repo/Brewfile.home", "cask \"docker\"\n");
         (actions, _) = Load(kinds, profile: "home", profiles: ["home", "work"]);

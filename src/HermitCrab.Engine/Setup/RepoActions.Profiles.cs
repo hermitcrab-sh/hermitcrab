@@ -93,6 +93,26 @@ public sealed partial class RepoActions
             }
         }
 
+        // Every line of the shared files must be some item's own shared entry, or it would stay shared without a word: the
+        // catalog can fold a shared line into an item it has in a profile's file (hermitcrab.yaml's docker as both
+        // cask "docker" here and brew "some/tap/docker" there), or into another shared line of the same name.
+        var claimed = workspace.AllItems.SelectMany(i => new[] { i, i.Linked }.OfType<CatalogItem>())
+            .Where(i => i.Native is { File: null }).Select(i => i.Native!).ToList();
+        foreach (var (backend, text) in texts)
+        {
+            var lines = backend == PackageBackend.Brew
+                ? BrewfileParser.Declarations(text).Select(e => (e.Id, Word: e.Subtype ?? "brew"))
+                : WingetConfigurationParser.Parse(text).Packages.Select(p => (Id: p.PackageId, Word: "winget"));
+            foreach (var (id, word) in lines)
+            {
+                if (!claimed.Any(n => string.Equals(n.Id, id, StringComparison.OrdinalIgnoreCase) && (backend == PackageBackend.Winget || (n.Subtype ?? "brew") == word)))
+                {
+                    var entry = backend == PackageBackend.Brew ? $"{word} \"{id}\"" : id;
+                    return MoveSharedPlan.Refused(profile, $"{entry} in {Label(SharedFile(backend))} isn't a package of its own to HermitCrab (another line of the same name stands for it), so it wouldn't move and would stay shared. Nothing changed; move it by hand, or take one of the two lines out.");
+                }
+            }
+        }
+
         var shared = sides.Where(p => p.Side.Native!.File is null).ToList();
         if (shared.Count == 0)
         {

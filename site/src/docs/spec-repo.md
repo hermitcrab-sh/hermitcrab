@@ -292,7 +292,8 @@ but comments (or a WinGet configuration with no resources and nothing else) is d
 stays: a Brewfile with a `tap`, a WinGet configuration with a setting resource. So does one that something needs: an
 install script drafted before the shared file was optional, or any other script or template in the repo that names
 it. Refused, with nothing changed, if any one package can't move as the edit form's For would refuse it (listed in a
-profile's file as well, its profiles named in `hermitcrab.yaml`, its pair in another profile's file), if the shared
+profile's file as well, its profiles named in `hermitcrab.yaml`, its pair in another profile's file), if a shared line
+isn't a package of its own to HermitCrab (another line of the same name stands for it), if the shared
 Brewfile has anything but plain one-line `brew`, `cask`, `mas`, `vscode`, `whalebrew` and `tap` lines (an `if OS.mac?`,
 `cask_args`, a `uv` line), if the
 WinGet configuration's resources depend on each other or it has `assertions` or anything else beside its resources, or if a file changed since the move was worked out. Nothing is
