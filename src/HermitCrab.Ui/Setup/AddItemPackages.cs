@@ -109,7 +109,7 @@ public sealed partial class AddItemViewModel
     public ObservableCollection<AddItemOption> Destinations { get; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(PackageWrites), nameof(Hint))]
+    [NotifyPropertyChangedFor(nameof(PackageWrites), nameof(Hint), nameof(ShowsRecipe))]
     private AddItemOption? _destination;
 
     public bool IsPackage => Kind.Kind == ItemKind.Package;
@@ -571,8 +571,11 @@ public sealed partial class AddItemViewModel
 
         if (RemembersOnly && Original is { } known)
         {
-            await _actions.CounterpartCache.SaveAsync([(known.Package, hit.Ref)]);
-            return new SetupResult(null, $"{_actions.AlreadyListed(hit, where)!.TrimEnd('.')}, and is remembered as {known.Entry}'s {ThisOs} version.");
+            // Remembering is all this does, so not being able to is a failure, not a detail.
+            var cache = _actions.CounterpartCache;
+            return !await cache.SaveAsync([(known.Package, hit.Ref)])
+                ? new SetupResult($"Couldn't remember it: {cache.CachePath} can't be written.")
+                : new SetupResult(null, $"{_actions.AlreadyListed(hit, where)!.TrimEnd('.')}, and is remembered as {known.Entry}'s {ThisOs} version.");
         }
 
         var package = Addition(hit, where, stage) with { Recipe = RecipeForAdd };

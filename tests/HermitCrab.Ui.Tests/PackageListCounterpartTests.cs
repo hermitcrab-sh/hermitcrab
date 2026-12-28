@@ -442,6 +442,14 @@ public sealed class PackageListCounterpartTests
         rig.List.SelectedTitle.Should().Be("Slack for Desktop is already in Brewfile: a remembers it as SlackTechnologies.Slack's macOS version.");
         rig.List.Writes.Should().Be("Remembers 1 the repo lists already.");
         rig.List.Hint.Should().Contain("a remember 1");
+
+        var cache = rig.Actions.CounterpartCache.CachePath;
+        rig.Transport.FailWrite = path => path == cache;
+        await rig.List.AddAsync();
+        rig.List.Problem.Should().Be($"Couldn't remember 1 the repo lists already: {cache} can't be written.");
+        rig.Finished.Should().BeEmpty();
+
+        rig.Transport.FailWrite = null;
         await rig.List.AddAsync();
 
         rig.List.Problem.Should().BeNull();

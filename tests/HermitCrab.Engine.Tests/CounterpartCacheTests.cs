@@ -66,9 +66,11 @@ public sealed class CounterpartCacheTests
     }
 
     [TestMethod]
-    [DataRow("Slack for Desktop")]
-    [DataRow("Slack")]
-    public async Task An_app_store_app_added_for_a_winget_package_is_remembered_whatever_the_brewfile_calls_it(string listedAs)
+    [DataRow("Slack for Desktop", "Slack for Desktop")]
+    [DataRow("Slack", "Slack for Desktop")]
+    [DataRow("Slack #1", "Slack #1", DisplayName = "a name an add would refuse")]
+    [DataRow("Slack 'Beta'", "Slack \"Beta\"", DisplayName = "quotes in the store's name")]
+    public async Task An_app_store_app_found_for_a_winget_package_is_remembered_whatever_its_called(string listedAs, string name)
     {
         var transport = new FakeTransport();
         transport.Target = transport.Target with { Os = TargetOs.MacOS };
@@ -77,7 +79,7 @@ public sealed class CounterpartCacheTests
         RepoActions With(params CatalogItem[] items) => new(new Workspace(new CheckContext(transport, transport.Target, "/repo", new FleetState("t")), items, []));
 
         (await With(winget, app).CounterpartsLeftAsync()).Should().Be(1, "nothing was found here yet");
-        await With(winget).CounterpartCache.SaveAsync([(With(winget).ForeignPackages.Single().Package, new PackageRef(PackageSourceKind.MasApp, "Slack for Desktop") { AppStoreId = 803453959 })]);
+        await With(winget).CounterpartCache.SaveAsync([(With(winget).ForeignPackages.Single().Package, new PackageRef(PackageSourceKind.MasApp, name) { AppStoreId = 803453959 })]);
 
         (await With(winget, app).CounterpartsLeftAsync()).Should().Be(0, "the repo lists the app it was found as");
         (await With(winget).CounterpartsLeftAsync()).Should().Be(1, "the app isn't in the repo any more");
@@ -102,6 +104,21 @@ public sealed class CounterpartCacheTests
 
         transport.WithFile(cache.CachePath, "{ not json");
         (await cache.LoadAsync()).Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Saving_says_whether_it_could_be_written()
+    {
+        var (actions, transport) = Windows("items: []\n");
+        var cache = actions.CounterpartCache;
+
+        transport.FailWrite = path => path == cache.CachePath;
+        (await cache.SaveAsync([(Firefox, MozillaFirefox)])).Should().BeFalse();
+
+        transport.FailWrite = null;
+        (await cache.SaveAsync([(Firefox, MozillaFirefox)])).Should().BeTrue();
+        transport.FailWrite = _ => true;
+        (await cache.SaveAsync([(Firefox, MozillaFirefox)])).Should().BeTrue("it's known already, so there's nothing to write");
     }
 
     [TestMethod]

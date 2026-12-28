@@ -289,7 +289,8 @@ public sealed partial class PackageListViewModel
         try
         {
             var report = CounterpartReport();
-            var result = additions.Count == 0 && marks.Count == 0
+            var remembersOnly = additions.Count == 0 && marks.Count == 0;
+            var result = remembersOnly
                 ? new SetupResult(null, $"Remembered {remembered} the repo lists already.")
                 : await _actions.AddPackagesAsync(additions, marks: marks);
             if (!result.Ok)
@@ -298,11 +299,19 @@ public sealed partial class PackageListViewModel
                 return;
             }
 
-            StopSearching();
-            await _actions.CounterpartCache.SaveAsync(Rows
+            var cache = _actions.CounterpartCache;
+            var saved = await cache.SaveAsync(Rows
                 .Where(r => r is { State: PackageRowState.Ready or PackageRowState.AlreadyListed, Main: not null, Original: not null })
                 .Select(r => (r.Original!.Package, r.Main!.Ref)));
-            _added($"{report} {result.Summary}");
+            var unsaved = saved || remembered == 0 ? null : $"Couldn't remember {remembered} the repo lists already: {cache.CachePath} can't be written.";
+            if (remembersOnly && unsaved is not null)
+            {
+                Problem = unsaved;
+                return;
+            }
+
+            StopSearching();
+            _added(string.Join(" ", new[] { report, result.Summary, unsaved }.OfType<string>()));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
