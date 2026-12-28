@@ -340,6 +340,9 @@ GitHub account sign too, which is exactly what the key is there to prevent.
    published already, it changes nothing, but still checks that GitHub has it as a prerelease, not latest, under the
    tag, and serves it byte for byte.
 
+GitHub can take a few seconds to show a release it has just made, so the script asks again for about half a minute before
+it gives up. `tests/e2e/library-release.sh` runs it against a stub `gh` that is slow in the same way.
+
 **When a publish fails**, run the workflow again (Actions → Library → Re-run, or Run workflow on `main`). Every step is
 safe to repeat: a draft left behind is deleted, and if it failed between deleting the old release and publishing the
 new one (the download is a 404 meanwhile, which installed copies take as a failed check for the day), the rerun

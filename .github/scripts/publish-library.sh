@@ -30,6 +30,9 @@
 # Between 7 and 8, two API calls apart, the download is a 404; HermitCrab counts that as a failed check and tries
 # again the next day. A run that fails anywhere is fixed by running it again: the leftover draft goes at step 4, and with
 # no published release there's nothing to compare against.
+#
+# GitHub can take a few seconds to show a release it has just made or published, so steps 5 and 8 ask again, for about
+# half a minute, before giving up.
 set -euo pipefail
 
 file=${1:?usage: publish-library.sh <signed file>}
@@ -44,6 +47,9 @@ staging="library-staging-$RUN_NUMBER"
 [ "$(basename "$file")" = "$asset" ] || { echo "::error::the file must be named $asset, the name HermitCrab downloads"; exit 1; }
 
 signing() { dotnet run --file tools/library-signing.cs -- "$@"; }
+
+# The seconds to wait before each time GitHub is asked for something just written.
+pauses=(0 1 2 4 8 16)
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -78,13 +84,24 @@ releases() { gh api --paginate "repos/$REPO/releases?per_page=100" --jq '.[] | [
 # What GitHub says and serves: release $1 under the tag, published as a prerelease and not latest, the tag at a commit
 # holding this same file (at $2, when given), and the file served byte for byte. Sets latest.
 check_published() {
-    local release_id=$1 expected_sha=${2:-} published at status=0
-    published=$(gh api "repos/$REPO/releases/tags/$tag" --jq '[.id, .draft, .prerelease] | @tsv')
+    local release_id=$1 expected_sha=${2:-} published at pause status
+    for pause in "${pauses[@]}"; do
+        sleep "$pause"
+        status=0
+        published=$(get_or_404 "repos/$REPO/releases/tags/$tag" --jq '[.id, .draft, .prerelease] | @tsv') || status=$?
+        case $status in
+            0) ;;
+            44) published='' ;;
+            *) exit 1 ;;
+        esac
+        [ "$published" != "$release_id"$'\t'false$'\t'true ] || break
+    done
     [ "$published" = "$release_id"$'\t'false$'\t'true ] || { echo "::error::the $tag release is '$published', not the published prerelease $release_id"; exit 1; }
     at=$(gh api "repos/$REPO/git/ref/tags/$tag" --jq '.object.sha')
     [ -z "$expected_sha" ] || [ "$at" = "$expected_sha" ] || { echo "::error::tag $tag is at $at, not $expected_sha"; exit 1; }
     gh api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/$file?ref=$at" >"$work/tagged"
     cmp -s "$file" "$work/tagged" || { echo "::error::tag $tag is at $at, whose $file isn't this one"; exit 1; }
+    status=0
     latest=$(get_or_404 "repos/$REPO/releases/latest" --jq '.tag_name') || status=$?
     case $status in
         0) ;;
@@ -147,9 +164,14 @@ title="HermitCrab library"
 gh release create "$staging" "$file" --draft --prerelease --latest=false --target "$SHA" --title "$title" --notes-file "$work/notes"
 
 draft_id=''
-while IFS=$'\t' read -r id release_tag draft name; do
-    if [ "$release_tag" = "$staging" ] && [ "$draft" = true ]; then draft_id=$id; fi
-done <<<"$(releases)"
+for pause in "${pauses[@]}"; do
+    sleep "$pause"
+    listing=$(releases)
+    while IFS=$'\t' read -r id release_tag draft name; do
+        if [ "$release_tag" = "$staging" ] && [ "$draft" = true ]; then draft_id=$id; fi
+    done <<<"$listing"
+    [ -z "$draft_id" ] || break
+done
 [ -n "$draft_id" ] || { echo "::error::the draft $staging isn't among the releases after creating it"; exit 1; }
 size=$(wc -c <"$file" | tr -d ' ')
 line=$(gh api "repos/$REPO/releases/$draft_id/assets?per_page=100" --jq '.[] | [.name, .size, .state] | @tsv')
