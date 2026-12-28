@@ -450,6 +450,26 @@ public sealed class PackageListTests
     }
 
     [TestMethod]
+    public async Task The_app_store_failing_keeps_a_clear_cask_too_but_nothing_is_clear_when_another_source_failed_with_it()
+    {
+        var brew = new ByName("Homebrew", q => q switch
+        {
+            "slack" => [Hit(PackageSourceKind.BrewCask, "slack", "Slack")],
+            "jq" => [Hit(PackageSourceKind.BrewFormula, "jq")],
+            _ => [],
+        });
+        var store = new Answers(new SourceResult(MasSearchSource.SourceName, SearchOutcome.TimedOut, []));
+        var mise = new Answers(new SourceResult("mise", SearchOutcome.Failed, []));
+
+        var cask = await PackageMatcher.MatchAsync(new PackageSearch([brew, store], []), "slack");
+        var both = await PackageMatcher.MatchAsync(new PackageSearch([brew, store, mise], []), "jq");
+
+        (cask.Clear?.Id, cask.Clear?.Ref.Kind, cask.Complete).Should().Be(("slack", (PackageSourceKind?)PackageSourceKind.BrewCask, true));
+        (both.Clear, both.Complete).Should().Be(((PackageHit?)null, false), "mise may have had a different jq");
+        both.Note.Should().Be("App Store timed out, mise failed, so this may not be all and nothing was chosen.");
+    }
+
+    [TestMethod]
     public async Task A_name_too_short_to_search_is_never_complete()
     {
         var brew = new ByName("Homebrew", _ => []);

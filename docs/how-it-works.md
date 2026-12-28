@@ -1216,7 +1216,10 @@ the original is that. Its file is this OS's for the same machines as the origina
 the same rule as a pair's): the shared file's package goes in the shared file, a profile's in that profile's file, whatever
 this machine's profile is. The original stays, and the two are linked (below), so they show as one item. When the repo
 lists the match already, the form says which file has it, and ↵ writes only the link (`RepoActions.LinksOnly`); the same
-when the person picks a listed package in that search. With no match the search opens on `Counterparts.PlainName` (a tap's
+when the person picks a listed package in that search. An App Store app picked in that search is added beside the original
+but not linked (`RepoActions.CanLink`), so the two stay separate items, and one the repo lists already is refused as
+listed, with no link to write. An added one is remembered by its store number (`Counterparts.Key`,
+`mas:497799835:xcode`), so the original isn't counted as left to find. With no match the search opens on `Counterparts.PlainName` (a tap's
 formula by its own name, a WinGet id without its publisher) and says no package is clearly the same app, or that it
 couldn't look; esc there closes the Add screen, since the form was never shown. What the person does while it looks wins:
 a search they open or a package they pick isn't replaced by a late answer.
@@ -1268,7 +1271,8 @@ brew "awscli" # winget: Amazon.AWSCLI
 ```
 
 It's a comment because both files are other tools' and the spec loader refuses keys it doesn't know: `brew bundle`
-ignores it, and every version of HermitCrab still reads the file. `BrewfileParser` reads it into `NativeEntry.Link` with
+ignores it, and every version of HermitCrab still reads the file. Only a `brew` or `cask` line can have one: an App Store
+app (`mas`) can't be linked. `BrewfileParser` reads it into `NativeEntry.Link` with
 `PackageLinks.Read`: a `winget:` token anywhere in the line's comment (after other text, or after a `;`), its id only when
 it's written like a package name (`PackageRef.IsWritable`, at most 128 characters), since the file is untrusted. A `#`
 inside the quotes isn't a comment.

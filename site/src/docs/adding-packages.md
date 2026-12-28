@@ -191,6 +191,8 @@ Windows. The same goes for a WinGet package on a Mac or Linux. Each one can have
   is, linked to the new one so the two show as one item, and nothing is written until `↵`. A wrong match: `/` searches,
   starting from the package's plain name. When the repo lists the match already, the form says which file has it, and
   `↵` writes only the link (`↵ link to cask "firefox"`); the same when you pick a package the repo lists in that search.
+  A Mac App Store app you pick there is added too, but it can't be linked, so the two stay separate items; one the repo
+  lists already is refused, since there's nothing to add.
 - **Nothing found:** the search opens with the plain name typed in (`tursodatabase/tap/turso` is searched as `turso`,
   `Mozilla.Firefox` as `Firefox`), and says no package is clearly the same app: Git for Windows and Homebrew's `git`
   have different homepages, so you pick `git` yourself. When it couldn't look, it says so instead, since that isn't the
@@ -245,6 +247,9 @@ The link is a comment on the Brewfile line, which `brew bundle` ignores and you 
 brew "awscli" # winget: Amazon.AWSCLI
 cask "firefox" # the browser; winget: Mozilla.Firefox
 ```
+
+Only a `brew` or `cask` line can have a link. A Mac App Store app (`mas`) can't be linked, so it and the app's WinGet
+package show as two items.
 
 A comment already on the line stays: the link goes after it, behind a `;`. HermitCrab writes a link only when you've
 said the two are the same app: adding a package with its other OS's pair, `↵` then `e` on another OS's package, or `e`
