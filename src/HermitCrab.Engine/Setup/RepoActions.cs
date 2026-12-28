@@ -670,14 +670,14 @@ public sealed partial class RepoActions(Workspace workspace)
     public IPackagePairs NewPackagePairing(PackageSearch? search = null) => PackagePairing.For(workspace, search);
 
     /// <summary>The OS <paramref name="package"/> is for when it isn't this machine's: <c>Windows</c> for a WinGet
-    /// package off Windows, <c>macOS</c> for a cask off a Mac, <c>macOS and Linux</c> for a formula on Windows; null
-    /// when it installs here.</summary>
+    /// package off Windows, <c>macOS</c> for a cask or an App Store app off a Mac, <c>macOS and Linux</c> for a formula
+    /// on Windows; null when it installs here.</summary>
     public string? OtherOs(PackageRef package) => OtherOs(package, TargetOs);
 
     private static string? OtherOs(PackageRef package, TargetOs os) => package.Kind switch
     {
         PackageSourceKind.Winget when os != TargetOs.Windows => "Windows",
-        PackageSourceKind.BrewCask when os != TargetOs.MacOS => "macOS",
+        PackageSourceKind.BrewCask or PackageSourceKind.MasApp when os != TargetOs.MacOS => "macOS",
         PackageSourceKind.BrewFormula when os == TargetOs.Windows => "macOS and Linux",
         _ => null,
     };
@@ -835,10 +835,12 @@ public sealed partial class RepoActions(Workspace workspace)
     }
 
     /// <summary>What adding <paramref name="package"/> writes, as its file has it: <c>brew "ripgrep"</c>,
-    /// <c>cask "firefox"</c>, <c>ripgrep = "latest"</c>, or a WinGet package's id and the source it's written with.</summary>
+    /// <c>cask "firefox"</c>, <c>mas "Xcode", id: 497799835</c>, <c>ripgrep = "latest"</c>, or a WinGet package's id and
+    /// the source it's written with.</summary>
     public static string PackageEntry(PackageRef package, string? version = null) => package.Kind switch
     {
-        PackageSourceKind.BrewFormula or PackageSourceKind.BrewCask => $"{package.BrewfileWord} \"{package.Id}\"",
+        PackageSourceKind.BrewFormula or PackageSourceKind.BrewCask or PackageSourceKind.MasApp =>
+            $"{package.BrewfileWord} \"{package.Id}\"{package.BrewfileOptions}",
         PackageSourceKind.Winget => $"{package.Id} (from winget)",
         _ => $"{package.Id} = \"{(string.IsNullOrWhiteSpace(version) ? "latest" : version.Trim())}\"",
     };
@@ -899,6 +901,13 @@ public sealed partial class RepoActions(Workspace workspace)
                 return new SetupResult(refused);
             }
 
+            // Only an App Store app's name can have a space, and an item in hermitcrab.yaml can't.
+            if (!LinksOnly(addition) && addition.Package.Id.Any(char.IsWhiteSpace)
+                && (!string.IsNullOrWhiteSpace(addition.Note) || addition.Stage is not null || addition.Recipe is not null))
+            {
+                return new SetupResult($"{addition.Package.Id} has a space in its name, which an item in {SpecLoader.FileName} can't have, so it can't have a {ItemParts(!string.IsNullOrWhiteSpace(addition.Note), addition.Stage is not null, addition.Recipe is not null)}. Add it without one.");
+            }
+
             var version = string.IsNullOrWhiteSpace(addition.Version) ? "latest" : addition.Version.Trim();
             if (addition.Package.Ref.Backend == PackageBackend.Mise && !MiseVersion().IsMatch(version))
             {
@@ -952,7 +961,9 @@ public sealed partial class RepoActions(Workspace workspace)
                 // never a mise tool's or an id in another case), and it names none already: one it names stays.
                 if (addition.Recipe is { } wanted)
                 {
-                    var subtype = existing.Backend == package.Ref.Backend && package.Ref.Kind == PackageSourceKind.BrewCask ? "cask" : null;
+                    var subtype = existing.Backend == package.Ref.Backend && package.Ref.Kind is PackageSourceKind.BrewCask or PackageSourceKind.MasApp
+                        ? package.Ref.BrewfileWord
+                        : null;
                     if (existing.Kind != ItemKind.Package)
                     {
                         recipesLeftOut.Add($"{SpecLoader.FileName} already has an item called {existing.Id} that isn't a package, so the {wanted} recipe wasn't written on it.");
@@ -1023,8 +1034,8 @@ public sealed partial class RepoActions(Workspace workspace)
             var also = new List<string>();
             var problem = package.Ref.Kind switch
             {
-                PackageSourceKind.BrewFormula or PackageSourceKind.BrewCask =>
-                    await AddBrewEntryAsync(package.Ref.BrewfileWord!, id, destination.File, writes, written, required: true, ct).ConfigureAwait(false),
+                PackageSourceKind.BrewFormula or PackageSourceKind.BrewCask or PackageSourceKind.MasApp =>
+                    await AddBrewEntryAsync(package.Ref.BrewfileWord!, id, destination.File, writes, written, required: true, ct, package.Ref.BrewfileOptions).ConfigureAwait(false),
                 PackageSourceKind.Winget =>
                     await AddWingetPackageAsync(id, writes, written, required: true, ct, destination.File).ConfigureAwait(false),
                 _ => await AddMiseToolAsync(id, versions[i], writes, written, ct, miseSource).ConfigureAwait(false)
@@ -1178,10 +1189,10 @@ public sealed partial class RepoActions(Workspace workspace)
         LibraryText.Join([.. new[] { note ? "note" : null, stage ? "stage" : null, recipe ? "recipe" : null }.OfType<string>()]) is { Length: > 0 } parts ? parts : "note";
 
 
-    // The os: an add writes on a package's item: a staged cask is macOS's, since Homebrew runs on Linux too but casks
-    // don't install there, and setup would stop at the stage. Null for none.
+    // The os: an add writes on a package's item: a staged cask or App Store app is macOS's, since Homebrew runs on Linux
+    // too but those don't install there, and setup would stop at the stage. Null for none.
     private static TargetOs? PackageOs(PackageAddition addition) =>
-        addition.Stage is not null && addition.Package.Ref.Kind == PackageSourceKind.BrewCask ? TargetOs.MacOS : null;
+        addition.Stage is not null && addition.Package.Ref.Kind is PackageSourceKind.BrewCask or PackageSourceKind.MasApp ? TargetOs.MacOS : null;
 
     // Setup takes a stage's packages out of the whole file, which a conditional or multi-line Brewfile, or a WinGet
     // dependency, can stop. Found now rather than halfway through setting up a machine.
@@ -1476,14 +1487,16 @@ public sealed partial class RepoActions(Workspace workspace)
     private Task<string?> AddBrewFormulaAsync(string formula, List<(string, string)> writes, List<string> also, bool required, CancellationToken ct) =>
         AddBrewEntryAsync("brew", formula, Workspace.BrewfileName, writes, also, required, ct);
 
-    // A `brew` or `cask` line at the end of the Brewfile or a profile's Brewfile.<profile>, unless that file lists it
-    // already as that kind. A file the repo hasn't got is created when it's needed (required), with what makes chezmoi
-    // run it: the install script and the ignore lines. A profile's file needs no shared one beside it, since the
-    // install script runs only the files the repo has, unless the repo's script is an older one that reads the shared
-    // file whatever: then it's refused, as PackageDestinationsAsync doesn't offer it.
-    private async Task<string?> AddBrewEntryAsync(string word, string name, string file, List<(string, string)> writes, List<string> also, bool required, CancellationToken ct)
+    // A `brew`, `cask` or `mas` line at the end of the Brewfile or a profile's Brewfile.<profile>, unless that file lists
+    // it already as that kind; options follow the name (an App Store app's `, id: 497799835`). A file the repo hasn't got
+    // is created when it's needed (required), with what makes chezmoi run it: the install script and the ignore lines. A
+    // profile's file needs no shared one beside it, since the install script runs only the files the repo has, unless
+    // the repo's script is an older one that reads the shared file whatever: then it's refused, as
+    // PackageDestinationsAsync doesn't offer it.
+    private async Task<string?> AddBrewEntryAsync(
+        string word, string name, string file, List<(string, string)> writes, List<string> also, bool required, CancellationToken ct, string options = "")
     {
-        var entry = $"{word} \"{name}\"";
+        var entry = $"{word} \"{name}\"{options}";
         var label = file == Workspace.BrewfileName ? "the Brewfile" : file;
         if (file != Workspace.BrewfileName && await NeedsSharedFileAsync(PackageBackend.Brew, writes, ct).ConfigureAwait(false))
         {

@@ -45,8 +45,9 @@ public sealed class PackageSearch
 
     public IReadOnlyList<IPackageSource> Sources { get; }
 
-    /// <summary>The sources for this machine: Homebrew (formulae everywhere it runs, casks on a Mac) and mise on macOS
-    /// and Linux; WinGet and mise on Windows. A backend turned off in Settings isn't searched either.</summary>
+    /// <summary>The sources for this machine: Homebrew (formulae everywhere it runs, casks on a Mac), the App Store on a
+    /// Mac, whose apps go in the Brewfile too, and mise on macOS and Linux; WinGet and mise on Windows. A backend turned
+    /// off in Settings isn't searched either.</summary>
     public static PackageSearch For(Workspace workspace, IIndexDownloader? downloader = null, TimeProvider? clock = null)
     {
         var context = workspace.Context;
@@ -60,6 +61,10 @@ public sealed class PackageSearch
         if (target.Os != TargetOs.Windows && !context.DisabledBackends.Contains("brew"))
         {
             sources.Add(new BrewSearchSource(context.Transport, target, downloader ?? HttpIndexDownloader.Shared, clock ?? TimeProvider.System));
+            if (target.Os == TargetOs.MacOS)
+            {
+                sources.Add(new MasSearchSource(context.Transport));
+            }
         }
 
         if (!context.DisabledBackends.Contains("mise"))

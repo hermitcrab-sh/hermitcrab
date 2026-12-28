@@ -86,6 +86,16 @@ public sealed class RecipeOfferTests
     }
 
     [TestMethod]
+    public void An_app_store_app_is_for_macos_only_so_a_recipe_with_its_mac_entry_is_offered_for_it()
+    {
+        var app = new Recipe("app", 1, "App", "Set up.", [new RecipePackage("macos", "brew", "Xcode", ["exit 0"])]);
+        var library = With(app);
+
+        RecipeMatch.For(new PackageRef(PackageSourceKind.MasApp, "Xcode") { AppStoreId = 497799835 }, library: library)!.Ref.Should().Be(app.Ref);
+        RecipeMatch.For(new PackageRef(PackageSourceKind.BrewFormula, "Xcode"), library: library).Should().BeNull("a formula installs on Linux too");
+    }
+
+    [TestMethod]
     public void A_formula_limited_to_the_os_the_recipe_has_it_for_is_offered_it()
     {
         RecipeMatch.For(new PackageRef(PackageSourceKind.BrewFormula, "tailscale-app"), TargetOs.MacOS)!.Ref.Should().Be(V1.Ref);

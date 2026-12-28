@@ -14,6 +14,9 @@ internal static class ToolLocator
     public static IReadOnlyList<string> Brew { get; } =
         ["brew", "/opt/homebrew/bin/brew", "/usr/local/bin/brew", "/home/linuxbrew/.linuxbrew/bin/brew"];
 
+    /// <summary>mas, the Mac App Store's command line, comes from Homebrew.</summary>
+    public static IReadOnlyList<string> Mas { get; } = ["mas", "/opt/homebrew/bin/mas", "/usr/local/bin/mas"];
+
     public static IReadOnlyList<string> Chezmoi(TargetInfo target) => target.Os == TargetOs.Windows
         ? ["chezmoi"]
         : ["chezmoi", "/opt/homebrew/bin/chezmoi", "/usr/local/bin/chezmoi",

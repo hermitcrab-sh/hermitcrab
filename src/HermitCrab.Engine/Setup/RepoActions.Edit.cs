@@ -693,8 +693,9 @@ public sealed partial class RepoActions
     {
         var entry = item.InSpec ? SpecEntry(spec, item.Id) : null;
         var backend = item.Item.Backend ?? PackageBackend.Brew;
-        // Homebrew runs on Linux too, but casks don't install there, and setup would stop at the stage (as an add has it).
-        if (stageChanged && stage is not null && os.Count == 0 && item.Native?.Subtype == "cask")
+        // Homebrew runs on Linux too, but casks and App Store apps don't install there, and setup would stop at the stage
+        // (as an add has it).
+        if (stageChanged && stage is not null && os.Count == 0 && item.Native?.Subtype is "cask" or "mas")
         {
             os = [TargetOs.MacOS];
         }
@@ -1403,10 +1404,16 @@ public sealed partial class RepoActions
         return run.Ok && run.Stdout.Trim() is { Length: > 0 } path ? Relative(path) : null;
     }
 
-    // The package as its line has it: a formula, a cask, or a WinGet package.
+    // The package as its line has it: a formula, a cask, an App Store app, or a WinGet package. Only its backend and id
+    // are read (where it can go, and whether its file can be staged), so an app's store number isn't needed.
     private static PackageRef? Ref(CatalogItem item) => item.Native is not { } native ? null : item.Item.Backend switch
     {
-        PackageBackend.Brew => new PackageRef(native.Subtype == "cask" ? PackageSourceKind.BrewCask : PackageSourceKind.BrewFormula, native.Id),
+        PackageBackend.Brew => new PackageRef(native.Subtype switch
+        {
+            "cask" => PackageSourceKind.BrewCask,
+            "mas" => PackageSourceKind.MasApp,
+            _ => PackageSourceKind.BrewFormula,
+        }, native.Id),
         PackageBackend.Winget => new PackageRef(PackageSourceKind.Winget, native.Id),
         _ => null,
     };

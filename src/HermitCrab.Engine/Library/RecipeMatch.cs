@@ -24,7 +24,7 @@ public static class RecipeMatch
     /// <summary>The OSes a package found by a search is for, as an add writes it: <paramref name="limit"/> when the add
     /// limits it (a staged cask is <c>os: macos</c>), else every OS its package manager installs it on.</summary>
     public static IReadOnlyList<TargetOs> OsesOf(PackageRef package, TargetOs? limit = null) =>
-        limit is { } only ? [only] : OwnOs(package.Backend, package.Kind == PackageSourceKind.BrewCask ? "cask" : null);
+        limit is { } only ? [only] : OwnOs(package.Backend, package.Kind is PackageSourceKind.BrewCask or PackageSourceKind.MasApp ? package.BrewfileWord : null);
 
     /// <summary>The OSes a package item in the repo is for: those its package manager installs it on, as its
     /// <c>os:</c> list limits them.</summary>

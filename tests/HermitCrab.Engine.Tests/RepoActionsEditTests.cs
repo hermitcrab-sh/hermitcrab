@@ -167,6 +167,22 @@ public sealed class RepoActionsEditTests
     }
 
     [TestMethod]
+    [DataRow("cask \"firefox\"\n", "firefox")]
+    [DataRow("mas \"Xcode\", id: 497799835\n", "Xcode")]
+    public async Task Staging_a_cask_or_app_store_app_makes_it_macos_only_since_linux_would_stop_at_it(string line, string id)
+    {
+        var transport = Repo().WithFile(Brewfile, line);
+        var editor = await Open(transport, id);
+
+        await Save(transport, editor, editor.Current with { Stage = 20 });
+
+        var item = Item(transport, id);
+        item.Stage.Should().Be(20);
+        item.Os.Should().Equal(TargetOs.MacOS);
+        transport.Files[Brewfile].Should().Be(line);
+    }
+
+    [TestMethod]
     public async Task A_stage_of_zero_is_refused_and_nothing_is_written()
     {
         var transport = Repo().WithFile(Brewfile, "brew \"jq\"\n");

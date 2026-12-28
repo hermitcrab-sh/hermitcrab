@@ -11,6 +11,10 @@ public enum PackageSourceKind
     BrewCask,
     Winget,
     Mise,
+
+    /// <summary>A Mac App Store app, which a Brewfile lists as <c>mas "Xcode", id: 497799835</c> and Homebrew installs
+    /// with mas.</summary>
+    MasApp,
 }
 
 /// <summary>
@@ -19,11 +23,16 @@ public enum PackageSourceKind
 /// <c>Mozilla.Firefox</c>) is a list of these added as one item, so nothing here assumes there's only one.
 /// </summary>
 /// <param name="Kind">The package manager and kind.</param>
-/// <param name="Id">The name its file uses: <c>ripgrep</c>, <c>firefox</c>, <c>Mozilla.Firefox</c>, <c>npm:prettier</c>.</param>
+/// <param name="Id">The name its file uses: <c>ripgrep</c>, <c>firefox</c>, <c>Mozilla.Firefox</c>, <c>npm:prettier</c>,
+/// an App Store app's name (<c>Xcode</c>).</param>
 public sealed partial record PackageRef(PackageSourceKind Kind, string Id)
 {
     /// <summary>WinGet's source for the package (<c>winget</c>, <c>msstore</c>); null for the others.</summary>
     public string? Channel { get; init; }
+
+    /// <summary>An App Store app's number in the store (<c>497799835</c> for Xcode), which its Brewfile line installs it
+    /// by; null for the others.</summary>
+    public long? AppStoreId { get; init; }
 
     /// <summary>A WinGet package from a source other than <c>winget</c>'s: the Microsoft Store, or one a company adds.
     /// The WinGet configuration installs from <c>winget</c>'s only, so none of these can be added
@@ -33,45 +42,57 @@ public sealed partial record PackageRef(PackageSourceKind Kind, string Id)
 
     public PackageBackend Backend => Kind switch
     {
-        PackageSourceKind.BrewFormula or PackageSourceKind.BrewCask => PackageBackend.Brew,
+        PackageSourceKind.BrewFormula or PackageSourceKind.BrewCask or PackageSourceKind.MasApp => PackageBackend.Brew,
         PackageSourceKind.Winget => PackageBackend.Winget,
         _ => PackageBackend.Mise,
     };
 
-    /// <summary>The Brewfile's word for it (<c>brew</c> or <c>cask</c>); null for the others.</summary>
+    /// <summary>The Brewfile's word for it (<c>brew</c>, <c>cask</c> or <c>mas</c>); null for the others.</summary>
     public string? BrewfileWord => Kind switch
     {
         PackageSourceKind.BrewFormula => "brew",
         PackageSourceKind.BrewCask => "cask",
+        PackageSourceKind.MasApp => "mas",
         _ => null,
     };
 
-    /// <summary>The source in a word, for a column of results: formula, cask, winget or msstore, mise.</summary>
+    /// <summary>What follows the name on its Brewfile line: <c>, id: 497799835</c> for an App Store app, which is
+    /// installed by its number; empty for the others.</summary>
+    public string BrewfileOptions => Kind == PackageSourceKind.MasApp && AppStoreId is { } id
+        ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $", id: {id}")
+        : "";
+
+    /// <summary>The source in a word, for a column of results: formula, cask, mas, winget or msstore, mise.</summary>
     public string KindLabel => Kind switch
     {
         PackageSourceKind.BrewFormula => "formula",
         PackageSourceKind.BrewCask => "cask",
+        PackageSourceKind.MasApp => "mas",
         PackageSourceKind.Winget => Channel ?? "winget",
         _ => "mise",
     };
 
-    /// <summary>How the results name the source: "Homebrew formula", "WinGet", "mise".</summary>
+    /// <summary>How the results name the source: "Homebrew formula", "Mac App Store", "WinGet", "mise".</summary>
     public string SourceLabel => Describe(Kind);
 
     public static string Describe(PackageSourceKind kind) => kind switch
     {
         PackageSourceKind.BrewFormula => "Homebrew formula",
         PackageSourceKind.BrewCask => "Homebrew cask",
+        PackageSourceKind.MasApp => "Mac App Store",
         PackageSourceKind.Winget => "WinGet",
         _ => "mise",
     };
 
     /// <summary>The id can be written into its file as it is. A Brewfile is Ruby and the WinGet configuration YAML, so a
     /// name from an index that isn't a plain package name (a quote, a space, a line break) is refused rather than
-    /// quoted: no package manager names its packages that way.</summary>
+    /// quoted: no package manager names its packages that way. An App Store app is the exception, named as a person
+    /// names it ("Microsoft Word"): its name goes in a Ruby string as it is, so one that would end the string or start
+    /// code in it (a quote, a backslash, a <c>#</c>) is refused, and so is one with no store number to install it by.</summary>
     public bool IsWritable => Kind switch
     {
         PackageSourceKind.BrewFormula or PackageSourceKind.BrewCask => BrewName().IsMatch(Id),
+        PackageSourceKind.MasApp => AppStoreId is > 0 && AppName().IsMatch(Id),
         PackageSourceKind.Winget => WingetId().IsMatch(Id) && (Channel is null || WingetId().IsMatch(Channel)),
         _ => MiseName().IsMatch(Id),
     };
@@ -79,6 +100,11 @@ public sealed partial record PackageRef(PackageSourceKind Kind, string Id)
     // Homebrew: core names and tap names (user/tap/name), with @ for versions and + for c++ and the like.
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9@+._-]*(/[A-Za-z0-9][A-Za-z0-9@+._-]*){0,2}$")]
     private static partial Regex BrewName();
+
+    // An App Store app's name: printable, not starting or ending with a space, and nothing that ends a Ruby double-quoted
+    // string or interpolates in it.
+    [GeneratedRegex(@"^[^\s""\\#\p{C}](?:[^""\\#\p{C}\r\n\t]*[^\s""\\#\p{C}])?$")]
+    private static partial Regex AppName();
 
     // WinGet: Publisher.Package and msstore's product ids.
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._+-]*$")]
