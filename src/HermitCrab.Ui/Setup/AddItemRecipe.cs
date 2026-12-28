@@ -32,8 +32,8 @@ public sealed partial class AddItemViewModel
     [NotifyPropertyChangedFor(nameof(Title), nameof(ShowsForm))]
     private bool _isShowingRecipe;
 
-    /// <summary>The row shows: a package with a recipe, and not one that ↵ only links.</summary>
-    public bool ShowsRecipe => IsPackage && Recipe is not null && (IsEditing || Package is not null && !LinksOnly);
+    /// <summary>The row shows: a package with a recipe, and not one that ↵ only links or remembers.</summary>
+    public bool ShowsRecipe => IsPackage && Recipe is not null && (IsEditing || Package is not null && !LinksOnly && !RemembersOnly);
 
     /// <summary><c>Use the Tailscale recipe (tailscale@1) to check its setup</c>.</summary>
     public string? RecipeHeading => Recipe is { } recipe ? $"Use the {Text.Line(recipe.Title)} recipe ({recipe.Ref}) to check its setup" : null;

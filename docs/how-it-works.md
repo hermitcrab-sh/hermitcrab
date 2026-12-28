@@ -1067,7 +1067,7 @@ mention Firefox.
 - an App Store app: `mas "Xcode", id: 497799835` at the end of the Brewfile, which `brew bundle` installs with mas
   (installing mas first when it isn't there). Its name goes in the line as the store has it, so a name with a quote, a
   backslash or a `#` is refused. Its item in `hermitcrab.yaml`, when it has one, has the same name as its id, spaces and
-  all (`id: 1Password for Safari`). A staged one is `os: macos`, as a staged cask is;
+  all (`id: 1Password for Safari`). A staged one is `os: macos`, as a staged cask is, and so is one with a recipe;
 - a WinGet package: a `WinGetPackage` resource in `configuration.dsc.yaml`, from the `winget` source, indented
   as the others are;
 - a mise tool: `ripgrep = "latest"` (or the version typed) under `[tools]` in mise's config, in its source as chezmoi names
@@ -1217,9 +1217,10 @@ the same rule as a pair's): the shared file's package goes in the shared file, a
 this machine's profile is. The original stays, and the two are linked (below), so they show as one item. When the repo
 lists the match already, the form says which file has it, and ↵ writes only the link (`RepoActions.LinksOnly`); the same
 when the person picks a listed package in that search. An App Store app picked in that search is added beside the original
-but not linked (`RepoActions.CanLink`), so the two stay separate items, and one the repo lists already is refused as
-listed, with no link to write. An added one is remembered by its store number (`Counterparts.Key`,
-`mas:497799835:xcode`), so the original isn't counted as left to find. With no match the search opens on `Counterparts.PlainName` (a tap's
+but not linked (`RepoActions.CanLink`), so the two stay separate items. One the repo lists already has no link to write:
+↵ only remembers it (`AddItemViewModel.RemembersOnly`), as `a` does in the review of them all, and nothing in the repo
+changes. Either way it's kept by its store number (`Counterparts.Key`, `mas:497799835:xcode`), so the original isn't
+counted as left to find. With no match the search opens on `Counterparts.PlainName` (a tap's
 formula by its own name, a WinGet id without its publisher) and says no package is clearly the same app, or that it
 couldn't look; esc there closes the Add screen, since the form was never shown. What the person does while it looks wins:
 a search they open or a package they pick isn't replaced by a late answer.

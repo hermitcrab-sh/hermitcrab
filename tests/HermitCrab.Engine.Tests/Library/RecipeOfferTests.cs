@@ -108,8 +108,28 @@ public sealed class RecipeOfferTests
 
         result.Problem.Should().BeNull();
         result.Summary.Should().NotContain("isn't for it");
-        Item(transport, "Xcode").Should().BeEquivalentTo(new { Recipe = (LibraryRef?)app.Ref, Note = "IDE" });
+        Item(transport, "Xcode").Should().BeEquivalentTo(new { Recipe = (LibraryRef?)app.Ref, Note = "IDE", Os = new[] { TargetOs.MacOS } });
         transport.Files[Brewfile].Should().Be("brew \"git\"\nmas \"Xcode\", id: 497799835\n");
+    }
+
+    [TestMethod]
+    public async Task An_app_store_app_with_its_recipe_is_macos_only_so_linux_never_shows_it_as_check_failed()
+    {
+        const string app = "1Password for Safari";
+        var recipe = new LibraryRef("1password-safari", 1);
+        var hit = new PackageHit(new PackageRef(PackageSourceKind.MasApp, app) { AppStoreId = 1569813296 }, app);
+        var added = Repo();
+        await Load(added).Actions.AddPackagesAsync([new PackageAddition(hit, new PackageDestination("Brewfile", null)) { Recipe = recipe }]);
+
+        var edited = Repo().WithFile(Brewfile, "mas \"1Password for Safari\", id: 1569813296\n");
+        var (actions, items) = Load(edited);
+        var editor = await actions.BeginEditAsync(items.Single(i => i.Id == app));
+        (await editor.SaveAsync(await editor.PlanAsync(editor.Current with { Recipe = recipe }))).Problem.Should().BeNull();
+
+        foreach (var transport in new[] { added, edited })
+        {
+            Item(transport, app).Should().BeEquivalentTo(new { Recipe = (LibraryRef?)recipe, Os = new[] { TargetOs.MacOS } });
+        }
     }
 
     [TestMethod]

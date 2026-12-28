@@ -62,7 +62,7 @@ mention Firefox.
 - an App Store app: `mas "Xcode", id: 497799835` at the end of the Brewfile, which `brew bundle` installs with mas
   (installing mas first when it isn't there). Its name goes in the line as the store has it, so a name with a quote, a
   backslash or a `#` is refused. Its item in `hermitcrab.yaml`, when it has one, has the same name as its id, spaces and
-  all (`id: 1Password for Safari`). A staged one is `os: macos`, as a staged cask is;
+  all (`id: 1Password for Safari`). A staged one is `os: macos`, as a staged cask is, and so is one with a recipe;
 - a WinGet package: a `WinGetPackage` resource in `configuration.dsc.yaml`, from the `winget` source, indented
   as the others are;
 - a mise tool: `ripgrep = "latest"` (or the version typed) under `[tools]` in mise's config, in its source as chezmoi names
@@ -191,8 +191,8 @@ Windows. The same goes for a WinGet package on a Mac or Linux. Each one can have
   is, linked to the new one so the two show as one item, and nothing is written until `↵`. A wrong match: `/` searches,
   starting from the package's plain name. When the repo lists the match already, the form says which file has it, and
   `↵` writes only the link (`↵ link to cask "firefox"`); the same when you pick a package the repo lists in that search.
-  A Mac App Store app you pick there is added too, but it can't be linked, so the two stay separate items; one the repo
-  lists already is refused, since there's nothing to add.
+  A Mac App Store app you pick there is added too, but it can't be linked, so the two stay separate items. When the
+  repo lists it already, `↵` only remembers that it's this package's Mac version, so nothing looks for one again.
 - **Nothing found:** the search opens with the plain name typed in (`tursodatabase/tap/turso` is searched as `turso`,
   `Mozilla.Firefox` as `Firefox`), and says no package is clearly the same app: Git for Windows and Homebrew's `git`
   have different homepages, so you pick `git` yourself. When it couldn't look, it says so instead, since that isn't the

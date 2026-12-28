@@ -976,7 +976,14 @@ public sealed partial class RepoActions(Workspace workspace)
                     }
                     else
                     {
-                        var (withRecipe, problem) = WithKeys(yaml, existing, [("recipe", wanted.ToString())], existing with { Recipe = wanted });
+                        IReadOnlyList<TargetOs> os = existing.Os.Count == 0 && package.Ref.Kind == PackageSourceKind.MasApp ? [TargetOs.MacOS] : existing.Os;
+                        var keys = new List<(string Key, string? Value)> { ("recipe", wanted.ToString()) };
+                        if (os.Count != existing.Os.Count)
+                        {
+                            keys.Insert(0, ("os", Counterparts.OsText(os)));
+                        }
+
+                        var (withRecipe, problem) = WithKeys(yaml, existing, keys, existing with { Recipe = wanted, Os = os });
                         if (problem is not null)
                         {
                             return new SetupResult(problem);
@@ -1183,9 +1190,14 @@ public sealed partial class RepoActions(Workspace workspace)
 
 
     // The os: an add writes on a package's item: a staged cask or App Store app is macOS's, since Homebrew runs on Linux
-    // too but those don't install there, and setup would stop at the stage. Null for none.
-    private static TargetOs? PackageOs(PackageAddition addition) =>
-        addition.Stage is not null && addition.Package.Ref.Kind is PackageSourceKind.BrewCask or PackageSourceKind.MasApp ? TargetOs.MacOS : null;
+    // too but those don't install there, and setup would stop at the stage. So is an App Store app with a recipe, which
+    // has nothing for Linux and would show as check failed there. Null for none.
+    private static TargetOs? PackageOs(PackageAddition addition) => addition.Package.Ref.Kind switch
+    {
+        PackageSourceKind.MasApp when addition.Stage is not null || addition.Recipe is not null => TargetOs.MacOS,
+        PackageSourceKind.BrewCask when addition.Stage is not null => TargetOs.MacOS,
+        _ => null,
+    };
 
     // Setup takes a stage's packages out of the whole file, which a conditional or multi-line Brewfile, or a WinGet
     // dependency, can stop. Found now rather than halfway through setting up a machine.

@@ -694,8 +694,9 @@ public sealed partial class RepoActions
         var entry = item.InSpec ? SpecEntry(spec, item.Id) : null;
         var backend = item.Item.Backend ?? PackageBackend.Brew;
         // Homebrew runs on Linux too, but casks and App Store apps don't install there, and setup would stop at the stage
-        // (as an add has it).
-        if (stageChanged && stage is not null && os.Count == 0 && item.Native?.Subtype is "cask" or "mas")
+        // (as an add has it). An App Store app's recipe has nothing for Linux either, and would show as check failed there.
+        if (os.Count == 0 && (stageChanged && stage is not null && item.Native?.Subtype is "cask" or "mas"
+            || recipe is { Changed: true, To: not null } && item.Native?.Subtype == "mas"))
         {
             os = [TargetOs.MacOS];
         }

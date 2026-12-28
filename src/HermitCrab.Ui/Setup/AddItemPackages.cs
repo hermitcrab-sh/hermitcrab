@@ -135,7 +135,7 @@ public sealed partial class AddItemViewModel
 
     /// <summary>What ↵ will write, and where. With the pair on, both, each with the note and stage: the pair is the
     /// same app, and stage numbers order every OS's setup alike.</summary>
-    public string? PackageWrites => LinkOnlyWrites ?? (Package is { } hit && Destination?.Value is PackageDestination where
+    public string? PackageWrites => LinkOnlyWrites ?? RememberOnlyWrites ?? (Package is { } hit && Destination?.Value is PackageDestination where
         ? (AddsPair && Pair is { } pair
             ? $"Writes {RepoActions.PackageEntry(hit.Ref, Version)} to {where.File} and {pair.Writes}{PairItemWrites(hit)}."
             : $"Writes {RepoActions.PackageEntry(hit.Ref, Version)} to {where.File}{(HasItemParts ? $", and its {ItemParts} to {SpecLoader.FileName}" : "")}.")
@@ -523,6 +523,7 @@ public sealed partial class AddItemViewModel
         IsSearchingPackages = false;
         OnPropertyChanged(nameof(ShowsDestinations));
         OnPropertyChanged(nameof(ShowsCounterpart));
+        OnPropertyChanged(nameof(CounterpartFor));
         OnPropertyChanged(nameof(CounterpartDetail));
         OnPropertyChanged(nameof(CounterpartWhy));
         Focus = AddItemField.Note;
@@ -540,8 +541,9 @@ public sealed partial class AddItemViewModel
 
     // What stops the package going where the For row says: listed there already (another profile's listing doesn't),
     // or a WinGet package the configuration can't take.
-    // A listed package e found for another OS's isn't refused: ↵ links the two (LinksOnly).
-    private string? PackageProblem() => Package is { } hit && Destination?.Value is PackageDestination where && !LinksOnly
+    // A listed package e found for another OS's isn't refused: ↵ links the two (LinksOnly), or remembers them when they
+    // can't be linked (RemembersOnly).
+    private string? PackageProblem() => Package is { } hit && Destination?.Value is PackageDestination where && !LinksOnly && !RemembersOnly
         ? _actions.AlreadyListed(hit, where) ?? RepoActions.WingetRefusal(hit.Ref)
         : null;
 
@@ -565,6 +567,12 @@ public sealed partial class AddItemViewModel
         {
             SearchPackages();
             return null;
+        }
+
+        if (RemembersOnly && Original is { } known)
+        {
+            await _actions.CounterpartCache.SaveAsync([(known.Package, hit.Ref)]);
+            return new SetupResult(null, $"{_actions.AlreadyListed(hit, where)!.TrimEnd('.')}, and is remembered as {known.Entry}'s {ThisOs} version.");
         }
 
         var package = Addition(hit, where, stage) with { Recipe = RecipeForAdd };

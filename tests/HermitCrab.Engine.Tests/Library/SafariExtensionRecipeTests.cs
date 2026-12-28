@@ -62,9 +62,17 @@ public sealed class SafariExtensionRecipeTests
     }
 
     [TestMethod]
-    public async Task When_macos_keeps_the_terminal_out_of_safaris_folder_it_says_so_and_never_says_its_set_up()
+    [DataRow("1Password for Safari", OnePassword, "Operation not permitted")]
+    [DataRow("Kagi for Safari", Kagi, "Operation not permitted")]
+    [DataRow("Save to Raindrop.io", Raindrop, "Operation not permitted")]
+    [DataRow("Simplify for Gmail", Simplify, "Operation not permitted")]
+    [DataRow("1Password for Safari", OnePassword, "Permission denied")]
+    [DataRow("Kagi for Safari", Kagi, "Permission denied")]
+    [DataRow("Save to Raindrop.io", Raindrop, "Permission denied")]
+    [DataRow("Simplify for Gmail", Simplify, "Permission denied")]
+    public async Task When_macos_keeps_the_terminal_out_of_safaris_folder_it_says_so_and_never_says_its_set_up(string app, string extension, string error)
     {
-        var result = await CheckAsync("1Password for Safari", List((OnePassword, true)), readable: false);
+        var result = await CheckAsync(app, List((extension, true)), blocked: error);
 
         Verdict(result).Should().Be((ItemState.Manual,
             "Installed. macOS won't let this terminal see Safari's extensions. Allow it in System Settings › Privacy & Security › Full Disk Access."));
@@ -78,7 +86,7 @@ public sealed class SafariExtensionRecipeTests
         + "</dict>\n</plist>\n";
 
     // Runs the recipe's own check in /bin/sh, with a home folder of its own holding Safari's list of extensions.
-    private static async Task<ItemResult> CheckAsync(string app, string? list, bool readable = true)
+    private static async Task<ItemResult> CheckAsync(string app, string? list, string? blocked = null)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -97,28 +105,36 @@ public sealed class SafariExtensionRecipeTests
                 await File.WriteAllTextAsync(file, list);
             }
 
-            var path = Environment.GetEnvironmentVariable("PATH");
             if (!OperatingSystem.IsMacOS())
             {
-                var plutil = Path.Combine(home, "plutil");
-                await File.WriteAllTextAsync(plutil, StandInPlutil);
-                Mode(plutil, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-                path = $"{home}:{path}";
+                await StandInAsync(home, "plutil", StandInPlutil);
             }
 
-            if (!readable)
+            if (blocked is not null)
             {
+                // No one can read it, so plutil can't either. macOS's privacy settings say it in words chmod never gives.
                 Mode(file, UnixFileMode.None);
+                await StandInAsync(home, "cat", $"#!/bin/sh\necho \"cat: $1: {blocked}\" >&2\nexit 1\n");
             }
+
+            var path = $"{home}:{Environment.GetEnvironmentVariable("PATH")}";
 
             var transport = new FakeTransport().Expect(c => c.Executable == "/bin/sh", c => local.RunAsync(c with
             {
                 WorkingDirectory = null,
-                Environment = new Dictionary<string, string> { ["HOME"] = home, ["PATH"] = path! },
+                Environment = new Dictionary<string, string> { ["HOME"] = home, ["PATH"] = path },
             }).GetAwaiter().GetResult());
             transport.Target = transport.Target with { Os = TargetOs.MacOS };
             return await Checker.CheckSetupAsync(new ItemResult(item, ItemState.Ok, "Installed."), Context(transport), default);
         });
+    }
+
+    // A program of the test's own, first on the check's PATH.
+    private static async Task StandInAsync(string folder, string name, string script)
+    {
+        var path = Path.Combine(folder, name);
+        await File.WriteAllTextAsync(path, script);
+        Mode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
 
     private static void Mode(string path, UnixFileMode mode)

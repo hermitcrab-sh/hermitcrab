@@ -370,6 +370,33 @@ public sealed class AddItemCounterpartTests
         rig.File("configuration.dsc.yaml").Should().Be(GitOnly);
     }
 
+    /// <summary>An App Store app can't be linked, so picking one the repo lists changes nothing there: ↵ remembers it,
+    /// and What's next stops counting the original.</summary>
+    [TestMethod]
+    public async Task Picking_a_listed_app_store_app_remembers_it_and_writes_nothing_in_the_repo()
+    {
+        var app = new PackageHit(new PackageRef(PackageSourceKind.MasApp, "Slack for Desktop") { AppStoreId = 803453959 }, "Slack for Desktop");
+        var listed = new CatalogItem(new SpecItem("Slack for Desktop", ItemKind.Package) { Backend = PackageBackend.Brew },
+            new NativeEntry("Slack for Desktop") { Subtype = "mas", AppStoreId = 803453959 });
+        var rig = new Rig(TargetOs.MacOS, [WingetItem("SlackTechnologies.Slack"), listed], also: new Source("App Store", new() { ["slack"] = [app] }));
+        var brewfile = rig.File("Brewfile");
+
+        await rig.FindAsync("SlackTechnologies.Slack");
+        await rig.Form.UseResultAsync();
+
+        rig.Form.Problem.Should().BeNull("it isn't refused");
+        (rig.Form.RemembersOnly, rig.Form.LinksOnly).Should().Be((true, false));
+        rig.Form.CounterpartFor.Should().Be("Beside SlackTechnologies.Slack in configuration.dsc.yaml");
+        rig.Form.PackageWrites.Should().Be("Slack for Desktop is already in Brewfile: ↵ remembers it as SlackTechnologies.Slack's macOS version. The two can't be linked, so they stay separate items.");
+        rig.Form.Hint.Should().StartWith("↵ remember for SlackTechnologies.Slack");
+        (await rig.Actions.CounterpartsLeftAsync()).Should().Be(1, "nothing is remembered until ↵");
+        await rig.Form.AddAsync();
+
+        rig.Finished.Single().Should().Be("Slack for Desktop is already in Brewfile, and is remembered as SlackTechnologies.Slack's macOS version.");
+        (await rig.Actions.CounterpartsLeftAsync()).Should().Be(0);
+        (rig.File("Brewfile"), rig.File("configuration.dsc.yaml"), rig.File("hermitcrab.yaml")).Should().Be((brewfile, GitOnly, "items: []\n"));
+    }
+
     /// <summary>^n in the search marks it, through the same save as everything else: only hermitcrab.yaml changes, and
     /// it loads.</summary>
     [TestMethod]
