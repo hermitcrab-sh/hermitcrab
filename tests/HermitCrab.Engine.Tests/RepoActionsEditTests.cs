@@ -183,6 +183,20 @@ public sealed class RepoActionsEditTests
     }
 
     [TestMethod]
+    public async Task An_app_store_app_with_a_space_in_its_name_is_refused_a_note_or_stage_and_says_why()
+    {
+        const string line = "mas \"Microsoft Remote Desktop\", id: 1295203466\n";
+        var transport = Repo().WithFile(Brewfile, line);
+        var editor = await Open(transport, "Microsoft Remote Desktop");
+
+        var plan = await editor.PlanAsync(editor.Current with { Note = "For work", Stage = 20 });
+
+        plan.Problem.Should().Be("Microsoft Remote Desktop has a space in its name, which an item in hermitcrab.yaml can't have, so it can't have a note and stage.");
+        transport.Files[Spec].Should().Be("items: []\n");
+        transport.Files[Brewfile].Should().Be(line);
+    }
+
+    [TestMethod]
     public async Task A_stage_of_zero_is_refused_and_nothing_is_written()
     {
         var transport = Repo().WithFile(Brewfile, "brew \"jq\"\n");
