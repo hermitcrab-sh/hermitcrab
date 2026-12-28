@@ -1,4 +1,6 @@
 using HermitCrab.Engine.Library;
+using HermitCrab.Engine.Processes;
+using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Toolchains;
 using HermitCrab.Engine.Transport;
@@ -34,11 +36,17 @@ public sealed record CatalogItem(SpecItem Item, NativeEntry? Native)
     /// as set up.</summary>
     public string? RecipeProblem { get; init; }
 
-    /// <summary>The package's setup check: the spec's own <c>setup-check</c>, else its recipe's.</summary>
-    public string? SetupCheck => Item.SetupCheck ?? Recipe?.Check;
+    /// <summary>For a library setting only a person can change: what to open and choose. Like a recipe's part, it comes
+    /// from the library and never from the spec.</summary>
+    public TweakByHand? ByHand { get; init; }
 
-    /// <summary>What opens the app for setup: the spec's own <c>setup-launch</c>, else its recipe's.</summary>
-    public string? SetupLaunch => Item.SetupLaunch ?? Recipe?.Launch;
+    /// <summary>The setup check: the spec's own <c>setup-check</c>, else its recipe's, else the check of a setting done by
+    /// hand.</summary>
+    public string? SetupCheck => Item.SetupCheck ?? Recipe?.Check ?? (ByHand is null ? null : Item.Check);
+
+    /// <summary>What setup offers to open: the spec's own <c>setup-launch</c>, else its recipe's, else the settings page of a
+    /// setting done by hand.</summary>
+    public string? SetupLaunch => Item.SetupLaunch ?? Recipe?.Launch ?? (ByHand is null ? null : SettingsPage.Command(ByHand.Page));
 }
 
 /// <summary>Every item, merged, plus what didn't line up.</summary>
@@ -165,6 +173,10 @@ public static class ItemCatalog
             {
                 var (setup, problem) = RecipeCatalog.Resolve(items[i].Item, target, library);
                 items[i] = items[i] with { Recipe = setup, RecipeProblem = problem };
+            }
+            else if (TweakCatalog.ByHandFor(items[i].Item, target, library) is { } byHand)
+            {
+                items[i] = items[i] with { ByHand = byHand };
             }
         }
 

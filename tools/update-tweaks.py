@@ -435,6 +435,39 @@ def win11debloat():
     return result
 
 
+def by_hand():
+    """Windows settings apps can't write: HC checks the value, says what to choose and opens Settings. Windows' UserChoice
+    Protection Driver refuses these writes whatever the key's permissions say, and HC doesn't get round it."""
+    result = []
+
+    def choice(category, slug, title, label, value, key, name, page, where, advice, default):
+        # Only a bare page address: the engine refuses anything else (SettingsPage).
+        assert re.fullmatch(r"ms-settings:[a-z0-9-]+", page) and all(REG_SAFE.fullmatch(t) for t in (key, name, value))
+        base = "windows-" + slug
+        read = f"[Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER{key[5:]}', '{name}', $null)"
+        result.append({
+            "id": base + "-" + label.lower().replace(" ", "-"), "os": "windows", "category": category,
+            "title": f"{title} · {label}", "choice": label, "defaultChoice": default, "description": advice, "tested": None,
+            "check": f"exit [int](-not ([object]::Equals({read}, '{value}')))", "set": "",
+            "byHand": {"slot": base, "page": page, "instructions": f"In {where}, choose {label}."},
+        })
+
+    # Microsoft documents the key and value name, and the page's address, but not these two values: they're what Windows 11
+    # stored for each choice on a PC with the key, in December 2026. The address
+    # is listed under Personalization, and on that PC opened Bluetooth & devices > Keyboard, where the choice is.
+    # https://learn.microsoft.com/en-us/windows/apps/develop/windows-integration/microsoft-copilot-key-provider
+    # https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings-app
+    needs = "Needs a Copilot key and a late 2026 Windows 11 update. You set it in Settings."
+    for label, value, advice in (
+            ("Right control", "RightControl", "Make it a right Ctrl, though not with Win or Shift. "),
+            ("Context menu", "ContextMenu", "Make it open the context menu, as a Menu key does. ")):
+        choice("Input & accessibility", "copilot-key", "Copilot key", label, value,
+               r"HKCU:\Software\Microsoft\Windows\Shell\BrandedKey", "BrandedKeyChoiceType",
+               "ms-settings:personalization-textinput-copilot-hardwarekey",
+               "Settings › Bluetooth & devices › Keyboard › Customize Copilot key on keyboard", advice + needs, default="Copilot")
+    return result
+
+
 def local_macos():
     # Settings with named choices that macos-defaults doesn't have. Each writes one integer with the same plain
     # `defaults write` and check the imported pages use, so Undo puts back what was saved or deletes the key when it
@@ -552,11 +585,11 @@ def main():
     windows_apps = json.loads((setup / "windows-apps.json").read_text(encoding="utf-8"))
     shas = {**shas, "Raphire/Win11Debloat": windows_settings["revision"]}
     imported = [t for t in imported if t["id"] not in ("windows-sticky-keys-on", "windows-sticky-keys-off")]
-    generated = imported + local_windows() + win11debloat() + mac
+    generated = imported + local_windows() + win11debloat() + by_hand() + mac
     ids = [t["id"] for t in generated]
     if len(ids) != len(set(ids)):
         sys.exit(f"duplicate ids: {sorted({i for i in ids if ids.count(i) > 1})}")
-    if missing := [t["id"] for t in generated if not t.get("undo")]:
+    if missing := [t["id"] for t in generated if not t.get("undo") and not t.get("byHand")]:
         sys.exit(f"no undo for: {missing}")
 
     settings, added, dropped = merge(library["settings"], generated, lambda t: (

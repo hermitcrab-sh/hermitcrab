@@ -37,7 +37,8 @@ public sealed class SettingBackend : IBackend
 
     private static async Task<ItemResult> CheckOneAsync(CatalogItem item, CheckContext context, CancellationToken ct)
     {
-        if (item.Item.SetupWait)
+        // One only a person can change waits on them (manual), rather than being drift a fix could put right.
+        if (item.Item.SetupWait || item.ByHand is not null)
         {
             return await Checker.CheckSetupAsync(new ItemResult(item, ItemState.Ok, "The check passed."), context, ct).ConfigureAwait(false);
         }

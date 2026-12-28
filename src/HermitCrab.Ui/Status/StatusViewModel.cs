@@ -692,6 +692,13 @@ public sealed partial class StatusViewModel : ObservableObject
         _ui.Post(() => Message = said);
     }
 
+    /// <summary>The Enter menu's <c>o</c> on a setting only a person can change: open its page of Windows Settings.</summary>
+    public async Task OpenSettingsPageAsync(string page)
+    {
+        var said = await SettingsPage.OpenAsync(_workspace.Context.Transport, _workspace.Context.Target, page).ConfigureAwait(false);
+        _ui.Post(() => Message = said);
+    }
+
     // ── Backends ─────────────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>Settings › Backends: turn these tools off, and check again the items that changes, so they move to
@@ -1182,6 +1189,7 @@ public sealed partial class StatusViewModel : ObservableObject
         { Group: DisplayGroup.Ok } => "Nothing to fix: it's in place.",
         { Result.State: ItemState.CantCheckHere } => $"Can't fix it: it can't be checked here. {item.Summary}",
         { Result.State: ItemState.CheckFailed } => $"Can't fix it: its check gave no answer, so nothing says what's wrong. {item.Summary} r checks it again.",
+        { Item.ByHand: not null, Result.State: ItemState.Manual } => "Windows lets only you change this: press Enter, then o, to open Settings.",
         { IsTickable: true } => "Nothing to fix: only a person can do this. ␣ ticks it once it's done.",
         _ => $"Nothing to fix here: only a person can do this. {item.Summary}",
     };

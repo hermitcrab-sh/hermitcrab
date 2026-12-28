@@ -252,6 +252,18 @@ it wasn't set. A new value applies from the next sign-in (apps opened after it's
 press-and-hold shows accents for a held letter, that letter doesn't repeat at any rate: **Key held down behavior**
 (`ApplePressAndHoldEnabled`), also under Keyboard, turns that off.
 
+**Copilot key** (search "copilot key") is one Windows lets only you change. Its choices are **Right control** and
+**Context menu**, stored per account as `BrandedKeyChoiceType` under `HKCU\Software\Microsoft\Windows\Shell\BrandedKey`.
+Writing that value is refused even with full access to the key: the UserChoice Protection Driver (UCPD)
+[reportedly protects it](https://kolbi.cz/blog/2025/07/15/ucpd-sys-userchoice-protection-driver-part-2/), as it does the
+default browser. HermitCrab doesn't get round that. It checks the value, and until it's right the item is **manual**, not
+drifted, and says what to choose in Settings › Bluetooth & devices › Keyboard. `o` in its Enter menu opens Settings on the
+PC's desktop, and **Set up this machine** offers to, without waiting for it. There's no script and no Undo. The spec has
+only the check and the pinned `tweak:`; the page and the instructions come from the library (`byHand`). It needs a keyboard
+with the key and a late 2026 Windows 11 update. The check reads only the stored value, so it can't tell whether the
+keyboard honours it. [Microsoft says](https://support.microsoft.com/en-us/accessibility/windows/copilot/understand-updates-to-the-copilot-key-on-windows-devices)
+shortcuts that combine the remapped right Ctrl with Win or Shift don't work as usual.
+
 **Administrator settings** need individual approval. Search the Windows library for "administrator" to find them.
 The picker shows whether a setting affects everyone on the PC or just the signed-in account. Windows protects
 some account policies too, including Settings Home Page and search box web suggestions.

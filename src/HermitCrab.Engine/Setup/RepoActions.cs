@@ -567,7 +567,8 @@ public sealed partial class RepoActions(Workspace workspace)
         var script = kind == ItemKind.Setting && !string.IsNullOrWhiteSpace(set) ? ScriptPath(id, Context.Target.Os) : null;
         // The add screen offers each tweak's newest version, and the item records which it was.
         var newest = TweakCatalog.LibraryFor(Context.Target.Os).FirstOrDefault(t => t.Id == tweak);
-        var fromLibrary = kind == ItemKind.Setting && newest is not null && stage is null
+        // One done by hand can be a checkpoint too, but given a set command it's the person's own setting.
+        var fromLibrary = kind == ItemKind.Setting && newest is not null && (newest.ByHand is null ? stage is null : script is null)
             ? TweakCatalog.ForSetting(new SpecItem(id, kind) { Check = check, Tweak = newest.Id, TweakVersion = newest.Version }, Context.Target.Os)
             : null;
         if (kind == ItemKind.Setting && MachineSetting.Library.Any(t => t.Id == tweak)
@@ -606,6 +607,8 @@ public sealed partial class RepoActions(Workspace workspace)
             ? $"Added {id}. Press f on it to set it; Windows asks for administrator approval."
             : stage is not null
             ? $"Added {id} to {SpecLoader.FileName}. Setup waits at stage {stage} until its check passes."
+            : fromLibrary?.ByHand is not null
+            ? $"Added {id} to {SpecLoader.FileName}. {OnlyYou}"
             : script is null
             ? $"Added {id} to {SpecLoader.FileName}."
             : $"Added {id} to {SpecLoader.FileName}, with a chezmoi script that sets it.");

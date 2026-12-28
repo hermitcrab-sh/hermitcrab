@@ -108,7 +108,7 @@ public sealed class TweakCatalogTests
     public void A_windows_setting_writes_the_value_settings_writes_for_each_choice(string slot, string name, string written)
     {
         var choices = written.Split(';');
-        var setting = Windows.Where(t => t.Undo!.Slot == slot).ToList();
+        var setting = Windows.Where(t => t.Slot == slot).ToList();
         var advanced = @"HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
         var path = name == "Run" ? advanced + @"\TaskbarDeveloperSettings" : advanced;
 
@@ -138,18 +138,20 @@ public sealed class TweakCatalogTests
     [DataRow("system files", "windows-hidden-files")]
     [DataRow("system files", "windows-protected-files")]
     [DataRow("dotfiles", "windows-hidden-files")]
+    [DataRow("copilot key", "windows-copilot-key")]
+    [DataRow("right ctrl", "windows-copilot-key")]
     public void A_search_in_its_owners_words_finds_the_setting(string query, string slot) =>
-        Windows.Where(t => TweakCatalog.Matches(t, query)).Select(t => t.Undo!.Slot).Should().Contain(slot);
+        Windows.Where(t => TweakCatalog.Matches(t, query)).Select(t => t.Slot).Should().Contain(slot);
 
     [TestMethod]
     public void Showing_apps_on_their_own_screen_says_it_needs_the_taskbar_on_all_displays() =>
-        Windows.Where(t => t.Undo!.Slot is "windows-taskbar-app-buttons" or "windows-taskbar-combine-other")
+        Windows.Where(t => t.Slot is "windows-taskbar-app-buttons" or "windows-taskbar-combine-other")
             .Should().OnlyContain(t => t.Description.Contains("taskbar shows on all", StringComparison.Ordinal));
 
     /// <summary>Its check reads only the stored value, which an older Windows keeps but ignores, so the advice says what it needs.</summary>
     [TestMethod]
     public void The_modern_run_dialog_says_which_windows_it_needs() =>
-        Windows.Where(t => t.Undo!.Slot == "windows-run-dialog").Should().HaveCount(2)
+        Windows.Where(t => t.Slot == "windows-run-dialog").Should().HaveCount(2)
             .And.OnlyContain(t => t.Description.Contains("Needs Windows 11 25H2", StringComparison.Ordinal));
 
     /// <summary>The value each choice writes, in the order the picker lists them: the positions of the slider in System
@@ -337,7 +339,7 @@ public sealed class TweakCatalogTests
     [TestMethod]
     public void Every_windows_tweak_has_undo_data_for_each_value_its_set_writes()
     {
-        foreach (var tweak in Windows)
+        foreach (var tweak in Windows.Where(t => t.ByHand is null))
         {
             var registry = tweak.Undo?.Registry;
             registry.Should().NotBeNullOrEmpty(tweak.Id);
@@ -377,7 +379,7 @@ public sealed class TweakCatalogTests
     [TestMethod]
     public void No_slot_can_name_a_file_outside_the_undo_folder()
     {
-        foreach (var tweak in Mac.Concat(Windows))
+        foreach (var tweak in Mac.Concat(Windows).Where(t => t.ByHand is null))
         {
             var slot = tweak.Undo!.Slot;
             slot.Should().MatchRegex("^[A-Za-z0-9][A-Za-z0-9._-]*$", tweak.Id);

@@ -42,6 +42,10 @@ restart, and the value is written all the same. A setting added before that (unt
 person's file: its check still shows the value in place, and changing that line to the new form, keeping its own app,
 fixes the script.
 
+Windows lets only you change a few settings, such as what the **Copilot key** does (Right control or Context menu). Add it
+from the library as any other: until you've chosen it, the item is **manual** and says what to pick, and `o` in its Enter
+menu opens Settings. Setup offers to open it too, and doesn't wait for it.
+
 On Windows, the library's settings that need an administrator are approved one at a time: select one on the PC's
 desktop and press `f`, and Windows asks for approval before `reg.exe` sets it. The prompt tells you whether
 the change affects everyone or just your account. For example, **Settings Home Page** affects your account only. Until 2026-12 the library offered three settings whose scripts write Windows policies a normal

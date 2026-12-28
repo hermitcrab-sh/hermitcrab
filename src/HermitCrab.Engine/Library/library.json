@@ -1,6 +1,6 @@
 {
  "format": 1,
- "serial": 3,
+ "serial": 4,
  "sources": {
   "yannbertrand/macos-defaults": "ae534d931241dd8c62a813818bcb921c8c9313d8",
   "ChrisTitusTech/winutil": "2ef5e5dc7852634bc40ad789a3d1115ee3913c41",
@@ -3589,6 +3589,42 @@
       "original": "0"
      }
     ]
+   }
+  },
+  {
+   "id": "windows-copilot-key-context-menu",
+   "version": 1,
+   "os": "windows",
+   "category": "Input & accessibility",
+   "title": "Copilot key · Context menu",
+   "choice": "Context menu",
+   "defaultChoice": "Copilot",
+   "description": "Make it open the context menu, as a Menu key does. Needs a Copilot key and a late 2026 Windows 11 update. You set it in Settings.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\Shell\\BrandedKey', 'BrandedKeyChoiceType', $null), 'ContextMenu')))",
+   "set": "",
+   "byHand": {
+    "slot": "windows-copilot-key",
+    "page": "ms-settings:personalization-textinput-copilot-hardwarekey",
+    "instructions": "In Settings › Bluetooth & devices › Keyboard › Customize Copilot key on keyboard, choose Context menu."
+   }
+  },
+  {
+   "id": "windows-copilot-key-right-control",
+   "version": 1,
+   "os": "windows",
+   "category": "Input & accessibility",
+   "title": "Copilot key · Right control",
+   "choice": "Right control",
+   "defaultChoice": "Copilot",
+   "description": "Make it a right Ctrl, though not with Win or Shift. Needs a Copilot key and a late 2026 Windows 11 update. You set it in Settings.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\Shell\\BrandedKey', 'BrandedKeyChoiceType', $null), 'RightControl')))",
+   "set": "",
+   "byHand": {
+    "slot": "windows-copilot-key",
+    "page": "ms-settings:personalization-textinput-copilot-hardwarekey",
+    "instructions": "In Settings › Bluetooth & devices › Keyboard › Customize Copilot key on keyboard, choose Right control."
    }
   },
   {

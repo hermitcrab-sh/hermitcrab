@@ -181,7 +181,7 @@ public sealed class Checker(IReadOnlyList<IBackend> backends)
 
         if (check.ExitCode == 1)
         {
-            var instruction = check.Message(package.Item.Item.Note ?? package.Item.Recipe?.Instructions ?? "Finish setup in the app.");
+            var instruction = check.Message(package.Item.ByHand?.Instructions ?? package.Item.Item.Note ?? package.Item.Recipe?.Instructions ?? "Finish setup in the app.");
             var prefix = package.Item.Kind == ItemKind.Package ? "Installed. " : "";
             return package with { State = ItemState.Manual, Summary = prefix + BackendResults.FirstLine(instruction) };
         }

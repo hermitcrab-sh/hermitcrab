@@ -702,4 +702,25 @@ public sealed class ItemMenuTests
         await rig.Shell.HandleKeyAsync(Enter);
         rig.Removed.Should().BeEmpty("no is the default here too");
     }
+
+    /// <summary>The Copilot key: Windows refuses apps' writes, so the menu opens Settings instead of offering a fix.</summary>
+    [TestMethod]
+    public async Task A_setting_only_a_person_can_change_offers_its_settings_page_and_no_fix_or_undo()
+    {
+        var tweak = TweakCatalog.For(TargetOs.Windows).Single(t => t.Id == "windows-copilot-key-right-control");
+        var item = StatusRig.Catalog(new SpecItem("copilot-key", ItemKind.Setting) { Os = [TargetOs.Windows], Check = tweak.Check, Tweak = tweak.Id }) with { ByHand = tweak.ByHand };
+        var rig = StatusRig.Build(items: [item], os: TargetOs.Windows);
+        rig.Backend.Answers["copilot-key"] = (ItemState.Manual, tweak.ByHand!.Instructions, null);
+        rig.Transport.Expect("cmd", [], HermitCrab.Engine.Tests.Results.Ok());
+        await rig.Status.CheckAsync();
+        var shell = new ShellViewModel(rig.Status, () => { }) { Undo = _ => { }, PlanUndo = _ => Task.FromResult<UndoPlan?>(null) };
+        rig.Status.Select(rig.Status.Find("copilot-key")!);
+
+        await shell.HandleKeyAsync(Enter);
+        shell.Menu!.Actions.Select(a => a.Key).Should().Contain("o").And.NotContain("f").And.NotContain("u");
+        await shell.HandleKeyAsync(KeyPress.Of('o'));
+
+        rig.Transport.Calls.Should().Contain(c => c.Executable == "cmd" && c.Arguments.Last() == tweak.ByHand.Page);
+        rig.Status.Message.Should().StartWith("Opened Windows Settings.");
+    }
 }

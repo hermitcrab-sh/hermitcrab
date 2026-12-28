@@ -65,7 +65,8 @@ public sealed partial class WindowsSettingRow : ObservableObject
     public string Advice => Shared ? $"Shared with other profiles ({Scope}). This review keeps the existing choice."
         : Locked ? $"Keep {Entry!.Id}. Review its custom commands, profile or duplicate entries in the spec."
         : WindowsSetting.Advice(Candidate, _owner.Settings);
-    public string Requirement => (Candidate.MachineSlot is null ? "Current user"
+    public string Requirement => (Candidate.ByHand is not null ? "Current user · you choose it in Settings"
+        : Candidate.MachineSlot is null ? "Current user"
         : MachineSetting.IsUserPolicy(Candidate) ? "Administrator approval · your account" : "Administrator approval · all users")
         + (Candidate.Undo?.Restart is { } app ? $" · Restart {app}" : "");
     public string Facts => $"Current {Current}  ·  Windows 11 default {Candidate.DefaultChoice ?? "Varies"}";

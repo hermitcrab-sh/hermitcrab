@@ -343,6 +343,12 @@ public sealed partial class AddItemViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(ShowsMachineSetting), nameof(ShowsEditableSetting), nameof(ShowsCheck), nameof(ShowsWriteYourOwn), nameof(ShowsSet), nameof(ShowsStage))]
     private string? _machineTitle;
 
+    /// <summary>What adding a library setting with no script does (<see cref="MachineTitle"/>).</summary>
+    [ObservableProperty]
+    private string? _machineText;
+
+    /// <summary>A library setting HermitCrab has no script for, an administrator action or one only a person can change:
+    /// its commands aren't the form's to edit.</summary>
     public bool ShowsMachineSetting => IsSetting && MachineTitle is not null;
 
     public bool ShowsEditableSetting => IsSetting && MachineTitle is null;
@@ -449,7 +455,8 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     public bool HasSelectedTweak => SelectedTweak is not null;
 
-    public string? SelectionSet => SelectedTweak is { MachineSlot: not null } action
+    public string? SelectionSet => SelectedTweak is { ByHand: { } byHand } ? $"Only you can change it · {byHand.Instructions}"
+        : SelectedTweak is { MachineSlot: not null } action
         ? $"{(MachineSetting.IsUserPolicy(action) ? "Your account" : "All users")} · Administrator approval required. Press f on the saved item to set it; its Enter menu has undo."
         : SelectedTweak?.Set;
 
@@ -843,7 +850,10 @@ public sealed partial class AddItemViewModel : ObservableObject
 
         Kind = Kinds.Single(k => k.Kind == ItemKind.Setting);
         _tweak = tweak.Id;
-        MachineTitle = tweak.MachineSlot is null ? null : tweak.Title;
+        MachineText = tweak.ByHand is { } byHand
+            ? $"Windows lets only you change this. Adding it records a check only: until it's set, the item says what to choose, and its Enter menu opens Settings. {byHand.Instructions}"
+            : "This affects all users. Adding it records a check only. Press f on the saved item to set it with administrator approval; its Enter menu has undo.";
+        MachineTitle = tweak.HasScript ? null : tweak.Title;
         if (ShowsMachineSetting)
         {
             Stage = "";

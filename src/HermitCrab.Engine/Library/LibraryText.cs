@@ -96,7 +96,17 @@ public static class LibraryText
         var lines = new List<string>();
         CompareText(lines, "title", from.Title, to.Title);
         Compare(lines, "check", Split(from.Check), Split(to.Check));
-        Compare(lines, "set", Split(from.Set), Split(to.Set));
+        if (from.Set.Length > 0 || to.Set.Length > 0)
+        {
+            Compare(lines, "set", Split(from.Set), Split(to.Set));
+        }
+
+        if (from.ByHand is not null || to.ByHand is not null)
+        {
+            CompareText(lines, "open", from.ByHand?.Page, to.ByHand?.Page);
+            CompareText(lines, "to finish", from.ByHand?.Instructions, to.ByHand?.Instructions);
+        }
+
         return lines;
 
         static IReadOnlyList<string> Split(string command) => command.Replace("\r", "", StringComparison.Ordinal).Split('\n');

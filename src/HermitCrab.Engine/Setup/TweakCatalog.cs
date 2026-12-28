@@ -13,21 +13,34 @@ namespace HermitCrab.Engine.Setup;
 /// <param name="Description">What it does, in its source's words.</param>
 /// <param name="Tested">The newest OS version its source says it was tested on, when it says.</param>
 /// <param name="Check">A command that exits 0 when it's in place.</param>
-/// <param name="Set">A command that puts it in place.</param>
+/// <param name="Set">A command that puts it in place; empty for an administrator action and for one only a person can change (<paramref name="ByHand"/>).</param>
 /// <param name="Undo">What it writes, as data, for saving the value before it's set and putting it back (<see cref="SettingUndo"/>).</param>
 /// <param name="Choice">The value named by this choice in a local setting's choices (Windows or macOS).</param>
 /// <param name="DefaultChoice">The choice that is the OS's usual default (Windows 11's, or macOS's), the same for each of the setting's choices.</param>
 /// <param name="MachineSlot">Only for built-in administrator actions. No editable set script.</param>
+/// <param name="ByHand">For a setting the OS lets only a person change: what to open and choose, in place of a set command.</param>
 /// <param name="Version">Which version of the tweak, from 1. A published version never changes; a change is a new version.</param>
 public sealed record Tweak(string Id, string Os, string Category, string Title, string Description, string? Tested, string Check, string Set,
-    TweakUndo? Undo = null, string? Choice = null, string? DefaultChoice = null, string? MachineSlot = null, int Version = 1)
+    TweakUndo? Undo = null, string? Choice = null, string? DefaultChoice = null, string? MachineSlot = null, int Version = 1,
+    TweakByHand? ByHand = null)
 {
-    public string Slot => MachineSlot ?? Undo?.Slot ?? Id;
+    public string Slot => MachineSlot ?? Undo?.Slot ?? ByHand?.Slot ?? Id;
+
+    /// <summary>A chezmoi script puts it in place, rather than an administrator action or a person.</summary>
+    [JsonIgnore]
+    public bool HasScript => MachineSlot is null && ByHand is null;
 
     /// <summary>How a spec names this version (<c>tweak:</c>).</summary>
     [JsonIgnore]
     public LibraryRef Ref => new(Id, Version);
 }
+
+/// <summary>How a person makes a choice the OS doesn't let apps write. HermitCrab checks it, says what to choose and opens
+/// the page; it never tries the write.</summary>
+/// <param name="Slot">The name the setting's choices share, as <see cref="TweakUndo.Slot"/> is for the ones a script sets.</param>
+/// <param name="Page">The page of Windows Settings to open: an <c>ms-settings:</c> address and nothing else (<see cref="Processes.SettingsPage"/>).</param>
+/// <param name="Instructions">Where the choice is and what to pick, for when it isn't in place.</param>
+public sealed record TweakByHand(string Slot, string Page, string Instructions);
 
 /// <summary>What a tweak writes, so the value before it can be saved and put back.</summary>
 /// <param name="Slot">The name the previous value is saved under: tweaks that write the same thing share it.</param>
@@ -78,6 +91,11 @@ public static class TweakCatalog
         && string.Equals(tweak.Check, setting.Check?.Trim(), StringComparison.Ordinal)
             ? tweak
             : null;
+
+    /// <summary>What a person does for <paramref name="setting"/>, when it's a library setting only a person can change; null
+    /// for any other, and for one given a script of its own.</summary>
+    public static TweakByHand? ByHandFor(SpecItem setting, TargetOs os, LibraryFile? library = null) =>
+        setting.Apply is null ? ForSetting(setting, os, library ?? LibraryLoader.Current)?.ByHand : null;
 
     /// <summary>The highest version of the setting <paramref name="setting"/> is pinned to that's above its pin, for the
     /// person to review; null when there's none, and for a setting that isn't pinned to a library one

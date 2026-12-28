@@ -504,7 +504,9 @@ public static class SpecLoader
                     && (setupWait != "true" || apply is not null || string.IsNullOrWhiteSpace(check)):
                     Error($"{label}: a setup checkpoint needs `setup-wait: true`, a `check` and no `apply`.", At(map));
                     break;
-                case ItemKind.Setting when apply is null && setupWait != "true" && !MachineSetting.IsChoice(tweak?.Id, tweak?.Version ?? 1, check):
+                case ItemKind.Setting when apply is null && setupWait != "true" && !MachineSetting.IsChoice(tweak?.Id, tweak?.Version ?? 1, check)
+                    && !(tweak is { } pin && os is [var only] && TweakCatalog.ByHandFor(new SpecItem(id ?? "", ItemKind.Setting)
+                        { Check = check, Tweak = pin.Id, TweakVersion = pin.Version }, only) is not null):
                     Warning($"{label}: no `apply` script, so HermitCrab can check this setting but not fix it.", At(map));
                     break;
                 case ItemKind.Package when backend is null && !fields.ContainsKey("backend"):

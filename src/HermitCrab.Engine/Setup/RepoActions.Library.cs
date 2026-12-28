@@ -120,7 +120,11 @@ public sealed partial class RepoActions
     private static LibraryReview SettingReview(SpecItem item, Tweak from, Tweak to, string? refusal)
     {
         var os = item.Os[0];
-        var details = new List<string>
+        var details = to.ByHand is not null && refusal is null ? new List<string>
+        {
+            $"Moves {item.Id} from version {from.Version} to version {to.Version}: its check in {SpecLoader.FileName}. You still make the choice in Settings yourself.",
+            "",
+        } : new List<string>
         {
             $"Moves {item.Id} from version {from.Version} to version {to.Version}: its check in {SpecLoader.FileName}, and its script, which runs again on each {Counterparts.OsName(os)} machine's next apply.",
             refusal ?? "Undo still puts back what was there before HermitCrab set it: the new version saves the same value first.",
@@ -201,7 +205,9 @@ public sealed partial class RepoActions
             return new SetupResult($"Couldn't move {item.Id} to {to}, so every file is as it was. {ex.Message}");
         }
 
-        return new SetupResult(null, $"Moved {item.Id} to {to}: its check in {SpecLoader.FileName} and its script, uncommitted until you save it. f sets it again.");
+        return new SetupResult(null, plan.Writes.Count == 1
+            ? $"Moved {item.Id} to {to}: its check in {SpecLoader.FileName}, uncommitted until you save it."
+            : $"Moved {item.Id} to {to}: its check in {SpecLoader.FileName} and its script, uncommitted until you save it. f sets it again.");
     }
 
     /// <summary>What moving a setting to <paramref name="to"/> writes: its script, then <c>hermitcrab.yaml</c>. Refused
@@ -229,9 +235,26 @@ public sealed partial class RepoActions
             return Refuse($"{to} isn't a newer version of {id}, so nothing was written.");
         }
 
+        if (from.HasScript != next.HasScript)
+        {
+            return Refuse($"Version {next.Version} is set a different way. To use it, remove {id} and add it again from the library.");
+        }
+
         if (!SavesTheSame(from.Undo, next.Undo))
         {
             return Refuse($"Version {next.Version} saves a different value before it sets one, so Undo couldn't put back what was there before. To use it, remove {id} and add it again from the library.");
+        }
+
+        var expected = entry with { Check = next.Check.Trim(), Tweak = next.Id, TweakVersion = next.Version };
+        if (next.ByHand is not null)
+        {
+            if (entry.Apply is not null)
+            {
+                return Refuse($"{id} has its own script, so it isn't moved here; edit it by hand.");
+            }
+
+            var (moved, why) = WithKeys(yaml, entry, [("check", Quote(expected.Check)), ("tweak", Quote(next.Ref.ToString()))], expected);
+            return why is null ? (null, [(path, yaml, moved!)]) : Refuse(why);
         }
 
         var script = ScriptPath(entry.Id, os);
@@ -248,7 +271,6 @@ public sealed partial class RepoActions
             return Refuse($"{script} isn't the script HermitCrab wrote for {from.Ref} (it's missing or was changed), so it's kept and nothing was written.");
         }
 
-        var expected = entry with { Check = next.Check.Trim(), Tweak = next.Id, TweakVersion = next.Version };
         var (text, problem) = WithKeys(yaml, entry, [("check", Quote(next.Check.Trim())), ("tweak", Quote(next.Ref.ToString()))], expected);
         if (problem is not null)
         {

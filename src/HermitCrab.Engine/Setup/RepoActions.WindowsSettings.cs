@@ -36,10 +36,14 @@ public sealed partial class RepoActions
         !SharedSetting(item) &&
         item is { Stage: null, SetupWait: false, SetupLaunch: null, Expected: null, Os: [TargetOs.Windows] }
         && item.Profiles.All(Profiles.IsValidName)
-        && (pin.MachineSlot is null ? item.Apply == ScriptPath(item.Id, TargetOs.Windows) : MachineSetting.Matches(item, TargetOs.Windows));
+        && (pin.HasScript ? item.Apply == ScriptPath(item.Id, TargetOs.Windows)
+            : pin.ByHand is not null ? item.Apply is null : MachineSetting.Matches(item, TargetOs.Windows));
+
+    // What to do about a setting HermitCrab only checks, once it's added.
+    private const string OnlyYou = "Windows lets only you change it: press Enter on it, then o, to open Settings.";
 
     /// <summary>Validate the entire review first. As in Add item, a setting gets a pinned check and, unless it
-    /// needs administrator approval, a chezmoi script with Undo. Publish the spec in one write, after its scripts.</summary>
+    /// needs administrator approval or only a person can change it, a chezmoi script with Undo. Publish the spec in one write, after its scripts.</summary>
     public async Task<SetupResult> SaveWindowsSettingsAsync(IReadOnlyList<WindowsChoice> choices, CancellationToken ct = default)
     {
         if (SettingsProfileProblem is { } scopeProblem)
@@ -92,7 +96,7 @@ public sealed partial class RepoActions
             var current = entry is null ? null : TweakCatalog.ForSetting(entry, TargetOs.Windows);
             if (entry is not null && (occupants.Count > 1 || !entry.AppliesToProfile(SettingsProfile)
                 || current is null || !CanChangeSetting(entry, current) || current.Id == next.Id
-                || (current.MachineSlot is null) != (next.MachineSlot is null)))
+                || current.HasScript != next.HasScript))
             {
                 return new SetupResult($"Keeping {entry.Id}. Check its pin, profile and any custom commands before editing it.");
             }
@@ -116,7 +120,7 @@ public sealed partial class RepoActions
                 return new SetupResult($"{id} already exists. Nothing was written.");
             }
 
-            var apply = next.MachineSlot is null ? ScriptPath(id, TargetOs.Windows) : null;
+            var apply = next.HasScript ? ScriptPath(id, TargetOs.Windows) : null;
             var updated = (entry ?? new SpecItem(id, ItemKind.Setting)
             {
                 Os = [TargetOs.Windows], Profiles = SettingsProfile is { } profile ? [profile] : [], Apply = apply,
@@ -202,7 +206,11 @@ public sealed partial class RepoActions
         }
 
         var count = choices.Count == 1 ? "one Windows setting" : $"{choices.Count} Windows settings";
-        return new SetupResult(null, $"Saved {count} in {SpecLoader.FileName}. Nothing applied. Use f to fix drift.");
+        var byHand = library.Count(t => t.ByHand is not null && choices.Any(c => c.Pin == t.Ref));
+        var nextStep = byHand == choices.Count && byHand == 1 ? OnlyYou
+            : byHand == 0 ? "Use f to fix drift."
+            : "Use f to fix drift. The ones Windows lets only you change show as manual: press Enter on one, then o, to open Settings.";
+        return new SetupResult(null, $"Saved {count} in {SpecLoader.FileName}. Nothing applied. {nextStep}");
     }
 
     private static string WindowsScript(Tweak tweak, IReadOnlyList<string> profiles)
