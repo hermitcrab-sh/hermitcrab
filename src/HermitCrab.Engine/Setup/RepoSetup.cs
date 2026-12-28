@@ -351,7 +351,12 @@ public static class RepoSetup
 
             // Named, because a plain dump also asks cargo, go, npm and more, and any one of them failing fails it all.
             var dump = await ToolLocator.RunAsync(transport, ToolLocator.Brew,
-                exe => new CommandRequest(exe, ["bundle", "dump", "--file=-", "--formula", "--cask", "--tap", "--mas"]) { Environment = InstalledScan.QuietBrew, Timeout = InstalledScan.Timeout }, ct).ConfigureAwait(false);
+                exe => new CommandRequest(exe, ["bundle", "dump", "--file=-", "--formula", "--cask", "--tap", "--mas"])
+                {
+                    Environment = InstalledScan.QuietBrew,
+                    RemovedEnvironment = InstalledScan.NotUnderTmux,
+                    Timeout = InstalledScan.Timeout,
+                }, ct).ConfigureAwait(false);
             if (dump.Ok && BrewfileParser.Parse(dump.Stdout).Entries.Count is > 0 and var count)
             {
                 brewfile = dump.Stdout;

@@ -36,6 +36,7 @@ public static class CliRunner
     /// child an empty, closed stdin: it never shares the caller's terminal.</param>
     /// <param name="onLine">Called with each output line as it arrives (stdout and stderr, never two at once); the
     /// result still carries the full output. Null reads each pipe to the end in one go.</param>
+    /// <param name="unset">Inherited variables the child must not see; <paramref name="env"/> is layered on after.</param>
     public static async Task<CliResult> RunAsync(
         string exe,
         string? cwd,
@@ -44,7 +45,8 @@ public static class CliRunner
         TimeSpan? timeout = null,
         IReadOnlyDictionary<string, string>? env = null,
         string? stdin = null,
-        Action<string>? onLine = null)
+        Action<string>? onLine = null,
+        IReadOnlyList<string>? unset = null)
     {
         var psi = new ProcessStartInfo(exe)
         {
@@ -64,13 +66,7 @@ public static class CliRunner
             psi.ArgumentList.Add(a);
         }
 
-        if (env is not null)
-        {
-            foreach (var (key, value) in env)
-            {
-                psi.Environment[key] = value;
-            }
-        }
+        ApplyEnvironment(psi, env, unset);
 
         var limit = timeout ?? DefaultTimeout;
 
@@ -156,7 +152,8 @@ public static class CliRunner
         IReadOnlyList<string> args,
         CancellationToken ct = default,
         TimeSpan? timeout = null,
-        IReadOnlyDictionary<string, string>? env = null)
+        IReadOnlyDictionary<string, string>? env = null,
+        IReadOnlyList<string>? unset = null)
     {
         var psi = new ProcessStartInfo(exe) { WorkingDirectory = cwd ?? "", UseShellExecute = false };
         foreach (var a in args)
@@ -164,13 +161,7 @@ public static class CliRunner
             psi.ArgumentList.Add(a);
         }
 
-        if (env is not null)
-        {
-            foreach (var (key, value) in env)
-            {
-                psi.Environment[key] = value;
-            }
-        }
+        ApplyEnvironment(psi, env, unset);
 
         var limit = timeout ?? DefaultTimeout;
         Process? process;
@@ -217,6 +208,19 @@ public static class CliRunner
     /// Never throws; a missing tool is a <c>false</c>, not an exception.</summary>
     public static async Task<bool> ExistsAsync(string exe, CancellationToken ct = default) =>
         (await RunAsync(exe, null, ["--version"], ct, TimeSpan.FromSeconds(10)).ConfigureAwait(false)).Ok;
+
+    private static void ApplyEnvironment(ProcessStartInfo psi, IReadOnlyDictionary<string, string>? env, IReadOnlyList<string>? unset)
+    {
+        foreach (var key in unset ?? [])
+        {
+            psi.Environment.Remove(key);
+        }
+
+        foreach (var (key, value) in env ?? new Dictionary<string, string>())
+        {
+            psi.Environment[key] = value;
+        }
+    }
 
     private static async Task<string> ReadLinesAsync(StreamReader reader, Action<string> onLine, object gate, CancellationToken ct)
     {

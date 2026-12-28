@@ -85,6 +85,9 @@ public sealed record CommandRequest(string Executable, IReadOnlyList<string> Arg
     /// <summary>Extra environment layered over the target's own.</summary>
     public IReadOnlyDictionary<string, string>? Environment { get; init; }
 
+    /// <summary>Variables left out of the target's own environment; <see cref="Environment"/> is layered on after.</summary>
+    public IReadOnlyList<string>? RemovedEnvironment { get; init; }
+
     /// <summary>Written to standard input, which is then closed.</summary>
     public string? Stdin { get; init; }
 

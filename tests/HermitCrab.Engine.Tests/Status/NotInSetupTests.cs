@@ -134,7 +134,23 @@ public sealed class NotInSetupTests
         var brew = transport.Calls.First(c => c.Arguments.Contains("info"));
         brew.Arguments.Should().Equal("info", "--json=v2", "--installed");
         brew.Environment!["HOMEBREW_NO_AUTO_UPDATE"].Should().Be("1");
+        brew.RemovedEnvironment.Should().BeEquivalentTo(["TMUX", "HOMEBREW_TMUX"], "a listing works inside tmux too");
         transport.Calls.Should().NotContain(c => c.Executable == "winget", "WinGet is only asked on Windows");
+    }
+
+    [TestMethod]
+    public void Homebrews_reason_is_its_last_error_line_but_never_the_one_that_only_says_a_brew_it_ran_failed()
+    {
+        static string Line(string stderr) => InstalledScan.BrewErrorLine(Results.Fail(stderr));
+        const string Wrapper = "Error: Failure while executing; `/opt/homebrew/bin/brew services list --json` exited with 1. Here's the output:";
+
+        Line("==> Downloading\nWarning: stale\nError: No such keg\n").Should().Be("No such keg");
+        Line($"Error: Invalid usage: `brew services` cannot run under tmux!\n{Wrapper}\n").Should().Be("Invalid usage: `brew services` cannot run under tmux!",
+            "the reason printed before, when only the other brew's stdout was kept");
+        Line($"{Wrapper}\nError: Invalid usage: `brew services` cannot run under tmux!\n").Should().Be("Invalid usage: `brew services` cannot run under tmux!",
+            "the reason inside the output, when it was kept");
+        Line($"{Wrapper}\n").Should().Be(Wrapper["Error: ".Length..], "with nothing else, that's still the line to show");
+        Line("killed\n").Should().Be("killed");
     }
 
     [TestMethod]

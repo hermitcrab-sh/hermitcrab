@@ -65,6 +65,12 @@ public static class InstalledScan
         ["HOMEBREW_NO_COLOR"] = "1",
     };
 
+    /// <summary>Left out of the environment of a Homebrew call that only reads. Under tmux, when the clipboard doesn't
+    /// work (tmux over SSH), <c>brew services</c> refuses to run, and <c>brew bundle dump</c> and <c>brew bundle
+    /// check</c> ask it which services are started. <c>bin/brew</c> copies TMUX into HOMEBREW_TMUX, which is what it
+    /// checks. Only for calls that list or check: one that installs, starts or stops anything keeps the refusal.</summary>
+    internal static readonly string[] NotUnderTmux = ["TMUX", "HOMEBREW_TMUX"];
+
     private static readonly Dictionary<string, string> QuietMise = new() { ["NO_COLOR"] = "1" };
 
     // winget export prints this for each installed program no source has, and leaves it out of the file.
@@ -91,7 +97,12 @@ public static class InstalledScan
     internal static async Task<InstalledToolScan?> BrewAsync(ITransport transport, CancellationToken ct)
     {
         var run = await ToolLocator.RunAsync(transport, ToolLocator.Brew,
-            exe => new CommandRequest(exe, ["info", "--json=v2", "--installed"]) { Environment = QuietBrew, Timeout = Timeout }, ct).ConfigureAwait(false);
+            exe => new CommandRequest(exe, ["info", "--json=v2", "--installed"])
+            {
+                Environment = QuietBrew,
+                RemovedEnvironment = NotUnderTmux,
+                Timeout = Timeout,
+            }, ct).ConfigureAwait(false);
         if (run.Failure == CliFailure.NotStarted)
         {
             return null;
@@ -290,10 +301,19 @@ public static class InstalledScan
         }
     }
 
-    // Homebrew prints progress and warnings before the line that matters.
-    internal static string BrewErrorLine(CliResult run) =>
-        run.Stderr.Split('\n').LastOrDefault(l => l.StartsWith("Error:", StringComparison.Ordinal))?["Error:".Length..].Trim()
-        ?? BackendResults.FirstLine(run.Message("it failed."));
+    // Homebrew prints progress and warnings before the line that matters. When a brew it ran fails, its own error says
+    // only "Failure while executing; `brew …` exited with 1. Here's the output:", and the reason is that brew's Error
+    // line, after it or (when only its stdout was kept) before it.
+    internal static string BrewErrorLine(CliResult run)
+    {
+        var errors = run.Stderr.Split('\n')
+            .Where(l => l.StartsWith("Error:", StringComparison.Ordinal))
+            .Select(l => l["Error:".Length..].Trim())
+            .ToList();
+        return errors.LastOrDefault(e => !e.EndsWith("Here's the output:", StringComparison.Ordinal))
+            ?? errors.LastOrDefault()
+            ?? BackendResults.FirstLine(run.Message("it failed."));
+    }
 
     private static string Printable(string text) => ToolText.Printable(text).Replace('\n', ' ').Trim();
 

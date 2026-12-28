@@ -29,6 +29,20 @@ public sealed partial class ItemsList : UserControl
     /// <summary>…and this many with it short, else the list has no stage column: the id matters most.</summary>
     public const int IdRoomBesideShortStage = 16;
 
+    /// <summary>What's next puts each row's detail under what to do (<see cref="StackNextSteps"/>) where beside it the
+    /// detail would have fewer cells than this: room for <c>6 file(s) not committed</c> and the like.</summary>
+    public const int NextDetailRoom = 24;
+
+    /// <summary>…but only while the list keeps this many rows under the panel, a line taller for each step; else each
+    /// detail stays beside, cut short, and the list keeps its room (the narrow layout on a short terminal).</summary>
+    public const int ListRoomUnderNextSteps = 8;
+
+    /// <summary>What's next's detail on a line of its own, under what to do: the list is too narrow for it beside.</summary>
+    public static readonly StyledProperty<bool> StackNextStepsProperty =
+        AvaloniaProperty.Register<ItemsList, bool>(nameof(StackNextSteps));
+
+    private ShellViewModel? _shell;
+
     public ItemsList()
     {
         InitializeComponent();
@@ -44,6 +58,48 @@ public sealed partial class ItemsList : UserControl
         List.ContainerIndexChanged += (_, e) => Space(e.Container, e.NewIndex);
         List.SizeChanged += (_, _) => FitStage();
         DataContextChanged += (_, _) => FitStage();
+        SizeChanged += (_, _) => FitNextSteps();
+    }
+
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        if (_shell is not null)
+        {
+            _shell.PropertyChanged -= OnShellChanged;
+        }
+
+        _shell = DataContext as ShellViewModel;
+        if (_shell is not null)
+        {
+            _shell.PropertyChanged += OnShellChanged;
+        }
+
+        FitNextSteps();
+    }
+
+    private void OnShellChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ShellViewModel.NextSteps))
+        {
+            FitNextSteps();
+        }
+    }
+
+    /// <summary>Each detail under what to do where beside it would have fewer than <see cref="NextDetailRoom"/> cells,
+    /// while the list keeps <see cref="ListRoomUnderNextSteps"/> rows under the panel.</summary>
+    private void FitNextSteps()
+    {
+        var steps = _shell?.NextSteps?.Count ?? 0;
+        // The panel's margin, a cell each side, then the key's 3 and the text's 38; stacked, its heading, a line for
+        // each step and its detail, and the blank line after it (ItemsList.axaml).
+        StackNextSteps = Bounds.Width - 2 - 3 - 38 < NextDetailRoom && Bounds.Height - (2 + 2 * steps) >= ListRoomUnderNextSteps;
+    }
+
+    public bool StackNextSteps
+    {
+        get => GetValue(StackNextStepsProperty);
+        private set => SetValue(StackNextStepsProperty, value);
     }
 
     public bool ShowKind

@@ -46,6 +46,18 @@ public sealed class BrewBackendTests
             .And.NotContain(c => c.Arguments.Contains("update") || c.Arguments.Contains("upgrade"));
     }
 
+    /// <summary>A Brewfile from <c>brew bundle dump</c> has <c>restart_service: :changed</c> on each started service,
+    /// and for those the check asks <c>brew services</c>, which won't run under tmux when the clipboard doesn't work.</summary>
+    [TestMethod]
+    public async Task The_check_runs_homebrew_as_if_outside_tmux()
+    {
+        var transport = new FakeTransport().Expect(IsBundleCheck, Results.Ok(Fixture.Read("brew/check-ok.stdout.txt")));
+
+        await new BrewBackend().CheckAsync(Items, Context(transport));
+
+        transport.Calls.Single(IsBundleCheck).RemovedEnvironment.Should().BeEquivalentTo("TMUX", "HOMEBREW_TMUX");
+    }
+
     [TestMethod]
     public async Task An_invalid_brewfile_is_check_failed_with_brews_error_not_ok()
     {
