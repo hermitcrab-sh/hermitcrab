@@ -20,9 +20,10 @@ name: Release
 #   hermitcrab-win-arm64.zip      the same for Arm64 Windows
 #   SHA256SUMS                    the SHA-256 of every archive, which the installers check
 #
-# Runners: the macOS and Windows jobs (test on macOS, build, build-windows) run on Owlwatch's runners when the
-# repository variable OWLWATCH_BUILDS is `true` and Owlwatch can take them now, and on GitHub's otherwise; the `runners`
-# job decides (docs/releasing.md#owlwatch-runners). Every Linux job, and both jobs that write, run on GitHub's.
+# Runners: the macOS jobs (test on macOS, build) run on Owlwatch's runners when the repository variable OWLWATCH_BUILDS
+# is `true` and Owlwatch can take them now, and on GitHub's otherwise; the `runners` job decides
+# (docs/releasing.md#owlwatch-runners). build-windows always runs on GitHub's windows-latest: Owlwatch's Windows image
+# lacks the C++ ARM64 build tools that link win-arm64. Every Linux job, and both jobs that write, run on GitHub's.
 #
 # No secrets: the release and preview jobs write to this repository with the workflow's own GITHUB_TOKEN, and the
 # runner picker shows Owlwatch nothing but the run's OIDC token.
@@ -117,16 +118,18 @@ jobs:
           { echo "version=$version"; echo "publish=$publish"; echo "preview=$preview"; echo "macos=$macos"; } >> "$GITHUB_OUTPUT"
           echo "Version=$version  Publish=$publish  Preview=$preview  macOS=$macos"
 
-  # Which runner each macOS and Windows job gets: Owlwatch's label when the owner has switched Owlwatch on (the
-  # repository variable OWLWATCH_BUILDS set to `true`) and Owlwatch is healthy and has that label, else GitHub's. Unset,
-  # this job is skipped and nothing is asked. The picker fails open (Owlwatch down, refusing or silent gives GitHub's
-  # label), and so does the workflow: each job's runs-on falls back to GitHub's label whenever this job's output is
-  # empty, and the jobs after it name the results they need, so this job failing, timing out or being skipped still
-  # builds and releases everything on GitHub's runners. It runs beside `version`, on GitHub's runner, and is the only
-  # job with id-token: write.
+  # Which runner each macOS job gets: Owlwatch's label when the owner has switched Owlwatch on (the repository variable
+  # OWLWATCH_BUILDS set to `true`) and Owlwatch is healthy and has that label, else GitHub's. Unset, this job is skipped
+  # and nothing is asked; so it is for a preview with platforms=windows, which runs nothing on macOS and so has nothing
+  # to ask. The picker fails open (Owlwatch down, refusing or silent gives GitHub's label), and so does the workflow:
+  # each job's runs-on falls back to GitHub's label whenever this job's output is empty, and the jobs after it name the
+  # results they need, so this job failing, timing out or being skipped still builds and releases everything on
+  # GitHub's runners. It runs beside `version`, on GitHub's runner, and is the only job with id-token: write.
   runners:
     name: Pick runners
-    if: vars.OWLWATCH_BUILDS == 'true'
+    if: >-
+      vars.OWLWATCH_BUILDS == 'true'
+      && !(github.event_name == 'workflow_dispatch' && inputs.preview && inputs.platforms == 'windows')
     runs-on: ubuntu-latest
     timeout-minutes: 35
     permissions:
@@ -134,10 +137,10 @@ jobs:
     outputs:
       test: ${{ steps.pick.outputs.test }}
       build: ${{ steps.pick.outputs.build }}
-      build-windows: ${{ steps.pick.outputs.build-windows }}
     steps:
       # Only the routes this run uses: a preview tests on Linux, and platforms=windows builds nothing on macOS (the
-      # same conditions as test's runs-on and the version job's `macos`). The picker waits out Owlwatch's grace period
+      # same conditions as test's runs-on and the version job's `macos`; the job's `if` skips the run that would leave
+      # no route at all). The picker waits out Owlwatch's grace period
       # for a label whose machines are restarting, so asking for an unused one could hold up the rest. No fallback
       # issue (alert: false), which would need issues: write; a fallback shows as a warning on the run instead.
       - id: pick
@@ -149,7 +152,6 @@ jobs:
           routes: |
             ${{ !(github.event_name == 'workflow_dispatch' && inputs.preview) && 'test: owlwatch-6vcpu-macos-latest -> macos-latest' || '' }}
             ${{ !(github.event_name == 'workflow_dispatch' && inputs.preview && inputs.platforms == 'windows') && 'build: owlwatch-12vcpu-macos-latest -> macos-latest' || '' }}
-            build-windows: owlwatch-8vcpu-windows-2025 -> windows-latest
 
   # A release is what every new install downloads, so the suite runs here rather than trusting that main was green. On
   # macOS, where the suite is developed and known to pass; a tag push and a rehearsal always run it there. A preview
@@ -281,12 +283,12 @@ jobs:
 
   build-windows:
     name: Build Windows binaries
-    needs: [version, runners]
-    # Runs whatever became of `runners`, as test does.
-    if: ${{ !cancelled() && needs.version.result == 'success' }}
+    needs: version
     # One Windows job for both, as on macOS: the x64 runner's Visual Studio has the C++ ARM64 build tools, so it links
-    # win-arm64 too. Only the x64 binary can run here; the arm64 one is checked for its architecture.
-    runs-on: ${{ needs.runners.outputs.build-windows || 'windows-latest' }}
+    # win-arm64 too. Only the x64 binary can run here; the arm64 one is checked for its architecture. Always GitHub's
+    # runner: Owlwatch's owlwatch-8vcpu-windows-2025 lacks Microsoft.VisualStudio.Component.VC.Tools.ARM64
+    # (docs/releasing.md#owlwatch-runners).
+    runs-on: windows-latest
     timeout-minutes: 30
     env:
       RIDS: win-x64 win-arm64

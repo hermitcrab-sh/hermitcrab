@@ -51,10 +51,10 @@ support (the binary links the build machine's glibc: Ubuntu 22.04 gives glibc 2.
 ```mermaid
 graph LR
   A["shiprig release (your Mac)"] -->|"version, commit, tag v1.2.3, push"| B["tag on GitHub"]
-  B --> R["runners: Owlwatch's or GitHub's, per job"]
+  B --> R["runners: Owlwatch's or GitHub's, per macOS job"]
   R --> C["test (macOS)"]
   R --> D["build: AOT binary per Mac, archives, checksums"]
-  R --> W["build-windows: AOT exe per Windows, zips, checksums"]
+  B --> W["build-windows: AOT exe per Windows, zips, checksums"]
   C --> E["release: GitHub Release v1.2.3 with the archives and SHA256SUMS"]
   D --> E
   W --> E
@@ -65,15 +65,15 @@ graph LR
   publishes nothing itself.
 - **The tag** starts `.github/workflows/release.yml`:
   1. `version` checks that the tag is on `main` and matches the csproj's `<Version>`. Beside it, `runners` picks
-     Owlwatch's runner or GitHub's for each macOS and Windows job, when Owlwatch is switched on
-     ([Owlwatch runners](#owlwatch-runners)); otherwise it is skipped and they all run on GitHub's.
+     Owlwatch's runner or GitHub's for each macOS job, when Owlwatch is switched on
+     ([Owlwatch runners](#owlwatch-runners)); otherwise it is skipped and they run on GitHub's.
   2. `test` runs the whole suite on macOS.
   3. `build` runs `dotnet publish -r osx-arm64` and `-r osx-x64` on one macOS runner (Native AOT compiles only for
      the OS it runs on; the arm64 runner links x64 too). It smoke-tests the binaries (`--version` must say the
      tag's version, `info` must run, the x64 one under Rosetta when the runner has it), checks each is one file of
      the right architecture, then makes the archives and their lines of `SHA256SUMS` (`SHA256SUMS.macos`).
-  4. `build-windows` runs `dotnet publish -r win-x64` and `-r win-arm64` on one Windows runner, whose Visual Studio
-     links Arm64 too. It smoke-tests the x64 exe (`--version` and `info`, as on macOS), checks that each publish
+  4. `build-windows` runs `dotnet publish -r win-x64` and `-r win-arm64` on one of GitHub's `windows-latest`
+     runners, whose Visual Studio links Arm64 too. It smoke-tests the x64 exe (`--version` and `info`, as on macOS), checks that each publish
      folder holds exactly `hermitcrab.exe`, `conpty.dll`, `x64\OpenConsole.exe` and `arm64\OpenConsole.exe`, each
      built for the right processor, then zips each folder with `LICENSE` and writes `SHA256SUMS.windows`.
   5. `release`, the only job that can write to the repository (`contents: write`), joins the two checksum files into
@@ -399,17 +399,18 @@ so keep the account's sign-in and its tokens tight. Then:
 ## Owlwatch runners
 
 GitHub's macOS runners can keep a release or preview waiting: a run has failed after 15 minutes with no Mac runner
-free, and another sat with its Mac jobs queued. So the macOS and Windows jobs of `release.yml` can run on Owlwatch's
-runners instead, and fall back to GitHub's whenever Owlwatch can't take them. It is off until switched on (below),
-and while it is off the workflow runs exactly as it did before: on GitHub's runners, with nothing asked.
+free, and another sat with its Mac jobs queued. So the macOS jobs of `release.yml` can run on Owlwatch's runners
+instead, and fall back to GitHub's whenever Owlwatch can't take them. It is off until switched on (below), and while
+it is off the workflow runs exactly as it did before: on GitHub's runners, with nothing asked.
 
 | Job | Owlwatch label | Otherwise |
 | --- | --- | --- |
 | `test`, for a release or a rehearsal | `owlwatch-6vcpu-macos-latest` | `macos-latest` |
 | `build` | `owlwatch-12vcpu-macos-latest` | `macos-latest` |
-| `build-windows` | `owlwatch-8vcpu-windows-2025` | `windows-latest` |
 
-`version`, a preview's `test` (on Linux), `release` and `preview` always run on GitHub's `ubuntu-latest`. The only
+`build-windows` always runs on GitHub's `windows-latest`, which has always been free for our runs and has the C++
+tools it needs: Owlwatch's Windows image doesn't ([What was confirmed](#what-was-confirmed)). `version`, a preview's
+`test` (on Linux), `release` and `preview` always run on GitHub's `ubuntu-latest`. The only
 jobs with `contents: write` never run on Owlwatch. `ci.yml` stays on GitHub's runners too: it is one short Linux job,
 and it is the workflow fork pull requests run.
 
@@ -422,12 +423,13 @@ and it is the workflow fork pull requests run.
   label. If Owlwatch is healthy and offers the label, the job gets Owlwatch's label, and otherwise GitHub's. When
   Owlwatch's machines for a label are restarting, the picker waits up to Owlwatch's grace period first (never more
   than 30 minutes). It asks only for the labels the run uses: a preview tests on Linux, and
-  [platforms=windows](#windows-only) builds nothing on macOS.
+  [platforms=windows](#windows-only) builds nothing on macOS. A preview with platforms=windows uses no Owlwatch label
+  at all, so `runners` is skipped for it, as when Owlwatch is off.
 - **A busy Owlwatch keeps the job.** The picker checks health; it doesn't schedule. A job given Owlwatch's label waits
   for an Owlwatch machine, as it would wait for one of GitHub's.
 - **If the picker can't answer**, every job still runs on GitHub's runners, and the Mac archives are never skipped.
   The picker itself chooses GitHub's label whenever Owlwatch is down, refuses or doesn't answer in time. Beyond that,
-  each job's `runs-on` ends with GitHub's label (`|| 'macos-latest'`, `|| 'windows-latest'`). The jobs run whether
+  each job's `runs-on` ends with GitHub's label (`|| 'macos-latest'`). The jobs run whether
   `runners` succeeded, failed or was skipped (`!cancelled()`). `release` and `preview` name the result each needed
   job must have, because a plain `if` would count the skipped `runners` job upstream and skip them too. The picker step
   is `continue-on-error` with a 32-minute limit. So a broken, slow or skipped `runners` job leaves its outputs empty,
@@ -447,19 +449,32 @@ rather than deep in a link error:
   command line tools are there through `xcrun`: `clang` (the PortaPty shim on every macOS build, and the Native AOT
   link), `libtool`, `lipo` and `otool`, and the macOS SDK. `build`'s smoke test runs the arm64 binary, so it needs an
   Apple silicon Mac. It runs the x64 binary only under Rosetta, and without Rosetta checks only its architecture.
-- **Windows** (`build-windows`): its first step, in Windows PowerShell, checks for an x64 machine (the smoke test runs
+- **Windows** (`build-windows`, on GitHub's `windows-latest`): its first step, in Windows PowerShell, checks for an x64 machine (the smoke test runs
   the x64 exe) and PowerShell 7 (`pwsh`, which the other steps run in). It checks that `vswhere` finds Visual Studio
   with the C++ tools for x64 (`Microsoft.VisualStudio.Component.VC.Tools.x86.x64`) and Arm64
   (`…VC.Tools.ARM64`), the way ILCompiler looks for them, and that the Windows SDK's x64 and arm64 libraries are
   there.
 - Every job also downloads the .NET SDK `global.json` names (`setup-dotnet`) and the NuGet packages.
 
-**None of this is confirmed for Owlwatch's images yet.** Owlwatch publishes no list of what its macOS and Windows
-images hold, nor of its labels: public sources show `owlwatch-4vcpu-ubuntu-latest` and
-`owlwatch-4vcpu-windows-2025`, as examples, and none of the three above. The first run with `OWLWATCH_BUILDS` on is
-the real test. A label Owlwatch doesn't offer is declined, and that job falls back to GitHub's. A machine that lacks a
-tool fails its job at the check, and the run fails. Then delete the variable (below) and start a new run, which builds
-on GitHub's runners. Re-running only the failed jobs keeps the runners `runners` already picked.
+### What was confirmed
+
+Owlwatch publishes no list of what its images hold, nor of its labels, so the first run with `OWLWATCH_BUILDS` on (a
+preview, [run 52196043344](https://github.com/hermitcrab-sh/hermitcrab/actions/runs/52196043344)) was the test:
+
+- **`owlwatch-12vcpu-macos-latest` works for `build`.** Owlwatch offered it, a machine took the job within seconds, and
+  the whole job passed on it: the toolchain check, the publish, the smoke test and the archives.
+- **`owlwatch-8vcpu-windows-2025` exists, but can't build.** Owlwatch offered it and a machine took the job, which
+  failed the C++ tools check with `Missing: Microsoft.VisualStudio.Component.VC.Tools.ARM64`, and nothing else. That
+  component is what links win-arm64. So `build-windows` went back to GitHub's `windows-latest`. It can move back to
+  Owlwatch once Owlwatch's Windows image has that component: put its route back in the `runners` job and its
+  `runs-on` back to `needs.runners.outputs.build-windows || 'windows-latest'`, and the check names anything else
+  missing on the first run.
+- **`owlwatch-6vcpu-macos-latest`, for `test`, is still unconfirmed:** a preview tests on Linux, so only a release or
+  a rehearsal with `OWLWATCH_BUILDS` on asks for it.
+
+A label Owlwatch doesn't offer is declined, and that job falls back to GitHub's. A machine that lacks a tool fails its
+job at the check, and the run fails. Then delete the variable (below) and start a new run, which builds on GitHub's
+runners. Re-running only the failed jobs keeps the runners `runners` already picked.
 
 ### Switching it on
 
