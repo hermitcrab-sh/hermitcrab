@@ -36,7 +36,9 @@ public sealed class CounterpartCache(ITransport transport, TargetInfo target)
         var known = new Dictionary<string, PackageRef>(StringComparer.Ordinal);
         foreach (var (key, value) in await ReadAsync(ct).ConfigureAwait(false))
         {
-            if (Counterparts.FromKey(value) is { IsWritable: true } package)
+            // An App Store app is known by its number. Its name may be one an add would refuse (a # in a hand-written mas
+            // line), but nothing here is ever written to a Brewfile, only looked for in it.
+            if (Counterparts.FromKey(value) is { } package && (package.IsWritable || package is { Kind: PackageSourceKind.MasApp, AppStoreId: > 0 }))
             {
                 known[key] = package;
             }
@@ -46,8 +48,8 @@ public sealed class CounterpartCache(ITransport transport, TargetInfo target)
     }
 
     /// <summary>Keeps each of <paramref name="found"/>: another OS's package and this OS's for it. Nothing is written when
-    /// they're all known already.</summary>
-    public async Task SaveAsync(IEnumerable<(PackageRef Original, PackageRef Counterpart)> found, CancellationToken ct = default)
+    /// they're all known already. False when the file couldn't be written, so they'll be looked for again.</summary>
+    public async Task<bool> SaveAsync(IEnumerable<(PackageRef Original, PackageRef Counterpart)> found, CancellationToken ct = default)
     {
         var file = await ReadAsync(ct).ConfigureAwait(false);
         var changed = false;
@@ -63,17 +65,18 @@ public sealed class CounterpartCache(ITransport transport, TargetInfo target)
 
         if (!changed)
         {
-            return;
+            return true;
         }
 
         var kept = file.Skip(Math.Max(0, file.Count - Limit)).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
         try
         {
             await transport.WriteFileAsync(CachePath, JsonSerializer.Serialize(new CounterpartFile(Format, kept), CounterpartJsonContext.Default.CounterpartFile), ct).ConfigureAwait(false);
+            return true;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // Found again next time.
+            return false;
         }
     }
 

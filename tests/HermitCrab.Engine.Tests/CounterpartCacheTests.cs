@@ -53,6 +53,39 @@ public sealed class CounterpartCacheTests
     }
 
     [TestMethod]
+    public void An_app_store_apps_key_has_its_store_number_and_reads_back_even_with_a_colon_in_its_name()
+    {
+        var app = new PackageRef(PackageSourceKind.MasApp, "Things: To Do") { AppStoreId = 904280696 };
+
+        Counterparts.Key(app).Should().Be("mas:904280696:things: to do");
+        Counterparts.FromKey(Counterparts.Key(app)).Should().Be(app with { Id = "things: to do" });
+        Counterparts.FromKey("mas:904280696").Should().BeNull();
+        Counterparts.FromKey("mas:904280696:").Should().BeNull();
+        Counterparts.FromKey("mas::things").Should().BeNull();
+        Counterparts.FromKey("mas:things:things").Should().BeNull();
+    }
+
+    [TestMethod]
+    [DataRow("Slack for Desktop", "Slack for Desktop")]
+    [DataRow("Slack", "Slack for Desktop")]
+    [DataRow("Slack #1", "Slack #1", DisplayName = "a name an add would refuse")]
+    [DataRow("Slack 'Beta'", "Slack \"Beta\"", DisplayName = "quotes in the store's name")]
+    public async Task An_app_store_app_found_for_a_winget_package_is_remembered_whatever_its_called(string listedAs, string name)
+    {
+        var transport = new FakeTransport();
+        transport.Target = transport.Target with { Os = TargetOs.MacOS };
+        var winget = new CatalogItem(new SpecItem("SlackTechnologies.Slack", ItemKind.Package) { Backend = PackageBackend.Winget }, new NativeEntry("SlackTechnologies.Slack") { Subtype = "WinGetPackage" });
+        var app = new CatalogItem(new SpecItem(listedAs, ItemKind.Package) { Backend = PackageBackend.Brew }, new NativeEntry(listedAs) { Subtype = "mas", AppStoreId = 803453959, File = "Brewfile" });
+        RepoActions With(params CatalogItem[] items) => new(new Workspace(new CheckContext(transport, transport.Target, "/repo", new FleetState("t")), items, []));
+
+        (await With(winget, app).CounterpartsLeftAsync()).Should().Be(1, "nothing was found here yet");
+        await With(winget).CounterpartCache.SaveAsync([(With(winget).ForeignPackages.Single().Package, new PackageRef(PackageSourceKind.MasApp, name) { AppStoreId = 803453959 })]);
+
+        (await With(winget, app).CounterpartsLeftAsync()).Should().Be(0, "the repo lists the app it was found as");
+        (await With(winget).CounterpartsLeftAsync()).Should().Be(1, "the app isn't in the repo any more");
+    }
+
+    [TestMethod]
     public async Task The_cache_keeps_what_was_found_and_a_file_that_wont_read_is_an_empty_cache()
     {
         var (actions, transport) = Windows("items: []\n");
@@ -71,6 +104,21 @@ public sealed class CounterpartCacheTests
 
         transport.WithFile(cache.CachePath, "{ not json");
         (await cache.LoadAsync()).Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Saving_says_whether_it_could_be_written()
+    {
+        var (actions, transport) = Windows("items: []\n");
+        var cache = actions.CounterpartCache;
+
+        transport.FailWrite = path => path == cache.CachePath;
+        (await cache.SaveAsync([(Firefox, MozillaFirefox)])).Should().BeFalse();
+
+        transport.FailWrite = null;
+        (await cache.SaveAsync([(Firefox, MozillaFirefox)])).Should().BeTrue();
+        transport.FailWrite = _ => true;
+        (await cache.SaveAsync([(Firefox, MozillaFirefox)])).Should().BeTrue("it's known already, so there's nothing to write");
     }
 
     [TestMethod]

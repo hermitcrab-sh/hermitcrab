@@ -1,3 +1,4 @@
+using System.Globalization;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
@@ -117,10 +118,15 @@ public static class Counterparts
         return dot > 0 && dot < id.Length - 1 ? id[(dot + 1)..].Replace('.', ' ') : id;
     }
 
-    /// <summary>A package's key in <see cref="CounterpartCache"/>: <c>cask:firefox</c>, <c>winget:mozilla.firefox</c>.</summary>
-    public static string Key(PackageRef package) => $"{package.KindLabel switch
+    /// <summary>A package's key in <see cref="CounterpartCache"/>: <c>cask:firefox</c>, <c>winget:mozilla.firefox</c>.
+    /// An App Store app's has its store number too, <c>mas:497799835:xcode</c>, since that's what it's installed and
+    /// listed by.</summary>
+    public static string Key(PackageRef package) => $"{package.Kind switch
     {
-        "formula" or "cask" or "mise" => package.KindLabel,
+        PackageSourceKind.BrewFormula => "formula",
+        PackageSourceKind.BrewCask => "cask",
+        PackageSourceKind.MasApp => string.Create(CultureInfo.InvariantCulture, $"mas:{package.AppStoreId}"),
+        PackageSourceKind.Mise => "mise",
         _ => "winget",
     }}:{package.Id.ToLowerInvariant()}";
 
@@ -140,7 +146,17 @@ public static class Counterparts
             "cask" => new PackageRef(PackageSourceKind.BrewCask, id),
             "winget" => new PackageRef(PackageSourceKind.Winget, id) { Channel = "winget" },
             "mise" => new PackageRef(PackageSourceKind.Mise, id),
+            "mas" => AppFromKey(id),
             _ => null,
         };
+    }
+
+    // 497799835:xcode. Only the first colon ends the number: a name can have its own.
+    private static PackageRef? AppFromKey(string text)
+    {
+        var colon = text.IndexOf(':');
+        return colon > 0 && colon < text.Length - 1 && long.TryParse(text.AsSpan(0, colon), NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+            ? new PackageRef(PackageSourceKind.MasApp, text[(colon + 1)..]) { AppStoreId = number }
+            : null;
     }
 }

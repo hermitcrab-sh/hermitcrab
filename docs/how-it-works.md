@@ -544,6 +544,16 @@ HermitCrab's library doesn't have, or one with nothing for this package or OS, d
 shows **check failed** with the reason, and never counts as set up. `recipe:` arrives in HermitCrab 0.3.0; an older
 one doesn't know it and refuses a spec that uses it.
 
+An `id` has no spaces, except a `brew` package's: a Mac App Store app's id is its name in the Brewfile, and many have them
+(`1Password for Safari`). It can't start or end with one. That arrives in HermitCrab 0.3.0 too, and an older one refuses
+the spec.
+
+A Safari extension from the App Store installs with `mas`, but only a person can turn it on. Its recipe
+(`1password-safari`, `kagi-safari`, `raindrop-safari`, `simplify-gmail-safari`) reads whether it's on from Safari's own
+list, `~/Library/Containers/com.apple.Safari/Data/Library/Safari/WebExtensions/Extensions.plist`, keyed by the
+extension's bundle id and team id, which is the list for Safari's default profile. macOS can keep a terminal out of that
+folder; the check then says to allow it, and never counts the extension as on. `setup-launch` opens the app.
+
 A recipe *covers* a package when it has an entry with the same OS, backend and id (exactly, case included) for every OS
 the package installs on (`RecipeMatch.Covers`): a cask is macOS only, a formula macOS and Linux, a WinGet package
 Windows, a mise tool all three, each cut down by the item's `os:` list. So `tailscale@1`, which has `cask
@@ -1032,8 +1042,8 @@ graph LR
   P --> S["hermitcrab.yaml, when it has a note"]
 ```
 
-**Where it searches.** This machine's own package managers: Homebrew's formulae (and its casks on a Mac) and mise on
-macOS and Linux; WinGet and mise on Windows. A backend turned off in Settings isn't searched. The sources run at once and
+**Where it searches.** This machine's own package managers: Homebrew's formulae (and its casks on a Mac), the Mac App
+Store on a Mac, and mise on macOS and Linux; WinGet and mise on Windows. A backend turned off in Settings isn't searched. The sources run at once and
 each one's results go up as it answers; one that's missing, offline or past its time limit says so beside the others' and
 holds nothing up. A query needs two letters; a leading `-` is dropped, so it never reaches a command as an option.
 
@@ -1041,10 +1051,11 @@ holds nothing up. A query needs two letters; a leading `-` is dropped, so it nev
 | --- | --- | --- |
 | Homebrew | https://formulae.brew.sh/api/formula.json and `cask.json`, cached | Names, descriptions, versions and homepages without running brew. Cut down to what a search needs and kept in HermitCrab's cache (`~/Library/Caches/hermitcrab/brew-index.json`, `~/.cache/hermitcrab/` on Linux): about 4.4 MB, from 53 MB of JSON that's 7.7 MB gzipped. A cache older than a day is refreshed with its ETags, so an unchanged index costs a 304. Offline, the old cache is searched and the results say how old it is; with no cache at all, `brew search --formula` / `--cask` and `brew info --json=v2` answer from Homebrew's own copy of the index. Disabled packages aren't offered; deprecated ones say so. |
 | WinGet | `winget search --query <q> --count 50` | Every source winget has, the Microsoft Store's (`msstore`) too, though a Store package can't be added (below), so `winget`'s own results come first and the rest after them. A text table, read as `winget list`'s is. No description: the row says what matched (`Tag: ripgrep`). |
+| App Store | `mas search <q>` | A Mac's Mac App Store, through [mas](https://github.com/mas-cli/mas), in the store's own order (Apple's search, which matches descriptions too), with each app's store number and version. Searched with Homebrew, since its apps go in the Brewfile. No mas: the results say `brew install mas` installs it. |
 | mise | `mise registry --json`, read once and searched here | Every tool mise knows by a short name, with its description and backends. A mise without `--json` is read through its plain table (names and backends only). No mise: the results say it isn't installed. |
 
 Each result shows its name and id, the newest version its index knows, the source, and whether the repo lists it already
-(and in which file) or it's installed here (`brew list`, `winget list`, `mise ls --installed`). A query matches when every
+(and in which file) or it's installed here (`brew list`, `mas list`, `winget list`, `mise ls --installed`). A query matches when every
 word appears in the name, another name (aliases, old names, a cask's own name, a mise tool's backends) or the description,
 and the best come first: the name itself, then another name, then names starting with it, then containing it, then
 descriptions. Homebrew's formulae and casks are ranked together, so `firefox` finds the cask before the formulae that only
@@ -1053,6 +1064,10 @@ mention Firefox.
 **What it writes.** Picking a result shows the line and the file before anything is written:
 
 - a formula or cask: `brew "ripgrep"` or `cask "firefox"` at the end of the Brewfile;
+- an App Store app: `mas "Xcode", id: 497799835` at the end of the Brewfile, which `brew bundle` installs with mas
+  (installing mas first when it isn't there). Its name goes in the line as the store has it, so a name with a quote, a
+  backslash or a `#` is refused. Its item in `hermitcrab.yaml`, when it has one, has the same name as its id, spaces and
+  all (`id: 1Password for Safari`). A staged one is `os: macos`, as a staged cask is, and so is one with a recipe;
 - a WinGet package: a `WinGetPackage` resource in `configuration.dsc.yaml`, from the `winget` source, indented
   as the others are;
 - a mise tool: `ripgrep = "latest"` (or the version typed) under `[tools]` in mise's config, in its source as chezmoi names
@@ -1132,9 +1147,14 @@ searched" for ↵ to search again. A name's match is picked for the person only 
 - a WinGet result from the Microsoft Store, or any source but `winget`'s, can't be added, so it doesn't count here and
   comes after those that can: `vlc` is clear with `VideoLAN.VLC` though the Store has a VLC too. A name whose only exact
   match is one of those is matched with it, so the review says why it can't be added rather than "not found";
-- with none from this OS's package manager, exactly one exact match from mise's is clear;
+- with none from this OS's package manager, exactly one exact match from mise's, and none from the App Store, is clear;
+- an App Store app comes after Homebrew's formulae and casks: one exact formula or cask is clear though the App Store has
+  an app of that name too, and the app stays offered. With none from Homebrew or mise, exactly one exact App Store app is
+  clear;
 - when any source failed or timed out for a name, nothing is clear for it: the one that didn't answer may have had another
-  match. A source that isn't on the machine (WinGet on a Mac) doesn't count against it;
+  match. The App Store is the exception: since its apps come after Homebrew's, it failing alone leaves a clear formula or
+  cask clear, and the review says its apps aren't among those found. A source that isn't on the machine (WinGet on a Mac,
+  mas or mise not installed) doesn't count against it;
 - anything else needs a choice: no exact match (`chrome` only appears in the `google-chrome` cask's name) or more than one
   (a formula and a cask both answering to `docker`). Picking a doubtful match would install the wrong software.
 
@@ -1196,7 +1216,11 @@ the original is that. Its file is this OS's for the same machines as the origina
 the same rule as a pair's): the shared file's package goes in the shared file, a profile's in that profile's file, whatever
 this machine's profile is. The original stays, and the two are linked (below), so they show as one item. When the repo
 lists the match already, the form says which file has it, and ↵ writes only the link (`RepoActions.LinksOnly`); the same
-when the person picks a listed package in that search. With no match the search opens on `Counterparts.PlainName` (a tap's
+when the person picks a listed package in that search. An App Store app picked in that search is added beside the original
+but not linked (`RepoActions.CanLink`), so the two stay separate items. One the repo lists already has no link to write:
+↵ only remembers it (`AddItemViewModel.RemembersOnly`), as `a` does in the review of them all, and nothing in the repo
+changes. Either way it's kept by its store number (`Counterparts.Key`, `mas:497799835:xcode`), so the original isn't
+counted as left to find. With no match the search opens on `Counterparts.PlainName` (a tap's
 formula by its own name, a WinGet id without its publisher) and says no package is clearly the same app, or that it
 couldn't look; esc there closes the Add screen, since the form was never shown. What the person does while it looks wins:
 a search they open or a package they pick isn't replaced by a late answer.
@@ -1248,7 +1272,8 @@ brew "awscli" # winget: Amazon.AWSCLI
 ```
 
 It's a comment because both files are other tools' and the spec loader refuses keys it doesn't know: `brew bundle`
-ignores it, and every version of HermitCrab still reads the file. `BrewfileParser` reads it into `NativeEntry.Link` with
+ignores it, and every version of HermitCrab still reads the file. Only a `brew` or `cask` line can have one: an App Store
+app (`mas`) can't be linked. `BrewfileParser` reads it into `NativeEntry.Link` with
 `PackageLinks.Read`: a `winget:` token anywhere in the line's comment (after other text, or after a `;`), its id only when
 it's written like a package name (`PackageRef.IsWritable`, at most 128 characters), since the file is untrusted. A `#`
 inside the quotes isn't a comment.

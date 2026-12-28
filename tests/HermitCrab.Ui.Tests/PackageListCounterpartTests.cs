@@ -97,6 +97,7 @@ public sealed class PackageListCounterpartTests
     private static readonly Dictionary<string, PackageHit[]> BrewHits = new()
     {
         ["firefox"] = [Cask("firefox", "Firefox")],
+        ["slack"] = [new(new PackageRef(PackageSourceKind.MasApp, "Slack for Desktop") { AppStoreId = 803453959 }, "Slack for Desktop")],
         ["git"] = [new(new PackageRef(PackageSourceKind.BrewFormula, "git"), "git"), new(new PackageRef(PackageSourceKind.BrewFormula, "git-lfs"), "git-lfs")],
     };
 
@@ -422,5 +423,62 @@ public sealed class PackageListCounterpartTests
         rig.Finished.Single().Should().EndWith("Linked cask \"firefox\" in Brewfile to Mozilla.Firefox, so the two show as one.");
         rig.File("Brewfile").Should().Be("brew \"git\"\ncask \"firefox\" # winget: Mozilla.Firefox\nbrew \"tmux\"\n");
         rig.File("configuration.dsc.yaml").Should().Be(WingetEntries("Git.Git", "Mozilla.Firefox"), "nothing is added again");
+    }
+
+    /// <summary>An App Store app the repo lists can't be linked, so a remembers it, even when that's all there is to do.</summary>
+    [TestMethod]
+    public async Task A_listed_app_store_app_picked_for_a_row_is_remembered_by_a_with_nothing_else_to_add()
+    {
+        var listed = new CatalogItem(new SpecItem("Slack for Desktop", ItemKind.Package) { Backend = PackageBackend.Brew },
+            new NativeEntry("Slack for Desktop") { Subtype = "mas", AppStoreId = 803453959 });
+        var rig = new Rig(TargetOs.MacOS, [WingetItem("SlackTechnologies.Slack"), listed], config: WingetEntries("SlackTechnologies.Slack"));
+        var brewfile = rig.File("Brewfile");
+        await rig.OpenAsync();
+        rig.Select("SlackTechnologies.Slack");
+        await rig.List.ChooseAsync();
+        rig.List.UseChoice();
+
+        rig.Row("SlackTechnologies.Slack").State.Should().Be(PackageRowState.AlreadyListed);
+        rig.List.SelectedTitle.Should().Be("Slack for Desktop is already in Brewfile: a remembers it as SlackTechnologies.Slack's macOS version.");
+        rig.List.Writes.Should().Be("Remembers 1 the repo lists already.");
+        rig.List.Hint.Should().Contain("a remember 1");
+
+        var cache = rig.Actions.CounterpartCache.CachePath;
+        rig.Transport.FailWrite = path => path == cache;
+        await rig.List.AddAsync();
+        rig.List.Problem.Should().Be($"Couldn't remember 1 the repo lists already: {cache} can't be written.");
+        rig.Finished.Should().BeEmpty();
+
+        rig.Transport.FailWrite = null;
+        await rig.List.AddAsync();
+
+        rig.List.Problem.Should().BeNull();
+        rig.Finished.Single().Should().EndWith("Remembered 1 the repo lists already.");
+        (await rig.Actions.CounterpartsLeftAsync()).Should().Be(0);
+        rig.File("Brewfile").Should().Be(brewfile);
+    }
+
+    /// <summary>With something else to add, the packages still go in when the cache can't be written, and the summary says
+    /// what wasn't remembered.</summary>
+    [TestMethod]
+    public async Task Adding_one_and_remembering_another_says_so_when_only_the_remembering_failed()
+    {
+        var listed = new CatalogItem(new SpecItem("Slack for Desktop", ItemKind.Package) { Backend = PackageBackend.Brew },
+            new NativeEntry("Slack for Desktop") { Subtype = "mas", AppStoreId = 803453959 });
+        var rig = new Rig(TargetOs.MacOS, [WingetItem("Mozilla.Firefox"), WingetItem("SlackTechnologies.Slack"), listed],
+            config: WingetEntries("Mozilla.Firefox", "SlackTechnologies.Slack"));
+        await rig.OpenAsync();
+        rig.Select("SlackTechnologies.Slack");
+        await rig.List.ChooseAsync();
+        rig.List.UseChoice();
+        rig.List.Rows.Select(r => (r.Label, r.State)).Should().BeEquivalentTo([("Mozilla.Firefox", PackageRowState.Ready), ("SlackTechnologies.Slack", PackageRowState.AlreadyListed)]);
+        var cache = rig.Actions.CounterpartCache.CachePath;
+        rig.Transport.FailWrite = path => path == cache;
+
+        await rig.List.AddAsync();
+
+        rig.List.Problem.Should().BeNull("the package was added");
+        rig.File("Brewfile").Should().Contain("cask \"firefox\" # winget: Mozilla.Firefox");
+        rig.Finished.Single().Should().Contain("Added cask \"firefox\"").And.EndWith($" Couldn't remember 1 the repo lists already: {cache} can't be written.");
     }
 }

@@ -45,8 +45,9 @@ public sealed class PackageSearch
 
     public IReadOnlyList<IPackageSource> Sources { get; }
 
-    /// <summary>The sources for this machine: Homebrew (formulae everywhere it runs, casks on a Mac) and mise on macOS
-    /// and Linux; WinGet and mise on Windows. A backend turned off in Settings isn't searched either.</summary>
+    /// <summary>The sources for this machine: Homebrew (formulae everywhere it runs, casks on a Mac), the App Store on a
+    /// Mac, whose apps go in the Brewfile too, and mise on macOS and Linux; WinGet and mise on Windows. A backend turned
+    /// off in Settings isn't searched either.</summary>
     public static PackageSearch For(Workspace workspace, IIndexDownloader? downloader = null, TimeProvider? clock = null)
     {
         var context = workspace.Context;
@@ -60,6 +61,10 @@ public sealed class PackageSearch
         if (target.Os != TargetOs.Windows && !context.DisabledBackends.Contains("brew"))
         {
             sources.Add(new BrewSearchSource(context.Transport, target, downloader ?? HttpIndexDownloader.Shared, clock ?? TimeProvider.System));
+            if (target.Os == TargetOs.MacOS)
+            {
+                sources.Add(new MasSearchSource(context.Transport));
+            }
         }
 
         if (!context.DisabledBackends.Contains("mise"))
@@ -136,7 +141,8 @@ public sealed class PackageSearch
     internal PackageHit Annotate(PackageHit hit) =>
         Listing(_repo, hit) is { } item ? hit with { ListedIn = ListedIn(item) } : hit;
 
-    /// <summary>The item of <paramref name="repo"/> a native file lists <paramref name="hit"/> as, if any.</summary>
+    /// <summary>The item of <paramref name="repo"/> a native file lists <paramref name="hit"/> as, if any. An App Store
+    /// app is the same app by its store number too, whatever name its line gives it.</summary>
     internal static CatalogItem? Listing(IReadOnlyList<CatalogItem> repo, PackageHit hit)
     {
         var names = new[] { hit.Id }.Concat(hit.OtherIds).ToList();
@@ -144,7 +150,7 @@ public sealed class PackageSearch
             && item.Kind is ItemKind.Package or ItemKind.Toolchain
             && item.Item.Backend == hit.Ref.Backend
             && (hit.Ref.BrewfileWord is not { } word || string.Equals(native.Subtype ?? "brew", word, StringComparison.Ordinal))
-            && names.Any(name => SameName(native.Id, name)));
+            && (names.Any(name => SameName(native.Id, name)) || hit.Ref.AppStoreId is { } id && native.AppStoreId == id));
     }
 
     private static bool SameName(string listed, string name) =>

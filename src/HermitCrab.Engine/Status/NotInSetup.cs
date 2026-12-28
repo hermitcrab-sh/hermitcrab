@@ -110,6 +110,7 @@ public static class NotInSetup
     {
         PackageSourceKind.BrewFormula => "formula",
         PackageSourceKind.BrewCask => "cask",
+        PackageSourceKind.MasApp => "mas",
         PackageSourceKind.Winget => "winget",
         _ => "mise",
     };

@@ -13,7 +13,8 @@ public sealed partial class RepoActions
     public bool LinksOnly(PackageAddition addition) =>
         addition.Counterpart is not null && AlreadyListed(addition.Package, addition.Destination) is not null;
 
-    /// <summary>The two can be linked: one is a Homebrew formula or cask, the other a WinGet package.</summary>
+    /// <summary>The two can be linked: one is a Homebrew formula or cask, the other a WinGet package. An App Store app
+    /// can't be.</summary>
     public static bool CanLink(PackageRef package, PackageRef counterpart) => Linking(package, counterpart) is not null;
 
     /// <summary>The Brewfile entry a link would be written on and the WinGet id it names, as a confirmation shows it:
@@ -35,13 +36,16 @@ public sealed partial class RepoActions
     private static string NotAPair(PackageAddition addition) =>
         $"{addition.Package.Id} and {addition.Counterpart!.Id} can't be linked: a link is between a Homebrew package and a WinGet one.";
 
-    // The Homebrew side and the WinGet side, whichever way round they come.
-    private static (PackageRef Brew, PackageRef Winget)? Linking(PackageRef package, PackageRef counterpart) => (package.Backend, counterpart.Backend) switch
-    {
-        (PackageBackend.Brew, PackageBackend.Winget) => (package, counterpart),
-        (PackageBackend.Winget, PackageBackend.Brew) => (counterpart, package),
-        _ => null,
-    };
+    // The Homebrew side and the WinGet side, whichever way round they come. The Homebrew side is a formula or a cask: an
+    // App Store app's mas line carries no link (BrewfileParser reads links on brew and cask lines only).
+    private static (PackageRef Brew, PackageRef Winget)? Linking(PackageRef package, PackageRef counterpart) =>
+        package.Kind == PackageSourceKind.MasApp || counterpart.Kind == PackageSourceKind.MasApp ? null
+        : (package.Backend, counterpart.Backend) switch
+        {
+            (PackageBackend.Brew, PackageBackend.Winget) => (package, counterpart),
+            (PackageBackend.Winget, PackageBackend.Brew) => (counterpart, package),
+            _ => null,
+        };
 
     // The package item the repo lists it as; a toolchain's WinGet resource isn't one a link can name.
     private CatalogItem? ListedPackage(PackageRef package) =>

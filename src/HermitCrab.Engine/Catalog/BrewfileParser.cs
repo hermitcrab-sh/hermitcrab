@@ -52,7 +52,21 @@ public static partial class BrewfileParser
                 // Mac App Store installs need a logged-in desktop session (the spec's macOS caveat).
                 Session = word == "mas" ? SessionRequirement.Local : SessionRequirement.Any,
                 Link = word is "brew" or "cask" ? PackageLinks.Read(lines[i].TrimEnd('\r'), match.Index + match.Length) : null,
+                AppStoreId = word == "mas" ? AppStoreNumber(lines[i], match.Index + match.Length) : null,
             };
         }
     }
+
+    // The `id: 497799835` among a mas line's options, before any comment.
+    private static long? AppStoreNumber(string line, int from)
+    {
+        var options = line[from..];
+        var hash = options.IndexOf('#', StringComparison.Ordinal);
+        return MasId().Match(hash < 0 ? options : options[..hash]) is { Success: true } id
+            && long.TryParse(id.Groups["id"].Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number)
+            && number > 0 ? number : null;
+    }
+
+    [GeneratedRegex(@"(?:^|[\s,(])id:\s*(?<id>\d+)")]
+    private static partial Regex MasId();
 }

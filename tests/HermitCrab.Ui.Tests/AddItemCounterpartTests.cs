@@ -370,6 +370,73 @@ public sealed class AddItemCounterpartTests
         rig.File("configuration.dsc.yaml").Should().Be(GitOnly);
     }
 
+    /// <summary>An App Store app can't be linked, so picking one the repo lists changes nothing there: ↵ remembers it,
+    /// and What's next stops counting the original.</summary>
+    [TestMethod]
+    public async Task Picking_a_listed_app_store_app_remembers_it_and_writes_nothing_in_the_repo()
+    {
+        var app = new PackageHit(new PackageRef(PackageSourceKind.MasApp, "Slack for Desktop") { AppStoreId = 803453959 }, "Slack for Desktop");
+        var listed = new CatalogItem(new SpecItem("Slack for Desktop", ItemKind.Package) { Backend = PackageBackend.Brew },
+            new NativeEntry("Slack for Desktop") { Subtype = "mas", AppStoreId = 803453959 });
+        var rig = new Rig(TargetOs.MacOS, [WingetItem("SlackTechnologies.Slack"), listed], also: new Source("App Store", new() { ["slack"] = [app] }));
+        var brewfile = rig.File("Brewfile");
+
+        await rig.FindAsync("SlackTechnologies.Slack");
+        await rig.Form.UseResultAsync();
+
+        rig.Form.Problem.Should().BeNull("it isn't refused");
+        (rig.Form.RemembersOnly, rig.Form.LinksOnly).Should().Be((true, false));
+        rig.Form.CounterpartFor.Should().Be("Beside SlackTechnologies.Slack in configuration.dsc.yaml");
+        rig.Form.PackageWrites.Should().Be("Slack for Desktop is already in Brewfile: ↵ remembers it as SlackTechnologies.Slack's macOS version. The two can't be linked, so they stay separate items.");
+        rig.Form.Hint.Should().StartWith("↵ remember for SlackTechnologies.Slack");
+        (await rig.Actions.CounterpartsLeftAsync()).Should().Be(1, "nothing is remembered until ↵");
+
+        var cache = rig.Actions.CounterpartCache.CachePath;
+        rig.Transport.FailWrite = path => path == cache;
+        await rig.Form.AddAsync();
+        rig.Form.Problem.Should().Be($"Couldn't remember it: {cache} can't be written.");
+        rig.Finished.Should().BeEmpty("nothing was kept, so it isn't done");
+
+        rig.Transport.FailWrite = null;
+        await rig.Form.AddAsync();
+
+        rig.Finished.Single().Should().Be("Slack for Desktop is already in Brewfile, and is remembered as SlackTechnologies.Slack's macOS version.");
+        (await rig.Actions.CounterpartsLeftAsync()).Should().Be(0);
+        (rig.File("Brewfile"), rig.File("configuration.dsc.yaml"), rig.File("hermitcrab.yaml")).Should().Be((brewfile, GitOnly, "items: []\n"));
+    }
+
+    /// <summary>For decides whether ↵ adds the app with its recipe or only remembers one that profile lists, so the recipe's
+    /// row comes and goes with it.</summary>
+    [TestMethod]
+    public async Task The_recipe_row_follows_for_when_only_another_profile_lists_the_app()
+    {
+        var app = new PackageHit(new PackageRef(PackageSourceKind.MasApp, "1Password for Safari") { AppStoreId = 1569813296 }, "1Password for Safari");
+        var listed = new CatalogItem(new SpecItem("1Password for Safari", ItemKind.Package) { Backend = PackageBackend.Brew, Profiles = ["work"] },
+            new NativeEntry("1Password for Safari") { Subtype = "mas", AppStoreId = 1569813296, File = "Brewfile.work", Profile = "work" });
+        var original = new CatalogItem(new SpecItem("AgileBits.1Password", ItemKind.Package) { Backend = PackageBackend.Winget, Profiles = ["home"] },
+            new NativeEntry("AgileBits.1Password") { Subtype = "WinGetPackage", File = "configuration.home.dsc.yaml", Profile = "home" });
+        var rig = new Rig(TargetOs.MacOS, [original, listed], profile: "home", profiles: ["home", "work"], also: new Source("App Store", new() { ["1password"] = [app] }));
+        rig.Transport.WithFile(rig.Path("Brewfile.home"), "").WithFile(rig.Path("Brewfile.work"), "mas \"1Password for Safari\", id: 1569813296\n");
+        await rig.FindAsync("AgileBits.1Password");
+        await rig.Form.UseResultAsync();
+        var told = new List<bool>();
+        rig.Form.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(AddItemViewModel.ShowsRecipe))
+            {
+                told.Add(rig.Form.ShowsRecipe);
+            }
+        };
+        AddItemOption For(string profile) => rig.Form.Destinations.Single(d => d.Value is PackageDestination where && where.Profile == profile);
+
+        (rig.Form.Destination, rig.Form.ShowsRecipe).Should().Be((For("home"), true));
+        rig.Form.Destination = For("work");
+        rig.Form.RemembersOnly.Should().BeTrue();
+        rig.Form.Destination = For("home");
+
+        told.Should().Equal(false, true);
+    }
+
     /// <summary>^n in the search marks it, through the same save as everything else: only hermitcrab.yaml changes, and
     /// it loads.</summary>
     [TestMethod]

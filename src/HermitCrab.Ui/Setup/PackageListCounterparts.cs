@@ -31,6 +31,11 @@ public sealed partial class PackageListRow
     internal bool Links => State == PackageRowState.AlreadyListed && Original is { } original && Main is { } main
         && RepoActions.CanLink(main.Ref, original.Package);
 
+    /// <summary>Already listed, and a remembers it as the original's: the two can't be linked (an App Store app, a mise
+    /// tool), so nothing in the repo changes.</summary>
+    internal bool Remembers => State == PackageRowState.AlreadyListed && Original is { } original && Main is { } main
+        && !RepoActions.CanLink(main.Ref, original.Package);
+
     /// <summary>Nothing picked, and both pairing and the name search looked everywhere and found nothing: what N marks.</summary>
     internal bool FoundNothing => Main is null && Looked && Match is { Candidates.Count: 0, Complete: true };
 }
@@ -62,7 +67,7 @@ public sealed partial class PackageListViewModel
 
     private string CounterpartHint =>
         $"↑↓ move · ↵ choose · e edit · x skip · n no {OsName} version\n"
-        + string.Join(" · ", new[] { "N mark all not found", CouldntLook.Count > 0 && !IsSearching ? "r look again" : null, $"a add {ReadyCount}{MarkCount}{LinkCount}", IsSearching ? "esc stop" : "esc close" }.OfType<string>());
+        + string.Join(" · ", new[] { "N mark all not found", CouldntLook.Count > 0 && !IsSearching ? "r look again" : null, AddKey, IsSearching ? "esc stop" : "esc close" }.OfType<string>());
 
     // The rows that couldn't be looked up, and aren't left out or marked: what r looks for again.
     private List<PackageListRow> CouldntLook => [.. Rows.Where(r => r.State == PackageRowState.CouldNotLook)];
@@ -70,6 +75,11 @@ public sealed partial class PackageListViewModel
     private string MarkCount => Rows.Count(r => r.State == PackageRowState.Marked) is var n and > 0 ? $", mark {n}" : "";
 
     private string LinkCount => LinkRows.Count is var n and > 0 ? $", link {n}" : "";
+
+    // Remembering is named only when it's all a does, so the line fits with everything else on it.
+    private string AddKey => ReadyCount == 0 && MarkCount.Length == 0 && LinkCount.Length == 0 && Rows.Count(r => r.Remembers) is var n and > 0
+        ? $"a remember {n}"
+        : $"a add {ReadyCount}{MarkCount}{LinkCount}";
 
     // The rows a links to their originals without adding anything: this OS's package is in the repo already.
     private List<PackageListRow> LinkRows => [.. Rows.Where(r => r.Links)];
@@ -261,7 +271,8 @@ public sealed partial class PackageListViewModel
         var ready = Rows.Where(r => r.IsReady).ToList();
         var marks = Rows.Where(r => r.State == PackageRowState.Marked).Select(r => r.Original!).ToList();
         var links = LinkRows;
-        if (ready.Count == 0 && marks.Count == 0 && links.Count == 0)
+        var remembered = Rows.Count(r => r.Remembers);
+        if (ready.Count == 0 && marks.Count == 0 && links.Count == 0 && remembered == 0)
         {
             Problem = Rows.Any(r => r.State == PackageRowState.NeedsChoice)
                 ? "Nothing is ready to add: ↵ on a package that needs a choice shows what was found."
@@ -278,18 +289,29 @@ public sealed partial class PackageListViewModel
         try
         {
             var report = CounterpartReport();
-            var result = await _actions.AddPackagesAsync(additions, marks: marks);
+            var remembersOnly = additions.Count == 0 && marks.Count == 0;
+            var result = remembersOnly
+                ? new SetupResult(null, $"Remembered {remembered} the repo lists already.")
+                : await _actions.AddPackagesAsync(additions, marks: marks);
             if (!result.Ok)
             {
                 Problem = result.Problem;
                 return;
             }
 
-            StopSearching();
-            await _actions.CounterpartCache.SaveAsync(Rows
+            var cache = _actions.CounterpartCache;
+            var saved = await cache.SaveAsync(Rows
                 .Where(r => r is { State: PackageRowState.Ready or PackageRowState.AlreadyListed, Main: not null, Original: not null })
                 .Select(r => (r.Original!.Package, r.Main!.Ref)));
-            _added($"{report} {result.Summary}");
+            var unsaved = saved || remembered == 0 ? null : $"Couldn't remember {remembered} the repo lists already: {cache.CachePath} can't be written.";
+            if (remembersOnly && unsaved is not null)
+            {
+                Problem = unsaved;
+                return;
+            }
+
+            StopSearching();
+            _added(string.Join(" ", new[] { report, result.Summary, unsaved }.OfType<string>()));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {

@@ -243,6 +243,27 @@ public sealed class SpecLoaderTests
     }
 
     [TestMethod]
+    [DataRow("1Password for Safari", "package", "brew", true)]
+    [DataRow(" 1Password for Safari", "package", "brew", false)]
+    [DataRow("1Password for Safari ", "package", "brew", false)]
+    [DataRow("1Password\\tfor Safari", "package", "brew", false)]
+    [DataRow("1Password for Safari", "package", "winget", false)]
+    [DataRow("1Password for Safari", "package", "mise", false)]
+    public void Only_a_homebrew_packages_id_can_have_spaces_since_an_app_store_apps_name_can(string id, string kind, string backend, bool allowed)
+    {
+        var result = Parse($"items:\n  - id: \"{id}\"\n    kind: {kind}\n    backend: {backend}\n");
+
+        if (allowed)
+        {
+            result.Spec!.Items.Single().Id.Should().Be(id);
+        }
+        else
+        {
+            Errors(result).Should().ContainSingle().Which.Should().EndWith("`id` can't contain spaces.");
+        }
+    }
+
+    [TestMethod]
     public void Invalid_yaml_reports_where_the_parser_stopped()
     {
         var result = Parse("items:\n  - id: a\n    kind: manual\n   bad indent: x\n");

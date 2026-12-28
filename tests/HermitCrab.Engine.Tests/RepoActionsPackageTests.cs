@@ -324,6 +324,101 @@ public sealed class RepoActionsPackageTests
     public void Package_names_each_manager_uses_are_writable_and_nothing_else(PackageSourceKind kind, string id, bool writable) =>
         new PackageRef(kind, id).IsWritable.Should().Be(writable);
 
+    // ---- Mac App Store apps ----
+
+    private static PackageHit App(string name, long id, bool? installed = null) =>
+        new(new PackageRef(PackageSourceKind.MasApp, name) { AppStoreId = id }, name) { Installed = installed };
+
+    [TestMethod]
+    public async Task An_app_store_app_is_a_mas_line_with_its_store_number_at_the_end_of_the_brewfile()
+    {
+        var transport = Repo();
+
+        var result = await Build(transport).AddPackageAsync(App("Microsoft Remote Desktop", 1295203466), Shared());
+
+        result.Problem.Should().BeNull();
+        result.Summary.Should().Be("Added mas \"Microsoft Remote Desktop\", id: 1295203466 to Brewfile. It shows as missing until f installs it.");
+        transport.Files[Brewfile].Should().Be("brew \"git\"\nmas \"Microsoft Remote Desktop\", id: 1295203466\n");
+        transport.Files[Spec].Should().Be("items: []\n");
+        BrewfileParser.Parse(transport.Files[Brewfile]).Entries.Should().ContainSingle(e => e.Subtype == "mas" && e.Id == "Microsoft Remote Desktop");
+    }
+
+    [TestMethod]
+    public async Task A_staged_app_store_app_is_for_macs_and_keeps_its_name_as_its_item_id()
+    {
+        var transport = Repo();
+
+        var result = await Build(transport).AddPackageAsync(App("Xcode", 497799835), Shared(), stage: 20);
+
+        result.Problem.Should().BeNull();
+        transport.Files[Brewfile].Should().Be("brew \"git\"\nmas \"Xcode\", id: 497799835\n");
+        var item = SpecLoader.Parse(transport.Files[Spec]).Spec!.Items.Single();
+        (item.Id, item.Backend, item.Stage).Should().Be(("Xcode", (PackageBackend?)PackageBackend.Brew, 20));
+        item.Os.Should().Equal(TargetOs.MacOS);
+    }
+
+    [TestMethod]
+    public async Task An_app_store_app_with_a_space_in_its_name_takes_a_note_and_stage()
+    {
+        var transport = Repo();
+
+        var result = await Build(transport).AddPackageAsync(App("1Password for Safari", 1569813296), Shared(), "For work", stage: 20);
+
+        result.Problem.Should().BeNull();
+        transport.Files[Brewfile].Should().Be("brew \"git\"\nmas \"1Password for Safari\", id: 1569813296\n");
+        var item = SpecLoader.Parse(transport.Files[Spec]).Spec!.Items.Single();
+        (item.Id, item.Backend, item.Stage, item.Note).Should().Be(("1Password for Safari", (PackageBackend?)PackageBackend.Brew, 20, "For work"));
+        item.Os.Should().Equal(TargetOs.MacOS);
+    }
+
+    [TestMethod]
+    public async Task An_app_store_app_the_brewfile_has_already_is_refused_and_an_installed_one_says_so()
+    {
+        var transport = Repo().WithFile(Brewfile, "mas \"Xcode\", id: 497799835\n");
+        var listed = new CatalogItem(new SpecItem("Xcode", ItemKind.Package) { Backend = PackageBackend.Brew }, new NativeEntry("Xcode") { Subtype = "mas", File = "Brewfile" });
+
+        var again = await Build(transport, items: listed).AddPackageAsync(App("Xcode", 497799835), Shared());
+        var pages = await Build(transport, items: listed).AddPackageAsync(App("Pages", 409201541, installed: true), Shared());
+
+        again.Problem.Should().Be("Xcode is already in Brewfile.");
+        pages.Summary.Should().Be("Added mas \"Pages\", id: 409201541 to Brewfile. It's installed here already.");
+        transport.Files[Brewfile].Should().Be("mas \"Xcode\", id: 497799835\nmas \"Pages\", id: 409201541\n");
+    }
+
+    [TestMethod]
+    public async Task An_app_store_app_the_brewfile_has_under_another_name_is_the_same_app_by_its_number()
+    {
+        const string brewfile = "mas \"Remote Desktop\", id: 1295203466\n";
+        var transport = Repo().WithFile(Brewfile, brewfile);
+        var listed = BrewfileParser.Parse(brewfile).Entries.Single();
+        var item = new CatalogItem(new SpecItem(listed.Id, ItemKind.Package) { Backend = PackageBackend.Brew }, listed);
+        var renamed = App("Microsoft Remote Desktop", 1295203466);
+
+        var known = await Build(transport, items: item).AddPackageAsync(renamed, Shared());
+        var unknown = await Build(transport).AddPackageAsync(renamed, Shared());
+
+        known.Problem.Should().Be("Microsoft Remote Desktop is already in Brewfile.", "the search marks it listed by its number too");
+        unknown.Problem.Should().Be("the Brewfile has this app already, as mas \"Remote Desktop\", so mas \"Microsoft Remote Desktop\", id: 1295203466 isn't added beside it.");
+        transport.Files[Brewfile].Should().Be(brewfile);
+    }
+
+    [TestMethod]
+    [DataRow("Bad \"Quote\"", 1L)]
+    [DataRow("Xcode", 0L)]
+    public async Task An_app_store_name_that_would_break_the_ruby_string_or_has_no_number_is_never_written(string name, long id)
+    {
+        var transport = Repo();
+
+        var result = await Build(transport).AddPackageAsync(App(name, id), Shared());
+
+        result.Problem.Should().Contain("isn't written like a package name");
+        transport.Files[Brewfile].Should().Be("brew \"git\"\n");
+    }
+
+    [TestMethod]
+    public void An_app_store_app_is_for_macos_only() =>
+        (Build(Repo(), os: TargetOs.Linux).OtherOs(App("Xcode", 497799835).Ref), Build(Repo()).OtherOs(App("Xcode", 497799835).Ref)).Should().Be(("macOS", null));
+
     private const string GitOnly = "properties:\n  configurationVersion: 0.2.0\n  resources:\n    - resource: Microsoft.WinGet.DSC/WinGetPackage\n      id: Git.Git\n      settings:\n        id: Git.Git\n        source: winget\n";
 
     [TestMethod]

@@ -31,14 +31,28 @@ public sealed partial class AddItemViewModel
         ? $"{_actions.AlreadyListed(hit, where)?.TrimEnd('.')}: ↵ links it to {original.Entry} in {_actions.LinkFile(hit.Ref, original.Package) ?? original.Where.File}, writing only {RepoActions.LinkEntry(hit.Ref, original.Package)}."
         : null;
 
+    /// <summary>↵ only remembers the match: the package picked for another OS's is in the repo already, and the two can't
+    /// be linked (an App Store app, a mise tool). Nothing in the repo changes; What's next and the review of them all stop
+    /// looking for it.</summary>
+    public bool RemembersOnly => Original is { } original && Package is { } hit && Destination?.Value is PackageDestination where
+        && !RepoActions.CanLink(hit.Ref, original.Package)
+        && _actions.AlreadyListed(hit, where) is not null;
+
+    private string? RememberOnlyWrites => RemembersOnly && Package is { } hit && Destination?.Value is PackageDestination where && Original is { } original
+        ? $"{_actions.AlreadyListed(hit, where)?.TrimEnd('.')}: ↵ remembers it as {original.Entry}'s {ThisOs} version. The two can't be linked, so they stay separate items."
+        : null;
+
     /// <summary>What an add writes besides the package, kept short for the form's three lines:
     /// <c> Links them (# winget: Mozilla.Firefox).</c></summary>
     private string LinkWrites => LinkTo is { } other && Package is { } hit
         ? $" Links them ({PackageLinks.Comment(hit.Ref.Backend == PackageBackend.Winget ? hit.Ref.Id : other.Id)})."
         : "";
 
-    /// <summary>The hint's ↵ when it only links.</summary>
-    private string? LinkOnlyHint => LinksOnly && Original is { } original ? $"↵ link to {original.Entry}" : null;
+    /// <summary>The hint's ↵ when it only links, or only remembers.</summary>
+    private string? LinkOnlyHint => Original is not { } original ? null
+        : LinksOnly ? $"↵ link to {original.Entry}"
+        : RemembersOnly ? $"↵ remember for {original.Entry}"
+        : null;
 
     /// <summary>The package as ↵ adds it, with what it's linked to.</summary>
     private PackageAddition Addition(PackageHit hit, PackageDestination where, int? stage) =>

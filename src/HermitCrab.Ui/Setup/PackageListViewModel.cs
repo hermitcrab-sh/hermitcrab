@@ -313,8 +313,10 @@ public sealed partial class PackageListViewModel : ObservableObject
             var left = Rows.Count(r => !r.IsReady && r.State is not (PackageRowState.Skipped or PackageRowState.Duplicate or PackageRowState.AlreadyListed or PackageRowState.Marked));
             var marks = Rows.Count(r => r.State == PackageRowState.Marked);
             var links = Rows.Count(r => r.Links);
+            var remembers = Rows.Count(r => r.Remembers);
             var adds = ready.Count == 0 ? null : $"Adds {(ready.Count == 1 ? "1 package" : $"{ready.Count} packages")} to {string.Join(" and ", files)}.";
-            var parts = new[] { adds, marks == 0 ? null : $"Marks {marks} in {SpecLoader.FileName}.", links == 0 ? null : $"Links {links} the repo lists already." }.OfType<string>().ToList();
+            var parts = new[] { adds, marks == 0 ? null : $"Marks {marks} in {SpecLoader.FileName}.", links == 0 ? null : $"Links {links} the repo lists already.",
+                remembers == 0 ? null : $"Remembers {remembers} the repo lists already." }.OfType<string>().ToList();
             var text = parts.Count == 0 ? "Nothing is ready to add yet." : string.Join(" ", parts);
             if (Profile is not null && ready.Any(x => x.Package.Ref.Backend == PackageBackend.Mise))
             {
@@ -623,7 +625,9 @@ public sealed partial class PackageListViewModel : ObservableObject
                     else if (where.Select(w => _actions.AlreadyListed(w.Package, w.Destination)).OfType<string>().FirstOrDefault() is { } listed)
                     {
                         row.State = PackageRowState.AlreadyListed;
-                        row.Problem = row.Links ? $"{listed.TrimEnd('.')}: a links it to {row.Original!.Entry}." : listed;
+                        row.Problem = row.Links ? $"{listed.TrimEnd('.')}: a links it to {row.Original!.Entry}."
+                            : row.Remembers ? $"{listed.TrimEnd('.')}: a remembers it as {row.Original!.Entry}'s {OsName} version."
+                            : listed;
                     }
                     else if (where.Select(w => _actions.PackageRefusal(w.Package, w.Destination)).OfType<string>().FirstOrDefault() is { } refused)
                     {
