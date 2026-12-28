@@ -1,5 +1,6 @@
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Processes;
+using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Transport;
@@ -81,6 +82,8 @@ public sealed class BrewBackend(string brewfileName = "Brewfile") : IBackend
             {
                 WorkingDirectory = context.SourceDirectory,
                 Environment = QuietEnvironment,
+                // It asks brew services whether an entry with start_service or restart_service is started.
+                RemovedEnvironment = InstalledScan.NotUnderTmux,
                 Timeout = CheckTimeout,
             }, ct).ConfigureAwait(false);
 

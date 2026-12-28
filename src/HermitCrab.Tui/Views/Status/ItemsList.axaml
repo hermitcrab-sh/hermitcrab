@@ -24,7 +24,8 @@
     </Style>
   </UserControl.Styles>
   <DockPanel>
-    <!-- What's next: above the list whenever nothing needs fixing and setting up isn't finished. -->
+    <!-- What's next: above the list whenever nothing needs fixing and setting up isn't finished. Each row's detail beside
+         what to do, or under it where the list is too narrow for that (StackNextSteps, ItemsList.axaml.cs). -->
     <StackPanel DockPanel.Dock="Top" Margin="1,0,1,1">
       <StackPanel.IsVisible>
         <MultiBinding Converter="{x:Static BoolConverters.And}">
@@ -36,10 +37,13 @@
       <ItemsControl ItemsSource="{Binding NextSteps}">
         <ItemsControl.ItemTemplate>
           <DataTemplate x:DataType="su:WhatsNextRow">
-            <Grid ColumnDefinitions="3,38,*" Classes.done="{Binding IsDone}">
+            <Grid ColumnDefinitions="3,38,*" RowDefinitions="Auto,Auto" Classes.done="{Binding IsDone}">
               <TextBlock Classes="nextkey" Text="{Binding Mark}" />
               <TextBlock Grid.Column="1" TextTrimming="CharacterEllipsis" Text="{Binding Text}" />
-              <TextBlock Grid.Column="2" Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding Detail}" />
+              <TextBlock Grid.Column="2" Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding Detail}"
+                         IsVisible="{Binding !$parent[vs:ItemsList].StackNextSteps}" />
+              <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding Detail}"
+                         IsVisible="{Binding $parent[vs:ItemsList].StackNextSteps}" />
             </Grid>
           </DataTemplate>
         </ItemsControl.ItemTemplate>

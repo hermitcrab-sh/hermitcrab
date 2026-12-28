@@ -18,7 +18,7 @@ public sealed class LocalTransport : ITransport
 
     /// <inheritdoc/>
     public Task<CliResult> RunAsync(CommandRequest request, CancellationToken ct = default) => request.Interactive
-        ? CliRunner.RunInteractiveAsync(request.Executable, request.WorkingDirectory, request.Arguments, ct, request.Timeout, request.Environment)
+        ? CliRunner.RunInteractiveAsync(request.Executable, request.WorkingDirectory, request.Arguments, ct, request.Timeout, request.Environment, request.RemovedEnvironment)
         : CliRunner.RunAsync(
             request.Executable,
             request.WorkingDirectory,
@@ -27,7 +27,8 @@ public sealed class LocalTransport : ITransport
             request.Timeout,
             request.Environment,
             request.Stdin,
-            request.OnOutputLine);
+            request.OnOutputLine,
+            request.RemovedEnvironment);
 
     /// <inheritdoc/>
     public async Task<string?> ReadFileAsync(string path, CancellationToken ct = default)

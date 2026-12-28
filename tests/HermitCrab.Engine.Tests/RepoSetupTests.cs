@@ -151,6 +151,36 @@ public sealed class RepoSetupTests
         transport.Calls.Single(c => c.Arguments.Contains("bundle")).Environment!["HOMEBREW_NO_AUTO_UPDATE"].Should().Be("1");
     }
 
+    /// <summary>Found trying preview.20 in tmux over SSH: the dump asks <c>brew services</c>, which won't run under tmux
+    /// when the clipboard doesn't work, and the draft stopped there. Outside tmux it answers [] and the draft goes on.</summary>
+    [TestMethod]
+    public async Task A_scan_runs_homebrew_as_if_outside_tmux()
+    {
+        var transport = Machine();
+
+        await Draft(transport);
+
+        transport.Calls.Single(c => c.Arguments.Contains("bundle")).RemovedEnvironment.Should().BeEquivalentTo("TMUX", "HOMEBREW_TMUX");
+    }
+
+    /// <summary>What that Mac printed: the dump keeps only the stdout of the brew it runs, so that brew's own Error line
+    /// comes first, and the dump's own ends "Here's the output:" with nothing after it.</summary>
+    [TestMethod]
+    public async Task A_homebrew_that_fails_running_another_brew_gives_that_brews_reason()
+    {
+        var transport = new FakeTransport()
+            .Expect(c => c.Arguments.Contains("bundle"), Results.Fail("""
+                Usage: brew services [subcommand]
+                Error: Invalid usage: `brew services` cannot run under tmux!
+                Error: Failure while executing; `/opt/homebrew/bin/brew services list --json` exited with 1. Here's the output:
+
+                """));
+
+        var result = await RepoSetup.CreateFromMachineAsync(transport, transport.Target, "/repo");
+
+        result.Problem.Should().Be("Homebrew couldn't list what's installed: Invalid usage: `brew services` cannot run under tmux!");
+    }
+
     /// <summary>A dotfile can hold secrets, so the draft names it and never copies it.</summary>
     [TestMethod]
     public async Task Dotfiles_found_are_named_for_the_user_to_add_and_their_contents_stay_out()
