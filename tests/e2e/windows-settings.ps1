@@ -10,7 +10,7 @@ if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
 
 $catalog = Get-Content -Raw (Join-Path $PSScriptRoot '..\..\src\HermitCrab.Engine\Library\library.json') | ConvertFrom-Json
 $windows = @($catalog.settings | Where-Object os -eq windows)
-$pairs = @($windows | Where-Object defaultChoice | Group-Object { $_.undo.slot })
+$pairs = @($windows | Where-Object { $_.defaultChoice -and -not $_.byHand } | Group-Object { $_.undo.slot })
 if ($pairs.Count -ne 28) { throw "Expected 28 settings, found $($pairs.Count)" }
 
 # Exercise the same single PowerShell invocation as the picker, including the Windows command-line limit.

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 
 namespace HermitCrab.Engine.Library;
@@ -153,7 +154,11 @@ public sealed record LibraryFile(int Format, long Serial, IReadOnlyList<Tweak> S
     private static string? SettingProblem(Tweak t) =>
         !LibraryRef.IsValidId(t.Id) ? "its id isn't one." :
         !Oses.Contains(t.Os) ? $"`{t.Os}` isn't an OS." :
-        string.IsNullOrWhiteSpace(t.Check) || string.IsNullOrWhiteSpace(t.Set) ? "it needs a check and a set command." :
+        string.IsNullOrWhiteSpace(t.Check) || string.IsNullOrWhiteSpace(t.Set) == t.ByHand is null
+            ? "it needs a check, and either a set command or what a person does by hand." :
+        t.ByHand is { } hand && (t.Os != "windows" || t.Undo is not null || !LibraryRef.IsValidId(hand.Slot)
+                || !SettingsPage.IsValid(hand.Page) || string.IsNullOrWhiteSpace(hand.Instructions))
+            ? "one done by hand is for Windows, with a slot, an ms-settings: page, instructions and no undo." :
         t.MachineSlot is not null || MachineSetting.Library.Any(m => m.Id == t.Id || t.Os == "windows" && m.Slot == t.Slot)
             ? "administrator actions are built into HermitCrab." :
         null;

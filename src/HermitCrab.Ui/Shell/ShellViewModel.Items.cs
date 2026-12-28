@@ -97,6 +97,11 @@ public sealed partial class ShellViewModel
             actions.Add(new("d", "Dry run · what the fix would do, into the Log", () => s.DryRunItemsAsync([item])));
         }
 
+        if (item.Item.ByHand is { } byHand)
+        {
+            actions.Add(new("o", "Open Settings to choose it", () => s.OpenSettingsPageAsync(byHand.Page)));
+        }
+
         if (EditAction(item) is { } edit)
         {
             actions.Add(edit);

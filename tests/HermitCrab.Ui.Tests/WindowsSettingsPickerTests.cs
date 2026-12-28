@@ -120,6 +120,23 @@ public sealed class WindowsSettingsPickerTests
     }
 
     [TestMethod]
+    public void A_setting_only_a_person_can_change_says_so_and_its_form_has_no_commands_to_edit()
+    {
+        var actions = new RepoActions(Target().Workspace);
+        var form = new AddItemViewModel(actions, _ => { });
+        form.Browse();
+        form.Query = "copilot key right control";
+        var row = form.WindowsPicker!.Rows.Single();
+
+        (row.Name, row.Category, row.Candidate.Choice).Should().Be(("Copilot key", "Input & accessibility", "Right control"));
+        row.Requirement.Should().Be("Current user · you choose it in Settings");
+        row.Facts.Should().Contain("Windows 11 default Copilot");
+        form.WindowsPicker.Single();
+        (form.ShowsMachineSetting, form.ShowsEditableSetting, form.Set).Should().Be((true, false, ""));
+        form.MachineText.Should().Contain("Windows lets only you change this").And.EndWith("choose Right control.").And.NotContain("administrator");
+    }
+
+    [TestMethod]
     [DataRow("missing-id")]
     [DataRow("windows-task-view-off")]
     [DataRow("windows-task-view-on")]

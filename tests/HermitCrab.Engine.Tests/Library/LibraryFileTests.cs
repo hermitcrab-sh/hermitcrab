@@ -78,7 +78,7 @@ public sealed class LibraryFileTests
     [DataRow("\"id\": \"dock-x\", ", "", "no id and version")]
     [DataRow("\"id\": \"dock-x\"", "\"id\": \"Dock X\"", "its id isn't one")]
     [DataRow("\"os\": \"macos\"", "\"os\": \"plan9\"", "isn't an OS")]
-    [DataRow("\"set\": \"defaults write com.apple.dock x -int 1\"", "\"set\": \"\"", "needs a check and a set")]
+    [DataRow("\"set\": \"defaults write com.apple.dock x -int 1\"", "\"set\": \"\"", "either a set command")]
     [DataRow("\"title\": \"X\", ", "", "title")]
     [DataRow("\"title\": \"X\"", "\"title\": null", "title")]
     public void A_setting_that_isnt_valid_is_skipped(string find, string replace, string why)

@@ -73,7 +73,7 @@ public sealed class WindowsRecommendationsTests
     public void Distinct_registry_targets_have_one_owner_and_script_choices_never_elevate()
     {
         var owners = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var tweak in Catalog.Values.Where(t => t.MachineSlot is null))
+        foreach (var tweak in Catalog.Values.Where(t => t.HasScript))
         {
             tweak.Set.Should().NotMatchRegex(@"(?i)HKLM|HKEY_LOCAL_MACHINE|HKEY_USERS|runas|reg\.exe|Remove-Item\s|Invoke-");
             foreach (var value in tweak.Undo!.Registry!)
