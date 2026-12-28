@@ -409,6 +409,46 @@ public sealed class PackageListTests
         match.Note.Should().BeNull();
     }
 
+    private static PackageHit App(string name, long id) => new(new PackageRef(PackageSourceKind.MasApp, name) { AppStoreId = id }, name);
+
+    [TestMethod]
+    public async Task With_mas_missing_finding_nothing_is_still_complete_and_says_nothing_of_it()
+    {
+        var search = new PackageSearch([new ByName("Homebrew", _ => []), new Answers(SourceResult.Unavailable(MasSearchSource.SourceName, "mas isn't installed here.")),
+            new ByName("mise", _ => [])], []);
+
+        var match = await PackageMatcher.MatchAsync(search, "tmux");
+
+        match.Complete.Should().BeTrue("many Macs have no mas, and that says nothing about Homebrew's packages");
+        match.Note.Should().BeNull();
+    }
+
+    [TestMethod]
+    public void A_cask_is_chosen_over_an_app_store_app_of_the_same_name_and_an_app_alone_is_clear()
+    {
+        var cask = Hit(PackageSourceKind.BrewCask, "slack", "Slack");
+        var app = App("Slack", 803453959);
+
+        PackageMatcher.ClearMatch("slack", [cask, app]).Should().BeSameAs(cask, "Homebrew's comes first, and the app stays offered");
+        PackageMatcher.Classify("slack", [cask, app]).Candidates.Should().Equal(cask, app);
+        PackageMatcher.ClearMatch("xcode", [App("Xcode", 497799835)])!.Id.Should().Be("Xcode");
+        PackageMatcher.ClearMatch("slack", [Mise("slack"), app]).Should().BeNull("a mise tool and an app of one name may be different software");
+    }
+
+    [TestMethod]
+    public async Task The_app_store_failing_keeps_a_clear_homebrew_match_but_not_one_it_might_have_rivalled()
+    {
+        var failed = new Answers(new SourceResult(MasSearchSource.SourceName, SearchOutcome.TimedOut, []));
+        var search = new PackageSearch([new ByName("Homebrew", q => q == "jq" ? [Hit(PackageSourceKind.BrewFormula, "jq")] : []), failed,
+            new ByName("mise", q => q == "zoxide" ? [Mise("zoxide")] : [])], []);
+
+        var formula = await PackageMatcher.MatchAsync(search, "jq");
+        var tool = await PackageMatcher.MatchAsync(search, "zoxide");
+
+        (formula.Clear?.Id, formula.Complete, formula.Note).Should().Be(("jq", true, "App Store timed out, so its apps aren't among these."));
+        (tool.Clear, tool.Complete).Should().Be(((PackageHit?)null, false), "the App Store may have had a zoxide app");
+    }
+
     [TestMethod]
     public async Task A_name_too_short_to_search_is_never_complete()
     {

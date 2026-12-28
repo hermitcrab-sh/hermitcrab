@@ -387,6 +387,23 @@ public sealed class RepoActionsPackageTests
     }
 
     [TestMethod]
+    public async Task An_app_store_app_the_brewfile_has_under_another_name_is_the_same_app_by_its_number()
+    {
+        const string brewfile = "mas \"Remote Desktop\", id: 1295203466\n";
+        var transport = Repo().WithFile(Brewfile, brewfile);
+        var listed = BrewfileParser.Parse(brewfile).Entries.Single();
+        var item = new CatalogItem(new SpecItem(listed.Id, ItemKind.Package) { Backend = PackageBackend.Brew }, listed);
+        var renamed = App("Microsoft Remote Desktop", 1295203466);
+
+        var known = await Build(transport, items: item).AddPackageAsync(renamed, Shared());
+        var unknown = await Build(transport).AddPackageAsync(renamed, Shared());
+
+        known.Problem.Should().Be("Microsoft Remote Desktop is already in Brewfile.", "the search marks it listed by its number too");
+        unknown.Problem.Should().Be("the Brewfile has this app already, as mas \"Remote Desktop\", so mas \"Microsoft Remote Desktop\", id: 1295203466 isn't added beside it.");
+        transport.Files[Brewfile].Should().Be(brewfile);
+    }
+
+    [TestMethod]
     [DataRow("Bad \"Quote\"", 1L)]
     [DataRow("Xcode", 0L)]
     public async Task An_app_store_name_that_would_break_the_ruby_string_or_has_no_number_is_never_written(string name, long id)

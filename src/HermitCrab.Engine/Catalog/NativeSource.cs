@@ -78,6 +78,10 @@ public sealed record NativeEntry(string Id)
     /// (<see cref="PackageLinks"/>).</summary>
     public string? Link { get; init; }
 
+    /// <summary>A <c>mas</c> line's App Store number (<c>mas "Xcode", id: 497799835</c>), which Homebrew installs it by
+    /// whatever the name says; null for anything else, or a line without one.</summary>
+    public long? AppStoreId { get; init; }
+
     /// <summary>A font item's files, by path in the repo with forward slashes (<c>fonts/JetBrains Mono/JetBrainsMono-Regular.ttf</c>).</summary>
     public IReadOnlyList<string> Files { get; init; } = [];
 }

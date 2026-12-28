@@ -1035,7 +1035,7 @@ public sealed partial class RepoActions(Workspace workspace)
             var problem = package.Ref.Kind switch
             {
                 PackageSourceKind.BrewFormula or PackageSourceKind.BrewCask or PackageSourceKind.MasApp =>
-                    await AddBrewEntryAsync(package.Ref.BrewfileWord!, id, destination.File, writes, written, required: true, ct, package.Ref.BrewfileOptions).ConfigureAwait(false),
+                    await AddBrewEntryAsync(package.Ref.BrewfileWord!, id, destination.File, writes, written, required: true, ct, package.Ref.BrewfileOptions, package.Ref.AppStoreId).ConfigureAwait(false),
                 PackageSourceKind.Winget =>
                     await AddWingetPackageAsync(id, writes, written, required: true, ct, destination.File).ConfigureAwait(false),
                 _ => await AddMiseToolAsync(id, versions[i], writes, written, ct, miseSource).ConfigureAwait(false)
@@ -1494,7 +1494,8 @@ public sealed partial class RepoActions(Workspace workspace)
     // the repo's script is an older one that reads the shared file whatever: then it's refused, as
     // PackageDestinationsAsync doesn't offer it.
     private async Task<string?> AddBrewEntryAsync(
-        string word, string name, string file, List<(string, string)> writes, List<string> also, bool required, CancellationToken ct, string options = "")
+        string word, string name, string file, List<(string, string)> writes, List<string> also, bool required, CancellationToken ct, string options = "",
+        long? appStoreId = null)
     {
         var entry = $"{word} \"{name}\"{options}";
         var label = file == Workspace.BrewfileName ? "the Brewfile" : file;
@@ -1532,6 +1533,12 @@ public sealed partial class RepoActions(Workspace workspace)
             return (same.Subtype ?? "brew") == word
                 ? null
                 : $"{label} has {same.Subtype} \"{same.Id}\" already, and HermitCrab keeps one item per name, so {entry} can't go beside it.";
+        }
+
+        // The App Store names an app as it likes, but Homebrew installs it by its number: one number is one app.
+        if (appStoreId is { } number && entries.FirstOrDefault(e => e.Subtype == "mas" && e.AppStoreId == number) is { } app)
+        {
+            return $"{label} has this app already, as mas \"{app.Id}\", so {entry} isn't added beside it.";
         }
 
         var updated = (text.Length == 0 || text.EndsWith('\n') ? text : text + "\n") + entry + "\n";

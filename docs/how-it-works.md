@@ -1137,9 +1137,14 @@ searched" for ↵ to search again. A name's match is picked for the person only 
 - a WinGet result from the Microsoft Store, or any source but `winget`'s, can't be added, so it doesn't count here and
   comes after those that can: `vlc` is clear with `VideoLAN.VLC` though the Store has a VLC too. A name whose only exact
   match is one of those is matched with it, so the review says why it can't be added rather than "not found";
-- with none from this OS's package manager, exactly one exact match from mise's is clear;
+- with none from this OS's package manager, exactly one exact match from mise's, and none from the App Store, is clear;
+- an App Store app comes after Homebrew's formulae and casks: one exact formula or cask is clear though the App Store has
+  an app of that name too, and the app stays offered. With none from Homebrew or mise, exactly one exact App Store app is
+  clear;
 - when any source failed or timed out for a name, nothing is clear for it: the one that didn't answer may have had another
-  match. A source that isn't on the machine (WinGet on a Mac) doesn't count against it;
+  match. The App Store is the exception: since its apps come after Homebrew's, it failing alone leaves a clear formula or
+  cask clear, and the review says its apps aren't among those found. A source that isn't on the machine (WinGet on a Mac,
+  mas or mise not installed) doesn't count against it;
 - anything else needs a choice: no exact match (`chrome` only appears in the `google-chrome` cask's name) or more than one
   (a formula and a cask both answering to `docker`). Picking a doubtful match would install the wrong software.
 

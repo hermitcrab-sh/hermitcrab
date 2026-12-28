@@ -17,7 +17,10 @@ public sealed class MasSearchSource(ITransport transport) : IPackageSource
     private readonly Lock _gate = new();
     private Task<IReadOnlySet<long>?>? _installed;
 
-    public string Name => "App Store";
+    /// <summary>How the results name it, and what a list's matching (<see cref="PackageMatcher"/>) knows it by.</summary>
+    public const string SourceName = "App Store";
+
+    public string Name => SourceName;
 
     /// <summary>mas looks up each result's store page for the macOS it needs, so a search can take a while.</summary>
     public TimeSpan Timeout => TimeSpan.FromSeconds(45);
@@ -86,7 +89,8 @@ public static partial class MasOutput
             if (Line().Match(line.TrimEnd('\r')) is not { Success: true } match
                 || !long.TryParse(match.Groups["id"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var id)
                 || id <= 0
-                || SearchText.Clean(match.Groups["name"].Value) is not { } name)
+                // An invisible formatting character (a left-to-right mark) would otherwise be shown as '?'.
+                || SearchText.Clean(FormatCharacter().Replace(match.Groups["name"].Value, "")) is not { } name)
             {
                 continue;
             }
@@ -104,6 +108,9 @@ public static partial class MasOutput
     /// <summary>mas's answer when nothing matches: an error saying so, and nothing listed.</summary>
     public static bool NothingFound(CliResult run) =>
         !run.Ok && run.Failure != CliFailure.NotStarted && run.Stderr.Contains("No apps found", StringComparison.OrdinalIgnoreCase);
+
+    [GeneratedRegex(@"\p{Cf}")]
+    private static partial Regex FormatCharacter();
 
     // The name is everything between the number and the last bracketed part, which is the version.
     [GeneratedRegex(@"^\s*(?<id>\d+)\s+(?<name>\S.*?)\s+\((?<version>[^()]*)\)\s*$")]

@@ -50,6 +50,33 @@ public sealed class MasSearchTests
     }
 
     [TestMethod]
+    public void An_invisible_formatting_character_in_a_name_is_dropped_rather_than_shown()
+    {
+        var hit = MasOutput.Parse("310633997  \u200EWhatsApp\u200B Messenger  (26.1)\n").Single();
+
+        (hit.Id, hit.Name).Should().Be(("WhatsApp Messenger", "WhatsApp Messenger"));
+        RepoActions.PackageEntry(hit.Ref).Should().Be("mas \"WhatsApp Messenger\", id: 310633997");
+    }
+
+    [TestMethod]
+    [DataRow("mas \"Xcode\", id: 497799835\n", 497799835L)]
+    [DataRow("mas 'Xcode', id:497799835 # the IDE\n", 497799835L)]
+    [DataRow("mas \"Xcode\" # id: 497799835\n", null, DisplayName = "an id in the comment isn't the line's")]
+    [DataRow("mas \"Xcode\"\n", null)]
+    public void A_mas_lines_store_number_is_read_from_its_options(string line, long? id) =>
+        BrewfileParser.Parse(line).Entries.Single().AppStoreId.Should().Be(id);
+
+    [TestMethod]
+    public void An_app_store_app_is_never_linked_to_a_winget_package_since_its_line_carries_no_link()
+    {
+        var xcode = new PackageRef(PackageSourceKind.MasApp, "Xcode") { AppStoreId = 497799835 };
+        var winget = new PackageRef(PackageSourceKind.Winget, "Microsoft.VisualStudio");
+
+        (RepoActions.CanLink(xcode, winget), RepoActions.CanLink(winget, xcode), RepoActions.LinkEntry(xcode, winget)).Should().Be((false, false, (string?)null));
+        RepoActions.CanLink(new PackageRef(PackageSourceKind.BrewCask, "visual-studio-code"), winget).Should().BeTrue();
+    }
+
+    [TestMethod]
     public async Task A_search_passes_the_query_as_its_value_keeps_mas_order_and_marks_what_mas_list_says_is_installed()
     {
         var transport = Mac().Expect(c => c.Arguments is ["search", ..], Results.Ok(Mas7Search));

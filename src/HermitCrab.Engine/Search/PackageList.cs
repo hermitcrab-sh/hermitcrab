@@ -145,18 +145,22 @@ public static class PackageMatcher
         }
 
         var hits = search.Sources.SelectMany(s => answers.GetValueOrDefault(s.Name)?.Hits ?? []).ToList();
-        var trouble = search.Sources.Select(s => answers.GetValueOrDefault(s.Name))
+        var troubled = search.Sources.Select(s => answers.GetValueOrDefault(s.Name))
             .Where(a => a?.Outcome is SearchOutcome.Failed or SearchOutcome.TimedOut)
-            .Select(a => a!.Outcome == SearchOutcome.TimedOut ? $"{a.Source} timed out" : $"{a.Source} failed")
             .ToList();
-        var match = trouble.Count > 0
-            ? Classify(name, hits, $"{string.Join(", ", trouble)}, so this may not be all and nothing was chosen.", complete: false)
-            : Classify(name, hits);
+        var trouble = troubled.Select(a => a!.Outcome == SearchOutcome.TimedOut ? $"{a.Source} timed out" : $"{a.Source} failed").ToList();
+        var answered = Classify(name, hits);
+        var match = trouble.Count == 0 ? answered
+            // A Homebrew match outranks the App Store's (ClearMatch), so the App Store alone not answering doesn't stop
+            // a clear formula or cask; anything else it might have made a choice.
+            : troubled.All(a => a!.Source == MasSearchSource.SourceName) && answered.Clear?.Ref.Kind is PackageSourceKind.BrewFormula or PackageSourceKind.BrewCask
+                ? answered with { Note = $"{string.Join(", ", trouble)}, so its apps aren't among these." }
+            : Classify(name, hits, $"{string.Join(", ", trouble)}, so this may not be all and nothing was chosen.", complete: false);
 
         // This OS's package manager not being here doesn't stop a clear match from mise, but nothing found is no proof
-        // there's nothing. mise not being here says nothing about Homebrew's or WinGet's packages, so it doesn't count.
+        // there's nothing. mise or mas not being here says nothing about Homebrew's or WinGet's packages, so neither counts.
         var missing = search.Sources.Select(s => answers.GetValueOrDefault(s.Name))
-            .Where(a => a is { Outcome: SearchOutcome.Unavailable } && a.Source != "mise")
+            .Where(a => a is { Outcome: SearchOutcome.Unavailable } && a.Source is not ("mise" or MasSearchSource.SourceName))
             .Select(a => a!.Message ?? $"{a.Source} isn't on this machine.")
             .ToList();
         return missing.Count == 0 ? match
@@ -220,6 +224,8 @@ public static class PackageMatcher
     /// <c>task</c> is Taskwarrior and mise's is go-task. Then this OS's is the one chosen, and mise's stays
     /// offered;</item>
     /// <item>with none from this OS's package manager, exactly one from mise's is clear;</item>
+    /// <item>an App Store app counts after Homebrew's: a formula or cask of the same name is chosen over it, as many apps
+    /// ship both ways, and the app stays offered. With nothing from Homebrew or mise, exactly one app is clear;</item>
     /// <item>a WinGet result from a source other than <c>winget</c>'s (the Microsoft Store's
     /// <c>XPDM1ZW6815MQM</c> for <c>vlc</c>) can't be added, so it doesn't count against one that can: <c>vlc</c> is
     /// <c>VideoLAN.VLC</c>. Only when nothing that can be added matches is exactly one of those clear, so the name
@@ -230,26 +236,29 @@ public static class PackageMatcher
     /// </summary>
     public static PackageHit? ClearMatch(string name, IReadOnlyList<PackageHit> hits)
     {
-        var (native, mise, otherSource) = Exact(name, hits);
+        var (native, mise, otherSource, apps) = Exact(name, hits);
         return native.Count == 1 ? mise.All(m => SameProject(native[0], m)) ? native[0] : null
-            : native.Count == 0 && mise.Count == 1 ? mise[0]
-            : native.Count == 0 && mise.Count == 0 && otherSource.Count == 1 ? otherSource[0]
+            : native.Count == 0 && mise.Count == 1 && apps.Count == 0 ? mise[0]
+            : native.Count == 0 && mise.Count == 0 && apps.Count == 1 ? apps[0]
+            : native.Count == 0 && mise.Count == 0 && apps.Count == 0 && otherSource.Count == 1 ? otherSource[0]
             : null;
     }
 
     // Why a likely match wasn't chosen: one from this OS's package manager and one from mise's that may differ.
     private static string? Unproven(string name, IReadOnlyList<PackageHit> hits) =>
-        Exact(name, hits) is ([var native], { Count: > 0 } mise, _) && mise.FirstOrDefault(m => !SameProject(native, m)) is { } other
+        Exact(name, hits) is ([var native], { Count: > 0 } mise, _, _) && mise.FirstOrDefault(m => !SameProject(native, m)) is { } other
             ? $"{native.Ref.SourceLabel} {native.Id} and mise's {other.Id} may be different projects: nothing shows they're the same."
             : null;
 
-    // The exact matches: this OS's package manager's that can be added, mise's, and WinGet's from another source.
-    private static (List<PackageHit> Native, List<PackageHit> Mise, List<PackageHit> OtherSource) Exact(string name, IReadOnlyList<PackageHit> hits)
+    // The exact matches: this OS's package manager's that can be added (a formula, a cask, a WinGet package), mise's,
+    // WinGet's from another source, and App Store apps.
+    private static (List<PackageHit> Native, List<PackageHit> Mise, List<PackageHit> OtherSource, List<PackageHit> Apps) Exact(string name, IReadOnlyList<PackageHit> hits)
     {
         var exact = hits.Where(h => IsExact(name, h)).DistinctBy(h => (h.Ref.Kind, h.Id.ToLowerInvariant())).ToList();
-        return ([.. exact.Where(h => h.Ref.Backend != PackageBackend.Mise && !h.Ref.FromOtherWingetSource)],
+        return ([.. exact.Where(h => h.Ref.Backend != PackageBackend.Mise && !h.Ref.FromOtherWingetSource && h.Ref.Kind != PackageSourceKind.MasApp)],
             [.. exact.Where(h => h.Ref.Backend == PackageBackend.Mise)],
-            [.. exact.Where(h => h.Ref.FromOtherWingetSource)]);
+            [.. exact.Where(h => h.Ref.FromOtherWingetSource)],
+            [.. exact.Where(h => h.Ref.Kind == PackageSourceKind.MasApp)]);
     }
 
     /// <summary>

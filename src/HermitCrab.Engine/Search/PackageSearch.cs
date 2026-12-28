@@ -141,7 +141,8 @@ public sealed class PackageSearch
     internal PackageHit Annotate(PackageHit hit) =>
         Listing(_repo, hit) is { } item ? hit with { ListedIn = ListedIn(item) } : hit;
 
-    /// <summary>The item of <paramref name="repo"/> a native file lists <paramref name="hit"/> as, if any.</summary>
+    /// <summary>The item of <paramref name="repo"/> a native file lists <paramref name="hit"/> as, if any. An App Store
+    /// app is the same app by its store number too, whatever name its line gives it.</summary>
     internal static CatalogItem? Listing(IReadOnlyList<CatalogItem> repo, PackageHit hit)
     {
         var names = new[] { hit.Id }.Concat(hit.OtherIds).ToList();
@@ -149,7 +150,7 @@ public sealed class PackageSearch
             && item.Kind is ItemKind.Package or ItemKind.Toolchain
             && item.Item.Backend == hit.Ref.Backend
             && (hit.Ref.BrewfileWord is not { } word || string.Equals(native.Subtype ?? "brew", word, StringComparison.Ordinal))
-            && names.Any(name => SameName(native.Id, name)));
+            && (names.Any(name => SameName(native.Id, name)) || hit.Ref.AppStoreId is { } id && native.AppStoreId == id));
     }
 
     private static bool SameName(string listed, string name) =>
