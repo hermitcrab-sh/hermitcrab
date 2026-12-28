@@ -1,41 +1,41 @@
-using System.Text.Json;
-using System.Text.Json.Serialization;
+using HermitCrab.Engine.Library;
 
 namespace HermitCrab.Engine.Setup;
 
-internal sealed record WindowsApp(string Category, string Title, string[] Names, string? Warning = null, bool Manual = false);
-
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
-[JsonSerializable(typeof(WindowsApp[]))]
-internal sealed partial class WindowsAppJsonContext : JsonSerializerContext;
-
 internal static class WindowsAppCatalog
 {
-    internal static readonly IReadOnlyList<WindowsApp> Apps = Load();
+    internal static IReadOnlyList<WindowsApp> Apps => LibraryLoader.Current.WindowsApps?.Apps ?? [];
 
-    private static WindowsApp[] Load()
+    private static bool IsFamily(string family)
     {
-        using var stream = typeof(WindowsAppCatalog).Assembly.GetManifestResourceStream("HermitCrab.Engine.Setup.windows-apps.json")!;
-        return JsonSerializer.Deserialize(stream, WindowsAppJsonContext.Default.WindowsAppArray)!;
+        var split = family.IndexOf('_');
+        return split > 0 && family.Length == split + 14 && WindowsAppSnapshot.PackageName(family[..split])
+            && family[(split + 1)..].All(char.IsAsciiLetterOrDigit);
     }
 
-    private static readonly Dictionary<string, WindowsApp> ByName = Apps
-        .SelectMany(app => app.Names.Select(name => (name, app)))
-        .ToDictionary(pair => pair.name, pair => pair.app, StringComparer.OrdinalIgnoreCase);
+    // Only an absent name can be explained by catalog drift. A known name must match its publisher.
+    internal static bool IsUnknownFamily(string family, LibraryFile library) =>
+        IsFamily(family) && (library.WindowsApps ?? LibraryLoader.BuiltIn.WindowsApps)?.ByName(family[..family.IndexOf('_')]) is null;
 
     // Upstream has some partial names. Match a complete package name only, never a substring or wildcard.
     // Keep the publisher in the saved identity even for apps with several editions.
-    internal static WindowsApp? Find(string family)
+    internal static WindowsApp? Find(string family, LibraryFile? library = null)
     {
-        var split = family.IndexOf('_');
-        if (split <= 0 || !family[..split].All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-')
-            || family.Length != split + 14 || !family[(split + 1)..].All(char.IsAsciiLetterOrDigit)
-            || !ByName.TryGetValue(family[..split], out var app))
+        if (!IsFamily(family))
         {
             return null;
         }
 
+        var split = family.IndexOf('_');
         var name = family[..split];
+        var builtIn = LibraryLoader.BuiltIn.WindowsApps;
+        var catalog = (library ?? LibraryLoader.Current).WindowsApps ?? builtIn;
+        if (catalog?.ByName(name) is not { } app)
+        {
+            return null;
+        }
+
+        app = Protect(app, builtIn?.ByName(name));
         var publisher = family[(split + 1)..];
         if (name.StartsWith("MicrosoftWindows.", StringComparison.OrdinalIgnoreCase))
         {
@@ -54,5 +54,22 @@ internal static class WindowsAppCatalog
         }
 
         return app;
+    }
+
+    // A saved automatic profile can predate a catalog update. Check each exact name independently,
+    // even when the update groups a new edition with one already eligible for automatic removal.
+    private static WindowsApp Protect(WindowsApp app, WindowsApp? original)
+    {
+        if (original is null)
+        {
+            return app with { Manual = true, Warning = app.Warning ?? "Review this new app before removing it." };
+        }
+
+        var warning = original.Warning is { } impact && app.Warning != impact
+            ? app.Warning is null ? impact : $"{impact} {app.Warning}"
+            : app.Warning;
+        return warning == app.Warning && (!original.Manual || app.Manual)
+            ? app
+            : app with { Manual = original.Manual || app.Manual, Warning = warning };
     }
 }

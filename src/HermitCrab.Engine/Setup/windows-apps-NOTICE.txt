@@ -1,4 +1,5 @@
-windows-apps.json uses package IDs and app names from https://github.com/Raphire/Win11Debloat
+windows-apps.json and the windowsApps section of library.json use package IDs and app names
+from https://github.com/Raphire/Win11Debloat
 Revision 3d9cf0438b3a9e09cf2d86bd78e9cc974913a1d3 (see tools/update-windows-apps.py).
 
 MIT License

@@ -312,8 +312,10 @@ GitHub account sign too, which is exactly what the key is there to prevent.
 
 ### Publishing a library
 
-1. Change the library, and raise its top-level `serial` by one: HermitCrab takes only a serial higher than both its
-   built-in library's and the copy it keeps, so an old signed file can't replace a newer one.
+1. Change the library and raise its top-level `serial` by one. For [Windows catalog changes](../src/HermitCrab.Engine/Library/README.md#windows-catalogs),
+   `python3 -I tools/update-tweaks.py --local-only` generates both sections and raises the serial for you.
+   Check the preset, compatibility notes, administrator choices and app identities in the diff before signing.
+   HermitCrab accepts only a serial higher than both its built-in library's and the copy it keeps.
 2. Sign it over the published file:
 
    ```bash

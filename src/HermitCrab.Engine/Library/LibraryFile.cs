@@ -21,6 +21,9 @@ public sealed record LibraryFile(int Format, long Serial, IReadOnlyList<Tweak> S
     /// <summary>The one format this HermitCrab reads.</summary>
     public const int SupportedFormat = 1;
 
+    public WindowsSettingsData? WindowsSettings { get; private init; }
+    internal WindowsAppSnapshot? WindowsApps { get; private init; }
+
     private static readonly string[] Oses = ["macos", "windows", "linux"];
     private static readonly string[] Backends = ["brew", "winget", "mise"];
 
@@ -61,11 +64,13 @@ public sealed record LibraryFile(int Format, long Serial, IReadOnlyList<Tweak> S
             var skipped = new List<string>();
             var settings = new List<Tweak>();
             var recipes = new List<Recipe>();
+            WindowsAppSnapshot? windowsApps = null;
+            var sawWindowsApps = false;
             foreach (var section in root.EnumerateObject())
             {
                 switch (section.Name)
                 {
-                    case "format" or "serial" or "sources":
+                    case "format" or "serial" or "sources" or "windowsSettings":
                         break;
                     case "settings" when section.Value.ValueKind == JsonValueKind.Array:
                         Read(section.Value, "settings", LibraryJsonContext.Default.Tweak, SettingProblem, settings, s => s.Ref, skipped);
@@ -75,13 +80,28 @@ public sealed record LibraryFile(int Format, long Serial, IReadOnlyList<Tweak> S
                         break;
                     case "settings" or "recipes":
                         return LibraryParse.Refuse($"Its {section.Name} aren't a list.");
+                    case "windowsApps":
+                        if (sawWindowsApps)
+                        {
+                            windowsApps = null;
+                            skipped.Add("windowsApps: listed twice.");
+                            break;
+                        }
+
+                        sawWindowsApps = true;
+                        windowsApps = WindowsAppSnapshot.Read(section.Value, skipped);
+                        break;
                     default:
                         skipped.Add($"{section.Name}: a kind of entry this HermitCrab doesn't know.");
                         break;
                 }
             }
 
-            return new LibraryParse(new LibraryFile(formatNumber, serialNumber, settings, recipes, skipped), null);
+            var library = new LibraryFile(formatNumber, serialNumber, settings, recipes, skipped)
+            {
+                WindowsApps = windowsApps,
+            };
+            return new LibraryParse(library with { WindowsSettings = WindowsSettingsData.Read(root, library, skipped) }, null);
         }
     }
 
@@ -134,7 +154,8 @@ public sealed record LibraryFile(int Format, long Serial, IReadOnlyList<Tweak> S
         !LibraryRef.IsValidId(t.Id) ? "its id isn't one." :
         !Oses.Contains(t.Os) ? $"`{t.Os}` isn't an OS." :
         string.IsNullOrWhiteSpace(t.Check) || string.IsNullOrWhiteSpace(t.Set) ? "it needs a check and a set command." :
-        t.MachineSlot is not null || MachineSetting.Library.Any(m => m.Id == t.Id) ? "administrator actions are built into HermitCrab." :
+        t.MachineSlot is not null || MachineSetting.Library.Any(m => m.Id == t.Id || t.Os == "windows" && m.Slot == t.Slot)
+            ? "administrator actions are built into HermitCrab." :
         null;
 
     private static string? RecipeProblem(Recipe r) =>
@@ -147,12 +168,25 @@ public sealed record LibraryFile(int Format, long Serial, IReadOnlyList<Tweak> S
         r.Packages.GroupBy(p => (p.Os, p.Backend, p.Id)).Any(g => g.Count() > 1) ? "it lists a package twice." :
         null;
 
-    /// <summary>This library with what <paramref name="newer"/> adds. A version this one already has stays as it is, since a
-    /// published version never changes: a newer file can add versions and entries, never alter or remove one.</summary>
-    internal LibraryFile With(LibraryFile newer) => newer.Serial <= Serial ? this : new LibraryFile(Format, newer.Serial,
-        [.. Settings, .. newer.Settings.Where(s => !Settings.Any(o => o.Ref == s.Ref))],
-        [.. Recipes, .. newer.Recipes.Where(r => !Recipes.Any(o => o.Ref == r.Ref))],
-        [.. Skipped, .. newer.Skipped]);
+    /// <summary>Keep pinned setting and recipe versions. Refresh each valid Windows catalog independently.</summary>
+    internal LibraryFile With(LibraryFile newer)
+    {
+        if (newer.Serial <= Serial)
+        {
+            return this;
+        }
+
+        var skipped = new List<string>(Skipped);
+        skipped.AddRange(newer.Skipped);
+        var merged = new LibraryFile(Format, newer.Serial,
+            [.. Settings, .. newer.Settings.Where(s => !Settings.Any(o => o.Ref == s.Ref))],
+            [.. Recipes, .. newer.Recipes.Where(r => !Recipes.Any(o => o.Ref == r.Ref))], skipped);
+        return merged with
+        {
+            WindowsApps = newer.WindowsApps ?? WindowsApps,
+            WindowsSettings = newer.WindowsSettings?.Validated(merged, skipped) ?? WindowsSettings,
+        };
+    }
 }
 
 /// <summary>A library file read, or why it was refused.</summary>

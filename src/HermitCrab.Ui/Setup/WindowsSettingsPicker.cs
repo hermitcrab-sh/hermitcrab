@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
@@ -7,7 +8,11 @@ namespace HermitCrab.Ui.Setup;
 
 public enum PickerFocus { Search, Settings, Categories }
 
-public sealed record WindowsPreset(IReadOnlyList<string> Ids, IReadOnlyList<string> Notes, string Revision);
+public sealed record WindowsPreset(IReadOnlyList<string> Ids, IReadOnlyList<string> Notes, string Revision)
+{
+    internal static WindowsPreset From(WindowsSettingsData settings) =>
+        new(settings.Recommended, WindowsRecommendations.ReviewNotes(settings), settings.Revision);
+}
 
 /// <summary>One registry or policy slot. A highlighted value is only a candidate until the row is checked.</summary>
 public sealed partial class WindowsSettingRow : ObservableObject
@@ -23,12 +28,12 @@ public sealed partial class WindowsSettingRow : ObservableObject
         Recommendation = recommendation;
         var first = choices[0];
         Name = first.Title.Split(" · ", StringSplitOptions.None)[0];
-        Category = WindowsSetting.Section(first);
-        _keywords = $"{Category} {WindowsSetting.Aliases(first, Category)} {string.Join(" ", choices.Select(t => $"{t.Title} {t.Id} {t.Description} {t.Category}"))}";
+        Category = WindowsSetting.Section(first, owner.Settings);
+        _keywords = $"{Category} {WindowsSetting.Aliases(first, Category)} {WindowsSetting.Advice(first, owner.Settings)} {string.Join(" ", choices.Select(t => $"{t.Title} {t.Id} {t.Description} {t.Category}"))}";
         Entry = existing.FirstOrDefault();
         if (Entry is not null)
         {
-            Saved = TweakCatalog.ForSetting(Entry, TargetOs.Windows) is { } pin ? WindowsSetting.Describe(pin) : null;
+            Saved = TweakCatalog.ForSetting(Entry, TargetOs.Windows, owner.Library) is { } pin ? WindowsSetting.Describe(pin, owner.Settings) : null;
             Shared = actions.SharedSetting(Entry);
             Locked = existing.Count != 1 || Saved is null || !actions.CanChangeSetting(Entry, Saved);
         }
@@ -59,7 +64,7 @@ public sealed partial class WindowsSettingRow : ObservableObject
     public string Options => string.Join("  /  ", Choices.Select(t => t == Candidate ? $"[{Value(t)}]" : Value(t)));
     public string Advice => Shared ? $"Shared with other profiles ({Scope}). This review keeps the existing choice."
         : Locked ? $"Keep {Entry!.Id}. Review its custom commands, profile or duplicate entries in the spec."
-        : WindowsSetting.For(Candidate)?.Advice ?? Candidate.Description;
+        : WindowsSetting.Advice(Candidate, _owner.Settings);
     public string Requirement => (Candidate.MachineSlot is null ? "Current user"
         : MachineSetting.IsUserPolicy(Candidate) ? "Administrator approval · your account" : "Administrator approval · all users")
         + (Candidate.Undo?.Restart is { } app ? $" · Restart {app}" : "");
@@ -120,10 +125,13 @@ public sealed partial class WindowsSettingsPicker : ObservableObject
     private const string Configured = "Configured";
     private const string Attention = "Needs attention";
 
-    internal WindowsSettingsPicker(AddItemViewModel form, RepoActions actions, IReadOnlyList<Tweak> library, WindowsPreset preset)
+    internal WindowsSettingsPicker(AddItemViewModel form, RepoActions actions, IReadOnlyList<Tweak> library, WindowsPreset preset, LibraryFile file)
     {
         _form = form;
         _preset = preset;
+        Library = file;
+        Settings = WindowsRecommendations.For(file);
+        Sections = [All, Configured, Attention, .. Settings.Categories];
         Profile = actions.SettingsProfile;
         _scopeProblem = actions.SettingsProfileProblem;
         var byId = library.ToDictionary(t => t.Id, StringComparer.Ordinal);
@@ -135,8 +143,9 @@ public sealed partial class WindowsSettingsPicker : ObservableObject
 
         foreach (var id in preset.Ids)
         {
-            if (!byId.TryGetValue(id, out var pick) || !picks.TryAdd(pick.Slot, pick))
+            if (id is null || !byId.TryGetValue(id, out var pick) || !picks.TryAdd(pick.Slot, pick))
             {
+                picks.Clear();
                 _presetProblem = $"Preset unavailable. Missing or conflicting choice {id}. Update HermitCrab.";
                 break;
             }
@@ -151,7 +160,9 @@ public sealed partial class WindowsSettingsPicker : ObservableObject
         Filter("");
     }
 
-    public IReadOnlyList<string> Sections { get; } = [All, Configured, Attention, .. WindowsSetting.Sections];
+    internal LibraryFile Library { get; }
+    internal WindowsSettingsData Settings { get; }
+    public IReadOnlyList<string> Sections { get; }
     public string Query
     {
         get => _form.Query;

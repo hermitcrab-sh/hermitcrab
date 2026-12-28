@@ -1,6 +1,8 @@
+using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Transport;
+using HermitCrab.Engine.Tests.Library;
 using static HermitCrab.Engine.Tests.Backends.BackendTestKit;
 
 namespace HermitCrab.Engine.Tests.Setup;
@@ -424,6 +426,92 @@ public sealed class WindowsAppCleanupTests
     }
 
     [TestMethod]
+    public async Task Updated_catalog_allows_new_names_only_after_interactive_review_and_keeps_exact_consent()
+    {
+        const string added = "Example.New_other12345678";
+        const string alias = "Microsoft.NewEdition_8wekyb3d8bbwe";
+        const string store = "Microsoft.WindowsStore_8wekyb3d8bbwe";
+        const string otherPublisher = "Example.New_123456789abcd";
+        const string extra = """
+            ,"windowsApps":[
+              {"category":"Tools","title":"New app","names":["Example.New"]},
+              {"category":"Tools","title":"Weather update","names":["Microsoft.BingWeather","Microsoft.NewEdition"]},
+              {"category":"Tools","title":"Store","names":["Microsoft.WindowsStore"],"manual":false}
+            ]
+            """;
+        var offline = LibraryLoader.BuiltIn;
+        var library = offline.With(LibraryFileTests.Parse(LibraryFileTests.File(offline.Serial + 1, extra: extra)));
+        var text = $"mode=automatic\n{added}\n{alias}\n{Weather}\n{store}\n";
+        var transport = Machine(Results.Ok($"{added}\n{alias}\n{Weather}\n{store}\n{otherPublisher}")).WithFile(ListPath, text);
+        var workspace = new Workspace(Context(transport), [], []);
+        var host = new Host { HasTerminal = false };
+        (await WindowsAppCleanup.RunAsync(workspace, host, true, false, default, library)).Ok.Should().BeTrue();
+        transport.Calls.Single(IsRemoval).ToString().Should().Contain(Weather);
+        transport.Files[ListPath].Should().Be(text);
+        foreach (var family in new[] { added, alias, store })
+        {
+            host.Lines.Should().Contain(line => line.Contains("Skip (review required)") && line.Contains(family));
+        }
+
+        host.Lines.Should().NotContain(line => line.Contains(otherPublisher));
+        var review = new Host(Preview) { Remove = "New app", Save = true };
+        (await WindowsAppCleanup.RunAsync(workspace, review, false, true, default, library)).Ok.Should().BeTrue();
+        transport.Files[ListPath].Should().StartWith("mode=review\n").And.Contain(added).And.Contain(alias);
+        review.Lines.Should().Contain(line => line.StartsWith("Remove New app for tester only?") && line.Contains("Manual only."));
+        transport.Calls.Where(IsRemoval).Should().HaveCount(2);
+        transport.Calls.Last(IsRemoval).ToString().Should().Contain(added).And.NotContain(otherPublisher);
+    }
+
+    [TestMethod]
+    [DataRow("Example.New_other12345678", false)]
+    [DataRow(News, true)]
+    public async Task Cleanup_skips_and_preserves_a_family_added_after_this_release_or_dropped_from_a_newer_catalog(
+        string unknown, bool dropped)
+    {
+        var library = LibraryLoader.BuiltIn;
+        if (dropped)
+        {
+            WindowsAppCatalog.Find(unknown, library).Should().NotBeNull();
+            const string extra = ""","windowsApps":[{"category":"Tools","title":"Weather","names":["Microsoft.BingWeather"]}]""";
+            library = library.With(LibraryFileTests.Parse(LibraryFileTests.File(library.Serial + 1, extra: extra)));
+        }
+
+        WindowsAppCatalog.Find(unknown, library).Should().BeNull();
+        var text = $"mode=automatic\n{unknown}\n{Weather}\n";
+        var transport = Machine(Results.Ok($"{unknown}\n{Weather}")).WithFile(ListPath, text);
+        var workspace = new Workspace(Context(transport), [], []);
+        var setup = new Host { HasTerminal = false };
+        (await WindowsAppCleanup.RunAsync(workspace, setup, true, false, default, library)).Ok.Should().BeTrue();
+        setup.Lines.Should().Contain(line => line.Contains("Skipped") && line.Contains(unknown));
+        transport.Calls.Single(IsRemoval).ToString().Should().Contain(Weather).And.NotContain(unknown);
+        transport.Files[ListPath].Should().Be(text);
+
+        var review = new Host(Preview) { Save = true };
+        (await WindowsAppCleanup.RunAsync(workspace, review, false, true, default, library)).Ok.Should().BeTrue();
+        review.Lines.Should().Contain(line => line.Contains("Skipped") && line.Contains(unknown));
+        transport.Files[ListPath].Should().Be($"mode=review\n{unknown}\n{Weather}\n");
+        transport.Calls.Where(IsRemoval).Should().ContainSingle();
+    }
+
+    [TestMethod]
+    public async Task Clearing_visible_choices_keeps_unknown_families_and_detects_edits_to_them()
+    {
+        const string unknown = "Example.Future_other12345678";
+        var transport = Machine().WithFile(ListPath, $"mode=review\n{Weather}\n{unknown}\n");
+        var workspace = new Workspace(Context(transport), [], []);
+        var inventory = await WindowsAppCleanup.InspectAsync(workspace);
+        inventory.Skipped.Should().Equal(unknown);
+        await inventory.SaveAsync([], false);
+        transport.Files[ListPath].Should().Be($"mode=review\n{unknown}\n");
+
+        var fresh = await WindowsAppCleanup.InspectAsync(workspace);
+        var changed = "mode=review\nOther.App_other12345678\n";
+        transport.WithFile(ListPath, changed);
+        await Assert.ThrowsExactlyAsync<InvalidDataException>(() => fresh.SaveAsync([], false));
+        transport.Files[ListPath].Should().Be(changed);
+    }
+
+    [TestMethod]
     public async Task Automatic_cleanup_skips_absent_and_manual_only_apps_and_keeps_the_saved_choices()
     {
         const string store = "Microsoft.WindowsStore_8wekyb3d8bbwe";
@@ -439,6 +527,13 @@ public sealed class WindowsAppCleanupTests
 
     [TestMethod]
     [DataRow("Microsoft.BingWeather_*")]
+    [DataRow("Microsoft.BingNews_other12345678")]
+    [DataRow("clipchamp.clipchamp_other12345678")]
+    [DataRow("Example.Unknown_short")]
+    [DataRow("Example.Unknown_other1234567*")]
+    [DataRow("Example.Unknown_more_other12345678")]
+    [DataRow("Bad Name_other12345678")]
+    [DataRow("Example.*_other12345678")]
     [DataRow("anything")]
     [DataRow("office:VisioProRetail")]
     [DataRow("office:onenote; command")]

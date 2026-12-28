@@ -1,13 +1,17 @@
 using HermitCrab.Engine.Backends;
+using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Spec;
 
 namespace HermitCrab.Engine.Setup;
 
-internal sealed record WindowsCleanupConfig(string File, HashSet<string> Families, bool Automatic, bool AllAccounts)
+internal sealed record WindowsCleanupConfig(string File, HashSet<string> Families, bool Automatic, bool AllAccounts, LibraryFile Library)
 {
     private const string AutomaticMode = "mode=automatic";
     private const string AllAccountsMode = "mode=automatic-all-accounts";
     private const string ReviewMode = "mode=review";
+
+    // Families includes every saved identity so edits to a skipped line also invalidate a stale review.
+    internal IReadOnlyList<string> Skipped { get; private init; } = [];
 
     internal static string FileName(string? profile) =>
         profile is null ? "windows-cleanup.txt" : $"windows-cleanup.{profile}.txt";
@@ -15,7 +19,7 @@ internal sealed record WindowsCleanupConfig(string File, HashSet<string> Familie
     internal static HashSet<string> Parse(string text) =>
         text.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-    internal static async Task<WindowsCleanupConfig> ReadAsync(Workspace workspace, CancellationToken ct)
+    internal static async Task<WindowsCleanupConfig> ReadAsync(Workspace workspace, CancellationToken ct, LibraryFile? library = null)
     {
         var context = workspace.Context;
         if ((workspace.Profile is { } profile && !Profiles.IsValidName(profile)) || (workspace.HasProfiles && workspace.Profile is null))
@@ -29,9 +33,12 @@ internal sealed record WindowsCleanupConfig(string File, HashSet<string> Familie
         var lines = text.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         var mode = lines.FirstOrDefault();
         var families = lines.Skip(mode is AutomaticMode or AllAccountsMode or ReviewMode ? 1 : 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (families.Any(f => WindowsAppCatalog.Find(f) is null && !OfficeCleanup.Groups.ContainsKey(f)))
+        library ??= LibraryLoader.Current;
+        var skipped = families.Where(f => !OfficeCleanup.Groups.ContainsKey(f) && WindowsAppCatalog.Find(f, library) is null)
+            .Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (skipped.Any(f => !WindowsAppCatalog.IsUnknownFamily(f, library)))
         {
-            throw new InvalidDataException($"Check {file}. Expected {ReviewMode}, {AutomaticMode} or {AllAccountsMode} followed by exact catalog families or Office choices.");
+            throw new InvalidDataException($"Check {file}. Expected {ReviewMode}, {AutomaticMode} or {AllAccountsMode} followed by exact package families or Office choices.");
         }
 
         var allAccounts = mode == AllAccountsMode && families.Any(OfficeCleanup.Groups.ContainsKey);
@@ -40,13 +47,17 @@ internal sealed record WindowsCleanupConfig(string File, HashSet<string> Familie
             throw new InvalidDataException($"Check {file}. All-account automation requires an Office choice.");
         }
 
-        return new(file, families, allAccounts || (mode == AutomaticMode && families.Count > 0), allAccounts);
+        return new(file, families, allAccounts || (mode == AutomaticMode && families.Count > 0), allAccounts, library)
+        {
+            Skipped = skipped,
+        };
     }
 
     internal Task SaveAsync(Workspace workspace, IEnumerable<string> families, bool automatic, bool allAccounts, CancellationToken ct)
     {
         var mode = !automatic ? ReviewMode : allAccounts ? AllAccountsMode : AutomaticMode;
-        var text = mode + "\n" + string.Concat(families.Order(StringComparer.OrdinalIgnoreCase).Select(f => f + "\n"));
+        var saved = families.Union(Skipped, StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase);
+        var text = mode + "\n" + string.Concat(saved.Select(f => f + "\n"));
         return new RepoActions(workspace).WriteCleanupAsync(File, text, ct);
     }
 }

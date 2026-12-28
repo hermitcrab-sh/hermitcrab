@@ -252,9 +252,9 @@ it wasn't set. A new value applies from the next sign-in (apps opened after it's
 press-and-hold shows accents for a held letter, that letter doesn't repeat at any rate: **Key held down behavior**
 (`ApplePressAndHoldEnabled`), also under Keyboard, turns that off.
 
-**Administrator settings** need an administrator's approval to change. All but one affect everyone on the PC. Search
-the Windows library for "administrator" to find long paths for compatible apps, detailed startup and shutdown messages,
-sign-in screen blur, three device policies and the Settings Home Page, which is your account's own.
+**Administrator settings** need individual approval. Search the Windows library for "administrator" to find them.
+The picker shows whether a setting affects everyone on the PC or just the signed-in account. Windows protects
+some account policies too, including Settings Home Page and search box web suggestions.
 
 - [Widgets](https://learn.microsoft.com/windows/client-management/mdm/policy-csp-newsandinterests#allownewsandinterests) controls the Widgets board and taskbar entry on Windows 11.
 - [Clipboard history](https://learn.microsoft.com/windows/client-management/mdm/policy-csp-experience#allowclipboardhistory) controls whether users can keep previous clips with Win+V. Blocking it leaves ordinary copy and paste available.
@@ -2137,7 +2137,10 @@ GitHub yourself.
 
 The library of settings and recipes ships inside the binary, and a newer one can arrive between releases, signed by
 the maintainer ([Releasing: Library updates](releasing.md#library-updates) has the signing side). Repos pin what they
-use to a version, so a newer library never changes by itself what a machine runs; it can only offer more.
+use to a version. On Windows, library updates can also refresh the Win11Debloat preset, categories, compatibility
+guidance, administrator choices and cleanup app list. The picker resolves a preset when you review it. Saving
+records individual choices. A later update leaves those choices and your selected package families alone.
+Administrator entries refer to actions built into HC and keep their original approval requirements.
 
 **When.** At most once a day, in the background, started the first time a run of HermitCrab reads the library (the
 TUI and every command that loads the spec; not `--version`, `info` or `prompt`): nothing waits for it, not the first
@@ -2181,8 +2184,8 @@ so a download never pairs one version's library with another's signature.
    nothing after it.
 5. A `format` this HermitCrab reads, and a `serial` higher than both the built-in library's and the copy's, when the
    copy verifies. Nothing else is remembered. **If the copy is lost** (deleted, damaged, or the cache cleared), an older
-   signed library can be accepted again. That's harmless: published versions of settings and recipes never change, and
-   specs pin them, so an older library can only lack newer entries for a while, never change one.
+   signed library can be accepted again. Its Windows catalogs may be older and it may lack newer entries.
+   Published versions of settings and recipes stay unchanged, and specs pin them.
 
 Every sentence below goes to the TUI's Log, or to stderr for a headless command, out of the way of output a script
 reads. A refused file changes nothing and leaves one sentence, such as "A library update was refused, and nothing

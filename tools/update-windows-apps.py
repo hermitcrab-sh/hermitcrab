@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Refresh the embedded Windows app catalog with python3 -I tools/update-windows-apps.py.
+"""Refresh the Windows app catalog source with python3 -I tools/update-windows-apps.py.
 Review IDs and warnings before changing the pinned revision. No upstream removal code or defaults are imported.
+After review, regenerate the library with tools/update-tweaks.py.
 """
 import json
 import pathlib
