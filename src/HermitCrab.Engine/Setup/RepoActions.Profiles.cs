@@ -99,10 +99,21 @@ public sealed partial class RepoActions
             return MoveSharedPlan.Refused(profile, "No package is in the shared Brewfile or WinGet configuration, so there's nothing to move.");
         }
 
-        // What the edit form's For refuses for one package, it refuses for all of them.
+        // What the edit form's For refuses for one package, it refuses for all of them: listed in any profile's file as
+        // well (that profile would go on getting it from its own), its profiles named in hermitcrab.yaml, its pair split.
         var spec = await Context.Transport.ReadFileAsync(RepoPath(SpecLoader.FileName), ct).ConfigureAwait(false) ?? "";
+        // Each package file read once, not once per package: the transport may be another machine.
+        var read = new Dictionary<string, Task<string?>>(StringComparer.Ordinal);
+        Task<string?> ReadOnce(string path) => read.TryGetValue(path, out var text) ? text : read[path] = Context.Transport.ReadFileAsync(path, ct);
         foreach (var (side, other) in shared)
         {
+            var backend = side.Item.Backend!.Value;
+            if ((await ListingFilesAsync(backend, side.Native!.Id, ReadOnce).ConfigureAwait(false))
+                .FirstOrDefault(f => f != SharedFile(backend)) is { } alsoIn)
+            {
+                return MoveSharedPlan.Refused(profile, $"{EntryOf(side)} is in both {Label(SharedFile(backend))} and {alsoIn}, so it can't move with the rest; take it out of one first. Nothing changed.");
+            }
+
             if (SpecEntry(spec, side.Id) is { Profiles.Count: > 0 } entry && !entry.Profiles.SequenceEqual([profile]))
             {
                 return MoveSharedPlan.Refused(profile, $"{SpecLoader.FileName} names {side.Id}'s profiles itself (profiles: [{string.Join(", ", entry.Profiles)}]), so it doesn't move with the rest; change them there first. Nothing changed.");
@@ -175,6 +186,22 @@ public sealed partial class RepoActions
             }
         }
 
+        // What else the move writes, which the yes covers too: the install script a repo without one gets, and the
+        // profiles' files in .chezmoiignore.
+        var packageFiles = new[] { PackageBackend.Brew, PackageBackend.Winget }
+            .SelectMany(b => new[] { SharedFile(b), b == PackageBackend.Brew ? Profiles.BrewfileName(profile) : Profiles.WingetConfigurationName(profile) })
+            .ToHashSet(StringComparer.Ordinal);
+        foreach (var write in writes.Where(w => !packageFiles.Contains(w.File)))
+        {
+            changes.Add(write.File.EndsWith(".sh.tmpl", StringComparison.Ordinal) && write.Before is null
+                    ? $"{write.File} is new: the chezmoi script that installs each Brewfile's packages on the next apply"
+                : write.File.EndsWith(".ps1.tmpl", StringComparison.Ordinal) && write.Before is null
+                    ? $"{write.File} is new: the chezmoi script that installs each WinGet configuration's packages on the next apply"
+                : write.File == ".chezmoiignore"
+                    ? ".chezmoiignore lists the profiles' package files, so chezmoi doesn't copy them into the home directory"
+                : $"{write.File} is {(write.Before is null ? "new" : "changed")}");
+        }
+
         return new MoveSharedPlan(profile, writes, removed, changes, shared.Count);
     }
 
@@ -231,8 +258,13 @@ public sealed partial class RepoActions
     {
         if (backend == PackageBackend.Winget)
         {
+            // Beside its resources: assertions (a minimum OS version, say) or parameters gate the whole file, and its
+            // packages would leave them behind.
+            var beside = WingetProperties(text)?.FirstOrDefault(k => k is not ("configurationVersion" or "resources"));
             return text.Contains("dependsOn", StringComparison.Ordinal)
                 ? $"{Workspace.WingetConfigurationName} has resources that depend on others (dependsOn), which moving its packages one by one would break. Nothing changed; move them by hand."
+                : beside is not null
+                    ? $"{Workspace.WingetConfigurationName} has {beside} beside its resources, which the moved packages would leave behind. Nothing changed; move them by hand."
                 : null;
         }
 
@@ -276,6 +308,25 @@ public sealed partial class RepoActions
             && root.Children.All(r => r.Key is YamlScalarNode { Value: "properties" } && r.Value is YamlMappingNode properties
                 && properties.Children.All(p => p.Key is YamlScalarNode { Value: "configurationVersion" }
                     || p.Key is YamlScalarNode { Value: "resources" } && p.Value is YamlSequenceNode { Children.Count: 0 } or YamlScalarNode { Value: null or "" }));
+    }
+
+    // The keys under a WinGet configuration's `properties`; null when the YAML doesn't load or has none.
+    private static IReadOnlyList<string>? WingetProperties(string yaml)
+    {
+        var stream = new YamlStream();
+        try
+        {
+            stream.Load(new StringReader(yaml));
+        }
+        catch (YamlDotNet.Core.YamlException)
+        {
+            return null;
+        }
+
+        return stream.Documents.Count > 0 && stream.Documents[0].RootNode is YamlMappingNode root
+            && root.Children.TryGetValue(new YamlScalarNode("properties"), out var properties) && properties is YamlMappingNode map
+            ? [.. map.Children.Keys.Select(k => (k as YamlScalarNode)?.Value ?? "")]
+            : null;
     }
 
     // The repo's scripts and templates that name a shared file, other than HermitCrab's own install scripts (whose

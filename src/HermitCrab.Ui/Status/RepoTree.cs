@@ -24,19 +24,21 @@ public static class RepoTree
         var selected = status.SelectedItem;
         var entries = new List<(string Key, string Name, IReadOnlyList<ItemViewModel> Items, bool Child)>
         {
-            (SpecLoader.FileName, SpecLoader.FileName, [.. status.Items.Where(i => i.Kind is ItemKind.Setting or ItemKind.Manual or ItemKind.Wish or ItemKind.Toolchain or ItemKind.Folder)], false),
+            // A Homebrew or WinGet package no file lists is only in the spec, so it's under the spec.
+            (SpecLoader.FileName, SpecLoader.FileName, [.. status.Items.Where(i => i.Kind is ItemKind.Setting or ItemKind.Manual or ItemKind.Wish or ItemKind.Toolchain or ItemKind.Folder
+                || i.Item is { Native: null, Item.Backend: PackageBackend.Brew or PackageBackend.Winget })], false),
         };
         // Each package under the file that lists it, the shared one first, then the profiles' (Brewfile.work). A file whose
         // every package is linked to another OS's still holds them.
         foreach (var backend in new[] { PackageBackend.Brew, PackageBackend.Winget })
         {
-            var files = status.Items.Where(i => i.Item.Item.Backend == backend).Select(i => FileOf(i.Item))
-                .Concat(status.Items.Select(i => i.Item.Linked).Where(l => l?.Item.Backend == backend).Select(l => FileOf(l!)))
+            var files = status.Items.Where(i => Listed(i.Item, backend)).Select(i => FileOf(i.Item))
+                .Concat(status.Items.Select(i => i.Item.Linked).Where(l => l is not null && Listed(l, backend)).Select(l => FileOf(l!)))
                 .Distinct(StringComparer.Ordinal)
                 .OrderBy(f => f == SharedFile(backend) ? 0 : 1).ThenBy(f => f, StringComparer.Ordinal);
             foreach (var file in files)
             {
-                entries.Add((file, file, [.. status.Items.Where(i => i.Item.Item.Backend == backend && FileOf(i.Item) == file)], false));
+                entries.Add((file, file, [.. status.Items.Where(i => Listed(i.Item, backend) && FileOf(i.Item) == file)], false));
             }
         }
 
@@ -79,7 +81,10 @@ public static class RepoTree
     // The other OS's package of a linked item is in that package manager's file, so the file is highlighted for it too. Its
     // state isn't that file's: on Windows the Brewfile isn't checked, so a missing WinGet package doesn't mark it.
     private static bool LinkedIn(ItemViewModel selected, string key) =>
-        selected.Item.Linked is { Item.Backend: PackageBackend.Brew or PackageBackend.Winget } linked && key == FileOf(linked);
+        selected.Item.Linked is { Native: not null, Item.Backend: PackageBackend.Brew or PackageBackend.Winget } linked && key == FileOf(linked);
+
+    // A package of backend's that one of its files lists.
+    private static bool Listed(CatalogItem side, PackageBackend backend) => side.Item.Backend == backend && side.Native is not null;
 
     // The package file that lists a Homebrew or WinGet package: a profile's, or the shared one.
     private static string FileOf(CatalogItem side) => side.Native?.File ?? SharedFile(side.Item.Backend ?? PackageBackend.Brew);

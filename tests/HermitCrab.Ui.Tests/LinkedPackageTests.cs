@@ -84,6 +84,27 @@ public sealed class LinkedPackageTests
         files.Single(f => f.Key == "configuration.dsc.yaml").Worst.Should().Be(DisplayGroup.CantCheck, "Git.Git can't be checked here; the missing awscli is the Brewfile's");
     }
 
+    /// <summary>A pair in a profile's files is highlighted in those files, not in the shared ones the repo may not have.</summary>
+    [TestMethod]
+    public async Task The_repo_pane_highlights_both_profile_files_of_a_pair_in_them()
+    {
+        var items = ItemCatalog.Build(
+            new MachineSpec([]),
+            [BrewfileParser.Parse(Brewfile, "Brewfile.home").ForProfile("home"),
+                WingetConfigurationParser.Parse(Configuration).ToNativeSource("configuration.home.dsc.yaml").ForProfile("home")],
+            "home",
+            TargetOs.MacOS).Items;
+        var rig = StatusRig.Build(profile: "home", repoProfiles: ["home"], items: items);
+        await rig.Status.CheckAsync();
+
+        rig.Status.Select(rig.Status.Items.Single(i => i.Id == "awscli"));
+        var files = RepoTree.Files(rig.Status);
+
+        files.Select(f => f.Key).Should().Contain(["Brewfile.home", "configuration.home.dsc.yaml"]).And.NotContain(["Brewfile", "configuration.dsc.yaml"]);
+        files.Single(f => f.Key == "Brewfile.home").IsHighlighted.Should().BeTrue();
+        files.Single(f => f.Key == "configuration.home.dsc.yaml").IsHighlighted.Should().BeTrue("the linked side's file");
+    }
+
     [TestMethod]
     public void The_spec_tab_marks_the_linked_packages_lines_in_its_own_file_and_leaves_the_text_alone()
     {

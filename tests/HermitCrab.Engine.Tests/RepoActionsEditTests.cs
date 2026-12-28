@@ -527,7 +527,10 @@ public sealed class RepoActionsEditTests
         plan.Packages.Should().Be(4, "git, awscli, and both WinGet packages, Amazon.AWSCLI as awscli's linked side");
         plan.Changes.Should().Equal(
             "2 package(s) from Brewfile to Brewfile.home, and Brewfile is deleted, with nothing left in it",
-            "2 package(s) from configuration.dsc.yaml to configuration.home.dsc.yaml, and configuration.dsc.yaml is deleted, with nothing left in it");
+            "2 package(s) from configuration.dsc.yaml to configuration.home.dsc.yaml, and configuration.dsc.yaml is deleted, with nothing left in it",
+            ".chezmoiscripts/run_onchange_before_install-packages.sh.tmpl is new: the chezmoi script that installs each Brewfile's packages on the next apply",
+            ".chezmoiscripts/run_onchange_before_install-packages.ps1.tmpl is new: the chezmoi script that installs each WinGet configuration's packages on the next apply",
+            ".chezmoiignore lists the profiles' package files, so chezmoi doesn't copy them into the home directory");
         transport.Files[Brewfile].Should().NotBeEmpty("nothing is written until the move is said yes to");
 
         var result = await actions.MoveSharedPackagesAsync(plan);
@@ -574,7 +577,7 @@ public sealed class RepoActionsEditTests
         var plan = await actions.PlanMoveSharedPackagesAsync("work");
         await actions.MoveSharedPackagesAsync(plan);
 
-        plan.Changes.Should().Equal(
+        plan.Changes.Take(2).Should().Equal(
             "1 package(s) from Brewfile to Brewfile.work, and Brewfile is deleted, with nothing left in it",
             "1 package(s) from configuration.dsc.yaml to configuration.work.dsc.yaml");
         transport.Files.Should().NotContainKey(Brewfile);
@@ -605,10 +608,14 @@ public sealed class RepoActionsEditTests
         await actions.MoveSharedPackagesAsync(plan);
 
         plan.Problem.Should().BeNull();
-        plan.Changes.Should().Equal("1 package(s) from Brewfile to Brewfile.work" + ending);
+        plan.Changes[0].Should().Be("1 package(s) from Brewfile to Brewfile.work" + ending);
         if (!oldScript)
         {
-            transport.Calls.Single(c => c.Arguments.Contains("grep")).Arguments.Should().ContainInOrder("-E", "-e", "Brewfile([^.]|$)");
+            // Every kind of file chezmoi renders or runs is searched: a narrower search would delete a file one needs.
+            var grep = transport.Calls.Single(c => c.Arguments.Contains("grep")).Arguments;
+            grep.Should().ContainInOrder("-E", "-e", "Brewfile([^.]|$)", "--");
+            grep.SkipWhile(a => a != "--").Skip(1).Should().Equal(
+                "*.tmpl", ".chezmoitemplates/*", "*/.chezmoitemplates/*", ".chezmoiscripts/*", "*/.chezmoiscripts/*", "run_*", "*/run_*", "*.sh", "*.ps1");
         }
         transport.Files["/repo/Brewfile.work"].Should().Be("brew \"git\"\n");
         if (ending.Contains("stays", StringComparison.Ordinal))
@@ -631,6 +638,12 @@ public sealed class RepoActionsEditTests
         var (actions, _) = Load(both, profile: "home", profiles: ["home", "work"]);
         (await actions.PlanMoveSharedPackagesAsync("work")).Problem.Should().Be(
             "brew \"jq\" is in both the Brewfile and Brewfile.home, so it can't move with the rest; take it out of one first. Nothing changed.");
+
+        // In another profile's file: that profile would go on getting it from its own.
+        var other = Repo().WithFile(Brewfile, "brew \"git\"\nbrew \"jq\"\n").WithFile("/repo/Brewfile.work", "brew \"jq\"\n");
+        (actions, _) = Load(other, profile: "home", profiles: ["home", "work", "play"]);
+        (await actions.PlanMoveSharedPackagesAsync("play")).Problem.Should().Be(
+            "brew \"jq\" is in both the Brewfile and Brewfile.work, so it can't move with the rest; take it out of one first. Nothing changed.");
 
         // Its profiles named in hermitcrab.yaml: moving to that one profile is fine, to another isn't.
         var named = Repo("items:\n  - id: jq\n    kind: package\n    backend: brew\n    profiles: [work]\n").WithFile(Brewfile, "brew \"jq\"\n");
@@ -662,14 +675,21 @@ public sealed class RepoActionsEditTests
             $"Line {line} of the Brewfile, \"{shown}\", isn't a plain brew, cask, mas, vscode, whalebrew or tap line, so moving its packages out one by one could change which machines get them. Nothing changed; move them by hand.");
     }
 
+    /// <summary>Resources that depend on each other, or assertions that gate the whole file: its packages can't leave it
+    /// one by one.</summary>
     [TestMethod]
-    public async Task A_winget_configuration_whose_resources_depend_on_others_isnt_taken_apart()
+    public async Task A_winget_configuration_its_packages_cant_leave_one_by_one_isnt_taken_apart()
     {
-        var transport = Repo().WithFile(Winget, WingetHead + GitGit + AwsCli.Replace("      settings:", "      dependsOn:\n        - Git.Git\n      settings:", StringComparison.Ordinal));
-        var (actions, _) = Load(transport, profiles: ["work"]);
-
+        var depends = Repo().WithFile(Winget, WingetHead + GitGit + AwsCli.Replace("      settings:", "      dependsOn:\n        - Git.Git\n      settings:", StringComparison.Ordinal));
+        var (actions, _) = Load(depends, profiles: ["work"]);
         (await actions.PlanMoveSharedPackagesAsync("work")).Problem.Should().Be(
             "configuration.dsc.yaml has resources that depend on others (dependsOn), which moving its packages one by one would break. Nothing changed; move them by hand.");
+
+        const string Assertion = "  assertions:\n    - resource: Microsoft.Windows.Developer/OsVersion\n      settings:\n        MinVersion: '10.0.22000'\n";
+        var asserted = Repo().WithFile(Winget, "properties:\n  configurationVersion: 0.2.0\n" + Assertion + "  resources:\n" + GitGit);
+        (actions, _) = Load(asserted, profiles: ["work"]);
+        (await actions.PlanMoveSharedPackagesAsync("work")).Problem.Should().Be(
+            "configuration.dsc.yaml has assertions beside its resources, which the moved packages would leave behind. Nothing changed; move them by hand.");
     }
 
     /// <summary>Every file or none: a delete that fails after the writes puts the writes back too.</summary>

@@ -483,6 +483,21 @@ public sealed class ControlBindingTests
         files.Single(f => f.Name == "Brewfile.home").Items.Select(i => i.Id).Should().Equal("git");
     }
 
+    /// <summary>A package only hermitcrab.yaml has, that no file lists, is under the spec, not a Brewfile that isn't there.</summary>
+    [TestMethod]
+    public async Task A_package_no_file_lists_is_under_the_spec_in_the_repo_tree()
+    {
+        var git = StatusRig.Git with { Native = StatusRig.Git.Native! with { File = "Brewfile.home", Profile = "home" } };
+        var jq = StatusRig.Catalog(new SpecItem("jq", ItemKind.Package) { Backend = PackageBackend.Brew }) with { Native = null };
+        var rig = StatusRig.Build(profile: "home", repoProfiles: ["home"], items: [git, jq]);
+        await rig.Status.CheckAsync();
+
+        var files = RepoTree.Files(rig.Status);
+
+        files.Select(f => f.Name).Should().Equal("hermitcrab.yaml", "Brewfile.home", "fleet/test-mac.yaml");
+        files.Single(f => f.Name == "hermitcrab.yaml").Items.Select(i => i.Id).Should().Contain("jq");
+    }
+
     [TestMethod]
     public void The_repo_trees_fleet_file_is_named_as_it_is_written_whatever_the_host_names_case()
     {
