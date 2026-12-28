@@ -223,6 +223,58 @@ public static class RepoSetup
             : new SetupResult($"chezmoi kept this machine's profile as {(saved.Profile is { } kept ? Profiles.Printable(kept) : "none")}, not {profile}. Run chezmoi init --prompt in a terminal to change it.");
     }
 
+    /// <summary>Make this machine <paramref name="profile"/>, a profile the repo doesn't offer yet: added to the end of the
+    /// profile question's list in its config template (<see cref="Profiles.AddChoice"/>), then answered as
+    /// <see cref="ChooseProfileAsync"/> answers it. A name the list has already is just chosen. The template edit is left
+    /// uncommitted, as every spec edit is until it's saved; if chezmoi can't save the answer it's put back, except when
+    /// 1Password is what's missing (<see cref="SetupResult.NeedsOnePassword"/>), since choosing again after setting it up
+    /// needs the name in the list.</summary>
+    public static async Task<SetupResult> AddProfileAsync(ITransport transport, TargetInfo target, string sourceDirectory, string profile, CancellationToken ct = default)
+    {
+        profile = profile.Trim();
+        if (await Profiles.ReadTemplateAsync(transport, target, sourceDirectory, ct).ConfigureAwait(false) is not { } template
+            || Profiles.ParsePrompt(template.Text, template.Name) is not { } prompt)
+        {
+            return new SetupResult("The repo's chezmoi config template doesn't ask for a profile.");
+        }
+
+        if (prompt.Choices.Contains(profile, StringComparer.Ordinal))
+        {
+            return await ChooseProfileAsync(transport, target, sourceDirectory, profile, ct).ConfigureAwait(false);
+        }
+
+        var edit = Profiles.AddChoice(template.Text, template.Name, profile);
+        if (edit.Problem is { } problem)
+        {
+            return new SetupResult(problem);
+        }
+
+        var path = BackendResults.Combine(sourceDirectory, template.Name, target);
+        await transport.WriteFileAsync(path, edit.Text!, ct).ConfigureAwait(false);
+        SetupResult chosen;
+        try
+        {
+            chosen = await ChooseProfileAsync(transport, target, sourceDirectory, profile, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            await transport.WriteFileAsync(path, template.Text, CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
+
+        if (chosen.Ok)
+        {
+            return chosen with { Summary = $"Added {profile} to the repo's profiles in {template.Name}; save the repo to keep it. {chosen.Summary}" };
+        }
+
+        if (!chosen.NeedsOnePassword)
+        {
+            await transport.WriteFileAsync(path, template.Text, ct).ConfigureAwait(false);
+        }
+
+        return chosen;
+    }
+
     private static async Task<(IReadOnlyList<string> Arguments, string? Problem)> OtherAnswersAsync(ITransport transport, TargetInfo target, string sourceDirectory, CancellationToken ct)
     {
         var template = await Profiles.ReadTemplateAsync(transport, target, sourceDirectory, ct).ConfigureAwait(false);
@@ -412,8 +464,11 @@ public static class RepoSetup
         return dotfiles;
     }
 
-    /// <summary>Write the spec repo's files for <paramref name="scan"/>, leaving any file that's already there. The
-    /// packages go in the shared files; <paramref name="profile"/> is the one profile the config template offers.</summary>
+    /// <summary>Write the spec repo's files for <paramref name="scan"/>, leaving any file that's already there.
+    /// <paramref name="profile"/> is the one profile the config template offers, and the packages go in its files
+    /// (<c>Brewfile.&lt;profile&gt;</c>, <c>configuration.&lt;profile&gt;.dsc.yaml</c>), not the shared ones: they're
+    /// what one machine has, and a profile added later starts with only what's shared, which is nothing until a
+    /// package is added for every machine. The install scripts run a profile's file with no shared one beside it.</summary>
     public static async Task WriteDraftAsync(
         ITransport transport, TargetInfo target, string sourceDirectory, MachineScan scan, string profile = Profiles.DefaultProfile, CancellationToken ct = default)
     {
@@ -427,13 +482,13 @@ public static class RepoSetup
 
         if (scan.Brewfile is { } brewfile)
         {
-            await WriteNewAsync(Workspace.BrewfileName, brewfile).ConfigureAwait(false);
+            await WriteNewAsync(Profiles.BrewfileName(profile), brewfile).ConfigureAwait(false);
             await WriteNewAsync(PackageScriptName + ".sh.tmpl", BrewScript).ConfigureAwait(false);
         }
 
         if (scan.WingetConfiguration is { } winget)
         {
-            await WriteNewAsync(Workspace.WingetConfigurationName, winget).ConfigureAwait(false);
+            await WriteNewAsync(Profiles.WingetConfigurationName(profile), winget).ConfigureAwait(false);
             await WriteNewAsync(PackageScriptName + ".ps1.tmpl", WingetScript).ConfigureAwait(false);
         }
 

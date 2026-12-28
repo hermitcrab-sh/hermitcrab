@@ -20,6 +20,41 @@ public sealed partial class ShellViewModel
     /// <see cref="AskEnableProfilesAsync"/>'s yes calls it.</summary>
     public Func<EnableProfilesPlan, Task>? EnableProfiles { get; set; }
 
+    /// <summary>Works out moving the shared packages into the profile named, changing nothing. Null when the host can't.</summary>
+    public Func<string, Task<MoveSharedPlan>>? PlanMoveShared { get; set; }
+
+    /// <summary>Moves them as the plan says, and loads the repo again. Null when the host can't. Only
+    /// <see cref="AskMoveSharedAsync"/>'s yes calls it.</summary>
+    public Func<MoveSharedPlan, Task>? MoveShared { get; set; }
+
+    /// <summary>"Move shared packages to a profile" in Settings: what moves where, and a yes or no on it (no is the
+    /// default). A refusal says why, and nothing changes.</summary>
+    public async Task AskMoveSharedAsync(string profile)
+    {
+        if (PlanMoveShared is not { } planIt || MoveShared is not { } move || CleanupBlocksReload())
+        {
+            return;
+        }
+
+        var plan = await planIt(profile);
+        if (plan.Problem is { } problem)
+        {
+            Status.Message = problem;
+            return;
+        }
+
+        Ask(new Question($"Move {plan.Packages} shared package(s) into the {plan.Profile} profile?",
+            "Other profiles stop getting them; only machines of this profile do.", "move", () => move(plan))
+        {
+            Footer = "Left uncommitted, for you to save. Installs and uninstalls nothing.",
+            Details =
+            [
+                .. plan.Changes,
+                "A package every machine should have can go back with the edit form's For, or be added for every machine.",
+            ],
+        });
+    }
+
     /// <summary>"Enable profiles" in Settings: what it would write, and a yes or no on it (no is the default). A refusal
     /// says why, and nothing changes.</summary>
     public async Task AskEnableProfilesAsync(string profile)

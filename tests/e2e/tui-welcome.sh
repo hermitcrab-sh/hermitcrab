@@ -57,21 +57,22 @@ check "draft: chezmoi keeps the profile in this machine's config" 'HOME="$home" 
 check "draft: the chezmoi config there before is kept aside, as it was" 'grep -qxF "    pager = \"less\"" "$home/.config/chezmoi/chezmoi.toml.before-hermitcrab"'
 check "draft: and chezmoi's config is now the template's" 'grep -qF "profile = \"minimal-dev\"" "$home/.config/chezmoi/chezmoi.toml" && ! grep -qF pager "$home/.config/chezmoi/chezmoi.toml"'
 check "draft: the config template asks for it once" 'grep -qF "promptChoiceOnce . \"profile\"" "$source_repo/.chezmoi.toml.tmpl"'
-check "draft: the repo has a Brewfile that lists packages" 'grep -qE "^(brew|cask) " "$source_repo/Brewfile"'
+check "draft: the profile's Brewfile lists packages" 'grep -qE "^(brew|cask) " "$source_repo/Brewfile.minimal-dev"'
+check "draft: and there's no shared Brewfile, so a new profile starts with none of them" '[ ! -e "$source_repo/Brewfile" ]'
 check "draft: chezmoi knows the repo" '[ -d "$source_repo/.git" ]'
 check "draft: the spec names the dotfile" 'grep -qF "chezmoi add ~/.zshrc" "$source_repo/hermitcrab.yaml"'
 check "draft: the dotfile's contents stayed out of the repo" '! grep -rqF "not-to-be-copied" "$source_repo" --exclude-dir=.git'
 check "draft: nothing was committed" '! git -C "$source_repo" rev-parse --verify HEAD > /dev/null 2>&1'
-check "draft: chezmoi leaves its own files alone" '! HOME="$home" chezmoi --source "$source_repo" managed | grep -qE "^(hermitcrab.yaml|Brewfile)$"'
+check "draft: chezmoi leaves its own files alone" '! HOME="$home" chezmoi --source "$source_repo" managed | grep -qE "^(hermitcrab.yaml|Brewfile(\..+)?)$"'
 
-# The install script, rendered by real chezmoi (rendered only, never run): the shared Brewfile, and this machine's
-# profile's once it has one. Taken away again, so the rest of the run sees the draft as written.
-script="$source_repo/.chezmoiscripts/run_onchange_install-packages.sh.tmpl"
+# The install script, rendered by real chezmoi (rendered only, never run): this machine's profile's Brewfile, which the
+# draft wrote, and the shared one once the repo has one. Taken away again, so the rest of the run sees the draft as written.
+script="$source_repo/.chezmoiscripts/run_onchange_before_install-packages.sh.tmpl"
 render() { HOME="$home" chezmoi --source "$source_repo" execute-template < "$script"; }
-check "script: the shared Brewfile only, while the profile has none" 'render | grep -qF "/Brewfile\" --no-upgrade" && ! render | grep -qF "Brewfile.minimal-dev"'
-printf 'brew "hermitcrab-e2e-never-installed"\n' > "$source_repo/Brewfile.minimal-dev"
-check "script: then the profile's Brewfile as well" 'render | grep -qF "/Brewfile.minimal-dev\" --no-upgrade"'
-check "script: chezmoi leaves the profile's Brewfile alone" '! HOME="$home" chezmoi --source "$source_repo" managed | grep -qF "Brewfile.minimal-dev"'
+check "script: the profile's Brewfile only, while there's no shared one" 'render | grep -qF "/Brewfile.minimal-dev\" --no-upgrade" && ! render | grep -qF "/Brewfile\" --no-upgrade"'
+printf 'brew "hermitcrab-e2e-never-installed"\n' > "$source_repo/Brewfile"
+check "script: then the shared Brewfile as well" 'render | grep -qF "/Brewfile\" --no-upgrade"'
+check "script: chezmoi leaves the shared Brewfile alone" '! HOME="$home" chezmoi --source "$source_repo" managed | grep -qxF "Brewfile"'
 # Run as rendered, against a stand-in brew (never the real one): either install failing must fail the script, or
 # chezmoi would record it as done and not run it again.
 mkdir -p "$home/fails-shared" "$home/works"
@@ -81,7 +82,7 @@ chmod +x "$home/fails-shared/brew" "$home/works/brew"
 render > "$home/install.sh"
 check "script: a failed shared install fails it, even when the profile's works" '! PATH="$home/fails-shared:$PATH" sh "$home/install.sh" > /dev/null 2>&1'
 check "script: both installs working, it succeeds" 'PATH="$home/works:$PATH" sh "$home/install.sh" > /dev/null 2>&1'
-rm "$source_repo/Brewfile.minimal-dev"
+rm "$source_repo/Brewfile"
 
 # Offer a second profile, so the clone below has a choice to make.
 sed -i.bak 's/(list "minimal-dev")/(list "minimal-dev" "standard")/' "$source_repo/.chezmoi.toml.tmpl" && rm "$source_repo/.chezmoi.toml.tmpl.bak"
@@ -92,11 +93,11 @@ git -C "$source_repo" config user.email "test@example.invalid"
 git init -q --bare "$home/remote.git"
 type_in() { tmux send-keys -t "$session" -l "$1"; sleep 0.4; }
 
-first="$(grep -m1 -E '^(brew|cask) "' "$source_repo/Brewfile")"
+first="$(grep -m1 -E '^(brew|cask) "' "$source_repo/Brewfile.minimal-dev")"
 check "guide: opens on the packages, all ticked" 'wait_for "Step 1 of 3 · Your packages" && wait_for "[x] $(echo "$first" | sed -E "s/^(brew|cask) \"([^\"]+)\".*/\1 \2/")"'
 key Space
 key Enter
-check "guide: the unticked package left the Brewfile, the rest stayed" '! grep -qxF "$first" "$source_repo/Brewfile" && grep -qE "^(brew|cask) " "$source_repo/Brewfile"'
+check "guide: the unticked package left the profile's Brewfile, the rest stayed" '! grep -qxF "$first" "$source_repo/Brewfile.minimal-dev" && grep -qE "^(brew|cask) " "$source_repo/Brewfile.minimal-dev"'
 check "guide: then the dotfiles, unticked" 'wait_for "Step 2 of 3" && wait_for "[ ] ~/.zshrc"'
 check "guide: warns that adding copies secrets" 'screen | grep -qF "token or password"'
 key Space

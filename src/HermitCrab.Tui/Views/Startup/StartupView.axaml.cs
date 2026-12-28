@@ -153,7 +153,7 @@ public sealed partial class StartupView : UserControl
         return rows;
     }
 
-    private int HelpRows(int inner) => _welcome?.Choices.Select(c => c.Help).Append(WelcomeViewModel.ProfileHelp)
+    private int HelpRows(int inner) => _welcome?.Choices.Select(c => c.Help).Append(WelcomeViewModel.ProfileHelp).Append(WelcomeViewModel.NewProfileHelp)
         .Max(help => Words.Wrap(help, Math.Max(1, inner)).Count) ?? 0;
 
     private static StartupLine Line(IEnumerable<Seg> segs) => new([.. segs.Select(s => new StartupSegment(s.Text, HcTheme.Brush(s.Fg)))]);

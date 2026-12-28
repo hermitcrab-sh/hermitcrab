@@ -117,8 +117,9 @@ public sealed class RepoSetupTests
 
         result.Ok.Should().BeTrue();
         result.Summary.Should().Be("Drafted from this machine, as the standard profile: 2 package(s).");
-        transport.Files[$"{Source}/Brewfile"].Should().Be(Dump);
-        BrewfileParser.Parse(transport.Files[$"{Source}/Brewfile"]).Entries.Should().HaveCount(2);
+        transport.Files[$"{Source}/Brewfile.standard"].Should().Be(Dump);
+        BrewfileParser.Parse(transport.Files[$"{Source}/Brewfile.standard"]).Entries.Should().HaveCount(2);
+        transport.Files.Should().NotContainKey($"{Source}/Brewfile", "a profile added later starts with only what's shared");
         transport.Files[$"{Source}/.chezmoiignore"].Should().Be("hermitcrab.yaml\nBrewfile\nconfiguration.dsc.yaml\nBrewfile.*\nconfiguration.*.dsc.yaml\nfleet/**\nfonts/**\n");
         transport.Files[$"{Source}/.chezmoiscripts/run_onchange_before_install-packages.sh.tmpl"].Should().Contain("brew bundle", "what the fixer looks for");
         SpecLoader.Parse(transport.Files[$"{Source}/hermitcrab.yaml"]).Diagnostics.Should().BeEmpty();
@@ -137,7 +138,7 @@ public sealed class RepoSetupTests
 
         var drafted = transport.Files.Where(f => f.Key.StartsWith(Source, StringComparison.Ordinal)).ToList();
         drafted.Should().HaveCountGreaterThan(5).And.OnlyContain(f => !f.Value.Contains('\r'));
-        transport.Files[$"{Source}/Brewfile"].Should().Be("brew \"git\"\ncask \"ghostty\"\n");
+        transport.Files[$"{Source}/Brewfile.standard"].Should().Be("brew \"git\"\ncask \"ghostty\"\n");
         transport.Files[$"{Source}/.chezmoiscripts/run_onchange_before_install-packages.sh.tmpl"].Should().Be(RepoSetup.BrewScript).And.StartWith("{{ if ne .chezmoi.os \"windows\" -}}\n#!/bin/sh\n");
     }
 
@@ -197,11 +198,11 @@ public sealed class RepoSetupTests
     [TestMethod]
     public async Task A_file_already_there_is_left_alone()
     {
-        var transport = Machine().WithFile($"{Source}/Brewfile", "brew \"mine\"\n");
+        var transport = Machine().WithFile($"{Source}/Brewfile.standard", "brew \"mine\"\n");
 
         await Draft(transport);
 
-        transport.Files[$"{Source}/Brewfile"].Should().Be("brew \"mine\"\n");
+        transport.Files[$"{Source}/Brewfile.standard"].Should().Be("brew \"mine\"\n");
     }
 
     [TestMethod]
@@ -249,7 +250,7 @@ public sealed class RepoSetupTests
         var result = await RepoSetup.CreateFromMachineAsync(transport, transport.Target, "/repo");
 
         result.Ok.Should().BeTrue();
-        transport.Files.Should().ContainKey("/repo/hermitcrab.yaml").And.NotContainKey("/repo/Brewfile");
+        transport.Files.Should().ContainKey("/repo/hermitcrab.yaml").And.NotContainKey("/repo/Brewfile").And.NotContainKey("/repo/Brewfile.standard");
     }
 
     private const string WingetExport = """
@@ -283,7 +284,8 @@ public sealed class RepoSetupTests
         var result = await RepoSetup.CreateFromMachineAsync(transport, transport.Target, @"C:\src");
 
         result.Summary.Should().Be("Drafted from this machine, as the standard profile: 2 package(s).");
-        transport.Files[@"C:\src\configuration.dsc.yaml"].Should().Contain("id: Git.Git");
+        transport.Files[@"C:\src\configuration.standard.dsc.yaml"].Should().Contain("id: Git.Git");
+        transport.Files.Should().NotContainKey(@"C:\src\configuration.dsc.yaml", "a profile added later starts with only what's shared");
         transport.Files.Keys.Should().Contain(k => k.EndsWith("run_onchange_before_install-packages.ps1.tmpl", StringComparison.Ordinal));
         transport.Files.Keys.Should().NotContain(k => k.Contains("hermitcrab-export"), "the export is a temporary file");
     }
@@ -331,7 +333,7 @@ public sealed class RepoSetupTests
         var result = await RepoSetup.CreateFromMachineAsync(transport, transport.Target, @"C:\src");
 
         result.Summary.Should().Be("Drafted from this machine, as the standard profile: 7 package(s). Parts of Windows itself were left out.");
-        var configuration = transport.Files[@"C:\src\configuration.dsc.yaml"];
+        var configuration = transport.Files[@"C:\src\configuration.standard.dsc.yaml"];
         configuration.Should().Contain("id: Microsoft.WindowsTerminal").And.Contain("id: Microsoft.DotNet.SDK.10");
         configuration.Should().NotContain("Microsoft.Edge").And.NotContain("VCLibs").And.NotContain("WindowsAppRuntime")
             .And.NotContain("UI.Xaml").And.NotContain("AppInstaller");
@@ -352,7 +354,8 @@ public sealed class RepoSetupTests
         transport.Calls.Where(c => c.Arguments.Contains("init")).Select(c => string.Join(" ", c.Arguments)).Should().Equal(
             $"--source {Source} --no-tty init",
             $"--source {Source} --no-tty init --promptChoice {Prompt}=minimal-dev");
-        transport.Files.Should().NotContainKey($"{Source}/Brewfile.minimal-dev", "the packages go in the shared Brewfile; profiles split them later");
+        transport.Files[$"{Source}/Brewfile.minimal-dev"].Should().Be(Dump, "the packages are this machine's, so they go in its profile's file");
+        transport.Files.Should().NotContainKey($"{Source}/Brewfile");
     }
 
     [TestMethod]
@@ -440,6 +443,42 @@ public sealed class RepoSetupTests
 
         result.Problem.Should().Be("bogus isn't one of the repo's profiles: standard.");
         transport.Calls.Should().BeEmpty();
+    }
+
+    /// <summary>The init fails at a template error (a value chezmoi can't render), or because a template needs
+    /// 1Password: the first puts the template back, the second keeps the new name for choosing again afterwards.</summary>
+    [TestMethod]
+    [DataRow("chezmoi: template: chezmoi.toml:7: map has no entry for key \"email\"", false)]
+    [DataRow("chezmoi: template: chezmoi.toml:9: error calling onepasswordRead: op://private/item/field", true)]
+    public async Task A_new_profile_that_chezmoi_cant_save_is_taken_out_again_unless_1password_is_missing(string stderr, bool kept)
+    {
+        var template = Profiles.Template(["standard"]);
+        var transport = new FakeTransport()
+            .WithFile($"{Source}/.chezmoi.toml.tmpl", template)
+            .Expect(c => c.Arguments.Contains("init"), Results.Fail(stderr));
+
+        var result = await RepoSetup.AddProfileAsync(transport, transport.Target, Source, "work-laptop");
+
+        result.Ok.Should().BeFalse();
+        result.NeedsOnePassword.Should().Be(kept);
+        Profiles.ParsePrompt(transport.Files[$"{Source}/.chezmoi.toml.tmpl"], ".chezmoi.toml.tmpl")!.Choices
+            .Should().Equal(kept ? ["standard", "work-laptop"] : ["standard"]);
+        if (!kept)
+        {
+            transport.Files[$"{Source}/.chezmoi.toml.tmpl"].Should().Be(template);
+        }
+    }
+
+    [TestMethod]
+    public async Task A_new_profile_the_repo_has_already_is_just_chosen()
+    {
+        var template = Profiles.Template(["standard", "work"]);
+        var transport = new FakeTransport().WithFile($"{Source}/.chezmoi.toml.tmpl", template).WithChezmoiProfiles();
+
+        var result = await RepoSetup.AddProfileAsync(transport, transport.Target, Source, "work");
+
+        result.Summary.Should().Be("This machine is the work profile. Nothing has been applied yet.");
+        transport.Files[$"{Source}/.chezmoi.toml.tmpl"].Should().Be(template);
     }
 
     [TestMethod]

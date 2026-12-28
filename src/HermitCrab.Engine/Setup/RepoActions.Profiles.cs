@@ -1,5 +1,6 @@
 using System.Text.Json;
 using HermitCrab.Engine.Backends;
+using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Spec;
 
 namespace HermitCrab.Engine.Setup;
@@ -26,8 +27,143 @@ public sealed record EnableProfilesPlan(
     public string Command => $"chezmoi init --promptChoice \"{Profiles.DefaultPrompt}={Profile}\"{string.Concat(Answers.Select((a, i) => i % 2 == 0 ? $" {a}" : $" \"{a}\""))}";
 }
 
+/// <summary>What moving the shared packages into one profile's files would write, worked out without changing anything,
+/// or why it can't be done.</summary>
+/// <param name="Profile">The profile they go to.</param>
+/// <param name="Writes">Each file's new text, read back.</param>
+/// <param name="Removed">The shared files left with nothing to install, which are deleted; <see cref="EditWrite.After"/>
+/// is empty.</param>
+/// <param name="Changes">What moves where, in a person's words.</param>
+/// <param name="Packages">How many packages move.</param>
+/// <param name="Problem">Why it can't be done; nothing else is set then.</param>
+public sealed record MoveSharedPlan(
+    string Profile, IReadOnlyList<EditWrite> Writes, IReadOnlyList<EditWrite> Removed, IReadOnlyList<string> Changes, int Packages, string? Problem = null)
+{
+    internal static MoveSharedPlan Refused(string profile, string problem) => new(profile, [], [], [], 0, problem);
+}
+
 public sealed partial class RepoActions
 {
+    /// <summary>Work out moving every package in the shared Brewfile and WinGet configuration into
+    /// <paramref name="profile"/>'s files, changing nothing: for a repo whose packages went in the shared files (drafted
+    /// before drafts used the profile's, or there before profiles were on), so that another profile stops getting them.
+    /// Each is moved as the edit form's For moves one (<see cref="MoveBrewLine"/>, <see cref="MoveWingetResource"/>), its
+    /// comment and link with it. A shared file left with nothing to install is deleted, unless an install script drafted
+    /// before the shared file was optional reads it whatever. Refused, with nothing changed, when the name isn't one of
+    /// the repo's profiles, there's nothing shared, or any one package can't be moved.</summary>
+    public async Task<MoveSharedPlan> PlanMoveSharedPackagesAsync(string profile, CancellationToken ct = default)
+    {
+        profile = profile.Trim();
+        if (!workspace.RepoProfiles.Contains(profile, StringComparer.Ordinal) || !Profiles.IsValidName(profile))
+        {
+            return MoveSharedPlan.Refused(profile, $"{Profiles.Printable(profile)} isn't one of the repo's profiles ({string.Join(", ", workspace.RepoProfiles.Where(Profiles.IsValidName))}), so nothing changed.");
+        }
+
+        // A linked pair is one item, the other OS's package its Linked: each side in the shared file moves.
+        var shared = workspace.AllItems
+            .Where(i => i.Kind == ItemKind.Package)
+            .SelectMany(i => new[] { i, i.Linked }.OfType<CatalogItem>())
+            .Where(i => i.Native is { File: null } && i.Item.Backend is PackageBackend.Brew or PackageBackend.Winget)
+            .Distinct(ReferenceEqualityComparer.Instance).Cast<CatalogItem>()
+            .ToList();
+        if (shared.Count == 0)
+        {
+            return MoveSharedPlan.Refused(profile, "No package is in the shared Brewfile or WinGet configuration, so there's nothing to move.");
+        }
+
+        var work = new EditWork(profile);
+        foreach (var item in shared)
+        {
+            var file = item.Item.Backend == PackageBackend.Brew ? Profiles.BrewfileName(profile) : Profiles.WingetConfigurationName(profile);
+            if (await MoveAsync(item, file, work, ct).ConfigureAwait(false) is { } problem)
+            {
+                return MoveSharedPlan.Refused(profile, $"{problem} Nothing changed.");
+            }
+        }
+
+        var changes = new List<string>();
+        var removed = new List<EditWrite>();
+        foreach (var backend in new[] { PackageBackend.Brew, PackageBackend.Winget })
+        {
+            var count = shared.Count(i => i.Item.Backend == backend);
+            if (count == 0)
+            {
+                continue;
+            }
+
+            var from = SharedFile(backend);
+            var path = RepoPath(from);
+            var to = backend == PackageBackend.Brew ? Profiles.BrewfileName(profile) : Profiles.WingetConfigurationName(profile);
+            var emptied = Pending(work.Writes, path) is { } left && NothingToInstall(backend, left)
+                && !await ScriptReadsSharedFileAsync(backend, work.Writes, ct).ConfigureAwait(false);
+            if (emptied)
+            {
+                work.Writes.RemoveAll(w => w.Path == path);
+                removed.Add(new EditWrite(from, path, await Context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false), ""));
+            }
+
+            changes.Add($"{count} package(s) from {from} to {to}{(emptied ? $", and {from} is deleted, with nothing left in it" : "")}");
+        }
+
+        var writes = new List<EditWrite>();
+        foreach (var (path, text) in work.Writes)
+        {
+            var before = await Context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false);
+            if (before != text)
+            {
+                writes.Add(new EditWrite(Name(path), path, before, text));
+            }
+        }
+
+        return new MoveSharedPlan(profile, writes, removed, changes, shared.Count);
+    }
+
+    /// <summary>Move the shared packages as <paramref name="plan"/> says: every file or none, and none when one changed
+    /// on disk since it was worked out. Left uncommitted, as every spec edit is; nothing is installed or uninstalled.</summary>
+    public async Task<SetupResult> MoveSharedPackagesAsync(MoveSharedPlan plan, CancellationToken ct = default)
+    {
+        if (plan.Problem is { } refused)
+        {
+            return new SetupResult(refused);
+        }
+
+        foreach (var file in plan.Writes.Concat(plan.Removed))
+        {
+            if (await Context.Transport.ReadFileAsync(file.Path, ct).ConfigureAwait(false) != file.Before)
+            {
+                return new SetupResult($"{file.File} changed since HermitCrab worked out the move, so nothing was written. Try again.");
+            }
+        }
+
+        var changed = new List<(string Path, string? Text)>();
+        try
+        {
+            foreach (var write in plan.Writes)
+            {
+                changed.Add((write.Path, write.Before));
+                await Context.Transport.WriteFileAsync(write.Path, write.After, ct).ConfigureAwait(false);
+            }
+
+            foreach (var gone in plan.Removed)
+            {
+                changed.Add((gone.Path, gone.Before));
+                await Context.Transport.DeleteFileAsync(gone.Path, ct).ConfigureAwait(false);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            await RestoreAsync(changed).ConfigureAwait(false);
+            return new SetupResult($"Couldn't move the shared packages ({e.Message}), so every file is as it was.");
+        }
+
+        return new SetupResult(null, $"Moved {plan.Packages} shared package(s) into the {plan.Profile} profile: {string.Join("; ", plan.Changes)}. Save the repo to keep it. Nothing was installed or uninstalled.");
+    }
+
+    // Nothing a shared file left after the move would install: no Brewfile entry or tap, no WinGet package.
+    private static bool NothingToInstall(PackageBackend backend, string text) => backend == PackageBackend.Brew
+        ? BrewfileParser.Parse(text).Entries.Count == 0 && !text.Split('\n').Any(l => l.TrimStart().StartsWith("tap ", StringComparison.Ordinal))
+        : WingetConfigurationParser.Parse(text).Packages.Count == 0;
+
     /// <summary>Offer <paramref name="profile"/> as another of the repo's profiles: added to the list in its chezmoi config
     /// template's profile question (<see cref="Profiles.AddChoice"/>), and nothing else. Left uncommitted, as every spec
     /// edit is until it's saved; no <c>Brewfile.&lt;profile&gt;</c> is made until a package is added for it. A repo whose

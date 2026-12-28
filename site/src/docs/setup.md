@@ -129,7 +129,9 @@ Use `hermitcrab setup REPO --1password` to check access before cloning. Automati
 with `--yes` or without a terminal, and `--1password` needs an interactive run.
 
 HermitCrab checks the current CLI account first with `op vault list` and discards the output. If that succeeds,
-HermitCrab skips its sign-in questions. 1Password itself may ask for system authentication during the check.
+HermitCrab skips its sign-in questions. When `op account list` says the CLI has no account at all (a new Mac, before
+the desktop app's CLI integration is on), the vault check is skipped: `op` would stop to ask whether to add one, and
+HermitCrab's check can't answer it. 1Password itself may ask for system authentication during the check.
 If access isn't available, follow the prompts.
 
 1. Review the installation plan for any missing tools. HermitCrab asks before installing the app and CLI through

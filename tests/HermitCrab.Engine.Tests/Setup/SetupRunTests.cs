@@ -1049,6 +1049,29 @@ public sealed class SetupRunTests
         host.Asked.Last().Should().EndWith("Try again?");
     }
 
+    /// <summary>With no account, op vault list asks on the terminal whether to add one (op 2.42, stdin closed), and what's
+    /// typed never reaches it: op account list says so first, without asking, and the vault check isn't run.</summary>
+    [TestMethod]
+    [DataRow("[]", false)]
+    [DataRow("", false)]
+    [DataRow("""[{"url":"my.1password.com"}]""", true)]
+    public async Task With_no_account_the_access_check_never_runs_op_where_it_would_ask(string accounts, bool checksVaults)
+    {
+        var host = new Host(respond: _ => false);
+        var transport = new FakeTransport()
+            .Expect("/bin/sh", ["-c"], Results.Ok())
+            .Expect("op", ["--version"], Results.Ok("2.42.0"))
+            .Expect("op", ["account", "list", "--format", "json"], Results.Ok(accounts))
+            .Expect("op", ["vault", "list"], Results.Fail("no access"));
+
+        (await new SetupRun(transport, host).SetUpOnePasswordAsync()).Should().BeFalse();
+
+        transport.Calls.Count(c => c.Arguments is ["account", "list", ..]).Should().Be(1);
+        transport.Calls.Count(c => c.Arguments is ["vault", "list"]).Should().Be(checksVaults ? 1 : 0);
+        transport.Calls.Should().OnlyContain(c => c.Executable != "op" || !c.Interactive);
+        host.Said.Should().Contain(s => s.Contains("Integrate with 1Password CLI"));
+    }
+
     [TestMethod]
     public async Task Only_confirmed_missing_casks_install_then_a_timed_out_check_can_be_retried()
     {

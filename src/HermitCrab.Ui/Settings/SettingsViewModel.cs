@@ -464,6 +464,19 @@ public sealed partial class SettingsViewModel : ObservableObject
                 SetText = AddProfileNamed,
                 Placeholder = "a short name, such as work",
             };
+
+            // Packages in the shared files go to every profile: a draft from before drafts used the profile's files put
+            // them all there.
+            if (_status.Items.Any(i => new[] { i.Item, i.Item.Linked }.Any(s => s is { Native.File: null, Item.Backend: PackageBackend.Brew or PackageBackend.Winget })))
+            {
+                yield return new SettingRow(SettingKind.Text, "General", MoveSharedLabel,
+                    "The packages in the shared Brewfile and WinGet configuration go to every profile. ↵, name one profile (↵ alone for " + DefaultProfile + "), ↵: HermitCrab shows what moves where and asks first, then moves every one into that profile's files, so the other profiles stop getting them. Nothing is installed or uninstalled, and the files are left for you to save.")
+                {
+                    GetText = () => null,
+                    SetText = MoveSharedNamed,
+                    Placeholder = $"{DefaultProfile}, or type another profile",
+                };
+            }
         }
         else
         {
@@ -546,6 +559,27 @@ public sealed partial class SettingsViewModel : ObservableObject
         else if (AddProfile is { } add)
         {
             ProfileAdded = RunAsync(() => add(name), $"Couldn't add the {name} profile");
+        }
+    }
+
+    public const string MoveSharedLabel = "Move shared packages to a profile";
+
+    /// <summary>Asks before moving the shared packages into the profile named. Null when the host can't.</summary>
+    public Func<string, Task>? MoveShared { get; set; }
+
+    /// <summary>What the last name typed into "Move shared packages to a profile" started, for whoever needs to wait for it.</summary>
+    public Task SharedMoving { get; private set; } = Task.CompletedTask;
+
+    private void MoveSharedNamed(string? typed)
+    {
+        var name = (typed ?? "").Trim() is { Length: > 0 } given ? given : DefaultProfile;
+        if (!_status.RepoProfiles.Contains(name, StringComparer.Ordinal))
+        {
+            _status.Message = $"{Profiles.Printable(name)} isn't one of the repo's profiles ({string.Join(", ", _status.RepoProfiles)}). Nothing changed.";
+        }
+        else if (MoveShared is { } move)
+        {
+            SharedMoving = RunAsync(() => move(name), "Couldn't move the shared packages");
         }
     }
 

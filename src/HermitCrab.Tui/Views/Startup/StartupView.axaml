@@ -129,7 +129,7 @@
             <Border Classes="field" Classes.editing="{Binding IsEditing}" BorderThickness="1" IsVisible="{Binding ShowsField}">
               <TextBox Name="Field" Classes="field" Margin="1,0" Text="{Binding Field, Mode=TwoWay}"
                        IsReadOnly="{Binding !IsEditing}" Focusable="{Binding IsEditing}"
-                       PlaceholderText="{Binding Selected.Placeholder, FallbackValue=''}" />
+                       PlaceholderText="{Binding Placeholder, FallbackValue=''}" />
             </Border>
           </Panel>
           <!-- One of these at a time. -->

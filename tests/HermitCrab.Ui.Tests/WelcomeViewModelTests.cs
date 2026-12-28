@@ -282,14 +282,16 @@ public sealed class WelcomeViewModelTests
 
         rig.Reloads.Should().BeEmpty("not until the profile is chosen");
         welcome.IsChoosingProfile.Should().BeTrue();
-        welcome.ProfileChoices.Should().Equal("standard", "minimal-dev");
+        welcome.ProfileChoices.Should().Equal("standard", "minimal-dev", WelcomeViewModel.NewProfile);
         welcome.SelectedProfile.Should().Be("standard");
         welcome.HelpText.Should().Be(WelcomeViewModel.ProfileHelp);
         welcome.ShowsField.Should().BeFalse();
 
         welcome.Move(1);
         welcome.Move(1);
-        welcome.SelectedProfile.Should().Be("minimal-dev", "the highlight stops at the end");
+        welcome.Move(1);
+        welcome.SelectedProfile.Should().Be(WelcomeViewModel.NewProfile, "the highlight stops at the end");
+        welcome.Move(-1);
         await welcome.ActivateAsync();
 
         rig.Transport.Calls.Last(c => c.Arguments.Contains("init")).Arguments.Should().EndWith(["--promptChoice", "Which profile is this machine=minimal-dev"]);
@@ -312,6 +314,65 @@ public sealed class WelcomeViewModelTests
         welcome.IsChoosingProfile.Should().BeFalse();
         welcome.Problem.Should().Be("Cloned, but this machine has no profile yet. Clone again to choose one.");
         rig.Transport.Calls.Should().ContainSingle(c => c.Arguments.Contains("init"), "nothing was saved");
+        rig.Reloads.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task A_clone_can_make_this_machine_a_profile_the_repo_does_not_have_yet()
+    {
+        var rig = CloneWithProfiles();
+        var welcome = rig.Build();
+        await welcome.ActivateAsync();
+        welcome.Field = "octocat";
+        await welcome.ActivateAsync();
+
+        welcome.Move(2);
+        welcome.HelpText.Should().Be(WelcomeViewModel.NewProfileHelp);
+        await welcome.ActivateAsync();
+
+        welcome.IsEditing.Should().BeTrue();
+        welcome.ShowsField.Should().BeTrue();
+        welcome.Field.Should().BeEmpty();
+        welcome.Placeholder.Should().Be(WelcomeViewModel.NewProfilePlaceholder);
+        rig.Transport.Calls.Should().ContainSingle(c => c.Arguments.Contains("init"), "nothing is saved until it's named");
+
+        welcome.Field = " work-laptop ";
+        await welcome.ActivateAsync();
+
+        Profiles.ParsePrompt(rig.Transport.Files["/source/.chezmoi.toml.tmpl"], ".chezmoi.toml.tmpl")!.Choices
+            .Should().Equal("standard", "minimal-dev", "work-laptop");
+        rig.Transport.Calls.Last(c => c.Arguments.Contains("init")).Arguments.Should().EndWith(["--promptChoice", "Which profile is this machine=work-laptop"]);
+        rig.Reloads.Should().Equal("Cloned octocat. Added work-laptop to the repo's profiles in .chezmoi.toml.tmpl; save the repo to keep it. "
+            + $"This machine is the work-laptop profile. Nothing has been applied yet. {WelcomeViewModel.SetUpNext}");
+        welcome.IsChoosingProfile.Should().BeFalse();
+    }
+
+    [TestMethod]
+    public async Task A_refused_new_profile_waits_in_the_field_and_esc_goes_back_to_the_profiles()
+    {
+        var rig = CloneWithProfiles();
+        var welcome = rig.Build();
+        await welcome.ActivateAsync();
+        welcome.Field = "octocat";
+        await welcome.ActivateAsync();
+        var template = rig.Transport.Files["/source/.chezmoi.toml.tmpl"];
+        welcome.Move(2);
+        await welcome.ActivateAsync();
+
+        welcome.Field = "Standard";
+        await welcome.ActivateAsync();
+
+        welcome.Problem.Should().Contain("standard is one of the repo's profiles already");
+        welcome.IsEditing.Should().BeTrue();
+        welcome.Field.Should().Be("Standard");
+        rig.Transport.Files["/source/.chezmoi.toml.tmpl"].Should().Be(template);
+        rig.Transport.Calls.Should().ContainSingle(c => c.Arguments.Contains("init"));
+
+        welcome.CancelEdit();
+
+        welcome.IsChoosingProfile.Should().BeTrue("esc leaves the name, not the clone");
+        welcome.IsEditing.Should().BeFalse();
+        welcome.Problem.Should().BeNull();
         rig.Reloads.Should().BeEmpty();
     }
 
