@@ -88,13 +88,23 @@ toolchains:
 
 Merge by ID across groups. Identical declarations share one entry and retain both origins.
 Different declarations for one ID conflict unless the profile excludes the ID or replaces its
-whole entry under `overrides.toolchains`. Distinct IDs coexist when the installer supports it.
-Reject duplicate runtime, installer and version combinations under different IDs.
+whole entry under `overrides.toolchains`.
 
-Only fnm takes `default`. After exclusions and overrides, a sole fnm version is implicitly the
-default. With several versions, require exactly one `default: true` across the selected groups.
-Report missing or competing defaults before generation. Install all selected versions, then set
-the default once. Excluding `toolchains.node-24` above makes Node 22 the default.
+After OS filtering, exclusions and overrides, group the remaining IDs by runtime. Require one
+installer per runtime. For example, Node 22 via fnm and Node 24 via mise conflict even under
+different IDs. Show both IDs and their groups, and block generation until the user excludes
+one entry or changes the entries to use the same installer. A default cannot resolve this conflict.
+Reject duplicate versions under different IDs and combinations the installer cannot install together.
+
+For fnm and mise, a sole version of a runtime is implicitly its default. With several versions of
+that runtime, require exactly one `default: true` across the effective entries. Missing or competing
+defaults block generation. Other installers reject the `default` field.
+
+- **fnm** installs all selected versions, then sets the default once. Excluding
+  `toolchains.node-24` above makes Node 22 the default.
+- **mise** writes the default first in that runtime's global `[tools]` array, then the remaining
+  versions in stable ID order. For example, choosing Python 3.14 over 3.13 produces
+  `python = ["3.14", "3.13"]`. [mise uses the first version for the unversioned command](https://mise.jdx.dev/dev-tools/versions.html#multiple-versions-of-a-tool).
 
 For official .NET on Windows, specify the SDK major as a string. The sample's `"10"` selects
 `Microsoft.DotNet.SDK.10` in WinGet.
@@ -147,14 +157,16 @@ this entry belongs beside `show-hidden-files` under `settings.macos`.
 
 ```yaml
 company-dock:
-  check: scripts/check-company-dock.sh
-  apply: scripts/set-company-dock.sh
+  check: .hermitcrab/settings/check-company-dock.sh
+  apply: .hermitcrab/settings/set-company-dock.sh
   note: Keep the support tools in the Dock
 ```
 
 Preview shows both scripts. Opening a profile or importing a group never executes either one.
-Keep the scripts in the source repo and require `scripts/**` in `.chezmoiignore` for every
-profile before saving them. HC runs the selected check from the source repo during a status check.
+Store custom setting scripts under `.hermitcrab/settings/` in the source repo.
+[chezmoi ignores this dot-prefixed source directory](https://www.chezmoi.io/reference/special-directories/).
+HC leaves `.chezmoiignore` unchanged for these scripts, so a managed `scripts/backup.sh` still
+reaches `~/scripts/backup.sh`. HC runs the selected check from the source repo during a status check.
 For this example HC generates `.chezmoiscripts/run_onchange_company-dock.sh.tmpl`. It renders
 empty unless the effective profile selects this setting on macOS. Otherwise it includes the
 reviewed apply script's contents so a change to the script changes the rendered wrapper.
@@ -167,11 +179,12 @@ An administrator-only action still requires its own approval, even when the grou
    Report unknown names and missing assets at their source.
 2. Filter by OS, then expand aliases. Keep every contributing group and source location. Merge
    identical requests by what they control, such as a package ID, setting slot, destination path
-   or task ID. Merge toolchains by ID and check fnm defaults after applying exceptions.
+   or task ID. Merge toolchains by ID.
 3. Apply profile exclusions and overrides, then machine exceptions last. An exclusion stops managing
    the item even if several groups supply it. Reject an exclusion and an override of the same item
    at the same level. Keep machine exceptions local and visible in the preview.
-4. Block generation on unresolved conflicts. Show both sources and offer to save the choice on this
+4. Check installer consistency and defaults per runtime. Block generation on unresolved conflicts.
+   Show both sources and offer to save the choice on this
    profile or edit a group. Changing the order of groups never changes the winner. Validate required
    dependencies after exclusions and explain any missing prerequisite.
 
@@ -275,10 +288,13 @@ can explain every item. Ship group exchange separately.
 - Add a conflicting setting, choose a profile override, then confirm only the selected profile changes.
 - Combine Node 22 and 24 from separate groups. Check the sole default, missing and competing
   defaults, and the result after excluding one version. Verify the Windows SDK ID from the sample.
+- Select Node through both fnm and mise. Verify the conflict names both origins and disappears
+  after excluding one entry. Select two Python versions through mise and verify that reversing
+  group order keeps the chosen default first. Reject zero or two explicit defaults for that pair.
 - Change the local settings library and regenerate from the same YAML and lock on another machine.
   Expect identical checks and scripts. Remove a pin and verify generation waits for review.
-- Apply the custom Dock setting on a selected and an unselected profile. Only the selected Mac
-  runs the wrapper and neither profile gets a copy of the source scripts in its home directory.
+- Manage `scripts/backup.sh` in two profiles and select the Dock setting in just one. Both receive
+  the backup script, only the selected Mac runs the wrapper, and neither receives the setting scripts.
 - Mark the VPN task complete on one of two office machines. Verify the other still needs sign-in.
 - Preview and cancel a group edit. Verify no writes, installs, folder moves or custom commands.
 - Save twice without changes. Expect an empty second diff. Edit a generated file and verify the
