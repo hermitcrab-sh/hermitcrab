@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -11,8 +12,8 @@ namespace HermitCrab.Tui.Views.Log;
 
 /// <summary>
 /// The Log's scroll viewer owns its offset; this keeps it at the end while it's following. It follows from the
-/// moment the Log opens; scrolling back (keys or the wheel) stops it, and coming back to the end (End, G, or
-/// scrolling down to it) starts it again. Home and End (g and G, through the window) go to the top and the end:
+/// moment the Log opens; scrolling back (keys, the wheel or the scroll bar) stops it, and coming back to the end
+/// (End, G, or scrolling down to it) starts it again. Home and End (g and G, through the window) go to the top and the end:
 /// Avalonia's ScrollViewer takes only PgUp and PgDn, and Consolonia's adds the arrows.
 /// </summary>
 public sealed partial class LogView : UserControl
@@ -80,8 +81,8 @@ public sealed partial class LogView : UserControl
     /// <summary>The Log shows its last row.</summary>
     private bool AtEnd => Scroller.Offset.Y >= Scroller.Extent.Height - Scroller.Viewport.Height - 0.5;
 
-    /// <summary>A key, the wheel or the mouse on the Log, until the layout it caused has run: an offset change then
-    /// is the user's. It doesn't outlast that, or a key that went nowhere (j at the end) would make the panel's
+    /// <summary>A key, the wheel or a press on the scroll bar, until the layout it caused has run: an offset change
+    /// then is the user's (a quick click on the track has let go by then). It doesn't outlast that, or a key that went nowhere (j at the end) would make the panel's
     /// settling after the next output look like the user scrolling back.</summary>
     private bool _userScrolled;
 
@@ -94,23 +95,32 @@ public sealed partial class LogView : UserControl
         }
     }
 
-    /// <summary>The pointer last pressed on the Log, while it may still be held there.</summary>
+    /// <summary>The pointer last pressed on the Log's scroll bar, while it may still be held there.</summary>
     private IPointer? _pressed;
 
+    /// <summary>Only the scroll bar scrolls by a press: one on the text (to select it, say) isn't scrolling, so it
+    /// marks nothing, and output arriving meanwhile is still followed.</summary>
     private void OnPointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        _pressed = e.Pointer;
-        OnUserInput(sender, e);
+        if (OnScrollBar(e.Source as Visual))
+        {
+            _pressed = e.Pointer;
+            OnUserInput(sender, e);
+        }
     }
 
-    /// <summary>The button is held on the Log: a drag of the scroll bar's thumb, or its track or arrows held down,
-    /// keeps moving the offset long after the press. The pointer is captured by what was pressed until it's let go
-    /// or loses the capture, so asking where the capture is, rather than keeping a flag, can't outlast either.</summary>
+    /// <summary><paramref name="visual"/> is this Log's scroll bar or part of it: its thumb, track or arrows.</summary>
+    private bool OnScrollBar(Visual? visual) =>
+        (visual as ScrollBar ?? visual?.FindAncestorOfType<ScrollBar>()) is { } bar && Scroller.IsVisualAncestorOf(bar);
+
+    /// <summary>The button is held on the scroll bar: a drag of its thumb, or its track or arrows held down, keeps
+    /// moving the offset long after the press. The pointer is captured by what was pressed until it's let go or
+    /// loses the capture, so asking where the capture is, rather than keeping a flag, can't outlast either.</summary>
     private bool Held
     {
         get
         {
-            if (_pressed?.Captured is Visual captured && (ReferenceEquals(captured, Scroller) || Scroller.IsVisualAncestorOf(captured)))
+            if (OnScrollBar(_pressed?.Captured as Visual))
             {
                 return true;
             }

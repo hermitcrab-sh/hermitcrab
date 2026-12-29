@@ -478,6 +478,57 @@ public sealed class LogViewTests
         (await AtTheEnd(window)).Should().BeTrue();
     }
 
+    /// <summary>A quick click (press and release together) on the scroll bar's track above the thumb pages up and
+    /// stays there. Four-row notes sit above a tail of one-row lines, so the panel guesses their height from the
+    /// short lines it measured at the end, and the page the click reaches changes the extent with the offset: the
+    /// click has let go by then, so it's the press that marks the scroll as the user's.</summary>
+    [TestMethod]
+    public async Task A_click_on_the_scroll_bar_track_pages_back_and_stays_there()
+    {
+        var shell = await Build();
+        await Append(shell, Enumerable.Range(1, 40).Select(i => $"note {i}: {string.Join(' ', Enumerable.Repeat("long", 100))}")
+            .Concat(Enumerable.Range(41, 20).Select(i => $"line {i}")));
+        await using var window = await OpenLog(shell, "Log · 60 lines", 140, 40);
+        var screen = await window.WaitFor(s => Body(s, BottomOf(s)) == "line 60", "the end");
+        var bar = screen.Width - 2;
+        Thumb(screen)[0].Should().BeGreaterThan(Top + 2, "there's track above the thumb to click");
+
+        await XamlHost.Ui(() => window.Console.Click(bar, Top + 1));
+        await window.WaitFor(s => s.Find("line 60") is null, "the click to page up");
+        var up = await window.Settled();
+        BodyRows(await window.Settled()).Should().Equal(BodyRows(up), "it stays where the click left it");
+        (await XamlHost.Ui(() => View(window).IsFollowing)).Should().BeFalse();
+        (await AtTheEnd(window)).Should().BeFalse();
+
+        await Append(shell, Enumerable.Range(61, 20).Select(i => $"line {i}"));
+        await window.WaitFor("Log · 80 lines");
+        BodyRows(await window.Settled()).Should().Equal(BodyRows(up), "new output leaves it there");
+    }
+
+    /// <summary>The button held on the Log's text, not its scroll bar, isn't scrolling: wrapped output streaming in
+    /// meanwhile is still followed to the end. The Log holds one line, so the panel guesses a row a line, and the
+    /// batch of wrapped lines' jump to the end corrects that guess as it lands: the offset and the extent move in the
+    /// same event, with the pointer captured on the Log's content.</summary>
+    [TestMethod]
+    public async Task Holding_the_button_on_the_text_leaves_it_following()
+    {
+        var shell = await Build();
+        await Append(shell, ["the first line"]);
+        await using var window = await OpenLog(shell, "Log · 1 line ", 140, 40);
+
+        await XamlHost.Ui(() => window.Console.Down(20, Top));
+        await window.Settled();
+        await Append(shell, Enumerable.Range(1, 40).SelectMany(i => new[] { $"line {i}", Leftover(i) }));
+        await window.WaitFor(s => s.Find("Log · 81 lines") is not null && EndsWithLeftover(s, 40), "the new end in view while the button is held");
+        (await XamlHost.Ui(() => View(window).IsFollowing)).Should().BeTrue();
+        (await AtTheEnd(window)).Should().BeTrue();
+
+        await XamlHost.Ui(() => window.Console.Up(20, Top));
+        await Append(shell, Enumerable.Range(41, 20).SelectMany(i => new[] { $"line {i}", Leftover(i) }));
+        await window.WaitFor(s => s.Find("Log · 121 lines") is not null && EndsWithLeftover(s, 60), "still following once let go");
+        (await XamlHost.Ui(() => View(window).IsFollowing)).Should().BeTrue();
+    }
+
     /// <summary>A key that doesn't scroll (j at the end) leaves the Log following: when a batch of wrapped lines then
     /// arrives and the panel settles its estimate of their height, that isn't the user scrolling back.</summary>
     [TestMethod]
