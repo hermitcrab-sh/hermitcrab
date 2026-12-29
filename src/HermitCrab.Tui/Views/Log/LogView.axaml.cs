@@ -78,11 +78,19 @@ public sealed partial class LogView : UserControl
     /// <summary>The Log shows its last row.</summary>
     private bool AtEnd => Scroller.Offset.Y >= Scroller.Extent.Height - Scroller.Viewport.Height - 0.5;
 
-    /// <summary>A key, the wheel or the mouse on the Log since the last scroll: the next offset change is the
-    /// user's.</summary>
+    /// <summary>A key, the wheel or the mouse on the Log, until the layout it caused has run: an offset change then
+    /// is the user's. It doesn't outlast that, or a key that went nowhere (j at the end) would make the panel's
+    /// settling after the next output look like the user scrolling back.</summary>
     private bool _userScrolled;
 
-    private void OnUserInput(object? sender, RoutedEventArgs e) => _userScrolled = true;
+    private void OnUserInput(object? sender, RoutedEventArgs e)
+    {
+        if (!_userScrolled)
+        {
+            _userScrolled = true;
+            Dispatcher.UIThread.Post(() => _userScrolled = false, DispatcherPriority.Background);
+        }
+    }
 
     private void OnKey(object? sender, KeyEventArgs e)
     {

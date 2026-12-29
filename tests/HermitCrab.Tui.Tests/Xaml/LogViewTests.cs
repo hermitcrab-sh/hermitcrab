@@ -356,6 +356,26 @@ public sealed class LogViewTests
         (await AtTheEnd(window)).Should().BeTrue();
     }
 
+    /// <summary>A key that doesn't scroll (j at the end) leaves the Log following: when a batch of wrapped lines then
+    /// arrives and the panel settles its estimate of their height, that isn't the user scrolling back.</summary>
+    [TestMethod]
+    public async Task A_key_that_doesnt_scroll_leaves_it_following()
+    {
+        var shell = await Build();
+        await Append(shell, Enumerable.Range(1, 20).SelectMany(i => new[] { $"line {i}", Leftover(i) }));
+        await using var window = await OpenLog(shell, "Log · 40 lines");
+        await window.WaitFor(s => EndsWithLeftover(s, 20), "the end");
+
+        await XamlHost.Ui(() => window.Console.Type('j'));
+        await window.Settled();
+        (await XamlHost.Ui(() => View(window).IsFollowing)).Should().BeTrue("j at the end goes nowhere");
+
+        await Append(shell, Enumerable.Range(21, 40).SelectMany(i => new[] { $"line {i}", Leftover(i) }));
+        await window.WaitFor(s => s.Find("Log · 120 lines") is not null && EndsWithLeftover(s, 60), "the new end in view");
+        (await AtTheEnd(window)).Should().BeTrue();
+        (await XamlHost.Ui(() => View(window).IsFollowing)).Should().BeTrue();
+    }
+
     /// <summary>Wrapped lines are still realized only as they come into view: 5000 of them cost about a screenful,
     /// at the end and at the top.</summary>
     [TestMethod]
