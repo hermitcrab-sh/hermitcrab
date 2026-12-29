@@ -236,20 +236,24 @@ Use `python3 -I tools/update-tweaks.py --local-only` to regenerate those choices
 On macOS, `local_macos()` adds two settings with named choices under Keyboard, **Key repeat rate** (`KeyRepeat`) and
 **Delay until repeat** (`InitialKeyRepeat`), found by searches such as "key repeat", "keyboard speed", "repeat rate" and
 "repeat delay". Each is one integer in `NSGlobalDomain`, in units of 1/60 s (2 repeats every 33 ms, 25 waits 417 ms, as
-measured on macOS 26.6 and 27), written with `defaults write … -int`, and its choices are positions of the slider in
-System Settings › Keyboard, in the slider's order:
+measured on macOS 26.6 and 27), written with `defaults write … -int`, and its choices are exactly the stops of the slider
+in System Settings › Keyboard, left to right, named so you can count along the slider to the same stop. The values are
+`KeyRepeat_Level_N` and `InitialKeyRepeat_Level_N` in `PreferencePanes.framework`'s `global.defaults`, the same on
+macOS 26.6.2 and 27.0.1:
 
 | Setting | Choices (value, time) | macOS default (not set) |
 | --- | --- | --- |
-| Key repeat rate | Slow (120, 2000 ms), Medium (30, 500 ms), Standard (6, 100 ms), Fast (2, 33 ms), Faster than Settings (1, 17 ms) | 83 ms |
-| Delay until repeat | Long (120, 2000 ms), Medium (68, 1133 ms), Standard (25, 417 ms), Short (15, 250 ms), Shorter than Settings (10, 167 ms) | 500 ms |
+| Key repeat rate | Slow (120, 2000 ms), 1 step above Slow (90, 1500 ms), 2 steps above Slow (60, 1000 ms), 3 steps below Fast (30, 500 ms), 2 steps below Fast (12, 200 ms), 1 step below Fast (5, 83 ms), Fast (2, 33 ms) | 1 step below Fast |
+| Delay until repeat | Long (120, 2000 ms), 1 step from Long (94, 1567 ms), 2 steps from Long (68, 1133 ms), 2 steps from Short (30, 500 ms), 1 step from Short (25, 417 ms), Short (15, 250 ms) | 2 steps from Short |
 
-The rate slider's other stops (90, 60, 12) and the delay's (94, 35) aren't offered, and neither is the rate's Off.
-The last choice of each goes one step past the slider, which System Settings can't set; a delay that short can repeat a
-key on an ordinary tap. A fresh Mac has neither key, and then repeats every 83 ms after 500 ms (5 and 30, `IOHIDSystem`'s
-own defaults), which no choice gives, so the picker names the default by its time. Opening the library (which reads
-these choices' checks in one `/bin/sh` call, and which keys aren't set) shows **Current 83 ms (not set)** for a key that
-isn't set; a value no choice names, such as one of the stops not offered, reads **Unknown**. Where press-and-hold shows
+The rate's Off isn't offered: it doesn't write `KeyRepeat`. A fresh Mac has neither key, and then repeats every 83 ms
+after 500 ms (5 and 30, `IOHIDSystem`'s own defaults), which System Settings shows as 1 step below Fast and 2 steps from
+Short. Opening the library (which reads these choices' checks in one `/bin/sh` call, and which keys aren't set) shows
+**Current 1 step below Fast (not set)** for a key that isn't set. Faster than Settings (1) and Shorter than Settings
+(10), which went one step past each slider, are no longer offered (the library's `notOffered`): System Settings shows
+them at the wrong end, as Slow and Long. An item that has one keeps its check, fix and Undo, and Current still names
+them. Current names Standard's old 6 as 1 step below Fast, where the slider shows it; taking Standard's newer version
+moves the item to 5. A value no choice names reads **Unknown**. Where press-and-hold shows
 accents for a held letter, that letter doesn't repeat at any rate: **Key held down behavior** (`ApplePressAndHoldEnabled`),
 also under Keyboard, turns that off.
 
@@ -263,13 +267,17 @@ account that isn't the one signed in at the screen, the value is saved and appli
 tool is undocumented, so one that's missing or fails leaves the value saved, and the setting doesn't fail. Undo does the
 same after it writes back what was saved. Deleting a key and activating leaves the value live as it was, so for a key
 that wasn't set Undo first writes macOS's own value (5, or 30) and activates it, then deletes the key: the keyboard is at
-macOS's default at once, and the key isn't set. Version 1 of each choice (published before this) writes the value only,
-and its Undo writes back or deletes only, so both apply from the next sign-in. Version 2 activated by a bare `stat` and
-`id`; version 3 names macOS's own, and is otherwise the same. A repo that pins an earlier version is offered the newest
-(`v` in the item's ↵ menu, as for any newer library version), and taking it changes the script and, if the item's note is
-still the old version's title, the note too (version 1's titles gave the wrong times). Undo always uses the line with the
-paths, whichever version is pinned. A HermitCrab from before version 2 skips versions 2 and 3, since it doesn't know
-`undo`'s `activate` and `unset`, and keeps using version 1.
+macOS's default at once, and the key isn't set. The choices published before the slider's stops were named (rate Slow,
+Medium, Standard and Fast, delay Long, Medium, Standard and Short, and the two no longer offered) have this history:
+version 1 writes the value only, and its Undo writes back or deletes only, so both apply from the next sign-in. Version 2
+activated by a bare `stat` and `id`; version 3 names macOS's own, and is otherwise the same; version 4, which only the
+choices still offered have, names the slider's stops, and moves rate Standard from 6 to 5. The two no longer offered stop
+at version 3. The five stops added with version 4 (rate 90, 60 and 12, delay 94 and 30) activate from version 1. A repo
+that pins an earlier version is offered the newest (`v` in the item's ↵ menu, as for any newer library version), and
+taking it changes the script and, if the item's note is still the old version's title, the note too (version 1's titles
+gave the wrong times). Undo always uses the line with the paths, whichever version is pinned. A HermitCrab from before
+version 2 skips every version that activates, since it doesn't know `undo`'s `activate` and `unset`: it keeps using
+version 1 of the older choices, and doesn't offer the five newer stops at all.
 
 **A changed script runs again.** A setting's script is a `run_onchange_` script, and a newer version changes it, so
 `chezmoi status` reports it as ` R` until chezmoi runs it here, while its check (the same as before) already passes on a
@@ -281,7 +289,8 @@ this machine, such as on a second Mac whose value was already right: setup runs 
 A plain `run_` script runs on every apply, so chezmoi always reports it, and it doesn't count: otherwise setup would
 never again have nothing to apply. A setting in place whose script isn't waiting still has nothing to fix, and an item
 whose script chezmoi never ran here isn't counted as drifted for it: a machine set up another way would otherwise show
-noise.
+noise. Rate Standard's version 4 is the exception to a check staying the same: it changes the value and the check from 6
+to 5, so after one machine takes it, another Mac still at 6 shows the setting as not set until the new script runs there.
 
 On macOS the library's Trackpad settings from macos-defaults that `defaults write` only saves are activated the same
 way, from version 2: **Click weight** (`FirstClickThreshold`, Light 0 and Firm 2), **Dragging without drag lock**
@@ -2232,7 +2241,7 @@ there before HermitCrab.
 says where the saved value is, to put back by hand. A saved file that can't be read is refused the same way. On Windows
 the restore stops at the first error, and removes a value only if it's there. A restore that fails keeps the saved value,
 so it can be tried again. Then the app the `set` restarted is restarted the same way (`killall Finder`), so the value takes effect; an app
-that isn't running doesn't make the undo fail, it picks the value up when it starts. A keyboard or trackpad setting whose `set` activates the value (Key repeat rate and Delay until repeat from version 2, the Trackpad settings Click weight and Dragging from version 2) is activated the same way, with `activateSettings -u` and only when this account is the one signed in at the Mac's screen (asked of macOS's own `/usr/bin/stat` and `/usr/bin/id`); otherwise it applies at the account's next sign-in. Deleting a key and activating leaves the value live as it was, so for a key that wasn't set (or nothing saved) Undo writes `unset` first (an integer, or a boolean as for three-finger drag), activates it, then deletes the key. Once the value is back, the saved
+that isn't running doesn't make the undo fail, it picks the value up when it starts. A keyboard or trackpad setting whose `set` activates the value (Key repeat rate and Delay until repeat from version 2 for the choices published before their slider stops were named, and from version 1 for the five stops added then, the Trackpad settings Click weight and Dragging from version 2) is activated the same way, with `activateSettings -u` and only when this account is the one signed in at the Mac's screen (asked of macOS's own `/usr/bin/stat` and `/usr/bin/id`); otherwise it applies at the account's next sign-in. Deleting a key and activating leaves the value live as it was, so for a key that wasn't set (or nothing saved) Undo writes `unset` first (an integer, or a boolean as for three-finger drag), activates it, then deletes the key. Once the value is back, the saved
 file is deleted, so a later set saves afresh.
 
 The question shows the exact commands and defaults to **No**. A yes runs them with a terminal, as an uninstall does (the

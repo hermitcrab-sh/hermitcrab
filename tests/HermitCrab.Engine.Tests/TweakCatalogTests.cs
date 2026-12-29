@@ -154,22 +154,30 @@ public sealed class TweakCatalogTests
         Windows.Where(t => t.Slot == "windows-run-dialog").Should().HaveCount(2)
             .And.OnlyContain(t => t.Description.Contains("Needs Windows 11 25H2", StringComparison.Ordinal));
 
-    /// <summary>The value each choice writes, in the order the picker lists them: the positions of the slider in System
-    /// Settings › Keyboard from the sources the pull request that added them lists, then one step past its end, named as
-    /// beyond Settings. A unit is 1/60 s, as measured on macOS 26.6 and 27 (2 repeats every 33 ms, 25 waits 417 ms). The
-    /// default is what macOS acts on while the key isn't set, 83 ms and 500 ms, which no choice gives, so it's named by
-    /// its time; Undo writes it, activated, before it deletes the key.</summary>
+    /// <summary>The value each choice writes, in the order the picker lists them: the stops of the slider in System
+    /// Settings › Keyboard, left to right, as KeyRepeat_Level_N and InitialKeyRepeat_Level_N in PreferencePanes.framework's
+    /// global.defaults give them (macOS 26.6.2 and 27.0.1), each named as a person counts it on the slider. A unit is
+    /// 1/60 s. The default is what macOS acts on while the key isn't set, 5 and 30, which is a stop, and the picker names
+    /// it under the list; Undo writes it, activated, before it deletes the key. A choice published before keeps its id at a
+    /// new version.</summary>
     [TestMethod]
-    [DataRow("KeyRepeat", "Slow=120;Medium=30;Standard=6;Fast=2;Faster than Settings=1", "Slow (2000 ms);Medium (500 ms);Standard (100 ms);Fast (33 ms);Faster than Settings (17 ms)", 5, "83 ms")]
-    [DataRow("InitialKeyRepeat", "Long=120;Medium=68;Standard=25;Short=15;Shorter than Settings=10", "Long (2000 ms);Medium (1133 ms);Standard (417 ms);Short (250 ms);Shorter than Settings (167 ms)", 30, "500 ms")]
-    public void A_macos_keyboard_setting_writes_the_value_of_each_slider_position(string key, string written, string titles, int unset, string fallback)
+    [DataRow("KeyRepeat", "keyboard-key-repeat-rate-",
+        "slow@4=120;1-step-above-slow@1=90;2-steps-above-slow@1=60;medium@4=30;2-steps-below-fast@1=12;standard@4=5;fast@4=2",
+        "Slow (2000 ms);1 step above Slow (1500 ms);2 steps above Slow (1000 ms);3 steps below Fast (500 ms);2 steps below Fast (200 ms);1 step below Fast (83 ms);Fast (33 ms)",
+        5, "1 step below Fast")]
+    [DataRow("InitialKeyRepeat", "keyboard-repeat-delay-",
+        "long@4=120;1-step-from-long@1=94;medium@4=68;2-steps-from-short@1=30;standard@4=25;short@4=15",
+        "Long (2000 ms);1 step from Long (1567 ms);2 steps from Long (1133 ms);2 steps from Short (500 ms);1 step from Short (417 ms);Short (250 ms)",
+        30, "2 steps from Short")]
+    public void A_macos_keyboard_setting_writes_the_value_of_each_slider_position(string key, string prefix, string written, string titles, int unset, string fallback)
     {
         var slot = $"NSGlobalDomain.{key}";
         var setting = Mac.Where(t => t.Undo!.Slot == slot).ToList();
 
-        setting.Select(t => $"{t.Choice}={Written(t)}").Should().Equal(written.Split(';'), "the choices keep the slider's order");
+        setting.Select(t => $"{t.Id[prefix.Length..]}@{t.Version}={Written(t)}").Should().Equal(written.Split(';'), "the choices keep the slider's order");
         setting.Select(t => t.Title.Split(" · ")[1]).Should().Equal(titles.Split(';'));
-        setting.Should().OnlyContain(t => t.DefaultChoice == fallback && t.Category == "Keyboard" && t.Version == 3);
+        setting.Should().OnlyContain(t => t.Title.Split(" · ")[1].StartsWith(t.Choice + " (", StringComparison.Ordinal), "the choice is the stop's name");
+        setting.Should().OnlyContain(t => t.DefaultChoice == fallback && t.Category == "Keyboard" && t.Id.StartsWith(prefix, StringComparison.Ordinal));
         foreach (var choice in setting)
         {
             var value = Written(choice);
@@ -185,22 +193,29 @@ public sealed class TweakCatalogTests
 
     /// <summary>Every earlier version of each choice stays as it was published, for the specs that pin it, and the newest is
     /// offered to them: it saves the same value first, so the move keeps Undo. Version 1 wrote the value only; key
-    /// repeat's version 2 activated it by whatever <c>stat</c> and <c>id</c> came first on PATH, and version 3 by macOS's
-    /// own, which the trackpad choices' version 2 uses from the start.</summary>
+    /// repeat's version 2 activated it by whatever <c>stat</c> and <c>id</c> came first on PATH, version 3 by macOS's
+    /// own, which the trackpad choices' version 2 uses from the start, and version 4 names the slider's stops. Each writes
+    /// the value it always did, but rate's Standard: its 6 became Apple's stop 5.</summary>
     [TestMethod]
-    [DataRow("keyboard-", 10, 3)]
-    [DataRow("trackpad-", 5, 2)]
-    public void Every_activated_choice_keeps_its_earlier_versions_and_offers_the_newest_to_a_spec_that_pins_one(string prefix, int count, int newest)
+    [DataRow("keyboard-", 13, 8, 4)]
+    [DataRow("trackpad-", 5, 5, 2)]
+    public void Every_activated_choice_keeps_its_earlier_versions_and_offers_the_newest_to_a_spec_that_pins_one(string prefix, int count, int earlier, int newest)
     {
-        var choices = Mac.Where(t => t.Undo!.Activate && t.Id.StartsWith(prefix, StringComparison.Ordinal)).ToList();
-        choices.Should().HaveCount(count).And.OnlyContain(t => t.Version == newest && t.Set.EndsWith($" && {{ {SettingUndo.ActivateScript}; }}", StringComparison.Ordinal));
+        var all = Mac.Where(t => t.Undo!.Activate && t.Id.StartsWith(prefix, StringComparison.Ordinal)).ToList();
+        all.Should().HaveCount(count).And.OnlyContain(t => t.Set.EndsWith($" && {{ {SettingUndo.ActivateScript}; }}", StringComparison.Ordinal));
+        var choices = all.Where(t => t.Version > 1).ToList();
+        choices.Should().HaveCount(earlier).And.OnlyContain(t => t.Version == newest, "a stop new to the library is at version 1");
         foreach (var choice in choices)
         {
             var first = LibraryLoader.BuiltIn.Settings.Single(t => t.Ref == new LibraryRef(choice.Id, 1));
             first.Set.Should().MatchRegex("^defaults write [\\w.]+ \"\\w+\" -(int|bool) \"\\w+\"$", "version 1 is as published");
             first.Undo!.Activate.Should().BeFalse();
-            choice.Set.Should().StartWith(first.Set + " && ", "the newest writes the same value, then activates it");
-            if (newest == 3)
+            if (choice.Id != "keyboard-key-repeat-rate-standard")
+            {
+                choice.Set.Should().StartWith(first.Set + " && ", "the newest writes the same value, then activates it");
+            }
+
+            if (newest >= 3)
             {
                 var second = LibraryLoader.BuiltIn.Settings.Single(t => t.Ref == new LibraryRef(choice.Id, 2));
                 second.Set.Should().Contain("$(stat -f %Su /dev/console)\" = \"$(id -un)\"", "version 2 is as published");
@@ -274,14 +289,38 @@ public sealed class TweakCatalogTests
     }
 
     [TestMethod]
-    [DataRow("key repeat", "NSGlobalDomain.KeyRepeat")]
-    [DataRow("key repeat", "NSGlobalDomain.InitialKeyRepeat")]
-    [DataRow("keyboard speed", "NSGlobalDomain.KeyRepeat")]
-    [DataRow("keyboard speed", "NSGlobalDomain.InitialKeyRepeat")]
-    [DataRow("repeat delay", "NSGlobalDomain.InitialKeyRepeat")]
-    [DataRow("repeat rate", "NSGlobalDomain.KeyRepeat")]
-    public void A_search_in_its_owners_words_finds_every_choice_of_the_macos_setting(string query, string slot) =>
-        Mac.Where(t => t.Undo!.Slot == slot).Should().HaveCount(5).And.OnlyContain(t => TweakCatalog.Matches(t, query));
+    [DataRow("key repeat", "NSGlobalDomain.KeyRepeat", 7)]
+    [DataRow("key repeat", "NSGlobalDomain.InitialKeyRepeat", 6)]
+    [DataRow("keyboard speed", "NSGlobalDomain.KeyRepeat", 7)]
+    [DataRow("keyboard speed", "NSGlobalDomain.InitialKeyRepeat", 6)]
+    [DataRow("repeat delay", "NSGlobalDomain.InitialKeyRepeat", 6)]
+    [DataRow("repeat rate", "NSGlobalDomain.KeyRepeat", 7)]
+    public void A_search_in_its_owners_words_finds_every_choice_of_the_macos_setting(string query, string slot, int stops) =>
+        Mac.Where(t => t.Undo!.Slot == slot).Should().HaveCount(stops).And.OnlyContain(t => TweakCatalog.Matches(t, query));
+
+    /// <summary>The choices one step past the sliders, 1 and 10, which System Settings then shows at the wrong end (Slow and
+    /// Long), aren't offered (the library's <c>notOffered</c>) and get no new version. An item that pins any of their
+    /// versions keeps its link, its newer version and its Undo.</summary>
+    [TestMethod]
+    [DataRow("keyboard-key-repeat-rate-faster-than-settings", "1")]
+    [DataRow("keyboard-repeat-delay-shorter-than-settings", "10")]
+    public async Task A_choice_past_the_slider_isnt_offered_but_an_item_pinned_to_any_version_keeps_its_check_and_undo(string id, string value)
+    {
+        LibraryLoader.BuiltIn.NotOffered.Should().Contain(id);
+        Mac.Should().NotContain(t => t.Id == id);
+        TweakCatalog.LibraryFor(TargetOs.MacOS).Should().NotContain(t => t.Id == id);
+        var versions = LibraryLoader.BuiltIn.Settings.Where(t => t.Id == id).ToList();
+        versions.Select(t => t.Version).Should().Equal(1, 2, 3);
+        foreach (var published in versions)
+        {
+            published.Check.Should().EndWith($"grep -qxF \"{value}\"");
+            var pinned = new SpecItem(id, ItemKind.Setting) { Check = published.Check, Tweak = id, TweakVersion = published.Version, Os = [TargetOs.MacOS] };
+            TweakCatalog.ForSetting(pinned, TargetOs.MacOS).Should().BeSameAs(published, "it keeps its link");
+            (TweakCatalog.Newer(pinned)?.Version).Should().Be(published.Version < 3 ? 3 : null);
+            var plan = await PlanUndo(null, published.Version, id);
+            plan.Shown.Select(c => c.Display).Should().EndWith($"defaults delete NSGlobalDomain {published.Undo!.Key}");
+        }
+    }
 
     /// <summary>Undo puts back what the script saved, even a slider position the library doesn't offer, and takes the key
     /// out when it wasn't set (a fresh Mac) or nothing was saved, so macOS goes back to its own default. Version 1 of a
@@ -470,7 +509,7 @@ public sealed class TweakCatalogTests
         run.Ok.Should().BeTrue(run.Stderr);
         var results = run.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split(' ')).ToList();
         results.Should().HaveCount(Mac.Count * 3);
-        Mac.Count(t => t.Undo!.Activate).Should().Be(15, "both keyboard settings' choices and the five trackpad ones activate");
+        Mac.Count(t => t.Undo!.Activate).Should().Be(18, "both keyboard settings' 13 offered choices and the five trackpad ones activate");
         foreach (var tweak in Mac)
         {
             var restarts = tweak.Undo?.Restart is null ? "0" : "1";

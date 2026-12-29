@@ -23,6 +23,10 @@ public sealed record LibraryFile(int Format, long Serial, IReadOnlyList<Tweak> S
     public const int SupportedFormat = 1;
 
     public WindowsSettingsData? WindowsSettings { get; private init; }
+
+    /// <summary>The ids of settings kept, every version, for the items that pin them, but no longer offered on the Add
+    /// screen (<see cref="TweakCatalog.For(Transport.TargetOs)"/>). A HermitCrab from before this list still offers them.</summary>
+    public IReadOnlySet<string> NotOffered { get; private init; } = new HashSet<string>(StringComparer.Ordinal);
     internal WindowsAppSnapshot? WindowsApps { get; private init; }
 
     private static readonly string[] Oses = ["macos", "windows", "linux"];
@@ -67,6 +71,7 @@ public sealed record LibraryFile(int Format, long Serial, IReadOnlyList<Tweak> S
             var recipes = new List<Recipe>();
             WindowsAppSnapshot? windowsApps = null;
             var sawWindowsApps = false;
+            var notOffered = new HashSet<string>(StringComparer.Ordinal);
             foreach (var section in root.EnumerateObject())
             {
                 switch (section.Name)
@@ -81,6 +86,14 @@ public sealed record LibraryFile(int Format, long Serial, IReadOnlyList<Tweak> S
                         break;
                     case "settings" or "recipes":
                         return LibraryParse.Refuse($"Its {section.Name} aren't a list.");
+                    // Left out as a whole when it isn't a list of ids, so every setting is offered rather than some.
+                    case "notOffered" when section.Value.ValueKind == JsonValueKind.Array
+                        && section.Value.EnumerateArray().All(id => id.ValueKind == JsonValueKind.String && LibraryRef.IsValidId(id.GetString()!)):
+                        notOffered.UnionWith(section.Value.EnumerateArray().Select(id => id.GetString()!));
+                        break;
+                    case "notOffered":
+                        skipped.Add("notOffered: it isn't a list of setting ids.");
+                        break;
                     case "windowsApps":
                         if (sawWindowsApps)
                         {
@@ -101,6 +114,7 @@ public sealed record LibraryFile(int Format, long Serial, IReadOnlyList<Tweak> S
             var library = new LibraryFile(formatNumber, serialNumber, settings, recipes, skipped)
             {
                 WindowsApps = windowsApps,
+                NotOffered = notOffered,
             };
             return new LibraryParse(library with { WindowsSettings = WindowsSettingsData.Read(root, library, skipped) }, null);
         }
@@ -173,7 +187,8 @@ public sealed record LibraryFile(int Format, long Serial, IReadOnlyList<Tweak> S
         r.Packages.GroupBy(p => (p.Os, p.Backend, p.Id)).Any(g => g.Count() > 1) ? "it lists a package twice." :
         null;
 
-    /// <summary>Keep pinned setting and recipe versions. Refresh each valid Windows catalog independently.</summary>
+    /// <summary>Keep pinned setting and recipe versions. Refresh each valid Windows catalog independently. What isn't
+    /// offered is the newer file's to say.</summary>
     internal LibraryFile With(LibraryFile newer)
     {
         if (newer.Serial <= Serial)
@@ -188,6 +203,7 @@ public sealed record LibraryFile(int Format, long Serial, IReadOnlyList<Tweak> S
             [.. Recipes, .. newer.Recipes.Where(r => !Recipes.Any(o => o.Ref == r.Ref))], skipped);
         return merged with
         {
+            NotOffered = newer.NotOffered,
             WindowsApps = newer.WindowsApps ?? WindowsApps,
             WindowsSettings = newer.WindowsSettings?.Validated(merged, skipped) ?? WindowsSettings,
         };

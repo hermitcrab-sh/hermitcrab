@@ -143,9 +143,9 @@ public sealed class SettingMoveTests
     /// id). The script's content changes, so chezmoi's next apply runs it again, which activates it on a Mac whose saved
     /// value already matches.</summary>
     [TestMethod]
-    [DataRow("keyboard-key-repeat-rate-fast", 1, 3)]
-    [DataRow("keyboard-key-repeat-rate-fast", 2, 3)]
-    [DataRow("keyboard-repeat-delay-short", 2, 3)]
+    [DataRow("keyboard-key-repeat-rate-fast", 1, 4)]
+    [DataRow("keyboard-key-repeat-rate-fast", 2, 4)]
+    [DataRow("keyboard-repeat-delay-short", 2, 4)]
     [DataRow("trackpad-firstclickthreshold-2", 1, 2)]
     [DataRow("trackpad-dragging", 1, 2)]
     [DataRow("trackpad-draglock", 1, 2)]
@@ -177,7 +177,7 @@ public sealed class SettingMoveTests
     [DataRow(false)]
     public async Task Moving_rewrites_the_note_only_while_it_is_the_old_title(bool asAdded)
     {
-        var (first, newest) = (Version("keyboard-key-repeat-rate-fast", 1), Version("keyboard-key-repeat-rate-fast", 3));
+        var (first, newest) = (Version("keyboard-key-repeat-rate-fast", 1), Version("keyboard-key-repeat-rate-fast", 4));
         (first.Title, newest.Title).Should().Be(("Key repeat rate · Fast (30 ms)", "Key repeat rate · Fast (33 ms)"));
         var note = asAdded ? first.Title : "Key repeat rate · Fast (30 ms), as on my old Mac";
         var (transport, item, _) = Pinned(first, note);
@@ -197,6 +197,31 @@ public sealed class SettingMoveTests
 
         result.Problem.Should().BeNull();
         Read(transport).Item.Note.Should().Be(asAdded ? newest.Title : note);
+    }
+
+    /// <summary>Rate's Standard wrote 6, which System Settings shows at the stop next to Fast, where macOS's own 5 is.
+    /// Version 4 is that stop, 1 step below Fast, so taking it moves the item's check, script and note to 5 together, and
+    /// Undo, which saves the same key first, still puts back what was there.</summary>
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(3)]
+    public async Task Rate_standard_moves_from_6_to_the_sliders_stop_5(int from)
+    {
+        var (first, newest) = (Version("keyboard-key-repeat-rate-standard", from), Version("keyboard-key-repeat-rate-standard", 4));
+        first.Check.Should().EndWith("grep -qxF \"6\"");
+        newest.Check.Should().EndWith("grep -qxF \"5\"");
+        var (transport, item, before) = Pinned(first, first.Title);
+
+        RepoActions.NewerFor(item, LibraryLoader.BuiltIn).Should().Be(newest.Ref);
+        var review = await Actions(transport, LibraryLoader.BuiltIn).ReviewNewerAsync(item);
+        review!.Refusal.Should().BeNull();
+        (await Actions(transport, LibraryLoader.BuiltIn).AcceptNewerAsync(item, newest.Ref)).Problem.Should().BeNull();
+
+        var moved = Read(transport);
+        (moved.Item.TweakVersion, moved.Item.Check, moved.Item.Note).Should().Be((4, newest.Check, "Key repeat rate · 1 step below Fast (83 ms)"));
+        TweakCatalog.ForSetting(moved.Item, TargetOs.MacOS).Should().BeSameAs(newest);
+        ScriptOf(transport, moved).Should().Be(before.Replace(first.Set, newest.Set, StringComparison.Ordinal))
+            .And.Contain("\"KeyRepeat\" -int \"5\"").And.NotContain("-int \"6\"");
     }
 
     private static Tweak Version(string id, int version) => LibraryLoader.BuiltIn.Settings.Single(t => t.Ref == new LibraryRef(id, version));

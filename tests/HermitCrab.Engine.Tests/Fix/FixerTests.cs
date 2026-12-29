@@ -190,6 +190,25 @@ public sealed class FixerTests
         action.ClearState.Should().Equal(("entryState", "/home/tester/.chezmoiscripts/caps-to-escape.sh"));
     }
 
+    /// <summary>A choice the library no longer offers (its <c>notOffered</c>) is still fixed by its own script, at whichever
+    /// version the item pins.</summary>
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(2)]
+    [DataRow(3)]
+    public async Task A_setting_pinned_to_a_choice_no_longer_offered_still_reruns_its_script(int version)
+    {
+        var published = LibraryLoader.BuiltIn.Settings.Single(t => t.Ref == new LibraryRef("keyboard-key-repeat-rate-faster-than-settings", version));
+        LibraryLoader.BuiltIn.NotOffered.Should().Contain(published.Id);
+        var pinned = Caps with { Check = published.Check, Tweak = published.Id, TweakVersion = version };
+        TweakCatalog.ForSetting(pinned, TargetOs.MacOS).Should().BeSameAs(published);
+
+        var plan = await new Fixer().PlanAsync([Result(pinned, ItemState.Drifted)], Context(WithScripts(Target())));
+
+        plan.Refused.Should().BeEmpty();
+        plan.Actions.Should().ContainSingle().Which.Description.Should().Be("Re-run .chezmoiscripts/run_onchange_caps-to-escape.sh");
+    }
+
     [TestMethod]
     public async Task Packages_share_one_rerun_of_the_script_that_runs_their_package_manager()
     {
