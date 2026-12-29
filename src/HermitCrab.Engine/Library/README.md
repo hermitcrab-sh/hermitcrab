@@ -26,7 +26,8 @@ request that changes an entry and its lock line together still fails. CI runs it
  "settings": [ { "id": "…", "version": 1, … } ],
  "recipes": [ { "id": "…", "version": 1, … } ],
  "windowsSettings": { "revision": "…", "categories": […], "recommended": […], "notes": […], "guidance": […], "administrator": […] },
- "windowsApps": [ { "category": "…", "title": "…", "names": ["…"] } ]
+ "windowsApps": [ { "category": "…", "title": "…", "names": ["…"] } ],
+ "notOffered": [ "setting-id" ]
 }
 ```
 
@@ -35,6 +36,10 @@ request that changes an entry and its lock line together still fails. CI runs it
 - Each entry stands alone. An entry with a field this HermitCrab doesn't know is skipped, because the field might change
   what the entry means. So is an entry that isn't valid. The rest of the file is still used, and so is a whole section of
   a kind it doesn't know.
+- `notOffered` lists ids of settings the Add screen no longer offers. Every version stays in `settings`, so an item that
+  pins one keeps its check, fix, Undo and newer version. A HermitCrab from before the list skips it and still offers them.
+  One that isn't a list of ids is skipped whole, so every setting is offered. `NOT_OFFERED` in `tools/update-tweaks.py`
+  writes it. The list isn't a published entry, so `published.lock` doesn't list it.
 - Administrator actions (`MachineSetting`) are compiled into HermitCrab. A settings entry with `machineSlot`, or with an
   administrator action's id, is skipped.
 
@@ -113,10 +118,10 @@ touches.
 - **Settings** come from `tools/update-tweaks.py`. Don't edit them by hand. The script adds the next version of a setting
   whose upstream entry changed, and keeps every version of one upstream removed. It raises `serial` and appends the new
   lines to `published.lock`. A setting upstream removed is still offered on the Add screen, unless it's listed in
-  `MachineSetting.RetiredScripts`: the settings kept for the specs that pin them but no longer offered, for which a fix
-  says why instead of running the script. The script prints settings it no longer generates as `kept` (saying when that's
-  because they write a Policies key), so look at them when you review its output, and add one to that list to stop
-  offering it.
+  `NOT_OFFERED` (written as `notOffered`), for one that still works, or in `MachineSetting.RetiredScripts`: the settings
+  kept for the specs that pin them but no longer offered, for which a fix says why instead of running the script. The
+  script prints settings it no longer generates as `kept` (saying when that's because they write a Policies key or are
+  in `NOT_OFFERED`), so look at them when you review its output, and add one to a list to stop offering it.
 - **Recipes** are written by hand. For a new recipe or a new version, add the entry and raise `serial` by one. Then run
   `PublishedLibraryTests`: its failure prints the line to add to the end of `published.lock`.
 - Never edit or remove an entry that's in `published.lock`. Add a new version.

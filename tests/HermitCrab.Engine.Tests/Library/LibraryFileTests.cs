@@ -160,6 +160,37 @@ public sealed class LibraryFileTests
         LibraryLoader.Load(builtIn, null).Should().BeSameAs(builtIn);
     }
 
+    /// <summary><c>notOffered</c> names settings the Add screen leaves out while every version stays, for the items that pin
+    /// them. One that isn't a list of ids is skipped whole, so everything is offered; a newer library's list replaces the
+    /// one before.</summary>
+    [TestMethod]
+    public void Not_offered_leaves_a_setting_off_the_add_screen_and_keeps_every_version()
+    {
+        var next = Setting.Replace("\"version\": 1", "\"version\": 2", StringComparison.Ordinal);
+        const string hidden = """, "notOffered": ["dock-x"]""";
+        var library = Parse(File(4, $"{Setting},{next}", extra: hidden));
+
+        library.NotOffered.Should().BeEquivalentTo("dock-x");
+        library.Skipped.Should().BeEmpty();
+        TweakCatalog.For(TargetOs.MacOS, library).Should().BeEmpty();
+        TweakCatalog.Newest(TargetOs.MacOS, library).Should().ContainSingle().Which.Version.Should().Be(2);
+        var pinned = new SpecItem("dock-x", ItemKind.Setting) { Check = library.Settings[0].Check, Tweak = "dock-x", TweakVersion = 1, Os = [TargetOs.MacOS] };
+        TweakCatalog.ForSetting(pinned, TargetOs.MacOS, library).Should().BeSameAs(library.Settings[0]);
+        TweakCatalog.Newer(pinned, library).Should().BeSameAs(library.Settings[1]);
+
+        foreach (var bad in new[] { "\"dock-x\"", "[\"dock x\"]", "[1]" })
+        {
+            var parsed = Parse(File(4, Setting, extra: $", \"notOffered\": {bad}"));
+            parsed.NotOffered.Should().BeEmpty(bad);
+            parsed.Skipped.Should().Equal("notOffered: it isn't a list of setting ids.");
+            TweakCatalog.For(TargetOs.MacOS, parsed).Should().ContainSingle();
+        }
+
+        var builtIn = Parse(File(5, Setting, extra: hidden));
+        LibraryLoader.Load(builtIn, Encoding.UTF8.GetBytes(File(6, next))).NotOffered.Should().BeEmpty("the newer file's list is the one used");
+        LibraryLoader.Load(builtIn, Encoding.UTF8.GetBytes(File(6, next, extra: hidden))).NotOffered.Should().BeEquivalentTo("dock-x");
+    }
+
     [TestMethod]
     public void A_newer_library_set_after_the_library_is_in_use_is_refused()
     {

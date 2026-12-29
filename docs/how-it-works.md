@@ -236,20 +236,24 @@ Use `python3 -I tools/update-tweaks.py --local-only` to regenerate those choices
 On macOS, `local_macos()` adds two settings with named choices under Keyboard, **Key repeat rate** (`KeyRepeat`) and
 **Delay until repeat** (`InitialKeyRepeat`), found by searches such as "key repeat", "keyboard speed", "repeat rate" and
 "repeat delay". Each is one integer in `NSGlobalDomain`, in units of 1/60 s (2 repeats every 33 ms, 25 waits 417 ms, as
-measured on macOS 26.6 and 27), written with `defaults write … -int`, and its choices are positions of the slider in
-System Settings › Keyboard, in the slider's order:
+measured on macOS 26.6 and 27), written with `defaults write … -int`, and its choices are exactly the stops of the slider
+in System Settings › Keyboard, left to right, named so you can count along the slider to the same stop. The values are
+`KeyRepeat_Level_N` and `InitialKeyRepeat_Level_N` in `PreferencePanes.framework`'s `global.defaults`, the same on
+macOS 26.6.2 and 27.0.1:
 
 | Setting | Choices (value, time) | macOS default (not set) |
 | --- | --- | --- |
-| Key repeat rate | Slow (120, 2000 ms), Medium (30, 500 ms), Standard (6, 100 ms), Fast (2, 33 ms), Faster than Settings (1, 17 ms) | 83 ms |
-| Delay until repeat | Long (120, 2000 ms), Medium (68, 1133 ms), Standard (25, 417 ms), Short (15, 250 ms), Shorter than Settings (10, 167 ms) | 500 ms |
+| Key repeat rate | Slow (120, 2000 ms), 1 step above Slow (90, 1500 ms), 2 steps above Slow (60, 1000 ms), 3 steps below Fast (30, 500 ms), 2 steps below Fast (12, 200 ms), 1 step below Fast (5, 83 ms), Fast (2, 33 ms) | 1 step below Fast |
+| Delay until repeat | Long (120, 2000 ms), 1 step from Long (94, 1567 ms), 2 steps from Long (68, 1133 ms), 2 steps from Short (30, 500 ms), 1 step from Short (25, 417 ms), Short (15, 250 ms) | 2 steps from Short |
 
-The rate slider's other stops (90, 60, 12) and the delay's (94, 35) aren't offered, and neither is the rate's Off.
-The last choice of each goes one step past the slider, which System Settings can't set; a delay that short can repeat a
-key on an ordinary tap. A fresh Mac has neither key, and then repeats every 83 ms after 500 ms (5 and 30, `IOHIDSystem`'s
-own defaults), which no choice gives, so the picker names the default by its time. Opening the library (which reads
-these choices' checks in one `/bin/sh` call, and which keys aren't set) shows **Current 83 ms (not set)** for a key that
-isn't set; a value no choice names, such as one of the stops not offered, reads **Unknown**. Where press-and-hold shows
+The rate's Off isn't offered: it doesn't write `KeyRepeat`. A fresh Mac has neither key, and then repeats every 83 ms
+after 500 ms (5 and 30, `IOHIDSystem`'s own defaults), which System Settings shows as 1 step below Fast and 2 steps from
+Short. Opening the library (which reads these choices' checks in one `/bin/sh` call, and which keys aren't set) shows
+**Current 1 step below Fast (not set)** for a key that isn't set. Faster than Settings (1) and Shorter than Settings
+(10), which went one step past each slider, are no longer offered (the library's `notOffered`): System Settings shows
+them at the wrong end, as Slow and Long. An item that has one keeps its check, fix and Undo, and Current still names
+them. Current names Standard's old 6 as 1 step below Fast, where the slider shows it; taking Standard's newer version
+moves the item to 5. A value no choice names reads **Unknown**. Where press-and-hold shows
 accents for a held letter, that letter doesn't repeat at any rate: **Key held down behavior** (`ApplePressAndHoldEnabled`),
 also under Keyboard, turns that off.
 

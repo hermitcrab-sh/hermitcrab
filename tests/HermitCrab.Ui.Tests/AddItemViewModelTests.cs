@@ -239,13 +239,14 @@ public sealed class AddItemViewModelTests
 
         form.Browse();
         form.Query = "repeat rate";
-        form.Matches.Where(t => t.Choice is not null).Select(t => t.Choice).Should().Equal("Slow", "Medium", "Standard", "Fast", "Faster than Settings");
-        form.SelectedTweak = form.Matches.Single(t => t.Choice == "Standard");
-        form.SelectionFacts.Should().Be("Current Fast  ·  macOS default 83 ms");
+        form.Matches.Where(t => t.Choice is not null).Select(t => t.Choice).Should().Equal(
+            "Slow", "1 step above Slow", "2 steps above Slow", "3 steps below Fast", "2 steps below Fast", "1 step below Fast", "Fast");
+        form.SelectedTweak = form.Matches.Single(t => t.Choice == "1 step below Fast");
+        form.SelectionFacts.Should().Be("Current Fast  ·  macOS default 1 step below Fast");
         form.SelectionAdvice.Should().Contain("see Key held down behavior");
         form.Query = "repeat delay short";
         form.SelectedTweak = form.Matches.Single(t => t.Choice == "Short");
-        form.SelectionFacts.Should().Be("Current 500 ms (not set)  ·  macOS default 500 ms", "what macOS acts on while the key isn't set, which no choice gives");
+        form.SelectionFacts.Should().Be("Current 2 steps from Short (not set)  ·  macOS default 2 steps from Short", "the stop macOS acts on while the key isn't set");
 
         var script = rig.Status.Transport.Calls.Single().Arguments.Last();
         foreach (var choice in TweakCatalog.For(TargetOs.MacOS).Where(t => t.DefaultChoice is not null))
@@ -265,14 +266,59 @@ public sealed class AddItemViewModelTests
         form.Browse();
         form.Query = "repeat rate fast";
         form.SelectedTweak = form.Matches.First(t => t.Choice == "Fast");
-        form.SelectionFacts.Should().Be("Current Unknown  ·  macOS default 83 ms", "a value no choice names isn't one of them");
+        form.SelectionFacts.Should().Be("Current Unknown  ·  macOS default 1 step below Fast", "a value no choice names isn't one of them");
 
         answer = Results.TimedOut();
         form.Browse();
         form.Query = "repeat rate fast";
-        form.SelectionFacts.Should().Be("Current Unavailable  ·  macOS default 83 ms");
+        form.SelectionFacts.Should().Be("Current Unavailable  ·  macOS default 1 step below Fast");
         rig.Status.Transport.Calls.Should().HaveCount(3, "each visit reads once");
         rig.Yaml.Should().Be("items: []\n");
+    }
+
+    /// <summary>Current names the slider stop for every value a Mac can be at: 1 and 10, from the choices past the sliders
+    /// that are no longer offered, by their old names; 6, an earlier Standard, as 1 step below Fast, where System Settings
+    /// shows it; and a key that isn't set as the Mac default stop. Neither old choice is listed or counted.</summary>
+    [TestMethod]
+    public void Mac_current_names_a_choice_no_longer_offered_and_an_earlier_versions_value()
+    {
+        var answer = Results.Ok("keyboard-key-repeat-rate-faster-than-settings\nkeyboard-repeat-delay-shorter-than-settings\n");
+        var rig = new Rig();
+        rig.Status.Transport.Expect("/bin/sh", ["-c"], _ => answer);
+        var form = rig.Form;
+
+        form.LibraryText.Should().StartWith($"Browse {TweakCatalog.For(TargetOs.MacOS).Count} ready-made ");
+        form.Browse();
+        form.Query = "repeat";
+        form.Matches.Should().NotContain(t => t.Id.EndsWith("-than-settings", StringComparison.Ordinal));
+        form.SelectedTweak = form.Matches.Single(t => t.Id == "keyboard-key-repeat-rate-fast");
+        form.SelectionFacts.Should().Be("Current Faster than Settings  ·  macOS default 1 step below Fast");
+        form.SelectedTweak = form.Matches.Single(t => t.Id == "keyboard-repeat-delay-short");
+        form.SelectionFacts.Should().Be("Current Shorter than Settings  ·  macOS default 2 steps from Short");
+
+        var script = rig.Status.Transport.Calls.Single().Arguments.Last();
+        foreach (var (key, value, id) in new[]
+        {
+            ("KeyRepeat", 1, "keyboard-key-repeat-rate-faster-than-settings"), ("InitialKeyRepeat", 10, "keyboard-repeat-delay-shorter-than-settings"),
+            ("KeyRepeat", 6, "keyboard-key-repeat-rate-standard"), ("KeyRepeat", 5, "keyboard-key-repeat-rate-standard"),
+        })
+        {
+            script.Should().Contain($"\"{key}\" 2>/dev/null | grep -qxF \"{value}\"; then echo '{id}'; fi");
+        }
+
+        answer = Results.Ok("keyboard-key-repeat-rate-standard\nNSGlobalDomain.InitialKeyRepeat\n");
+        form.Browse();
+        form.Query = "repeat";
+        form.SelectedTweak = form.Matches.Single(t => t.Id == "keyboard-key-repeat-rate-fast");
+        form.SelectionFacts.Should().Be("Current 1 step below Fast  ·  macOS default 1 step below Fast", "6 or 5, the stop next to Fast");
+        form.SelectedTweak = form.Matches.Single(t => t.Id == "keyboard-repeat-delay-short");
+        form.SelectionFacts.Should().Be("Current 2 steps from Short (not set)  ·  macOS default 2 steps from Short");
+
+        answer = Results.Ok("NSGlobalDomain.KeyRepeat\n");
+        form.Browse();
+        form.Query = "repeat";
+        form.SelectedTweak = form.Matches.Single(t => t.Id == "keyboard-key-repeat-rate-fast");
+        form.SelectionFacts.Should().Be("Current 1 step below Fast (not set)  ·  macOS default 1 step below Fast");
     }
 
     [TestMethod]

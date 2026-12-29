@@ -79,6 +79,38 @@ public sealed class AddItemSettingsViewTests
         screen.Find("Windows 11 Pro or higher.").Should().NotBeNull();
     }
 
+    /// <summary>Key repeat rate and Delay until repeat list System Settings' stops left to right, each title whole, at 80
+    /// and 140 columns; the line under the list names the macOS default.</summary>
+    [TestMethod]
+    [DataRow(80, 24)]
+    [DataRow(140, 40)]
+    public async Task Mac_key_repeat_choices_list_the_sliders_stops_whole(int columns, int rows)
+    {
+        var rig = StatusRig.Build();
+        rig.Transport.Expect("/bin/sh", ["-c"], Results.Ok("keyboard-key-repeat-rate-fast\nkeyboard-repeat-delay-standard\n"));
+        var form = new AddItemViewModel(new RepoActions(rig.Workspace), _ => { });
+        await using var window = await XamlHost.OpenContent(() =>
+        {
+            var view = new AddItemView();
+            view.Show(form);
+            return view;
+        }, form, (ushort)columns, (ushort)rows);
+        await XamlHost.Ui(() => form.Browse());
+
+        foreach (var (query, slot) in new[] { ("repeat rate", "NSGlobalDomain.KeyRepeat"), ("repeat delay", "NSGlobalDomain.InitialKeyRepeat") })
+        {
+            var titles = TweakCatalog.For(TargetOs.MacOS).Where(t => t.Undo?.Slot == slot).Select(t => t.Title).ToList();
+            titles.Should().HaveCount(slot.EndsWith(".KeyRepeat", StringComparison.Ordinal) ? 7 : 6);
+            await XamlHost.Ui(() => { form.Query = query; });
+            await window.WaitFor(titles[^1]);
+            var screen = await window.WaitFor("macOS default");
+            Console.WriteLine($"{columns}x{rows} {query}:\n{screen.Dump()}");
+            var rowsAt = titles.Select(t => screen.Find(t)?.Y).ToList();
+            rowsAt.Should().OnlyContain(y => y != null, "every title is drawn whole");
+            rowsAt.Should().BeInAscendingOrder("the slider's order, left to right");
+        }
+    }
+
     [TestMethod]
     public async Task Category_sidebar_and_compact_navigation_keep_the_same_selection_and_checklist()
     {
