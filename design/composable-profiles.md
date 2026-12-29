@@ -96,6 +96,12 @@ different IDs. Show both IDs and their groups, and block generation until the us
 one entry or changes the entries to use the same installer. A default cannot resolve this conflict.
 Reject duplicate versions under different IDs and combinations the installer cannot install together.
 
+For Rust with `via: official`, allow at most one version per effective profile. The macOS and Linux
+installer sets the rustup default on each install, so accepting two versions would let install order
+decide which toolchain runs `cargo` and `rustc`. If two remain, report both IDs and their origins
+and block generation until the user selects one. On Windows, the official installer supports only
+`stable`.
+
 For fnm and mise, a sole version of a runtime is implicitly its default. With several versions of
 that runtime, require exactly one `default: true` across the effective entries. Missing or competing
 defaults block generation. Other installers reject the `default` field.
@@ -291,6 +297,9 @@ can explain every item. Ship group exchange separately.
 - Select Node through both fnm and mise. Verify the conflict names both origins and disappears
   after excluding one entry. Select two Python versions through mise and verify that reversing
   group order keeps the chosen default first. Reject zero or two explicit defaults for that pair.
+- Combine official Rust `stable` and `"1.80"` from separate groups on macOS and Linux. Expect
+  the same conflict in either group order. Exclude one ID and verify the remaining version is
+  the sole rustup default.
 - Change the local settings library and regenerate from the same YAML and lock on another machine.
   Expect identical checks and scripts. Remove a pin and verify generation waits for review.
 - Manage `scripts/backup.sh` in two profiles and select the Dock setting in just one. Both receive
