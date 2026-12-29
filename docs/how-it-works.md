@@ -270,20 +270,18 @@ that wasn't set Undo first writes macOS's own value (5, or 30) and activates it,
 macOS's default at once, and the key isn't set. The choices published before the slider's stops were named (rate Slow,
 Medium, Standard and Fast, delay Long, Medium, Standard and Short, and the two no longer offered) have this history:
 version 1 writes the value only, and its Undo writes back or deletes only, so both apply from the next sign-in. Version 2
-activated by a bare `stat` and `id`; version 3 names macOS's own, and is otherwise the same; version 4 names the slider's
-stops, and moves rate Standard from 6 to 5. The five stops added then (rate 90, 60 and 12, delay 94 and 30) activate from
-version 1. A repo that pins an earlier version is offered the newest
-(`v` in the item's ↵ menu, as for any newer library version), and taking it changes the script and, if the item's note is
-still the old version's title, the note too (version 1's titles gave the wrong times). Undo always uses the line with the
-paths, whichever version is pinned. A HermitCrab from before version 2 skips every version that activates, since it
-doesn't know `undo`'s `activate` and `unset`: it keeps using version 1 of the older choices, and doesn't offer the five
-newer stops at all.
+activated by a bare `stat` and `id`; version 3 names macOS's own, and is otherwise the same; version 4, which only the
+choices still offered have, names the slider's stops, and moves rate Standard from 6 to 5. The two no longer offered stop
+at version 3. The five stops added with version 4 (rate 90, 60 and 12, delay 94 and 30) activate from version 1. A repo
+that pins an earlier version is offered the newest (`v` in the item's ↵ menu, as for any newer library version), and
+taking it changes the script and, if the item's note is still the old version's title, the note too (version 1's titles
+gave the wrong times). Undo always uses the line with the paths, whichever version is pinned. A HermitCrab from before
+version 2 skips every version that activates, since it doesn't know `undo`'s `activate` and `unset`: it keeps using
+version 1 of the older choices, and doesn't offer the five newer stops at all.
 
 **A changed script runs again.** A setting's script is a `run_onchange_` script, and a newer version changes it, so
 `chezmoi status` reports it as ` R` until chezmoi runs it here, while its check (the same as before) already passes on a
-Mac whose saved value matches. Rate Standard's version 4 is the exception: it changes the value and the check from 6 to
-5, so after one machine takes it, another Mac still at 6 shows the setting as not set until the new script runs there.
-So `f` on such a setting runs its script although it's in place, and **Set up this
+Mac whose saved value matches. So `f` on such a setting runs its script although it's in place, and **Set up this
 machine** (`S`, `hermitcrab setup`) applies when a script of one of this machine's spec items is waiting, naming each,
 with nothing else to do; this is what makes a moved setting take effect on another machine that pulls the change. Setup
 says each one's script hasn't run here yet in its current version, which is also true of a script chezmoi never ran on
@@ -291,7 +289,8 @@ this machine, such as on a second Mac whose value was already right: setup runs 
 A plain `run_` script runs on every apply, so chezmoi always reports it, and it doesn't count: otherwise setup would
 never again have nothing to apply. A setting in place whose script isn't waiting still has nothing to fix, and an item
 whose script chezmoi never ran here isn't counted as drifted for it: a machine set up another way would otherwise show
-noise.
+noise. Rate Standard's version 4 is the exception to a check staying the same: it changes the value and the check from 6
+to 5, so after one machine takes it, another Mac still at 6 shows the setting as not set until the new script runs there.
 
 On macOS the library's Trackpad settings from macos-defaults that `defaults write` only saves are activated the same
 way, from version 2: **Click weight** (`FirstClickThreshold`, Light 0 and Firm 2), **Dragging without drag lock**
