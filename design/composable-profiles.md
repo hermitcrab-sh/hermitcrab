@@ -41,7 +41,7 @@ groups:
   dotnet:
     apps: [rider]
     toolchains:
-      dotnet: { version: "10.0", via: official }
+      dotnet: { version: "10", via: official }
 
   privacy:
     settings:
@@ -75,6 +75,30 @@ lists the VPN task. On a personal Mac, HC selects Node 24 and shows hidden files
 get the same Git configuration. The lightweight profile gets VS Code and Git. Removing Chrome from
 the plan leaves any existing installation alone.
 
+### Side-by-side toolchains
+
+Each key under `toolchains` is an ID. A runtime name such as `node` implies that runtime.
+For other IDs, supply `runtime`. For example, a group can install two versions of Node together.
+
+```yaml
+toolchains:
+  node-22: { runtime: node, version: "22", via: fnm }
+  node-24: { runtime: node, version: "24", via: fnm, default: true }
+```
+
+Merge by ID across groups. Identical declarations share one entry and retain both origins.
+Different declarations for one ID conflict unless the profile excludes the ID or replaces its
+whole entry under `overrides.toolchains`. Distinct IDs coexist when the installer supports it.
+Reject duplicate runtime, installer and version combinations under different IDs.
+
+Only fnm takes `default`. After exclusions and overrides, a sole fnm version is implicitly the
+default. With several versions, require exactly one `default: true` across the selected groups.
+Report missing or competing defaults before generation. Install all selected versions, then set
+the default once. Excluding `toolchains.node-24` above makes Node 22 the default.
+
+For official .NET on Windows, specify the SDK major as a string. The sample's `"10"` selects
+`Microsoft.DotNet.SDK.10` in WinGet.
+
 ### Editor support
 
 Ship a JSON Schema with the new format. Include descriptions, examples, known settings and allowed
@@ -104,10 +128,19 @@ the spec and completion records in each machine's fleet state.
 ### Settings in practice
 
 The group editor reuses the settings library. On Windows, choosing **Known file extensions → Shown**
-writes `show-file-extensions: true` under the selected group's Windows settings. HC records the
-definition it used (`windows-file-extensions-shown` and its version) with the generated files. A
-library update offers a diff before changing a saved definition. Expand a preset into selected
-choices at save time so a future preset change cannot silently add settings.
+writes `show-file-extensions: true` under the selected group's Windows settings. Expand a preset
+into selected choices at save time so a future preset change cannot silently add settings.
+
+HC maintains a committed `hermitcrab.lock.json` alongside the YAML. Each OS, setting key and
+typed choice maps to a library ID (here `windows-file-extensions-shown`), version and complete
+reviewed definition, including checks, apply steps and approval requirements. All profiles share
+these pins. Resolution reads the lock before generating any output, even on a fresh machine.
+Deleting generated files or updating the local library leaves the selected definitions unchanged.
+
+For a hand-written choice without a pin or a missing lock, preview the proposed definition and
+require review before generation. If the definition is unavailable, report the missing choice.
+An explicit update shows the old and new definitions and affected profiles. Only acceptance
+changes the lock. Commit it with the YAML and keep it out of the home directory via `.chezmoiignore`.
 
 For a custom setting, allow a user to select their own scripts in the same editor. For example,
 this entry belongs beside `show-hidden-files` under `settings.macos`.
@@ -120,6 +153,12 @@ company-dock:
 ```
 
 Preview shows both scripts. Opening a profile or importing a group never executes either one.
+Keep the scripts in the source repo and require `scripts/**` in `.chezmoiignore` for every
+profile before saving them. HC runs the selected check from the source repo during a status check.
+For this example HC generates `.chezmoiscripts/run_onchange_company-dock.sh.tmpl`. It renders
+empty unless the effective profile selects this setting on macOS. Otherwise it includes the
+reviewed apply script's contents so a change to the script changes the rendered wrapper.
+During `chezmoi apply`, chezmoi executes that wrapper and propagates failures.
 An administrator-only action still requires its own approval, even when the group was selected in bulk.
 
 ## How groups combine
@@ -128,7 +167,7 @@ An administrator-only action still requires its own approval, even when the grou
    Report unknown names and missing assets at their source.
 2. Filter by OS, then expand aliases. Keep every contributing group and source location. Merge
    identical requests by what they control, such as a package ID, setting slot, destination path
-   or task ID. Two installers claiming the same runtime default need an explicit choice.
+   or task ID. Merge toolchains by ID and check fnm defaults after applying exceptions.
 3. Apply profile exclusions and overrides, then machine exceptions last. An exclusion stops managing
    the item even if several groups supply it. Reject an exclusion and an override of the same item
    at the same level. Keep machine exceptions local and visible in the preview.
@@ -201,6 +240,7 @@ not change the shared profile.
 graph TD
     A[Group editor] --> B[hermitcrab.yaml]
     B --> C[Resolve profile and OS]
+    L[Committed settings lock] --> C
     D[Machine exceptions] --> C
     C --> E[Preview items, origins and conflicts]
     E --> F[Generate reviewed outputs]
@@ -233,6 +273,12 @@ can explain every item. Ship group exchange separately.
 - Resolve the example on Windows and macOS and compare it with the outcomes above. Reorder groups
   and verify identical results and generated files.
 - Add a conflicting setting, choose a profile override, then confirm only the selected profile changes.
+- Combine Node 22 and 24 from separate groups. Check the sole default, missing and competing
+  defaults, and the result after excluding one version. Verify the Windows SDK ID from the sample.
+- Change the local settings library and regenerate from the same YAML and lock on another machine.
+  Expect identical checks and scripts. Remove a pin and verify generation waits for review.
+- Apply the custom Dock setting on a selected and an unselected profile. Only the selected Mac
+  runs the wrapper and neither profile gets a copy of the source scripts in its home directory.
 - Mark the VPN task complete on one of two office machines. Verify the other still needs sign-in.
 - Preview and cancel a group edit. Verify no writes, installs, folder moves or custom commands.
 - Save twice without changes. Expect an empty second diff. Edit a generated file and verify the
