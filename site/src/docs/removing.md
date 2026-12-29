@@ -15,19 +15,24 @@ things, and HermitCrab keeps them apart:
   another item still needs stays, and so does a package a remaining toolchain installs with (fnm or mise in the
   Brewfile), whose removal is refused, naming the toolchain. An item disappearing from the spec, by this or by an edit to
   the repo, never leads to an uninstall.
-- **A setting's script goes with it.** Removing a setting also deletes the chezmoi script HermitCrab wrote for it
+- **A setting's script goes with it.** Removing a setting also deletes its chezmoi script
   (`.chezmoiscripts/run_onchange_<id>.sh.tmpl`, or `.ps1.tmpl` for a Windows setting), in the same write as the spec, so
   chezmoi stops running it on machines that haven't run it yet. That's so for another OS's setting too, and for the
-  removal offered after an Undo. The setting's value stays as it is on every machine. A script another item also names
-  stays, for that item, and so does one at a path HermitCrab doesn't write, which may be yours. The question before the
-  yes says which.
+  removal offered after an Undo. The setting's value stays as it is on every machine. The script goes only when it
+  holds exactly what HermitCrab writes for a setting. A script you changed or wrote yourself stays, and chezmoi still
+  runs it. So does one another item also names, one at a path HermitCrab doesn't write, and one that can't be read. A
+  path is the same script however it's written, with a leading `./` or with backslashes. The question before the yes
+  says whether the script goes, and why it stays. If the script changes after the question, it stays.
+- **One limit.** For a setting with a set command of your own, HermitCrab's script is its wrapper around that command.
+  If you edit only the command inside the wrapper, the script still looks like one HermitCrab wrote, so Remove can't
+  tell and deletes it with the setting. Commit your edit first, and git keeps it.
 - **A setting taken out of `hermitcrab.yaml` by hand** leaves its script, and chezmoi still runs it. Loading the repo
   warns about it, beside the other spec repo warnings (`L` shows them in the Log), and deletes nothing. A script counts
   only when it holds exactly what HermitCrab writes for a setting, whatever the file is called; package, toolchain, mise,
-  font and folder scripts, and your own, never do. Delete the file, or add the setting again: adding replaces a script
-  no item names when it's exactly the script of a published version of that library setting, or HermitCrab's wrapper
-  around a set command of your own, and says so. One an item names, or one that was changed, is kept, and the add is
-  refused with the reason.
+  font and folder scripts, and your own, never do. Delete the file, or add the setting again. Adding replaces a script
+  no item names only when nothing of yours is in it: exactly the script HermitCrab writes for a library setting (any
+  published version, OS or choice), or exactly the script it writes for the set command you're adding, on any OS. The
+  result says so. A script an item names, or any other script, is kept, and the add is refused with the reason.
 - **A package linked to another OS's** ([one item for both](/docs/adding-packages/#linked-packages-one-item-for-both-oses))
   asks which to remove: `y` only this OS's, `b` both, and no is still the default. The question names the one that would
   stay. Removing only this OS's takes the link off too, so the other is an item of its own again: on Windows the

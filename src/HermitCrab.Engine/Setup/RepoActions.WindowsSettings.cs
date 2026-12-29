@@ -1,3 +1,4 @@
+using HermitCrab.Engine.Fix;
 using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
@@ -110,7 +111,7 @@ public sealed partial class RepoActions
                 var stem = $"{next.Id}-{active}";
                 id = stem;
                 for (var n = 2; spec.Items.Any(i => i.Id.Equals(id, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(i.Apply, ScriptPath(id, TargetOs.Windows), StringComparison.OrdinalIgnoreCase)); n++)
+                    || ChezmoiScript.SameScript(i.Apply, ScriptPath(id, TargetOs.Windows))); n++)
                 {
                     id = $"{stem}-{n}";
                 }
@@ -149,16 +150,17 @@ public sealed partial class RepoActions
             {
                 var file = RepoPath(apply);
                 var before = await Context.Transport.ReadFileAsync(file, ct).ConfigureAwait(false);
-                if (spec.Items.FirstOrDefault(i => i != entry && string.Equals(i.Apply, apply, StringComparison.OrdinalIgnoreCase)) is { } user)
+                if (spec.Items.FirstOrDefault(i => i != entry && ChezmoiScript.SameScript(i.Apply, apply)) is { } user)
                 {
                     return new SetupResult($"Keeping {apply}. {user.Id} in {SpecLoader.FileName} uses it. Nothing was written. Remove {user.Id} first.");
                 }
 
                 var shared = scripts.Any(s => s.Path.Equals(file, StringComparison.OrdinalIgnoreCase));
-                // A script no item names, left by this setting taken out by hand, is replaced when it's one a version wrote.
+                // A script no item names, left by a setting taken out by hand, is replaced when it's exactly a library
+                // setting's: any version, and any choice, such as the one this slot was switched to before.
                 if (!shared && current is null && before is not null)
                 {
-                    if (LibraryVersionOf(next.Id, before, updated.Profiles, TargetOs.Windows) is null)
+                    if (!IsLibraryScript(before))
                     {
                         return new SetupResult($"Keeping {apply}. It's already there, and it isn't the script HermitCrab writes for {next.Id}: it was changed, or it's your own. Nothing was written. Delete or rename it if nothing needs it, then save again.");
                     }

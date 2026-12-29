@@ -87,8 +87,189 @@ public sealed class LeftoverSettingScriptTests
 
         result.Summary.Should().Be($"Removed dock from hermitcrab.yaml. The setting stays as it is on this machine. Its script {apply} stays in the repo, for dock-too.");
         transport.Files.Should().ContainKey(RepoScript("dock"));
-        RepoActions.ScriptOnRemove(InSpec(Mac(yaml), "dock").Item, SpecLoader.Parse(yaml).Spec!.Items)
+        RepoActions.ScriptOnRemove(InSpec(Mac(yaml), "dock").Item, SpecLoader.Parse(yaml).Spec!.Items, transport.Files[RepoScript("dock")])
             .Should().BeEquivalentTo(new SettingScriptFate(apply, false, ["dock-too"]), "the question says the same before the yes");
+    }
+
+    // ---- One script, however its path is spelled ----
+
+    [TestMethod]
+    [DataRow("./.chezmoiscripts/run_onchange_dock.sh.tmpl")]
+    [DataRow(".chezmoiscripts\\run_onchange_dock.sh.tmpl")]
+    [DataRow("././.chezmoiscripts/Run_Onchange_Dock.sh.tmpl")]
+    public async Task A_script_an_item_names_another_way_is_still_in_use(string spelled)
+    {
+        const string apply = ".chezmoiscripts/run_onchange_dock.sh.tmpl";
+        var hermits = RepoActions.SetScript("defaults write x y", TargetOs.MacOS);
+        var yaml = Setting(Setting("items: []\n", "dock", "true", TargetOs.MacOS, apply), "dock-too", "true", TargetOs.MacOS, spelled);
+        var transport = Mac(yaml).WithFile(RepoScript("dock"), hermits);
+
+        // The remove question and the removal: it stays for dock-too.
+        RepoActions.ScriptOnRemove(InSpec(transport, "dock").Item, SpecLoader.Parse(yaml).Spec!.Items, hermits)
+            .Should().BeEquivalentTo(new SettingScriptFate(apply, false, ["dock-too"]));
+        var removed = await Actions(transport).RemoveAsync(InSpec(transport, "dock"));
+        removed.Summary.Should().EndWith($"Its script {apply} stays in the repo, for dock-too.");
+        transport.Files[RepoScript("dock")].Should().Be(hermits);
+
+        // The load warning: dock-too names it.
+        (await WarningsAsync(transport)).Should().BeEmpty();
+
+        // Add: dock-too uses it, so adding dock again is refused and nothing is written.
+        var spec = transport.Files[Spec];
+        (await Actions(transport).AddItemAsync(ItemKind.Setting, "dock", null, "true", "defaults write x y")).Problem.Should().Be(
+            $"{apply} already exists, and dock-too in hermitcrab.yaml uses it. Nothing was written. Remove dock-too first, or give this setting a different id.");
+        transport.Files[Spec].Should().Be(spec);
+    }
+
+    [TestMethod]
+    [DataRow("./.chezmoiscripts/run_onchange_dock.sh.tmpl")]
+    [DataRow(".chezmoiscripts\\run_onchange_dock.sh.tmpl")]
+    public async Task A_setting_naming_its_own_script_another_way_takes_it_out(string spelled)
+    {
+        var transport = Mac(Setting("items: []\n", "dock", "true", TargetOs.MacOS, spelled))
+            .WithFile(RepoScript("dock"), RepoActions.SetScript("defaults write x y", TargetOs.MacOS));
+
+        var removed = await Actions(transport).RemoveAsync(InSpec(transport, "dock"));
+
+        removed.Summary.Should().Contain($"Also took out its script {spelled},");
+        transport.Files.Should().NotContainKey(RepoScript("dock"));
+    }
+
+    [TestMethod]
+    public async Task The_windows_picker_sees_a_script_named_with_backslashes_is_in_use()
+    {
+        var transport = new FakeTransport();
+        transport.Target = transport.Target with { Os = TargetOs.Windows };
+        var sticky = TweakCatalog.For(TargetOs.Windows).Single(t => t.Id == "windows-sticky-keys-on");
+        var script = BackendResults.Combine("/repo", $".chezmoiscripts/run_onchange_{sticky.Id}.ps1.tmpl", transport.Target);
+        var spec = BackendResults.Combine("/repo", SpecLoader.FileName, transport.Target);
+        var yaml = Setting("items: []\n", "my-sticky", "1 -eq 1", TargetOs.Windows, $"./.chezmoiscripts\\run_onchange_{sticky.Id}.ps1.tmpl");
+        transport.WithFile(script, LibraryScript(sticky, TargetOs.Windows)).WithFile(spec, yaml);
+        var item = new CatalogItem(SpecLoader.Parse(yaml).Spec!.Items.Single(), null) { InSpec = true };
+
+        var refused = await new RepoActions(new Workspace(new CheckContext(transport, transport.Target, "/repo", new FleetState("t")), [item], []))
+            .SaveWindowsSettingsAsync([new WindowsChoice(sticky.Ref, sticky.Title)]);
+
+        refused.Problem.Should().Be($"Keeping .chezmoiscripts/run_onchange_{sticky.Id}.ps1.tmpl. my-sticky in hermitcrab.yaml uses it. Nothing was written. Remove my-sticky first.");
+        transport.Files[spec].Should().Be(yaml);
+    }
+
+    // ---- Remove looks at what the script holds ----
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task A_script_that_isnt_hermitcrabs_stays_when_its_setting_goes(bool addedTo)
+    {
+        const string apply = ".chezmoiscripts/run_onchange_dock.sh.tmpl";
+        // The person's own, or HermitCrab's with lines added after it.
+        var mine = addedTo ? RepoActions.SetScript("defaults write x y", TargetOs.MacOS) + "echo added\n" : "#!/bin/sh\ndefaults write x mine\n";
+        var transport = Mac(Setting("items: []\n", "dock", "true", TargetOs.MacOS, apply)).WithFile(RepoScript("dock"), mine);
+
+        var removed = await Actions(transport).RemoveAsync(InSpec(transport, "dock"));
+
+        removed.Summary.Should().Be($"Removed dock from hermitcrab.yaml. The setting stays as it is on this machine. Its script {apply} stays in the repo: "
+            + "it isn't one HermitCrab writes, so it was changed or it's your own. chezmoi still runs it on machines that haven't run it yet.");
+        transport.Files[RepoScript("dock")].Should().Be(mine);
+        transport.Files[Spec].Should().Be("items: []\n");
+    }
+
+    [TestMethod]
+    public async Task A_script_that_changed_after_the_question_stays()
+    {
+        const string apply = ".chezmoiscripts/run_onchange_dock.sh.tmpl";
+        var transport = Mac(Setting("items: []\n", "dock", "true", TargetOs.MacOS, apply))
+            .WithFile(RepoScript("dock"), RepoActions.SetScript("defaults write x y", TargetOs.MacOS));
+        var item = InSpec(transport, "dock");
+        var asked = RepoActions.ScriptOnRemove(item.Item, [], transport.Files[RepoScript("dock")])!;
+        asked.Goes.Should().BeTrue();
+
+        // Still HermitCrab's shape, so it would go on its own; but it isn't what the question saw.
+        var edited = RepoActions.SetScript("defaults write x other", TargetOs.MacOS);
+        transport.WithFile(RepoScript("dock"), edited);
+        var removed = await Actions(transport).RemoveAsync(item, asked);
+
+        removed.Summary.Should().Be($"Removed dock from hermitcrab.yaml. The setting stays as it is on this machine. Its script {apply} stays in the repo: "
+            + "it changed after you were asked. chezmoi still runs it on machines that haven't run it yet.");
+        transport.Files[RepoScript("dock")].Should().Be(edited);
+
+        // A question that said it stays keeps it, even when it has since become one HermitCrab writes.
+        var again = Mac(Setting("items: []\n", "dock", "true", TargetOs.MacOS, apply)).WithFile(RepoScript("dock"), "#!/bin/sh\nmine\n");
+        var stays = RepoActions.ScriptOnRemove(item.Item, [], "#!/bin/sh\nmine\n")!;
+        stays.Changed.Should().BeTrue();
+        again.WithFile(RepoScript("dock"), edited);
+        (await Actions(again).RemoveAsync(InSpec(again, "dock"), stays)).Summary.Should().Contain("it changed after you were asked.");
+        again.Files[RepoScript("dock")].Should().Be(edited);
+
+        // Unchanged since the question, it goes.
+        var same = Mac(Setting("items: []\n", "dock", "true", TargetOs.MacOS, apply)).WithFile(RepoScript("dock"), edited);
+        var seen = RepoActions.ScriptOnRemove(item.Item, [], edited)!;
+        (await Actions(same).RemoveAsync(InSpec(same, "dock"), seen)).Summary.Should().Contain($"Also took out its script {apply},");
+        same.Files.Should().NotContainKey(RepoScript("dock"));
+    }
+
+    [TestMethod]
+    public async Task A_setting_whose_script_is_missing_removes_as_before()
+    {
+        const string apply = ".chezmoiscripts/run_onchange_dock.sh.tmpl";
+        var transport = Mac(Setting("items: []\n", "dock", "true", TargetOs.MacOS, apply));
+
+        RepoActions.ScriptOnRemove(InSpec(transport, "dock").Item, [], null).Should().BeEquivalentTo(new SettingScriptFate(apply, false, [], Missing: true));
+        var removed = await Actions(transport).RemoveAsync(InSpec(transport, "dock"));
+
+        removed.Problem.Should().BeNull();
+        removed.Summary.Should().Be("Removed dock from hermitcrab.yaml. The setting stays as it is on this machine.");
+        transport.Files.Keys.Should().Equal(Spec);
+    }
+
+    /// <summary>What a shared script, or one somewhere HermitCrab doesn't write, holds can't change what happens to it, so
+    /// it's never read: a hand-written <c>apply</c> naming a folder, or a file that can't be read, doesn't stop the remove.</summary>
+    [TestMethod]
+    public async Task A_script_elsewhere_or_shared_is_never_read()
+    {
+        const string elsewhere = ".chezmoiscripts/run_onchange_after_my-dock.sh.tmpl";
+        const string ours = ".chezmoiscripts/run_onchange_dock.sh.tmpl";
+        var yaml = Setting(Setting(Setting("items: []\n", "mine", "true", TargetOs.MacOS, elsewhere), "dock", "true", TargetOs.MacOS, ours),
+            "dock-too", "true", TargetOs.MacOS, ours);
+        var transport = Mac(yaml).WithFile("/repo/" + elsewhere, "x").WithFile(RepoScript("dock"), "x");
+        var reads = new List<string>();
+        transport.FailRead = path =>
+        {
+            reads.Add(path);
+            return path.Contains(".chezmoiscripts", StringComparison.Ordinal);
+        };
+
+        var mine = await Actions(transport).RemoveAsync(InSpec(transport, "mine"));
+        var dock = await Actions(transport).RemoveAsync(InSpec(transport, "dock"));
+
+        mine.Problem.Should().BeNull();
+        mine.Summary.Should().EndWith($"Its script {elsewhere} stays in the repo: HermitCrab didn't write it there, so it may be yours.");
+        dock.Problem.Should().BeNull();
+        dock.Summary.Should().EndWith($"Its script {ours} stays in the repo, for dock-too.");
+        reads.Should().NotContain(p => p.Contains(".chezmoiscripts", StringComparison.Ordinal));
+        SpecLoader.Parse(transport.Files[Spec]).Spec!.Items.Select(i => i.Id).Should().Equal("dock-too");
+    }
+
+    [TestMethod]
+    public async Task An_unreadable_script_where_hermitcrab_writes_it_stays_and_the_entry_goes()
+    {
+        const string apply = ".chezmoiscripts/run_onchange_dock.sh.tmpl";
+        var transport = Mac(Setting("items: []\n", "dock", "true", TargetOs.MacOS, apply))
+            .WithFile(RepoScript("dock"), RepoActions.SetScript("defaults write x y", TargetOs.MacOS));
+        transport.FailRead = path => path == RepoScript("dock");
+        var item = InSpec(transport, "dock");
+        var workspace = new Workspace(new CheckContext(transport, transport.Target, "/repo", new FleetState("t")), [], []);
+
+        var asked = await RepoActions.ScriptOnRemoveAsync(workspace, item);
+        var removed = await new RepoActions(workspace).RemoveAsync(item, asked);
+
+        asked.Should().BeEquivalentTo(new SettingScriptFate(apply, false, [], Unreadable: true));
+        removed.Problem.Should().BeNull();
+        removed.Summary.Should().Be($"Removed dock from hermitcrab.yaml. The setting stays as it is on this machine. Its script {apply} stays in the repo: "
+            + "it couldn't be read, so HermitCrab can't tell it's one it wrote.");
+        transport.FailRead = null;
+        transport.Files[RepoScript("dock")].Should().Be(RepoActions.SetScript("defaults write x y", TargetOs.MacOS));
+        transport.Files[Spec].Should().Be("items: []\n");
     }
 
     [TestMethod]
@@ -204,18 +385,75 @@ public sealed class LeftoverSettingScriptTests
     }
 
     [TestMethod]
-    public async Task A_setting_with_its_own_set_command_replaces_hermitcrabs_wrapper_but_not_a_persons_script()
+    public async Task A_setting_with_its_own_set_command_replaces_only_the_script_for_that_command()
     {
-        var leftover = Mac().WithFile(RepoScript("dock"), RepoActions.SetScript("defaults write x old", TargetOs.MacOS));
-        var replaced = await Actions(leftover).AddItemAsync(ItemKind.Setting, "dock", null, "true", "defaults write x new");
+        var same = Mac().WithFile(RepoScript("dock"), RepoActions.SetScript("defaults write x new", TargetOs.MacOS));
+        var replaced = await Actions(same).AddItemAsync(ItemKind.Setting, "dock", null, "true", "defaults write x new");
         replaced.Summary.Should().EndWith("It replaced the old .chezmoiscripts/run_onchange_dock.sh.tmpl, which no item used.");
-        leftover.Files[RepoScript("dock")].Should().Be(RepoActions.SetScript("defaults write x new", TargetOs.MacOS));
+        same.Files[RepoScript("dock")].Should().Be(RepoActions.SetScript("defaults write x new", TargetOs.MacOS));
 
-        var mine = Mac().WithFile(RepoScript("dock"), "#!/bin/sh\ndefaults write x mine\n");
-        (await Actions(mine).AddItemAsync(ItemKind.Setting, "dock", null, "true", "defaults write x new")).Problem.Should().Be(
-            ".chezmoiscripts/run_onchange_dock.sh.tmpl already exists, and it isn't a script HermitCrab wrote: it was changed, or it's your own. "
-            + "Nothing was written. Delete or rename it if nothing needs it, then add this again.");
-        mine.Files[RepoScript("dock")].Should().Be("#!/bin/sh\ndefaults write x mine\n");
+        // HermitCrab's wrapper with the command inside edited, or the person's own: either may hold their changes.
+        foreach (var kept in new[] { RepoActions.SetScript("defaults write x old\ndefaults write x more", TargetOs.MacOS), "#!/bin/sh\ndefaults write x mine\n" })
+        {
+            var transport = Mac().WithFile(RepoScript("dock"), kept);
+            (await Actions(transport).AddItemAsync(ItemKind.Setting, "dock", null, "true", "defaults write x new")).Problem.Should().Be(
+                ".chezmoiscripts/run_onchange_dock.sh.tmpl already exists, and it isn't the script HermitCrab writes for this set command: it was changed, or it's your own. "
+                + "Nothing was written. Delete or rename it if nothing needs it, then add this again.");
+            transport.Files[RepoScript("dock")].Should().Be(kept);
+            transport.Files[Spec].Should().Be("items: []\n");
+        }
+    }
+
+    [TestMethod]
+    public async Task A_library_script_no_item_uses_is_replaced_by_a_setting_with_its_own_command()
+    {
+        var transport = Mac().WithFile(RepoScript(DragLock), LibraryScript(Oldest, TargetOs.MacOS));
+
+        var added = await Actions(transport).AddItemAsync(ItemKind.Setting, DragLock, null, "true", "defaults write x mine");
+
+        added.Problem.Should().BeNull();
+        added.Summary.Should().EndWith($"It replaced the old .chezmoiscripts/run_onchange_{DragLock}.sh.tmpl, which no item used.");
+        transport.Files[RepoScript(DragLock)].Should().Be(RepoActions.SetScript("defaults write x mine", TargetOs.MacOS));
+    }
+
+    // ---- Scripts HermitCrab wrote, met somewhere else ----
+
+    /// <summary>Barnaby's first example: a Mac setting taken out by hand, and the same id added on Linux with the same
+    /// command. The file holds the Mac wrapper, which HermitCrab wrote and nobody touched.</summary>
+    [TestMethod]
+    public async Task A_mac_script_left_behind_is_replaced_when_the_setting_is_added_on_linux()
+    {
+        var mac = Mac();
+        (await Actions(mac).AddItemAsync(ItemKind.Setting, "dock", null, "true", "defaults write x y")).Problem.Should().BeNull();
+        var macScript = mac.Files[RepoScript("dock")];
+        var linux = new FakeTransport().WithFile(Spec, "items: []\n").WithFile(RepoScript("dock"), macScript);
+        linux.Target = linux.Target with { Os = TargetOs.Linux, HomeDirectory = "/home/t" };
+
+        var added = await Actions(linux).AddItemAsync(ItemKind.Setting, "dock", null, "true", "defaults write x y");
+
+        added.Problem.Should().BeNull();
+        added.Summary.Should().EndWith("It replaced the old .chezmoiscripts/run_onchange_dock.sh.tmpl, which no item used.");
+        linux.Files[RepoScript("dock")].Should().Be(RepoActions.SetScript("defaults write x y", TargetOs.Linux)).And.NotBe(macScript);
+    }
+
+    /// <summary>Barnaby's second example: pick choice A, switch the slot to B (the id and path stay A's), take the item out
+    /// by hand, then pick A again. The file holds B's script, which HermitCrab wrote and nobody touched.</summary>
+    [TestMethod]
+    public async Task The_windows_picker_replaces_another_choices_script_left_in_its_place()
+    {
+        var transport = new FakeTransport();
+        transport.Target = transport.Target with { Os = TargetOs.Windows };
+        var library = TweakCatalog.LibraryFor(TargetOs.Windows);
+        var a = TweakCatalog.For(TargetOs.Windows).Single(t => t.Id == "windows-sticky-keys-on");
+        var b = library.First(t => t.Slot == a.Slot && t.Id != a.Id && t.HasScript);
+        var script = BackendResults.Combine("/repo", $".chezmoiscripts/run_onchange_{a.Id}.ps1.tmpl", transport.Target);
+        transport.WithFile(script, LibraryScript(b, TargetOs.Windows));
+
+        var saved = await Actions(transport).SaveWindowsSettingsAsync([new WindowsChoice(a.Ref, a.Title)]);
+
+        saved.Problem.Should().BeNull();
+        saved.Summary.Should().EndWith($"Replaced the old .chezmoiscripts/run_onchange_{a.Id}.ps1.tmpl, which no item used.");
+        transport.Files[script].Should().Be(LibraryScript(a, TargetOs.Windows));
     }
 
     [TestMethod]

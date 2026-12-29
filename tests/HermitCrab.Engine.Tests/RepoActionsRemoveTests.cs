@@ -369,7 +369,7 @@ public sealed class RepoActionsRemoveTests
     {
         const string yaml = "items:\n  - id: signin\n    kind: manual\n    note: Sign in\n  - id: cursor\n    kind: wish\n"
             + "  - id: dock\n    kind: setting\n    os: macos\n    check: \"true\"\n    apply: \".chezmoiscripts/run_onchange_dock.sh.tmpl\"\n";
-        var transport = Repo(yaml).WithFile("/repo/.chezmoiscripts/run_onchange_dock.sh.tmpl", "defaults write x y\n");
+        var transport = Repo(yaml).WithFile("/repo/.chezmoiscripts/run_onchange_dock.sh.tmpl", RepoActions.SetScript("defaults write x y", TargetOs.MacOS));
 
         var result = await Build(transport).RemoveAsync(InSpec(yaml, id));
 

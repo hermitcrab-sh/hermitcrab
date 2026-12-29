@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Fix;
 using HermitCrab.Engine.Fonts;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Search;
@@ -12,10 +13,17 @@ using HermitCrab.Engine.Transport;
 namespace HermitCrab.Engine.Setup;
 
 /// <summary>What removing a setting does with its chezmoi script (<see cref="RepoActions.ScriptOnRemove"/>).</summary>
-/// <param name="Script">The script its <c>apply</c> names, as the repo names it.</param>
+/// <param name="Script">The script its <c>apply</c> names, as the spec writes it.</param>
 /// <param name="Goes">It's taken out with the setting.</param>
 /// <param name="UsedBy">The other items that name it too; it stays for them.</param>
-public sealed record SettingScriptFate(string Script, bool Goes, IReadOnlyList<string> UsedBy);
+/// <param name="Changed">It's where HermitCrab writes the setting's script and nothing else names it, but it isn't one
+/// HermitCrab writes: it was changed, or it's the person's own. It stays.</param>
+/// <param name="Missing">The repo hasn't got it, so there's nothing to take out or keep.</param>
+/// <param name="Seen">What it held when this was worked out, for the removal to see it's still that.</param>
+/// <param name="Unreadable">It's where HermitCrab writes the setting's script, but it couldn't be read, so what it holds
+/// isn't known. It stays.</param>
+public sealed record SettingScriptFate(string Script, bool Goes, IReadOnlyList<string> UsedBy, bool Changed = false, bool Missing = false, string? Seen = null,
+    bool Unreadable = false);
 
 public sealed partial class RepoActions
 {
@@ -30,8 +38,9 @@ public sealed partial class RepoActions
     /// the package file: something else may use it.</item>
     /// <item>A dotfile: <c>chezmoi forget</c>, which takes it out of the source and leaves the file where it is.</item>
     /// <item>A font: its files in <c>fonts/</c>, and the scripts that install fonts when it was the last one.</item>
-    /// <item>A setting: its entry, and its chezmoi script when that's where HermitCrab writes it and no item left names it
-    /// (<see cref="ScriptOnRemove"/>), since chezmoi would otherwise go on running it. A script elsewhere, or shared, stays.</item>
+    /// <item>A setting: its entry, and its chezmoi script when that's where HermitCrab writes it, no item left names it, and
+    /// it holds what HermitCrab writes for a setting (<see cref="ScriptOnRemove"/>), since chezmoi would otherwise go on
+    /// running it. A script elsewhere, shared, or changed stays.</item>
     /// <item>A manual step or wish: just its entry.</item>
     /// </list>
     /// Removing never uninstalls or takes anything off the machine ("Nothing is removed automatically", and "Removing and
@@ -39,12 +48,19 @@ public sealed partial class RepoActions
     /// out and read back before any is written, and what can't be taken out cleanly is refused. Nothing is committed.
     /// A package linked to another OS's (<see cref="CatalogItem.Linked"/>) goes on its own, the other staying unlinked.
     /// </summary>
-    public Task<SetupResult> RemoveAsync(CatalogItem item, CancellationToken ct = default) => RemoveAsync(item, withLinked: false, ct);
+    public Task<SetupResult> RemoveAsync(CatalogItem item, CancellationToken ct = default) => RemoveAsync(item, false, null, ct);
 
     /// <summary><see cref="RemoveAsync(CatalogItem, CancellationToken)"/>, saying what happens to the other OS's package
     /// a package is linked to: with <paramref name="withLinked"/> it goes too, from its own file and the spec, in the same
     /// all-or-nothing write; without, it stays, and the link comes off the Brewfile line when that's the one staying.</summary>
-    public async Task<SetupResult> RemoveAsync(CatalogItem item, bool withLinked, CancellationToken ct = default)
+    public Task<SetupResult> RemoveAsync(CatalogItem item, bool withLinked, CancellationToken ct = default) => RemoveAsync(item, withLinked, null, ct);
+
+    /// <summary><see cref="RemoveAsync(CatalogItem, CancellationToken)"/> for a setting whose question said what happens to
+    /// its script (<paramref name="asked"/>, from <see cref="ScriptOnRemoveAsync"/>): the script goes only when it still
+    /// would and still holds what the question saw. Anything that changed since keeps it.</summary>
+    public Task<SetupResult> RemoveAsync(CatalogItem item, SettingScriptFate? asked, CancellationToken ct = default) => RemoveAsync(item, false, asked, ct);
+
+    private async Task<SetupResult> RemoveAsync(CatalogItem item, bool withLinked, SettingScriptFate? asked, CancellationToken ct)
     {
         if (!item.InSpec && item.Native is null)
         {
@@ -101,19 +117,22 @@ public sealed partial class RepoActions
         }
 
         string? settingScript = null;
-        if (item.Kind == ItemKind.Setting && ScriptOnRemove(item.Item, remaining) is { } fate)
+        if (item.Kind == ItemKind.Setting
+            && await ReadScriptOnRemoveAsync(item.Item, remaining, path => Context.Transport.ReadFileAsync(RepoPath(path), ct)).ConfigureAwait(false) is { } fate)
         {
-            if (fate.Goes)
+            var scriptFile = RepoPath(ChezmoiScript.ApplyPath(fate.Script));
+            if (fate.Goes && asked is not null && (!asked.Goes || asked.Seen != fate.Seen))
             {
-                var deletes = removal.Deletes.Count;
-                await DeleteIfThereAsync([fate.Script], removal, ct).ConfigureAwait(false);
-                settingScript = removal.Deletes.Count > deletes ? fate.Script : null;
+                removal.Notes.Add($"Its script {fate.Script} stays in the repo: it changed after you were asked. {StillRuns}");
             }
-            else
+            else if (fate.Goes)
             {
-                removal.Notes.Add(fate.UsedBy.Count > 0
-                    ? $"Its script {fate.Script} stays in the repo, for {Names(fate.UsedBy)}."
-                    : $"Its script {fate.Script} stays in the repo: HermitCrab didn't write it there, so it may be yours.");
+                removal.Deletes.Add(scriptFile);
+                settingScript = fate.Script;
+            }
+            else if (ScriptStays(fate) is { } stays)
+            {
+                removal.Notes.Add(stays);
             }
         }
 
@@ -197,10 +216,49 @@ public sealed partial class RepoActions
     }
 
     /// <summary>What removing <paramref name="setting"/> does with the chezmoi script its <c>apply</c> names, given the
-    /// spec's <paramref name="others"/>: it goes too when it's where HermitCrab writes that setting's script and no other
-    /// item names it, since chezmoi would otherwise go on running it on every machine that hasn't yet. Null for a setting
-    /// with no script.</summary>
-    public static SettingScriptFate? ScriptOnRemove(SpecItem setting, IEnumerable<SpecItem> others)
+    /// spec's <paramref name="others"/> and what the script holds (<paramref name="text"/>, null when the repo hasn't got
+    /// it): it goes too when it's where HermitCrab writes that setting's script, no other item names it, and it holds what
+    /// HermitCrab writes for a setting (<see cref="IsSettingScriptFile"/>, as the load warning goes by), since chezmoi
+    /// would otherwise go on running it on every machine that hasn't yet. <paramref name="text"/> matters only then: a
+    /// shared script, or one elsewhere, stays whatever it holds. Null for a setting with no script.</summary>
+    public static SettingScriptFate? ScriptOnRemove(SpecItem setting, IEnumerable<SpecItem> others, string? text)
+    {
+        var fate = Unread(setting, others);
+        return fate is { Goes: true } ? Read(fate, text) : fate;
+    }
+
+    /// <summary><see cref="ScriptOnRemove"/> for <paramref name="item"/> as the repo is now: what the remove question
+    /// shows, and hands back to <see cref="RemoveAsync(CatalogItem, SettingScriptFate?, CancellationToken)"/> on a yes.</summary>
+    public static Task<SettingScriptFate?> ScriptOnRemoveAsync(Workspace workspace, CatalogItem item, CancellationToken ct = default)
+    {
+        var context = workspace.Context;
+        return ReadScriptOnRemoveAsync(item.Item, workspace.AllItems.Where(i => i.InSpec && !ReferenceEquals(i, item)).Select(i => i.Item),
+            path => context.Transport.ReadFileAsync(BackendResults.Combine(context.SourceDirectory, path, context.Target), ct));
+    }
+
+    // ScriptOnRemove, reading the script only when what it holds decides it: where HermitCrab writes it and no other item
+    // names it. A script that can't be read stays, since what it holds isn't known.
+    private static async Task<SettingScriptFate?> ReadScriptOnRemoveAsync(SpecItem setting, IEnumerable<SpecItem> others, Func<string, Task<string?>> read)
+    {
+        var fate = Unread(setting, others);
+        if (fate is not { Goes: true })
+        {
+            return fate;
+        }
+
+        try
+        {
+            return Read(fate, await read(ChezmoiScript.ApplyPath(fate.Script)).ConfigureAwait(false));
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return fate with { Goes = false, Unreadable = true };
+        }
+    }
+
+    // What removing setting does with its script before the script is read: Goes when it's where HermitCrab writes that
+    // setting's script and no other item names it, so it goes if it holds what HermitCrab writes.
+    private static SettingScriptFate? Unread(SpecItem setting, IEnumerable<SpecItem> others)
     {
         if (setting.Kind != ItemKind.Setting || setting.Apply is not { Length: > 0 } script)
         {
@@ -208,11 +266,30 @@ public sealed partial class RepoActions
         }
 
         var users = others.Where(o => !ReferenceEquals(o, setting) && !string.Equals(o.Id, setting.Id, StringComparison.Ordinal)
-                && string.Equals(o.Apply, script, StringComparison.OrdinalIgnoreCase))
+                && ChezmoiScript.SameScript(o.Apply, script))
             .Select(o => o.Id).ToList();
-        var ours = Oses(setting).Any(os => string.Equals(script, ScriptPath(setting.Id, os), StringComparison.Ordinal));
+        var path = ChezmoiScript.ApplyPath(script);
+        var ours = Oses(setting).Any(os => string.Equals(path, ScriptPath(setting.Id, os), StringComparison.Ordinal));
         return new SettingScriptFate(script, ours && users.Count == 0, users);
     }
+
+    private static SettingScriptFate Read(SettingScriptFate fate, string? text) =>
+        text is null ? fate with { Goes = false, Missing = true }
+        : !IsSettingScriptFile(ChezmoiScript.ApplyPath(fate.Script), text) ? fate with { Goes = false, Changed = true }
+        : fate with { Seen = text };
+
+    /// <summary>Why a script that doesn't go with its setting stays, in a sentence or two; null when it goes, or the repo
+    /// hasn't got it.</summary>
+    public static string? ScriptStays(SettingScriptFate fate) => fate switch
+    {
+        { Goes: true } or { Missing: true } => null,
+        { UsedBy.Count: > 0 } => $"Its script {fate.Script} stays in the repo, for {Names(fate.UsedBy)}.",
+        { Changed: true } => $"Its script {fate.Script} stays in the repo: it isn't one HermitCrab writes, so it was changed or it's your own. {StillRuns}",
+        { Unreadable: true } => $"Its script {fate.Script} stays in the repo: it couldn't be read, so HermitCrab can't tell it's one it wrote.",
+        _ => $"Its script {fate.Script} stays in the repo: HermitCrab didn't write it there, so it may be yours.",
+    };
+
+    private const string StillRuns = "chezmoi still runs it on machines that haven't run it yet.";
 
     /// <summary>A warning for each script in <c>.chezmoiscripts/</c> that is exactly one HermitCrab writes for a setting
     /// (<see cref="IsSettingScript"/>) and that no item in <paramref name="items"/> names: what's left when a setting is
@@ -235,12 +312,10 @@ public sealed partial class RepoActions
         var warnings = new List<SpecDiagnostic>();
         foreach (var name in (names ?? []).Where(n => n.StartsWith("run_onchange_", StringComparison.Ordinal)).Order(StringComparer.Ordinal))
         {
-            TargetOs[] oses = name.EndsWith(".ps1.tmpl", StringComparison.Ordinal) ? [TargetOs.Windows]
-                : name.EndsWith(".sh.tmpl", StringComparison.Ordinal) ? [TargetOs.MacOS, TargetOs.Linux] : [];
             var script = $"{ScriptsFolder}/{name}";
-            if (oses.Length == 0 || items.Any(i => string.Equals(i.Apply, script, StringComparison.OrdinalIgnoreCase))
+            if (items.Any(i => ChezmoiScript.SameScript(i.Apply, script))
                 || await transport.ReadFileAsync(BackendResults.Combine(sourceDirectory, script, target), ct).ConfigureAwait(false) is not { } text
-                || !oses.Any(os => IsSettingScript(text, os)))
+                || !IsSettingScriptFile(script, text))
             {
                 continue;
             }

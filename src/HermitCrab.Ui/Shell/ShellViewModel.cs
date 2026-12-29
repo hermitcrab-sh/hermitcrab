@@ -641,7 +641,7 @@ public sealed partial class ShellViewModel : ObservableObject
             new("leave-out", () => $"Leave out of the repo · {s.SelectedItem?.Id}", "x",
                 () => LeaveOut is not null && s.SelectedItem is { Kind: ItemKind.Package, Item: { InSpec: false, Native: not null } }, LeaveOutSelected),
             new("remove", () => $"Remove from the spec · {s.SelectedItem?.Id}, asks first", "del",
-                () => RemoveItem is not null && s.SelectedItem is not null, () => Do(() => AskRemove(s.SelectedItem!))) { Hint = "remove" },
+                () => RemoveItem is not null && s.SelectedItem is not null, () => AskRemoveAsync(s.SelectedItem!)) { Hint = "remove" },
             new("edit", () => $"Edit · {s.SelectedItem?.Id}: its note, file, version and more", EditKey,
                 () => EditItem is not null && Editable(s.SelectedItem), () => EditItem!(s.SelectedItem!.Item)) { Hint = "edit" },
             new("add-item", () => AddItemViewModel.EntryName, "a",

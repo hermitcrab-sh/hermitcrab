@@ -328,32 +328,75 @@ public sealed partial class RepoActions
         return SetScript(command, os);
     }
 
-    /// <summary>The published version of the library setting <paramref name="tweak"/> whose script is exactly
-    /// <paramref name="text"/>, as HermitCrab writes it for <paramref name="profiles"/> on <paramref name="os"/>; null for
-    /// none. Every version stays in the library, so a script an older version wrote is still known.</summary>
-    private Tweak? LibraryVersionOf(string tweak, string text, IReadOnlyList<string> profiles, TargetOs os)
+    /// <summary>Whether <paramref name="text"/> is exactly the script HermitCrab writes for some published library setting:
+    /// any setting, any version, any OS, any choice, and on Windows for the profile its condition names. Such a script holds
+    /// nothing of the person's, so replacing it loses nothing. Every version stays in the library, so a script an older
+    /// version wrote is still known.</summary>
+    private bool IsLibraryScript(string text)
     {
-        var name = os.ToString().ToLowerInvariant();
         text = RepoSetup.Lf(text);
-        return InUse.Settings.FirstOrDefault(t => t.Id == tweak && t.Os == name && t.HasScript && SettingScript(t, profiles, os) == text);
+        if (!OsesOfShape(text).Any())
+        {
+            return false;   // not even HermitCrab's wrapper: no library script is anything else
+        }
+
+        var profile = Unwrap(text, TargetOs.Windows)?.Profile;
+        foreach (var tweak in InUse.Settings.Where(t => t.HasScript))
+        {
+            var os = tweak.Os switch { "windows" => TargetOs.Windows, "macos" => TargetOs.MacOS, _ => TargetOs.Linux };
+            if (SettingScript(tweak, os == TargetOs.Windows && profile is not null ? [profile] : [], os) == text)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Whether <paramref name="text"/> is exactly the script Add writes for <paramref name="command"/> on some OS:
+    /// what a setting with that set command, removed from the spec by hand, leaves.</summary>
+    private static bool IsScriptFor(string command, string text)
+    {
+        text = RepoSetup.Lf(text);
+        return Enum.GetValues<TargetOs>().Any(os => SetScript(command, os) == text);
     }
 
     /// <summary>Whether <paramref name="text"/> is exactly a script HermitCrab writes for a setting on <paramref name="os"/>:
     /// <see cref="SetScript"/> around a command, as Add writes it, on Windows maybe inside one profile's condition, as the
     /// Windows settings picker writes it. Every library setting's script, of every version, is one of these. Told by what
     /// the file holds alone: its name says nothing about who wrote it.</summary>
-    internal static bool IsSettingScript(string text, TargetOs os)
+    internal static bool IsSettingScript(string text, TargetOs os) =>
+        Unwrap(RepoSetup.Lf(text), os) is { } script && IsSetScript(script.Inner, os);
+
+    /// <summary><see cref="IsSettingScript"/> for the file at <paramref name="path"/>, on the OSes its name says it runs
+    /// on: a <c>.ps1.tmpl</c> on Windows, a <c>.sh.tmpl</c> on a Mac or Linux. What the load warning and Remove go by.</summary>
+    internal static bool IsSettingScriptFile(string path, string text)
     {
-        text = RepoSetup.Lf(text);
-        if (os == TargetOs.Windows && text.StartsWith(ProfileStart, StringComparison.Ordinal) && text.IndexOf('\n') is var end and > 0
-            && text.EndsWith(ProfileEnd, StringComparison.Ordinal) && end + 1 <= text.Length - ProfileEnd.Length
+        TargetOs[] oses = path.EndsWith(".ps1.tmpl", StringComparison.OrdinalIgnoreCase) ? [TargetOs.Windows]
+            : path.EndsWith(".sh.tmpl", StringComparison.OrdinalIgnoreCase) ? [TargetOs.MacOS, TargetOs.Linux] : [];
+        return oses.Any(os => IsSettingScript(text, os));
+    }
+
+    // The OSes text is HermitCrab's wrapper for.
+    private static IEnumerable<TargetOs> OsesOfShape(string text) => Enum.GetValues<TargetOs>().Where(os => IsSettingScript(text, os));
+
+    // The SetScript part of text and the profile whose condition holds it, as WindowsScript writes it; the whole text and
+    // no profile when it has no condition. Null for a condition that isn't exactly WindowsScript's.
+    private static (string Inner, string? Profile)? Unwrap(string text, TargetOs os)
+    {
+        if (os != TargetOs.Windows || !text.StartsWith(ProfileStart, StringComparison.Ordinal))
+        {
+            return (text, null);
+        }
+
+        if (text.IndexOf('\n') is var end and > 0 && text.EndsWith(ProfileEnd, StringComparison.Ordinal) && end + 1 <= text.Length - ProfileEnd.Length
             && UnquotedProfile(text[ProfileStart.Length..end]) is { } profile)
         {
             var inner = text[(end + 1)..^ProfileEnd.Length];
-            return ProfileStart + Quote(profile) + " -}}\n" + inner + ProfileEnd == text && IsSetScript(inner, os);
+            return ProfileStart + Quote(profile) + " -}}\n" + inner + ProfileEnd == text ? (inner, profile) : null;
         }
 
-        return IsSetScript(text, os);
+        return null;
     }
 
     private const string ProfileStart = "{{ if eq (index . \"profile\") ";
