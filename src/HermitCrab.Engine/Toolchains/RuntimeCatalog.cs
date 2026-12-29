@@ -174,6 +174,9 @@ public sealed record InstallScript
     /// <summary>The command the lines run, looked for on <see cref="SearchPath"/> when it isn't on PATH.</summary>
     public string? Needs { get; set; }
 
+    /// <summary>Formulae to install before this script when the Brewfile lists them.</summary>
+    public IReadOnlyList<string> BrewPrerequisites { get; set; } = [];
+
     public IReadOnlyList<string> SearchPath { get; set; } = [];
 
     public IReadOnlyList<string> SearchPathWindows { get; set; } = [];

@@ -24,6 +24,8 @@ public sealed record MachineSetupPlan(IReadOnlyList<ItemResult> Before, FixPlan 
 
     internal bool HasPendingScripts { get; init; }
 
+    internal ToolchainStage? Toolchains { get; init; }
+
     /// <summary>This machine's spec items whose own script chezmoi would run now (<see cref="MachineSetup.Waiting"/>): a
     /// setting moved to a newer version, here or on a machine this one pulled from. Their checks may all pass.</summary>
     public IReadOnlyList<Catalog.CatalogItem> WaitingScripts { get; init; } = [];
@@ -68,7 +70,7 @@ public sealed record MachineSetupOutcome(FixOutcome Apply, IReadOnlyList<ItemRes
 }
 
 /// <summary>
-/// "Set up this machine": apply required package targets first when they need interactive setup, then the whole
+/// "Set up this machine": prepare toolchains before numbered stages, then required interactive packages and the whole
 /// source in chezmoi's order (<see cref="ScriptOrder"/>), and check every item afterwards.
 ///
 /// <para>The apply has the terminal (<see cref="Fixer.ApplyAllAsync"/>), because Homebrew's casks and the macOS
@@ -84,13 +86,19 @@ public static class MachineSetup
         var before = await CheckAllAsync(workspace, ct).ConfigureAwait(false);
         // Numbered packages use an isolated subset. Planning them against the shared installer would
         // promise a full batch and could clear its state even when no unstaged item needs it.
-        var fix = await new Fixer { WithTerminal = true }.PlanAsync(
-            before.Where(r => r.Item.Item.Stage is null), workspace.Context, ct).ConfigureAwait(false);
+        var toolchains = ToolchainStage.Plan(before, workspace.Context);
+        var ordinary = before.Where(r => r.Item.Item.Stage is null);
+        if (toolchains is not null)
+        {
+            ordinary = ordinary.Except(toolchains.Runtimes).Except(toolchains.Packages);
+        }
+
+        var fix = await new Fixer { WithTerminal = true }.PlanAsync(ordinary, workspace.Context, ct).ConfigureAwait(false);
         var (changes, problem, scripts) = await InspectAsync(workspace.Context, ct).ConfigureAwait(false);
         var items = before.Select(r => r.Item).ToList();
         return new MachineSetupPlan(before, fix, changes)
         {
-            LocalChangesProblem = problem, HasPendingScripts = scripts is { Count: > 0 },
+            Toolchains = toolchains, LocalChangesProblem = problem, HasPendingScripts = scripts is { Count: > 0 },
             WaitingScripts = scripts is null ? [] : Waiting(items, scripts, workspace.Context),
             // Only when one of this machine's items has a script that could be waiting: a repo without one doesn't need it.
             WaitingProblem = scripts is null && Waitable(items, workspace.Context).Any() ? problem : null,
@@ -204,6 +212,35 @@ public static class MachineSetup
         var remaining = plan.Fix;
         var context = workspace.Context;
         var current = plan.Before;
+
+        async Task RefreshPathAsync()
+        {
+            if (usePath is not null
+                && await Prerequisites.PathAsync(context.Transport, context.Target, currentPath, ct).ConfigureAwait(false) is { } path)
+            {
+                currentPath = path;
+                usePath(path);
+            }
+        }
+
+        if (plan.Toolchains is { } toolchains)
+        {
+            ct.ThrowIfCancellationRequested();
+            onStep?.Invoke($"Installing toolchains before numbered stages: {string.Join(", ", toolchains.Runtimes.Select(r => r.Id))}");
+            var installed = await toolchains.InstallAsync(workspace, terminal, overwrite, ct).ConfigureAwait(false);
+            await RefreshPathAsync().ConfigureAwait(false);
+            current = await CheckAllAsync(workspace, ct).ConfigureAwait(false);
+            if (installed.Ok && current.FirstOrDefault(ToolchainStage.Pending) is { } missing)
+            {
+                installed = new FixOutcome(false, $"Toolchain {missing.Id} isn't ready. {missing.Summary}", "");
+            }
+
+            if (!installed.Ok)
+            {
+                return await FinishAsync(workspace, installed, current, null, ct).ConfigureAwait(false);
+            }
+        }
+
         var stages = current.Where(r => r.Item.Item.Stage.HasValue && RequiredHere(r, context))
             .Select(r => r.Item.Item.Stage!.Value).Distinct().Order().ToList();
         foreach (var number in stages)
@@ -279,11 +316,7 @@ public static class MachineSetup
         var apply = await new Fixer { WithTerminal = true }.ApplyAllAsync(remaining, workspace.Context, terminal, overwrite, ct).ConfigureAwait(false);
 
         // Checked as a new shell would see the machine, not with the PATH this process had before the apply.
-        if (usePath is not null
-            && await Prerequisites.PathAsync(workspace.Context.Transport, workspace.Context.Target, currentPath, ct).ConfigureAwait(false) is { } path)
-        {
-            usePath(path);
-        }
+        await RefreshPathAsync().ConfigureAwait(false);
 
         // Checked whether or not chezmoi finished: a failed apply has usually done most of its work.
         onStep?.Invoke("Checking every item again…");

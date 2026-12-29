@@ -51,6 +51,7 @@
   },
   "install-go-official": {
    "needs": "curl",
+   "brewPrerequisites": ["jq"],
    "sh": [
     "command -v jq >/dev/null 2>&1 || { echo 'Install jq to read the Go release list.' >&2; exit 1; }",
     "case $(uname -s) in Darwin) os=darwin; ext=pkg;; Linux) os=linux; ext=tar.gz;; *) exit 1;; esac",

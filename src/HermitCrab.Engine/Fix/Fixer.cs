@@ -717,17 +717,17 @@ public sealed class Fixer
             // after_ one, which chezmoi runs once the files are written.
             if (backend == PackageBackend.Mise)
             {
-                actions.Add(new FixAction(
-                    $"Write ~/{MiseConfigParser.TargetPath} from the source where it differs, replacing any edits made on disk",
-                    BackendResults.Combine(context.Target.HomeDirectory, MiseConfigParser.TargetPath, context.Target),
-                    [],
-                    [package.Item])
-                {
-                    Folders = await MissingFoldersAsync(MiseConfigParser.TargetPath, context, ct).ConfigureAwait(false),
-                });
+                actions.Add(await MiseConfigAsync(package.Item, context, ct).ConfigureAwait(false));
             }
         }
     }
+
+    internal static async Task<FixAction> MiseConfigAsync(CatalogItem item, CheckContext context, CancellationToken ct) =>
+        new($"Write ~/{MiseConfigParser.TargetPath} from the source where it differs, replacing any edits made on disk",
+            BackendResults.Combine(context.Target.HomeDirectory, MiseConfigParser.TargetPath, context.Target), [], [item])
+        {
+            Folders = await MissingFoldersAsync(MiseConfigParser.TargetPath, context, ct).ConfigureAwait(false),
+        };
 
     // One action per target: three packages fixed by the same script are one re-run of it.
     private static List<FixAction> Merge(List<FixAction> actions) =>

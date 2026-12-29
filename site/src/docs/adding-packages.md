@@ -71,8 +71,9 @@ mention Firefox.
 - a note or a setup stage, when one is typed: a `kind: package` item in `hermitcrab.yaml` with its `backend:`.
 
 **Setup stage** is an optional whole number, for a Homebrew or WinGet package; mise's tools have none. **Set up this
-machine** and `hermitcrab setup` install lower stages first, each finished before the next, and everything without a stage
-after them. Type a number, or press `/` in the box to pick from a list that also shows what your repo has in each stage:
+machine** and `hermitcrab setup` prepare [toolchains](/docs/toolchains/) and their prerequisites before the first stage,
+then finish each stage in ascending order. The remaining packages follow. Type a number, or press `/` in the box to pick
+from a list that also shows what your repo has in each stage:
 
 | Stage | Suggested for |
 | --- | --- |

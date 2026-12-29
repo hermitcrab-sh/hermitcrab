@@ -21,24 +21,38 @@ internal static class PackageStage
         }
 
         var windows = context.Target.Os == TargetOs.Windows;
-        var files = items.GroupBy(r => r.Item.Native?.File ?? (windows ? Workspace.WingetConfigurationName : Workspace.BrewfileName));
+        var files = items.GroupBy(r => r.Item.Item.Backend == PackageBackend.Mise ? MiseConfigParser.Name
+            : r.Item.Native?.File ?? (windows ? Workspace.WingetConfigurationName : Workspace.BrewfileName));
         try
         {
             foreach (var file in files)
             {
-                var path = BackendResults.Combine(context.SourceDirectory, file.Key, context.Target);
-                var text = await context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false)
-                    ?? throw new InvalidDataException($"Missing package file {file.Key}.");
-                var ids = file.Select(r => r.Item.Native?.Id ?? r.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                var subset = windows ? Winget(text, ids) : Brew(text, ids);
+                string subset, installer, filename;
+                if (file.Key == MiseConfigParser.Name)
+                {
+                    // A plain mise install would also install all the unrelated tools in the global config.
+                    subset = MiseRequests(file);
+                    installer = windows ? MiseWindowsInstaller : MiseInstaller;
+                    filename = "tools.txt";
+                }
+                else
+                {
+                    var path = BackendResults.Combine(context.SourceDirectory, file.Key, context.Target);
+                    var text = await context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false)
+                        ?? throw new InvalidDataException($"Missing package file {file.Key}.");
+                    var ids = file.Select(r => r.Item.Native?.Id ?? r.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    subset = windows ? Winget(text, ids) : Brew(text, ids);
+                    installer = windows ? WinGetInstaller : BrewInstaller;
+                    filename = windows ? Workspace.WingetConfigurationName : Workspace.BrewfileName;
+                }
                 var installed = await context.Transport.WithTempDirectoryAsync(async directory =>
                 {
                     string At(string name) => BackendResults.Combine(directory, name, context.Target);
                     var source = At("source");
-                    var input = At(windows ? Workspace.WingetConfigurationName : Workspace.BrewfileName);
+                    var input = At(filename);
                     var script = BackendResults.Combine(source, windows ? "run_install.ps1" : "run_install.sh", context.Target);
                     await context.Transport.WriteFileAsync(input, subset, ct).ConfigureAwait(false);
-                    await context.Transport.WriteFileAsync(script, windows ? WinGetInstaller : BrewInstaller, ct).ConfigureAwait(false);
+                    await context.Transport.WriteFileAsync(script, installer, ct).ConfigureAwait(false);
                     await context.Transport.WriteFileAsync(At("config.toml"), "", ct).ConfigureAwait(false);
                     string[] tty = terminal ? [] : ["--no-tty"];
                     return await ToolLocator.RunAsync(context.Transport, ToolLocator.Chezmoi(context.Target), exe =>
@@ -144,6 +158,39 @@ internal static class PackageStage
         stream.Save(output, assignAnchors: false);
         return output.ToString();
     }
+
+    private static string MiseRequests(IEnumerable<ItemResult> items)
+    {
+        var requests = new List<string>();
+        foreach (var item in items)
+        {
+            if (item.Item.Native is not { } tool || tool.Requested.Any(v => v.Contains('\n') || v.Contains('\r')))
+            {
+                throw new InvalidDataException($"Check the mise config entry for {item.Id}.");
+            }
+
+            requests.AddRange(tool.Requested.DefaultIfEmpty(item.Item.Item.Version!).Select(v => $"{tool.Id}@{v}"));
+        }
+
+        return string.Join('\n', requests) + "\n";
+    }
+
+    private const string MiseInstaller = """
+        #!/bin/sh
+        command -v mise >/dev/null 2>&1 || PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin:$PATH"
+        set --
+        while IFS= read -r tool; do set -- "$@" "$tool"; done < "$HERMITCRAB_STAGE_FILE"
+        [ "$#" -gt 0 ] || exit 1
+        exec mise install "$@"
+        """;
+
+    private const string MiseWindowsInstaller = $$$"""
+        {{{RepoSetup.MiseWindowsBootstrap}}}
+        $tools = @(Get-Content -Encoding UTF8 -LiteralPath $env:HERMITCRAB_STAGE_FILE)
+        if (-not $tools.Count) { exit 1 }
+        mise install @tools
+        exit $LASTEXITCODE
+        """;
 
     private const string BrewInstaller = """
         #!/bin/sh

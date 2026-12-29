@@ -2,11 +2,11 @@
 title: "Setting up a clean machine"
 navTitle: "Setting up a machine"
 order: 6
-description: "From nothing to set up: prerequisites, the repo, then one chezmoi apply."
+description: "How HermitCrab prepares toolchains, runs numbered stages and applies your repo."
 ---
 
 Run `hermitcrab` on a machine with nothing on it, and it takes it the rest of the way: HermitCrab's own prerequisites,
-the spec repo, then everything the repo describes, in one `chezmoi apply`. `hermitcrab setup REPO` does the same with no
+the spec repo, then everything the repo describes. `hermitcrab setup REPO` does the same with no
 TUI, for scripts and test VMs.
 
 1. **Prerequisites**, in the plain terminal: the package manager, git and chezmoi; then, with no repo here yet, whether
@@ -14,8 +14,12 @@ TUI, for scripts and test VMs.
 2. **The repo**: clone it (with a profile), draft one from this machine, or point at a folder.
 3. **The order**: package scripts become `before_` scripts.
 4. **The shell's lines** go into the shell profile's chezmoi source.
-5. **One `chezmoi apply`** of everything, with the terminal.
-6. **Every item is checked again**, and the status screen opens.
+5. **Before the first numbered stage**, HC installs the configured toolchains and the managers they need,
+   refreshes PATH and checks the runtimes. If installation fails or a runtime is still missing, setup stops
+   before the stage. Toolchains waiting on an administrator are still reported separately.
+6. **Numbered stages** run in ascending order, followed by any remaining required interactive packages.
+7. **A full `chezmoi apply`** runs with the terminal. Machines without numbered stages install toolchains here.
+8. **Every item is checked again**, and the status screen opens.
 
 ## Optional Windows app cleanup
 

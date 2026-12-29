@@ -692,11 +692,7 @@ public static class RepoSetup
     // folder and the PATH in the registry (WindowsScriptPath) before installing and again after. winget's exit code
     // decides nothing while mise is then found: a second run's winget says it's installed already and fails. Only when
     // mise still isn't found does a real winget failure fail with its own code.
-    internal const string MiseWindowsScript = $$$"""
-        {{ if eq .chezmoi.os "windows" -}}
-        {{{MiseConfigSource}}}
-        {{ if $config -}}
-        # Runs again whenever mise's config changes: {{{MiseConfigHash}}}
+    internal const string MiseWindowsBootstrap = $$$"""
         $ErrorActionPreference = 'Stop'
         if ($PSVersionTable.PSEdition -ne 'Core' -and (Get-Command pwsh -ErrorAction SilentlyContinue)) {
             & pwsh -NoProfile -File $PSCommandPath
@@ -716,6 +712,14 @@ public static class RepoSetup
                 exit 1
             }
         }
+        """;
+
+    internal const string MiseWindowsScript = $$$"""
+        {{ if eq .chezmoi.os "windows" -}}
+        {{{MiseConfigSource}}}
+        {{ if $config -}}
+        # Runs again whenever mise's config changes: {{{MiseConfigHash}}}
+        {{{MiseWindowsBootstrap}}}
         mise install
         exit $LASTEXITCODE
         {{ end -}}
