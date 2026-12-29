@@ -960,6 +960,8 @@ public sealed partial class StatusViewModel : ObservableObject
     private async Task ApplyAsync(FixPlan plan)
     {
         var fixing = plan.Actions.SelectMany(a => a.Items).Distinct().Select(i => _byItem[i]).ToList();
+        // A setting in place whose waiting script runs checks ok whatever the script did: only the apply says how it went.
+        var okBefore = new HashSet<ItemViewModel>(fixing.Where(i => i.Group == DisplayGroup.Ok), ReferenceEqualityComparer.Instance);
         var since = _clock.GetUtcNow();
         _ui.Post(() =>
         {
@@ -1001,17 +1003,19 @@ public sealed partial class StatusViewModel : ObservableObject
 
         // chezmoi succeeding isn't the machine matching: check the fixed items again.
         await CheckAsync(fixing).ConfigureAwait(false);
-        _ui.Post(() => Ended(fixing, "chezmoi apply", outcome.Ok ? null : outcome.Summary, took));
+        _ui.Post(() => Ended(fixing, "chezmoi apply", outcome.Ok ? null : outcome.Summary, took, okBefore));
     }
 
     // How each item's fix ended, from its check after what ran (chezmoi apply, reg.exe), which failed when there's a
-    // failure: what the detail keeps until the item's next check or fix.
-    private void Ended(IReadOnlyList<ItemViewModel> fixing, string ran, string? failure, TimeSpan took)
+    // failure: what the detail keeps until the item's next check or fix. One in <okBefore> checked ok before it ran too, so
+    // its check says nothing of the failure.
+    private void Ended(IReadOnlyList<ItemViewModel> fixing, string ran, string? failure, TimeSpan took, IReadOnlySet<ItemViewModel>? okBefore = null)
     {
         foreach (var item in fixing)
         {
             item.Fix = (Ok: item.Group == DisplayGroup.Ok, failure) switch
             {
+                (true, not null) when okBefore?.Contains(item) == true => new FixProgress(FixStage.Failed, failure) { Output = item.Fix?.Output ?? [] },
                 (true, null) => new FixProgress(FixStage.Fixed, $"Fixed: {ran} finished in {Took(took)}, and it checks ok."),
                 (true, _) => new FixProgress(FixStage.Fixed, $"It checks ok now. {failure}"),
                 (false, null) => new FixProgress(FixStage.StillWrong, $"{ran} finished, but {StillWrong(item)}"),

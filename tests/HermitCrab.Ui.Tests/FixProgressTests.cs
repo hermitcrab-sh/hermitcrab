@@ -283,6 +283,28 @@ public sealed class FixProgressTests
         }
     }
 
+    /// <summary>A setting in place checks ok whatever its script did, so when f runs its waiting script and chezmoi apply
+    /// fails, the item says it failed, in chezmoi's words, not that it's fixed.</summary>
+    [TestMethod]
+    public async Task F_on_a_setting_in_place_whose_script_fails_shows_failed()
+    {
+        var rig = await Build();
+        var caps = Item(rig, "caps-to-escape");
+        rig.Backend.Answers["caps-to-escape"] = (ItemState.Ok, "The check exited 0.", null);
+        await rig.Status.CheckAsync([caps]);
+        rig.Transport.Expect(c => c.Arguments.Contains("status"), Results.Ok(" R .chezmoiscripts/caps-to-escape.sh\n"));
+        ChezmoiKnowsTheScripts(rig, ".chezmoiscripts/run_onchange_caps-to-escape.sh\n");
+        rig.Transport.Expect(IsApply, Results.Fail("chezmoi: .chezmoiscripts/caps-to-escape.sh: exit status 1"));
+        rig.Status.Select(caps);
+
+        await rig.Status.FixSelectedAsync();
+
+        caps.IsBusy.Should().BeFalse();
+        caps.Group.Should().Be(DisplayGroup.Ok);
+        caps.Fix!.Stage.Should().Be(FixStage.Failed);
+        caps.Fix.Text.Should().Contain("exit status 1");
+    }
+
     /// <summary>When chezmoi can't say whether a setting's script is waiting, f on the setting in place says so, with
     /// chezmoi's words, and runs nothing: "in place" would claim what nothing checked.</summary>
     [TestMethod]

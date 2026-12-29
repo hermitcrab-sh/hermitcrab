@@ -292,8 +292,9 @@ public sealed partial class RepoActions
         return (null, [(scriptFile, before, after), (path, yaml, text!)]);
     }
 
-    // The add screen writes the setting's title as its note. One that still reads exactly that follows the new version's
-    // title (a corrected time, say); a note the person wrote or changed is theirs and stays. Null when it stays.
+    // The add screen writes the setting's title as its note for a choice and on Windows, and its description otherwise. A
+    // note that still reads exactly the old title follows the new version's title (a corrected time, say); any other note,
+    // a description or one the person wrote or changed, stays. Null when it stays.
     private static string? NoteAfterMove(SpecItem entry, Tweak from, Tweak to) =>
         entry.Note is { } note && string.Equals(note, from.Title, StringComparison.Ordinal) && !string.Equals(from.Title, to.Title, StringComparison.Ordinal)
             ? to.Title : null;

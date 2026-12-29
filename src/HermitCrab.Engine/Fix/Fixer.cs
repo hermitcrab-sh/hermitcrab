@@ -154,7 +154,7 @@ public sealed class Fixer
         }
         if (context.DisabledBackends.Contains(BackendSwitches.Chezmoi))
         {
-            return new FixPlan([], [.. elevated, .. fixable.Select(r => Refuse(r, "chezmoi is turned off in Settings › Backends, and every fix runs through it."))]);
+            return new FixPlan([], [.. elevated, .. fixable.Select(r => Refuse(r, ChezmoiOff))]);
         }
 
         var refused = new List<ItemResult>(elevated);
@@ -202,6 +202,8 @@ public sealed class Fixer
         return new FixPlan([.. Merge(actions).OrderBy(a => a.Step)], refused);
     }
 
+    private const string ChezmoiOff = "chezmoi is turned off in Settings › Backends, and every fix runs through it.";
+
     /// <summary>For settings whose check passes: re-run each one's own script that chezmoi has waiting
     /// (<see cref="Setup.MachineSetup.WaitingAsync"/>), as after moving it to a newer version, whose script changed. One with
     /// nothing waiting is left out of the plan, unrefused: it's in place. When chezmoi can't say, each is refused with what
@@ -211,9 +213,17 @@ public sealed class Fixer
     {
         var settings = results.Where(r => r.Item.Kind == ItemKind.Setting && !MachineSetting.Matches(r.Item.Item, context.Target.Os)
             && MachineSetting.Retired(r.Item.Item, context.Target.Os) is null).ToList();
-        if (settings.Count == 0 || context.DisabledBackends.Contains(BackendSwitches.Chezmoi))
+        if (settings.Count == 0)
         {
             return new FixPlan([], []);
+        }
+
+        if (context.DisabledBackends.Contains(BackendSwitches.Chezmoi))
+        {
+            // Not "in place" either: with chezmoi off, nothing asked whether its script is waiting. One whose script could
+            // never be waiting here (none, a plain run_ one, another machine's) is in place.
+            var could = Setup.MachineSetup.CouldWait(settings.Select(r => r.Item), context);
+            return new FixPlan([], [.. settings.Where(r => could.Contains(r.Item)).Select(r => Refuse(r, ChezmoiOff))]);
         }
 
         var (waiting, status) = await Setup.MachineSetup.WaitingAsync(context, settings.Select(r => r.Item), ct).ConfigureAwait(false);

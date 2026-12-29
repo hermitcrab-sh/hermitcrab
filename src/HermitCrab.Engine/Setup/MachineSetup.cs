@@ -27,6 +27,10 @@ public sealed record MachineSetupPlan(IReadOnlyList<ItemResult> Before, FixPlan 
     /// <summary>This machine's spec items whose own script chezmoi would run now (<see cref="MachineSetup.Waiting"/>): a
     /// setting moved to a newer version, here or on a machine this one pulled from. Their checks may all pass.</summary>
     public IReadOnlyList<Catalog.CatalogItem> WaitingScripts { get; init; } = [];
+
+    /// <summary>What chezmoi said when <c>chezmoi status</c> gave no answer, so <see cref="WaitingScripts"/> is unknown;
+    /// null when it answered, or when none of this machine's items has a script that could be waiting.</summary>
+    public string? WaitingProblem { get; init; }
 }
 
 /// <summary>How setting up went.</summary>
@@ -83,10 +87,13 @@ public static class MachineSetup
         var fix = await new Fixer { WithTerminal = true }.PlanAsync(
             before.Where(r => r.Item.Item.Stage is null), workspace.Context, ct).ConfigureAwait(false);
         var (changes, problem, scripts) = await InspectAsync(workspace.Context, ct).ConfigureAwait(false);
+        var items = before.Select(r => r.Item).ToList();
         return new MachineSetupPlan(before, fix, changes)
         {
-            LocalChangesProblem = problem, HasPendingScripts = scripts.Count > 0,
-            WaitingScripts = Waiting(before.Select(r => r.Item), scripts, workspace.Context),
+            LocalChangesProblem = problem, HasPendingScripts = scripts is { Count: > 0 },
+            WaitingScripts = scripts is null ? [] : Waiting(items, scripts, workspace.Context),
+            // Only when one of this machine's items has a script that could be waiting: a repo without one doesn't need it.
+            WaitingProblem = scripts is null && Waitable(items, workspace.Context).Any() ? problem : null,
         };
     }
 
@@ -107,10 +114,23 @@ public static class MachineSetup
     /// reports it, and it never counts: otherwise setup would never again have nothing to apply.
     /// </summary>
     internal static IReadOnlyList<Catalog.CatalogItem> Waiting(IEnumerable<Catalog.CatalogItem> items, IReadOnlyCollection<string> waiting, CheckContext context) =>
-        waiting.Count == 0 ? [] : [.. items.Where(i => i.InSpec && i.Item.Apply is { Length: > 0 } apply
-            && Applicability.WhyNot(i.Item with { Session = SessionRequirement.Any }, context.Target, context.Profile) is null
-            && ChezmoiScript.FromSourcePath(Unprefixed(apply)) is { Run: not ScriptRun.Always } script
-            && waiting.Contains(script.TargetName, StringComparer.OrdinalIgnoreCase))];
+        waiting.Count == 0 ? [] : [.. Waitable(items, context)
+            .Where(w => waiting.Contains(w.Script.TargetName, StringComparer.OrdinalIgnoreCase)).Select(w => w.Item)];
+
+    /// <summary>Of <paramref name="items"/>, the ones whose own script chezmoi could have waiting here (<see cref="Waitable"/>).</summary>
+    internal static IReadOnlyList<Catalog.CatalogItem> CouldWait(IEnumerable<Catalog.CatalogItem> items, CheckContext context) =>
+        [.. Waitable(items, context).Select(w => w.Item)];
+
+    // This machine's spec items with a script of their own that chezmoi could have waiting: run_once_ or run_onchange_.
+    // A retired setting is left out, as f leaves it: its script can't succeed. (A built-in administrator setting has no
+    // script: MachineSetting.Matches only matches one without an apply.)
+    private static IEnumerable<(Catalog.CatalogItem Item, ChezmoiScript Script)> Waitable(IEnumerable<Catalog.CatalogItem> items, CheckContext context) =>
+        items.Where(i => i.InSpec && i.Item.Apply is { Length: > 0 }
+                && MachineSetting.Retired(i.Item, context.Target.Os) is null
+                && Applicability.WhyNot(i.Item with { Session = SessionRequirement.Any }, context.Target, context.Profile) is null)
+            .Select(i => (Item: i, Script: ChezmoiScript.FromSourcePath(Unprefixed(i.Item.Apply!))))
+            .Where(w => w.Script is { Run: not ScriptRun.Always })
+            .Select(w => (w.Item, w.Script!));
 
     private static string Unprefixed(string apply)
     {
@@ -145,21 +165,22 @@ public static class MachineSetup
         return (changes, problem);
     }
 
-    private static async Task<(IReadOnlyList<LocalChange>? Changes, string? Problem, IReadOnlyList<string> Scripts)> InspectAsync(
+    // Scripts is null when chezmoi status gave no answer; a state dump that fails after it keeps the scripts it reported.
+    private static async Task<(IReadOnlyList<LocalChange>? Changes, string? Problem, IReadOnlyList<string>? Scripts)> InspectAsync(
         CheckContext context, CancellationToken ct)
     {
         var status = await ChezmoiAsync(context, ["status"], ct).ConfigureAwait(false);
         var dump = status.Ok ? await ChezmoiAsync(context, ["state", "dump", "--format=json"], ct).ConfigureAwait(false) : default;
         var state = dump.Ok ? ChezmoiState.Parse(dump.Stdout) : null;
+        var scripts = status.Ok ? ScriptsIn(status.Stdout) : null;
         if (!status.Ok || state is null)
         {
             var why = !status.Ok ? status : dump;
-            return (null, BackendResults.FirstLine(why.Message("chezmoi gave no answer")), []);
+            return (null, BackendResults.FirstLine(why.Message("chezmoi gave no answer")), scripts);
         }
 
         var written = state.EntryKeys.Select(k => k.Replace('\\', '/')).ToList();
         var changes = new List<LocalChange>();
-        var scripts = ScriptsIn(status.Stdout);
         foreach (var line in status.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r')))
         {
             if (line.Length < 4 || line[1] is ' ' or 'A' or 'R')

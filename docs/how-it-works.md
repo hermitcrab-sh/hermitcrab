@@ -647,8 +647,9 @@ the result both say so. A setting has no such gap, since its check is written in
 For a setting, the review shows its title, its check and what sets it, before and after. Accepting writes its check and
 `tweak:` in `hermitcrab.yaml` and its script, which runs again on each machine's next apply, every file or none; `f` on
 it, or **Set up this machine**, runs it here at once, though its check already passes (**A changed script runs again**,
-above). Its `note`, which Add writes as the setting's title, becomes the new version's title when it still reads exactly
-the old one, and the review says so; a note you wrote or changed stays as it is. It's
+above). Add writes a setting's title as its `note` for a choice (a key repeat time, say) and for a Windows setting, and
+its description otherwise. A note that still reads exactly the old version's title becomes the new one's, and the
+review says so; any other note, a description Add wrote or a note you wrote or changed, stays as it is. It's
 refused, and the review says why, when Undo couldn't put back what was there: the new version saves a different value
 first (`TweakUndo`'s slot, domain, key or registry values). It's refused too when the setting has more than the library
 gave it (a stage, a launch, an expected value, or a script of its own, shared or changed by hand), since its script

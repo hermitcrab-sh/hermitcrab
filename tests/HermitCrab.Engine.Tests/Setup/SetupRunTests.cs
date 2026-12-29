@@ -588,19 +588,22 @@ public sealed class SetupRunTests
 
     /// <summary>caps checks ok from the start, with no required items, and its script is <paramref name="apply"/>;
     /// <paramref name="status"/> is what <c>chezmoi status</c> says.</summary>
-    private static (FakeTransport Transport, Workspace Workspace) InPlace(string status, string apply = CapsScript) =>
-        InPlace(() => status, apply);
+    private static (FakeTransport Transport, Workspace Workspace) InPlace(string status, string apply = CapsScript,
+        Func<SpecItem, SpecItem>? shape = null, CliResult? dump = null) =>
+        InPlace(() => Results.Ok(status), apply, shape, dump);
 
-    /// <inheritdoc cref="InPlace(string,string)"/>
-    private static (FakeTransport Transport, Workspace Workspace) InPlace(Func<string> status, string apply = CapsScript)
+    /// <inheritdoc cref="InPlace(string,string,Func{SpecItem,SpecItem},CliResult?)"/>
+    private static (FakeTransport Transport, Workspace Workspace) InPlace(Func<CliResult> status, string apply = CapsScript,
+        Func<SpecItem, SpecItem>? shape = null, CliResult? dump = null)
     {
         var transport = new FakeTransport()
-            .Expect(c => c.Arguments.Contains("status"), _ => Results.Ok(status()))
+            .Expect(c => c.Arguments.Contains("status"), _ => status())
             .Expect(c => c.Arguments.Contains("managed"), Results.Ok(apply + "\n"))
-            .Expect(c => c.Arguments.Contains("dump"), Results.Ok("""{ "entryState": {}, "scriptState": {} }"""))
+            .Expect(c => c.Arguments.Contains("dump"), dump ?? Results.Ok("""{ "entryState": {}, "scriptState": {} }"""))
             .Expect(c => c.Arguments.Contains("apply"), Results.Ok())
             .Expect("/bin/sh", ["-c"], Results.Ok("/bin/zsh"));
-        var items = new[] { Item(new SpecItem("caps", ItemKind.Setting) { Check = "true", Apply = apply }) };
+        var caps = new SpecItem("caps", ItemKind.Setting) { Check = "true", Apply = apply };
+        var items = new[] { Item(shape is null ? caps : shape(caps)) };
         var checker = new Checker([new Answering(_ => ItemState.Ok)]);
         return (transport, new Workspace(Context(transport), items, [], checker: checker));
     }
@@ -628,7 +631,7 @@ public sealed class SetupRunTests
     public async Task A_script_that_never_ran_here_is_applied_once_and_then_there_is_nothing_to_apply()
     {
         FakeTransport? fake = null;
-        var (transport, workspace) = InPlace(() => fake!.Calls.Any(c => c.Arguments.Contains("apply")) ? "" : " R .chezmoiscripts/caps.sh\n");
+        var (transport, workspace) = InPlace(() => Results.Ok(fake!.Calls.Any(c => c.Arguments.Contains("apply")) ? "" : " R .chezmoiscripts/caps.sh\n"));
         fake = transport;
 
         var first = new Host(mayAsk: false);
@@ -702,6 +705,89 @@ public sealed class SetupRunTests
         var plan = await MachineSetup.PlanAsync(workspace);
 
         plan.WaitingScripts.Select(i => i.Id).Should().Equal("caps");
+    }
+
+    /// <summary>A waiting script of an item that isn't this machine's, one for another profile or another OS, isn't named
+    /// or applied: there's nothing to apply.</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task A_waiting_script_of_an_item_for_another_profile_or_os_isnt_applied(bool otherOs)
+    {
+        var (transport, workspace) = InPlace(" R .chezmoiscripts/caps.sh\n",
+            shape: caps => otherOs ? caps with { Os = [TargetOs.Windows] } : caps with { Profiles = ["work"] });
+        var host = new Host(mayAsk: false);
+
+        var code = await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions(Yes: true));
+
+        code.Should().Be(SetupRun.Done);
+        host.Said.Should().Contain("Everything is already as the repo says; there's nothing to apply.")
+            .And.NotContain(s => s.StartsWith("  Its script", StringComparison.Ordinal));
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("apply"));
+    }
+
+    /// <summary>A retired setting's script can't succeed, so f never runs it, and its waiting script doesn't count either;
+    /// another setting's does.</summary>
+    [TestMethod]
+    public void A_retired_settings_waiting_script_isnt_counted()
+    {
+        var transport = new FakeTransport { Target = WindowsTarget };
+        var retired = Item(new SpecItem("home", ItemKind.Setting) { Check = "true", Tweak = "windows-hide-settings-home-on", Apply = ".chezmoiscripts/run_onchange_home.ps1" });
+        var other = Item(new SpecItem("other", ItemKind.Setting) { Check = "true", Apply = ".chezmoiscripts/run_onchange_other.ps1" });
+
+        var waiting = MachineSetup.Waiting([retired, other], [".chezmoiscripts/home.ps1", ".chezmoiscripts/other.ps1"], Context(transport));
+
+        waiting.Select(i => i.Id).Should().Equal("other");
+    }
+
+    /// <summary>When chezmoi status gives no answer and every check passes, setup can't say there's nothing to apply,
+    /// since a spec item's script may be waiting: it says what chezmoi said, applies nothing and is left.</summary>
+    [TestMethod]
+    public async Task When_chezmoi_status_fails_setup_says_so_and_is_left()
+    {
+        var (transport, workspace) = InPlace(() => Results.Fail("chezmoi: timeout obtaining persistent state lock"));
+        var host = new Host(mayAsk: false);
+
+        var code = await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions(Yes: true));
+
+        code.Should().Be(SetupRun.Left);
+        host.Said.Should().Contain("Couldn't ask chezmoi which scripts are waiting to run here (chezmoi: timeout obtaining persistent state lock), "
+            + "so nothing was applied: a setting's script may not have run in its current version.")
+            .And.NotContain("Everything is already as the repo says; there's nothing to apply.");
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("apply"));
+    }
+
+    /// <summary>A machine with no script that could be waiting (here, only a plain run_ one) keeps setup as it was when
+    /// chezmoi status fails: nothing to apply.</summary>
+    [TestMethod]
+    public async Task When_chezmoi_status_fails_with_no_script_that_could_wait_there_is_still_nothing_to_apply()
+    {
+        var (transport, workspace) = InPlace(() => Results.Fail("chezmoi: timeout obtaining persistent state lock"), ".chezmoiscripts/run_caps.sh");
+        var host = new Host(mayAsk: false);
+
+        var code = await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions(Yes: true));
+
+        code.Should().Be(SetupRun.Done);
+        host.Said.Should().Contain("Everything is already as the repo says; there's nothing to apply.")
+            .And.NotContain(s => s.StartsWith("Couldn't ask chezmoi which scripts", StringComparison.Ordinal));
+    }
+
+    /// <summary>When only chezmoi's state dump fails, the scripts status already reported still count: setup names the
+    /// waiting one, and stops where it always has, at not knowing which files were changed here.</summary>
+    [TestMethod]
+    public async Task When_only_the_state_dump_fails_a_waiting_script_still_counts()
+    {
+        var (transport, workspace) = InPlace(" R .chezmoiscripts/caps.sh\n", dump: Results.Fail("chezmoi: bad state"));
+        var host = new Host(mayAsk: false);
+
+        (await MachineSetup.PlanAsync(workspace)).WaitingScripts.Select(i => i.Id).Should().Equal("caps");
+        var code = await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions(Yes: true));
+
+        code.Should().Be(SetupRun.Left);
+        host.Said.Should().Contain("  Its script hasn't run here yet in its current version: caps")
+            .And.Contain(s => s.StartsWith("Couldn't ask chezmoi which files were changed here (chezmoi: bad state)", StringComparison.Ordinal))
+            .And.NotContain("Everything is already as the repo says; there's nothing to apply.");
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("apply"));
     }
 
     /// <summary>In a terminal, chezmoi asks about ~/.zshrc itself, but would replace ~/.gitconfig unasked, so HermitCrab
