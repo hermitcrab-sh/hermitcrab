@@ -23,6 +23,10 @@ public sealed record MachineSetupPlan(IReadOnlyList<ItemResult> Before, FixPlan 
     public string? LocalChangesProblem { get; init; }
 
     internal bool HasPendingScripts { get; init; }
+
+    /// <summary>This machine's spec items whose own script chezmoi would run now (<see cref="MachineSetup.Waiting"/>): a
+    /// setting moved to a newer version, here or on a machine this one pulled from. Their checks may all pass.</summary>
+    public IReadOnlyList<Catalog.CatalogItem> WaitingScripts { get; init; } = [];
 }
 
 /// <summary>How setting up went.</summary>
@@ -79,8 +83,50 @@ public static class MachineSetup
         var fix = await new Fixer { WithTerminal = true }.PlanAsync(
             before.Where(r => r.Item.Item.Stage is null), workspace.Context, ct).ConfigureAwait(false);
         var (changes, problem, scripts) = await InspectAsync(workspace.Context, ct).ConfigureAwait(false);
-        return new MachineSetupPlan(before, fix, changes) { LocalChangesProblem = problem, HasPendingScripts = scripts };
+        return new MachineSetupPlan(before, fix, changes)
+        {
+            LocalChangesProblem = problem, HasPendingScripts = scripts.Count > 0,
+            WaitingScripts = Waiting(before.Select(r => r.Item), scripts, workspace.Context),
+        };
     }
+
+    /// <summary>Of <paramref name="items"/>, the ones whose own script (<c>apply</c>) chezmoi has waiting to run here: those
+    /// <c>chezmoi status</c> reports as <c>R</c>. Asks chezmoi; null when it can't say, with what it said.</summary>
+    public static async Task<(IReadOnlyList<Catalog.CatalogItem>? Waiting, Processes.CliResult Status)> WaitingAsync(
+        CheckContext context, IEnumerable<Catalog.CatalogItem> items, CancellationToken ct = default)
+    {
+        var status = await ChezmoiAsync(context, ["status"], ct).ConfigureAwait(false);
+        return (status.Ok ? Waiting(items, ScriptsIn(status.Stdout), context) : null, status);
+    }
+
+    /// <summary>
+    /// Of <paramref name="items"/>, this machine's spec items whose own script is among <paramref name="waiting"/>, the
+    /// scripts <c>chezmoi status</c> reports as <c>R</c>, which chezmoi runs on its next apply. A <c>run_onchange_</c>
+    /// script is waiting when its content changed since it last ran here (a setting moved to a newer version), a
+    /// <c>run_once_</c> one when it never ran here. A plain <c>run_</c> script runs on every apply, so chezmoi always
+    /// reports it, and it never counts: otherwise setup would never again have nothing to apply.
+    /// </summary>
+    internal static IReadOnlyList<Catalog.CatalogItem> Waiting(IEnumerable<Catalog.CatalogItem> items, IReadOnlyCollection<string> waiting, CheckContext context) =>
+        waiting.Count == 0 ? [] : [.. items.Where(i => i.InSpec && i.Item.Apply is { Length: > 0 } apply
+            && Applicability.WhyNot(i.Item with { Session = SessionRequirement.Any }, context.Target, context.Profile) is null
+            && ChezmoiScript.FromSourcePath(Unprefixed(apply)) is { Run: not ScriptRun.Always } script
+            && waiting.Contains(script.TargetName, StringComparer.OrdinalIgnoreCase))];
+
+    private static string Unprefixed(string apply)
+    {
+        var path = apply.Trim().Replace('\\', '/');
+        while (path.StartsWith("./", StringComparison.Ordinal))
+        {
+            path = path[2..];
+        }
+
+        return path;
+    }
+
+    // The scripts `chezmoi status` reports as waiting to run (R), by target path.
+    private static List<string> ScriptsIn(string status) =>
+        [.. status.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r'))
+            .Where(l => l.Length >= 4 && l[1] == 'R').Select(l => l[3..].Replace('\\', '/'))];
 
     /// <summary>
     /// The files a whole apply would replace with the repo's version, so the edits made here would be lost. Recorded with
@@ -99,7 +145,7 @@ public static class MachineSetup
         return (changes, problem);
     }
 
-    private static async Task<(IReadOnlyList<LocalChange>? Changes, string? Problem, bool Scripts)> InspectAsync(
+    private static async Task<(IReadOnlyList<LocalChange>? Changes, string? Problem, IReadOnlyList<string> Scripts)> InspectAsync(
         CheckContext context, CancellationToken ct)
     {
         var status = await ChezmoiAsync(context, ["status"], ct).ConfigureAwait(false);
@@ -108,15 +154,14 @@ public static class MachineSetup
         if (!status.Ok || state is null)
         {
             var why = !status.Ok ? status : dump;
-            return (null, BackendResults.FirstLine(why.Message("chezmoi gave no answer")), false);
+            return (null, BackendResults.FirstLine(why.Message("chezmoi gave no answer")), []);
         }
 
         var written = state.EntryKeys.Select(k => k.Replace('\\', '/')).ToList();
         var changes = new List<LocalChange>();
-        var scripts = false;
+        var scripts = ScriptsIn(status.Stdout);
         foreach (var line in status.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r')))
         {
-            scripts |= line.Length >= 4 && line[1] == 'R';
             if (line.Length < 4 || line[1] is ' ' or 'A' or 'R')
             {
                 continue;

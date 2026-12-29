@@ -586,6 +586,124 @@ public sealed class SetupRunTests
         transport.Calls.Single(c => c.Arguments.Contains("apply")).Arguments.Should().ContainInOrder("--no-tty", "apply", "--force");
     }
 
+    /// <summary>caps checks ok from the start, with no required items, and its script is <paramref name="apply"/>;
+    /// <paramref name="status"/> is what <c>chezmoi status</c> says.</summary>
+    private static (FakeTransport Transport, Workspace Workspace) InPlace(string status, string apply = CapsScript) =>
+        InPlace(() => status, apply);
+
+    /// <inheritdoc cref="InPlace(string,string)"/>
+    private static (FakeTransport Transport, Workspace Workspace) InPlace(Func<string> status, string apply = CapsScript)
+    {
+        var transport = new FakeTransport()
+            .Expect(c => c.Arguments.Contains("status"), _ => Results.Ok(status()))
+            .Expect(c => c.Arguments.Contains("managed"), Results.Ok(apply + "\n"))
+            .Expect(c => c.Arguments.Contains("dump"), Results.Ok("""{ "entryState": {}, "scriptState": {} }"""))
+            .Expect(c => c.Arguments.Contains("apply"), Results.Ok())
+            .Expect("/bin/sh", ["-c"], Results.Ok("/bin/zsh"));
+        var items = new[] { Item(new SpecItem("caps", ItemKind.Setting) { Check = "true", Apply = apply }) };
+        var checker = new Checker([new Answering(_ => ItemState.Ok)]);
+        return (transport, new Workspace(Context(transport), items, [], checker: checker));
+    }
+
+    /// <summary>A setting moved to a newer version checks ok, but chezmoi hasn't run its changed script here (R): setup
+    /// says whose script it is, asks as ever, and applies, with nothing required and every check passing. So does a
+    /// machine that only pulled the change.</summary>
+    [TestMethod]
+    public async Task A_spec_items_changed_script_waiting_to_run_is_applied_though_every_check_passes()
+    {
+        var (transport, workspace) = InPlace(" R .chezmoiscripts/caps.sh\n");
+        var host = new Host();
+
+        var code = await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions());
+
+        code.Should().Be(SetupRun.Done);
+        host.Said.Should().Contain("  Its script hasn't run here yet in its current version: caps").And.NotContain("Everything is already as the repo says; there's nothing to apply.");
+        host.Asked.Should().ContainSingle().Which.Should().StartWith("Run chezmoi apply for all of it?");
+        transport.Calls.Should().ContainSingle(c => c.Arguments.Contains("apply"));
+    }
+
+    /// <summary>A script chezmoi never ran on this machine, whose value was already right (a second machine), is reported
+    /// the same way: setup runs it once, and once chezmoi has run it the next setup has nothing to apply.</summary>
+    [TestMethod]
+    public async Task A_script_that_never_ran_here_is_applied_once_and_then_there_is_nothing_to_apply()
+    {
+        FakeTransport? fake = null;
+        var (transport, workspace) = InPlace(() => fake!.Calls.Any(c => c.Arguments.Contains("apply")) ? "" : " R .chezmoiscripts/caps.sh\n");
+        fake = transport;
+
+        var first = new Host(mayAsk: false);
+        (await new SetupRun(transport, first).MachineAsync(workspace, new SetupOptions(Yes: true))).Should().Be(SetupRun.Done);
+        var second = new Host(mayAsk: false);
+        (await new SetupRun(transport, second).MachineAsync(workspace, new SetupOptions(Yes: true))).Should().Be(SetupRun.Done);
+
+        first.Said.Should().Contain("  Its script hasn't run here yet in its current version: caps");
+        second.Said.Should().Contain("Everything is already as the repo says; there's nothing to apply.")
+            .And.NotContain(s => s.StartsWith("  Its script", StringComparison.Ordinal));
+        transport.Calls.Should().ContainSingle(c => c.Arguments.Contains("apply"));
+    }
+
+    /// <summary>With --yes it applies without asking, as before.</summary>
+    [TestMethod]
+    public async Task With_yes_a_waiting_script_is_applied_without_asking()
+    {
+        var (transport, workspace) = InPlace(" R .chezmoiscripts/caps.sh\n");
+
+        var code = await new SetupRun(transport, new Host(mayAsk: false)).MachineAsync(workspace, new SetupOptions(Yes: true));
+
+        code.Should().Be(SetupRun.Done);
+        transport.Calls.Should().ContainSingle(c => c.Arguments.Contains("apply"));
+    }
+
+    /// <summary>The check for files changed here still comes first: with --yes, a file edited since chezmoi wrote it stops
+    /// the setup, waiting script or not.</summary>
+    [TestMethod]
+    public async Task A_waiting_script_still_stops_at_files_changed_here()
+    {
+        var (transport, workspace) = InPlace("MM .zshrc\n R .chezmoiscripts/caps.sh\n");
+        var host = new Host(mayAsk: false);
+
+        var code = await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions(Yes: true));
+
+        code.Should().Be(SetupRun.Left);
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("apply"));
+        host.Said.Should().Contain("  ~/.zshrc: changed since chezmoi last wrote it.");
+    }
+
+    /// <summary>Nothing to apply when nothing of the spec's is waiting: no script reported; a plain run_ script, which
+    /// chezmoi reports every time it could run; or a script no spec item names, with nothing required (a resumed setup's
+    /// rule stays as it was). The ok item isn't counted as anything else either.</summary>
+    [TestMethod]
+    [DataRow("", CapsScript)]
+    [DataRow(" R .chezmoiscripts/caps.sh\n", ".chezmoiscripts/run_caps.sh")]
+    [DataRow(" R .chezmoiscripts/other.sh\n", CapsScript)]
+    [DataRow(" R .chezmoiscripts/caps.sh\n", ".chezmoiscripts/run_after_caps.sh")]
+    public async Task Nothing_is_applied_when_no_script_of_the_spec_is_waiting(string status, string apply)
+    {
+        var (transport, workspace) = InPlace(status, apply);
+        var host = new Host(mayAsk: false);
+
+        var code = await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions());
+
+        code.Should().Be(SetupRun.Done);
+        host.Said.Should().Contain("Everything is already as the repo says; there's nothing to apply.")
+            .And.NotContain(s => s.StartsWith("  Its script", StringComparison.Ordinal));
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("apply"));
+    }
+
+    /// <summary>A run_once_ script chezmoi never ran here counts, and so does one under its own name (./, backslashes).</summary>
+    [TestMethod]
+    [DataRow(".chezmoiscripts/run_once_caps.sh")]
+    [DataRow("./.chezmoiscripts/run_onchange_after_caps.sh.tmpl")]
+    [DataRow(".chezmoiscripts\\run_onchange_caps.sh")]
+    public async Task A_run_once_or_onchange_script_counts_whatever_its_name(string apply)
+    {
+        var (_, workspace) = InPlace(" R .chezmoiscripts/caps.sh\n", apply);
+
+        var plan = await MachineSetup.PlanAsync(workspace);
+
+        plan.WaitingScripts.Select(i => i.Id).Should().Equal("caps");
+    }
+
     /// <summary>In a terminal, chezmoi asks about ~/.zshrc itself, but would replace ~/.gitconfig unasked, so HermitCrab
     /// asks about that one first; a no applies nothing.</summary>
     [TestMethod]

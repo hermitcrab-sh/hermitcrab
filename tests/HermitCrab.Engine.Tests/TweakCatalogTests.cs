@@ -169,7 +169,7 @@ public sealed class TweakCatalogTests
 
         setting.Select(t => $"{t.Choice}={Written(t)}").Should().Equal(written.Split(';'), "the choices keep the slider's order");
         setting.Select(t => t.Title.Split(" · ")[1]).Should().Equal(titles.Split(';'));
-        setting.Should().OnlyContain(t => t.DefaultChoice == fallback && t.Category == "Keyboard" && t.Version == 2);
+        setting.Should().OnlyContain(t => t.DefaultChoice == fallback && t.Category == "Keyboard" && t.Version == 3);
         foreach (var choice in setting)
         {
             var value = Written(choice);
@@ -183,22 +183,80 @@ public sealed class TweakCatalogTests
         string Written(Tweak t) => Regex.Match(t.Set, $"^defaults write NSGlobalDomain \"{key}\" -int \"(\\d+)\" && ").Groups[1].Value;
     }
 
-    /// <summary>Version 1 of each choice stays as it was published, for the specs that pin it, and version 2 is offered to
-    /// them: it saves the same value first, so the move keeps Undo.</summary>
+    /// <summary>Every earlier version of each choice stays as it was published, for the specs that pin it, and the newest is
+    /// offered to them: it saves the same value first, so the move keeps Undo. Version 1 wrote the value only; key
+    /// repeat's version 2 activated it by whatever <c>stat</c> and <c>id</c> came first on PATH, and version 3 by macOS's
+    /// own, which the trackpad choices' version 2 uses from the start.</summary>
     [TestMethod]
-    public void Every_key_repeat_choice_keeps_version_1_and_offers_version_2_to_a_spec_that_pins_it()
+    [DataRow("keyboard-", 10, 3)]
+    [DataRow("trackpad-", 5, 2)]
+    public void Every_activated_choice_keeps_its_earlier_versions_and_offers_the_newest_to_a_spec_that_pins_one(string prefix, int count, int newest)
     {
-        var choices = Mac.Where(t => t.Undo!.Activate).ToList();
-        choices.Should().HaveCount(10);
+        var choices = Mac.Where(t => t.Undo!.Activate && t.Id.StartsWith(prefix, StringComparison.Ordinal)).ToList();
+        choices.Should().HaveCount(count).And.OnlyContain(t => t.Version == newest && t.Set.EndsWith($" && {{ {SettingUndo.ActivateScript}; }}", StringComparison.Ordinal));
         foreach (var choice in choices)
         {
             var first = LibraryLoader.BuiltIn.Settings.Single(t => t.Ref == new LibraryRef(choice.Id, 1));
-            first.Set.Should().MatchRegex("^defaults write NSGlobalDomain \"\\w+\" -int \"\\d+\"$", "version 1 is as published");
+            first.Set.Should().MatchRegex("^defaults write [\\w.]+ \"\\w+\" -(int|bool) \"\\w+\"$", "version 1 is as published");
             first.Undo!.Activate.Should().BeFalse();
+            choice.Set.Should().StartWith(first.Set + " && ", "the newest writes the same value, then activates it");
+            if (newest == 3)
+            {
+                var second = LibraryLoader.BuiltIn.Settings.Single(t => t.Ref == new LibraryRef(choice.Id, 2));
+                second.Set.Should().Contain("$(stat -f %Su /dev/console)\" = \"$(id -un)\"", "version 2 is as published");
+            }
 
-            var pinned = new SpecItem(choice.Id, ItemKind.Setting) { Check = first.Check, Tweak = choice.Id, TweakVersion = 1, Os = [TargetOs.MacOS] };
-            TweakCatalog.ForSetting(pinned, TargetOs.MacOS).Should().Be(first);
-            TweakCatalog.Newer(pinned).Should().Be(choice);
+            foreach (var version in Enumerable.Range(1, newest - 1))
+            {
+                var pinned = new SpecItem(choice.Id, ItemKind.Setting) { Check = first.Check, Tweak = choice.Id, TweakVersion = version, Os = [TargetOs.MacOS] };
+                TweakCatalog.ForSetting(pinned, TargetOs.MacOS)!.Version.Should().Be(version);
+                TweakCatalog.Newer(pinned).Should().Be(choice);
+            }
+        }
+    }
+
+    /// <summary>The trackpad choices that activate, and what macOS acts on while each key isn't set (macOS 26.6: the values
+    /// the HID system had with the key deleted, the type a fresh account stores, and the driver's own default): Undo
+    /// writes that, activated, then deletes the key. Three-finger drag is a boolean, the others integers.</summary>
+    [TestMethod]
+    [DataRow("trackpad-firstclickthreshold-0", "FirstClickThreshold", "-int|1")]
+    [DataRow("trackpad-firstclickthreshold-2", "FirstClickThreshold", "-int|1")]
+    [DataRow("trackpad-dragging", "Dragging", "-int|0")]
+    [DataRow("trackpad-draglock", "DragLock", "-int|0")]
+    [DataRow("trackpad-trackpadthreefingerdrag", "TrackpadThreeFingerDrag", "-bool|false")]
+    public void A_trackpad_choice_activates_and_knows_macos_own_value(string id, string key, string unset)
+    {
+        var choice = Mac.Single(t => t.Id == id);
+
+        choice.Undo.Should().BeEquivalentTo(new { Slot = $"com.apple.AppleMultitouchTrackpad.{key}", Domain = "com.apple.AppleMultitouchTrackpad", Key = key, CurrentHost = false, Restart = (string?)null, Activate = true });
+        choice.Undo!.Unset!.Arguments.Should().Equal(unset.Split('|'));
+        choice.Description.Should().EndWith(". Applies right away.").And.NotContain("sign-in");
+    }
+
+    /// <summary>The library's <c>unset</c> is a JSON integer or boolean: anything else leaves the entry out, as a HermitCrab
+    /// whose <c>unset</c> was only an integer leaves out one with a boolean.</summary>
+    [TestMethod]
+    [DataRow("5", "-int|5")]
+    [DataRow("false", "-bool|false")]
+    [DataRow("true", "-bool|true")]
+    [DataRow("\"5\"", null)]
+    [DataRow("1.5", null)]
+    public void Unset_reads_an_integer_or_a_boolean_and_nothing_else(string json, string? arguments)
+    {
+        var library = Library.LibraryFileTests.Parse($$$"""
+            {"format": 1, "serial": 1, "settings": [{"id": "t", "version": 1, "os": "macos", "category": "C", "title": "T",
+              "description": "", "tested": null, "check": "true", "set": "true",
+              "undo": {"slot": "d.k", "domain": "d", "key": "k", "currentHost": false, "restart": null, "activate": true, "unset": {{{json}}}}}]}
+            """);
+
+        if (arguments is null)
+        {
+            library.Settings.Should().BeEmpty();
+            library.Skipped.Should().ContainSingle().Which.Should().StartWith("settings[0] t@1: ");
+        }
+        else
+        {
+            library.Settings.Single().Undo!.Unset!.Arguments.Should().Equal(arguments.Split('|'));
         }
     }
 
@@ -258,13 +316,32 @@ public sealed class TweakCatalogTests
         plan.Notes.Should().Contain("It applies at once when this account is the one signed in at the Mac's screen, as setting it did; otherwise at this account's next sign-in.");
     }
 
-    private static async Task<UndoPlan> PlanUndo(string? saved, int version)
+    /// <summary>A trackpad choice's Undo is activated as its set is, and a key that wasn't set gets macOS's own value, in the
+    /// type macOS keeps it, written and activated before it's deleted (on macOS 26.6 deleting and activating left each of
+    /// these live at the value HermitCrab set).</summary>
+    [TestMethod]
+    [DataRow("trackpad-trackpadthreefingerdrag", "absent\n", "defaults write com.apple.AppleMultitouchTrackpad TrackpadThreeFingerDrag -bool false|activate|defaults delete com.apple.AppleMultitouchTrackpad TrackpadThreeFingerDrag")]
+    [DataRow("trackpad-trackpadthreefingerdrag", "boolean\n1\n", "defaults write com.apple.AppleMultitouchTrackpad TrackpadThreeFingerDrag -bool true|activate")]
+    [DataRow("trackpad-firstclickthreshold-2", null, "defaults write com.apple.AppleMultitouchTrackpad FirstClickThreshold -int 1|activate|defaults delete com.apple.AppleMultitouchTrackpad FirstClickThreshold")]
+    [DataRow("trackpad-firstclickthreshold-0", "integer\n2\n", "defaults write com.apple.AppleMultitouchTrackpad FirstClickThreshold -int 2|activate")]
+    [DataRow("trackpad-dragging", "absent\n", "defaults write com.apple.AppleMultitouchTrackpad Dragging -int 0|activate|defaults delete com.apple.AppleMultitouchTrackpad Dragging")]
+    [DataRow("trackpad-draglock", "integer\n0\n", "defaults write com.apple.AppleMultitouchTrackpad DragLock -int 0|activate")]
+    public async Task Undoing_a_trackpad_choice_makes_what_it_puts_back_live(string id, string? saved, string commands)
     {
-        var fast = LibraryLoader.BuiltIn.Settings.Single(t => t.Ref == new LibraryRef("keyboard-key-repeat-rate-fast", version));
+        var plan = await PlanUndo(saved, version: 2, id);
+
+        var activate = $"sh -c '{SettingUndo.ActivateScript.Replace("'", "'\\''", StringComparison.Ordinal)}'";
+        plan.Shown.Select(c => c.Display).Should().Equal(commands.Split('|').Select(c => c == "activate" ? activate : c));
+        plan.Restart.Should().BeNull();
+    }
+
+    private static async Task<UndoPlan> PlanUndo(string? saved, int version, string id = "keyboard-key-repeat-rate-fast")
+    {
+        var fast = LibraryLoader.BuiltIn.Settings.Single(t => t.Ref == new LibraryRef(id, version));
         var transport = new FakeTransport();
         if (saved is not null)
         {
-            transport.WithFile("/Users/tester/Library/Application Support/HermitCrab/undo/NSGlobalDomain.KeyRepeat", saved);
+            transport.WithFile($"/Users/tester/Library/Application Support/HermitCrab/undo/{fast.Undo!.Slot}", saved);
         }
 
         var item = new CatalogItem(new SpecItem(fast.Id, ItemKind.Setting) { Check = fast.Check, Tweak = fast.Id, TweakVersion = version }, null) { InSpec = true };
@@ -387,13 +464,13 @@ public sealed class TweakCatalogTests
             }
         }
 
-        script.ToString().Should().NotContain(SettingUndo.ActivateSettings, "the real one never runs here");
+        script.ToString().Should().NotContainAny([SettingUndo.ActivateSettings, SettingUndo.Stat, SettingUndo.Id], "the real ones never run here");
         var run = await CliRunner.RunAsync("/bin/sh", null, ["-s"], timeout: TimeSpan.FromSeconds(30), stdin: script.ToString());
 
         run.Ok.Should().BeTrue(run.Stderr);
         var results = run.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split(' ')).ToList();
         results.Should().HaveCount(Mac.Count * 3);
-        Mac.Count(t => t.Undo!.Activate).Should().Be(10, "both keyboard settings' choices activate");
+        Mac.Count(t => t.Undo!.Activate).Should().Be(15, "both keyboard settings' choices and the five trackpad ones activate");
         foreach (var tweak in Mac)
         {
             var restarts = tweak.Undo?.Restart is null ? "0" : "1";
@@ -406,12 +483,29 @@ public sealed class TweakCatalogTests
 
     // stat and id answer only the questions ActivateScript asks: who is at the screen ($console) and who runs it (me).
     private const string StandIns = """
-        stat() { [ "$*" = "-f %Su /dev/console" ] && echo "$console"; }
-        id() { [ "$*" = "-un" ] && echo me; }
+        stat_stand_in() { [ "$*" = "-f %Su /dev/console" ] && echo "$console"; }
+        id_stand_in() { [ "$*" = "-un" ] && echo me; }
         activate_settings() { echo "activate $*" >> "$log"; return $fails; }
         """;
 
-    private static string StandingIn(string command) => command.Replace(SettingUndo.ActivateSettings, "activate_settings", StringComparison.Ordinal);
+    // ActivateScript names macOS's stat, id and activateSettings by path, so each path is swapped for its stand-in.
+    private static string StandingIn(string command, string activate = "activate_settings")
+    {
+        var line = command.Replace(SettingUndo.ActivateSettings, activate, StringComparison.Ordinal)
+            .Replace($"$({SettingUndo.Stat} ", "$(stat_stand_in ", StringComparison.Ordinal)
+            .Replace($"$({SettingUndo.Id} ", "$(id_stand_in ", StringComparison.Ordinal);
+        line.Should().NotContainAny([SettingUndo.ActivateSettings, SettingUndo.Stat, SettingUndo.Id], "the real ones never run here");
+        return line;
+    }
+
+    /// <summary>GNU stat, first on PATH with Homebrew's coreutils, reads <c>-f</c> as "file system" and prints no user, so a
+    /// bare <c>stat</c> would never activate: the line names macOS's own tools by path.</summary>
+    [TestMethod]
+    public void Activating_asks_macos_own_stat_and_id()
+    {
+        SettingUndo.ActivateScript.Should().StartWith("[ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && ");
+        Regex.Matches(SettingUndo.ActivateScript, @"\$\((\S+)").Select(m => m.Groups[1].Value).Should().Equal("/usr/bin/stat", "/usr/bin/id");
+    }
 
     /// <summary>The line a keyboard setting's set and its Undo end with: activateSettings -u runs only when the account at
     /// the Mac's screen runs it (activating another account's values changes the keyboard of whoever is at the screen),
@@ -426,10 +520,7 @@ public sealed class TweakCatalogTests
     [DataRow("me", 0, true, "")]
     public async Task Activating_runs_only_for_the_account_at_the_screen_and_never_fails(string console, int fails, bool missing, string ran)
     {
-        var line = missing
-            ? SettingUndo.ActivateScript.Replace(SettingUndo.ActivateSettings, "/nonexistent/activateSettings", StringComparison.Ordinal)
-            : StandingIn(SettingUndo.ActivateScript);
-        line.Should().NotContain(SettingUndo.ActivateSettings);
+        var line = StandingIn(SettingUndo.ActivateScript, missing ? "/nonexistent/activateSettings" : "activate_settings");
         var script = $"{StandIns}\nconsole='{console}'; fails={fails}; log=$(mktemp)\n(set -e\n{line}\n); echo \"exit $?\"; cat \"$log\"; rm -f \"$log\"\n";
 
         var run = await CliRunner.RunAsync("/bin/sh", null, ["-s"], timeout: TimeSpan.FromSeconds(10), stdin: script);

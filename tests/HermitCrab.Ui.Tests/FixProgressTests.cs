@@ -247,6 +247,112 @@ public sealed class FixProgressTests
         caps.IsBusy.Should().BeFalse();
     }
 
+    /// <summary>A setting moved to a newer version (v) checks ok, but its changed script hasn't run here, which chezmoi
+    /// reports as R: f runs it, as the move said it would. With nothing waiting it's in place, and f runs nothing.</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task F_on_a_setting_in_place_runs_its_script_only_while_chezmoi_has_it_waiting(bool waiting)
+    {
+        var rig = await Build();
+        var caps = Item(rig, "caps-to-escape");
+        rig.Backend.Answers["caps-to-escape"] = (ItemState.Ok, "The check exited 0.", null);
+        await rig.Status.CheckAsync([caps]);
+        caps.Group.Should().Be(DisplayGroup.Ok, "the test needs it in place");
+        rig.Transport.Expect(c => c.Arguments.Contains("status"), Results.Ok(waiting ? "MM .zshrc\n R .chezmoiscripts/caps-to-escape.sh\n R .chezmoiscripts/other.sh\n" : " R .chezmoiscripts/other.sh\n"));
+        ChezmoiKnowsTheScripts(rig, ".chezmoiscripts/run_onchange_caps-to-escape.sh\n.chezmoiscripts/run_onchange_other.sh\n");
+        rig.Transport.Expect(IsApply, Results.Ok());
+        var shell = new ShellViewModel(rig.Status, () => { });
+        rig.Status.Select(caps);
+
+        await shell.HandleKeyAsync(KeyPress.Of('f'));
+
+        caps.IsBusy.Should().BeFalse();
+        caps.Group.Should().Be(DisplayGroup.Ok);
+        if (waiting)
+        {
+            rig.Transport.Calls.Where(IsApply).Should().ContainSingle()
+                .Which.Arguments.Should().Contain("/Users/tester/.chezmoiscripts/caps-to-escape.sh").And.NotContain(a => a.Contains("other", StringComparison.Ordinal));
+            caps.Fix!.Stage.Should().Be(FixStage.Fixed);
+        }
+        else
+        {
+            rig.Transport.Calls.Should().NotContain(c => IsApply(c));
+            caps.Fix.Should().Be(new FixProgress(FixStage.CantFix, "Nothing to fix: it's in place."));
+            rig.Status.Message.Should().Be("Nothing to fix: it's in place.");
+        }
+    }
+
+    /// <summary>When chezmoi can't say whether a setting's script is waiting, f on the setting in place says so, with
+    /// chezmoi's words, and runs nothing: "in place" would claim what nothing checked.</summary>
+    [TestMethod]
+    public async Task F_on_a_setting_in_place_says_when_chezmoi_cant_tell_whether_its_script_is_waiting()
+    {
+        var rig = await Build();
+        var caps = Item(rig, "caps-to-escape");
+        rig.Backend.Answers["caps-to-escape"] = (ItemState.Ok, "The check exited 0.", null);
+        await rig.Status.CheckAsync([caps]);
+        rig.Transport.Expect(c => c.Arguments.Contains("status"), Results.Fail("chezmoi: timeout obtaining persistent state lock"));
+        ChezmoiKnowsTheScripts(rig, ".chezmoiscripts/run_onchange_caps-to-escape.sh\n");
+        rig.Status.Select(caps);
+
+        await rig.Status.FixSelectedAsync();
+
+        rig.Transport.Calls.Should().NotContain(c => IsApply(c));
+        caps.IsBusy.Should().BeFalse();
+        caps.Fix!.Stage.Should().Be(FixStage.CantFix);
+        caps.Fix.Text.Should().Be("Can't fix: Couldn't ask chezmoi whether its script is waiting to run here: chezmoi: timeout obtaining persistent state lock");
+    }
+
+    /// <summary>f on a setting in place is taken on like any fix: pressed again while it waits behind another fix, or
+    /// while its own script runs, it does nothing more; its script runs once, and once chezmoi has run it nothing is
+    /// left queued, so f says it's in place.</summary>
+    [TestMethod]
+    public async Task F_twice_on_a_setting_in_place_runs_its_script_once_and_leaves_nothing_queued()
+    {
+        var rig = await Build();
+        var caps = Item(rig, "caps-to-escape");
+        rig.Backend.Answers["caps-to-escape"] = (ItemState.Ok, "The check exited 0.", null);
+        await rig.Status.CheckAsync([caps]);
+        caps.Group.Should().Be(DisplayGroup.Ok, "the test needs it in place");
+        static bool RunsCaps(CommandRequest c) => IsApply(c) && c.Arguments.Contains("/Users/tester/.chezmoiscripts/caps-to-escape.sh");
+        rig.Transport.Expect(c => c.Arguments.Contains("status"), _ => Results.Ok(rig.Transport.Calls.Any(RunsCaps) ? "" : " R .chezmoiscripts/caps-to-escape.sh\n"));
+        ChezmoiKnowsTheScripts(rig, ".chezmoiscripts/run_onchange_caps-to-escape.sh\n.chezmoiscripts/run_onchange_install-packages.sh.tmpl\n");
+        var zshrcApply = new Held();
+        var capsApply = new Held();
+        rig.Transport.Hold(c => IsApply(c) && c.Arguments.Contains("/Users/tester/.zshrc"), zshrcApply.Run)
+            .Hold(RunsCaps, capsApply.Run);
+        rig.Status.Select(Item(rig, ".zshrc"));
+        var fixingZshrc = rig.Status.FixSelectedAsync();
+        await zshrcApply.Started;
+
+        rig.Status.Select(caps);
+        var fixingCaps = rig.Status.FixSelectedAsync();
+        caps.Fix!.Stage.Should().Be(FixStage.Waiting);
+        var whileWaiting = rig.Status.FixSelectedAsync();
+        whileWaiting.IsCompleted.Should().BeTrue("nothing more was queued");
+        rig.Status.Message.Should().Be("caps-to-escape is already being fixed.");
+        caps.Fix!.Stage.Should().Be(FixStage.Waiting);
+
+        rig.Backend.Answers[".zshrc"] = (ItemState.Ok, "Matches the source.", null);
+        zshrcApply.Finish(Results.Ok());
+        await fixingZshrc;
+        await capsApply.Started;
+        var whileRunning = rig.Status.FixSelectedAsync();
+        whileRunning.IsCompleted.Should().BeTrue("nothing more was queued");
+        rig.Status.Message.Should().Be("caps-to-escape is already being fixed.");
+
+        capsApply.Finish(Results.Ok());
+        await fixingCaps.WaitAsync(Patience);
+        capsApply.Runs.Should().Be(1);
+        caps.Fix!.Stage.Should().Be(FixStage.Fixed);
+        rig.Status.Items.Should().OnlyContain(i => !i.IsBusy);
+
+        await rig.Status.FixSelectedAsync();
+        caps.Fix.Should().Be(new FixProgress(FixStage.CantFix, "Nothing to fix: it's in place."), "nothing was left queued, and its script has run");
+        rig.Transport.Calls.Count(RunsCaps).Should().Be(1);
+    }
+
     [TestMethod]
     public async Task An_install_that_needs_a_password_says_which_key_fixes_it_in_the_terminal_pane()
     {

@@ -521,8 +521,15 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
             host.Say($"  Read before continuing: {item.Id} · {string.Join(", ", item.Item.Item.SyncFirst)}");
         }
 
+        // An item can check ok while chezmoi hasn't run its script here as it now reads: moved to a newer version (here,
+        // or pulled), or never run on this machine at all.
+        foreach (var item in plan.WaitingScripts)
+        {
+            host.Say($"  Its script hasn't run here yet in its current version: {item.Id}");
+        }
+
         // A resumed setup may have only unrun chezmoi scripts left, with no corresponding catalog item.
-        var scriptsLeft = required.Count > 0 && plan.HasPendingScripts;
+        var scriptsLeft = (required.Count > 0 && plan.HasPendingScripts) || plan.WaitingScripts.Count > 0;
         if (!scriptsLeft && plan.Fix.IsEmpty && plan.Before.All(r => r.State is ItemState.Ok or ItemState.Manual or ItemState.CantCheckHere))
         {
             if (plan.Before.Any(MachineSetup.PendingSetup) || required.Any(MachineSetup.NeedsPreparation))

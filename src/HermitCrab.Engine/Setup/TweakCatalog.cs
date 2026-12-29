@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Spec;
@@ -53,10 +55,51 @@ public sealed record TweakByHand(string Slot, string Page, string Instructions);
 /// <param name="Activate">macOS: its <c>set</c> makes the value live with <see cref="SettingUndo.ActivateScript"/>, as Undo
 /// then does, since <c>defaults write</c> alone only saves it until the next sign-in. A HermitCrab from before this field
 /// skips the entry.</param>
-/// <param name="Unset">macOS, with <paramref name="Activate"/>: the integer macOS acts on while the key isn't set. Undo
-/// writes and activates it before deleting the key, since deleting and activating leaves the value from before.</param>
+/// <param name="Unset">macOS, with <paramref name="Activate"/>: the value macOS acts on while the key isn't set, an integer
+/// or a boolean as macOS stores it. Undo writes and activates it before deleting the key, since deleting and activating
+/// leaves the value from before.</param>
 public sealed record TweakUndo(string Slot, string? Domain = null, string? Key = null, bool CurrentHost = false, string? Restart = null, IReadOnlyList<RegistryValue>? Registry = null,
-    bool Activate = false, int? Unset = null);
+    bool Activate = false, UnsetValue? Unset = null);
+
+/// <summary>What <see cref="TweakUndo.Unset"/> writes: <c>5</c> in the library is <c>-int 5</c>, <c>false</c> is
+/// <c>-bool false</c>. A HermitCrab whose <c>unset</c> was only an integer skips an entry with a boolean one, and keeps the
+/// version before it.</summary>
+/// <param name="Type"><c>int</c> or <c>bool</c>.</param>
+/// <param name="Value">As <c>defaults write</c> takes it: digits, or <c>true</c> or <c>false</c>.</param>
+[JsonConverter(typeof(UnsetValueConverter))]
+public sealed record UnsetValue(string Type, string Value)
+{
+    /// <summary><c>defaults write</c>'s type and value.</summary>
+    public IReadOnlyList<string> Arguments => ["-" + Type, Value];
+
+    public static implicit operator UnsetValue(int value) => new("int", value.ToString(CultureInfo.InvariantCulture));
+
+    public static implicit operator UnsetValue(bool value) => new("bool", value ? "true" : "false");
+}
+
+/// <summary>Reads <see cref="UnsetValue"/> from a JSON integer or boolean, and nothing else.</summary>
+public sealed class UnsetValueConverter : JsonConverter<UnsetValue>
+{
+    public override UnsetValue Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) => reader.TokenType switch
+    {
+        JsonTokenType.Number when reader.TryGetInt32(out var number) => number,
+        JsonTokenType.True => true,
+        JsonTokenType.False => false,
+        _ => throw new JsonException("unset is an integer or a boolean."),
+    };
+
+    public override void Write(Utf8JsonWriter writer, UnsetValue value, JsonSerializerOptions options)
+    {
+        if (value.Type == "bool")
+        {
+            writer.WriteBooleanValue(value.Value == "true");
+        }
+        else
+        {
+            writer.WriteNumberValue(int.Parse(value.Value, CultureInfo.InvariantCulture));
+        }
+    }
+}
 
 /// <summary>One registry value a Windows tweak writes.</summary>
 /// <param name="Path">The key, as PowerShell names it: <c>HKCU:\Software\…</c>.</param>
