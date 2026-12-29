@@ -651,7 +651,8 @@ public sealed class Fixer
             if (scripts.FirstOrDefault(s => string.Equals(s.TargetName, targetName, StringComparison.Ordinal)) is not { } script)
             {
                 refused.Add(Refuse(toolchain,
-                    $"No chezmoi script in the source repo installs it: {ToolchainScripts.SourcePath(name, context.Target.Os)} isn't there. Adding the toolchain from Add packages, toolchains or settings (a) writes it."));
+                    $"No chezmoi script in the source repo installs it: {ToolchainScripts.SourcePath(name, context.Target.Os)} isn't there. Adding the toolchain from Add packages, toolchains or settings (a) writes it.")
+                    with { MissingInstallerScript = true });
                 continue;
             }
 

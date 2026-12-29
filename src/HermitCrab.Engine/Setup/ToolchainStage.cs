@@ -25,8 +25,9 @@ internal sealed record ToolchainStage(IReadOnlyList<ItemResult> Runtimes, IReadO
 
         var windows = context.Target.Os == TargetOs.Windows;
         var backend = windows ? PackageBackend.Winget : PackageBackend.Brew;
-        var available = before.Where(r => r.Item.Kind == ItemKind.Package && r.Item.Item.Backend == backend
-                && r.Item.Native is not null && (windows || r.Item.Native.Subtype == "brew") && r.State.IsFixable())
+        var declared = before.Where(r => r.Item.Kind == ItemKind.Package && r.Item.Item.Backend == backend
+                && r.Item.Native is not null && (windows || r.Item.Native.Subtype == "brew")
+                && r.Item.Item.AppliesTo(context.Target.Os) && r.Item.Item.AppliesToProfile(context.Profile))
             .ToLookup(r => r.Item.Native!.Id, StringComparer.OrdinalIgnoreCase);
         var runtimes = new List<ItemResult>();
         var tools = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -40,7 +41,7 @@ internal sealed record ToolchainStage(IReadOnlyList<ItemResult> Runtimes, IReadO
                 if ((windows ? tool.Winget : tool.Brew) is { } id && !(windows && tool.WingetByScript))
                 {
                     // A repo's own before_ script may install the manager during the full apply.
-                    if (runtime.ManagerMissing && !available.Contains(id))
+                    if (runtime.ManagerMissing && !declared.Contains(id))
                     {
                         continue;
                     }
@@ -56,7 +57,9 @@ internal sealed record ToolchainStage(IReadOnlyList<ItemResult> Runtimes, IReadO
             }
         }
 
-        return runtimes.Count == 0 ? null : new ToolchainStage(runtimes, [.. tools.SelectMany(id => available[id])]);
+        var prerequisites = tools.SelectMany(id => declared[id])
+            .Where(r => r.State.IsFixable() || r.State is ItemState.CheckFailed or ItemState.CantCheckHere);
+        return runtimes.Count == 0 ? null : new ToolchainStage(runtimes, [.. prerequisites]);
     }
 
     internal async Task<(FixOutcome Apply, IReadOnlyList<ItemResult> Refused)> InstallAsync(
@@ -66,6 +69,11 @@ internal sealed record ToolchainStage(IReadOnlyList<ItemResult> Runtimes, IReadO
         if (context.DisabledBackends.Contains(BackendSwitches.Chezmoi))
         {
             return (new FixOutcome(false, "Installing toolchains requires chezmoi.", ""), []);
+        }
+
+        if (Packages.FirstOrDefault(r => !r.State.IsFixable()) is { } uncheckedPackage)
+        {
+            return (new FixOutcome(false, $"Couldn't check toolchain prerequisite {uncheckedPackage.Id}. {uncheckedPackage.Summary}", ""), []);
         }
 
         var packages = Packages.Concat(Runtimes.Where(r => r.Item.Item.Backend == PackageBackend.Winget && r.State.IsFixable()));
@@ -106,6 +114,11 @@ internal sealed record ToolchainStage(IReadOnlyList<ItemResult> Runtimes, IReadO
         }
 
         var plan = await new Fixer { WithTerminal = true }.PlanAsync(scripts, context, ct).ConfigureAwait(false);
+        if (plan.Refused.FirstOrDefault(r => !r.MissingInstallerScript) is { } failure)
+        {
+            return (new FixOutcome(false, $"{failure.Id}: {failure.Summary}", ""), []);
+        }
+
         var applied = await Fixer.ApplyPrerequisitesAsync(plan, context, terminal, overwrite, ct).ConfigureAwait(false);
         return (applied, plan.Refused);
     }

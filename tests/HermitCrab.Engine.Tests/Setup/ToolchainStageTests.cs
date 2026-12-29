@@ -31,11 +31,10 @@ public sealed class ToolchainStageTests
         .Expect(c => c.Arguments.Contains("managed"), Results.Ok(scripts))
         .Expect(c => c.Arguments.Contains("dump"), Results.Ok("{}"));
 
-    [TestMethod]
-    [DataRow(true, true)]
-    [DataRow(true, false)]
-    [DataRow(false, false)]
-    public async Task Fnm_then_node_then_numbered_packages_only_if_node_checks_out(bool succeeds, bool present)
+    private const string Tools = "brew \"fnm\"\nif OS.mac?\n  brew \"git\",\n    restart_service: true\nend\n";
+
+    private static (Workspace Workspace, FakeTransport Transport, HashSet<string> Installed, List<string> Calls)
+        FnmMachine(bool succeeds = true, bool present = true)
     {
         const string yaml = """
             items:
@@ -44,9 +43,8 @@ public sealed class ToolchainStageTests
               - {id: python, kind: toolchain, runtime: python, via: official, version: "3.14", profiles: elsewhere}
             """;
         const string brew = "cask \"editor\"\n";
-        const string tools = "brew \"fnm\"\nif OS.mac?\n  brew \"git\",\n    restart_service: true\nend\n";
         var transport = Machine(".chezmoiscripts/run_onchange_after_install-node-fnm.sh.tmpl\n")
-            .WithFile(Repo + "/Brewfile.work", tools)
+            .WithFile(Repo + "/Brewfile.work", Tools)
             .WithFile(Repo + "/Brewfile", brew);
         var installed = new HashSet<string> { "git" };
         var calls = new List<string>();
@@ -78,11 +76,32 @@ public sealed class ToolchainStageTests
 
             return Results.Ok();
         });
-        var profile = BrewfileParser.Parse(tools, "Brewfile.work").ForProfile("work");
+        transport.Expect(c => c.Arguments.Contains("--file=/repo/Brewfile.work"), _ =>
+                installed.Contains("fnm") ? Results.Ok() : Results.Fail("→ Formula fnm needs to be installed."))
+            .Expect(c => c.Arguments.Contains("--file=/repo/Brewfile"), _ =>
+                installed.Contains("editor") ? Results.Ok() : Results.Fail("→ Cask editor needs to be installed."))
+            .Expect(c => c.Arguments is ["list"] && installed.Contains("fnm"), _ =>
+                Results.Ok(installed.Contains("node") ? "* v24.1.0 default" : ""))
+            .Expect(_ => true, Results.NotStarted());
+        var profile = BrewfileParser.Parse(Tools, "Brewfile.work").ForProfile("work");
         var workspace = new Workspace(Context(transport) with { Profile = "work" }, BuildCatalog(yaml, BrewfileParser.Parse(brew), profile), [],
-            checker: new Checker([new Installed(installed)]));
-        var outcome = await MachineSetup.ApplyAsync(workspace, await MachineSetup.PlanAsync(workspace), terminal: false);
-        transport.Files[Repo + "/Brewfile.work"].Should().Be(tools);
+            checker: new Checker([new ToolchainBackend(), new BrewBackend()]));
+        return (workspace, transport, installed, calls);
+    }
+
+    [TestMethod]
+    [DataRow(true, true)]
+    [DataRow(true, false)]
+    [DataRow(false, false)]
+    public async Task Fnm_then_node_then_numbered_packages_only_if_node_checks_out(bool succeeds, bool present)
+    {
+        var (workspace, transport, installed, calls) = FnmMachine(succeeds, present);
+        var plan = await MachineSetup.PlanAsync(workspace);
+        plan.Before.Single(r => r.Id == "node").ManagerMissing.Should().BeTrue();
+        plan.Before.Single(r => r.Id == "fnm").State.Should().Be(ItemState.Missing);
+
+        var outcome = await MachineSetup.ApplyAsync(workspace, plan, terminal: false);
+        transport.Files[Repo + "/Brewfile.work"].Should().Be(Tools);
 
         if (!present)
         {
@@ -98,6 +117,38 @@ public sealed class ToolchainStageTests
         var resumed = await MachineSetup.ApplyAsync(workspace, await MachineSetup.PlanAsync(workspace), terminal: false);
         resumed.Ok.Should().BeTrue();
         calls.Should().Equal("fnm", "node", "editor", "all", "editor", "all");
+    }
+
+    [TestMethod]
+    public async Task Failed_check_of_the_managers_profile_Brewfile_stops_before_the_shared_Brewfile_stage()
+    {
+        var (workspace, transport, _, calls) = FnmMachine();
+        transport.Hold(c => c.Arguments.Contains("--file=/repo/Brewfile.work"), _ => Task.FromResult(Results.TimedOut()));
+        var plan = await MachineSetup.PlanAsync(workspace);
+        plan.Before.Single(r => r.Id == "fnm").State.Should().Be(ItemState.CheckFailed);
+        plan.Before.Single(r => r.Id == "editor").State.Should().Be(ItemState.Missing);
+
+        var outcome = await MachineSetup.ApplyAsync(workspace, plan, terminal: false);
+
+        outcome.Apply.Ok.Should().BeFalse();
+        outcome.Apply.Summary.Should().Contain("fnm").And.Contain("brew");
+        calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    [DataRow("managed")]
+    [DataRow("dump")]
+    public async Task An_unreadable_script_list_or_state_stops_setup_before_numbered_stages(string query)
+    {
+        var (workspace, transport, _, calls) = FnmMachine();
+        var plan = await MachineSetup.PlanAsync(workspace);
+        transport.Hold(c => c.Arguments.Contains(query), _ => Task.FromResult(Results.TimedOut()));
+
+        var outcome = await MachineSetup.ApplyAsync(workspace, plan, terminal: false);
+
+        outcome.Apply.Ok.Should().BeFalse();
+        outcome.Apply.Summary.Should().Contain("node").And.Contain("Couldn't read chezmoi's scripts or state");
+        calls.Should().Equal("fnm");
     }
 
     [TestMethod]
@@ -310,16 +361,23 @@ public sealed class ToolchainStageTests
     }
 
     [TestMethod]
-    public async Task Mise_config_precedes_only_the_runtime_and_other_tools_wait_for_the_full_apply()
+    [DataRow(TargetOs.MacOS)]
+    [DataRow(TargetOs.Windows)]
+    public async Task Mise_config_precedes_only_the_runtime_and_other_tools_wait_for_the_full_apply(TargetOs os)
     {
-        const string yaml = """
+        var windows = os == TargetOs.Windows;
+        var backend = windows ? "winget" : "brew";
+        var yaml = $$"""
             items:
-              - {id: editor, kind: package, backend: brew, stage: 1}
+              - {id: editor, kind: package, backend: {{backend}}, stage: 1}
               - {id: python, kind: toolchain, runtime: python, via: mise, version: "3.14"}
             """;
-        const string brew = "brew \"mise\"\ncask \"editor\"\n";
+        var packages = windows ? RepoSetup.WingetConfiguration([("editor", "winget")]) : "brew \"mise\"\ncask \"editor\"\n";
+        var source = windows ? WingetConfigurationParser.Parse(packages).ToNativeSource() : BrewfileParser.Parse(packages);
         var mise = MiseConfigParser.Parse("[tools]\npython = \"3.14\"\nripgrep = \"latest\"\n");
-        var transport = Machine().WithFile(Repo + "/Brewfile", brew);
+        var transport = Machine().WithFile(Repo + (windows ? @"\configuration.dsc.yaml" : "/Brewfile"), packages);
+        transport.Target = transport.Target with { Os = os };
+        var config = BackendResults.Combine(transport.Target.HomeDirectory, MiseConfigParser.TargetPath, transport.Target);
         var installed = new HashSet<string>();
         var calls = new List<string>();
         transport.Expect(c => c.Arguments.Contains("apply"), c =>
@@ -330,17 +388,25 @@ public sealed class ToolchainStageTests
                 var input = transport.Files[path];
                 if (path.EndsWith("tools.txt", StringComparison.Ordinal))
                 {
+                    if (windows)
+                    {
+                        var script = transport.Files[c.Arguments[1] + @"\run_install.ps1"];
+                        script.Should().Contain("winget install --id jdx.mise")
+                            .And.Contain("-LiteralPath $env:HERMITCRAB_STAGE_FILE").And.Contain("mise install @tools");
+                    }
+
                     calls.Add(input.Trim());
                     installed.Add("python");
                 }
                 else
                 {
-                    var id = BrewfileParser.Parse(input).Entries.Single().Id;
+                    var id = windows ? WingetConfigurationParser.Parse(input).Packages.Single().PackageId
+                        : BrewfileParser.Parse(input).Entries.Single().Id;
                     calls.Add(id);
                     installed.Add(id);
                 }
             }
-            else if (c.Arguments.Contains("/Users/tester/.config/mise/config.toml"))
+            else if (c.Arguments.Contains(config))
             {
                 c.Arguments.Should().Contain("--no-tty").And.NotContain("--force");
                 calls.Add("config");
@@ -353,11 +419,16 @@ public sealed class ToolchainStageTests
 
             return Results.Ok();
         });
-        var workspace = new Workspace(Context(transport), BuildCatalog(yaml, BrewfileParser.Parse(brew), mise), [],
+        var workspace = new Workspace(Context(transport), BuildCatalog(yaml, source, mise), [],
             checker: new Checker([new Installed(installed)]));
         var outcome = await MachineSetup.ApplyAsync(workspace, await MachineSetup.PlanAsync(workspace), terminal: false);
 
         outcome.Ok.Should().BeTrue();
-        calls.Should().Equal("mise", "config", "python@3.14", "editor", "all");
+        if (!windows)
+        {
+            calls.First().Should().Be("mise");
+        }
+
+        calls.Skip(windows ? 0 : 1).Should().Equal("config", "python@3.14", "editor", "all");
     }
 }
