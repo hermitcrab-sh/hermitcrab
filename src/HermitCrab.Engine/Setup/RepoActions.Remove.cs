@@ -298,15 +298,19 @@ public sealed partial class RepoActions
 
     private const string StillRuns = "chezmoi still runs it on machines that haven't run it yet.";
 
-    /// <summary>A warning for each script in <c>.chezmoiscripts/</c> that is exactly one HermitCrab writes for a setting
-    /// (<see cref="IsSettingScript"/>) and that no item in <paramref name="items"/> names: what's left when a setting is
-    /// taken out of <c>hermitcrab.yaml</c> by hand. chezmoi still runs it on each machine that hasn't yet. Told by what the
-    /// file holds, never by its name, so a package, toolchain, mise, font or folder script, or one of the person's own, is
-    /// never one. Nothing is deleted. A folder or file that can't be read is passed over, so it never stops the repo
-    /// loading.</summary>
+    /// <summary>A warning for each script in <c>.chezmoiscripts/</c> that is exactly in the form HermitCrab writes for a
+    /// setting (<see cref="IsSettingScript"/>) and that no item in <paramref name="items"/> names: what's left when a
+    /// setting is taken out of <c>hermitcrab.yaml</c> by hand. chezmoi still runs it on each machine that hasn't yet. Told
+    /// by what the file holds, never by its name, so a package, toolchain, mise, font or folder script never is one. One
+    /// that's exactly a library setting's script (<see cref="IsLibraryScript(string, LibraryFile)"/>, against
+    /// <paramref name="library"/>, the current one when null) is called a setting's script. Any other, a command inside
+    /// HermitCrab's wrapper, may be the person's own, written the same way, so it's only said to look like one, and
+    /// deleting it is advised only if it isn't theirs. Nothing is deleted. A folder or file that can't be read is passed
+    /// over, so it never stops the repo loading.</summary>
     internal static async Task<IReadOnlyList<SpecDiagnostic>> LeftoverSettingScriptsAsync(ITransport transport, TargetInfo target, string sourceDirectory,
-        IReadOnlyList<SpecItem> items, CancellationToken ct)
+        IReadOnlyList<SpecItem> items, CancellationToken ct, LibraryFile? library = null)
     {
+        library ??= LibraryLoader.Current;
         IReadOnlyList<string>? names;
         try
         {
@@ -328,8 +332,9 @@ public sealed partial class RepoActions
                 continue;
             }
 
-            warnings.Add(new SpecDiagnostic(DiagnosticSeverity.Warning,
-                $"{script} is a setting's script, but no item in {SpecLoader.FileName} names it. chezmoi still runs it on each machine that hasn't run it yet. Delete it from the repo to stop that, or add the setting again.", null));
+            warnings.Add(new SpecDiagnostic(DiagnosticSeverity.Warning, IsLibraryScript(text, library)
+                ? $"{script} is a setting's script, but no item in {SpecLoader.FileName} names it. chezmoi still runs it on each machine that hasn't run it yet. Delete it from the repo to stop that, or add the setting again."
+                : $"{script} looks like a script HermitCrab writes for a setting, but no item in {SpecLoader.FileName} uses it. chezmoi still runs it on each machine that hasn't run it yet. If it isn't your own, delete it from the repo to stop that, or add the setting again.", null));
         }
 
         return warnings;

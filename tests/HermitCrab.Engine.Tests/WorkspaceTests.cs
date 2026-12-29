@@ -52,8 +52,9 @@ public sealed class WorkspaceTests
 
         var load = await Workspace.LoadAsync(transport);
 
-        load.Diagnostics.Should().ContainSingle().Which.Message.Should().Be(".chezmoiscripts/run_onchange_dock.sh.tmpl is a setting's script, but no item in hermitcrab.yaml names it. "
-            + "chezmoi still runs it on each machine that hasn't run it yet. Delete it from the repo to stop that, or add the setting again.");
+        load.Diagnostics.Should().ContainSingle().Which.Message.Should().Be(".chezmoiscripts/run_onchange_dock.sh.tmpl looks like a script HermitCrab writes for a setting, "
+            + "but no item in hermitcrab.yaml uses it. chezmoi still runs it on each machine that hasn't run it yet. "
+            + "If it isn't your own, delete it from the repo to stop that, or add the setting again.");
         transport.Files.Should().ContainKey("/repo/.chezmoiscripts/run_onchange_dock.sh.tmpl");
     }
 
@@ -69,7 +70,7 @@ public sealed class WorkspaceTests
 
         var load = await Workspace.LoadAsync(transport);
 
-        load.Diagnostics.Should().ContainSingle().Which.Message.Should().StartWith(".chezmoiscripts/run_onchange_dock.sh.tmpl is a setting's script");
+        load.Diagnostics.Should().ContainSingle().Which.Message.Should().StartWith(".chezmoiscripts/run_onchange_dock.sh.tmpl looks like a script HermitCrab writes");
     }
 
     [TestMethod]

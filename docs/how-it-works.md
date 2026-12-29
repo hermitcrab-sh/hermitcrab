@@ -2174,8 +2174,10 @@ things, and HermitCrab keeps them apart:
   script with the setting. Commit your edit first, and git keeps it. Settings from the library don't have this limit.
 - **A setting taken out of `hermitcrab.yaml` by hand** leaves its script, and chezmoi still runs it. Loading the repo
   warns about it, beside the other spec repo warnings (`L` shows them in the Log), and deletes nothing. A script counts
-  only when it holds exactly what HermitCrab writes for a setting, whatever the file is called; package, toolchain, mise,
-  font and folder scripts, and your own, never do. Delete the file, or add the setting again. Adding replaces a script
+  only when it's in exactly the form HermitCrab writes for a setting, whatever the file is called; package, toolchain,
+  mise, font and folder scripts never do. When it's exactly a library setting's script, the warning calls it a
+  setting's script. Otherwise it may be your own, written the same way, so the warning says it only looks like one, and
+  to delete it only if it isn't yours. Delete the file, or add the setting again. Adding replaces a script
   no item names only when nothing of yours is in it: exactly the script HermitCrab writes for a library setting (any
   published version, OS or choice), or exactly the script it writes for the set command you're adding, on any OS. The
   result says so. Any other script is kept, and the add is refused with the reason: an item uses it, it runs a

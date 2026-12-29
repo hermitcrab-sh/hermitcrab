@@ -91,6 +91,26 @@ public sealed class SpecFilesTests
         files.Single(f => f.Name == "install-rust-official.sh").Applies.Should().BeTrue("rustup's script runs on macOS and Linux");
     }
 
+    /// <summary>A setting's script is listed as the repo names it, however the spec spells its path, and the setting's
+    /// lines in it are its own.</summary>
+    [TestMethod]
+    [DataRow("./.chezmoiscripts/run_onchange_dock.sh.tmpl")]
+    [DataRow(".chezmoiscripts\\run_onchange_dock.sh.tmpl")]
+    public async Task A_settings_script_spelled_another_way_is_listed_as_the_repo_names_it(string spelled)
+    {
+        const string script = ".chezmoiscripts/run_onchange_dock.sh.tmpl";
+        const string text = "#!/bin/sh\ndefaults write x y\n";
+        var transport = new FakeTransport().WithFile("/repo/" + script, text);
+        var dock = new CatalogItem(new SpecItem("dock", ItemKind.Setting) { Os = [TargetOs.MacOS], Check = "true", Apply = spelled }, null) { InSpec = true };
+        var workspace = new Workspace(new CheckContext(transport, transport.Target, "/repo", new HermitCrab.Engine.Fleet.FleetState("test")), [dock], []);
+
+        var files = await SpecFiles.ListAsync(workspace);
+
+        var file = files.Single(f => f.Group == SpecFileGroup.Scripts && f.For.StartsWith("dock", StringComparison.Ordinal));
+        file.Path.Should().Be(script);
+        SpecFiles.ItemLines(file, text, dock).Should().Equal(1, 2);
+    }
+
     private static Workspace FleetRepo(FakeTransport transport) =>
         new(new CheckContext(transport.WithFile("/repo/hermitcrab.yaml", "items: []\n"), transport.Target, "/repo", new HermitCrab.Engine.Fleet.FleetState("test-mac")), [], []);
 

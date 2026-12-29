@@ -555,6 +555,26 @@ public sealed class LeftoverSettingScriptTests
         $"{script} is a setting's script, but no item in hermitcrab.yaml names it. chezmoi still runs it on each machine that hasn't run it yet. "
         + "Delete it from the repo to stop that, or add the setting again.";
 
+    // HermitCrab's wrapper around a command no library setting runs: a set command of the person's own, written by Add or
+    // by hand the same way, so it only looks like HermitCrab's.
+    private static string LooksLike(string script) =>
+        $"{script} looks like a script HermitCrab writes for a setting, but no item in hermitcrab.yaml uses it. chezmoi still runs it on each machine that hasn't run it yet. "
+        + "If it isn't your own, delete it from the repo to stop that, or add the setting again.";
+
+    /// <summary>The warning says what's known: a library setting's exact script is a setting's script; a command of the
+    /// person's own in the same wrapper only looks like one, and may be theirs.</summary>
+    [TestMethod]
+    public async Task The_warning_calls_only_a_library_script_a_settings_script()
+    {
+        var transport = Mac()
+            .WithFile(RepoScript(DragLock), LibraryScript(Newest, TargetOs.MacOS))
+            .WithFile(RepoScript("mine"), RepoActions.SetScript("defaults write com.example.mine on -bool true", TargetOs.MacOS));
+
+        (await WarningsAsync(transport)).Select(w => w.Message).Should().Equal(
+            LooksLike(".chezmoiscripts/run_onchange_mine.sh.tmpl"),
+            Warning($".chezmoiscripts/run_onchange_{DragLock}.sh.tmpl"));
+    }
+
     [TestMethod]
     public async Task A_leftover_setting_script_is_warned_about_and_nothing_else_is()
     {
@@ -587,8 +607,8 @@ public sealed class LeftoverSettingScriptTests
         var warnings = await WarningsAsync(transport);
 
         warnings.Select(w => w.Message).Should().Equal(
-            Warning(".chezmoiscripts/run_onchange_dock.sh.tmpl"),
-            Warning(".chezmoiscripts/run_onchange_sticky-work.ps1.tmpl"),
+            LooksLike(".chezmoiscripts/run_onchange_dock.sh.tmpl"),
+            LooksLike(".chezmoiscripts/run_onchange_sticky-work.ps1.tmpl"),
             Warning($".chezmoiscripts/run_onchange_{DragLock}.sh.tmpl"));
         warnings.Should().OnlyContain(w => w.Severity == DiagnosticSeverity.Warning);
         transport.Files.Keys.Should().Contain(RepoScript("dock"), "nothing is deleted");
