@@ -50,7 +50,13 @@ public sealed record TweakByHand(string Slot, string Page, string Instructions);
 /// <param name="Restart">macOS: the app its <c>set</c> restarts (<c>killall Finder</c>) so the value takes effect, best effort: with
 /// nobody logged in it isn't running, which fails neither the set nor the undo. Null for none.</param>
 /// <param name="Registry">Windows: each registry value it writes.</param>
-public sealed record TweakUndo(string Slot, string? Domain = null, string? Key = null, bool CurrentHost = false, string? Restart = null, IReadOnlyList<RegistryValue>? Registry = null);
+/// <param name="Activate">macOS: its <c>set</c> makes the value live with <see cref="SettingUndo.ActivateScript"/>, as Undo
+/// then does, since <c>defaults write</c> alone only saves it until the next sign-in. A HermitCrab from before this field
+/// skips the entry.</param>
+/// <param name="Unset">macOS, with <paramref name="Activate"/>: the integer macOS acts on while the key isn't set. Undo
+/// writes and activates it before deleting the key, since deleting and activating leaves the value from before.</param>
+public sealed record TweakUndo(string Slot, string? Domain = null, string? Key = null, bool CurrentHost = false, string? Restart = null, IReadOnlyList<RegistryValue>? Registry = null,
+    bool Activate = false, int? Unset = null);
 
 /// <summary>One registry value a Windows tweak writes.</summary>
 /// <param name="Path">The key, as PowerShell names it: <c>HKCU:\Software\…</c>.</param>

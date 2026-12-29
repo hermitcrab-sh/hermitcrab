@@ -38,7 +38,7 @@ public sealed class TweakCatalogTests
     [TestMethod]
     public void Every_macos_tweak_is_one_plain_defaults_write()
     {
-        var set = new Regex("""^defaults( -currentHost)? write [\w.-]+ "[^"$`\\]+" -(bool|int|float|string) "[^"$`\\]*"( && \{ killall [A-Za-z]+ 2>/dev/null \|\| true; })?$""");
+        var set = new Regex($$"""^defaults( -currentHost)? write [\w.-]+ "[^"$`\\]+" -(bool|int|float|string) "[^"$`\\]*"( && \{ (killall [A-Za-z]+ 2>/dev/null \|\| true|{{Regex.Escape(SettingUndo.ActivateScript)}}); })?$""");
         var check = new Regex("""^defaults( -currentHost)? read [\w.-]+ "[^"$`\\]+" 2>/dev/null \| grep -qxF "[^"$`\\]*"$""");
 
         Mac.Should().OnlyContain(t => set.IsMatch(t.Set) && check.IsMatch(t.Check));
@@ -155,28 +155,51 @@ public sealed class TweakCatalogTests
             .And.OnlyContain(t => t.Description.Contains("Needs Windows 11 25H2", StringComparison.Ordinal));
 
     /// <summary>The value each choice writes, in the order the picker lists them: the positions of the slider in System
-    /// Settings › Keyboard (in steps of 15 ms) from the sources the pull request that added them lists, then one step past
-    /// its end, named as beyond Settings. The default is what macOS uses while the key isn't set.</summary>
+    /// Settings › Keyboard from the sources the pull request that added them lists, then one step past its end, named as
+    /// beyond Settings. A unit is 1/60 s, as measured on macOS 26.6 and 27 (2 repeats every 33 ms, 25 waits 417 ms). The
+    /// default is what macOS acts on while the key isn't set, 83 ms and 500 ms, which no choice gives, so it's named by
+    /// its time; Undo writes it, activated, before it deletes the key.</summary>
     [TestMethod]
-    [DataRow("KeyRepeat", "Slow=120;Medium=30;Standard=6;Fast=2;Faster than Settings=1")]
-    [DataRow("InitialKeyRepeat", "Long=120;Medium=68;Standard=25;Short=15;Shorter than Settings=10")]
-    public void A_macos_keyboard_setting_writes_the_value_of_each_slider_position(string key, string written)
+    [DataRow("KeyRepeat", "Slow=120;Medium=30;Standard=6;Fast=2;Faster than Settings=1", "Slow (2000 ms);Medium (500 ms);Standard (100 ms);Fast (33 ms);Faster than Settings (17 ms)", 5, "83 ms")]
+    [DataRow("InitialKeyRepeat", "Long=120;Medium=68;Standard=25;Short=15;Shorter than Settings=10", "Long (2000 ms);Medium (1133 ms);Standard (417 ms);Short (250 ms);Shorter than Settings (167 ms)", 30, "500 ms")]
+    public void A_macos_keyboard_setting_writes_the_value_of_each_slider_position(string key, string written, string titles, int unset, string fallback)
     {
         var slot = $"NSGlobalDomain.{key}";
         var setting = Mac.Where(t => t.Undo!.Slot == slot).ToList();
 
         setting.Select(t => $"{t.Choice}={Written(t)}").Should().Equal(written.Split(';'), "the choices keep the slider's order");
-        setting.Should().OnlyContain(t => t.DefaultChoice == "Standard" && t.Category == "Keyboard");
+        setting.Select(t => t.Title.Split(" · ")[1]).Should().Equal(titles.Split(';'));
+        setting.Should().OnlyContain(t => t.DefaultChoice == fallback && t.Category == "Keyboard" && t.Version == 2);
         foreach (var choice in setting)
         {
             var value = Written(choice);
-            choice.Undo.Should().Be(new TweakUndo(slot, "NSGlobalDomain", key), "Undo writes back or deletes this one key, restarting nothing");
+            choice.Undo.Should().Be(new TweakUndo(slot, "NSGlobalDomain", key, Activate: true, Unset: unset),
+                "Undo writes back or deletes this one key, restarting nothing, and activates it");
             choice.Check.Should().Be($"defaults read NSGlobalDomain \"{key}\" 2>/dev/null | grep -qxF \"{value}\"");
-            choice.Title.Should().Contain($" · {choice.Choice} ({int.Parse(value, CultureInfo.InvariantCulture) * 15} ms)");
+            choice.Set.Should().Be($"defaults write NSGlobalDomain \"{key}\" -int \"{value}\" && {{ {SettingUndo.ActivateScript}; }}");
             choice.Id.Should().MatchRegex("^keyboard-[a-z0-9-]+$");
         }
 
-        string Written(Tweak t) => Regex.Match(t.Set, $"^defaults write NSGlobalDomain \"{key}\" -int \"(\\d+)\"$").Groups[1].Value;
+        string Written(Tweak t) => Regex.Match(t.Set, $"^defaults write NSGlobalDomain \"{key}\" -int \"(\\d+)\" && ").Groups[1].Value;
+    }
+
+    /// <summary>Version 1 of each choice stays as it was published, for the specs that pin it, and version 2 is offered to
+    /// them: it saves the same value first, so the move keeps Undo.</summary>
+    [TestMethod]
+    public void Every_key_repeat_choice_keeps_version_1_and_offers_version_2_to_a_spec_that_pins_it()
+    {
+        var choices = Mac.Where(t => t.Undo!.Activate).ToList();
+        choices.Should().HaveCount(10);
+        foreach (var choice in choices)
+        {
+            var first = LibraryLoader.BuiltIn.Settings.Single(t => t.Ref == new LibraryRef(choice.Id, 1));
+            first.Set.Should().MatchRegex("^defaults write NSGlobalDomain \"\\w+\" -int \"\\d+\"$", "version 1 is as published");
+            first.Undo!.Activate.Should().BeFalse();
+
+            var pinned = new SpecItem(choice.Id, ItemKind.Setting) { Check = first.Check, Tweak = choice.Id, TweakVersion = 1, Os = [TargetOs.MacOS] };
+            TweakCatalog.ForSetting(pinned, TargetOs.MacOS).Should().Be(first);
+            TweakCatalog.Newer(pinned).Should().Be(choice);
+        }
     }
 
     [TestMethod]
@@ -185,7 +208,7 @@ public sealed class TweakCatalogTests
         var choices = Mac.Where(t => t.DefaultChoice is not null).ToList();
 
         choices.Select(t => t.Undo!.Slot).Distinct().Should().BeEquivalentTo("NSGlobalDomain.KeyRepeat", "NSGlobalDomain.InitialKeyRepeat");
-        choices.Should().OnlyContain(t => t.Description.Contains("from the next sign-in", StringComparison.Ordinal));
+        choices.Should().OnlyContain(t => t.Description.Contains("Applies right away.", StringComparison.Ordinal) && !t.Description.Contains("sign-in", StringComparison.Ordinal));
         var rate = choices.Where(t => t.Undo!.Key == "KeyRepeat").ToList();
         rate.Should().OnlyContain(t => t.Description.Contains("see Key held down behavior", StringComparison.Ordinal));
         Mac.Should().ContainSingle(t => t.Title.StartsWith("Key held down behavior", StringComparison.Ordinal) && t.Undo!.Key == "ApplePressAndHoldEnabled",
@@ -203,24 +226,49 @@ public sealed class TweakCatalogTests
         Mac.Where(t => t.Undo!.Slot == slot).Should().HaveCount(5).And.OnlyContain(t => TweakCatalog.Matches(t, query));
 
     /// <summary>Undo puts back what the script saved, even a slider position the library doesn't offer, and takes the key
-    /// out when it wasn't set (a fresh Mac) or nothing was saved, so macOS goes back to its own default.</summary>
+    /// out when it wasn't set (a fresh Mac) or nothing was saved, so macOS goes back to its own default. Version 1 of a
+    /// choice, which a spec may still pin, does only that: the value applies from the next sign-in.</summary>
     [TestMethod]
     [DataRow("absent\n", "defaults delete NSGlobalDomain KeyRepeat")]
     [DataRow("integer\n12\n", "defaults write NSGlobalDomain KeyRepeat -int 12")]
     [DataRow(null, "defaults delete NSGlobalDomain KeyRepeat")]
     public async Task Undoing_a_key_repeat_choice_puts_back_what_was_there(string? saved, string command)
     {
-        var fast = Mac.Single(t => t.Id == "keyboard-key-repeat-rate-fast");
+        var plan = await PlanUndo(saved, version: 1);
+
+        plan.Shown.Select(c => c.Display).Should().Equal(command);
+        plan.Notes.Should().NotContain(n => n.Contains("signed in", StringComparison.Ordinal));
+    }
+
+    /// <summary>Version 2 activates what Undo puts back, as its set does, when the account at the Mac's screen runs it.
+    /// Deleting the key and activating leaves the keyboard as it was (macOS 26.6), so a key that wasn't set gets macOS's
+    /// own value written and activated first, then is deleted: live at macOS's default, and not set.</summary>
+    [TestMethod]
+    [DataRow("absent\n", "defaults write NSGlobalDomain KeyRepeat -int 5|activate|defaults delete NSGlobalDomain KeyRepeat")]
+    [DataRow("integer\n12\n", "defaults write NSGlobalDomain KeyRepeat -int 12|activate")]
+    [DataRow(null, "defaults write NSGlobalDomain KeyRepeat -int 5|activate|defaults delete NSGlobalDomain KeyRepeat")]
+    public async Task Undoing_version_2_makes_what_it_puts_back_live(string? saved, string commands)
+    {
+        var plan = await PlanUndo(saved, version: 2);
+
+        var activate = $"sh -c '{SettingUndo.ActivateScript.Replace("'", "'\\''", StringComparison.Ordinal)}'";
+        plan.Shown.Select(c => c.Display).Should().Equal(commands.Split('|').Select(c => c == "activate" ? activate : c));
+        plan.Commands.Where(c => c.Program == "sh").Should().ContainSingle().Which.Arguments.Should().Equal("-c", SettingUndo.ActivateScript);
+        plan.Restart.Should().BeNull();
+        plan.Notes.Should().Contain("It applies at once when this account is the one signed in at the Mac's screen, as setting it did; otherwise at this account's next sign-in.");
+    }
+
+    private static async Task<UndoPlan> PlanUndo(string? saved, int version)
+    {
+        var fast = LibraryLoader.BuiltIn.Settings.Single(t => t.Ref == new LibraryRef("keyboard-key-repeat-rate-fast", version));
         var transport = new FakeTransport();
         if (saved is not null)
         {
             transport.WithFile("/Users/tester/Library/Application Support/HermitCrab/undo/NSGlobalDomain.KeyRepeat", saved);
         }
 
-        var item = new CatalogItem(new SpecItem(fast.Id, ItemKind.Setting) { Check = fast.Check, Tweak = fast.Id }, null) { InSpec = true };
-        var plan = await SettingUndo.PlanAsync(transport, transport.Target, item);
-
-        plan!.Shown.Select(c => c.Display).Should().Equal(command);
+        var item = new CatalogItem(new SpecItem(fast.Id, ItemKind.Setting) { Check = fast.Check, Tweak = fast.Id, TweakVersion = version }, null) { InSpec = true };
+        return (await SettingUndo.PlanAsync(transport, transport.Target, item))!;
     }
 
     /// <summary>The picker gives a local setting's advice two lines in an 80-column terminal.</summary>
@@ -278,7 +326,8 @@ public sealed class TweakCatalogTests
         }
     }
 
-    /// <summary>Undo writes back the key the tweak's own set writes, and restarts the app it restarts.</summary>
+    /// <summary>Undo writes back the key the tweak's own set writes, and restarts the app it restarts, or activates the
+    /// value as its set does.</summary>
     [TestMethod]
     public void Every_macos_tweak_has_undo_data_for_the_key_its_set_writes()
     {
@@ -298,42 +347,94 @@ public sealed class TweakCatalogTests
                 tweak.Set.Should().NotContain("killall", tweak.Id);
             }
 
+            if (undo.Activate)
+            {
+                undo.Restart.Should().BeNull(tweak.Id);
+                tweak.Set.Should().EndWith($" && {{ {SettingUndo.ActivateScript}; }}", tweak.Id);
+            }
+            else
+            {
+                tweak.Set.Should().NotContain("activateSettings", tweak.Id);
+                undo.Unset.Should().BeNull(tweak.Id);
+            }
+
             undo.Slot.Should().MatchRegex("^[A-Za-z0-9._-]+$", "it names a file");
         }
     }
 
     /// <summary>With nobody logged in at the desktop there's no Finder or Dock, and killall exits 1: the value is written
-    /// all the same, so the setting's script must succeed. A write that fails still fails it, and restarts nothing.
-    /// Every set runs here as the setting's chezmoi script runs it (<c>set -e</c>), with <c>defaults</c> and <c>killall</c>
-    /// stood in for by shell functions, so nothing on this machine changes.</summary>
+    /// all the same, so the setting's script must succeed. A write that fails still fails it, and restarts nothing. A
+    /// keyboard setting is activated only when the account at the Mac's screen is the one running it, and an
+    /// activateSettings that fails doesn't fail it either. Every set runs here as the setting's chezmoi script runs it
+    /// (<c>set -e</c>), with <c>defaults</c>, <c>killall</c>, <c>stat</c>, <c>id</c> and activateSettings stood in for by
+    /// shell functions, so nothing on this machine changes.</summary>
     [TestMethod]
     [OSCondition(OperatingSystems.Linux | OperatingSystems.OSX)]
     public async Task No_macos_tweak_fails_because_the_app_it_restarts_isnt_running()
     {
-        var script = new StringBuilder("""
+        var script = new StringBuilder($$"""
             defaults() { return $write; }
             killall() { echo killall >> "$log"; echo "No matching processes belonging to you were found" >&2; return 1; }
+            {{StandIns}}
 
             """);
         foreach (var tweak in Mac)
         {
-            foreach (var write in (int[])[0, 1])
+            foreach (var (write, console) in (ValueTuple<int, string>[])[(0, "me"), (0, "someone"), (1, "me")])
             {
-                script.Append($"write={write}; log=$(mktemp); (set -e\n{tweak.Set}\n); echo \"{tweak.Id} {write} $? $(wc -l < \"$log\" | tr -d ' ')\"; rm -f \"$log\"\n");
+                script.Append($"write={write}; console={console}; fails=1; log=$(mktemp); (set -e\n{StandingIn(tweak.Set)}\n); "
+                    + $"echo \"{tweak.Id} {write} {console} $? $(grep -c killall \"$log\") $(grep -c activate \"$log\")\"; rm -f \"$log\"\n");
             }
         }
 
+        script.ToString().Should().NotContain(SettingUndo.ActivateSettings, "the real one never runs here");
         var run = await CliRunner.RunAsync("/bin/sh", null, ["-s"], timeout: TimeSpan.FromSeconds(30), stdin: script.ToString());
 
         run.Ok.Should().BeTrue(run.Stderr);
         var results = run.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split(' ')).ToList();
-        results.Should().HaveCount(Mac.Count * 2);
+        results.Should().HaveCount(Mac.Count * 3);
+        Mac.Count(t => t.Undo!.Activate).Should().Be(10, "both keyboard settings' choices activate");
         foreach (var tweak in Mac)
         {
             var restarts = tweak.Undo?.Restart is null ? "0" : "1";
-            results.Should().ContainEquivalentOf((string[])[tweak.Id, "0", "0", restarts], "{0} is written, and its restart is tried", tweak.Id);
-            results.Should().Contain(r => r[0] == tweak.Id && r[1] == "1" && r[2] != "0" && r[3] == "0", "{0}'s failed write fails it, restarting nothing", tweak.Id);
+            var activates = tweak.Undo!.Activate ? "1" : "0";
+            results.Should().ContainEquivalentOf((string[])[tweak.Id, "0", "me", "0", restarts, activates], "{0} is written, and its restart or activation is tried", tweak.Id);
+            results.Should().ContainEquivalentOf((string[])[tweak.Id, "0", "someone", "0", restarts, "0"], "{0} activates nothing for another account", tweak.Id);
+            results.Should().Contain(r => r[0] == tweak.Id && r[1] == "1" && r[3] != "0" && r[4] == "0" && r[5] == "0", "{0}'s failed write fails it, restarting nothing", tweak.Id);
         }
+    }
+
+    // stat and id answer only the questions ActivateScript asks: who is at the screen ($console) and who runs it (me).
+    private const string StandIns = """
+        stat() { [ "$*" = "-f %Su /dev/console" ] && echo "$console"; }
+        id() { [ "$*" = "-un" ] && echo me; }
+        activate_settings() { echo "activate $*" >> "$log"; return $fails; }
+        """;
+
+    private static string StandingIn(string command) => command.Replace(SettingUndo.ActivateSettings, "activate_settings", StringComparison.Ordinal);
+
+    /// <summary>The line a keyboard setting's set and its Undo end with: activateSettings -u runs only when the account at
+    /// the Mac's screen runs it (activating another account's values changes the keyboard of whoever is at the screen),
+    /// and nothing it does, or its absence, makes the command fail.</summary>
+    [TestMethod]
+    [OSCondition(OperatingSystems.Linux | OperatingSystems.OSX)]
+    [DataRow("me", 0, false, "activate -u")]
+    [DataRow("me", 1, false, "activate -u")]
+    [DataRow("someone", 0, false, "")]
+    [DataRow("root", 0, false, "")]
+    [DataRow("", 0, false, "")]
+    [DataRow("me", 0, true, "")]
+    public async Task Activating_runs_only_for_the_account_at_the_screen_and_never_fails(string console, int fails, bool missing, string ran)
+    {
+        var line = missing
+            ? SettingUndo.ActivateScript.Replace(SettingUndo.ActivateSettings, "/nonexistent/activateSettings", StringComparison.Ordinal)
+            : StandingIn(SettingUndo.ActivateScript);
+        line.Should().NotContain(SettingUndo.ActivateSettings);
+        var script = $"{StandIns}\nconsole='{console}'; fails={fails}; log=$(mktemp)\n(set -e\n{line}\n); echo \"exit $?\"; cat \"$log\"; rm -f \"$log\"\n";
+
+        var run = await CliRunner.RunAsync("/bin/sh", null, ["-s"], timeout: TimeSpan.FromSeconds(10), stdin: script);
+
+        run.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().Equal(ran == "" ? ["exit 0"] : ["exit 0", ran]);
     }
 
     [TestMethod]
