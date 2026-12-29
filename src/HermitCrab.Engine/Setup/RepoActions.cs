@@ -599,9 +599,13 @@ public sealed partial class RepoActions(Workspace workspace)
                     return new SetupResult($"{script} already exists, and {user.Id} in {SpecLoader.FileName} uses it. Nothing was written. Remove {user.Id} first, or give this setting a different id.");
                 }
 
+                // HermitCrab's wrapper around another command may be an earlier one of this setting; anything else was
+                // changed, or is the person's own.
                 if (!IsLibraryScript(existing) && !IsScriptFor(SettingCommand(set!, fromLibrary), existing))
                 {
-                    return new SetupResult($"{script} already exists, and it isn't {(fromLibrary is not null ? $"the script HermitCrab writes for {fromLibrary.Id}" : "the script HermitCrab writes for this set command")}: it was changed, or it's your own. Nothing was written. Delete or rename it if nothing needs it, then add this again.");
+                    return new SetupResult(IsSettingScriptFile(script, existing)
+                        ? $"{script} already exists, and it runs a different command from the one you're adding. It may be from an earlier version of this setting. Nothing was written. Delete or rename it if nothing needs it, then add this again."
+                        : $"{script} already exists, and it isn't {(fromLibrary is not null ? $"the script HermitCrab writes for {fromLibrary.Id}" : "the script HermitCrab writes for this set command")}: it was changed, or it's your own. Nothing was written. Delete or rename it if nothing needs it, then add this again.");
                 }
 
                 replaced = true;

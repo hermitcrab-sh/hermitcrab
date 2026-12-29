@@ -4,6 +4,7 @@ using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Fix;
 using HermitCrab.Engine.Fonts;
+using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Spec;
@@ -118,7 +119,7 @@ public sealed partial class RepoActions
 
         string? settingScript = null;
         if (item.Kind == ItemKind.Setting
-            && await ReadScriptOnRemoveAsync(item.Item, remaining, path => Context.Transport.ReadFileAsync(RepoPath(path), ct)).ConfigureAwait(false) is { } fate)
+            && await ReadScriptOnRemoveAsync(item.Item, remaining, path => Context.Transport.ReadFileAsync(RepoPath(path), ct), InUse).ConfigureAwait(false) is { } fate)
         {
             var scriptFile = RepoPath(ChezmoiScript.ApplyPath(fate.Script));
             if (fate.Goes && asked is not null && (!asked.Goes || asked.Seen != fate.Seen))
@@ -217,14 +218,18 @@ public sealed partial class RepoActions
 
     /// <summary>What removing <paramref name="setting"/> does with the chezmoi script its <c>apply</c> names, given the
     /// spec's <paramref name="others"/> and what the script holds (<paramref name="text"/>, null when the repo hasn't got
-    /// it): it goes too when it's where HermitCrab writes that setting's script, no other item names it, and it holds what
-    /// HermitCrab writes for a setting (<see cref="IsSettingScriptFile"/>, as the load warning goes by), since chezmoi
-    /// would otherwise go on running it on every machine that hasn't yet. <paramref name="text"/> matters only then: a
-    /// shared script, or one elsewhere, stays whatever it holds. Null for a setting with no script.</summary>
-    public static SettingScriptFate? ScriptOnRemove(SpecItem setting, IEnumerable<SpecItem> others, string? text)
+    /// it): it goes too when it's where HermitCrab writes that setting's script, no other item names it, and it holds
+    /// exactly what HermitCrab writes for it, since chezmoi would otherwise go on running it on every machine that hasn't
+    /// yet. For a setting from the library (it has a <c>tweak</c>) that's exactly a published library setting's script
+    /// (<see cref="IsLibraryScript(string, LibraryFile)"/>), so an edited command in it keeps it. For one with a set
+    /// command of its own, whose command isn't recorded, it's HermitCrab's wrapper around any command
+    /// (<see cref="IsSettingScriptFile"/>, as the load warning goes by). <paramref name="text"/> matters only then: a
+    /// shared script, or one elsewhere, stays whatever it holds. <paramref name="library"/> is the one in use, the current
+    /// one when null. Null for a setting with no script.</summary>
+    public static SettingScriptFate? ScriptOnRemove(SpecItem setting, IEnumerable<SpecItem> others, string? text, LibraryFile? library = null)
     {
         var fate = Unread(setting, others);
-        return fate is { Goes: true } ? Read(fate, text) : fate;
+        return fate is { Goes: true } ? Read(setting, fate, text, library ?? LibraryLoader.Current) : fate;
     }
 
     /// <summary><see cref="ScriptOnRemove"/> for <paramref name="item"/> as the repo is now: what the remove question
@@ -233,12 +238,13 @@ public sealed partial class RepoActions
     {
         var context = workspace.Context;
         return ReadScriptOnRemoveAsync(item.Item, workspace.AllItems.Where(i => i.InSpec && !ReferenceEquals(i, item)).Select(i => i.Item),
-            path => context.Transport.ReadFileAsync(BackendResults.Combine(context.SourceDirectory, path, context.Target), ct));
+            path => context.Transport.ReadFileAsync(BackendResults.Combine(context.SourceDirectory, path, context.Target), ct), LibraryLoader.Current);
     }
 
     // ScriptOnRemove, reading the script only when what it holds decides it: where HermitCrab writes it and no other item
     // names it. A script that can't be read stays, since what it holds isn't known.
-    private static async Task<SettingScriptFate?> ReadScriptOnRemoveAsync(SpecItem setting, IEnumerable<SpecItem> others, Func<string, Task<string?>> read)
+    private static async Task<SettingScriptFate?> ReadScriptOnRemoveAsync(SpecItem setting, IEnumerable<SpecItem> others, Func<string, Task<string?>> read,
+        LibraryFile library)
     {
         var fate = Unread(setting, others);
         if (fate is not { Goes: true })
@@ -248,7 +254,7 @@ public sealed partial class RepoActions
 
         try
         {
-            return Read(fate, await read(ChezmoiScript.ApplyPath(fate.Script)).ConfigureAwait(false));
+            return Read(setting, fate, await read(ChezmoiScript.ApplyPath(fate.Script)).ConfigureAwait(false), library);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -273,9 +279,10 @@ public sealed partial class RepoActions
         return new SettingScriptFate(script, ours && users.Count == 0, users);
     }
 
-    private static SettingScriptFate Read(SettingScriptFate fate, string? text) =>
+    private static SettingScriptFate Read(SpecItem setting, SettingScriptFate fate, string? text, LibraryFile library) =>
         text is null ? fate with { Goes = false, Missing = true }
-        : !IsSettingScriptFile(ChezmoiScript.ApplyPath(fate.Script), text) ? fate with { Goes = false, Changed = true }
+        : !(setting.Tweak is not null ? IsLibraryScript(text, library) : IsSettingScriptFile(ChezmoiScript.ApplyPath(fate.Script), text))
+            ? fate with { Goes = false, Changed = true }
         : fate with { Seen = text };
 
     /// <summary>Why a script that doesn't go with its setting stays, in a sentence or two; null when it goes, or the repo

@@ -2164,20 +2164,23 @@ things, and HermitCrab keeps them apart:
   (`.chezmoiscripts/run_onchange_<id>.sh.tmpl`, or `.ps1.tmpl` for a Windows setting), in the same write as the spec, so
   chezmoi stops running it on machines that haven't run it yet. That's so for another OS's setting too, and for the
   removal offered after an Undo. The setting's value stays as it is on every machine. The script goes only when it
-  holds exactly what HermitCrab writes for a setting. A script you changed or wrote yourself stays, and chezmoi still
-  runs it. So does one another item also names, one at a path HermitCrab doesn't write, and one that can't be read. A
-  path is the same script however it's written, with a leading `./` or with backslashes. The question before the yes
-  says whether the script goes, and why it stays. If the script changes after the question, it stays.
-- **One limit.** For a setting with a set command of your own, HermitCrab's script is its wrapper around that command.
-  If you edit only the command inside the wrapper, the script still looks like one HermitCrab wrote, so Remove can't
-  tell and deletes it with the setting. Commit your edit first, and git keeps it.
+  holds exactly what HermitCrab writes for that setting. For a setting from the library, that's the script of one of
+  its published versions, so an edited command in it keeps it. A script you changed or wrote yourself stays, and
+  chezmoi still runs it. So does one another item also names, one at a path HermitCrab doesn't write, and one that
+  can't be read. A path is the same script however it's written, with a leading `./` or with backslashes. The question
+  before the yes says whether the script goes, and why it stays. If the script changes after the question, it stays.
+- **One limit, for a setting with a set command of your own.** HermitCrab doesn't record that command, so it knows
+  only its wrapper around it. If you edit only the command inside the wrapper, Remove can't tell, and deletes the
+  script with the setting. Commit your edit first, and git keeps it. Settings from the library don't have this limit.
 - **A setting taken out of `hermitcrab.yaml` by hand** leaves its script, and chezmoi still runs it. Loading the repo
   warns about it, beside the other spec repo warnings (`L` shows them in the Log), and deletes nothing. A script counts
   only when it holds exactly what HermitCrab writes for a setting, whatever the file is called; package, toolchain, mise,
   font and folder scripts, and your own, never do. Delete the file, or add the setting again. Adding replaces a script
   no item names only when nothing of yours is in it: exactly the script HermitCrab writes for a library setting (any
   published version, OS or choice), or exactly the script it writes for the set command you're adding, on any OS. The
-  result says so. A script an item names, or any other script, is kept, and the add is refused with the reason.
+  result says so. Any other script is kept, and the add is refused with the reason: an item uses it, it runs a
+  different command from the one you're adding (maybe an earlier version of the setting), or it was changed or is your
+  own.
 - **Uninstalling** is a person's explicit choice, for one item at a time, from the TUI's Enter menu on a package or
   toolchain HermitCrab has seen installed. Apply, fix, setup and sync never uninstall these items automatically.
 - **Windows app cleanup** has a collapsed group in Status Items and a **Cleanup** tab. Space toggles the same

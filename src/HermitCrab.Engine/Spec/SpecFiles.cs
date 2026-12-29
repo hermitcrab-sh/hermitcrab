@@ -129,11 +129,15 @@ public static partial class SpecFiles
         candidates.Add(new SpecFile(SpecFileGroup.Scripts, WindowsFolders.SourcePath, os == TargetOs.Windows, "Windows"));
         candidates.AddRange(RepoFonts.Oses.Select(o => new SpecFile(SpecFileGroup.Scripts, RepoFonts.SourcePath(o), os == o, RuntimeCatalog.DisplayOs(o))));
 
-        foreach (var setting in workspace.Items.Select(i => i.Item).Where(i => i is { Kind: ItemKind.Setting, Apply: { } apply } && apply.StartsWith(".chezmoiscripts/", StringComparison.Ordinal)))
+        // A script is named as the repo names it, however the spec spells it (ChezmoiScript.ApplyPath).
+        foreach (var (setting, script) in workspace.Items.Select(i => i.Item)
+            .Where(i => i is { Kind: ItemKind.Setting, Apply: not null })
+            .Select(i => (Setting: i, Script: ChezmoiScript.ApplyPath(i.Apply!)))
+            .Where(s => s.Script.StartsWith(".chezmoiscripts/", StringComparison.Ordinal)))
         {
-            var forOs = setting.Apply!.Contains(".ps1", StringComparison.Ordinal) ? TargetOs.Windows : (TargetOs?)null;
+            var forOs = script.Contains(".ps1", StringComparison.Ordinal) ? TargetOs.Windows : (TargetOs?)null;
             var applies = setting.AppliesTo(os) && setting.AppliesToProfile(profile) && (forOs == TargetOs.Windows) == (os == TargetOs.Windows);
-            candidates.Add(new SpecFile(SpecFileGroup.Scripts, setting.Apply, applies, $"{setting.Id} · {SettingFor(setting)}") { Profiles = setting.Profiles });
+            candidates.Add(new SpecFile(SpecFileGroup.Scripts, script, applies, $"{setting.Id} · {SettingFor(setting)}") { Profiles = setting.Profiles });
         }
 
         // Every machine's fleet file: this one's, and the others' as git knows them (committed or not).
@@ -296,7 +300,7 @@ public static partial class SpecFiles
                     ? [.. Enumerable.Range(tool.FirstLine + 1, tool.EndLine - tool.FirstLine)]
                     : [];
 
-            case SpecFileGroup.Scripts when item.Item is { Kind: ItemKind.Setting, Apply: { } apply } && apply == file.Path:
+            case SpecFileGroup.Scripts when item.Item is { Kind: ItemKind.Setting, Apply: { } apply } && ChezmoiScript.SameScript(apply, file.Path):
                 return [.. Enumerable.Range(1, lines.Length - (lines[^1].Length == 0 ? 1 : 0))];
 
             default:

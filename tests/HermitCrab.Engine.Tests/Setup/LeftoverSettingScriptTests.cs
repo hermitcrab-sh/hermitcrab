@@ -76,6 +76,39 @@ public sealed class LeftoverSettingScriptTests
         transport.Calls.Should().BeEmpty("nothing on the machine changes");
     }
 
+    /// <summary>A library setting's script goes only when it's exactly a published version's: an edited command inside
+    /// HermitCrab's wrapper keeps it, since the library says what the command was.</summary>
+    [TestMethod]
+    public async Task A_library_settings_script_with_its_command_edited_stays()
+    {
+        var transport = Mac();
+        await AddDragLockAsync(transport);
+        var edited = LibraryScript(Newest, TargetOs.MacOS).Replace("-bool \"true\"", "-bool \"false\"", StringComparison.Ordinal);
+        edited.Should().NotBe(LibraryScript(Newest, TargetOs.MacOS), "the test's replace has to have had something to replace");
+        RepoActions.IsSettingScript(edited, TargetOs.MacOS).Should().BeTrue("it's still HermitCrab's wrapper, so only the library check keeps it");
+        transport.WithFile(RepoScript(DragLock), edited);
+
+        var removed = await Actions(transport).RemoveAsync(InSpec(transport, DragLock));
+
+        removed.Summary.Should().Be($"Removed {DragLock} from hermitcrab.yaml. The setting stays as it is on this machine. Its script .chezmoiscripts/run_onchange_{DragLock}.sh.tmpl "
+            + "stays in the repo: it isn't one HermitCrab writes, so it was changed or it's your own. chezmoi still runs it on machines that haven't run it yet.");
+        transport.Files[RepoScript(DragLock)].Should().Be(edited);
+        transport.Files[Spec].Should().Be("items: []\n");
+    }
+
+    [TestMethod]
+    public async Task An_older_versions_untouched_script_still_goes()
+    {
+        const string apply = $".chezmoiscripts/run_onchange_{DragLock}.sh.tmpl";
+        var transport = Mac(Setting("items: []\n", DragLock, Oldest.Check, TargetOs.MacOS, apply, Oldest.Ref.ToString()))
+            .WithFile(RepoScript(DragLock), LibraryScript(Oldest, TargetOs.MacOS));
+
+        var removed = await Actions(transport).RemoveAsync(InSpec(transport, DragLock));
+
+        removed.Summary.Should().Contain($"Also took out its script {apply},");
+        transport.Files.Should().NotContainKey(RepoScript(DragLock));
+    }
+
     [TestMethod]
     public async Task A_script_another_item_names_stays_for_it()
     {
@@ -365,10 +398,17 @@ public sealed class LeftoverSettingScriptTests
 
         var again = await AddDragLockAsync(transport);
 
-        again.Problem.Should().Be($".chezmoiscripts/run_onchange_{DragLock}.sh.tmpl already exists, and it isn't the script HermitCrab writes for {DragLock}: "
-            + "it was changed, or it's your own. Nothing was written. Delete or rename it if nothing needs it, then add this again.");
+        again.Problem.Should().Be($".chezmoiscripts/run_onchange_{DragLock}.sh.tmpl already exists, and it runs a different command from the one you're adding. "
+            + "It may be from an earlier version of this setting. Nothing was written. Delete or rename it if nothing needs it, then add this again.");
         transport.Files[RepoScript(DragLock)].Should().Be(changed);
         transport.Files[Spec].Should().Be("items: []\n");
+
+        // Lines after HermitCrab's wrapper make it a script of the person's.
+        var added = LibraryScript(Oldest, TargetOs.MacOS) + "echo mine\n";
+        transport.WithFile(RepoScript(DragLock), added);
+        (await AddDragLockAsync(transport)).Problem.Should().Be($".chezmoiscripts/run_onchange_{DragLock}.sh.tmpl already exists, and it isn't the script HermitCrab writes for {DragLock}: "
+            + "it was changed, or it's your own. Nothing was written. Delete or rename it if nothing needs it, then add this again.");
+        transport.Files[RepoScript(DragLock)].Should().Be(added);
     }
 
     [TestMethod]
@@ -392,13 +432,17 @@ public sealed class LeftoverSettingScriptTests
         replaced.Summary.Should().EndWith("It replaced the old .chezmoiscripts/run_onchange_dock.sh.tmpl, which no item used.");
         same.Files[RepoScript("dock")].Should().Be(RepoActions.SetScript("defaults write x new", TargetOs.MacOS));
 
-        // HermitCrab's wrapper with the command inside edited, or the person's own: either may hold their changes.
-        foreach (var kept in new[] { RepoActions.SetScript("defaults write x old\ndefaults write x more", TargetOs.MacOS), "#!/bin/sh\ndefaults write x mine\n" })
+        // HermitCrab's wrapper around another command, maybe an earlier one, or the person's own: either may hold their changes.
+        foreach (var (kept, why) in new[]
+        {
+            (RepoActions.SetScript("defaults write x old\ndefaults write x more", TargetOs.MacOS),
+                "it runs a different command from the one you're adding. It may be from an earlier version of this setting."),
+            ("#!/bin/sh\ndefaults write x mine\n", "it isn't the script HermitCrab writes for this set command: it was changed, or it's your own."),
+        })
         {
             var transport = Mac().WithFile(RepoScript("dock"), kept);
             (await Actions(transport).AddItemAsync(ItemKind.Setting, "dock", null, "true", "defaults write x new")).Problem.Should().Be(
-                ".chezmoiscripts/run_onchange_dock.sh.tmpl already exists, and it isn't the script HermitCrab writes for this set command: it was changed, or it's your own. "
-                + "Nothing was written. Delete or rename it if nothing needs it, then add this again.");
+                $".chezmoiscripts/run_onchange_dock.sh.tmpl already exists, and {why} Nothing was written. Delete or rename it if nothing needs it, then add this again.");
             transport.Files[RepoScript("dock")].Should().Be(kept);
             transport.Files[Spec].Should().Be("items: []\n");
         }
@@ -479,6 +523,15 @@ public sealed class LeftoverSettingScriptTests
             $"Keeping .chezmoiscripts/run_onchange_{newest.Id}.ps1.tmpl. It's already there, and it isn't the script HermitCrab writes for {newest.Id}: "
             + "it was changed, or it's your own. Nothing was written. Delete or rename it if nothing needs it, then save again.");
         changed.Files.Keys.Should().Equal(script);
+
+        // HermitCrab's wrapper around a command no published version runs.
+        var other = new FakeTransport();
+        other.Target = transport.Target;
+        other.WithFile(script, RepoActions.SetScript("Set-ItemProperty a b 1", TargetOs.Windows));
+        (await Actions(other).SaveWindowsSettingsAsync([new WindowsChoice(newest.Ref, newest.Title)])).Problem.Should().Be(
+            $"Keeping .chezmoiscripts/run_onchange_{newest.Id}.ps1.tmpl. It's already there, and it runs a different command from the one HermitCrab writes for {newest.Id}. "
+            + "Nothing was written. Delete or rename it if nothing needs it, then save again.");
+        other.Files.Keys.Should().Equal(script);
 
         // A script a hand-written item names is that item's, whoever wrote it: the refusal names the item.
         var spec = BackendResults.Combine("/repo", SpecLoader.FileName, transport.Target);

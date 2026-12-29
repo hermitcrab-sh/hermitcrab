@@ -1,4 +1,5 @@
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Fix;
 using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Spec;
@@ -270,8 +271,8 @@ public sealed partial class RepoActions
         }
 
         var script = ScriptPath(entry.Id, os);
-        if (entry is not { Stage: null, SetupLaunch: null, Expected: null } || !string.Equals(entry.Apply, script, StringComparison.Ordinal)
-            || spec.Items.Any(i => i != entry && string.Equals(i.Apply, entry.Apply, StringComparison.OrdinalIgnoreCase)))
+        if (entry is not { Stage: null, SetupLaunch: null, Expected: null, Apply: { } apply } || !string.Equals(ChezmoiScript.ApplyPath(apply), script, StringComparison.Ordinal)
+            || spec.Items.Any(i => i != entry && ChezmoiScript.SameScript(i.Apply, apply)))
         {
             return Refuse($"{id} has more than the library gave it (its own script, stage or expected value), so it isn't moved here; edit it by hand.");
         }
@@ -332,7 +333,10 @@ public sealed partial class RepoActions
     /// any setting, any version, any OS, any choice, and on Windows for the profile its condition names. Such a script holds
     /// nothing of the person's, so replacing it loses nothing. Every version stays in the library, so a script an older
     /// version wrote is still known.</summary>
-    private bool IsLibraryScript(string text)
+    private bool IsLibraryScript(string text) => IsLibraryScript(text, InUse);
+
+    /// <summary><see cref="IsLibraryScript(string)"/> against <paramref name="library"/>.</summary>
+    internal static bool IsLibraryScript(string text, LibraryFile library)
     {
         text = RepoSetup.Lf(text);
         if (!OsesOfShape(text).Any())
@@ -341,7 +345,7 @@ public sealed partial class RepoActions
         }
 
         var profile = Unwrap(text, TargetOs.Windows)?.Profile;
-        foreach (var tweak in InUse.Settings.Where(t => t.HasScript))
+        foreach (var tweak in library.Settings.Where(t => t.HasScript))
         {
             var os = tweak.Os switch { "windows" => TargetOs.Windows, "macos" => TargetOs.MacOS, _ => TargetOs.Linux };
             if (SettingScript(tweak, os == TargetOs.Windows && profile is not null ? [profile] : [], os) == text)

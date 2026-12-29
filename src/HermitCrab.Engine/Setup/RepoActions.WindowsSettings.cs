@@ -37,7 +37,7 @@ public sealed partial class RepoActions
         !SharedSetting(item) &&
         item is { Stage: null, SetupWait: false, SetupLaunch: null, Expected: null, Os: [TargetOs.Windows] }
         && item.Profiles.All(Profiles.IsValidName)
-        && (pin.HasScript ? item.Apply == ScriptPath(item.Id, TargetOs.Windows)
+        && (pin.HasScript ? item.Apply is { } apply && ChezmoiScript.ApplyPath(apply) == ScriptPath(item.Id, TargetOs.Windows)
             : pin.ByHand is not null ? item.Apply is null : MachineSetting.Matches(item, TargetOs.Windows));
 
     // What to do about a setting HermitCrab only checks, once it's added.
@@ -162,7 +162,11 @@ public sealed partial class RepoActions
                 {
                     if (!IsLibraryScript(before))
                     {
-                        return new SetupResult($"Keeping {apply}. It's already there, and it isn't the script HermitCrab writes for {next.Id}: it was changed, or it's your own. Nothing was written. Delete or rename it if nothing needs it, then save again.");
+                        // Every published version and choice is recognized, so HermitCrab's wrapper here holds another
+                        // command: a setting of the person's own, or one they edited.
+                        return new SetupResult(IsSettingScriptFile(apply, before)
+                            ? $"Keeping {apply}. It's already there, and it runs a different command from the one HermitCrab writes for {next.Id}. Nothing was written. Delete or rename it if nothing needs it, then save again."
+                            : $"Keeping {apply}. It's already there, and it isn't the script HermitCrab writes for {next.Id}: it was changed, or it's your own. Nothing was written. Delete or rename it if nothing needs it, then save again.");
                     }
 
                     leftovers.Add(apply);
