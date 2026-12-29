@@ -247,6 +247,42 @@ public sealed class FixProgressTests
         caps.IsBusy.Should().BeFalse();
     }
 
+    /// <summary>A setting moved to a newer version (v) checks ok, but its changed script hasn't run here, which chezmoi
+    /// reports as R: f runs it, as the move said it would. With nothing waiting it's in place, and f runs nothing.</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task F_on_a_setting_in_place_runs_its_script_only_while_chezmoi_has_it_waiting(bool waiting)
+    {
+        var rig = await Build();
+        var caps = Item(rig, "caps-to-escape");
+        rig.Backend.Answers["caps-to-escape"] = (ItemState.Ok, "The check exited 0.", null);
+        await rig.Status.CheckAsync([caps]);
+        caps.Group.Should().Be(DisplayGroup.Ok, "the test needs it in place");
+        rig.Transport.Expect(c => c.Arguments.Contains("status"), Results.Ok(waiting ? "MM .zshrc\n R .chezmoiscripts/caps-to-escape.sh\n R .chezmoiscripts/other.sh\n" : " R .chezmoiscripts/other.sh\n"));
+        ChezmoiKnowsTheScripts(rig, ".chezmoiscripts/run_onchange_caps-to-escape.sh\n.chezmoiscripts/run_onchange_other.sh\n");
+        rig.Transport.Expect(IsApply, Results.Ok());
+        var shell = new ShellViewModel(rig.Status, () => { });
+        rig.Status.Select(caps);
+
+        await shell.HandleKeyAsync(KeyPress.Of('f'));
+
+        caps.IsBusy.Should().BeFalse();
+        caps.Group.Should().Be(DisplayGroup.Ok);
+        if (waiting)
+        {
+            rig.Transport.Calls.Where(IsApply).Should().ContainSingle()
+                .Which.Arguments.Should().Contain("/Users/tester/.chezmoiscripts/caps-to-escape.sh").And.NotContain(a => a.Contains("other", StringComparison.Ordinal));
+            caps.Fix!.Stage.Should().Be(FixStage.Fixed);
+        }
+        else
+        {
+            rig.Transport.Calls.Should().NotContain(c => IsApply(c));
+            caps.Fix.Should().Be(new FixProgress(FixStage.CantFix, "Nothing to fix: it's in place."));
+            rig.Status.Message.Should().Be("Nothing to fix: it's in place.");
+        }
+    }
+
     [TestMethod]
     public async Task An_install_that_needs_a_password_says_which_key_fixes_it_in_the_terminal_pane()
     {

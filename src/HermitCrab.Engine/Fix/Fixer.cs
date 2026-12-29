@@ -202,6 +202,31 @@ public sealed class Fixer
         return new FixPlan([.. Merge(actions).OrderBy(a => a.Step)], refused);
     }
 
+    /// <summary>For settings whose check passes: re-run each one's own script that chezmoi has waiting
+    /// (<see cref="Setup.MachineSetup.WaitingAsync"/>), as after moving it to a newer version, whose script changed. One with
+    /// nothing waiting is left out of the plan, unrefused: it's in place. Built-in administrator settings and retired ones
+    /// are never run here, as in <see cref="PlanAsync"/>.</summary>
+    public async Task<FixPlan> PlanWaitingScriptsAsync(IReadOnlyList<ItemResult> results, CheckContext context, CancellationToken ct = default)
+    {
+        var settings = results.Where(r => r.Item.Kind == ItemKind.Setting && !MachineSetting.Matches(r.Item.Item, context.Target.Os)
+            && MachineSetting.Retired(r.Item.Item, context.Target.Os) is null).ToList();
+        if (settings.Count == 0 || context.DisabledBackends.Contains(BackendSwitches.Chezmoi))
+        {
+            return new FixPlan([], []);
+        }
+
+        var waiting = await Setup.MachineSetup.WaitingAsync(context, settings.Select(r => r.Item), ct).ConfigureAwait(false);
+        var scripted = settings.Where(r => waiting.Contains(r.Item)).ToList();
+        var actions = new List<FixAction>();
+        var refused = new List<ItemResult>();
+        if (scripted.Count > 0)
+        {
+            await PlanScriptsAsync(scripted, context, actions, refused, ct).ConfigureAwait(false);
+        }
+
+        return new FixPlan([.. Merge(actions).OrderBy(a => a.Step)], refused);
+    }
+
     /// <summary>What applying the plan would change in the dotfiles, without changing anything:
     /// <c>chezmoi apply --dry-run --verbose</c> over the plan's dotfile targets and mise's config. Script re-runs don't appear in a
     /// dry run (their state is only cleared when the plan is applied), so the plan's own descriptions cover those.</summary>

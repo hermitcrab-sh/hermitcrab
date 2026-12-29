@@ -253,20 +253,49 @@ isn't set; a value no choice names, such as one of the stops not offered, reads 
 accents for a held letter, that letter doesn't repeat at any rate: **Key held down behavior** (`ApplePressAndHoldEnabled`),
 also under Keyboard, turns that off.
 
-**When it takes effect.** `defaults write` only saves the value: macOS reads it at the next sign-in. So version 2 of each
-choice then runs Apple's `activateSettings -u` (in `SystemAdministration.framework`), which applies the account's saved
-keyboard values at once, as System Settings does. It applies them to the keyboard of whoever is signed in at the Mac's
-screen, whichever account runs it, so the script runs it only when that's the account running the script
-(`stat -f %Su /dev/console` is `id -un`). Over SSH, or from an account that isn't the one signed in at the screen, the value
-is saved and applies at that account's next sign-in. The tool is undocumented, so one that's missing or fails leaves the
-value saved, and the setting doesn't fail. Undo does the same after it writes back what was saved. Deleting a key and
-activating leaves the keyboard at the value it had, so for a key that wasn't set Undo first writes macOS's own value (5,
-or 30) and activates it, then deletes the key: the keyboard is at macOS's default at once, and the key isn't set.
-Version 1 of each choice (published before this) writes the value only, and its Undo writes back or deletes only, so
-both apply from the next sign-in. A repo that pins version 1 is offered version 2 (`v` in the item's ↵ menu, as for
-any newer library version), and taking it changes the script, so chezmoi's next apply runs it again and activates
-the value even on a Mac whose saved value already matches. A HermitCrab from before version 2 skips it, since it doesn't
-know `undo`'s `activate` and `unset`, and keeps using version 1.
+**When it takes effect.** `defaults write` only saves the value: macOS reads it at the next sign-in. So the newest
+version of each choice then runs Apple's `activateSettings -u` (in `SystemAdministration.framework`), which applies the
+account's saved keyboard and trackpad values at once, as System Settings does. It applies them to whoever is signed in at
+the Mac's screen, whichever account runs it, so the script runs it only when that's the account running the script
+(`/usr/bin/stat -f %Su /dev/console` is `/usr/bin/id -un`). Both are named by their paths: with Homebrew's coreutils first
+on PATH, a bare `stat` is GNU's, which doesn't read `-f %Su` that way, so activation would never run. Over SSH, or from an
+account that isn't the one signed in at the screen, the value is saved and applies at that account's next sign-in. The
+tool is undocumented, so one that's missing or fails leaves the value saved, and the setting doesn't fail. Undo does the
+same after it writes back what was saved. Deleting a key and activating leaves the value live as it was, so for a key
+that wasn't set Undo first writes macOS's own value (5, or 30) and activates it, then deletes the key: the keyboard is at
+macOS's default at once, and the key isn't set. Version 1 of each choice (published before this) writes the value only,
+and its Undo writes back or deletes only, so both apply from the next sign-in. Version 2 activated by a bare `stat` and
+`id`; version 3 names macOS's own, and is otherwise the same. A repo that pins an earlier version is offered the newest
+(`v` in the item's ↵ menu, as for any newer library version), and taking it changes the script and, if the item's note is
+still the old version's title, the note too (version 1's titles gave the wrong times). Undo always uses the line with the
+paths, whichever version is pinned. A HermitCrab from before version 2 skips versions 2 and 3, since it doesn't know
+`undo`'s `activate` and `unset`, and keeps using version 1.
+
+**A changed script runs again.** A setting's script is a `run_onchange_` script, and a newer version changes it, so
+`chezmoi status` reports it as ` R` until chezmoi runs it here, while its check (the same as before) already passes on a
+Mac whose saved value matches. So `f` on such a setting runs its script although it's in place, and **Set up this
+machine** (`S`, `hermitcrab setup`) applies when a script of one of this machine's spec items is waiting, naming each,
+with nothing else to do; this is what makes a moved setting take effect on another machine that pulls the change. A plain
+`run_` script runs on every apply, so chezmoi always reports it, and it doesn't count: otherwise setup would never again
+have nothing to apply. A setting in place whose script isn't waiting still has nothing to fix, and an item whose script
+chezmoi never ran here isn't counted as drifted for it: a machine set up another way would otherwise show noise.
+
+On macOS the library's Trackpad settings from macos-defaults that `defaults write` only saves are activated the same way,
+from version 2: **Click weight** (`FirstClickThreshold`, Light 0 and Firm 2), **Dragging without drag lock**
+(`Dragging`), **Dragging with drag lock** (`DragLock`) and **Dragging with three finger drag**
+(`TrackpadThreeFingerDrag`), all in `com.apple.AppleMultitouchTrackpad`. `with_activation()` in `tools/update-tweaks.py`
+adds the activation, `unset` and a description to what upstream gives, so a refresh keeps them. Measured on macOS 26.6 in a
+virtual machine, as the HID system's parameters (`HIDParameters` on `IOHIDSystem`, and each HID service's
+`HIDEventServiceProperties`) show them: the write changed nothing live, `activateSettings -u` applied it, deleting the
+key and activating left the new value live, and writing macOS's own value, activating and then deleting the key put it
+back. macOS's own values, which a fresh account stores and the trackpad drivers' defaults give, are 1 for Click weight
+and 0 (off) for the others, an integer except three-finger drag's boolean, so `unset` is `1`, `0` or `false`. The virtual
+machine has no trackpad, so this shows the value reaching the HID system at once, not a finger on a trackpad. Not
+measured: a Bluetooth Magic Trackpad keeps its own copy of most of these in `com.apple.driver.AppleBluetoothMultitouch.trackpad`,
+which these settings don't write, so they may not reach one; drag lock modifies tap dragging, which System Settings turns
+on with it, so **Dragging with drag lock** alone may do nothing without **Dragging without drag lock**; and when System
+Settings turns on three-finger drag it also moves three-finger swipes to four fingers
+(`TrackpadThreeFingerHorizSwipeGesture` and `TrackpadThreeFingerVertSwipeGesture` 0), which this setting doesn't.
 
 **Copilot key** (search "copilot key") is one Windows lets only you change. Its choices are **Right control** and
 **Context menu**, stored per account as `BrandedKeyChoiceType` under `HKCU\Software\Microsoft\Windows\Shell\BrandedKey`.
@@ -608,7 +637,10 @@ got the new version yet shows those items as **check failed** until its library 
 the result both say so. A setting has no such gap, since its check is written in `hermitcrab.yaml` itself.
 
 For a setting, the review shows its title, its check and what sets it, before and after. Accepting writes its check and
-`tweak:` in `hermitcrab.yaml` and its script, which runs again on each machine's next apply, every file or none. It's
+`tweak:` in `hermitcrab.yaml` and its script, which runs again on each machine's next apply, every file or none; `f` on
+it, or **Set up this machine**, runs it here at once, though its check already passes (**A changed script runs again**,
+above). Its `note`, which Add writes as the setting's title, becomes the new version's title when it still reads exactly
+the old one, and the review says so; a note you wrote or changed stays as it is. It's
 refused, and the review says why, when Undo couldn't put back what was there: the new version saves a different value
 first (`TweakUndo`'s slot, domain, key or registry values). It's refused too when the setting has more than the library
 gave it (a stage, a launch, an expected value, or a script of its own, shared or changed by hand), since its script
@@ -2191,7 +2223,7 @@ there before HermitCrab.
 says where the saved value is, to put back by hand. A saved file that can't be read is refused the same way. On Windows
 the restore stops at the first error, and removes a value only if it's there. A restore that fails keeps the saved value,
 so it can be tried again. Then the app the `set` restarted is restarted the same way (`killall Finder`), so the value takes effect; an app
-that isn't running doesn't make the undo fail, it picks the value up when it starts. A keyboard setting whose `set` activates the value (Key repeat rate and Delay until repeat, version 2) is activated the same way, with `activateSettings -u` and only when this account is the one signed in at the Mac's screen; otherwise it applies at the account's next sign-in. Deleting a key and activating leaves the keyboard at the value it had, so for a key that wasn't set (or nothing saved) Undo writes `unset` first, activates it, then deletes the key. Once the value is back, the saved
+that isn't running doesn't make the undo fail, it picks the value up when it starts. A keyboard or trackpad setting whose `set` activates the value (Key repeat rate and Delay until repeat from version 2, the Trackpad settings Click weight and Dragging from version 2) is activated the same way, with `activateSettings -u` and only when this account is the one signed in at the Mac's screen (asked of macOS's own `/usr/bin/stat` and `/usr/bin/id`); otherwise it applies at the account's next sign-in. Deleting a key and activating leaves the value live as it was, so for a key that wasn't set (or nothing saved) Undo writes `unset` first (an integer, or a boolean as for three-finger drag), activates it, then deletes the key. Once the value is back, the saved
 file is deleted, so a later set saves afresh.
 
 The question shows the exact commands and defaults to **No**. A yes runs them with a terminal, as an uninstall does (the
