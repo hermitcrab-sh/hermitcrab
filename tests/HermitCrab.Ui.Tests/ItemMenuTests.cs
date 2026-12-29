@@ -431,6 +431,53 @@ public sealed class ItemMenuTests
         shell.Question.Details.Should().Equal(more);
     }
 
+    private const string ScriptGoes = "Its script is deleted from the repo too, uncommitted until you save it.";
+    private const string ScriptStays = "Only the spec changes, uncommitted until you save it. Its script stays.";
+
+    /// <summary>The question says what happens to a setting's script before the yes, in its footer, which is always shown:
+    /// it goes when HermitCrab wrote it there and nothing else uses it, and stays otherwise. The path, and why it stays,
+    /// are behind i. The setting itself stays as it is, here as after an Undo.</summary>
+    [TestMethod]
+    [DataRow(".chezmoiscripts/run_onchange_dock.sh.tmpl", null, false, ScriptGoes,
+        "Its script .chezmoiscripts/run_onchange_dock.sh.tmpl is deleted from the repo too, so chezmoi stops running it on machines that haven't run it yet.")]
+    [DataRow(".chezmoiscripts/run_onchange_dock.sh.tmpl", "dock-too", false, ScriptStays, "Its script .chezmoiscripts/run_onchange_dock.sh.tmpl stays in the repo, for dock-too.")]
+    [DataRow(".chezmoiscripts/run_onchange_after_my-dock.sh.tmpl", null, false, ScriptStays,
+        "Its script .chezmoiscripts/run_onchange_after_my-dock.sh.tmpl stays in the repo: HermitCrab didn't write it there, so it may be yours. chezmoi still runs it on machines that haven't run it yet.")]
+    [DataRow(".chezmoiscripts/run_onchange_dock.sh.tmpl", null, true, ScriptGoes,
+        "Its script .chezmoiscripts/run_onchange_dock.sh.tmpl is deleted from the repo too, so chezmoi stops running it on machines that haven't run it yet.")]
+    [DataRow(".chezmoiscripts/run_onchange_dock.sh.tmpl", "dock-too", true, ScriptStays, "Its script .chezmoiscripts/run_onchange_dock.sh.tmpl stays in the repo, for dock-too.")]
+    public void Removing_a_setting_says_what_happens_to_its_script(string apply, string? sharedWith, bool afterUndo, string footer, string script)
+    {
+        List<CatalogItem> items = [StatusRig.Catalog(new SpecItem("dock", ItemKind.Setting) { Os = [TargetOs.MacOS], Check = "true", Apply = apply })];
+        if (sharedWith is not null)
+        {
+            items.Add(StatusRig.Catalog(new SpecItem(sharedWith, ItemKind.Setting) { Os = [TargetOs.MacOS], Check = "true", Apply = apply }));
+        }
+
+        var status = StatusRig.Build(items: items);
+        var shell = new ShellViewModel(status.Status, () => { }) { RemoveItem = _ => Task.CompletedTask };
+
+        shell.AskRemove(status.Status.Find("dock")!, afterUninstall: afterUndo);
+
+        shell.Question!.What.Should().Be(afterUndo ? "Kept in the spec, the next apply sets it again." : "The setting stays as it is on this Mac.");
+        shell.Question.Footer.Should().Be(footer);
+        // At 80 columns a question box is 76 wide, 72 inside its frame and margins, and its footer is cut, never wrapped.
+        shell.Question.Footer!.Length.Should().BeLessThanOrEqualTo(72, "the footer must show whole in an 80-column terminal");
+        shell.Question.Details.Should().Equal(afterUndo ? "Removing it from the spec changes nothing else on this Mac." : "HermitCrab just stops checking it.", script);
+    }
+
+    [TestMethod]
+    public void Removing_a_setting_with_no_script_keeps_the_usual_footer()
+    {
+        var status = StatusRig.Build(items: [StatusRig.Catalog(new SpecItem("dock", ItemKind.Setting) { Os = [TargetOs.MacOS], Check = "true" })]);
+        var shell = new ShellViewModel(status.Status, () => { }) { RemoveItem = _ => Task.CompletedTask };
+
+        shell.AskRemove(status.Status.Find("dock")!);
+
+        shell.Question!.Footer.Should().Be("Only the spec changes, uncommitted until you save it.");
+        shell.Question.Details.Should().Equal("HermitCrab just stops checking it.");
+    }
+
     /// <summary>With a host that runs it with a terminal (the TUI's terminal pane), the menu's install goes there, where an
     /// installer that needs a password can ask, and nothing is applied here.</summary>
     [TestMethod]

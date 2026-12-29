@@ -43,6 +43,20 @@ public sealed class WorkspaceTests
         load.Diagnostics.Should().ContainSingle().Which.Message.Should().Be("No hermitcrab.yaml in /repo; showing only what the native files list.");
     }
 
+    /// <summary>A setting taken out of hermitcrab.yaml by hand leaves its script, which chezmoi goes on running: loading
+    /// the repo says so, beside its other warnings, and deletes nothing.</summary>
+    [TestMethod]
+    public async Task A_setting_script_no_item_names_is_a_load_warning()
+    {
+        var transport = Repo("items: []\n").WithFile("/repo/.chezmoiscripts/run_onchange_dock.sh.tmpl", RepoActions.SetScript("defaults write x y", TargetOs.MacOS));
+
+        var load = await Workspace.LoadAsync(transport);
+
+        load.Diagnostics.Should().ContainSingle().Which.Message.Should().Be(".chezmoiscripts/run_onchange_dock.sh.tmpl is a setting's script, but no item in hermitcrab.yaml names it. "
+            + "chezmoi still runs it on each machine that hasn't run it yet. Delete it from the repo to stop that, or add the setting again.");
+        transport.Files.Should().ContainKey("/repo/.chezmoiscripts/run_onchange_dock.sh.tmpl");
+    }
+
     [TestMethod]
     public async Task An_invalid_spec_or_fleet_file_stops_the_load()
     {

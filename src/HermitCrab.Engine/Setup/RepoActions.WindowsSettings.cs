@@ -82,6 +82,7 @@ public sealed partial class RepoActions
         var edits = new List<(SpecItem Entry, IReadOnlyList<(string Key, string? Value)> Keys, SpecItem Expected)>();
         var additions = new List<SpecItem>();
         var scripts = new List<(string Path, string? Before, string After)>();
+        var leftovers = new List<string>();
         foreach (var choice in choices)
         {
             var next = library.FirstOrDefault(t => t.Ref == choice.Pin);
@@ -148,9 +149,19 @@ public sealed partial class RepoActions
             {
                 var file = RepoPath(apply);
                 var before = await Context.Transport.ReadFileAsync(file, ct).ConfigureAwait(false);
-                if (scripts.Any(s => s.Path.Equals(file, StringComparison.OrdinalIgnoreCase))
-                    || spec.Items.Any(i => i != entry && string.Equals(i.Apply, apply, StringComparison.OrdinalIgnoreCase))
-                    || (current is null ? before is not null : before is null || RepoSetup.Lf(before) != WindowsScript(current, updated.Profiles)))
+                var shared = scripts.Any(s => s.Path.Equals(file, StringComparison.OrdinalIgnoreCase))
+                    || spec.Items.Any(i => i != entry && string.Equals(i.Apply, apply, StringComparison.OrdinalIgnoreCase));
+                // A script no item names, left by this setting taken out by hand, is replaced when it's one a version wrote.
+                if (!shared && current is null && before is not null)
+                {
+                    if (LibraryVersionOf(next.Id, before, updated.Profiles, TargetOs.Windows) is null)
+                    {
+                        return new SetupResult($"Keeping {apply}. It's already there, and it isn't the script HermitCrab writes for {next.Id}: it was changed, or it's your own. Nothing was written. Delete or rename it if nothing needs it, then save again.");
+                    }
+
+                    leftovers.Add(apply);
+                }
+                else if (shared || (current is null ? before is not null : before is null || RepoSetup.Lf(before) != WindowsScript(current, updated.Profiles)))
                 {
                     return new SetupResult($"Keeping {apply}. It is missing, shared or customized. Nothing was written.");
                 }
@@ -210,7 +221,9 @@ public sealed partial class RepoActions
         var nextStep = byHand == choices.Count && byHand == 1 ? OnlyYou
             : byHand == 0 ? "Use f to fix drift."
             : "Use f to fix drift. The ones Windows lets only you change show as manual: press Enter on one, then o, to open Settings.";
-        return new SetupResult(null, $"Saved {count} in {SpecLoader.FileName}. Nothing applied. {nextStep}");
+        var replaced = leftovers.Count == 0 ? ""
+            : $" Replaced the old {Names(leftovers)}, which no item used.";
+        return new SetupResult(null, $"Saved {count} in {SpecLoader.FileName}. Nothing applied. {nextStep}{replaced}");
     }
 
     private static string WindowsScript(Tweak tweak, IReadOnlyList<string> profiles)

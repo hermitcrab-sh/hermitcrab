@@ -584,12 +584,28 @@ public sealed partial class RepoActions(Workspace workspace)
             return new SetupResult(error.Message);
         }
 
+        var replaced = false;
         if (script is not null)
         {
             var scriptFile = BackendResults.Combine(Context.SourceDirectory, script, Context.Target);
-            if (await Context.Transport.ReadFileAsync(scriptFile, ct).ConfigureAwait(false) is not null)
+            if (await Context.Transport.ReadFileAsync(scriptFile, ct).ConfigureAwait(false) is { } existing)
             {
-                return new SetupResult($"{script} already exists. Give it a different id.");
+                // A script no item names, left by a setting removed by hand, is replaced when HermitCrab wrote it: the
+                // script of a version of this library setting, or, for one with a set command of its own, the wrapper
+                // around any. Anything else may be the person's, so it's kept.
+                if (SpecLoader.Parse(yaml, path).Spec?.Items.FirstOrDefault(i => string.Equals(i.Apply, script, StringComparison.OrdinalIgnoreCase)) is { } user)
+                {
+                    return new SetupResult($"{script} already exists, and {user.Id} in {SpecLoader.FileName} uses it. Nothing was written. Remove {user.Id} first, or give this setting a different id.");
+                }
+
+                if (fromLibrary is not null
+                    ? LibraryVersionOf(fromLibrary.Id, existing, [], Context.Target.Os) is null
+                    : !IsSettingScript(existing, Context.Target.Os))
+                {
+                    return new SetupResult($"{script} already exists, and it isn't {(fromLibrary is not null ? $"the script HermitCrab writes for {fromLibrary.Id}" : "a script HermitCrab wrote")}: it was changed, or it's your own. Nothing was written. Delete or rename it if nothing needs it, then add this again.");
+                }
+
+                replaced = true;
             }
 
             // A setting from the library saves what was there before it sets it, for Undo; one written by hand can't.
@@ -611,6 +627,8 @@ public sealed partial class RepoActions(Workspace workspace)
             ? $"Added {id} to {SpecLoader.FileName}. {OnlyYou}"
             : script is null
             ? $"Added {id} to {SpecLoader.FileName}."
+            : replaced
+            ? $"Added {id} to {SpecLoader.FileName}, with a chezmoi script that sets it. It replaced the old {script}, which no item used."
             : $"Added {id} to {SpecLoader.FileName}, with a chezmoi script that sets it.");
     }
 

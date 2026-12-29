@@ -327,4 +327,57 @@ public sealed partial class RepoActions
 
         return SetScript(command, os);
     }
+
+    /// <summary>The published version of the library setting <paramref name="tweak"/> whose script is exactly
+    /// <paramref name="text"/>, as HermitCrab writes it for <paramref name="profiles"/> on <paramref name="os"/>; null for
+    /// none. Every version stays in the library, so a script an older version wrote is still known.</summary>
+    private Tweak? LibraryVersionOf(string tweak, string text, IReadOnlyList<string> profiles, TargetOs os)
+    {
+        var name = os.ToString().ToLowerInvariant();
+        text = RepoSetup.Lf(text);
+        return InUse.Settings.FirstOrDefault(t => t.Id == tweak && t.Os == name && t.HasScript && SettingScript(t, profiles, os) == text);
+    }
+
+    /// <summary>Whether <paramref name="text"/> is exactly a script HermitCrab writes for a setting on <paramref name="os"/>:
+    /// <see cref="SetScript"/> around a command, as Add writes it, on Windows maybe inside one profile's condition, as the
+    /// Windows settings picker writes it. Every library setting's script, of every version, is one of these. Told by what
+    /// the file holds alone: its name says nothing about who wrote it.</summary>
+    internal static bool IsSettingScript(string text, TargetOs os)
+    {
+        text = RepoSetup.Lf(text);
+        if (os == TargetOs.Windows && text.StartsWith(ProfileStart, StringComparison.Ordinal) && text.IndexOf('\n') is var end and > 0
+            && text.EndsWith(ProfileEnd, StringComparison.Ordinal) && end + 1 <= text.Length - ProfileEnd.Length
+            && UnquotedProfile(text[ProfileStart.Length..end]) is { } profile)
+        {
+            var inner = text[(end + 1)..^ProfileEnd.Length];
+            return ProfileStart + Quote(profile) + " -}}\n" + inner + ProfileEnd == text && IsSetScript(inner, os);
+        }
+
+        return IsSetScript(text, os);
+    }
+
+    private const string ProfileStart = "{{ if eq (index . \"profile\") ";
+    private const string ProfileEnd = "{{ end -}}\n";
+
+    // `"work" -}}`, the rest of a profile's condition, as WindowsScript writes it: the profile, or null.
+    private static string? UnquotedProfile(string rest) =>
+        rest.EndsWith(" -}}", StringComparison.Ordinal) && rest[..^" -}}".Length] is { Length: >= 2 } quoted && quoted[0] == '"' && quoted[^1] == '"'
+            ? quoted[1..^1].Replace("\\\"", "\"", StringComparison.Ordinal).Replace("\\\\", "\\", StringComparison.Ordinal)
+            : null;
+
+    // Exactly SetScript(command, os) for some command that isn't blank.
+    private static bool IsSetScript(string text, TargetOs os)
+    {
+        const char Marker = '\u0001';
+        var shape = SetScript(Marker.ToString(), os);
+        var at = shape.IndexOf(Marker, StringComparison.Ordinal);
+        var (head, tail) = (shape[..at], shape[(at + 1)..]);
+        if (text.Length <= head.Length + tail.Length || !text.StartsWith(head, StringComparison.Ordinal) || !text.EndsWith(tail, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var command = text[head.Length..^tail.Length].Replace("{{ \"{{\" }}", "{{", StringComparison.Ordinal);
+        return command.Trim().Length > 0 && SetScript(command, os) == text;
+    }
 }

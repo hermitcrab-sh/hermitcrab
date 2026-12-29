@@ -258,11 +258,27 @@ public sealed partial class ShellViewModel
             return;
         }
 
+        var others = Status.Workspace.AllItems.Where(i => i.InSpec && !ReferenceEquals(i, item.Item)).Select(i => i.Item);
+        // What happens to a setting's script shows before the yes, in the footer, which isn't wrapped: at most 72 cells, what
+        // a question box has inside at 80 columns. The path and the reason it stays are behind i.
+        var fate = RepoActions.ScriptOnRemove(item.Item.Item, others);
+        var script = fate switch
+        {
+            { Goes: true } => $"Its script {fate.Script} is deleted from the repo too, so chezmoi stops running it on machines that haven't run it yet.",
+            { UsedBy.Count: > 0 } => $"Its script {fate.Script} stays in the repo, for {string.Join(", ", fate.UsedBy)}.",
+            { } => $"Its script {fate.Script} stays in the repo: HermitCrab didn't write it there, so it may be yours. chezmoi still runs it on machines that haven't run it yet.",
+            null => null,
+        };
         Ask(new Question(afterUninstall ? $"Also remove {item.Id} from the spec?" : $"Remove {item.Id} from your spec?", what, "remove",
             () => remove(item.Item))
         {
-            Footer = "Only the spec changes, uncommitted until you save it.",
-            Details = [more],
+            Footer = fate switch
+            {
+                { Goes: true } => "Its script is deleted from the repo too, uncommitted until you save it.",
+                { } => "Only the spec changes, uncommitted until you save it. Its script stays.",
+                null => "Only the spec changes, uncommitted until you save it.",
+            },
+            Details = script is null ? [more] : [more, script],
         });
     }
 

@@ -2151,6 +2151,19 @@ things, and HermitCrab keeps them apart:
   another item still needs stays, and so does a package a remaining toolchain installs with (fnm or mise in the
   Brewfile), whose removal is refused, naming the toolchain. An item disappearing from the spec, by this or by an edit to
   the repo, never leads to an uninstall.
+- **A setting's script goes with it.** Removing a setting also deletes the chezmoi script HermitCrab wrote for it
+  (`.chezmoiscripts/run_onchange_<id>.sh.tmpl`, or `.ps1.tmpl` for a Windows setting), in the same write as the spec, so
+  chezmoi stops running it on machines that haven't run it yet. That's so for another OS's setting too, and for the
+  removal offered after an Undo. The setting's value stays as it is on every machine. A script another item also names
+  stays, for that item, and so does one at a path HermitCrab doesn't write, which may be yours. The question before the
+  yes says which.
+- **A setting taken out of `hermitcrab.yaml` by hand** leaves its script, and chezmoi still runs it. Loading the repo
+  warns about it, beside the other spec repo warnings (`L` shows them in the Log), and deletes nothing. A script counts
+  only when it holds exactly what HermitCrab writes for a setting, whatever the file is called; package, toolchain, mise,
+  font and folder scripts, and your own, never do. Delete the file, or add the setting again: adding replaces a script
+  no item names when it's exactly the script of a published version of that library setting, or HermitCrab's wrapper
+  around a set command of your own, and says so. One an item names, or one that was changed, is kept, and the add is
+  refused with the reason.
 - **Uninstalling** is a person's explicit choice, for one item at a time, from the TUI's Enter menu on a package or
   toolchain HermitCrab has seen installed. Apply, fix, setup and sync never uninstall these items automatically.
 - **Windows app cleanup** has a collapsed group in Status Items and a **Cleanup** tab. Space toggles the same
