@@ -235,22 +235,38 @@ Use `python3 -I tools/update-tweaks.py --local-only` to regenerate those choices
 
 On macOS, `local_macos()` adds two settings with named choices under Keyboard, **Key repeat rate** (`KeyRepeat`) and
 **Delay until repeat** (`InitialKeyRepeat`), found by searches such as "key repeat", "keyboard speed", "repeat rate" and
-"repeat delay". Each is one integer in `NSGlobalDomain`, in steps of 15 ms, written with `defaults write … -int`, and its
-choices are positions of the slider in System Settings › Keyboard, in the slider's order:
+"repeat delay". Each is one integer in `NSGlobalDomain`, in units of 1/60 s (2 repeats every 33 ms, 25 waits 417 ms, as
+measured on macOS 26.6 and 27), written with `defaults write … -int`, and its choices are positions of the slider in
+System Settings › Keyboard, in the slider's order:
 
-| Setting | Choices (value, time) | macOS default |
+| Setting | Choices (value, time) | macOS default (not set) |
 | --- | --- | --- |
-| Key repeat rate | Slow (120, 1800 ms), Medium (30), Standard (6, 90 ms), Fast (2, 30 ms), Faster than Settings (1, 15 ms) | Standard |
-| Delay until repeat | Long (120, 1800 ms), Medium (68), Standard (25, 375 ms), Short (15, 225 ms), Shorter than Settings (10, 150 ms) | Standard |
+| Key repeat rate | Slow (120, 2000 ms), Medium (30, 500 ms), Standard (6, 100 ms), Fast (2, 33 ms), Faster than Settings (1, 17 ms) | 83 ms |
+| Delay until repeat | Long (120, 2000 ms), Medium (68, 1133 ms), Standard (25, 417 ms), Short (15, 250 ms), Shorter than Settings (10, 167 ms) | 500 ms |
 
 The rate slider's other stops (90, 60, 12) and the delay's (94, 35) aren't offered, and neither is the rate's Off.
 The last choice of each goes one step past the slider, which System Settings can't set; a delay that short can repeat a
-key on an ordinary tap. A fresh Mac has neither key, and then uses the default, so opening the library (which reads these
-choices' checks in one `/bin/sh` call, and which keys aren't set) shows **Current Standard (not set)**; a value no choice
-names, such as one of the stops not offered, reads **Unknown**. Undo writes back what was saved, or deletes the key when
-it wasn't set. A new value applies from the next sign-in (apps opened after it's set may pick it up sooner). Where
-press-and-hold shows accents for a held letter, that letter doesn't repeat at any rate: **Key held down behavior**
-(`ApplePressAndHoldEnabled`), also under Keyboard, turns that off.
+key on an ordinary tap. A fresh Mac has neither key, and then repeats every 83 ms after 500 ms (5 and 30, `IOHIDSystem`'s
+own defaults), which no choice gives, so the picker names the default by its time. Opening the library (which reads
+these choices' checks in one `/bin/sh` call, and which keys aren't set) shows **Current 83 ms (not set)** for a key that
+isn't set; a value no choice names, such as one of the stops not offered, reads **Unknown**. Where press-and-hold shows
+accents for a held letter, that letter doesn't repeat at any rate: **Key held down behavior** (`ApplePressAndHoldEnabled`),
+also under Keyboard, turns that off.
+
+**When it takes effect.** `defaults write` only saves the value: macOS reads it at the next sign-in. So version 2 of each
+choice then runs Apple's `activateSettings -u` (in `SystemAdministration.framework`), which applies the account's saved
+keyboard values at once, as System Settings does. It applies them to the keyboard of whoever is signed in at the Mac's
+screen, whichever account runs it, so the script runs it only when that's the account running the script
+(`stat -f %Su /dev/console` is `id -un`). Over SSH, or from an account that isn't the one signed in at the screen, the value
+is saved and applies at that account's next sign-in. The tool is undocumented, so one that's missing or fails leaves the
+value saved, and the setting doesn't fail. Undo does the same after it writes back what was saved. Deleting a key and
+activating leaves the keyboard at the value it had, so for a key that wasn't set Undo first writes macOS's own value (5,
+or 30) and activates it, then deletes the key: the keyboard is at macOS's default at once, and the key isn't set.
+Version 1 of each choice (published before this) writes the value only, and its Undo writes back or deletes only, so
+both apply from the next sign-in. A repo that pins version 1 is offered version 2 (`v` in the item's ↵ menu, as for
+any newer library version), and taking it changes the script, so chezmoi's next apply runs it again and activates
+the value even on a Mac whose saved value already matches. A HermitCrab from before version 2 skips it, since it doesn't
+know `undo`'s `activate` and `unset`, and keeps using version 1.
 
 **Copilot key** (search "copilot key") is one Windows lets only you change. Its choices are **Right control** and
 **Context menu**, stored per account as `BrandedKeyChoiceType` under `HKCU\Software\Microsoft\Windows\Shell\BrandedKey`.
@@ -2144,7 +2160,7 @@ taking it out of the spec never do, nothing in a pulled change to the spec leads
 or flag for it. A setting written by hand has no Undo, since HermitCrab can't know what it changed.
 
 Each tweak carries, as data beside its `check` and `set`, what it writes: on macOS the `defaults` domain and key and the
-app its `set` restarts (`killall Finder`); on Windows each registry value, with the local pair's default or WinUtil's
+app its `set` restarts (`killall Finder`) or whether it activates the value (`activate`, with `unset`: the value macOS acts on while the key isn't set); on Windows each registry value, with the local pair's default or WinUtil's
 `OriginalValue` (or none, where WinUtil removes it). Each slot, the name a saved value's file takes, is one plain file name (letters,
 digits, `.`, `-`, `_`, never `..`), so a saved value can't land outside HermitCrab's undo folder.
 
@@ -2175,7 +2191,7 @@ there before HermitCrab.
 says where the saved value is, to put back by hand. A saved file that can't be read is refused the same way. On Windows
 the restore stops at the first error, and removes a value only if it's there. A restore that fails keeps the saved value,
 so it can be tried again. Then the app the `set` restarted is restarted the same way (`killall Finder`), so the value takes effect; an app
-that isn't running doesn't make the undo fail, it picks the value up when it starts. Once the value is back, the saved
+that isn't running doesn't make the undo fail, it picks the value up when it starts. A keyboard setting whose `set` activates the value (Key repeat rate and Delay until repeat, version 2) is activated the same way, with `activateSettings -u` and only when this account is the one signed in at the Mac's screen; otherwise it applies at the account's next sign-in. Deleting a key and activating leaves the keyboard at the value it had, so for a key that wasn't set (or nothing saved) Undo writes `unset` first, activates it, then deletes the key. Once the value is back, the saved
 file is deleted, so a later set saves afresh.
 
 The question shows the exact commands and defaults to **No**. A yes runs them with a terminal, as an uninstall does (the

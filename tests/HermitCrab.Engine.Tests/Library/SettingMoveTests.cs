@@ -137,4 +137,33 @@ public sealed class SettingMoveTests
         RepoActions.NewerFor(item, LibraryLoader.BuiltIn).Should().BeNull();
         RepoActions.NewerFor(item, With(Second)).Should().Be(Second.Ref);
     }
+
+    /// <summary>A repo that added a key repeat choice before version 2, as a HermitCrab then wrote it: version 2 is offered
+    /// and taking it replaces the script with one that activates the value. The script's content changes, so chezmoi's
+    /// next apply runs it again, which activates it on a Mac whose saved value already matches.</summary>
+    [TestMethod]
+    public async Task A_key_repeat_choice_pinned_at_version_1_moves_to_the_version_that_activates_it()
+    {
+        var first = LibraryLoader.BuiltIn.Settings.Single(t => t.Ref == new LibraryRef("keyboard-key-repeat-rate-fast", 1));
+        var second = LibraryLoader.BuiltIn.Settings.Single(t => t.Ref == new LibraryRef("keyboard-key-repeat-rate-fast", 2));
+        const string apply = ".chezmoiscripts/run_onchange_keyboard-key-repeat-rate-fast.sh.tmpl";
+        var transport = Transport();
+        transport.WithFile(Spec, RepoActions.WithItem("items: []\n", ItemKind.Setting, first.Id, null, first.Check, TargetOs.MacOS, apply, first.Ref.ToString()));
+        var before = RepoActions.SetScript(SettingUndo.SaveScript(first.Undo!, TargetOs.MacOS) + "\n" + first.Set, TargetOs.MacOS);
+        transport.WithFile("/repo/" + apply, before);
+        var item = Read(transport);
+        item.Item.TweakVersion.Should().Be(1);
+
+        RepoActions.NewerFor(item, LibraryLoader.BuiltIn).Should().Be(second.Ref);
+        var review = await Actions(transport, LibraryLoader.BuiltIn).ReviewNewerAsync(item);
+        review!.Refusal.Should().BeNull();
+        var result = await Actions(transport, LibraryLoader.BuiltIn).AcceptNewerAsync(item, second.Ref);
+
+        result.Problem.Should().BeNull();
+        var moved = Read(transport);
+        (moved.Item.TweakVersion, moved.Item.Check).Should().Be((2, first.Check));
+        var script = ScriptOf(transport, moved);
+        script.Should().Be(before.Replace(first.Set, second.Set, StringComparison.Ordinal)).And.NotBe(before);
+        script.Should().Contain(SettingUndo.ActivateScript).And.Contain(SettingUndo.SaveScript(second.Undo!, TargetOs.MacOS));
+    }
 }

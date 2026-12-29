@@ -70,7 +70,7 @@ taking it out of the spec never do, nothing in a pulled change to the spec leads
 or flag for it. A setting written by hand has no Undo, since HermitCrab can't know what it changed.
 
 Each tweak carries, as data beside its `check` and `set`, what it writes: on macOS the `defaults` domain and key and the
-app its `set` restarts (`killall Finder`); on Windows each registry value, with WinUtil's `OriginalValue`, Windows' own
+app its `set` restarts (`killall Finder`) or whether it activates the value (`activate`, with `unset`: the value macOS acts on while the key isn't set); on Windows each registry value, with WinUtil's `OriginalValue`, Windows' own
 value (or none, where WinUtil removes it). Each slot, the name a saved value's file takes, is one plain file name (letters,
 digits, `.`, `-`, `_`, never `..`), so a saved value can't land outside HermitCrab's undo folder.
 
@@ -99,7 +99,7 @@ there before HermitCrab.
 says where the saved value is, to put back by hand. A saved file that can't be read is refused the same way. On Windows
 the restore stops at the first error, and removes a value only if it's there. A restore that fails keeps the saved value,
 so it can be tried again. Then the app the `set` restarted is restarted the same way (`killall Finder`), so the value takes effect; an app
-that isn't running doesn't make the undo fail, it picks the value up when it starts. Once the value is back, the saved
+that isn't running doesn't make the undo fail, it picks the value up when it starts. A keyboard setting whose `set` activates the value (Key repeat rate and Delay until repeat, version 2) is activated the same way, with `activateSettings -u` and only when this account is the one signed in at the Mac's screen; otherwise it applies at the account's next sign-in. Deleting a key and activating leaves the keyboard at the value it had, so for a key that wasn't set (or nothing saved) Undo writes `unset` first, activates it, then deletes the key. Once the value is back, the saved
 file is deleted, so a later set saves afresh.
 
 The question shows the exact commands and defaults to **No**. A yes runs them with a terminal, as an uninstall does (the

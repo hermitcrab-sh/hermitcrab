@@ -468,42 +468,58 @@ def by_hand():
     return result
 
 
+ACTIVATE_SETTINGS = "/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings"
+
+
+def activated(write):
+    """The write, then made live. A keyboard setting written with `defaults write` is only saved: macOS applies it at the
+    next sign-in, or when Apple's activateSettings -u applies the saved values of the account that runs it. That goes to
+    the keyboard of whoever is signed in at the Mac's screen, so it runs only for that account (otherwise it applies at
+    the account's next sign-in). Best effort, like a restart: the tool is undocumented, and one that's missing or fails
+    leaves the value saved. SettingUndo.ActivateScript is the same line, for Undo."""
+    return f'{write} && {{ [ "$(stat -f %Su /dev/console)" = "$(id -un)" ] && {ACTIVATE_SETTINGS} -u 2>/dev/null || true; }}'
+
+
 def local_macos():
     # Settings with named choices that macos-defaults doesn't have. Each writes one integer with the same plain
     # `defaults write` and check the imported pages use, so Undo puts back what was saved or deletes the key when it
-    # wasn't set, which on a fresh Mac it isn't: macOS then uses the value of the choice `default` names.
+    # wasn't set, which on a fresh Mac it isn't.
     # The pull request that adds a setting lists the sources for its values and default.
     result = []
 
-    # Choices are in the slider's order; `default` names the one macOS uses while the key isn't set. A title gives the
-    # time a value stands for, in steps of 15 ms.
-    def choices(category, slug, title, domain, key, positions, default, advice):
-        undo = {"slot": slot(f"{domain}.{key}"), "domain": domain, "key": key, "currentHost": False, "restart": None}
-        if default not in dict(positions):
-            sys.exit(f"{slug}: no choice is the default {default!r}")
+    def ms(value):
+        return round(value * 1000 / 60)
+
+    # Choices are in the slider's order. One unit is 1/60 s, which a title shows in ms. `unset` is the value macOS acts
+    # on while the key isn't set, which isn't one of the choices: Undo writes it and activates it before it deletes the
+    # key, since deleting and activating leaves the keyboard at the value before (macOS 26.6). The picker names it by
+    # its time.
+    def choices(category, slug, title, domain, key, positions, unset, advice):
+        undo = {"slot": slot(f"{domain}.{key}"), "domain": domain, "key": key, "currentHost": False, "restart": None,
+                "activate": True, "unset": unset}
         for label, value in positions:
             write = f'defaults write {domain} "{key}" -int "{value}"'
             if not WRITE.fullmatch(write):
                 sys.exit(f"not one plain defaults write: {write}")
             result.append({
                 "id": slug + "-" + re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-"),
-                "os": "macos", "category": category, "title": f"{title} · {label} ({value * 15} ms)",
-                "choice": label, "defaultChoice": default, "description": advice, "tested": None,
+                "os": "macos", "category": category, "title": f"{title} · {label} ({ms(value)} ms)",
+                "choice": label, "defaultChoice": f"{ms(unset)} ms", "description": advice, "tested": None,
                 "check": f'defaults read {domain} "{key}" 2>/dev/null | grep -qxF "{value}"',
-                "set": write, "undo": undo,
+                "set": activated(write), "undo": undo,
             })
 
     # System Settings › Keyboard. Key repeat rate's stops run 120, 90, 60, 30, 12, 6, 2 from Slow to Fast, after Off;
-    # Delay until repeat's run 120, 94, 68, 35, 25, 15 from Long to Short. A fresh Mac has neither key and repeats at 6
-    # after 25. The ends, the middle and the default are offered, with one step past each slider's end that sources
-    # agree works (0 is reported not to on Sierra and later). Off is left out: sources disagree about which key it writes.
+    # Delay until repeat's run 120, 94, 68, 35, 25, 15 from Long to Short. With neither key set, macOS repeats every 5
+    # (83 ms) after 30 (500 ms), IOHIDSystem's own defaults, which no stop gives. The ends, the middle and Standard (6
+    # and 25) are offered, with one step past each slider's end that sources agree works (0 is reported not to on Sierra and later). Off is left out: sources disagree about which key it writes.
     choices("Keyboard", "keyboard-key-repeat-rate", "Key repeat rate", "NSGlobalDomain", "KeyRepeat",
-            [("Slow", 120), ("Medium", 30), ("Standard", 6), ("Fast", 2), ("Faster than Settings", 1)], "Standard",
-            "How fast a held key repeats (keyboard speed), from the next sign-in. "
+            [("Slow", 120), ("Medium", 30), ("Standard", 6), ("Fast", 2), ("Faster than Settings", 1)], 5,
+            "How fast a held key repeats (keyboard speed). Applies right away. "
             "Held letters may show accents instead: see Key held down behavior.")
     choices("Keyboard", "keyboard-repeat-delay", "Delay until repeat", "NSGlobalDomain", "InitialKeyRepeat",
-            [("Long", 120), ("Medium", 68), ("Standard", 25), ("Short", 15), ("Shorter than Settings", 10)], "Standard",
-            "How long a key is held before it repeats (keyboard speed), from the next sign-in. "
+            [("Long", 120), ("Medium", 68), ("Standard", 25), ("Short", 15), ("Shorter than Settings", 10)], 30,
+            "How long a key is held before it repeats (keyboard speed). Applies right away. "
             "Very short delays can repeat a key on an ordinary tap.")
     return result
 

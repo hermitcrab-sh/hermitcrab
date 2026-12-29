@@ -241,11 +241,11 @@ public sealed class AddItemViewModelTests
         form.Query = "repeat rate";
         form.Matches.Where(t => t.Choice is not null).Select(t => t.Choice).Should().Equal("Slow", "Medium", "Standard", "Fast", "Faster than Settings");
         form.SelectedTweak = form.Matches.Single(t => t.Choice == "Standard");
-        form.SelectionFacts.Should().Be("Current Fast  ·  macOS default Standard");
+        form.SelectionFacts.Should().Be("Current Fast  ·  macOS default 83 ms");
         form.SelectionAdvice.Should().Contain("see Key held down behavior");
         form.Query = "repeat delay short";
         form.SelectedTweak = form.Matches.Single(t => t.Choice == "Short");
-        form.SelectionFacts.Should().Be("Current Standard (not set)  ·  macOS default Standard");
+        form.SelectionFacts.Should().Be("Current 500 ms (not set)  ·  macOS default 500 ms", "what macOS acts on while the key isn't set, which no choice gives");
 
         var script = rig.Status.Transport.Calls.Single().Arguments.Last();
         foreach (var choice in TweakCatalog.For(TargetOs.MacOS).Where(t => t.DefaultChoice is not null))
@@ -259,18 +259,18 @@ public sealed class AddItemViewModelTests
 
         form.UseSelected();
         var picked = TweakCatalog.For(TargetOs.MacOS).Single(t => t.Id == "keyboard-repeat-delay-short");
-        (form.Id, form.Note, form.Check, form.Set).Should().Be((picked.Id, "Delay until repeat · Short (225 ms)", picked.Check, picked.Set));
+        (form.Id, form.Note, form.Check, form.Set).Should().Be((picked.Id, "Delay until repeat · Short (250 ms)", picked.Check, picked.Set));
 
         answer = Results.Ok("keyboard-repeat-delay-short\n");
         form.Browse();
         form.Query = "repeat rate fast";
         form.SelectedTweak = form.Matches.First(t => t.Choice == "Fast");
-        form.SelectionFacts.Should().Be("Current Unknown  ·  macOS default Standard", "a value no choice names isn't one of them");
+        form.SelectionFacts.Should().Be("Current Unknown  ·  macOS default 83 ms", "a value no choice names isn't one of them");
 
         answer = Results.TimedOut();
         form.Browse();
         form.Query = "repeat rate fast";
-        form.SelectionFacts.Should().Be("Current Unavailable  ·  macOS default Standard");
+        form.SelectionFacts.Should().Be("Current Unavailable  ·  macOS default 83 ms");
         rig.Status.Transport.Calls.Should().HaveCount(3, "each visit reads once");
         rig.Yaml.Should().Be("items: []\n");
     }

@@ -46,6 +46,16 @@ public static class SettingUndo
     /// <summary>What a saved macOS value that wasn't set reads.</summary>
     public const string Absent = "absent";
 
+    /// <summary>Makes a keyboard setting's saved value live (<see cref="TweakUndo.Activate"/>). Apple's
+    /// <c>activateSettings -u</c> applies the saved values of the account that runs it to the keyboard of whoever is signed
+    /// in at the Mac's screen, so it runs only when that's this account; otherwise the value applies at this account's
+    /// next sign-in. Best effort, always exiting 0: the tool is undocumented, and one that's missing or fails leaves the
+    /// value saved. <c>tools/update-tweaks.py</c> puts the same line after such a setting's <c>defaults write</c>.</summary>
+    public const string ActivateScript = $"[ \"$(stat -f %Su /dev/console)\" = \"$(id -un)\" ] && {ActivateSettings} -u 2>/dev/null || true";
+
+    /// <summary>The tool <see cref="ActivateScript"/> runs, which System Settings' own changes go through.</summary>
+    public const string ActivateSettings = "/System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings";
+
     /// <summary>Where the values saved before setting live on <paramref name="target"/>: HermitCrab's own folder,
     /// beside its preferences on a Mac.</summary>
     public static string Folder(TargetInfo target) => target.Os == TargetOs.Windows
@@ -130,16 +140,26 @@ public static class SettingUndo
         string[] host = undo.CurrentHost ? ["-currentHost"] : [];
         var delete = new UninstallCommand("defaults", [.. host, "delete", domain, key]);
         var restart = undo.Restart is { } app ? new UninstallCommand("killall", [app]) : null;
+        var activate = undo.Activate ? new UninstallCommand("sh", ["-c", ActivateScript]) : null;
         List<string> notes = [StillInSpec];
         if (restart is not null)
         {
             notes.Add($"Then it restarts {undo.Restart}, as setting it did, so it picks the value up.");
         }
 
+        if (activate is not null)
+        {
+            notes.Add("It applies at once when this account is the one signed in at the Mac's screen, as setting it did; otherwise at this account's next sign-in.");
+        }
+
+        // Deleting the key and activating leaves the keyboard as it was, so macOS's own value is made live first.
+        List<UninstallCommand> unset = activate is null ? [delete]
+            : undo.Unset is { } macOs ? [new("defaults", [.. host, "write", domain, key, "-int", macOs.ToString(CultureInfo.InvariantCulture)]), activate, delete]
+            : [delete, activate];
         if (saved is null)
         {
             notes.Insert(0, "HermitCrab didn't save what it was before: it was set before HermitCrab saved values, or on another machine. So this goes back to macOS's own default.");
-            return new(id, $"{key} back to macOS's default", [delete], notes, restart, null);
+            return new(id, $"{key} back to macOS's default", unset, notes, restart, null);
         }
 
         var lines = saved.Split('\n', 2);
@@ -149,7 +169,7 @@ public static class SettingUndo
         if (kind == Absent)
         {
             notes.Insert(0, "It wasn't set before HermitCrab set it: that was saved on this machine just before.");
-            return new(id, $"{key} unset again, as before", [delete], notes, restart, file);
+            return new(id, $"{key} unset again, as before", unset, notes, restart, file);
         }
 
         if (Write(kind, value) is not { } write)
@@ -161,8 +181,8 @@ public static class SettingUndo
         }
 
         notes.Insert(0, $"It was {value} before HermitCrab set it: that was saved on this machine just before.");
-        return new(id, $"{key} back to {value}, as before",
-            [new("defaults", [.. host, "write", domain, key, .. write])], notes, restart, file);
+        UninstallCommand back = new("defaults", [.. host, "write", domain, key, .. write]);
+        return new(id, $"{key} back to {value}, as before", activate is null ? [back] : [back, activate], notes, restart, file);
     }
 
     // defaults write's type and value for what defaults read-type and defaults read printed.
