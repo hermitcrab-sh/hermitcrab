@@ -57,6 +57,21 @@ public sealed class WorkspaceTests
         transport.Files.Should().ContainKey("/repo/.chezmoiscripts/run_onchange_dock.sh.tmpl");
     }
 
+    /// <summary>A script that can't be read, a folder or one without permission, never stops the repo loading: it's passed
+    /// over, and the leftovers beside it are still warned about.</summary>
+    [TestMethod]
+    public async Task An_unreadable_script_doesnt_stop_the_load()
+    {
+        var transport = Repo("items: []\n")
+            .WithFile("/repo/.chezmoiscripts/run_onchange_dock.sh.tmpl", RepoActions.SetScript("defaults write x y", TargetOs.MacOS))
+            .WithFile("/repo/.chezmoiscripts/run_onchange_locked.sh.tmpl", RepoActions.SetScript("defaults write x z", TargetOs.MacOS));
+        transport.FailRead = path => path.EndsWith("run_onchange_locked.sh.tmpl", StringComparison.Ordinal);
+
+        var load = await Workspace.LoadAsync(transport);
+
+        load.Diagnostics.Should().ContainSingle().Which.Message.Should().StartWith(".chezmoiscripts/run_onchange_dock.sh.tmpl is a setting's script");
+    }
+
     [TestMethod]
     public async Task An_invalid_spec_or_fleet_file_stops_the_load()
     {

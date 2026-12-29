@@ -295,7 +295,8 @@ public sealed partial class RepoActions
     /// (<see cref="IsSettingScript"/>) and that no item in <paramref name="items"/> names: what's left when a setting is
     /// taken out of <c>hermitcrab.yaml</c> by hand. chezmoi still runs it on each machine that hasn't yet. Told by what the
     /// file holds, never by its name, so a package, toolchain, mise, font or folder script, or one of the person's own, is
-    /// never one. Nothing is deleted.</summary>
+    /// never one. Nothing is deleted. A folder or file that can't be read is passed over, so it never stops the repo
+    /// loading.</summary>
     internal static async Task<IReadOnlyList<SpecDiagnostic>> LeftoverSettingScriptsAsync(ITransport transport, TargetInfo target, string sourceDirectory,
         IReadOnlyList<SpecItem> items, CancellationToken ct)
     {
@@ -304,7 +305,7 @@ public sealed partial class RepoActions
         {
             names = await transport.ListDirectoryAsync(BackendResults.Combine(sourceDirectory, ScriptsFolder, target), ct).ConfigureAwait(false);
         }
-        catch (NotSupportedException)
+        catch (Exception e) when (e is not OperationCanceledException)
         {
             return [];
         }
@@ -314,7 +315,7 @@ public sealed partial class RepoActions
         {
             var script = $"{ScriptsFolder}/{name}";
             if (items.Any(i => ChezmoiScript.SameScript(i.Apply, script))
-                || await transport.ReadFileAsync(BackendResults.Combine(sourceDirectory, script, target), ct).ConfigureAwait(false) is not { } text
+                || await ReadOrNullAsync(transport, BackendResults.Combine(sourceDirectory, script, target), ct).ConfigureAwait(false) is not { } text
                 || !IsSettingScriptFile(script, text))
             {
                 continue;
@@ -325,6 +326,19 @@ public sealed partial class RepoActions
         }
 
         return warnings;
+    }
+
+    // A file's text, or null when it's missing or can't be read: a folder, or no permission.
+    private static async Task<string?> ReadOrNullAsync(ITransport transport, string path, CancellationToken ct)
+    {
+        try
+        {
+            return await transport.ReadFileAsync(path, ct).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return null;
+        }
     }
 
     private const string ScriptsFolder = ".chezmoiscripts";
