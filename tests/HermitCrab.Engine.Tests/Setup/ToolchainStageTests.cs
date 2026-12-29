@@ -120,6 +120,26 @@ public sealed class ToolchainStageTests
     }
 
     [TestMethod]
+    public async Task A_second_node_copy_is_reported_without_blocking_stages_when_fnm_finds_the_requested_version()
+    {
+        var (workspace, transport, installed, calls) = FnmMachine();
+        installed.Add("node");
+        transport.Hold(c => c.Arguments is ["list", "--formula", "--versions"],
+            _ => Task.FromResult(Results.Ok("node 26.1.0\n")));
+        var plan = await MachineSetup.PlanAsync(workspace);
+        plan.Before.Single(r => r.Id == "node").ManagerMissing.Should().BeTrue();
+
+        var outcome = await MachineSetup.ApplyAsync(workspace, plan, terminal: false);
+
+        outcome.Apply.Ok.Should().BeTrue();
+        calls.Should().Equal("fnm", "editor", "all");
+        var node = outcome.Left.Single(r => r.Id == "node");
+        node.State.Should().Be(ItemState.Drifted);
+        node.Toolchain!.Installer.Should().Be(ItemState.Ok);
+        node.Toolchain.Others.Should().ContainSingle();
+    }
+
+    [TestMethod]
     public async Task Failed_check_of_the_managers_profile_Brewfile_stops_before_the_shared_Brewfile_stage()
     {
         var (workspace, transport, _, calls) = FnmMachine();
@@ -322,15 +342,24 @@ public sealed class ToolchainStageTests
     }
 
     [TestMethod]
-    public async Task Absent_managers_without_packages_wait_for_the_repos_before_scripts()
+    [DataRow("")]
+    [DataRow("profiles: elsewhere")]
+    [DataRow("os: linux")]
+    public async Task Absent_managers_without_applicable_packages_wait_for_the_repos_before_scripts(string restriction)
     {
-        const string yaml = """
+        var yaml = """
             items:
               - {id: node, kind: toolchain, runtime: node, via: fnm, version: "24"}
               - {id: python, kind: toolchain, runtime: python, via: mise, version: "3.14"}
               - {id: editor, kind: package, backend: brew, stage: 1}
             """;
-        const string brew = "cask \"editor\"\n";
+        var brew = "cask \"editor\"\n";
+        if (restriction.Length > 0)
+        {
+            yaml += $"\n  - {{id: fnm, kind: package, backend: brew, {restriction}}}";
+            brew += "brew \"fnm\"\n";
+        }
+
         var mise = MiseConfigParser.Parse("[tools]\npython = \"3.14\"\n");
         var transport = Machine(".chezmoiscripts/run_once_before_managers.sh\n").WithFile(Repo + "/Brewfile", brew);
         var installed = new HashSet<string>();
@@ -348,10 +377,17 @@ public sealed class ToolchainStageTests
         .Expect(c => installed.Contains("apply") && c.Arguments.Contains("--global"),
             Results.Ok("""{"python":[{"version":"3.14.0","requested_version":"3.14","installed":true}]}"""))
         .Expect(_ => true, Results.NotStarted());
-        var workspace = new Workspace(Context(transport), BuildCatalog(yaml, BrewfileParser.Parse(brew), mise), [],
+        var workspace = new Workspace(Context(transport) with { Profile = "work" }, BuildCatalog(yaml, BrewfileParser.Parse(brew), mise), [],
             checker: new Checker([new ToolchainBackend(), new Installed(installed)]));
 
         var plan = await MachineSetup.PlanAsync(workspace);
+        if (restriction.Length > 0)
+        {
+            var fnm = plan.Before.Single(r => r.Id == "fnm");
+            fnm.Item.Native.Should().NotBeNull();
+            fnm.State.Should().Be(ItemState.CantCheckHere);
+        }
+
         plan.Before.Count(r => r.ManagerMissing).Should().Be(2);
         plan.Toolchains.Should().BeNull();
         var outcome = await MachineSetup.ApplyAsync(workspace, plan, terminal: false);

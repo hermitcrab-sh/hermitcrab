@@ -113,7 +113,7 @@ internal sealed record ToolchainStage(IReadOnlyList<ItemResult> Runtimes, IReadO
             }
         }
 
-        var plan = await new Fixer { WithTerminal = true }.PlanAsync(scripts, context, ct).ConfigureAwait(false);
+        var plan = await new Fixer { WithTerminal = true }.PlanAsync(scripts.Where(Pending), context, ct).ConfigureAwait(false);
         if (plan.Refused.FirstOrDefault(r => !r.MissingInstallerScript) is { } failure)
         {
             return (new FixOutcome(false, $"{failure.Id}: {failure.Summary}", ""), []);

@@ -456,9 +456,10 @@ items:
 Before the first numbered stage, **Set up this machine** and `hermitcrab setup` install and check toolchains
 and their prerequisites. HC uses a temporary Brewfile for prerequisite formulae. For WinGet it includes
 the resources each prerequisite or runtime depends on, following `dependsOn` through the same file even
-when a dependency has a later stage or is already installed. If an absent manager needs a repo script,
-the full apply handles it and its runtimes. Missing installer scripts and administrator steps are reported
-separately.
+when a dependency has a later stage or is already installed. On Windows, HC installs mise with WinGet
+before the first numbered stage if a toolchain needs it and it's missing. For fnm on any platform and
+mise on macOS or Linux, HC defers the runtime to the full apply if the manager is missing and no
+applicable package provides it. Missing installer scripts and administrator steps are reported separately.
 
 Setup runs the numbered stages in ascending order. Equal numbers
 form a batch. A stage must install successfully and satisfy all its required checks before the next one

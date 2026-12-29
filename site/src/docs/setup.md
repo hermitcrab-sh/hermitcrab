@@ -17,9 +17,10 @@ TUI, for scripts and test VMs.
 5. **Before the first numbered stage**, HC installs toolchains and their prerequisites, including WinGet
    dependencies. It refreshes PATH and checks the runtimes it attempted to install. Setup stops if an installer
    fails, a runtime is still missing, or HC cannot check a declared prerequisite or read chezmoi's scripts or state.
-   When fnm or mise is absent and no applicable package provides it, your repo scripts can install it during the
-   full apply. HC reports missing installer scripts and configuration entries at the end and lists toolchains
-   waiting on an administrator separately.
+   If no applicable package provides fnm, your repo scripts can install it during the full apply. The same
+   applies to mise on macOS and Linux. On Windows, HC uses WinGet to install missing mise before the first
+   numbered stage when a toolchain needs it. HC reports missing installer scripts and configuration entries
+   at the end and lists toolchains waiting on an administrator separately.
 6. **Numbered stages** run in ascending order, followed by any remaining required interactive packages.
 7. **A full `chezmoi apply`** runs with the terminal. Machines without numbered stages install toolchains here.
 8. **Every item is checked again**, and the status screen opens.
