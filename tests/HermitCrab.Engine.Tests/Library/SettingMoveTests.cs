@@ -138,32 +138,79 @@ public sealed class SettingMoveTests
         RepoActions.NewerFor(item, With(Second)).Should().Be(Second.Ref);
     }
 
-    /// <summary>A repo that added a key repeat choice before version 2, as a HermitCrab then wrote it: version 2 is offered
-    /// and taking it replaces the script with one that activates the value. The script's content changes, so chezmoi's
-    /// next apply runs it again, which activates it on a Mac whose saved value already matches.</summary>
+    /// <summary>A repo that added a key repeat or trackpad choice before its newest version, as a HermitCrab then wrote it:
+    /// the newest is offered and taking it replaces the script with one that activates the value (by macOS's own stat and
+    /// id). The script's content changes, so chezmoi's next apply runs it again, which activates it on a Mac whose saved
+    /// value already matches.</summary>
     [TestMethod]
-    public async Task A_key_repeat_choice_pinned_at_version_1_moves_to_the_version_that_activates_it()
+    [DataRow("keyboard-key-repeat-rate-fast", 1, 3)]
+    [DataRow("keyboard-key-repeat-rate-fast", 2, 3)]
+    [DataRow("keyboard-repeat-delay-short", 2, 3)]
+    [DataRow("trackpad-firstclickthreshold-2", 1, 2)]
+    [DataRow("trackpad-dragging", 1, 2)]
+    [DataRow("trackpad-draglock", 1, 2)]
+    [DataRow("trackpad-trackpadthreefingerdrag", 1, 2)]
+    public async Task A_choice_pinned_at_an_earlier_version_moves_to_the_version_that_activates_it(string id, int from, int to)
     {
-        var first = LibraryLoader.BuiltIn.Settings.Single(t => t.Ref == new LibraryRef("keyboard-key-repeat-rate-fast", 1));
-        var second = LibraryLoader.BuiltIn.Settings.Single(t => t.Ref == new LibraryRef("keyboard-key-repeat-rate-fast", 2));
-        const string apply = ".chezmoiscripts/run_onchange_keyboard-key-repeat-rate-fast.sh.tmpl";
-        var transport = Transport();
-        transport.WithFile(Spec, RepoActions.WithItem("items: []\n", ItemKind.Setting, first.Id, null, first.Check, TargetOs.MacOS, apply, first.Ref.ToString()));
-        var before = RepoActions.SetScript(SettingUndo.SaveScript(first.Undo!, TargetOs.MacOS) + "\n" + first.Set, TargetOs.MacOS);
-        transport.WithFile("/repo/" + apply, before);
-        var item = Read(transport);
-        item.Item.TweakVersion.Should().Be(1);
+        var (first, newest) = (Version(id, from), Version(id, to));
+        var (transport, item, before) = Pinned(first, first.Title);
 
-        RepoActions.NewerFor(item, LibraryLoader.BuiltIn).Should().Be(second.Ref);
+        RepoActions.NewerFor(item, LibraryLoader.BuiltIn).Should().Be(newest.Ref);
         var review = await Actions(transport, LibraryLoader.BuiltIn).ReviewNewerAsync(item);
         review!.Refusal.Should().BeNull();
-        var result = await Actions(transport, LibraryLoader.BuiltIn).AcceptNewerAsync(item, second.Ref);
+        var result = await Actions(transport, LibraryLoader.BuiltIn).AcceptNewerAsync(item, newest.Ref);
 
         result.Problem.Should().BeNull();
         var moved = Read(transport);
-        (moved.Item.TweakVersion, moved.Item.Check).Should().Be((2, first.Check));
+        (moved.Item.TweakVersion, moved.Item.Check, moved.Item.Note).Should().Be((to, first.Check, newest.Title));
         var script = ScriptOf(transport, moved);
-        script.Should().Be(before.Replace(first.Set, second.Set, StringComparison.Ordinal)).And.NotBe(before);
-        script.Should().Contain(SettingUndo.ActivateScript).And.Contain(SettingUndo.SaveScript(second.Undo!, TargetOs.MacOS));
+        script.Should().Be(before.Replace(first.Set, newest.Set, StringComparison.Ordinal)).And.NotBe(before);
+        script.Should().Contain(SettingUndo.ActivateScript).And.Contain(SettingUndo.SaveScript(newest.Undo!, TargetOs.MacOS))
+            .And.Contain("$(/usr/bin/stat -f %Su /dev/console)").And.Contain("$(/usr/bin/id -un)");
+    }
+
+    /// <summary>Add writes the picker's title as the item's note. Version 1 of a key repeat choice gave the wrong time, so
+    /// a note that still reads that title becomes the new one, which the review says; a note the person wrote stays, and
+    /// the review doesn't mention it.</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Moving_rewrites_the_note_only_while_it_is_the_old_title(bool asAdded)
+    {
+        var (first, newest) = (Version("keyboard-key-repeat-rate-fast", 1), Version("keyboard-key-repeat-rate-fast", 3));
+        (first.Title, newest.Title).Should().Be(("Key repeat rate · Fast (30 ms)", "Key repeat rate · Fast (33 ms)"));
+        var note = asAdded ? first.Title : "Key repeat rate · Fast (30 ms), as on my old Mac";
+        var (transport, item, _) = Pinned(first, note);
+
+        var review = await Actions(transport, LibraryLoader.BuiltIn).ReviewNewerAsync(item);
+        var result = await Actions(transport, LibraryLoader.BuiltIn).AcceptNewerAsync(item, newest.Ref);
+
+        const string says = "Its note, the old title, becomes the new one: Key repeat rate · Fast (33 ms).";
+        if (asAdded)
+        {
+            review!.Details.Should().Contain(says);
+        }
+        else
+        {
+            review!.Details.Should().NotContain(d => d.StartsWith("Its note", StringComparison.Ordinal));
+        }
+
+        result.Problem.Should().BeNull();
+        Read(transport).Item.Note.Should().Be(asAdded ? newest.Title : note);
+    }
+
+    private static Tweak Version(string id, int version) => LibraryLoader.BuiltIn.Settings.Single(t => t.Ref == new LibraryRef(id, version));
+
+    // The setting at `tweak`'s version, with `note`, and the script a HermitCrab wrote for it then.
+    private static (FakeTransport Transport, CatalogItem Item, string Script) Pinned(Tweak tweak, string note)
+    {
+        var apply = $".chezmoiscripts/run_onchange_{tweak.Id}.sh.tmpl";
+        var transport = Transport();
+        transport.WithFile(Spec, RepoActions.WithItem("items: []\n", ItemKind.Setting, tweak.Id, note, tweak.Check, TargetOs.MacOS, apply, tweak.Ref.ToString()));
+        var script = RepoActions.SetScript(SettingUndo.SaveScript(tweak.Undo!, TargetOs.MacOS) + "\n" + tweak.Set, TargetOs.MacOS);
+        transport.WithFile("/repo/" + apply, script);
+        var item = Read(transport);
+        (item.Item.TweakVersion, item.Item.Note).Should().Be((tweak.Version, note));
+        return (transport, item, script);
     }
 }

@@ -43,6 +43,27 @@ public sealed class FixerTests
         Apply = ".chezmoiscripts/run_onchange_caps-to-escape.sh",
     };
 
+    /// <summary>With chezmoi turned off, a setting in place with a script of its own is refused with the reason every fix
+    /// gives, never taken as in place, and chezmoi isn't asked; one whose script could never be waiting (none, a plain
+    /// run_ one, another OS's) has nothing waiting.</summary>
+    [TestMethod]
+    public async Task With_chezmoi_off_a_setting_in_place_with_a_script_is_refused_not_in_place()
+    {
+        var transport = Target();
+        var context = Context(transport) with { DisabledBackends = new HashSet<string>(["chezmoi"], StringComparer.OrdinalIgnoreCase) };
+        var plain = new SpecItem("plain", ItemKind.Setting) { Check = "true" };
+        var always = new SpecItem("always", ItemKind.Setting) { Check = "true", Apply = ".chezmoiscripts/run_always.sh" };
+        var windows = Caps with { Id = "windows", Os = [TargetOs.Windows] };
+
+        var plan = await new Fixer().PlanWaitingScriptsAsync(
+            [Result(Caps, ItemState.Ok), Result(plain, ItemState.Ok), Result(always, ItemState.Ok), Result(windows, ItemState.Ok)], context);
+
+        plan.Actions.Should().BeEmpty();
+        plan.Refused.Should().ContainSingle().Which.Should().Match<ItemResult>(r => r.Id == "caps-to-escape"
+            && r.Summary == "Can't fix: chezmoi is turned off in Settings › Backends, and every fix runs through it.");
+        transport.Calls.Should().BeEmpty();
+    }
+
     [TestMethod]
     public void A_failed_check_is_unanswered_and_nothing_status_calls_right_or_a_fix_can_plan_is()
     {

@@ -5,7 +5,7 @@ macOS comes from yannbertrand/macos-defaults and Windows from ChrisTitusTech/win
 and Raphire/Win11Debloat (reviewed by hand in win11debloat()), plus the per-user preferences in local_windows() and local_macos().
 Whatever lands in the file ends up running on someone's machine, so nothing is copied through on trust: a macOS command
 must be exactly one plain `defaults write` of a scalar, optionally restarting an app (best effort: no app to restart
-isn't a failure), and Windows commands are written
+isn't a failure) or making it live (activated(), also best effort), and Windows commands are written
 here from the registry values, leaving out anything WinUtil runs as a script. Windows keeps to HKCU, because a chezmoi
 script isn't elevated. Skips are printed, so a change upstream shows up as a count that moved.
 
@@ -472,12 +472,47 @@ ACTIVATE_SETTINGS = "/System/Library/PrivateFrameworks/SystemAdministration.fram
 
 
 def activated(write):
-    """The write, then made live. A keyboard setting written with `defaults write` is only saved: macOS applies it at the
-    next sign-in, or when Apple's activateSettings -u applies the saved values of the account that runs it. That goes to
-    the keyboard of whoever is signed in at the Mac's screen, so it runs only for that account (otherwise it applies at
+    """The write, then made live. A keyboard or trackpad setting written with `defaults write` is only saved: macOS
+    applies it at the next sign-in, or when Apple's activateSettings -u applies the saved values of the account that runs
+    it. That goes to whoever is signed in at the Mac's screen, so it runs only for that account (otherwise it applies at
     the account's next sign-in). Best effort, like a restart: the tool is undocumented, and one that's missing or fails
-    leaves the value saved. SettingUndo.ActivateScript is the same line, for Undo."""
-    return f'{write} && {{ [ "$(stat -f %Su /dev/console)" = "$(id -un)" ] && {ACTIVATE_SETTINGS} -u 2>/dev/null || true; }}'
+    leaves the value saved. stat and id are macOS's own, by path: GNU stat (coreutils first on PATH) doesn't read
+    `-f %Su`, which would turn activation off. SettingUndo.ActivateScript is the same line, for Undo."""
+    return f'{write} && {{ [ "$(/usr/bin/stat -f %Su /dev/console)" = "$(/usr/bin/id -un)" ] && {ACTIVATE_SETTINGS} -u 2>/dev/null || true; }}'
+
+
+# Imported settings (macos-defaults) that `defaults write` only saves until the next sign-in, measured on macOS 26.6:
+# activateSettings -u makes each live, and deleting the key then activating leaves the value live as it was. So each is
+# activated as local_macos()'s keyboard settings are, with `unset`, the value macOS acts on while the key isn't set, in
+# the type macOS stores it (an int, or a bool for three-finger drag), which Undo makes live before it deletes the key.
+# Applied to what upstream gives, so a refresh keeps it; upstream's own text for these says too little, so each choice
+# gets a plain description here.
+ACTIVATED = {
+    ("com.apple.AppleMultitouchTrackpad", "FirstClickThreshold"): 1,
+    ("com.apple.AppleMultitouchTrackpad", "Dragging"): 0,
+    ("com.apple.AppleMultitouchTrackpad", "DragLock"): 0,
+    ("com.apple.AppleMultitouchTrackpad", "TrackpadThreeFingerDrag"): False,
+}
+DESCRIBED = {
+    "trackpad-firstclickthreshold-0": "Light: how hard you press a Force Touch trackpad to click. Applies right away.",
+    "trackpad-firstclickthreshold-2": "Firm: how hard you press a Force Touch trackpad to click. Applies right away.",
+    "trackpad-dragging": "Double-tap an item and drag it, without pressing to click. Applies right away.",
+    "trackpad-draglock": "For tap dragging (Dragging without drag lock): the item stays held after you lift your finger, "
+                         "until you tap. Applies right away.",
+    "trackpad-trackpadthreefingerdrag": "Drag an item with three fingers, without pressing to click. Applies right away.",
+}
+
+
+def with_activation(tweak):
+    undo = tweak.get("undo") or {}
+    if tweak["os"] != "macos" or (undo.get("domain"), undo.get("key")) not in ACTIVATED:
+        return tweak
+    # The plain write alone, whether this is upstream's command or one already activated (--local-only).
+    write = WRITE.match(tweak["set"])
+    if not write or write["restart"] or undo["restart"] or undo["currentHost"]:
+        sys.exit(f"{tweak['id']}: an activated setting is one plain defaults write, restarting nothing")
+    return {**tweak, "description": DESCRIBED.get(tweak["id"], tweak["description"]), "set": activated(write["write"]),
+            "undo": {**undo, "activate": True, "unset": ACTIVATED[(undo["domain"], undo["key"])]}}
 
 
 def local_macos():
@@ -600,7 +635,9 @@ def main():
     windows_settings = json.loads((setup / "windows-settings.json").read_text(encoding="utf-8"))
     windows_apps = json.loads((setup / "windows-apps.json").read_text(encoding="utf-8"))
     shas = {**shas, "Raphire/Win11Debloat": windows_settings["revision"]}
-    imported = [t for t in imported if t["id"] not in ("windows-sticky-keys-on", "windows-sticky-keys-off")]
+    imported = [with_activation(t) for t in imported if t["id"] not in ("windows-sticky-keys-on", "windows-sticky-keys-off")]
+    if missing := sorted(set(DESCRIBED) - {t["id"] for t in imported if t.get("undo", {}).get("activate")}):
+        sys.exit(f"described but not imported as an activated setting: {missing}")
     generated = imported + local_windows() + win11debloat() + by_hand() + mac
     ids = [t["id"] for t in generated]
     if len(ids) != len(set(ids)):

@@ -154,7 +154,7 @@ public sealed class Fixer
         }
         if (context.DisabledBackends.Contains(BackendSwitches.Chezmoi))
         {
-            return new FixPlan([], [.. elevated, .. fixable.Select(r => Refuse(r, "chezmoi is turned off in Settings › Backends, and every fix runs through it."))]);
+            return new FixPlan([], [.. elevated, .. fixable.Select(r => Refuse(r, ChezmoiOff))]);
         }
 
         var refused = new List<ItemResult>(elevated);
@@ -199,6 +199,49 @@ public sealed class Fixer
         }
 
         // In the order the runs apply them, so every list of the plan's commands is in the order they run.
+        return new FixPlan([.. Merge(actions).OrderBy(a => a.Step)], refused);
+    }
+
+    private const string ChezmoiOff = "chezmoi is turned off in Settings › Backends, and every fix runs through it.";
+
+    /// <summary>For settings whose check passes: re-run each one's own script that chezmoi has waiting
+    /// (<see cref="Setup.MachineSetup.WaitingAsync"/>), as after moving it to a newer version, whose script changed. One with
+    /// nothing waiting is left out of the plan, unrefused: it's in place. When chezmoi can't say, each is refused with what
+    /// it said, never taken as in place. Built-in administrator settings and retired ones
+    /// are never run here, as in <see cref="PlanAsync"/>.</summary>
+    public async Task<FixPlan> PlanWaitingScriptsAsync(IReadOnlyList<ItemResult> results, CheckContext context, CancellationToken ct = default)
+    {
+        var settings = results.Where(r => r.Item.Kind == ItemKind.Setting && !MachineSetting.Matches(r.Item.Item, context.Target.Os)
+            && MachineSetting.Retired(r.Item.Item, context.Target.Os) is null).ToList();
+        if (settings.Count == 0)
+        {
+            return new FixPlan([], []);
+        }
+
+        if (context.DisabledBackends.Contains(BackendSwitches.Chezmoi))
+        {
+            // Not "in place" either: with chezmoi off, nothing asked whether its script is waiting. One whose script could
+            // never be waiting here (none, a plain run_ one, another machine's) is in place.
+            var could = Setup.MachineSetup.CouldWait(settings.Select(r => r.Item), context);
+            return new FixPlan([], [.. settings.Where(r => could.Contains(r.Item)).Select(r => Refuse(r, ChezmoiOff))]);
+        }
+
+        var (waiting, status) = await Setup.MachineSetup.WaitingAsync(context, settings.Select(r => r.Item), ct).ConfigureAwait(false);
+        if (waiting is null)
+        {
+            // Not "in place": without chezmoi's answer, nothing says the script isn't waiting.
+            return new FixPlan([], [.. settings.Select(r => Refuse(r, OnePassword.NeededBy(status) ? OnePassword.TemplateNeedsIt(context.Target)
+                : $"Couldn't ask chezmoi whether its script is waiting to run here: {BackendResults.FirstLine(status.Message("chezmoi gave no answer"))}"))]);
+        }
+
+        var scripted = settings.Where(r => waiting.Contains(r.Item)).ToList();
+        var actions = new List<FixAction>();
+        var refused = new List<ItemResult>();
+        if (scripted.Count > 0)
+        {
+            await PlanScriptsAsync(scripted, context, actions, refused, ct).ConfigureAwait(false);
+        }
+
         return new FixPlan([.. Merge(actions).OrderBy(a => a.Step)], refused);
     }
 

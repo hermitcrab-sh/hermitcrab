@@ -521,16 +521,32 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
             host.Say($"  Read before continuing: {item.Id} · {string.Join(", ", item.Item.Item.SyncFirst)}");
         }
 
+        // An item can check ok while chezmoi hasn't run its script here as it now reads: moved to a newer version (here,
+        // or pulled), or never run on this machine at all.
+        foreach (var item in plan.WaitingScripts)
+        {
+            host.Say($"  Its script hasn't run here yet in its current version: {item.Id}");
+        }
+
         // A resumed setup may have only unrun chezmoi scripts left, with no corresponding catalog item.
-        var scriptsLeft = required.Count > 0 && plan.HasPendingScripts;
+        var scriptsLeft = (required.Count > 0 && plan.HasPendingScripts) || plan.WaitingScripts.Count > 0;
+        // With every check passing, only chezmoi can say whether a script is waiting: without its answer, setup can't say
+        // there's nothing to apply.
+        var unanswered = false;
         if (!scriptsLeft && plan.Fix.IsEmpty && plan.Before.All(r => r.State is ItemState.Ok or ItemState.Manual or ItemState.CantCheckHere))
         {
+            if (plan.WaitingProblem is { } problem)
+            {
+                host.Say($"Couldn't ask chezmoi which scripts are waiting to run here ({problem}), so nothing was applied: a setting's script may not have run in its current version.");
+                unanswered = true;
+            }
+
             if (plan.Before.Any(MachineSetup.PendingSetup) || required.Any(MachineSetup.NeedsPreparation))
             {
                 outcome = await MachineSetup.FinishAsync(workspace, new FixOutcome(true, "Nothing to apply.", ""),
                     plan.Before, packageHost, ct, progress: host.Say).ConfigureAwait(false);
             }
-            else
+            else if (!unanswered)
             {
                 host.Say("Everything is already as the repo says; there's nothing to apply.");
                 code = Done;
@@ -573,7 +589,7 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
                 host.Say($"  needs {Who(waiting.NeedsPerson!.Value)}: {waiting.Id}. {how}");
             }
 
-            code = outcome.Ok ? Done : Left;
+            code = outcome.Ok && !unanswered ? Done : Left;
         }
 
         if (shell is var (note, lines))

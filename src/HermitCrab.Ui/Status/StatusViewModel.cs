@@ -881,7 +881,9 @@ public sealed partial class StatusViewModel : ObservableObject
     private async Task<FixPlan> PlanAsync(IReadOnlyList<ItemViewModel> items, bool show = false)
     {
         var fixable = items.Where(i => i.IsFixable).ToList();
-        if (fixable.Count == 0)
+        // Only a fix's own plan (f on it): FixAsync passes one only when the person named it.
+        List<ItemViewModel> inPlace = show ? [.. items.Where(InPlaceWithAScript)] : [];
+        if (fixable.Count == 0 && inPlace.Count == 0)
         {
             _ui.Post(() => Message = "Nothing to fix there.");
             return new FixPlan([], []);
@@ -889,10 +891,34 @@ public sealed partial class StatusViewModel : ObservableObject
 
         if (show)
         {
-            Show(fixable, FixStage.Planning);
+            Show([.. fixable, .. inPlace], FixStage.Planning);
         }
 
-        var plan = await new Fixer().PlanAsync([.. fixable.Select(i => i.Result!)], _workspace.Context).ConfigureAwait(false);
+        var plan = fixable.Count == 0 ? new FixPlan([], [])
+            : await new Fixer().PlanAsync([.. fixable.Select(i => i.Result!)], _workspace.Context).ConfigureAwait(false);
+        if (inPlace.Count > 0)
+        {
+            var scripts = await new Fixer().PlanWaitingScriptsAsync([.. inPlace.Select(i => i.Result!)], _workspace.Context).ConfigureAwait(false);
+            var runs = scripts.Actions.SelectMany(a => a.Items).Concat(scripts.Refused.Select(r => r.Item)).ToHashSet(ReferenceEqualityComparer.Instance);
+            var idle = inPlace.Where(i => !runs.Contains(i.Item)).ToList();
+            plan = new FixPlan([.. plan.Actions.Concat(scripts.Actions).OrderBy(a => a.Step)], [.. plan.Refused, .. scripts.Refused]);
+            if (idle.Count > 0)
+            {
+                var empty = plan.IsEmpty && plan.Refused.Count == 0;
+                _ui.Post(() =>
+                {
+                    foreach (var item in idle)
+                    {
+                        item.Fix = new FixProgress(FixStage.CantFix, InPlace);
+                    }
+
+                    if (empty)
+                    {
+                        Message = idle.Count == 1 ? InPlace : $"Nothing to fix: {Names(idle)} are in place.";
+                    }
+                });
+            }
+        }
         var hint = show ? TerminalFixHint?.Invoke() : null;
         var withTerminal = hint is not null && plan.Refused.Count > 0
             ? await FixableWithTerminalAsync(plan.Refused).ConfigureAwait(false)
@@ -934,6 +960,8 @@ public sealed partial class StatusViewModel : ObservableObject
     private async Task ApplyAsync(FixPlan plan)
     {
         var fixing = plan.Actions.SelectMany(a => a.Items).Distinct().Select(i => _byItem[i]).ToList();
+        // A setting in place whose waiting script runs checks ok whatever the script did: only the apply says how it went.
+        var okBefore = new HashSet<ItemViewModel>(fixing.Where(i => i.Group == DisplayGroup.Ok), ReferenceEqualityComparer.Instance);
         var since = _clock.GetUtcNow();
         _ui.Post(() =>
         {
@@ -975,17 +1003,19 @@ public sealed partial class StatusViewModel : ObservableObject
 
         // chezmoi succeeding isn't the machine matching: check the fixed items again.
         await CheckAsync(fixing).ConfigureAwait(false);
-        _ui.Post(() => Ended(fixing, "chezmoi apply", outcome.Ok ? null : outcome.Summary, took));
+        _ui.Post(() => Ended(fixing, "chezmoi apply", outcome.Ok ? null : outcome.Summary, took, okBefore));
     }
 
     // How each item's fix ended, from its check after what ran (chezmoi apply, reg.exe), which failed when there's a
-    // failure: what the detail keeps until the item's next check or fix.
-    private void Ended(IReadOnlyList<ItemViewModel> fixing, string ran, string? failure, TimeSpan took)
+    // failure: what the detail keeps until the item's next check or fix. One in <okBefore> checked ok before it ran too, so
+    // its check says nothing of the failure.
+    private void Ended(IReadOnlyList<ItemViewModel> fixing, string ran, string? failure, TimeSpan took, IReadOnlySet<ItemViewModel>? okBefore = null)
     {
         foreach (var item in fixing)
         {
             item.Fix = (Ok: item.Group == DisplayGroup.Ok, failure) switch
             {
+                (true, not null) when okBefore?.Contains(item) == true => new FixProgress(FixStage.Failed, failure) { Output = item.Fix?.Output ?? [] },
                 (true, null) => new FixProgress(FixStage.Fixed, $"Fixed: {ran} finished in {Took(took)}, and it checks ok."),
                 (true, _) => new FixProgress(FixStage.Fixed, $"It checks ok now. {failure}"),
                 (false, null) => new FixProgress(FixStage.StillWrong, $"{ran} finished, but {StillWrong(item)}"),
@@ -1115,20 +1145,23 @@ public sealed partial class StatusViewModel : ObservableObject
 
     // The items a fix asked for takes on: fixable, and not already being planned, waiting or fixed, so asking again
     // does nothing more. An item the person named that a fix can't help says why, on itself and in the message line. A
-    // built-in administrator setting is left out, on itself and in words: only its own yes sets it.
+    // built-in administrator setting is left out, on itself and in words: only its own yes sets it. A setting the person
+    // named that's in place is taken on too, since its own script may still be waiting to run here (a newer version taken
+    // with v): its plan asks chezmoi, and runs it, or says it's in place.
     private List<ItemViewModel> Claim(IReadOnlyList<ItemViewModel> items, bool named) => Claim(items, named, out _);
 
     private List<ItemViewModel> Claim(IReadOnlyList<ItemViewModel> items, bool named, out string? leftOut)
     {
+        bool Takes(ItemViewModel i) => i.IsFixable || (named && InPlaceWithAScript(i) && !NeedsAdministrator(i));
         List<ItemViewModel> wanted, already;
         lock (_fixGate)
         {
-            wanted = [.. items.Where(i => i.IsFixable && !_queued.Contains(i))];
+            wanted = [.. items.Where(i => Takes(i) && !_queued.Contains(i))];
             already = [.. items.Where(_queued.Contains)];
         }
 
-        var elevated = wanted.Where(NeedsAdministrator).ToList();
-        wanted.RemoveAll(NeedsAdministrator);
+        var elevated = wanted.Where(i => i.IsFixable && NeedsAdministrator(i)).ToList();
+        wanted.RemoveAll(elevated.Contains);
         leftOut = elevated.Count switch
         {
             0 => null,
@@ -1148,7 +1181,7 @@ public sealed partial class StatusViewModel : ObservableObject
             });
         }
 
-        List<(ItemViewModel Item, string Why)> cant = named ? [.. items.Where(i => !i.IsFixable && !already.Contains(i)).Select(i => (i, WhyNot(i)))] : [];
+        List<(ItemViewModel Item, string Why)> cant = named ? [.. items.Where(i => !Takes(i) && !already.Contains(i)).Select(i => (i, WhyNot(i)))] : [];
         if (cant.Count > 0)
         {
             _ui.Post(() =>
@@ -1181,12 +1214,18 @@ public sealed partial class StatusViewModel : ObservableObject
     /// <summary>A built-in administrator setting on this machine (<see cref="MachineSetting"/>): only its own yes sets it.</summary>
     public bool NeedsAdministrator(ItemViewModel item) => MachineSetting.Matches(item.Item.Item, Os);
 
+    private const string InPlace = "Nothing to fix: it's in place.";
+
+    // A setting whose check passes and that has its own script, which chezmoi may still have waiting to run here.
+    private static bool InPlaceWithAScript(ItemViewModel item) =>
+        item is { IsFixable: false, Group: DisplayGroup.Ok, Kind: ItemKind.Setting, Result: not null, Item.Item.Apply.Length: > 0 };
+
     // Why f can't help an item that isn't drifted or missing.
     private static string WhyNot(ItemViewModel item) => item switch
     {
         { Result: null, IsBusy: true } => "It's still being checked; fix it once the check says what's wrong.",
         { Result: null } => "It hasn't been checked yet; r checks it.",
-        { Group: DisplayGroup.Ok } => "Nothing to fix: it's in place.",
+        { Group: DisplayGroup.Ok } => InPlace,
         { Result.State: ItemState.CantCheckHere } => $"Can't fix it: it can't be checked here. {item.Summary}",
         { Result.State: ItemState.CheckFailed } => $"Can't fix it: its check gave no answer, so nothing says what's wrong. {item.Summary} r checks it again.",
         { Item.ByHand: not null, Result.State: ItemState.Manual } => "Windows lets only you change this: press Enter, then o, to open Settings.",

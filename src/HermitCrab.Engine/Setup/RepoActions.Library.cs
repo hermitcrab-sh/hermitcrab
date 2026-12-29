@@ -130,6 +130,11 @@ public sealed partial class RepoActions
             refusal ?? "Undo still puts back what was there before HermitCrab set it: the new version saves the same value first.",
             "",
         };
+        if (refusal is null && NoteAfterMove(item, from, to) is { } note)
+        {
+            details.Insert(details.Count - 1, $"Its note, the old title, becomes the new one: {LibraryText.Line(note)}.");
+        }
+
         details.AddRange(LibraryText.Changes(from, to));
         return new LibraryReview($"Move {item.Id} to {to.Ref}?",
             $"Version {to.Version} of {LibraryText.Line(to.Title)}, for every {Counterparts.OsName(os)} machine this repo sets up.", details, refusal, from.Ref, to.Ref);
@@ -245,7 +250,14 @@ public sealed partial class RepoActions
             return Refuse($"Version {next.Version} saves a different value before it sets one, so Undo couldn't put back what was there before. To use it, remove {id} and add it again from the library.");
         }
 
-        var expected = entry with { Check = next.Check.Trim(), Tweak = next.Id, TweakVersion = next.Version };
+        var note = NoteAfterMove(entry, from, next);
+        var expected = entry with { Check = next.Check.Trim(), Tweak = next.Id, TweakVersion = next.Version, Note = note ?? entry.Note };
+        List<(string Key, string? Value)> keys = [("check", Quote(expected.Check)), ("tweak", Quote(next.Ref.ToString()))];
+        if (note is not null)
+        {
+            keys.Add(("note", Quote(note)));
+        }
+
         if (next.ByHand is not null)
         {
             if (entry.Apply is not null)
@@ -253,7 +265,7 @@ public sealed partial class RepoActions
                 return Refuse($"{id} has its own script, so it isn't moved here; edit it by hand.");
             }
 
-            var (moved, why) = WithKeys(yaml, entry, [("check", Quote(expected.Check)), ("tweak", Quote(next.Ref.ToString()))], expected);
+            var (moved, why) = WithKeys(yaml, entry, keys, expected);
             return why is null ? (null, [(path, yaml, moved!)]) : Refuse(why);
         }
 
@@ -271,7 +283,7 @@ public sealed partial class RepoActions
             return Refuse($"{script} isn't the script HermitCrab wrote for {from.Ref} (it's missing or was changed), so it's kept and nothing was written.");
         }
 
-        var (text, problem) = WithKeys(yaml, entry, [("check", Quote(next.Check.Trim())), ("tweak", Quote(next.Ref.ToString()))], expected);
+        var (text, problem) = WithKeys(yaml, entry, keys, expected);
         if (problem is not null)
         {
             return Refuse(problem);
@@ -279,6 +291,13 @@ public sealed partial class RepoActions
 
         return (null, [(scriptFile, before, after), (path, yaml, text!)]);
     }
+
+    // The add screen writes the setting's title as its note for a choice and on Windows, and its description otherwise. A
+    // note that still reads exactly the old title follows the new version's title (a corrected time, say); any other note,
+    // a description or one the person wrote or changed, stays. Null when it stays.
+    private static string? NoteAfterMove(SpecItem entry, Tweak from, Tweak to) =>
+        entry.Note is { } note && string.Equals(note, from.Title, StringComparison.Ordinal) && !string.Equals(from.Title, to.Title, StringComparison.Ordinal)
+            ? to.Title : null;
 
     // Undo puts back what the first apply saved: a new version must save the same value, in the same place.
     private static bool SavesTheSame(TweakUndo? a, TweakUndo? b) => a is null || b is null
