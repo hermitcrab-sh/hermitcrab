@@ -26,15 +26,15 @@
             </ItemsPanelTemplate>
           </ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
-            <!-- Diff lines as the diff pane draws them, one row each, added and removed ones shaded the full width;
-                 rules dim, errors and warnings in the drifted colour, the rest neutral-300. Every line but a diff
-                 line wraps to the pane's width, so a warning reads to its end (LogLines). -->
+            <!-- Every line wraps to the pane's width, so it reads to its end: the Log is where output is read in
+                 full (the diff pane keeps a diff to one row a line). Diff lines in the diff pane's colours, added and
+                 removed ones shaded the full width of every row; rules dim, errors and warnings in the drifted colour,
+                 the rest neutral-300 (LogLines). -->
             <DataTemplate x:DataType="x:String">
               <Border Background="{Binding Converter={x:Static vl:LogLines.Background}}">
                 <TextBlock Text="{Binding Converter={x:Static vl:LogLines.Text}}"
                            Foreground="{Binding Converter={x:Static vl:LogLines.Foreground}}"
-                           TextTrimming="{Binding Converter={x:Static vl:LogLines.Trimming}}"
-                           TextWrapping="{Binding Converter={x:Static vl:LogLines.Wrapping}}" />
+                           TextWrapping="Wrap" />
               </Border>
             </DataTemplate>
           </ItemsControl.ItemTemplate>

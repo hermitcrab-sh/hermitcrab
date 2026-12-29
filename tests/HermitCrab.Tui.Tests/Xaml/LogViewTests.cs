@@ -36,9 +36,8 @@ public sealed class LogViewTests
         return new ShellViewModel(rig.Status, () => { });
     }
 
-    /// <summary>Every kind of line the Log colours, each one row: a rule, errors and warnings, a diff, plain output,
-    /// and an added line too long for the pane, which ends in … rather than wrapping. (Lines that wrap are
-    /// <see cref="Leftover"/>'s.)</summary>
+    /// <summary>Every kind of line the Log colours, each short enough for one row: a rule, errors and warnings, a
+    /// diff and plain output. (Lines that wrap are <see cref="Leftover"/>'s and <see cref="LongAdded"/>.)</summary>
     private static IEnumerable<string> Lines(int count) => Enumerable.Range(1, count).Select(i => (i % 9) switch
     {
         0 => $"── chezmoi apply · run {i} ──",
@@ -47,7 +46,7 @@ public sealed class LogViewTests
         3 => $"--- a/.zshrc {i}",
         4 => $"@@ -{i},2 +{i},2 @@",
         5 => $"-alias ll=\"ls -la\" {i}",
-        6 => $"+alias ll=\"eza -la --git\" {i} {new string('x', 200)}",
+        6 => $"+alias ll=\"eza -la --git\" {i}",
         7 => $" context {i}",
         _ => $"line {i}",
     });
@@ -59,6 +58,10 @@ public sealed class LogViewTests
         + "but no item in hermitcrab.yaml names it. chezmoi still runs it on each machine that hasn't run it yet. "
         + "Delete it from the repo to stop that, or add the setting again.";
 
+    /// <summary>An added diff line wider than the pane: it wraps like any other line, shaded on every row.</summary>
+    private static readonly string LongAdded =
+        "+alias ll=\"eza -la --git\" # " + string.Join(' ', Enumerable.Range(1, 40).Select(n => $"word{n}")) + " end.";
+
     /// <summary>The last row of the pane's body at any size: the frame's bottom and the two bars are below it.</summary>
     private static int BottomOf(Screen screen) => screen.Height - 4;
 
@@ -66,9 +69,9 @@ public sealed class LogViewTests
     private static string Body(Screen screen, int y) => screen.Row(y)[1..^2].Trim();
 
     /// <summary>The wrapped line that starts on row <paramref name="y"/>, read on to the row that ends it with
-    /// <c>again.</c>: its rows joined as the words were. A line wraps at a space, which the row break stands for,
-    /// or after a hyphen, which stays on the row.</summary>
-    private static (string Text, int Rows) ReadFrom(Screen screen, int y)
+    /// <paramref name="end"/>: its rows joined as the words were. A line wraps at a space, which the row break
+    /// stands for, or after a hyphen, which stays on the row.</summary>
+    private static (string Text, int Rows) ReadFrom(Screen screen, int y, string end = "again.")
     {
         var text = "";
         var rows = 0;
@@ -76,7 +79,7 @@ public sealed class LogViewTests
         {
             var row = Body(screen, y);
             text += text.Length == 0 || text.EndsWith('-') ? row : " " + row;
-            if (row.EndsWith("again.", StringComparison.Ordinal))
+            if (row.EndsWith(end, StringComparison.Ordinal))
             {
                 return (text, rows + 1);
             }
@@ -185,7 +188,6 @@ public sealed class LogViewTests
         var added = At(screen, "+alias ll=\"eza -la --git\" 51");
         screen.Fg(added.X, added.Y).Should().Be(colors[Tokens.DiffAddFg]);
         screen.Bg(added.X, added.Y).Should().Be(colors[Tokens.DiffAddBg]);
-        screen.Row(added.Y)[..^2].TrimEnd().Should().EndWith("…", "an added line too long for the pane is ellipsed");
         screen.Row(added.Y)[^2].Should().BeOneOf(['░', '█', '▴', '▾'], "the scroll bar, while there's more than fits");
         var plain = At(screen, "line 53");
         screen.Fg(plain.X, plain.Y).Should().Be(colors[Tokens.Neutral300]);
@@ -253,15 +255,15 @@ public sealed class LogViewTests
         (await XamlHost.Ui(() => View(window).IsFollowing)).Should().BeTrue();
     }
 
-    /// <summary>A warning wider than the pane wraps, so what to do about it can be read; a diff line stays one row
-    /// and ends in …, as the diff pane draws it.</summary>
+    /// <summary>A warning wider than the pane wraps, so what to do about it can be read; so does a diff line, in its
+    /// colours, shaded the pane's full width on every row it takes.</summary>
     [TestMethod]
     [DataRow((ushort)80, (ushort)24, 4)]
     [DataRow((ushort)140, (ushort)40, 2)]
     public async Task A_long_warning_wraps_so_all_of_it_can_be_read(ushort columns, ushort rows, int wrapped)
     {
         var shell = await Build();
-        await Append(shell, [Leftover(), $"+alias ll=\"eza -la --git\" {new string('x', 200)}", "line after"]);
+        await Append(shell, [Leftover(), LongAdded, "line after"]);
         await using var window = await OpenLog(shell, "Log · 3 lines");
         var colors = await Colors();
 
@@ -279,9 +281,18 @@ public sealed class LogViewTests
         }
 
         var added = start.Y + count;
-        Body(screen, added).Should().StartWith("+alias ll=").And.EndWith("…", "a diff line is one row, cut as the diff pane cuts it");
-        screen.Bg(2, added).Should().Be(colors[Tokens.DiffAddBg]);
-        Body(screen, added + 1).Should().Be("line after");
+        var (diff, diffRows) = ReadFrom(screen, added, "end.");
+        diff.Should().Be(LongAdded, "every word of the diff line is on the screen too");
+        diffRows.Should().BeGreaterThan(1);
+        for (var y = added; y < added + diffRows; y++)
+        {
+            screen.Fg(2, y).Should().Be(colors[Tokens.DiffAddFg], $"row {y} of the added line is in its colour");
+            screen.Bg(2, y).Should().Be(colors[Tokens.DiffAddBg], $"row {y} is shaded from its first column");
+            screen.Bg(screen.Width - 4, y).Should().Be(colors[Tokens.DiffAddBg], $"row {y} is shaded to the pane's edge");
+        }
+
+        Body(screen, added + diffRows).Should().Be("line after");
+        screen.Bg(2, added + diffRows).Should().NotBe(colors[Tokens.DiffAddBg], "the shading stops with the line");
         screen.Find("Log · 3 lines").Should().NotBeNull("the title counts lines, not rows");
     }
 
@@ -353,6 +364,117 @@ public sealed class LogViewTests
         (await XamlHost.Ui(() => View(window).IsFollowing)).Should().BeFalse();
         await XamlHost.Ui(() => window.Console.Press(Key.End));
         await window.WaitFor(s => EndsWithLeftover(s, 45), "End: the end");
+        (await AtTheEnd(window)).Should().BeTrue();
+    }
+
+    /// <summary>Lines <paramref name="from"/> on, of mixed heights at 140 columns: one row, two (<see cref="Leftover"/>)
+    /// and four. Every third, from the second, is a warning, so a count that ends on one ends the Log with it.</summary>
+    private static IEnumerable<string> Mixed(int from, int count) => Enumerable.Range(from, count).Select(i => (i % 3) switch
+    {
+        0 => $"line {i}",
+        1 => Leftover(i),
+        _ => $"note {i}: {string.Join(' ', Enumerable.Repeat("long", 100))}",
+    });
+
+    /// <summary>The rows the scroll bar's thumb takes, top to bottom.</summary>
+    private static List<int> Thumb(Screen screen) =>
+        [.. Enumerable.Range(Top, BottomOf(screen) - Top + 1).Where(y => screen.Row(y)[^2] == '█')];
+
+    private static string[] BodyRows(Screen screen) =>
+        [.. Enumerable.Range(Top, BottomOf(screen) - Top + 1).Select(y => screen.Row(y)[..^2])];
+
+    /// <summary>The wheel up from the end over lines of mixed heights scrolls back and stays there. Far enough up
+    /// (15 notches, 45 rows) it reaches lines the panel had only estimated, so measuring them changes the extent in
+    /// the same event as the wheel's offset: that's still the user scrolling, not the panel settling.</summary>
+    [TestMethod]
+    public async Task The_wheel_scrolls_back_over_wrapped_lines_and_stays_there()
+    {
+        var shell = await Build();
+        await Append(shell, Mixed(1, 58));
+        await using var window = await OpenLog(shell, "Log · 58 lines", 140, 40);
+        await window.WaitFor(s => EndsWithLeftover(s, 58), "the end");
+
+        await XamlHost.Ui(() => window.Console.Wheel(40, 20, 15));
+        await window.WaitFor(s => !EndsWithLeftover(s, 58), "the wheel to scroll up");
+        var up = await window.Settled();
+        BodyRows(await window.Settled()).Should().Equal(BodyRows(up), "it stays where the wheel left it");
+        (await XamlHost.Ui(() => View(window).IsFollowing)).Should().BeFalse();
+        (await AtTheEnd(window)).Should().BeFalse();
+
+        await Append(shell, Mixed(59, 60));
+        await window.WaitFor("Log · 118 lines");
+        BodyRows(await window.Settled()).Should().Equal(BodyRows(up), "new output leaves it there");
+
+        await XamlHost.Ui(() => window.Console.Wheel(40, 20, -500));
+        await window.WaitFor(s => EndsWithLeftover(s, 118), "the wheel back down to the end");
+        (await XamlHost.Ui(() => View(window).IsFollowing)).Should().BeTrue();
+        await Append(shell, Mixed(119, 60));
+        await window.WaitFor(s => EndsWithLeftover(s, 178), "following again");
+    }
+
+    /// <summary>Dragging the scroll bar's thumb up from the end over lines of mixed heights scrolls back and stays
+    /// there for as long as the button is held, and after the drag loses the pointer; dragged back to the end and
+    /// let go, the Log follows again. Neither the release nor the lost capture leaves the drag counting as held, so
+    /// output after either is followed once the Log is at its end.</summary>
+    [TestMethod]
+    public async Task Dragging_the_scroll_bar_scrolls_back_over_wrapped_lines_and_stays_there()
+    {
+        var shell = await Build();
+        await Append(shell, Mixed(1, 58));
+        await using var window = await OpenLog(shell, "Log · 58 lines", 140, 40);
+        var screen = await window.WaitFor(s => EndsWithLeftover(s, 58), "the end");
+        IPointer? pointer = null;
+        await XamlHost.Ui(() => Scroller(window).AddHandler(InputElement.PointerPressedEvent, (_, e) => pointer = e.Pointer,
+            Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true));
+        var bar = screen.Width - 2;
+
+        var thumb = Thumb(screen);
+        thumb.Should().NotBeEmpty();
+        thumb[^1].Should().Be(BottomOf(screen) - 1, "at the end, the thumb is at the bottom, above the ▾");
+
+        // The press, and only later the moves, as a terminal sends a drag. The first move reaches lines the panel
+        // had only estimated, so the extent changes with the offset.
+        await XamlHost.Ui(() => window.Console.Down(bar, thumb[0]));
+        await window.Settled();
+        await XamlHost.Ui(() => window.Console.Drag(bar, thumb[0] - 15));
+        await window.WaitFor(s => !EndsWithLeftover(s, 58), "the drag to scroll up");
+        await window.Settled();
+        await XamlHost.Ui(() => window.Console.Drag(bar, thumb[0] - 20));
+        var dragged = await window.WaitFor(s => Thumb(s).FirstOrDefault() < thumb[0] - 17, "the thumb further up");
+        dragged = await window.Settled();
+        BodyRows(await window.Settled()).Should().Equal(BodyRows(dragged), "it stays where it was dragged");
+        (await XamlHost.Ui(() => View(window).IsFollowing)).Should().BeFalse();
+        (await AtTheEnd(window)).Should().BeFalse();
+
+        // The drag loses the pointer while the button is still down; new output then leaves the view where it is.
+        await XamlHost.Ui(() => pointer!.Capture(null));
+        await XamlHost.Ui(() => window.Console.Up(bar, thumb[0] - 20));
+        await Append(shell, Mixed(59, 60));
+        await window.WaitFor("Log · 118 lines");
+        BodyRows(await window.Settled()).Should().Equal(BodyRows(dragged), "scrolled back, new output leaves it there");
+        (await XamlHost.Ui(() => View(window).IsFollowing)).Should().BeFalse();
+
+        // G to the end: following again, and a batch of wrapped lines settling isn't taken for a drag.
+        await XamlHost.Ui(() => window.Console.Type('G'));
+        await window.WaitFor(s => EndsWithLeftover(s, 118), "G: the end");
+        await Append(shell, Mixed(119, 60));
+        await window.WaitFor(s => EndsWithLeftover(s, 178), "following after the lost capture");
+
+        // Drag up, then back down past the end, and let go: following again.
+        screen = await window.Settled();
+        thumb = Thumb(screen);
+        await XamlHost.Ui(() => window.Console.Down(bar, thumb[0]));
+        await window.Settled();
+        await XamlHost.Ui(() => window.Console.Drag(bar, thumb[0] - 15));
+        await window.WaitFor(s => !EndsWithLeftover(s, 178), "the drag to scroll up again");
+        await window.Settled();
+        await XamlHost.Ui(() => window.Console.Drag(bar, BottomOf(screen) + 2));
+        await window.Settled();
+        await XamlHost.Ui(() => window.Console.Up(bar, BottomOf(screen) + 2));
+        await window.WaitFor(s => EndsWithLeftover(s, 178), "dragged back to the end");
+        (await XamlHost.Ui(() => View(window).IsFollowing)).Should().BeTrue("let go at the end, it follows");
+        await Append(shell, Mixed(179, 60));
+        await window.WaitFor(s => s.Find("Log · 238 lines") is not null && EndsWithLeftover(s, 238), "following after the release");
         (await AtTheEnd(window)).Should().BeTrue();
     }
 

@@ -1,8 +1,10 @@
 using System.ComponentModel;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using HermitCrab.Ui.Shell;
 
 namespace HermitCrab.Tui.Views.Log;
@@ -25,7 +27,7 @@ public sealed partial class LogView : UserControl
         Scroller.AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Bubble);
         Scroller.AddHandler(KeyDownEvent, OnUserInput, RoutingStrategies.Tunnel, handledEventsToo: true);
         Scroller.AddHandler(PointerWheelChangedEvent, OnUserInput, RoutingStrategies.Tunnel, handledEventsToo: true);
-        Scroller.AddHandler(PointerPressedEvent, OnUserInput, RoutingStrategies.Tunnel, handledEventsToo: true);
+        Scroller.AddHandler(PointerPressedEvent, OnPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
     }
 
     /// <summary>Whether new output scrolls into view: the Log is at its end.</summary>
@@ -63,7 +65,7 @@ public sealed partial class LogView : UserControl
     /// the top), it's still theirs; otherwise it's the panel settling, which mustn't stop the following.</summary>
     private void OnScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
-        if (e.OffsetDelta.Y != 0 && (_userScrolled || (e.ExtentDelta.Y == 0 && e.ViewportDelta.Y == 0)))
+        if (e.OffsetDelta.Y != 0 && (_userScrolled || Held || (e.ExtentDelta.Y == 0 && e.ViewportDelta.Y == 0)))
         {
             _following = AtEnd;
         }
@@ -89,6 +91,32 @@ public sealed partial class LogView : UserControl
         {
             _userScrolled = true;
             Dispatcher.UIThread.Post(() => _userScrolled = false, DispatcherPriority.Background);
+        }
+    }
+
+    /// <summary>The pointer last pressed on the Log, while it may still be held there.</summary>
+    private IPointer? _pressed;
+
+    private void OnPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        _pressed = e.Pointer;
+        OnUserInput(sender, e);
+    }
+
+    /// <summary>The button is held on the Log: a drag of the scroll bar's thumb, or its track or arrows held down,
+    /// keeps moving the offset long after the press. The pointer is captured by what was pressed until it's let go
+    /// or loses the capture, so asking where the capture is, rather than keeping a flag, can't outlast either.</summary>
+    private bool Held
+    {
+        get
+        {
+            if (_pressed?.Captured is Visual captured && (ReferenceEquals(captured, Scroller) || Scroller.IsVisualAncestorOf(captured)))
+            {
+                return true;
+            }
+
+            _pressed = null;
+            return false;
         }
     }
 
