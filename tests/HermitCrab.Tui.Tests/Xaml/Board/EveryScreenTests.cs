@@ -62,7 +62,9 @@ public sealed class EveryScreenTests
         {
             for (var i = 1; i <= 40; i++)
             {
-                shell.Status.Log.Append(i % 7 == 0 ? $"error: run {i} failed" : $"line {i} {new string('x', i * 2)}");
+                // Longer and longer lines, so the last ones wrap at 80 and 50 columns; 39 an error, so one is in view
+                // at the foot at every size.
+                shell.Status.Log.Append(i % 7 == 0 || i == 39 ? $"error: run {i} failed" : $"line {i} {new string('x', i * 2)}");
             }
         });
         await using var window = await XamlHost.Open(shell, columns: 80, rows: 24);
@@ -90,16 +92,24 @@ public sealed class EveryScreenTests
         screen.Find("6 items · 1 ok").Should().BeNull("the board's header isn't drawn over the Log");
         Shows(screen, "on the Log with the board on");
 
-        // The Log follows its end, so the last line is in the pane's last body row; errors are in the drifted amber.
+        // The Log follows its end, so the end of the last line is on the pane's last body row: line 40 is "line 40 "
+        // and 80 x's, one row at 156 columns and three at 80 and 50, where it wraps after "line 40" and breaks the
+        // x's. Errors are in the drifted amber, plain lines not.
         void Shows(Screen s, string when)
         {
             var title = At(s, "┌─ Log · ");
             title.Y.Should().Be(2, $"the pane is a row below the tab bar {when}");
-            var last = At(s, "line 40");
-            last.Y.Should().Be(s.Height - 4, $"the last line is at the foot of the pane {when}");
+            var foot = s.Height - 4;
+            var start = At(s, "line 40");
+            var rows = Enumerable.Range(start.Y, foot - start.Y + 1).Select(y => s.Row(y)[1..^2].Trim()).ToList();
+            rows[0].Should().StartWith("line 40", when);
+            string.Concat(rows).Count(c => c == 'x').Should().Be(80, $"all of line 40 is between its first row and the foot {when}");
+            rows[^1].Should().EndWith("x", $"the end of the last line is on the pane's last body row {when}");
             s.Row(s.Height - 3)[0].Should().Be('└', when);
-            var error = At(s, "error: run 35 failed");
+            var error = At(s, "error: run 39 failed");
+            error.Y.Should().BeLessThan(start.Y, when);
             s.Fg(error.X, error.Y).Should().Be(colors[Styles.Tokens.DriftedFg], when);
+            s.Fg(start.X, start.Y).Should().Be(colors[Styles.Tokens.Neutral300], $"a plain line isn't, so the error's colour is its own {when}");
             s.Row(s.Height - 1).Should().StartWith(" LOCAL ", when);
         }
     }

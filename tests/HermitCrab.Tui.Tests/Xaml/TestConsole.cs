@@ -77,6 +77,18 @@ internal sealed class TestConsole(ushort width, ushort height) : ConsoleBase(new
         RaiseMouseEvent(RawPointerEventType.LeftButtonUp, new Point(x, y), null, RawInputModifiers.None);
     }
 
+    /// <summary>Press the left button at a cell and hold it, as the start of a drag. Call on the UI thread.</summary>
+    public void Down(int x, int y) =>
+        RaiseMouseEvent(RawPointerEventType.LeftButtonDown, new Point(x, y), null, RawInputModifiers.LeftMouseButton);
+
+    /// <summary>Move the mouse to a cell with the left button held, as a drag does. Call on the UI thread.</summary>
+    public void Drag(int x, int y) =>
+        RaiseMouseEvent(RawPointerEventType.Move, new Point(x, y), null, RawInputModifiers.LeftMouseButton);
+
+    /// <summary>Let the left button go at a cell, the end of a drag. Call on the UI thread.</summary>
+    public void Up(int x, int y) =>
+        RaiseMouseEvent(RawPointerEventType.LeftButtonUp, new Point(x, y), null, RawInputModifiers.None);
+
     /// <summary>Turn the mouse wheel over a cell: <paramref name="notches"/> up (positive) or down (negative), as a
     /// terminal with mouse reporting sends it. Call on the UI thread.</summary>
     public void Wheel(int x, int y, int notches) =>

@@ -321,6 +321,61 @@ public sealed class AddItemViewModelTests
         form.SelectionFacts.Should().Be("Current 1 step below Fast (not set)  ·  macOS default 1 step below Fast");
     }
 
+    /// <summary>Typing a choice's name lists it first, so ↵ takes it: the two "from Long" choices match "short" only
+    /// through the description they share ("Very short delays…"), so they come after it, still listed.</summary>
+    [TestMethod]
+    public void Typing_a_choices_name_lists_it_first()
+    {
+        var rig = new Rig();
+        rig.Form.Browse();
+        var library = TweakCatalog.LibraryFor(TargetOs.MacOS);
+
+        rig.Form.Query = "1 step from short";
+
+        rig.Form.Matches.Select(t => t.Title).Should().Equal(
+            "Delay until repeat · 1 step from Short (417 ms)",
+            "Delay until repeat · 1 step from Long (1567 ms)",
+            "Delay until repeat · 2 steps from Long (1133 ms)");
+        rig.Form.Matches.Should().BeEquivalentTo(library.Where(t => TweakCatalog.Matches(t, "1 step from short")), "the same ones match as before");
+        rig.Form.Matches.Skip(1).Should().OnlyContain(t => !t.Title.Contains("short", StringComparison.OrdinalIgnoreCase)
+            && t.Description.Contains("short", StringComparison.OrdinalIgnoreCase));
+        rig.Form.SelectedTweak.Should().Be(rig.Form.Matches[0]);
+        rig.Form.UseSelected();
+        rig.Form.Note.Should().Be("Delay until repeat · 1 step from Short (417 ms)");
+    }
+
+    /// <summary>A title that has every word, though not as typed, comes after one that has the phrase and before one
+    /// that matches only elsewhere; each group in the library's order, so the slider's choices stay in slider order
+    /// for "repeat", and an empty search lists the whole library as it is.</summary>
+    [TestMethod]
+    public void A_search_ranks_titles_with_the_phrase_then_every_word_then_the_rest()
+    {
+        var rig = new Rig();
+        rig.Form.Browse();
+        var library = TweakCatalog.LibraryFor(TargetOs.MacOS);
+        rig.Form.Matches.Should().Equal(library, "an empty search keeps the library's order");
+
+        rig.Form.Query = "repeat";
+        var titled = library.Where(t => t.Title.Contains("repeat", StringComparison.OrdinalIgnoreCase)).ToList();
+        titled.Should().HaveCountGreaterThan(10);
+        rig.Form.Matches.Take(titled.Count).Should().Equal(titled, "the delay and rate choices, in the library's order");
+        rig.Form.Matches.Where(t => t.Choice is not null && t.Title.StartsWith("Key repeat rate", StringComparison.Ordinal)).Select(t => t.Choice).Should().Equal(
+            "Slow", "1 step above Slow", "2 steps above Slow", "3 steps below Fast", "2 steps below Fast", "1 step below Fast", "Fast");
+        rig.Form.Matches.Skip(titled.Count).Should().NotBeEmpty().And.OnlyContain(t => !t.Title.Contains("repeat", StringComparison.OrdinalIgnoreCase),
+            "Key held down behavior says repeat only in its description");
+        rig.Form.Matches.Should().BeEquivalentTo(library.Where(t => TweakCatalog.Matches(t, "repeat")));
+
+        // No title says "short delay", but the Short choices' titles have both words, so they come before the Long
+        // and Medium ones, which have "short" only in their description.
+        rig.Form.Query = "short delay";
+        static bool BothInTitle(Tweak t) => t.Title.Contains("short", StringComparison.OrdinalIgnoreCase) && t.Title.Contains("delay", StringComparison.OrdinalIgnoreCase);
+        var both = library.Where(t => TweakCatalog.Matches(t, "short delay") && BothInTitle(t)).ToList();
+        both.Should().HaveCountGreaterThan(1);
+        rig.Form.Matches.Take(both.Count).Should().Equal(both);
+        rig.Form.Matches.Skip(both.Count).Where(BothInTitle).Should().BeEmpty();
+        rig.Form.Matches.Skip(both.Count).Should().NotBeEmpty();
+    }
+
     [TestMethod]
     public void A_search_with_no_matches_leaves_nothing_to_use()
     {

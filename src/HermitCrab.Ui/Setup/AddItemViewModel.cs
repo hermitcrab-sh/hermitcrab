@@ -226,7 +226,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     /// <summary>Who can install <see cref="Runtime"/> on this OS.</summary>
     public ObservableCollection<AddItemOption> Installers { get; } = [];
 
-    /// <summary>The picker's list: the catalog's tweaks that match <see cref="Query"/>.</summary>
+    /// <summary>The picker's list: the catalog's tweaks that match <see cref="Query"/>, best first (<see cref="TweakCatalog.Search"/>).</summary>
     public ObservableCollection<Tweak> Matches { get; } = [];
 
     [ObservableProperty]
@@ -874,12 +874,9 @@ public sealed partial class AddItemViewModel : ObservableObject
     private void Filter()
     {
         Matches.Clear();
-        foreach (var tweak in _tweaks)
+        foreach (var tweak in TweakCatalog.Search(_tweaks, Query))
         {
-            if (TweakCatalog.Matches(tweak, Query))
-            {
-                Matches.Add(tweak);
-            }
+            Matches.Add(tweak);
         }
 
         SelectedTweak = Matches.FirstOrDefault();
