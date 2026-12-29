@@ -13,7 +13,8 @@ namespace HermitCrab.Engine.Setup;
 /// in the current stage, in an isolated chezmoi source with its own script state.</summary>
 internal static class PackageStage
 {
-    internal static async Task<FixOutcome> InstallAsync(CheckContext context, IEnumerable<ItemResult> items, bool terminal, CancellationToken ct)
+    internal static async Task<FixOutcome> InstallAsync(CheckContext context, IEnumerable<ItemResult> items, bool terminal, CancellationToken ct,
+        bool toolchainPrerequisites = false)
     {
         if (context.DisabledBackends.Contains(BackendSwitches.Chezmoi))
         {
@@ -35,13 +36,22 @@ internal static class PackageStage
                     installer = windows ? MiseWindowsInstaller : MiseInstaller;
                     filename = "tools.txt";
                 }
+                else if (toolchainPrerequisites && !windows)
+                {
+                    // Only the catalog's prerequisite formulae. The original Brewfile can contain
+                    // arbitrary Ruby and stays intact for the full apply.
+                    var formulae = file.Select(r => r.Item.Native?.Id ?? r.Id).Distinct(StringComparer.OrdinalIgnoreCase);
+                    subset = string.Concat(formulae.Select(id => $"brew \"{id}\"\n"));
+                    installer = BrewInstaller;
+                    filename = Workspace.BrewfileName;
+                }
                 else
                 {
                     var path = BackendResults.Combine(context.SourceDirectory, file.Key, context.Target);
                     var text = await context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false)
                         ?? throw new InvalidDataException($"Missing package file {file.Key}.");
                     var ids = file.Select(r => r.Item.Native?.Id ?? r.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                    subset = windows ? Winget(text, ids) : Brew(text, ids);
+                    subset = windows ? Winget(text, ids, includeDependencies: toolchainPrerequisites) : Brew(text, ids);
                     installer = windows ? WinGetInstaller : BrewInstaller;
                     filename = windows ? Workspace.WingetConfigurationName : Workspace.BrewfileName;
                 }
@@ -122,7 +132,7 @@ internal static class PackageStage
         return string.Join('\n', lines) + "\n";
     }
 
-    internal static string Winget(string source, HashSet<string> ids)
+    internal static string Winget(string source, HashSet<string> ids, bool includeDependencies = false)
     {
         var packages = WingetConfigurationParser.Parse(source);
         var selected = packages.Packages.Where(p => ids.Contains(p.PackageId)).ToList();
@@ -140,6 +150,11 @@ internal static class PackageStage
         }
 
         var positions = selected.Select(p => p.Location).ToHashSet();
+        if (includeDependencies)
+        {
+            IncludeDependencies(resources, positions);
+        }
+
         var names = selected.Select(p => p.ResourceId).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var node in resources.Children.ToList())
         {
@@ -147,7 +162,7 @@ internal static class PackageStage
             {
                 resources.Children.Remove(node);
             }
-            else if (node is YamlMappingNode map && map.Children.TryGetValue(new YamlScalarNode("dependsOn"), out var dependencies)
+            else if (!includeDependencies && node is YamlMappingNode map && map.Children.TryGetValue(new YamlScalarNode("dependsOn"), out var dependencies)
                 && (dependencies is not YamlSequenceNode list || list.Children.Any(d => d is not YamlScalarNode name || !names.Contains(name.Value))))
             {
                 throw new InvalidDataException("A WinGet dependency is outside the install stage. Keep dependent resources together.");
@@ -157,6 +172,45 @@ internal static class PackageStage
         using var output = new StringWriter();
         stream.Save(output, assignAnchors: false);
         return output.ToString();
+    }
+
+    // WinGet resolves dependsOn by resource id, including resources that aren't packages.
+    // Keep the original order and declarations, even for dependencies already installed.
+    private static void IncludeDependencies(YamlSequenceNode resources, HashSet<SourceLocation> positions)
+    {
+        static SourceLocation At(YamlNode node) => new((int)node.Start.Line, (int)node.Start.Column);
+        static string? Id(YamlMappingNode node) =>
+            node.Children.TryGetValue(new YamlScalarNode("id"), out var id) ? (id as YamlScalarNode)?.Value?.Trim() : null;
+
+        var nodes = resources.Children.OfType<YamlMappingNode>().ToList();
+        var byId = nodes.Where(n => !string.IsNullOrEmpty(Id(n))).ToLookup(n => Id(n)!, StringComparer.OrdinalIgnoreCase);
+        var pending = new Queue<YamlMappingNode>(nodes.Where(n => positions.Contains(At(n))));
+        while (pending.TryDequeue(out var node))
+        {
+            if (!node.Children.TryGetValue(new YamlScalarNode("dependsOn"), out var dependencies))
+            {
+                continue;
+            }
+
+            if (dependencies is not YamlSequenceNode list)
+            {
+                throw new InvalidDataException("WinGet dependsOn must be a list of resource ids.");
+            }
+
+            foreach (var dependency in list)
+            {
+                var id = (dependency as YamlScalarNode)?.Value?.Trim();
+                if (string.IsNullOrEmpty(id) || byId[id].ToArray() is not [var required])
+                {
+                    throw new InvalidDataException($"Expected one WinGet resource for dependency '{id}'.");
+                }
+
+                if (positions.Add(At(required)))
+                {
+                    pending.Enqueue(required);
+                }
+            }
+        }
     }
 
     private static string MiseRequests(IEnumerable<ItemResult> items)

@@ -43,10 +43,12 @@ public sealed class ToolchainStageTests
               - {id: node, kind: toolchain, runtime: node, via: fnm, version: "24"}
               - {id: python, kind: toolchain, runtime: python, via: official, version: "3.14", profiles: elsewhere}
             """;
-        const string brew = "brew \"fnm\"\ncask \"editor\"\n";
+        const string brew = "cask \"editor\"\n";
+        const string tools = "brew \"fnm\"\nif OS.mac?\n  brew \"git\",\n    restart_service: true\nend\n";
         var transport = Machine(".chezmoiscripts/run_onchange_after_install-node-fnm.sh.tmpl\n")
+            .WithFile(Repo + "/Brewfile.work", tools)
             .WithFile(Repo + "/Brewfile", brew);
-        var installed = new HashSet<string>();
+        var installed = new HashSet<string> { "git" };
         var calls = new List<string>();
         transport.Expect(c => c.Arguments.Contains("apply"), c =>
         {
@@ -76,9 +78,11 @@ public sealed class ToolchainStageTests
 
             return Results.Ok();
         });
-        var workspace = new Workspace(Context(transport), BuildCatalog(yaml, BrewfileParser.Parse(brew)), [],
+        var profile = BrewfileParser.Parse(tools, "Brewfile.work").ForProfile("work");
+        var workspace = new Workspace(Context(transport) with { Profile = "work" }, BuildCatalog(yaml, BrewfileParser.Parse(brew), profile), [],
             checker: new Checker([new Installed(installed)]));
         var outcome = await MachineSetup.ApplyAsync(workspace, await MachineSetup.PlanAsync(workspace), terminal: false);
+        transport.Files[Repo + "/Brewfile.work"].Should().Be(tools);
 
         if (!present)
         {
@@ -145,21 +149,29 @@ public sealed class ToolchainStageTests
         }
 
         var spec = SpecLoader.Parse(yaml).Spec!;
-        var config = RepoSetup.WingetConfiguration([("editor", "winget"), (sdk, "winget")]);
+        const string config = """
+            properties:
+              configurationVersion: 0.2.0
+              resources:
+                - {resource: Microsoft.WinGet.DSC/WinGetPackage, id: editor, settings: {id: editor}}
+                - {resource: Microsoft.WinGet.DSC/WinGetPackage, id: sdk, dependsOn: [build], settings: {id: Microsoft.DotNet.SDK.10}}
+                - {resource: Microsoft.WinGet.DSC/WinGetPackage, id: build, dependsOn: [base], settings: {id: Build.Tools}}
+                - {resource: Microsoft.WinGet.DSC/WinGetPackage, id: base, settings: {id: Base.Runtime}}
+            """;
         var source = WingetConfigurationParser.Parse(config).ToNativeSource();
         var transport = Machine().WithFile(Repo + @"\configuration.dsc.yaml", config);
         transport.Target = transport.Target with { Os = TargetOs.Windows };
         var calls = new List<string>();
-        var installed = new HashSet<string>();
+        var installed = new HashSet<string> { "Base.Runtime" };
         transport.Expect(c => c.Executable == "powershell", Results.Ok(@"C:\dotnet"))
             .Expect(c => c.Arguments.Contains("apply"), c =>
             {
                 if (c.Environment is { } env)
                 {
                     var file = transport.Files[env["HERMITCRAB_STAGE_FILE"]];
-                    var id = WingetConfigurationParser.Parse(file).Packages.Single().PackageId;
-                    calls.Add(id);
-                    installed.Add(id);
+                    var ids = WingetConfigurationParser.Parse(file).Packages.Select(p => p.PackageId).ToList();
+                    calls.Add(string.Join(", ", ids));
+                    installed.UnionWith(ids);
                 }
                 else
                 {
@@ -179,7 +191,122 @@ public sealed class ToolchainStageTests
             outcome.Left.Select(r => r.Id).Should().BeEquivalentTo("older-sdk", "python");
         }
 
-        calls.Should().Equal(sdk, @"C:\dotnet", "editor", "all");
+        calls.Should().Equal(sdk + ", Build.Tools, Base.Runtime", @"C:\dotnet", "editor", "all");
+    }
+
+    [TestMethod]
+    public async Task Waiting_for_an_administrator_to_install_pymanager_does_not_block_stage_one()
+    {
+        const string yaml = """
+            items:
+              - {id: python, kind: toolchain, runtime: python, via: official, version: "3.14", os: windows}
+              - {id: editor, kind: package, backend: winget, stage: 1}
+            """;
+        var config = RepoSetup.WingetConfiguration([("editor", "winget")]);
+        var transport = Machine(".chezmoiscripts/run_onchange_after_install-python-manager.ps1.tmpl\n")
+            .WithFile(Repo + @"\configuration.dsc.yaml", config);
+        transport.Target = transport.Target with { Os = TargetOs.Windows, IsElevated = false };
+        var installed = new HashSet<string>();
+        var calls = new List<string>();
+        transport.Expect(c => c.Arguments.Contains("apply"), c =>
+        {
+            if (c.Environment is { } env)
+            {
+                var file = transport.Files[env["HERMITCRAB_STAGE_FILE"]];
+                var id = WingetConfigurationParser.Parse(file).Packages.Single().PackageId;
+                calls.Add(id);
+                installed.Add(id);
+            }
+            else
+            {
+                calls.Add("all");
+            }
+
+            return Results.Ok();
+        }).Expect(_ => true, Results.NotStarted());
+        var workspace = new Workspace(Context(transport), BuildCatalog(yaml, WingetConfigurationParser.Parse(config).ToNativeSource()), [],
+            checker: new Checker([new ToolchainBackend(), new Installed(installed)]));
+
+        var plan = await MachineSetup.PlanAsync(workspace);
+        plan.Toolchains.Should().BeNull();
+        var outcome = await MachineSetup.ApplyAsync(workspace, plan, terminal: false);
+
+        calls.Should().Equal("editor", "all");
+        outcome.Ok.Should().BeTrue();
+        outcome.WaitingOnAPerson.Single().Id.Should().Be("python");
+    }
+
+    [TestMethod]
+    public async Task A_missing_script_is_reported_after_the_other_runtime_the_stage_and_the_full_apply()
+    {
+        const string yaml = """
+            items:
+              - {id: rust, kind: toolchain, runtime: rust, via: official, version: stable}
+              - {id: node, kind: toolchain, runtime: node, via: fnm, version: "24"}
+              - {id: editor, kind: package, backend: brew, stage: 1}
+            """;
+        const string brew = "brew \"fnm\"\ncask \"editor\"\n";
+        var installed = new HashSet<string> { "fnm" };
+        var calls = new List<string>();
+        var transport = Machine(".chezmoiscripts/run_onchange_after_install-node-fnm.sh.tmpl\n")
+            .WithFile(Repo + "/Brewfile", brew);
+        transport.Expect(c => c.Arguments.Contains("apply"), c =>
+        {
+            var id = c.Environment is { } env
+                ? BrewfileParser.Parse(transport.Files[env["HERMITCRAB_STAGE_FILE"]]).Entries.Single().Id
+                : c.Arguments.Contains("/Users/tester/.chezmoiscripts/install-node-fnm.sh") ? "node" : "all";
+            calls.Add(id);
+            installed.Add(id);
+            return Results.Ok();
+        });
+        var workspace = new Workspace(Context(transport), BuildCatalog(yaml, BrewfileParser.Parse(brew)), [],
+            checker: new Checker([new Installed(installed)]));
+
+        var outcome = await MachineSetup.ApplyAsync(workspace, await MachineSetup.PlanAsync(workspace), terminal: false);
+
+        calls.Should().Equal("node", "editor", "all");
+        outcome.Apply.Ok.Should().BeTrue();
+        outcome.Left.Single().Id.Should().Be("rust");
+        outcome.Left.Single().Summary.Should().Contain("install-rust-official");
+    }
+
+    [TestMethod]
+    public async Task Absent_managers_without_packages_wait_for_the_repos_before_scripts()
+    {
+        const string yaml = """
+            items:
+              - {id: node, kind: toolchain, runtime: node, via: fnm, version: "24"}
+              - {id: python, kind: toolchain, runtime: python, via: mise, version: "3.14"}
+              - {id: editor, kind: package, backend: brew, stage: 1}
+            """;
+        const string brew = "cask \"editor\"\n";
+        var mise = MiseConfigParser.Parse("[tools]\npython = \"3.14\"\n");
+        var transport = Machine(".chezmoiscripts/run_once_before_managers.sh\n").WithFile(Repo + "/Brewfile", brew);
+        var installed = new HashSet<string>();
+        var calls = new List<string>();
+        transport.Expect(c => c.Arguments.Contains("apply"), c =>
+        {
+            var id = c.Environment is { } env
+                ? BrewfileParser.Parse(transport.Files[env["HERMITCRAB_STAGE_FILE"]]).Entries.Single().Id
+                : c.Arguments[^1];
+            calls.Add(id);
+            installed.Add(id);
+            return Results.Ok();
+        })
+        .Expect(c => installed.Contains("apply") && c.Arguments is ["list"], Results.Ok("* v24.1.0 default"))
+        .Expect(c => installed.Contains("apply") && c.Arguments.Contains("--global"),
+            Results.Ok("""{"python":[{"version":"3.14.0","requested_version":"3.14","installed":true}]}"""))
+        .Expect(_ => true, Results.NotStarted());
+        var workspace = new Workspace(Context(transport), BuildCatalog(yaml, BrewfileParser.Parse(brew), mise), [],
+            checker: new Checker([new ToolchainBackend(), new Installed(installed)]));
+
+        var plan = await MachineSetup.PlanAsync(workspace);
+        plan.Before.Count(r => r.ManagerMissing).Should().Be(2);
+        plan.Toolchains.Should().BeNull();
+        var outcome = await MachineSetup.ApplyAsync(workspace, plan, terminal: false);
+
+        calls.Should().Equal("editor", "apply");
+        outcome.Ok.Should().BeTrue();
     }
 
     [TestMethod]

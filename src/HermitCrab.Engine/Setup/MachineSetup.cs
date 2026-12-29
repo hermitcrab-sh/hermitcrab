@@ -212,6 +212,7 @@ public static class MachineSetup
         var remaining = plan.Fix;
         var context = workspace.Context;
         var current = plan.Before;
+        IReadOnlyList<ItemResult> refusedToolchains = [];
 
         async Task RefreshPathAsync()
         {
@@ -227,10 +228,14 @@ public static class MachineSetup
         {
             ct.ThrowIfCancellationRequested();
             onStep?.Invoke($"Installing toolchains before numbered stages: {string.Join(", ", toolchains.Runtimes.Select(r => r.Id))}");
-            var installed = await toolchains.InstallAsync(workspace, terminal, overwrite, ct).ConfigureAwait(false);
+            var (installed, refused) = await toolchains.InstallAsync(workspace, terminal, overwrite, ct).ConfigureAwait(false);
+            refusedToolchains = refused;
             await RefreshPathAsync().ConfigureAwait(false);
             current = await CheckAllAsync(workspace, ct).ConfigureAwait(false);
-            if (installed.Ok && current.FirstOrDefault(ToolchainStage.Pending) is { } missing)
+            // Only gate the numbered stages on runtimes this pass could prepare.
+            var expected = toolchains.Runtimes.Select(r => r.Item).ToHashSet(ReferenceEqualityComparer.Instance);
+            expected.ExceptWith(refused.Select(r => r.Item));
+            if (installed.Ok && current.FirstOrDefault(r => expected.Contains(r.Item) && ToolchainStage.Pending(r)) is { } missing)
             {
                 installed = new FixOutcome(false, $"Toolchain {missing.Id} isn't ready. {missing.Summary}", "");
             }
@@ -321,6 +326,13 @@ public static class MachineSetup
         // Checked whether or not chezmoi finished: a failed apply has usually done most of its work.
         onStep?.Invoke("Checking every item again…");
         var after = await CheckAllAsync(workspace, ct).ConfigureAwait(false);
+        if (refusedToolchains.Count > 0)
+        {
+            after = [.. after.Select(r => ToolchainStage.Pending(r)
+                && refusedToolchains.FirstOrDefault(f => ReferenceEquals(f.Item, r.Item)) is { } refusal
+                    ? r with { Summary = refusal.Summary } : r)];
+        }
+
         return await FinishAsync(workspace, apply, after, packageHost, ct, afterFullApply: true).ConfigureAwait(false);
     }
 

@@ -453,7 +453,14 @@ items:
   - { id: visual-studio-code, kind: package, backend: brew, os: macos, stage: 40 }
 ```
 
-**Set up this machine** and `hermitcrab setup` run the numbered stages in ascending order. Equal numbers
+Before the first numbered stage, **Set up this machine** and `hermitcrab setup` install and check toolchains
+and their prerequisites. HC uses a temporary Brewfile for prerequisite formulae. For WinGet it includes
+the resources each prerequisite or runtime depends on, following `dependsOn` through the same file even
+when a dependency has a later stage or is already installed. If an absent manager needs a repo script,
+the full apply handles it and its runtimes. Missing installer scripts and administrator steps are reported
+separately.
+
+Setup runs the numbered stages in ascending order. Equal numbers
 form a batch. A stage must install successfully and satisfy all its required checks before the next one
 starts. Setup skips satisfied stages on resume. After the stages, unnumbered required setup runs, then
 the full chezmoi apply handles the remaining packages, dotfiles and settings. A direct `chezmoi apply`
@@ -465,8 +472,9 @@ standard brew bundle or winget configure commands. Keep custom installer work in
 for the final apply. Package managers can also install their own prerequisites.
 
 Use one declaration per line in staged Brewfiles. Taps, `cask_args` and inline options are preserved. Conditional or
-multi-line Ruby should go in a separate, unstaged file. WinGet stages use schema 0.2. Keep resources
-connected by `dependsOn` together in the same file and stage. Unsupported splits stop setup.
+multi-line Ruby should go in a separate, unstaged file. WinGet stages use schema 0.2. For ordinary numbered
+packages, keep resources connected by `dependsOn` together in the same file and stage. Unsupported splits
+stop setup.
 
 #### Stages on the status screen
 

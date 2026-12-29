@@ -14,9 +14,11 @@ TUI, for scripts and test VMs.
 2. **The repo**: clone it (with a profile), draft one from this machine, or point at a folder.
 3. **The order**: package scripts become `before_` scripts.
 4. **The shell's lines** go into the shell profile's chezmoi source.
-5. **Before the first numbered stage**, HC installs the configured toolchains and the managers they need,
-   refreshes PATH and checks the runtimes. If installation fails or a runtime is still missing, setup stops
-   before the stage. Toolchains waiting on an administrator are still reported separately.
+5. **Before the first numbered stage**, HC installs toolchains and their prerequisites, including WinGet
+   dependencies. It refreshes PATH and checks the runtimes it attempted to install. If an installer fails
+   or its runtime is still missing, setup stops before the stage. If your own repo scripts provide fnm or
+   mise, HC leaves those runtimes to the full apply when the manager is absent. A missing installer script
+   or configuration entry is reported at the end. Toolchains waiting on an administrator are listed separately.
 6. **Numbered stages** run in ascending order, followed by any remaining required interactive packages.
 7. **A full `chezmoi apply`** runs with the terminal. Machines without numbered stages install toolchains here.
 8. **Every item is checked again**, and the status screen opens.
