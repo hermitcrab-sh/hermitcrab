@@ -1,5 +1,6 @@
 using System.Text;
 using HermitCrab.Engine.Backends;
+using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Setup;
@@ -73,13 +74,19 @@ public sealed partial class RepoActions
     }
 
     // A macOS check is one `defaults read … | grep -qxF`, which only exits, so each runs as an if. Only ids and slots
-    // are printed, never the values read.
+    // are printed, never the values read. Each offered setting with choices is read with the check of every published
+    // version of every one of its choices, offered or not, so a value an earlier version wrote, or a choice no longer
+    // offered, prints that choice's id.
     private static string MacChoicesScript()
     {
-        var choices = TweakCatalog.For(TargetOs.MacOS).Where(t => t.DefaultChoice is not null && t.Undo is { Domain: not null, Key: not null }).ToList();
-        var checks = choices.Select(t => $"if {t.Check}; then echo '{t.Id}'; fi");
+        var library = LibraryLoader.Current;
+        var slots = TweakCatalog.For(TargetOs.MacOS, library).Where(IsMacChoice).Select(t => t.Slot).ToHashSet(StringComparer.Ordinal);
+        var choices = library.Settings.Where(t => t.Os == "macos" && IsMacChoice(t) && slots.Contains(t.Slot)).ToList();
+        var checks = choices.DistinctBy(t => (t.Id, t.Check)).Select(t => $"if {t.Check}; then echo '{t.Id}'; fi");
         var unset = choices.Select(t => t.Undo!).DistinctBy(u => u.Slot).Select(u =>
             $"defaults{(u.CurrentHost ? " -currentHost" : "")} read-type {u.Domain} \"{u.Key}\" >/dev/null 2>&1 || echo '{u.Slot}'");
         return string.Join("\n", checks.Concat(unset));
+
+        static bool IsMacChoice(Tweak t) => t.DefaultChoice is not null && t.Undo is { Domain: not null, Key: not null };
     }
 }

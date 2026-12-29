@@ -472,9 +472,11 @@ public sealed partial class AddItemViewModel : ObservableObject
                 return SelectedTweak?.Tested is { } tested ? $"Last tested on {tested}" : null;
             }
 
-            // On macOS a key that isn't set at all is the default, as on a fresh Mac; a value no choice names is Unknown.
+            // On macOS a key that isn't set at all is the default, as on a fresh Mac; a value no choice names is Unknown. A
+            // choice no longer offered, or an earlier version's value, is named by that choice's newest version.
             var current = _readingSettings is not null ? "Checking…" : _currentChoices is null ? "Unavailable"
-                : _tweaks.FirstOrDefault(t => t.Slot == tweak.Slot && _currentChoices.Contains(t.Id))?.Choice
+                : (OnWindows ? _tweaks : TweakCatalog.Newest(_actions.TargetOs, _library))
+                    .FirstOrDefault(t => t.Slot == tweak.Slot && _currentChoices.Contains(t.Id))?.Choice
                     ?? (tweak.MachineSlot is { } slot && _currentChoices.Contains(slot) ? "Not configured"
                         : !OnWindows && _currentChoices.Contains(tweak.Slot) ? $"{fallback} (not set)" : "Unknown");
             return $"Current {current}  ·  {(OnWindows ? "Windows 11" : "macOS")} default {fallback}";

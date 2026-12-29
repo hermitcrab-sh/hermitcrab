@@ -16,8 +16,9 @@ names the file the previous value is saved in, shared by the tweaks that write t
 
 A published version of a setting never changes and never goes away, since a spec pins it (`tweak: id@2`) and Undo relies
 on its check: a tweak that comes out different from its newest version is added as the next version, one upstream no
-longer has keeps every version it had, and each new version gets its line in published.lock. The library's serial goes up
-whenever the file changes. See src/HermitCrab.Engine/Library/README.md.
+longer has keeps every version it had, and each new version gets its line in published.lock. One in NOT_OFFERED is kept
+the same way but listed as `notOffered`, so the Add screen leaves it out. The library's serial goes up whenever the file
+changes. See src/HermitCrab.Engine/Library/README.md.
 
 Needs: gh, signed in. Usage: python3 -I tools/update-tweaks.py   (then review the diff of library.json)
        python3 -I tools/update-tweaks.py --same-sources   regenerates from the commits library.json already records
@@ -525,38 +526,54 @@ def local_macos():
     def ms(value):
         return round(value * 1000 / 60)
 
-    # Choices are in the slider's order. One unit is 1/60 s, which a title shows in ms. `unset` is the value macOS acts
-    # on while the key isn't set, which isn't one of the choices: Undo writes it and activates it before it deletes the
-    # key, since deleting and activating leaves the keyboard at the value before (macOS 26.6). The picker names it by
-    # its time.
+    # Choices are the slider's stops, left to right, each named as the slider names it. One unit is 1/60 s, which a
+    # title shows in ms. `unset` is the value macOS acts on while the key isn't set, one of the stops, which the picker
+    # names as the macOS default (`defaultChoice`; a title has no room for it at 80 columns): Undo writes it and activates
+    # it before it deletes the key, since deleting and activating leaves the keyboard at the value before (macOS 26.6).
+    # A stop's id is `slug-name`: the name given, which keeps the id of a choice published before the stops were named
+    # this way, or else its label.
     def choices(category, slug, title, domain, key, positions, unset, advice):
         undo = {"slot": slot(f"{domain}.{key}"), "domain": domain, "key": key, "currentHost": False, "restart": None,
                 "activate": True, "unset": unset}
-        for label, value in positions:
+        default = [label for _, label, value in positions if value == unset]
+        if len(default) != 1:
+            sys.exit(f"{title}: macOS's own value {unset} must be exactly one of the stops")
+        for name, label, value in positions:
             write = f'defaults write {domain} "{key}" -int "{value}"'
             if not WRITE.fullmatch(write):
                 sys.exit(f"not one plain defaults write: {write}")
             result.append({
-                "id": slug + "-" + re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-"),
-                "os": "macos", "category": category, "title": f"{title} · {label} ({ms(value)} ms)",
-                "choice": label, "defaultChoice": f"{ms(unset)} ms", "description": advice, "tested": None,
+                "id": slug + "-" + re.sub(r"[^a-z0-9]+", "-", (name or label).lower()).strip("-"),
+                "os": "macos", "category": category,
+                "title": f"{title} · {label} ({ms(value)} ms)",
+                "choice": label, "defaultChoice": default[0], "description": advice, "tested": None,
                 "check": f'defaults read {domain} "{key}" 2>/dev/null | grep -qxF "{value}"',
                 "set": activated(write), "undo": undo,
             })
 
-    # System Settings › Keyboard. Key repeat rate's stops run 120, 90, 60, 30, 12, 6, 2 from Slow to Fast, after Off;
-    # Delay until repeat's run 120, 94, 68, 35, 25, 15 from Long to Short. With neither key set, macOS repeats every 5
-    # (83 ms) after 30 (500 ms), IOHIDSystem's own defaults, which no stop gives. The ends, the middle and Standard (6
-    # and 25) are offered, with one step past each slider's end that sources agree works (0 is reported not to on Sierra and later). Off is left out: sources disagree about which key it writes.
+    # System Settings › Keyboard, from KeyRepeat_Level_N and InitialKeyRepeat_Level_N in PreferencePanes.framework's
+    # global.defaults (the same on macOS 26.6.2 and 27.0.1). With neither key set, macOS repeats every 5 (83 ms) after 30
+    # (500 ms), IOHIDSystem's own defaults, which the slider shows at the stop next to Fast and the second from Short.
+    # Off is left out: it doesn't write KeyRepeat but a zero threshold, keeping the delay in InitialKeyRepeat_Level_Saved.
+    # So is InitialKeyRepeat_Level_0 (300000), which the slider doesn't show as a stop.
     choices("Keyboard", "keyboard-key-repeat-rate", "Key repeat rate", "NSGlobalDomain", "KeyRepeat",
-            [("Slow", 120), ("Medium", 30), ("Standard", 6), ("Fast", 2), ("Faster than Settings", 1)], 5,
+            [("slow", "Slow", 120), (None, "1 step above Slow", 90), (None, "2 steps above Slow", 60),
+             ("medium", "3 steps below Fast", 30), (None, "2 steps below Fast", 12), ("standard", "1 step below Fast", 5),
+             ("fast", "Fast", 2)], 5,
             "How fast a held key repeats (keyboard speed). Applies right away. "
             "Held letters may show accents instead: see Key held down behavior.")
     choices("Keyboard", "keyboard-repeat-delay", "Delay until repeat", "NSGlobalDomain", "InitialKeyRepeat",
-            [("Long", 120), ("Medium", 68), ("Standard", 25), ("Short", 15), ("Shorter than Settings", 10)], 30,
+            [("long", "Long", 120), (None, "1 step from Long", 94), ("medium", "2 steps from Long", 68),
+             (None, "2 steps from Short", 30), ("standard", "1 step from Short", 25), ("short", "Short", 15)], 30,
             "How long a key is held before it repeats (keyboard speed). Applies right away. "
             "Very short delays can repeat a key on an ordinary tap.")
     return result
+
+
+# Kept in the library for the items that pin them, with every version, but no longer offered on the Add screen: library.json
+# lists them as `notOffered`. Key repeat rate's 1 and Delay until repeat's 10 went one step past System Settings' sliders,
+# which then show them at the wrong end, as Slow and Long.
+NOT_OFFERED = {"keyboard-key-repeat-rate-faster-than-settings", "keyboard-repeat-delay-shorter-than-settings"}
 
 
 def fingerprint(entry):
@@ -647,7 +664,9 @@ def main():
 
     settings, added, dropped = merge(library["settings"], generated, lambda t: (
         t["os"], t["category"], t["title"].split(" · ")[0] if t["id"] in position else t["title"], position.get(t["id"], 0)))
-    updated = {**library, "sources": shas, "settings": settings,
+    if missing := sorted(NOT_OFFERED - {t["id"] for t in settings}):
+        sys.exit(f"not offered but not in the library: {missing}")
+    updated = {**library, "sources": shas, "settings": settings, "notOffered": sorted(NOT_OFFERED),
                "windowsSettings": windows_settings, "windowsApps": windows_apps}
     if updated != library:
         updated["serial"] = library["serial"] + 1
@@ -660,7 +679,8 @@ def main():
         print(f"added    {t['id']}@{t['version']}")
     for i in dropped:
         print(f"kept     {i}: " + ("writes a Policies key, so it's not offered (MachineSetting.RetiredScripts), but a spec may pin it"
-                                   if i in policies else "no longer upstream, but a spec may pin it"))
+                                   if i in policies else "not offered (NOT_OFFERED), but a spec may pin it" if i in NOT_OFFERED
+                                   else "no longer upstream, but a spec may pin it"))
     print(f"locked   {len(locked)} new versions in {LOCK.name}")
     for reason, count in sorted(skipped.items()):
         print(f"skipped {count:3}  {reason}")

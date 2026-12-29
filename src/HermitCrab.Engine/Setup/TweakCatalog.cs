@@ -113,12 +113,17 @@ public sealed record RegistryValue(string Path, string Name, string Type, string
 public static class TweakCatalog
 {
     /// <summary>The newest version of each tweak for <paramref name="os"/>: what the add screen offers. None yet for Linux,
-    /// and none of <see cref="MachineSetting.RetiredScripts"/>, which stay in the library for the specs that pin them.</summary>
+    /// none of <see cref="MachineSetting.RetiredScripts"/>, and none the library lists as not offered
+    /// (<see cref="LibraryFile.NotOffered"/>): those stay in the library for the specs that pin them.</summary>
     public static IReadOnlyList<Tweak> For(TargetOs os) => For(os, LibraryLoader.Current);
 
     internal static IReadOnlyList<Tweak> For(TargetOs os, LibraryFile library) =>
-        [.. AllVersions(os, library).Where(t => !MachineSetting.RetiredScripts.ContainsKey(t.Id))
-            .GroupBy(t => t.Id, StringComparer.Ordinal).Select(g => g.MaxBy(t => t.Version)!)];
+        [.. Newest(os, library).Where(t => !MachineSetting.RetiredScripts.ContainsKey(t.Id) && !library.NotOffered.Contains(t.Id))];
+
+    /// <summary>The newest version of every tweak for <paramref name="os"/>, offered or not: what names a value read on the
+    /// machine that a choice no longer offered wrote.</summary>
+    public static IReadOnlyList<Tweak> Newest(TargetOs os, LibraryFile library) =>
+        [.. AllVersions(os, library).GroupBy(t => t.Id, StringComparer.Ordinal).Select(g => g.MaxBy(t => t.Version)!)];
 
     /// <summary>The picker adds administrator actions to the ordinary script-backed catalog on Windows.</summary>
     public static IReadOnlyList<Tweak> LibraryFor(TargetOs os) => LibraryFor(os, LibraryLoader.Current);
