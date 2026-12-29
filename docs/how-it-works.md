@@ -267,17 +267,23 @@ account that isn't the one signed in at the screen, the value is saved and appli
 tool is undocumented, so one that's missing or fails leaves the value saved, and the setting doesn't fail. Undo does the
 same after it writes back what was saved. Deleting a key and activating leaves the value live as it was, so for a key
 that wasn't set Undo first writes macOS's own value (5, or 30) and activates it, then deletes the key: the keyboard is at
-macOS's default at once, and the key isn't set. Version 1 of each choice (published before this) writes the value only,
-and its Undo writes back or deletes only, so both apply from the next sign-in. Version 2 activated by a bare `stat` and
-`id`; version 3 names macOS's own, and is otherwise the same. A repo that pins an earlier version is offered the newest
+macOS's default at once, and the key isn't set. The choices published before the slider's stops were named (rate Slow,
+Medium, Standard and Fast, delay Long, Medium, Standard and Short, and the two no longer offered) have this history:
+version 1 writes the value only, and its Undo writes back or deletes only, so both apply from the next sign-in. Version 2
+activated by a bare `stat` and `id`; version 3 names macOS's own, and is otherwise the same; version 4 names the slider's
+stops, and moves rate Standard from 6 to 5. The five stops added then (rate 90, 60 and 12, delay 94 and 30) activate from
+version 1. A repo that pins an earlier version is offered the newest
 (`v` in the item's ↵ menu, as for any newer library version), and taking it changes the script and, if the item's note is
 still the old version's title, the note too (version 1's titles gave the wrong times). Undo always uses the line with the
-paths, whichever version is pinned. A HermitCrab from before version 2 skips versions 2 and 3, since it doesn't know
-`undo`'s `activate` and `unset`, and keeps using version 1.
+paths, whichever version is pinned. A HermitCrab from before version 2 skips every version that activates, since it
+doesn't know `undo`'s `activate` and `unset`: it keeps using version 1 of the older choices, and doesn't offer the five
+newer stops at all.
 
 **A changed script runs again.** A setting's script is a `run_onchange_` script, and a newer version changes it, so
 `chezmoi status` reports it as ` R` until chezmoi runs it here, while its check (the same as before) already passes on a
-Mac whose saved value matches. So `f` on such a setting runs its script although it's in place, and **Set up this
+Mac whose saved value matches. Rate Standard's version 4 is the exception: it changes the value and the check from 6 to
+5, so after one machine takes it, another Mac still at 6 shows the setting as not set until the new script runs there.
+So `f` on such a setting runs its script although it's in place, and **Set up this
 machine** (`S`, `hermitcrab setup`) applies when a script of one of this machine's spec items is waiting, naming each,
 with nothing else to do; this is what makes a moved setting take effect on another machine that pulls the change. Setup
 says each one's script hasn't run here yet in its current version, which is also true of a script chezmoi never ran on
@@ -2236,7 +2242,7 @@ there before HermitCrab.
 says where the saved value is, to put back by hand. A saved file that can't be read is refused the same way. On Windows
 the restore stops at the first error, and removes a value only if it's there. A restore that fails keeps the saved value,
 so it can be tried again. Then the app the `set` restarted is restarted the same way (`killall Finder`), so the value takes effect; an app
-that isn't running doesn't make the undo fail, it picks the value up when it starts. A keyboard or trackpad setting whose `set` activates the value (Key repeat rate and Delay until repeat from version 2, the Trackpad settings Click weight and Dragging from version 2) is activated the same way, with `activateSettings -u` and only when this account is the one signed in at the Mac's screen (asked of macOS's own `/usr/bin/stat` and `/usr/bin/id`); otherwise it applies at the account's next sign-in. Deleting a key and activating leaves the value live as it was, so for a key that wasn't set (or nothing saved) Undo writes `unset` first (an integer, or a boolean as for three-finger drag), activates it, then deletes the key. Once the value is back, the saved
+that isn't running doesn't make the undo fail, it picks the value up when it starts. A keyboard or trackpad setting whose `set` activates the value (Key repeat rate and Delay until repeat from version 2 for the choices published before their slider stops were named, and from version 1 for the five stops added then, the Trackpad settings Click weight and Dragging from version 2) is activated the same way, with `activateSettings -u` and only when this account is the one signed in at the Mac's screen (asked of macOS's own `/usr/bin/stat` and `/usr/bin/id`); otherwise it applies at the account's next sign-in. Deleting a key and activating leaves the value live as it was, so for a key that wasn't set (or nothing saved) Undo writes `unset` first (an integer, or a boolean as for three-finger drag), activates it, then deletes the key. Once the value is back, the saved
 file is deleted, so a later set saves afresh.
 
 The question shows the exact commands and defaults to **No**. A yes runs them with a terminal, as an uninstall does (the
