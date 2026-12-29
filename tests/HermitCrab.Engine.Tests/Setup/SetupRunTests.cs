@@ -757,6 +757,37 @@ public sealed class SetupRunTests
         transport.Calls.Should().NotContain(c => c.Arguments.Contains("apply"));
     }
 
+    /// <summary>When chezmoi status fails, a pending first-run setup still runs and finishes, but setup doesn't then end as
+    /// done: it says it couldn't ask chezmoi which scripts are waiting, is left, and doesn't go on to Windows cleanup
+    /// (whose list here would say so if it ran).</summary>
+    [TestMethod]
+    public async Task When_chezmoi_status_fails_a_finished_first_run_setup_still_leaves_setup_unfinished()
+    {
+        var app = DropboxExample() with { Stage = null, SetupWait = true };
+        var caps = new SpecItem("caps", ItemKind.Setting) { Check = "true", Apply = ".chezmoiscripts/run_onchange_caps.ps1" };
+        var configured = false;
+        var transport = new FakeTransport { Target = WindowsTarget }
+            .WithFile(Repo + @"\windows-cleanup.txt", "mode=automatic-all-accounts\n")
+            .Expect(c => c.Arguments.LastOrDefault() == app.SetupCheck, _ => configured ? Results.Ok() : Results.Fail("Sign in."))
+            .Expect(c => c.Arguments.LastOrDefault() == app.SetupLaunch, _ => { configured = true; return Results.Ok(); })
+            .Expect(c => c.Arguments.Contains("status"), Results.Fail("chezmoi: timeout obtaining persistent state lock"))
+            .Expect(c => c.Arguments.Contains("apply"), Results.Ok());
+        var checker = new Checker([new Answering(_ => ItemState.Ok)]);
+        var workspace = new Workspace(Context(transport), [Item(app), Item(caps)], [], checker: checker);
+        var host = new Host();
+        var run = new SetupRun(transport, host);
+
+        var code = await run.MachineAsync(workspace, new SetupOptions());
+
+        configured.Should().BeTrue("the pending first-run setup ran");
+        run.Outcome!.Ok.Should().BeTrue("and finished");
+        code.Should().Be(SetupRun.Left);
+        host.Said.Should().Contain(s => s.StartsWith("Couldn't ask chezmoi which scripts are waiting to run here (chezmoi: timeout obtaining persistent state lock)", StringComparison.Ordinal));
+        run.CleanupSummary.Should().BeNull("cleanup runs only once setup is done");
+        host.Said.Should().NotContain(s => s.StartsWith("Windows cleanup", StringComparison.Ordinal));
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("apply"));
+    }
+
     /// <summary>A machine with no script that could be waiting (here, only a plain run_ one) keeps setup as it was when
     /// chezmoi status fails: nothing to apply.</summary>
     [TestMethod]
