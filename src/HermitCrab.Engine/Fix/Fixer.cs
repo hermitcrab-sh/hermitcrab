@@ -651,7 +651,8 @@ public sealed class Fixer
             if (scripts.FirstOrDefault(s => string.Equals(s.TargetName, targetName, StringComparison.Ordinal)) is not { } script)
             {
                 refused.Add(Refuse(toolchain,
-                    $"No chezmoi script in the source repo installs it: {ToolchainScripts.SourcePath(name, context.Target.Os)} isn't there. Adding the toolchain from Add packages, toolchains or settings (a) writes it."));
+                    $"No chezmoi script in the source repo installs it: {ToolchainScripts.SourcePath(name, context.Target.Os)} isn't there. Adding the toolchain from Add packages, toolchains or settings (a) writes it.")
+                    with { MissingInstallerScript = true });
                 continue;
             }
 
@@ -717,17 +718,17 @@ public sealed class Fixer
             // after_ one, which chezmoi runs once the files are written.
             if (backend == PackageBackend.Mise)
             {
-                actions.Add(new FixAction(
-                    $"Write ~/{MiseConfigParser.TargetPath} from the source where it differs, replacing any edits made on disk",
-                    BackendResults.Combine(context.Target.HomeDirectory, MiseConfigParser.TargetPath, context.Target),
-                    [],
-                    [package.Item])
-                {
-                    Folders = await MissingFoldersAsync(MiseConfigParser.TargetPath, context, ct).ConfigureAwait(false),
-                });
+                actions.Add(await MiseConfigAsync(package.Item, context, ct).ConfigureAwait(false));
             }
         }
     }
+
+    internal static async Task<FixAction> MiseConfigAsync(CatalogItem item, CheckContext context, CancellationToken ct) =>
+        new($"Write ~/{MiseConfigParser.TargetPath} from the source where it differs, replacing any edits made on disk",
+            BackendResults.Combine(context.Target.HomeDirectory, MiseConfigParser.TargetPath, context.Target), [], [item])
+        {
+            Folders = await MissingFoldersAsync(MiseConfigParser.TargetPath, context, ct).ConfigureAwait(false),
+        };
 
     // One action per target: three packages fixed by the same script are one re-run of it.
     private static List<FixAction> Merge(List<FixAction> actions) =>

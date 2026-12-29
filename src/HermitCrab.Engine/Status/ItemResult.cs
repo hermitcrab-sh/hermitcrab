@@ -103,6 +103,12 @@ public sealed record ItemResult(CatalogItem Item, ItemState State, string Summar
     /// <summary>For a toolchain, what its own installer said and the other installs of its runtime; null for anything else.</summary>
     public ToolchainFindings? Toolchain { get; init; }
 
+    /// <summary>The runtime manager could not be started at any of its known locations.</summary>
+    internal bool ManagerMissing { get; init; }
+
+    /// <summary>The fixer read chezmoi's script list successfully, but the toolchain's installer wasn't listed.</summary>
+    internal bool MissingInstallerScript { get; init; }
+
     /// <summary>It isn't right, and this session can't put it right: it waits on a person, of the kind named. Null for
     /// everything a fix here can do, or that's left for another reason.</summary>
     public PersonNeeded? NeedsPerson { get; init; }

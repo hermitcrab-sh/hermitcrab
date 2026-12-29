@@ -70,7 +70,8 @@ public sealed class MiseBackend : IBackend
         var list = MiseList.Parse(run);
         if (list.Failure is { } failure)
         {
-            results.AddRange(BackendResults.AllFailed(listed, failure, run.Stderr.Trim() is { Length: > 0 } e ? e : null));
+            var failed = BackendResults.AllFailed(listed, failure, run.Stderr.Trim() is { Length: > 0 } e ? e : null);
+            results.AddRange(failed.Select(r => r with { ManagerMissing = run.Failure == CliFailure.NotStarted }));
             return results;
         }
 

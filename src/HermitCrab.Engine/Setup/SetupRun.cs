@@ -506,6 +506,11 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
         MachineSetupOutcome? outcome = null;
         var packageHost = options.Yes ? null : host;
         var required = plan.Before.Where(r => MachineSetup.RequiredHere(r, workspace.Context)).ToList();
+        if (plan.Toolchains is { } toolchains)
+        {
+            host.Say($"  Before numbered stages: {string.Join(", ", toolchains.Packages.Concat(toolchains.Runtimes).Select(r => r.Id))}");
+        }
+
         foreach (var stage in required.Where(r => r.Item.Item.Stage.HasValue).GroupBy(r => r.Item.Item.Stage).OrderBy(g => g.Key))
         {
             host.Say($"  Stage {stage.Key}: {string.Join(", ", stage.Select(r => r.Id))}");
@@ -553,7 +558,9 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
             }
         }
         else if (MayReplaceLocalChanges(plan, options)
-            && (options.Yes || host.Confirm(required.Any(r => r.Item.Item.Stage.HasValue)
+            && (options.Yes || host.Confirm(plan.Toolchains is not null
+                ? "Install and check toolchains, run the numbered stages, then apply the whole source? Installers may ask for your password."
+                : required.Any(r => r.Item.Item.Stage.HasValue)
                 ? "Run these stages through chezmoi, then apply the whole source? Installers may ask for your password."
                 : "Run chezmoi apply for all of it? It also runs every script chezmoi hasn't run yet, and installers may ask for your password.")))
         {

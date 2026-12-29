@@ -134,7 +134,7 @@ public sealed class ToolchainBackend : IBackend
         var wanted = item.Item.Version!;
         if (fnm.Failure is { } failure)
         {
-            return new ItemResult(item, ItemState.CheckFailed, failure);
+            return new ItemResult(item, ItemState.CheckFailed, failure) { ManagerMissing = fnm.Absent };
         }
 
         var matching = fnm.Versions.Where(v => ToolchainVersions.Matches(v, wanted)).ToList();
@@ -420,6 +420,7 @@ public sealed class ToolchainBackend : IBackend
             Detail = detail.Length > 0 ? detail.ToString().TrimEnd() : null,
             Version = verdict.Version,
             Toolchain = new ToolchainFindings(verdict.State, others),
+            ManagerMissing = verdict.ManagerMissing,
             NeedsPerson = verdict.NeedsPerson,
         };
     }
