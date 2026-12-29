@@ -1,5 +1,8 @@
 # Handoff: HermitCrab TUI (status screen + settings)
 
+See [Composable profiles](composable-profiles.md) for the proposed group editor, profile matrix
+and single-file configuration for all eight item kinds.
+
 ## Overview
 HermitCrab is a terminal UI that shows whether a machine matches its spec (`hermitcrab.yaml`, Brewfile, WinGet YAML, chezmoi source) and fixes drift by calling `chezmoi apply`. This package covers the main **Status** screen and the **Settings** screen. The product spec is included as `HermitCrab - Spec.md`.
 
