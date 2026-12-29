@@ -128,20 +128,9 @@ public static class MachineSetup
         items.Where(i => i.InSpec && i.Item.Apply is { Length: > 0 }
                 && MachineSetting.Retired(i.Item, context.Target.Os) is null
                 && Applicability.WhyNot(i.Item with { Session = SessionRequirement.Any }, context.Target, context.Profile) is null)
-            .Select(i => (Item: i, Script: ChezmoiScript.FromSourcePath(Unprefixed(i.Item.Apply!))))
+            .Select(i => (Item: i, Script: ChezmoiScript.FromSourcePath(ChezmoiScript.ApplyPath(i.Item.Apply!))))
             .Where(w => w.Script is { Run: not ScriptRun.Always })
             .Select(w => (w.Item, w.Script!));
-
-    private static string Unprefixed(string apply)
-    {
-        var path = apply.Trim().Replace('\\', '/');
-        while (path.StartsWith("./", StringComparison.Ordinal))
-        {
-            path = path[2..];
-        }
-
-        return path;
-    }
 
     // The scripts `chezmoi status` reports as waiting to run (R), by target path.
     private static List<string> ScriptsIn(string status) =>

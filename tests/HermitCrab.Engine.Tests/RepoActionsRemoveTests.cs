@@ -364,18 +364,18 @@ public sealed class RepoActionsRemoveTests
     [TestMethod]
     [DataRow("signin", "Removed signin from hermitcrab.yaml.")]
     [DataRow("cursor", "Removed cursor from hermitcrab.yaml.")]
-    [DataRow("dock", "Removed dock from hermitcrab.yaml. Its script .chezmoiscripts/run_onchange_dock.sh.tmpl stays in the repo.")]
-    public async Task A_setting_manual_step_or_wish_loses_just_its_entry(string id, string summary)
+    [DataRow("dock", "Removed dock from hermitcrab.yaml. Also took out its script .chezmoiscripts/run_onchange_dock.sh.tmpl, so chezmoi won't run it on machines that haven't run it yet. The setting stays as it is on this machine.")]
+    public async Task A_manual_step_or_wish_loses_just_its_entry_and_a_setting_its_script_too(string id, string summary)
     {
         const string yaml = "items:\n  - id: signin\n    kind: manual\n    note: Sign in\n  - id: cursor\n    kind: wish\n"
             + "  - id: dock\n    kind: setting\n    os: macos\n    check: \"true\"\n    apply: \".chezmoiscripts/run_onchange_dock.sh.tmpl\"\n";
-        var transport = Repo(yaml).WithFile("/repo/.chezmoiscripts/run_onchange_dock.sh.tmpl", "defaults write x y\n");
+        var transport = Repo(yaml).WithFile("/repo/.chezmoiscripts/run_onchange_dock.sh.tmpl", RepoActions.SetScript("defaults write x y", TargetOs.MacOS));
 
         var result = await Build(transport).RemoveAsync(InSpec(yaml, id));
 
         result.Summary.Should().Be(summary);
         Ids(transport.Files[Spec]).Should().Equal(new[] { "signin", "cursor", "dock" }.Where(i => i != id));
-        transport.Files["/repo/.chezmoiscripts/run_onchange_dock.sh.tmpl"].Should().Be("defaults write x y\n");
+        transport.Files.ContainsKey("/repo/.chezmoiscripts/run_onchange_dock.sh.tmpl").Should().Be(id != "dock");
         transport.Calls.Should().BeEmpty();
     }
 

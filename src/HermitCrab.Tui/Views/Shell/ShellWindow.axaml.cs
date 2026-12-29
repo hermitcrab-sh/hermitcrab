@@ -281,6 +281,7 @@ public sealed partial class ShellWindow : Window
             EditItem = item => EditAsync(actions, item),
             RemoveItem = item => RemoveAsync(actions, item),
             RemoveLinked = item => RemoveAsync(actions, item, withLinked: true),
+            RemoveSetting = (item, fate) => RemoveAsync(actions, item, asked: fate),
             ReviewNewer = item => actions.ReviewNewerAsync(item),
             AcceptNewer = (item, to) => AcceptNewerAsync(actions, item, to),
             FindCounterpart = foreign => OpenCounterpart(actions, foreign),
@@ -355,7 +356,7 @@ public sealed partial class ShellWindow : Window
             if (status.Find(uninstalled) is { } item)
             {
                 status.Select(item);
-                shell.AskRemove(item, afterUninstall: true);
+                await RunGuardedAsync(() => shell.AskRemoveAsync(item, afterUninstall: true));
             }
         }
 
@@ -471,9 +472,9 @@ public sealed partial class ShellWindow : Window
     }
 
     /// <summary>The list is fixed per load, so an item taken out of the spec means loading it again.</summary>
-    private async Task RemoveAsync(RepoActions actions, CatalogItem item, bool withLinked = false)
+    private async Task RemoveAsync(RepoActions actions, CatalogItem item, bool withLinked = false, SettingScriptFate? asked = null)
     {
-        var result = await actions.RemoveAsync(item, withLinked);
+        var result = asked is null ? await actions.RemoveAsync(item, withLinked) : await actions.RemoveAsync(item, asked);
         if (result.Ok)
         {
             _afterLoad = result.Summary;

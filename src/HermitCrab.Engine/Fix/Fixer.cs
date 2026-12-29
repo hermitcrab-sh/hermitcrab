@@ -547,12 +547,7 @@ public sealed class Fixer
                 continue;
             }
 
-            var wanted = apply.Trim().Replace('\\', '/');
-            while (wanted.StartsWith("./", StringComparison.Ordinal))
-            {
-                wanted = wanted[2..];
-            }
-
+            var wanted = ChezmoiScript.ApplyPath(apply);
             var script = scripts.FirstOrDefault(s => string.Equals(s.SourcePath, wanted, StringComparison.Ordinal));
 
             if (script is null)

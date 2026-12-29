@@ -129,8 +129,16 @@ internal sealed class FakeTransport : ITransport
         return Task.FromResult(result);
     }
 
+    /// <summary>A read of a path this matches throws, as a folder or a file without read permission would.</summary>
+    public Func<string, bool>? FailRead { get; set; }
+
     public Task<string?> ReadFileAsync(string path, CancellationToken ct = default)
     {
+        if (FailRead?.Invoke(path) == true)
+        {
+            throw new UnauthorizedAccessException($"Can't read {path}.");
+        }
+
         lock (_gate) { return Task.FromResult(_files.GetValueOrDefault(path)); }
     }
 

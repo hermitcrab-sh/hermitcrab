@@ -420,15 +420,113 @@ public sealed class ItemMenuTests
     [TestMethod]
     [DataRow("fonts/Hack.ttf", "It stays installed on this Mac.", "Its files are deleted from the repo: fonts/Hack.ttf.")]
     [DataRow(null, "Nothing on this Mac changes.", "Only its entry goes: the repo has no fonts/Hack.ttf.")]
-    public void Removing_a_font_says_its_files_go_only_when_the_repo_has_them(string? native, string what, string more)
+    public async Task Removing_a_font_says_its_files_go_only_when_the_repo_has_them(string? native, string what, string more)
     {
         var status = StatusRig.Build(items: [StatusRig.Catalog(new SpecItem("hack", ItemKind.Font) { Path = "fonts/Hack.ttf" }, native)]);
         var shell = new ShellViewModel(status.Status, () => { }) { RemoveItem = _ => Task.CompletedTask };
 
-        shell.AskRemove(status.Status.Find("hack")!);
+        await shell.AskRemoveAsync(status.Status.Find("hack")!);
 
         shell.Question!.What.Should().Be(what);
         shell.Question.Details.Should().Equal(more);
+    }
+
+    private const string ScriptGoes = "Its script is deleted from the repo too, uncommitted until you save it.";
+    private const string ScriptStays = "Only the spec changes, uncommitted until you save it. Its script stays.";
+
+    private const string Hermits = "hermitcrab";
+    private const string Persons = "person";
+
+    /// <summary>The question says what happens to a setting's script before the yes, in its footer, which is always shown:
+    /// it goes when it's where HermitCrab writes it, nothing else uses it and it holds what HermitCrab writes, and stays
+    /// otherwise. The path, and why it stays, are behind i. The setting itself stays as it is, here as after an Undo.</summary>
+    [TestMethod]
+    [DataRow(".chezmoiscripts/run_onchange_dock.sh.tmpl", null, Hermits, false, ScriptGoes,
+        "Its script .chezmoiscripts/run_onchange_dock.sh.tmpl is deleted from the repo too, so chezmoi stops running it on machines that haven't run it yet.")]
+    [DataRow(".chezmoiscripts/run_onchange_dock.sh.tmpl", "dock-too", Hermits, false, ScriptStays, "Its script .chezmoiscripts/run_onchange_dock.sh.tmpl stays in the repo, for dock-too.")]
+    [DataRow(".chezmoiscripts/run_onchange_after_my-dock.sh.tmpl", null, Hermits, false, ScriptStays,
+        "Its script .chezmoiscripts/run_onchange_after_my-dock.sh.tmpl stays in the repo: HermitCrab didn't write it there, so it may be yours.")]
+    [DataRow(".chezmoiscripts/run_onchange_dock.sh.tmpl", null, Persons, false, ScriptStays,
+        "Its script .chezmoiscripts/run_onchange_dock.sh.tmpl stays in the repo: it isn't one HermitCrab writes, so it was changed or it's your own. chezmoi still runs it on machines that haven't run it yet.")]
+    [DataRow(".chezmoiscripts/run_onchange_dock.sh.tmpl", null, Hermits, true, ScriptGoes,
+        "Its script .chezmoiscripts/run_onchange_dock.sh.tmpl is deleted from the repo too, so chezmoi stops running it on machines that haven't run it yet.")]
+    [DataRow(".chezmoiscripts/run_onchange_dock.sh.tmpl", "dock-too", Hermits, true, ScriptStays, "Its script .chezmoiscripts/run_onchange_dock.sh.tmpl stays in the repo, for dock-too.")]
+    [DataRow(".chezmoiscripts/run_onchange_dock.sh.tmpl", null, Persons, true, ScriptStays,
+        "Its script .chezmoiscripts/run_onchange_dock.sh.tmpl stays in the repo: it isn't one HermitCrab writes, so it was changed or it's your own. chezmoi still runs it on machines that haven't run it yet.")]
+    public async Task Removing_a_setting_says_what_happens_to_its_script(string apply, string? sharedWith, string wrote, bool afterUndo, string footer, string script)
+    {
+        List<CatalogItem> items = [StatusRig.Catalog(new SpecItem("dock", ItemKind.Setting) { Os = [TargetOs.MacOS], Check = "true", Apply = apply })];
+        if (sharedWith is not null)
+        {
+            items.Add(StatusRig.Catalog(new SpecItem(sharedWith, ItemKind.Setting) { Os = [TargetOs.MacOS], Check = "true", Apply = apply }));
+        }
+
+        var status = StatusRig.Build(items: items);
+        status.Transport.WithFile("/repo/" + apply, wrote == Hermits ? RepoActions.SetScript("defaults write x y", TargetOs.MacOS) : "#!/bin/sh\ndefaults write x mine\n");
+        var shell = new ShellViewModel(status.Status, () => { }) { RemoveItem = _ => Task.CompletedTask };
+
+        await shell.AskRemoveAsync(status.Status.Find("dock")!, afterUninstall: afterUndo);
+
+        shell.Question!.What.Should().Be(afterUndo ? "Kept in the spec, the next apply sets it again." : "The setting stays as it is on this Mac.");
+        shell.Question.Footer.Should().Be(footer);
+        // At 80 columns a question box is 76 wide, 72 inside its frame and margins, and its footer is cut, never wrapped.
+        shell.Question.Footer!.Length.Should().BeLessThanOrEqualTo(72, "the footer must show whole in an 80-column terminal");
+        shell.Question.Details.Should().Equal(afterUndo ? "Removing it from the spec changes nothing else on this Mac." : "HermitCrab just stops checking it.", script);
+    }
+
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow(".chezmoiscripts/run_onchange_dock.sh.tmpl")]
+    public async Task Removing_a_setting_with_no_script_in_the_repo_keeps_the_usual_footer(string? apply)
+    {
+        var status = StatusRig.Build(items: [StatusRig.Catalog(new SpecItem("dock", ItemKind.Setting) { Os = [TargetOs.MacOS], Check = "true", Apply = apply })]);
+        var shell = new ShellViewModel(status.Status, () => { }) { RemoveItem = _ => Task.CompletedTask };
+
+        await shell.AskRemoveAsync(status.Status.Find("dock")!);
+
+        shell.Question!.Footer.Should().Be("Only the spec changes, uncommitted until you save it.");
+        shell.Question.Details.Should().Equal("HermitCrab just stops checking it.");
+    }
+
+    /// <summary>A script that can't be read doesn't stop the question: where HermitCrab writes it, it stays and the question
+    /// says why; elsewhere it's never read.</summary>
+    [TestMethod]
+    [DataRow(".chezmoiscripts/run_onchange_dock.sh.tmpl",
+        "Its script .chezmoiscripts/run_onchange_dock.sh.tmpl stays in the repo: it couldn't be read, so HermitCrab can't tell it's one it wrote.")]
+    [DataRow(".chezmoiscripts/run_onchange_after_my-dock.sh.tmpl",
+        "Its script .chezmoiscripts/run_onchange_after_my-dock.sh.tmpl stays in the repo: HermitCrab didn't write it there, so it may be yours.")]
+    public async Task A_script_that_cant_be_read_doesnt_stop_the_remove_question(string apply, string why)
+    {
+        var status = StatusRig.Build(items: [StatusRig.Catalog(new SpecItem("dock", ItemKind.Setting) { Os = [TargetOs.MacOS], Check = "true", Apply = apply })]);
+        status.Transport.WithFile("/repo/" + apply, RepoActions.SetScript("defaults write x y", TargetOs.MacOS));
+        status.Transport.FailRead = path => path == "/repo/" + apply;
+        var shell = new ShellViewModel(status.Status, () => { }) { RemoveItem = _ => Task.CompletedTask };
+
+        await shell.AskRemoveAsync(status.Status.Find("dock")!);
+
+        shell.Question!.Footer.Should().Be("Only the spec changes, uncommitted until you save it. Its script stays.");
+        shell.Question.Details.Should().Equal("HermitCrab just stops checking it.", why);
+    }
+
+    /// <summary>A yes hands the host what the question said about the script, so the removal can keep it if it changed.</summary>
+    [TestMethod]
+    public async Task A_yes_hands_the_removal_what_the_question_said_about_the_script()
+    {
+        const string apply = ".chezmoiscripts/run_onchange_dock.sh.tmpl";
+        var status = StatusRig.Build(items: [StatusRig.Catalog(new SpecItem("dock", ItemKind.Setting) { Os = [TargetOs.MacOS], Check = "true", Apply = apply })]);
+        var script = RepoActions.SetScript("defaults write x y", TargetOs.MacOS);
+        status.Transport.WithFile("/repo/" + apply, script);
+        SettingScriptFate? handed = null;
+        var shell = new ShellViewModel(status.Status, () => { })
+        {
+            RemoveItem = _ => throw new InvalidOperationException("a setting with a script is removed with what its question said"),
+            RemoveSetting = (_, fate) => { handed = fate; return Task.CompletedTask; },
+        };
+
+        await shell.AskRemoveAsync(status.Status.Find("dock")!);
+        await shell.HandleKeyAsync(KeyPress.Of('y'));
+
+        handed.Should().BeEquivalentTo(new SettingScriptFate(apply, true, [], Seen: script));
     }
 
     /// <summary>With a host that runs it with a terminal (the TUI's terminal pane), the menu's install goes there, where an
@@ -499,7 +597,7 @@ public sealed class ItemMenuTests
         var rig = await Build();
         var git = rig.Select("git");
 
-        rig.Shell.AskRemove(git, afterUninstall: true);
+        await rig.Shell.AskRemoveAsync(git, afterUninstall: true);
 
         rig.Shell.Question!.Title.Should().Be("Also remove git from the spec?");
         rig.Shell.Question.What.Should().Be("Kept in the spec, the next apply installs it again.");
@@ -695,7 +793,7 @@ public sealed class ItemMenuTests
         var rig = await BuildUndo();
         var desktop = rig.Status.Status.Find("desktop-createdesktop")!;
 
-        rig.Shell.AskRemove(desktop, afterUninstall: true);
+        await rig.Shell.AskRemoveAsync(desktop, afterUninstall: true);
 
         rig.Shell.Question!.Title.Should().Be("Also remove desktop-createdesktop from the spec?");
         rig.Shell.Question.What.Should().Be("Kept in the spec, the next apply sets it again.");

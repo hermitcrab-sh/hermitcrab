@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Fix;
 using HermitCrab.Engine.Fleet;
 using HermitCrab.Engine.Folders;
 using HermitCrab.Engine.Library;
@@ -584,22 +585,33 @@ public sealed partial class RepoActions(Workspace workspace)
             return new SetupResult(error.Message);
         }
 
+        var replaced = false;
         if (script is not null)
         {
             var scriptFile = BackendResults.Combine(Context.SourceDirectory, script, Context.Target);
-            if (await Context.Transport.ReadFileAsync(scriptFile, ct).ConfigureAwait(false) is not null)
+            if (await Context.Transport.ReadFileAsync(scriptFile, ct).ConfigureAwait(false) is { } existing)
             {
-                return new SetupResult($"{script} already exists. Give it a different id.");
+                // A script no item names, left by a setting removed by hand, is replaced when nothing of the person's is
+                // in it: exactly a library setting's script (any version, OS or choice), or exactly what this add writes,
+                // on any OS. Anything else may hold their changes, so it's kept.
+                if (SpecLoader.Parse(yaml, path).Spec?.Items.FirstOrDefault(i => ChezmoiScript.SameScript(i.Apply, script)) is { } user)
+                {
+                    return new SetupResult($"{script} already exists, and {user.Id} in {SpecLoader.FileName} uses it. Nothing was written. Remove {user.Id} first, or give this setting a different id.");
+                }
+
+                // HermitCrab's wrapper around another command may be an earlier one of this setting; anything else was
+                // changed, or is the person's own.
+                if (!IsLibraryScript(existing) && !IsScriptFor(SettingCommand(set!, fromLibrary), existing))
+                {
+                    return new SetupResult(IsSettingScriptFile(script, existing)
+                        ? $"{script} already exists, and it runs a different command from the one you're adding. It may be from an earlier version of this setting. Nothing was written. Delete or rename it if nothing needs it, then add this again."
+                        : $"{script} already exists, and it isn't {(fromLibrary is not null ? $"the script HermitCrab writes for {fromLibrary.Id}" : "the script HermitCrab writes for this set command")}: it was changed, or it's your own. Nothing was written. Delete or rename it if nothing needs it, then add this again.");
+                }
+
+                replaced = true;
             }
 
-            // A setting from the library saves what was there before it sets it, for Undo; one written by hand can't.
-            var command = set!.Trim();
-            if (fromLibrary?.Undo is { } undo)
-            {
-                command = SettingUndo.SaveScript(undo, Context.Target.Os) + "\n" + command;
-            }
-
-            await Context.Transport.WriteFileAsync(scriptFile, SetScript(command, Context.Target.Os), ct).ConfigureAwait(false);
+            await Context.Transport.WriteFileAsync(scriptFile, SetScript(SettingCommand(set!, fromLibrary), Context.Target.Os), ct).ConfigureAwait(false);
         }
 
         await Context.Transport.WriteFileAsync(path, updated, ct).ConfigureAwait(false);
@@ -611,8 +623,15 @@ public sealed partial class RepoActions(Workspace workspace)
             ? $"Added {id} to {SpecLoader.FileName}. {OnlyYou}"
             : script is null
             ? $"Added {id} to {SpecLoader.FileName}."
+            : replaced
+            ? $"Added {id} to {SpecLoader.FileName}, with a chezmoi script that sets it. It replaced the old {script}, which no item used."
             : $"Added {id} to {SpecLoader.FileName}, with a chezmoi script that sets it.");
     }
+
+    // What a setting's script runs: a setting from the library saves what was there before it sets it, for Undo; one
+    // written by hand can't.
+    private string SettingCommand(string set, Tweak? fromLibrary) =>
+        fromLibrary?.Undo is { } undo ? SettingUndo.SaveScript(undo, Context.Target.Os) + "\n" + set.Trim() : set.Trim();
 
     /// <summary>The spec's folder items, in its order: what the Add screen suggests the next one from.</summary>
     public IReadOnlyList<SpecItem> SpecFolders =>

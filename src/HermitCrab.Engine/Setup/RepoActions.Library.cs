@@ -1,4 +1,5 @@
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Fix;
 using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Spec;
@@ -270,8 +271,8 @@ public sealed partial class RepoActions
         }
 
         var script = ScriptPath(entry.Id, os);
-        if (entry is not { Stage: null, SetupLaunch: null, Expected: null } || !string.Equals(entry.Apply, script, StringComparison.Ordinal)
-            || spec.Items.Any(i => i != entry && string.Equals(i.Apply, entry.Apply, StringComparison.OrdinalIgnoreCase)))
+        if (entry is not { Stage: null, SetupLaunch: null, Expected: null, Apply: { } apply } || !string.Equals(ChezmoiScript.ApplyPath(apply), script, StringComparison.Ordinal)
+            || spec.Items.Any(i => i != entry && ChezmoiScript.SameScript(i.Apply, apply)))
         {
             return Refuse($"{id} has more than the library gave it (its own script, stage or expected value), so it isn't moved here; edit it by hand.");
         }
@@ -326,5 +327,104 @@ public sealed partial class RepoActions
         }
 
         return SetScript(command, os);
+    }
+
+    /// <summary>Whether <paramref name="text"/> is exactly the script HermitCrab writes for some published library setting:
+    /// any setting, any version, any OS, any choice, and on Windows for the profile its condition names. Such a script holds
+    /// nothing of the person's, so replacing it loses nothing. Every version stays in the library, so a script an older
+    /// version wrote is still known.</summary>
+    private bool IsLibraryScript(string text) => IsLibraryScript(text, InUse);
+
+    /// <summary><see cref="IsLibraryScript(string)"/> against <paramref name="library"/>.</summary>
+    internal static bool IsLibraryScript(string text, LibraryFile library)
+    {
+        text = RepoSetup.Lf(text);
+        if (!OsesOfShape(text).Any())
+        {
+            return false;   // not even HermitCrab's wrapper: no library script is anything else
+        }
+
+        var profile = Unwrap(text, TargetOs.Windows)?.Profile;
+        foreach (var tweak in library.Settings.Where(t => t.HasScript))
+        {
+            var os = tweak.Os switch { "windows" => TargetOs.Windows, "macos" => TargetOs.MacOS, _ => TargetOs.Linux };
+            if (SettingScript(tweak, os == TargetOs.Windows && profile is not null ? [profile] : [], os) == text)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Whether <paramref name="text"/> is exactly the script Add writes for <paramref name="command"/> on some OS:
+    /// what a setting with that set command, removed from the spec by hand, leaves.</summary>
+    private static bool IsScriptFor(string command, string text)
+    {
+        text = RepoSetup.Lf(text);
+        return Enum.GetValues<TargetOs>().Any(os => SetScript(command, os) == text);
+    }
+
+    /// <summary>Whether <paramref name="text"/> is exactly a script HermitCrab writes for a setting on <paramref name="os"/>:
+    /// <see cref="SetScript"/> around a command, as Add writes it, on Windows maybe inside one profile's condition, as the
+    /// Windows settings picker writes it. Every library setting's script, of every version, is one of these. Told by what
+    /// the file holds alone: its name says nothing about who wrote it.</summary>
+    internal static bool IsSettingScript(string text, TargetOs os) =>
+        Unwrap(RepoSetup.Lf(text), os) is { } script && IsSetScript(script.Inner, os);
+
+    /// <summary><see cref="IsSettingScript"/> for the file at <paramref name="path"/>, on the OSes its name says it runs
+    /// on: a <c>.ps1.tmpl</c> on Windows, a <c>.sh.tmpl</c> on a Mac or Linux. What the load warning and Remove go by.</summary>
+    internal static bool IsSettingScriptFile(string path, string text)
+    {
+        TargetOs[] oses = path.EndsWith(".ps1.tmpl", StringComparison.OrdinalIgnoreCase) ? [TargetOs.Windows]
+            : path.EndsWith(".sh.tmpl", StringComparison.OrdinalIgnoreCase) ? [TargetOs.MacOS, TargetOs.Linux] : [];
+        return oses.Any(os => IsSettingScript(text, os));
+    }
+
+    // The OSes text is HermitCrab's wrapper for.
+    private static IEnumerable<TargetOs> OsesOfShape(string text) => Enum.GetValues<TargetOs>().Where(os => IsSettingScript(text, os));
+
+    // The SetScript part of text and the profile whose condition holds it, as WindowsScript writes it; the whole text and
+    // no profile when it has no condition. Null for a condition that isn't exactly WindowsScript's.
+    private static (string Inner, string? Profile)? Unwrap(string text, TargetOs os)
+    {
+        if (os != TargetOs.Windows || !text.StartsWith(ProfileStart, StringComparison.Ordinal))
+        {
+            return (text, null);
+        }
+
+        if (text.IndexOf('\n') is var end and > 0 && text.EndsWith(ProfileEnd, StringComparison.Ordinal) && end + 1 <= text.Length - ProfileEnd.Length
+            && UnquotedProfile(text[ProfileStart.Length..end]) is { } profile)
+        {
+            var inner = text[(end + 1)..^ProfileEnd.Length];
+            return ProfileStart + Quote(profile) + " -}}\n" + inner + ProfileEnd == text ? (inner, profile) : null;
+        }
+
+        return null;
+    }
+
+    private const string ProfileStart = "{{ if eq (index . \"profile\") ";
+    private const string ProfileEnd = "{{ end -}}\n";
+
+    // `"work" -}}`, the rest of a profile's condition, as WindowsScript writes it: the profile, or null.
+    private static string? UnquotedProfile(string rest) =>
+        rest.EndsWith(" -}}", StringComparison.Ordinal) && rest[..^" -}}".Length] is { Length: >= 2 } quoted && quoted[0] == '"' && quoted[^1] == '"'
+            ? quoted[1..^1].Replace("\\\"", "\"", StringComparison.Ordinal).Replace("\\\\", "\\", StringComparison.Ordinal)
+            : null;
+
+    // Exactly SetScript(command, os) for some command that isn't blank.
+    private static bool IsSetScript(string text, TargetOs os)
+    {
+        const char Marker = '\u0001';
+        var shape = SetScript(Marker.ToString(), os);
+        var at = shape.IndexOf(Marker, StringComparison.Ordinal);
+        var (head, tail) = (shape[..at], shape[(at + 1)..]);
+        if (text.Length <= head.Length + tail.Length || !text.StartsWith(head, StringComparison.Ordinal) || !text.EndsWith(tail, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var command = text[head.Length..^tail.Length].Replace("{{ \"{{\" }}", "{{", StringComparison.Ordinal);
+        return command.Trim().Length > 0 && SetScript(command, os) == text;
     }
 }

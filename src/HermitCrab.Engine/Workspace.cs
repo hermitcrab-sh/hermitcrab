@@ -238,6 +238,7 @@ public sealed class Workspace
 
         var catalog = ItemCatalog.Build(spec, sources, profile, target.Os);
         diagnostics.AddRange(catalog.Diagnostics);
+        diagnostics.AddRange(await Setup.RepoActions.LeftoverSettingScriptsAsync(transport, target, sourceDirectory, spec.Items, ct).ConfigureAwait(false));
         var revision = await SourceRevision.ReadAsync(transport, sourceDirectory, ct).ConfigureAwait(false);
         return new WorkspaceLoad(new Workspace(context, catalog.Items, diagnostics, revision) { RepoProfiles = repoProfiles }, diagnostics, specPath);
 

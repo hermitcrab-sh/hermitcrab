@@ -25,6 +25,24 @@ public sealed record ChezmoiScript(string SourcePath, string TargetName, ScriptR
     /// <summary>A <c>before_</c> script: a whole apply runs it before it writes any file.</summary>
     public bool Before { get; init; }
 
+    /// <summary>The source path a setting's <c>apply</c> names, as the repo names it: trimmed, with forward slashes and no
+    /// leading <c>./</c>, so <c>./.chezmoiscripts\run_x.sh</c> and <c>.chezmoiscripts/run_x.sh</c> are one script.</summary>
+    public static string ApplyPath(string apply)
+    {
+        var path = apply.Trim().Replace('\\', '/');
+        while (path.StartsWith("./", StringComparison.Ordinal))
+        {
+            path = path[2..];
+        }
+
+        return path;
+    }
+
+    /// <summary>Whether two <c>apply</c> values name the same script (<see cref="ApplyPath"/>), ignoring case as a Mac's
+    /// and Windows' disks do. Either null is never the same.</summary>
+    public static bool SameScript(string? a, string? b) =>
+        a is not null && b is not null && string.Equals(ApplyPath(a), ApplyPath(b), StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Read a script's run kind and target name from its source path. Null when the file isn't a script.</summary>
     public static ChezmoiScript? FromSourcePath(string sourcePath)
     {

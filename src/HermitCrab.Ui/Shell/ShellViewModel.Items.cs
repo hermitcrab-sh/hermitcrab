@@ -21,6 +21,10 @@ public sealed partial class ShellViewModel
     /// <summary>Takes a linked package out with the other OS's package it's linked to; null where the host can't.</summary>
     public Func<CatalogItem, Task>? RemoveLinked { get; set; }
 
+    /// <summary>Takes a setting out of the spec repo as <see cref="RemoveItem"/> does, given what its question said about its
+    /// script, so the removal keeps the script if it changed since. Null where the host can't; then RemoveItem does.</summary>
+    public Func<CatalogItem, SettingScriptFate, Task>? RemoveSetting { get; set; }
+
     /// <summary>Uninstalls with a terminal, where a password prompt can reach the person: the host's terminal pane, or the
     /// plain terminal it hands over. Null when the host can't. Only <see cref="AskUninstall"/>'s yes calls it.</summary>
     public Action<UninstallPlan>? Uninstall { get; set; }
@@ -169,7 +173,7 @@ public sealed partial class ShellViewModel
 
         if (RemoveItem is not null)
         {
-            actions.Add(new("del", "Remove from the spec…", () => Do(() => AskRemove(item))));
+            actions.Add(new("del", "Remove from the spec…", () => AskRemoveAsync(item)));
         }
 
         return actions;
@@ -228,7 +232,7 @@ public sealed partial class ShellViewModel
     /// <summary>Ask before taking <paramref name="item"/> out of the spec, saying plainly that nothing on this machine
     /// changes. <paramref name="afterUninstall"/>: the person has just uninstalled it (or, for a setting, undone it), and
     /// keeping it in the spec means the next apply installs it (or sets it) again.</summary>
-    public void AskRemove(ItemViewModel item, bool afterUninstall = false)
+    public async Task AskRemoveAsync(ItemViewModel item, bool afterUninstall = false)
     {
         if (RemoveItem is not { } remove)
         {
@@ -258,11 +262,23 @@ public sealed partial class ShellViewModel
             return;
         }
 
+        // What happens to a setting's script, worked out from the file as it is: the yes hands this back, so the removal
+        // keeps the script if anything changed since. It shows before the yes, in the footer, which isn't wrapped: at most
+        // 72 cells, what a question box has inside at 80 columns. The path and why it stays are behind i.
+        var fate = await RepoActions.ScriptOnRemoveAsync(Status.Workspace, item.Item);
+        var script = fate is { Goes: true }
+            ? $"Its script {fate.Script} is deleted from the repo too, so chezmoi stops running it on machines that haven't run it yet."
+            : fate is null ? null : RepoActions.ScriptStays(fate);
         Ask(new Question(afterUninstall ? $"Also remove {item.Id} from the spec?" : $"Remove {item.Id} from your spec?", what, "remove",
-            () => remove(item.Item))
+            () => fate is not null && RemoveSetting is { } removeSetting ? removeSetting(item.Item, fate) : remove(item.Item))
         {
-            Footer = "Only the spec changes, uncommitted until you save it.",
-            Details = [more],
+            Footer = fate switch
+            {
+                { Goes: true } => "Its script is deleted from the repo too, uncommitted until you save it.",
+                { Missing: false } => "Only the spec changes, uncommitted until you save it. Its script stays.",
+                _ => "Only the spec changes, uncommitted until you save it.",
+            },
+            Details = script is null ? [more] : [more, script],
         });
     }
 

@@ -1,3 +1,4 @@
+using HermitCrab.Engine.Fix;
 using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
@@ -36,7 +37,7 @@ public sealed partial class RepoActions
         !SharedSetting(item) &&
         item is { Stage: null, SetupWait: false, SetupLaunch: null, Expected: null, Os: [TargetOs.Windows] }
         && item.Profiles.All(Profiles.IsValidName)
-        && (pin.HasScript ? item.Apply == ScriptPath(item.Id, TargetOs.Windows)
+        && (pin.HasScript ? item.Apply is { } apply && ChezmoiScript.ApplyPath(apply) == ScriptPath(item.Id, TargetOs.Windows)
             : pin.ByHand is not null ? item.Apply is null : MachineSetting.Matches(item, TargetOs.Windows));
 
     // What to do about a setting HermitCrab only checks, once it's added.
@@ -82,6 +83,7 @@ public sealed partial class RepoActions
         var edits = new List<(SpecItem Entry, IReadOnlyList<(string Key, string? Value)> Keys, SpecItem Expected)>();
         var additions = new List<SpecItem>();
         var scripts = new List<(string Path, string? Before, string After)>();
+        var leftovers = new List<string>();
         foreach (var choice in choices)
         {
             var next = library.FirstOrDefault(t => t.Ref == choice.Pin);
@@ -109,7 +111,7 @@ public sealed partial class RepoActions
                 var stem = $"{next.Id}-{active}";
                 id = stem;
                 for (var n = 2; spec.Items.Any(i => i.Id.Equals(id, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(i.Apply, ScriptPath(id, TargetOs.Windows), StringComparison.OrdinalIgnoreCase)); n++)
+                    || ChezmoiScript.SameScript(i.Apply, ScriptPath(id, TargetOs.Windows))); n++)
                 {
                     id = $"{stem}-{n}";
                 }
@@ -148,9 +150,28 @@ public sealed partial class RepoActions
             {
                 var file = RepoPath(apply);
                 var before = await Context.Transport.ReadFileAsync(file, ct).ConfigureAwait(false);
-                if (scripts.Any(s => s.Path.Equals(file, StringComparison.OrdinalIgnoreCase))
-                    || spec.Items.Any(i => i != entry && string.Equals(i.Apply, apply, StringComparison.OrdinalIgnoreCase))
-                    || (current is null ? before is not null : before is null || RepoSetup.Lf(before) != WindowsScript(current, updated.Profiles)))
+                if (spec.Items.FirstOrDefault(i => i != entry && ChezmoiScript.SameScript(i.Apply, apply)) is { } user)
+                {
+                    return new SetupResult($"Keeping {apply}. {user.Id} in {SpecLoader.FileName} uses it. Nothing was written. Remove {user.Id} first.");
+                }
+
+                var shared = scripts.Any(s => s.Path.Equals(file, StringComparison.OrdinalIgnoreCase));
+                // A script no item names, left by a setting taken out by hand, is replaced when it's exactly a library
+                // setting's: any version, and any choice, such as the one this slot was switched to before.
+                if (!shared && current is null && before is not null)
+                {
+                    if (!IsLibraryScript(before))
+                    {
+                        // Every published version and choice is recognized, so HermitCrab's wrapper here holds another
+                        // command: a setting of the person's own, or one they edited.
+                        return new SetupResult(IsSettingScriptFile(apply, before)
+                            ? $"Keeping {apply}. It's already there, and it runs a different command from the one HermitCrab writes for {next.Id}. Nothing was written. Delete or rename it if nothing needs it, then save again."
+                            : $"Keeping {apply}. It's already there, and it isn't the script HermitCrab writes for {next.Id}: it was changed, or it's your own. Nothing was written. Delete or rename it if nothing needs it, then save again.");
+                    }
+
+                    leftovers.Add(apply);
+                }
+                else if (shared || (current is null ? before is not null : before is null || RepoSetup.Lf(before) != WindowsScript(current, updated.Profiles)))
                 {
                     return new SetupResult($"Keeping {apply}. It is missing, shared or customized. Nothing was written.");
                 }
@@ -210,7 +231,9 @@ public sealed partial class RepoActions
         var nextStep = byHand == choices.Count && byHand == 1 ? OnlyYou
             : byHand == 0 ? "Use f to fix drift."
             : "Use f to fix drift. The ones Windows lets only you change show as manual: press Enter on one, then o, to open Settings.";
-        return new SetupResult(null, $"Saved {count} in {SpecLoader.FileName}. Nothing applied. {nextStep}");
+        var replaced = leftovers.Count == 0 ? ""
+            : $" Replaced the old {Names(leftovers)}, which no item used.";
+        return new SetupResult(null, $"Saved {count} in {SpecLoader.FileName}. Nothing applied. {nextStep}{replaced}");
     }
 
     private static string WindowsScript(Tweak tweak, IReadOnlyList<string> profiles)

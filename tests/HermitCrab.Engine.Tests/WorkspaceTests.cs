@@ -43,6 +43,36 @@ public sealed class WorkspaceTests
         load.Diagnostics.Should().ContainSingle().Which.Message.Should().Be("No hermitcrab.yaml in /repo; showing only what the native files list.");
     }
 
+    /// <summary>A setting taken out of hermitcrab.yaml by hand leaves its script, which chezmoi goes on running: loading
+    /// the repo says so, beside its other warnings, and deletes nothing.</summary>
+    [TestMethod]
+    public async Task A_setting_script_no_item_names_is_a_load_warning()
+    {
+        var transport = Repo("items: []\n").WithFile("/repo/.chezmoiscripts/run_onchange_dock.sh.tmpl", RepoActions.SetScript("defaults write x y", TargetOs.MacOS));
+
+        var load = await Workspace.LoadAsync(transport);
+
+        load.Diagnostics.Should().ContainSingle().Which.Message.Should().Be(".chezmoiscripts/run_onchange_dock.sh.tmpl looks like a script HermitCrab writes for a setting, "
+            + "but no item in hermitcrab.yaml uses it. chezmoi still runs it on each machine that hasn't run it yet. "
+            + "If it isn't your own, delete it from the repo to stop that, or add the setting again.");
+        transport.Files.Should().ContainKey("/repo/.chezmoiscripts/run_onchange_dock.sh.tmpl");
+    }
+
+    /// <summary>A script that can't be read, a folder or one without permission, never stops the repo loading: it's passed
+    /// over, and the leftovers beside it are still warned about.</summary>
+    [TestMethod]
+    public async Task An_unreadable_script_doesnt_stop_the_load()
+    {
+        var transport = Repo("items: []\n")
+            .WithFile("/repo/.chezmoiscripts/run_onchange_dock.sh.tmpl", RepoActions.SetScript("defaults write x y", TargetOs.MacOS))
+            .WithFile("/repo/.chezmoiscripts/run_onchange_locked.sh.tmpl", RepoActions.SetScript("defaults write x z", TargetOs.MacOS));
+        transport.FailRead = path => path.EndsWith("run_onchange_locked.sh.tmpl", StringComparison.Ordinal);
+
+        var load = await Workspace.LoadAsync(transport);
+
+        load.Diagnostics.Should().ContainSingle().Which.Message.Should().StartWith(".chezmoiscripts/run_onchange_dock.sh.tmpl looks like a script HermitCrab writes");
+    }
+
     [TestMethod]
     public async Task An_invalid_spec_or_fleet_file_stops_the_load()
     {

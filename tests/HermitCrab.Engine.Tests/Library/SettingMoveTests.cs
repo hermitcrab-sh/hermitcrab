@@ -107,6 +107,43 @@ public sealed class SettingMoveTests
         transport.Files.Should().Equal(before);
     }
 
+    /// <summary>A script another item names, however it spells the path, is shared, so moving would change that item's
+    /// script too: refused.</summary>
+    [TestMethod]
+    [DataRow("./.chezmoiscripts/run_onchange_desktop-createdesktop.sh.tmpl")]
+    [DataRow(".chezmoiscripts\\run_onchange_desktop-createdesktop.sh.tmpl")]
+    public async Task A_script_shared_under_another_spelling_is_refused(string spelled)
+    {
+        var transport = Transport();
+        var item = await AddedAsync(transport);
+        transport.WithFile(Spec, RepoActions.WithItem(transport.Files[Spec], ItemKind.Setting, "mine", null, "true", TargetOs.MacOS, spelled));
+        var before = new Dictionary<string, string>(transport.Files);
+
+        var result = await Actions(transport, With(Second)).AcceptNewerAsync(item, Second.Ref);
+
+        result.Problem.Should().Be("desktop-createdesktop has more than the library gave it (its own script, stage or expected value), so it isn't moved here; edit it by hand.");
+        transport.Files.Should().Equal(before);
+    }
+
+    /// <summary>Its own script spelled another way is still the one HermitCrab writes for it, so it moves.</summary>
+    [TestMethod]
+    [DataRow("./.chezmoiscripts/run_onchange_desktop-createdesktop.sh.tmpl")]
+    [DataRow(".chezmoiscripts\\run_onchange_desktop-createdesktop.sh.tmpl")]
+    public async Task Its_own_script_spelled_another_way_moves(string spelled)
+    {
+        var transport = Transport();
+        var added = await AddedAsync(transport);
+        var script = ScriptOf(transport, added);
+        transport.WithFile(Spec, transport.Files[Spec].Replace($"apply: \"{added.Item.Apply}\"", $"apply: \"{spelled.Replace("\\", "\\\\", StringComparison.Ordinal)}\"", StringComparison.Ordinal));
+        var item = Read(transport);
+        item.Item.Apply.Should().Be(spelled, "the test has to have respelled it");
+
+        var result = await Actions(transport, With(Second)).AcceptNewerAsync(item, Second.Ref);
+
+        result.Problem.Should().BeNull();
+        transport.Files["/repo/" + added.Item.Apply].Should().Be(script.Replace(First.Set, Second.Set, StringComparison.Ordinal));
+    }
+
     [TestMethod]
     public async Task Accepting_refuses_a_version_that_isnt_higher()
     {
