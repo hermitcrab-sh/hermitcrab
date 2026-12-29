@@ -241,6 +241,18 @@ public sealed class LeftoverSettingScriptTests
             $"Keeping .chezmoiscripts/run_onchange_{newest.Id}.ps1.tmpl. It's already there, and it isn't the script HermitCrab writes for {newest.Id}: "
             + "it was changed, or it's your own. Nothing was written. Delete or rename it if nothing needs it, then save again.");
         changed.Files.Keys.Should().Equal(script);
+
+        // A script a hand-written item names is that item's, whoever wrote it: the refusal names the item.
+        var spec = BackendResults.Combine("/repo", SpecLoader.FileName, transport.Target);
+        var yaml = Setting("items: []\n", "my-sticky", "1 -eq 1", TargetOs.Windows, $".chezmoiscripts/run_onchange_{newest.Id}.ps1.tmpl");
+        var named = new FakeTransport();
+        named.Target = transport.Target;
+        named.WithFile(script, LibraryScript(oldest, TargetOs.Windows)).WithFile(spec, yaml);
+        var namedItem = new CatalogItem(SpecLoader.Parse(yaml).Spec!.Items.Single(), null) { InSpec = true };
+        var refused = await new RepoActions(new Workspace(new CheckContext(named, named.Target, "/repo", new FleetState("t")), [namedItem], []))
+            .SaveWindowsSettingsAsync([new WindowsChoice(newest.Ref, newest.Title)]);
+        refused.Problem.Should().Be($"Keeping .chezmoiscripts/run_onchange_{newest.Id}.ps1.tmpl. my-sticky in hermitcrab.yaml uses it. Nothing was written. Remove my-sticky first.");
+        named.Files[spec].Should().Be(yaml);
     }
 
     // ---- The warning on load ----

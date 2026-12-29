@@ -149,8 +149,12 @@ public sealed partial class RepoActions
             {
                 var file = RepoPath(apply);
                 var before = await Context.Transport.ReadFileAsync(file, ct).ConfigureAwait(false);
-                var shared = scripts.Any(s => s.Path.Equals(file, StringComparison.OrdinalIgnoreCase))
-                    || spec.Items.Any(i => i != entry && string.Equals(i.Apply, apply, StringComparison.OrdinalIgnoreCase));
+                if (spec.Items.FirstOrDefault(i => i != entry && string.Equals(i.Apply, apply, StringComparison.OrdinalIgnoreCase)) is { } user)
+                {
+                    return new SetupResult($"Keeping {apply}. {user.Id} in {SpecLoader.FileName} uses it. Nothing was written. Remove {user.Id} first.");
+                }
+
+                var shared = scripts.Any(s => s.Path.Equals(file, StringComparison.OrdinalIgnoreCase));
                 // A script no item names, left by this setting taken out by hand, is replaced when it's one a version wrote.
                 if (!shared && current is null && before is not null)
                 {
