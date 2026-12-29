@@ -179,4 +179,18 @@ public static class TweakCatalog
             tweak.Category.Contains(word, StringComparison.OrdinalIgnoreCase)
             || tweak.Title.Contains(word, StringComparison.OrdinalIgnoreCase)
             || tweak.Description.Contains(word, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The tweaks that <see cref="Matches"/> <paramref name="query"/>, best first: those whose title holds the
+    /// whole phrase (ignoring case), then those whose title holds every word, then the ones that match only through
+    /// their category or description. Each group keeps the order given, which for the slider choices is the slider's,
+    /// so an empty query changes nothing.</summary>
+    public static IEnumerable<Tweak> Search(IEnumerable<Tweak> tweaks, string query)
+    {
+        var words = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var phrase = string.Join(' ', words);
+        return tweaks.Where(t => Matches(t, query)).OrderBy(t =>
+            t.Title.Contains(phrase, StringComparison.OrdinalIgnoreCase) ? 0
+            : words.All(w => t.Title.Contains(w, StringComparison.OrdinalIgnoreCase)) ? 1
+            : 2);
+    }
 }

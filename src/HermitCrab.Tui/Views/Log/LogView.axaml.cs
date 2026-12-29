@@ -23,6 +23,9 @@ public sealed partial class LogView : UserControl
         InitializeComponent();
         Scroller.ScrollChanged += OnScrollChanged;
         Scroller.AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Bubble);
+        Scroller.AddHandler(KeyDownEvent, OnUserInput, RoutingStrategies.Tunnel, handledEventsToo: true);
+        Scroller.AddHandler(PointerWheelChangedEvent, OnUserInput, RoutingStrategies.Tunnel, handledEventsToo: true);
+        Scroller.AddHandler(PointerPressedEvent, OnUserInput, RoutingStrategies.Tunnel, handledEventsToo: true);
     }
 
     /// <summary>Whether new output scrolls into view: the Log is at its end.</summary>
@@ -53,22 +56,33 @@ public sealed partial class LogView : UserControl
         }
     }
 
-    /// <summary>The extent or viewport changed (new lines, a resize): keep the end in view while following. Only
-    /// the offset changed (the user scrolled): follow again exactly when that reached the end.</summary>
+    /// <summary>The user scrolled, or only the offset moved: follow exactly when that reached the end. Then, while
+    /// following and not at the end (new lines, a resize, a wrapped line taller than the panel guessed), go there.
+    /// Lines wrap to different heights, so the extent is the panel's estimate until the lines in view are measured,
+    /// and an offset change can come with an extent change: when the user scrolled (Home while following measures
+    /// the top), it's still theirs; otherwise it's the panel settling, which mustn't stop the following.</summary>
     private void OnScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
-        if (e.ExtentDelta.Y != 0 || e.ViewportDelta.Y != 0)
+        if (e.OffsetDelta.Y != 0 && (_userScrolled || (e.ExtentDelta.Y == 0 && e.ViewportDelta.Y == 0)))
         {
-            if (_following)
-            {
-                Scroller.ScrollToEnd();
-            }
+            _following = AtEnd;
         }
-        else if (e.OffsetDelta.Y != 0)
+
+        _userScrolled = false;
+        if (_following && !AtEnd)
         {
-            _following = Scroller.Offset.Y >= Scroller.Extent.Height - Scroller.Viewport.Height - 0.5;
+            Scroller.ScrollToEnd();
         }
     }
+
+    /// <summary>The Log shows its last row.</summary>
+    private bool AtEnd => Scroller.Offset.Y >= Scroller.Extent.Height - Scroller.Viewport.Height - 0.5;
+
+    /// <summary>A key, the wheel or the mouse on the Log since the last scroll: the next offset change is the
+    /// user's.</summary>
+    private bool _userScrolled;
+
+    private void OnUserInput(object? sender, RoutedEventArgs e) => _userScrolled = true;
 
     private void OnKey(object? sender, KeyEventArgs e)
     {
@@ -80,6 +94,7 @@ public sealed partial class LogView : UserControl
                 break;
             case Key.End:
                 _following = true;
+                _userScrolled = false;   // on its way to the end, whatever the estimate says
                 Scroller.ScrollToEnd();
                 e.Handled = true;
                 break;
