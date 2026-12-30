@@ -29,31 +29,18 @@ public sealed class FolderFixerTests
         new(Item(new SpecItem(folder, ItemKind.Folder) { Folder = folder, Path = path, Os = [TargetOs.Windows] }), ItemState.Drifted, "");
 
     [TestMethod]
-    public async Task A_repo_without_the_folders_script_gets_it_written_then_run_for_every_folder()
+    public async Task Missing_generated_script_refuses_every_folder_without_writing_or_applying()
     {
-        var transport = Windows(".chezmoiscripts/run_onchange_install-packages.ps1\n")
-            .Expect(c => Chezmoi(c, "apply"), Results.Ok("Documents is now C:\\Data\\Documents\n"));
+        var transport = Windows(".chezmoiscripts/run_onchange_install-packages.ps1\n");
         var fixer = new Fixer();
-
         var plan = await fixer.PlanAsync([Drifted("documents", @"C:\Data\Documents"), Drifted("downloads", @"C:\Data\Downloads")], Context(transport));
 
-        plan.Refused.Should().BeEmpty();
-        var action = plan.Actions.Should().ContainSingle("one script moves every folder").Which;
-        action.Description.Should().Be(
-            @"Add .chezmoiscripts/run_onchange_after_windows-folders.ps1.tmpl to the repo (uncommitted) and run it: it moves Documents to C:\Data\Documents, Downloads to C:\Data\Downloads. "
-            + "Files in the old folders stay where they are; sign out and back in afterwards.");
-        action.Target.Should().Be(@"C:\Users\tester\.chezmoiscripts\windows-folders.ps1");
-        action.ClearState.Should().BeEmpty("a script chezmoi has never seen has nothing to clear");
-        action.Items.Select(i => i.Id).Should().Equal("documents", "downloads");
-        action.Writes.Should().Equal([(Written, WindowsFolders.Script())]);
-        transport.Files.Should().BeEmpty("planning writes nothing");
-        Fixer.Commands(action, Context(transport)).Should().BeEmpty("without the script it writes first, a typed chezmoi apply would do nothing");
-
-        var outcome = await fixer.ApplyAsync(plan, Context(transport));
-
-        outcome.Ok.Should().BeTrue();
-        transport.Files[Written].Should().Be(WindowsFolders.Script());
-        transport.Calls.Single(c => Chezmoi(c, "apply")).Arguments.Skip(3).Should().Equal("apply", "--force", @"C:\Users\tester\.chezmoiscripts\windows-folders.ps1");
+        plan.Actions.Should().BeEmpty();
+        plan.Refused.Select(r => r.Id).Should().BeEquivalentTo("documents", "downloads");
+        plan.Refused.Should().OnlyContain(r => r.Summary.Contains("generate"));
+        await fixer.ApplyAsync(plan, Context(transport));
+        transport.Files.Should().BeEmpty();
+        transport.Calls.Should().NotContain(c => Chezmoi(c, "apply"));
     }
 
     [TestMethod]
@@ -69,7 +56,7 @@ public sealed class FolderFixerTests
         action.Description.Should().Be(@"Re-run .chezmoiscripts/run_onchange_after_windows-folders.ps1.tmpl, which moves Pictures to D:\Pictures. "
             + "Files in the old folders stay where they are; sign out and back in afterwards.");
         action.ClearState.Should().Equal(("entryState", "C:/Users/tester/.chezmoiscripts/windows-folders.ps1"));
-        action.Writes.Should().BeEmpty();
+        transport.Files.Should().BeEmpty();
     }
 
     [TestMethod]
@@ -81,7 +68,7 @@ public sealed class FolderFixerTests
 
         plan.Actions.Should().BeEmpty();
         plan.Refused.Single().Summary.Should().Be(
-            "Can't fix: .chezmoiscripts/run_onchange_after_windows-folders.ps1.tmpl is in the repo, but chezmoi doesn't run it; is it in .chezmoiignore? HermitCrab doesn't write over it.");
+            "Can't fix: The generated script .chezmoiscripts/run_onchange_after_windows-folders.ps1.tmpl is unavailable. Review hermitcrab generate for the assigned profile.");
         transport.Files[Written].Should().Be("# the person's own\n");
     }
 
@@ -101,15 +88,21 @@ public sealed class FolderFixerTests
     }
 
     [TestMethod]
-    public async Task Applying_everything_with_the_terminal_writes_the_script_first_too()
+    public async Task Applying_everything_with_the_terminal_preserves_the_reviewed_script()
     {
-        var transport = Windows("").Expect(c => c.Interactive, Results.Ok());
+        const string reviewed = "# reviewed profile selector\n";
+        var transport = Windows($"{WindowsFolders.SourcePath}\n")
+            .WithFile(Written, reviewed)
+            .Expect(c => c.Interactive, Results.Ok());
         var fixer = new Fixer { WithTerminal = true };
         var plan = await fixer.PlanAsync([Drifted("documents", @"C:\Data\Documents")], Context(transport));
 
         var outcome = await fixer.ApplyAllAsync(plan, Context(transport), terminal: true);
 
         outcome.Ok.Should().BeTrue();
-        transport.Files.Should().ContainKey(Written);
+        plan.Actions.Should().ContainSingle().Which.Items.Single().Id.Should().Be("documents");
+        transport.Calls.Should().ContainSingle(c => c.Interactive && c.Arguments.Contains("apply"));
+        transport.Files.Should().ContainSingle();
+        transport.Files[Written].Should().Be(reviewed);
     }
 }

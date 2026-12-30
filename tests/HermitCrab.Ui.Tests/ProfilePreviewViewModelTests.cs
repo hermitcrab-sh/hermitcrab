@@ -37,7 +37,7 @@ public sealed class ProfilePreviewViewModelTests
     [TestMethod]
     [DataRow("/linked/repo", "/linked", TargetOs.MacOS)]
     [DataRow(@"\\host\share\repo", null, TargetOs.Windows)]
-    public async Task Legacy_sources_keep_their_paths_but_compositions_require_safe_local_directories(
+    public async Task Source_links_and_shares_are_rejected_before_reading_any_format(
         string source, string? link, TargetOs os)
     {
         var path = source + (os == TargetOs.Windows ? "\\" : "/") + SpecLoader.FileName;
@@ -48,7 +48,8 @@ public sealed class ProfilePreviewViewModelTests
             fake.WithLink(link);
         }
 
-        (await ProfilePreviewViewModel.TryOpenAsync(fake, source)).Should().BeNull();
+        fake.FailRead = _ => true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ProfilePreviewViewModel.TryOpenAsync(fake, source));
         fake.WithFile(path, Yaml);
         await Assert.ThrowsAsync<InvalidOperationException>(() => ProfilePreviewViewModel.TryOpenAsync(fake, source));
         fake.Calls.Should().BeEmpty();
@@ -200,12 +201,18 @@ public sealed class ProfilePreviewViewModelTests
     }
 
     [TestMethod]
-    public async Task Missing_or_unrelated_files_do_not_open_a_preview()
+    public async Task Only_missing_or_empty_destinations_start_new_profiles()
     {
         var fake = new FakeTransport();
+        (await ProfilePreviewViewModel.TryOpenAsync(fake, "/src"))!.Fresh.Should().BeTrue();
+        fake.WithFile("/src/Brewfile", "keep");
         (await ProfilePreviewViewModel.TryOpenAsync(fake, "/src")).Should().BeNull();
-        fake.WithFile("/src/hermitcrab.yaml", "items: []");
-        (await ProfilePreviewViewModel.TryOpenAsync(fake, "/src")).Should().BeNull();
+        foreach (var yaml in new[] { "items: []", "items: []\n" + ProfileEditor.Blank })
+        {
+            fake.WithFile("/src/hermitcrab.yaml", yaml);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => ProfilePreviewViewModel.TryOpenAsync(fake, "/src"));
+            fake.Files["/src/hermitcrab.yaml"].Should().Be(yaml);
+        }
         fake.Calls.Should().BeEmpty();
     }
 }

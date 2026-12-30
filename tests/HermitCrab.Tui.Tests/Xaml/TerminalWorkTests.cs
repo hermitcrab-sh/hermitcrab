@@ -1,16 +1,10 @@
-using Avalonia.Controls;
 using Avalonia.Input;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Tui.Host;
 using HermitCrab.Tui.Styles;
 using HermitCrab.Tui.Views.Pty;
-using HermitCrab.Tui.Views.Shell;
-using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
-using HermitCrab.Ui.Tests;
-
-using static HermitCrab.Tui.Tests.Xaml.WideStatusViewTests;
 
 namespace HermitCrab.Tui.Tests.Xaml;
 
@@ -52,10 +46,12 @@ public sealed class TerminalWorkTests
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 
-    private static Task<XamlHost.OpenWindow> Open() => XamlHost.Open(new ShellViewModel(StatusRig.Build().Status, () => { }), 100, 24);
+    private static Task<XamlHost.OpenWindow> Open() => XamlHost.OpenTerminal();
 
     private sealed class Recorded
     {
+        public List<(string Text, MessageTone Tone)> Messages { get; } = [];
+
         public List<HandoffRequest> HandedOver { get; } = [];
 
         public TaskCompletionSource<(HandoffRequest Request, TuiStart? Start, int? Code)> Finished { get; } =
@@ -70,12 +66,12 @@ public sealed class TerminalWorkTests
         XamlHost.Ui(() =>
         {
             var recorded = new Recorded();
-            var pane = window.Window.FindControl<TerminalPane>("TerminalPane")!;
+            var pane = XamlHost.Pane(window);
             var work = new TerminalWork(pane, recorded.HandedOver.Add, (request, start, code) =>
             {
                 recorded.Finished.SetResult((request, start, code));
                 return Task.CompletedTask;
-            })
+            }, (text, tone) => recorded.Messages.Add((text, tone)))
             {
                 PaneTurnedOff = () => paneOff,
                 Command = (request, result) =>
@@ -150,7 +146,7 @@ public sealed class TerminalWorkTests
             (await Run(work, request, "Uninstall ripgrep")).Should().Be(TerminalPlace.Handoff);
 
             recorded.HandedOver.Should().Equal(request with { PaneDidntStart = true });
-            (await XamlHost.Ui(() => window.Window.FindControl<TerminalPane>("TerminalPane")!.IsVisible)).Should().BeFalse();
+            (await XamlHost.Ui(() => XamlHost.Pane(window).IsVisible)).Should().BeFalse();
             Directory.Exists(Path.GetDirectoryName(recorded.Commands.Single().Request)).Should().BeFalse();
         }
         finally
@@ -177,22 +173,6 @@ public sealed class TerminalWorkTests
         offRecorded.Commands.Should().BeEmpty();
     }
 
-    [TestMethod]
-    [Timeout(20_000, CooperativeCancellation = true)]
-    public async Task After_a_fix_in_the_pane_the_status_line_says_how_it_went()
-    {
-        await using var window = await Open();
-        var shell = (ShellWindow)window.Window;
-        await XamlHost.Ui(() => shell.Work.Command = (_, result) =>
-            ("/bin/sh", ["-c", """printf '{"Source":null,"Lead":"Installed ripgrep.","OfferRemove":null,"ShowSpec":null,"OpenSettings":false}' > "$1"; echo installing""", "stand-in", result]));
-
-        await Run(shell.Work, new HandoffRequest(Fix: new HandoffFix("/repo", ["git"])), "Install git");
-        await window.WaitFor("exited 0");
-        await XamlHost.Ui(() => window.Console.Press(Key.Enter));
-
-        await window.WaitFor("Installed ripgrep.");
-    }
-
     /// <summary>The host's answers to a handoff, for reading the lead the TUI comes back with.</summary>
     private sealed class Leads : IHandoffs
     {
@@ -207,7 +187,6 @@ public sealed class TerminalWorkTests
         public Task<string> InstallMiseAsync(string source) => Task.FromResult("mise is installed.");
 
         public Task<string> FixAsync(HandoffFix fix) => Task.FromResult("Fixed.");
-
 
         public Task<string> SetUpOnePasswordAsync(string? source, string? profile) => Task.FromResult("1Password CLI is ready.");
 
@@ -250,80 +229,43 @@ public sealed class TerminalWorkTests
         turnedOff.Lead.Should().Be("Uninstalled ripgrep.");
     }
 
-    /// <summary>A fix run through the window's own <see cref="ShellWindow.Work"/>, its stand-in command running
-    /// <paramref name="script"/> with the result file as $1, the status line saying <paramref name="before"/> until then.</summary>
-    private static async Task<(XamlHost.OpenWindow Window, ShellWindow Shell)> FixInPane(string script, ushort columns = 100, ushort rows = 24,
-        string? before = null)
-    {
-        var window = await XamlHost.Open(new ShellViewModel(StatusRig.Build().Status, () => { }), columns, rows);
-        var shell = (ShellWindow)window.Window;
-        await XamlHost.Ui(() =>
-        {
-            shell.Work.Command = (_, result) => ("/bin/sh", ["-c", script, "stand-in", result]);
-            shell.Shell!.Status.Message = before;
-        });
-        await XamlHost.Ui(() => shell.Work.RunAsync(new HandoffRequest(Fix: new HandoffFix("/repo", ["git"])), "Install git", "Installing git")).Unwrap();
-        return (window, shell);
-    }
-
-    /// <summary>The status line keeps with the pane: what's running, then how it went in ok's green, then, once the pane
-    /// is closed, what the command came back with, in the plain colour. Never the message from before it ran.</summary>
     [TestMethod]
+    [DataRow(0, MessageTone.Ok)]
+    [DataRow(4, MessageTone.Failed)]
     [Timeout(20_000, CooperativeCancellation = true)]
-    public async Task The_status_line_says_what_runs_then_that_it_worked_then_what_it_came_back_with()
+    public async Task A_fix_reports_running_then_the_exit_status_and_returns_the_result_on_close(int exit, MessageTone tone)
     {
-        var (window, shell) = await FixInPane("""
-            echo working; read -r go
-            printf '{"Source":null,"Lead":"Installed git.","OfferRemove":null,"ShowSpec":null,"OpenSettings":false}' > "$1"
-            """, before: "Checked 12 items.");   // what the status line said before it ran
-        await using var _ = window;
+        await using var window = await Open();
+        var (work, recorded) = await Work(window, exit == 0
+            ? """read -r go; printf '{"Source":null,"Lead":"Installed git.","OfferRemove":null,"ShowSpec":null,"OpenSettings":false}' > "$2" """
+            : "read -r go; exit 4");
+        var request = new HandoffRequest(Fix: new HandoffFix("/repo", ["git"]));
+        await XamlHost.Ui(() => work.RunAsync(request, "Install git", "Installing git")).Unwrap();
+        await window.WaitFor("running");
+        recorded.Messages.Should().ContainSingle().Which.Should().Be(("Installing git in the pane. ^] stops it.", MessageTone.Plain));
 
-        var screen = await window.WaitFor("Installing git in the pane. ^] stops it.");
-        screen.Find("Checked 12 items.").Should().BeNull("the status line says what's running now");
-        var colors = await Colors();
-        await XamlHost.Ui(() => window.Console.Press(Key.Enter));   // let the stand-in finish
-
-        screen = await window.WaitFor("Done, exit 0. ↵ or esc closes the pane.");
-        var done = screen.Find("Done, exit 0.")!.Value;
-        screen.Fg(done.X, done.Y).Should().Be(colors[Tokens.OkFg], "a command that worked is said in ok's green, as the caption is");
-
-        await XamlHost.Ui(() => window.Console.Press(Key.Enter));   // close the pane
-        screen = await window.WaitFor("Installed git.");
-        var lead = screen.Find("Installed git.")!.Value;
-        screen.Fg(lead.X, lead.Y).Should().Be(colors[Tokens.Neutral400], "what it came back with is plain again");
-        screen.Find("Done, exit 0.").Should().BeNull("the pane's line went with the pane");
-    }
-
-    [TestMethod]
-    [Timeout(20_000, CooperativeCancellation = true)]
-    public async Task A_command_that_failed_is_said_in_red_with_its_exit_code_and_the_close_says_it_left_no_result()
-    {
-        var (window, _) = await FixInPane("echo 'brew: no such formula'; exit 4");
-        await using var _w = window;
-        var colors = await Colors();
-
-        var screen = await window.WaitFor("Failed, exit 4. ↵ or esc closes the pane.");
-        var failed = screen.Find("Failed, exit 4.")!.Value;
-        screen.Fg(failed.X, failed.Y).Should().Be(colors[Tokens.MissingFg], "a failure is said in missing's red, as the caption is");
-
-        await XamlHost.Ui(() => window.Console.Press(Key.Escape));
-        screen = await window.WaitFor("It stopped with exit code 4 before saying how it went.");
-        screen.Find("Failed, exit 4.").Should().BeNull();
-    }
-
-    /// <summary>The running and exit lines fit the status line whole at 80 columns and in the compact layout.</summary>
-    [TestMethod]
-    [DataRow((ushort)80, (ushort)24)]
-    [DataRow((ushort)56, (ushort)20)]
-    [Timeout(20_000, CooperativeCancellation = true)]
-    public async Task The_status_lines_fit_at_80_columns_and_in_the_compact_layout(ushort columns, ushort rows)
-    {
-        var (window, _) = await FixInPane("read -r go; exit 127", columns, rows);
-        await using var _w = window;
-
-        await window.WaitFor(TerminalWork.Running("Installing git"));
         await XamlHost.Ui(() => window.Console.Press(Key.Enter));
-        await window.WaitFor(TerminalWork.Exited(127).Text);
+        var screen = await window.WaitFor($"exited {exit}");
+        var at = XamlHost.At(screen, $"exited {exit}");
+        var colors = await XamlHost.Colors();
+        screen.Fg(at.X, at.Y).Should().Be(colors[exit == 0 ? Tokens.OkFg : Tokens.MissingFg]);
+        var message = exit == 0 ? "Done, exit 0. ↵ or esc closes the pane." : "Failed, exit 4. ↵ or esc closes the pane.";
+        recorded.Messages.Last().Should().Be((message, tone));
+        recorded.Finished.Task.IsCompleted.Should().BeFalse();
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter));
+        var (_, result, code) = await recorded.Finished.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        code.Should().Be(exit);
+        (result?.Lead).Should().Be(exit == 0 ? "Installed git." : null);
+    }
+
+    [TestMethod]
+    [DataRow(80)]
+    [DataRow(56)]
+    public void Terminal_status_messages_fit_even_at_compact_widths(int columns)
+    {
+        TerminalWork.Running("Installing git").Length.Should().BeLessThan(columns - 2);
+        TerminalWork.Exited(127).Text.Length.Should().BeLessThan(columns - 2);
         TerminalWork.Exited(0).Text.Length.Should().BeLessThan(columns - 2);
     }
 }

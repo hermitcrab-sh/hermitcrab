@@ -5,7 +5,6 @@ using Avalonia.Data.Converters;
 using Avalonia.Threading;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Tui.Styles;
-using HermitCrab.Tui.Views.Shell;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Spec;
 
@@ -35,9 +34,9 @@ public sealed partial class ProfilePreviewView : UserControl
         InitializeComponent();
         Views.SelectionChanged += (_, _) =>
         {
-            if (!_placing && _model is { } model && ViewTabs.ViewAt(Views.SelectedIndex) is { } view)
+            if (!_placing && _model is { } model && Views.SelectedIndex is >= 0 and < 4)
             {
-                model.View = view;
+                model.View = (ShellView)Views.SelectedIndex;
             }
         };
         Sections.SelectionChanged += (_, _) =>
@@ -185,7 +184,15 @@ public sealed partial class ProfilePreviewView : UserControl
             Hints.Text = !spec ? "↑↓ scroll · Esc Spec"
                 : profiles ? "←→ profile · o OS · Tab items · Enter group"
                 : "↑↓ group · Enter contents · Esc back";
-            if (model.Editing)
+            if (model.Fresh && !model.Editing)
+            {
+                Hints.Text = "w Choose folder or clone";
+            }
+            else if (model.Editing && preview.Groups.Count == 0)
+            {
+                Hints.Text = profiles ? "g Groups · n New profile" : "n New group · p Profiles";
+            }
+            else if (model.Editing)
             {
                 Hints.Text = (profiles ? "Space toggle · x exceptions" : "Enter items · a add") +
                     " · n new · r rename · d delete" + (profiles ? " · ←→ profile · o OS" : " · p Profiles");

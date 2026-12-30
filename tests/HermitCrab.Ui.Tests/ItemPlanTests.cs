@@ -1,7 +1,9 @@
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Tests;
+using HermitCrab.Engine.Transport;
 using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Ui.Tests;
@@ -28,6 +30,46 @@ public sealed class ItemPlanTests
     {
         await rig.Status.Detail.ShowAsync(rig.Status.Find(id));
         return rig.Status.Detail;
+    }
+
+    [TestMethod]
+    [DataRow(false, "WinGet packages are checked on Windows; this machine runs macOS.")]
+    [DataRow(true, "Only for Windows; this machine runs macOS.")]
+    public async Task A_package_for_another_OS_shows_why_it_cannot_be_checked(bool windowsOnly, string reason)
+    {
+        var item = new SpecItem("Microsoft.PowerToys", ItemKind.Package)
+        {
+            Backend = PackageBackend.Winget,
+            Os = windowsOnly ? [TargetOs.Windows] : [],
+        };
+        var rig = StatusRig.Build(items: [StatusRig.Catalog(item, item.Id)]);
+        await rig.Status.CheckAsync();
+
+        var detail = await Show(rig, item.Id);
+
+        detail.Plan.Should().Contain(("fix", $"nothing to do here: {reason}"));
+    }
+
+    [TestMethod]
+    public async Task A_newer_recipe_is_a_fact_without_changing_the_items_state()
+    {
+        var item = new SpecItem("tailscale-app", ItemKind.Package)
+        {
+            Backend = PackageBackend.Brew,
+            Recipe = new LibraryRef("tailscale", 1),
+        };
+        var rig = StatusRig.Build(items: [StatusRig.Catalog(item, item.Id)]);
+        await rig.Status.CheckAsync();
+        var detail = await Show(rig, item.Id);
+        var state = detail.Facts.Single(f => f.Key == "state");
+        var group = detail.Item!.Group;
+        detail.Facts.Should().Contain(("recipe", "tailscale@1"));
+
+        detail.NewerFor = _ => new LibraryRef("tailscale", 2);
+
+        detail.Facts.Should().Contain(("recipe", "tailscale@1 · version 2 is in the library"));
+        detail.Facts.Should().Contain(state);
+        detail.Item!.Group.Should().Be(group);
     }
 
     [TestMethod]

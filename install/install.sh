@@ -22,8 +22,8 @@
 #   HERMITCRAB_VERSION         a version to install, as --version, or preview, as --preview; an option wins over it
 #   HERMITCRAB_INSTALL_DIR     where to put the binary (default ~/.local/bin)
 #   HERMITCRAB_SETUP           1: run `hermitcrab setup` without asking; 0: don't offer to set the Mac up
-#   HERMITCRAB_SETUP_ARGS      arguments for `hermitcrab setup`, e.g. the spec repo to clone; without them, a yes
-#                              opens HermitCrab, whose first run asks for the repo
+#   HERMITCRAB_SETUP_ARGS      setup arguments for an assigned local source, e.g. --source ./dotfiles
+#                              With no arguments, answering yes at the prompt opens the profile editor.
 #   HERMITCRAB_NO_MODIFY_PATH  1: don't touch shell startup files
 #   HERMITCRAB_RELEASE_BASE    for testing: a folder URL (http:, https: or file:) holding the archives and SHA256SUMS
 #                              directly, used instead of GitHub; --preview, --version and HERMITCRAB_VERSION are
@@ -156,9 +156,9 @@ setup() {
                     return 0
                     ;;
             esac
-            # With no repo named, HermitCrab itself does it: it checks its prerequisites, then its first run asks for
-            # the spec repo. It needs the terminal for stdin and stdout; stdin here is this script's pipe. exec skips
-            # the EXIT trap, so the temporary folder goes first.
+            # An interactive yes without setup arguments opens HermitCrab (Blank or Sample on a fresh launch).
+            # Give the editor the terminal for stdin and stdout because stdin here is the installer's pipe.
+            # exec skips the EXIT trap, so the temporary folder goes first.
             if [ -z "${HERMITCRAB_SETUP_ARGS:-}" ]; then
                 terminal=$(tty_device)
                 rm -rf "$work"

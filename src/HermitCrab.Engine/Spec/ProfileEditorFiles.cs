@@ -22,25 +22,19 @@ public sealed partial class ProfileEditor
         return await ReadYamlFileAsync(transport, folder + separator + SpecLoader.FileName, ct);
     }
 
-    // Legacy sources may live behind a linked directory or on a UNC share. Only a composition
-    // or an empty editor destination needs the stricter directory checks before opening.
+    // Check existing ancestors before reading anything through a potentially missing destination.
     public static async Task<(string? Yaml, bool Fresh)> InspectStartupAsync(ITransport transport, string source, TargetOs os,
-        bool openEditor, CancellationToken ct = default)
+        CancellationToken ct = default)
     {
         var separator = os == TargetOs.Windows ? '\\' : '/';
-        var folder = source.TrimEnd('/', '\\');
-        if (os == TargetOs.Windows)
+        var folder = await SafeFolderAsync(transport, source, separator, ct, allowMissing: true);
+        var yaml = await ReadYamlFileAsync(transport, folder + separator + SpecLoader.FileName, ct);
+        if (yaml is not null && ProfileParser.Root(yaml, [])?.Children.ContainsKey("items") == true)
         {
-            folder = folder.Replace('/', '\\');
+            throw new InvalidOperationException("items: left untouched. Choose a fresh folder.");
         }
 
-        var yaml = await ReadYamlFileAsync(transport, folder + separator + SpecLoader.FileName, ct);
-        var fresh = openEditor && yaml is null && await IsFreshAsync(transport, folder, ct);
-        if (fresh || yaml is not null && ProfileComposer.IsComposition(yaml))
-        {
-            await SafeFolderAsync(transport, folder, separator, ct);
-        }
-        return (yaml, fresh);
+        return (yaml, yaml is null && await IsFreshAsync(transport, folder, ct, allowMissing: true));
     }
 
     private static async Task<string?> ReadYamlFileAsync(ITransport transport, string path, CancellationToken ct)
@@ -144,7 +138,7 @@ public sealed partial class ProfileEditor
     public async Task<IReadOnlyList<ProfileEditorFile>> ReadFilesAsync(ITransport transport, string source, string profile,
         TargetOs os, CancellationToken ct = default)
     {
-        var separator = (await transport.DescribeAsync(ct)).Os == TargetOs.Windows ? '\\' : '/';
+        var separator = (await transport.DescribeForPreviewAsync(ct)).Os == TargetOs.Windows ? '\\' : '/';
         var folder = await SafeFolderAsync(transport, source, separator, ct);
         var files = new List<ProfileEditorFile>();
         foreach (var (path, key) in Assets().DistinctBy(a => a.Path))
@@ -204,7 +198,7 @@ public sealed partial class ProfileEditor
         try
         {
             await VerifySourceAsync(transport, source, Yaml, ct);
-            var separator = (await transport.DescribeAsync(ct)).Os == TargetOs.Windows ? '\\' : '/';
+            var separator = (await transport.DescribeForPreviewAsync(ct)).Os == TargetOs.Windows ? '\\' : '/';
             var folder = await SafeFolderAsync(transport, source, separator, ct);
             if (await ResolveAsync(transport, folder, separator, asset.Path, PathKind.File, ct) is not { } full ||
                 await ReadTextAsync(transport, full, ct) != asset.Content)

@@ -1,9 +1,58 @@
 # Editing profiles in Spec
 
-Open `hermitcrab --source DIR` in a terminal. For a new configuration use an empty directory
-(a `.git` entry is fine). Choose **b** for an empty personal profile or **s** for an editable sample.
-The sample's schema hint refers to a local copy of `docs/examples/composable-profiles/hermitcrab.schema.json`.
-The editor doesn't copy the schema or migrate existing files.
+Run `hermitcrab` in a terminal. On a fresh launch, choose **Blank** (`b`) or **Sample** (`s`).
+If an existing source has an unsupported top-level `items` list, leave it intact.
+Start in a [fresh folder](#choose-a-folder-or-clone) with `hermitcrab --source DIR`.
+
+## Set up Node with fnm
+
+A group holds choices you can share. A profile selects groups to use together.
+Both paths below put Node in the **development** group.
+
+- **Blank** starts with an empty **personal** profile. Open **Groups** (`g`), press `n`,
+  type `development` and press Enter. Return to **Profiles** (`p`), press Space to include
+  the group, then Enter to open it. Press `a` and choose **Toolchains** → **node**.
+- **Sample** already includes **development** in **personal** and **office**. Open
+  **Groups** (`g`), select **development**, press Enter, then press Enter on **node**.
+
+Choose **fnm**, enter `22,24` in **Versions** and choose **24** as the default.
+Press Esc once to leave the entries, then `v` to review the profiles and YAML.
+Check that **personal** includes **development** and both versions appear. Press `s`
+to save only `hermitcrab.yaml`. This leaves the machine unassigned and installs nothing.
+
+```yaml
+groups:
+  development:
+    toolchains:
+      node: { via: fnm, versions: ["22", "24"], default: "24" }
+profiles:
+  personal:
+    includes: [development]
+```
+
+This is the minimal Blank result. Sample keeps its other groups and profiles too.
+Quit and reopen the same folder with `hermitcrab --source DIR`. In Spec, check that
+Node still shows 22 and 24 via fnm with default 24. To edit again, press `e`.
+
+Sample's schema hint points to [hermitcrab.schema.json](examples/composable-profiles/hermitcrab.schema.json).
+The editor does not copy that optional file. For offline YAML help see the
+[example folder](examples/composable-profiles/).
+
+## Choose a folder or clone
+
+On the fresh **Blank** / **Sample** screen, press `w`. Esc cancels.
+
+- **Folder**. Press Enter, type an absolute path or `~/path` and press Enter.
+  An empty folder or one containing only `.git` works for Blank or Sample.
+  Save the YAML so HermitCrab remembers the folder.
+- **Clone a profile repo**. Press ↓ to select it and Enter to open it. Enter an HTTPS
+  or `ssh://` URL, press Enter, check the destination and press `y` for **Clone here**.
+  Cloning requires Git and a missing or completely empty destination. Even `.git` counts as occupied.
+
+Clone is available on that fresh screen even with `--source DIR`. Opening an existing profile
+or an occupied source directly skips the clone choice.
+
+## Browse and edit
 
 An existing composition opens read-only. Select **p** Profiles, **g** Groups or **f** Files.
 Use ←/→ to preview another profile, **o** to cycle target OS and Tab to read item origins,
@@ -21,7 +70,7 @@ assign a profile, run checks or start setup. Press **e** in Profiles or Groups t
 
 Renaming or removing a group updates all includes. A profile override replaces a whole runtime.
 Enter comma-separated versions and choose a default from that list for fnm or mise. Official
-installers have no default picker. In Settings, search the local library, enter a typed value or
+installers have no default picker. In a group’s **Settings** form, search the local library, enter a typed value or
 choose custom check and apply paths under `.hermitcrab/settings/`. To use the Windows preset,
 add a Windows setting, choose **Windows recommendations**, toggle individual choices with Space
 and press Enter. Only those choices enter the draft. Rows marked **[set]** already have a choice

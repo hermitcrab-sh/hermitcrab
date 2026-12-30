@@ -17,10 +17,12 @@ internal static class ToolLocator
     /// <summary>mas, the Mac App Store's command line, comes from Homebrew.</summary>
     public static IReadOnlyList<string> Mas { get; } = ["mas", "/opt/homebrew/bin/mas", "/usr/local/bin/mas"];
 
-    public static IReadOnlyList<string> Chezmoi(TargetInfo target) => target.Os == TargetOs.Windows
+    public static IReadOnlyList<string> Chezmoi(TargetInfo target) => Chezmoi(target.Os == TargetOs.Windows, target.HomeDirectory);
+
+    public static IReadOnlyList<string> Chezmoi(bool windows, string home) => windows
         ? ["chezmoi"]
         : ["chezmoi", "/opt/homebrew/bin/chezmoi", "/usr/local/bin/chezmoi",
-            $"{target.HomeDirectory}/.local/bin/chezmoi", $"{target.HomeDirectory}/bin/chezmoi"];
+            $"{home}/.local/bin/chezmoi", $"{home}/bin/chezmoi"];
 
     /// <summary>mise's installer puts it in <c>~/.local/bin</c> on every OS; Homebrew in its prefix; winget in its Links
     /// folder or its package's own (<see cref="WingetPackage"/>), which are on a new shell's PATH but not on that of a

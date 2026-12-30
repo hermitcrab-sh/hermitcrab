@@ -26,42 +26,25 @@ foreach ($tool in $tools) {
 $work = Join-Path ([IO.Path]::GetTempPath()) "hermitcrab-e2e-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
 $home_ = Join-Path $work 'home'
 $src = Join-Path $home_ '.local\share\chezmoi'
-New-Item -ItemType Directory -Force -Path (Join-Path $src '.chezmoiscripts') | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $src '.hermitcrab\settings') | Out-Null
 
 # A file with LF line endings and no BOM, as chezmoi writes it.
 function Write-Text($path, $text) { [IO.File]::WriteAllText($path, $text.Replace("`r`n", "`n"), [Text.UTF8Encoding]::new($false)) }
 
 $missing = 'jqlang.jq'
 Write-Text (Join-Path $src 'dot_testrc') "export EDITOR=vim`n"
-Write-Text (Join-Path $src '.chezmoiignore') "hermitcrab.yaml`nBrewfile`nconfiguration.dsc.yaml`nfleet/**`n"
-Write-Text (Join-Path $src '.chezmoiscripts\run_onchange_install-packages.ps1') "Write-Output '(e2e) would run: winget configure -f configuration.dsc.yaml'`n"
-Write-Text (Join-Path $src '.chezmoiscripts\run_onchange_caps-to-escape.ps1') "New-Item -ItemType File -Force -Path (Join-Path `$env:USERPROFILE 'caps-done') | Out-Null`n"
-Write-Text (Join-Path $src 'configuration.dsc.yaml') @"
-properties:
-  configurationVersion: 0.2.0
-  resources:
-    - resource: Microsoft.WinGet.DSC/WinGetPackage
-      id: git
-      settings:
-        id: Git.Git
-        source: winget
-    - resource: Microsoft.WinGet.DSC/WinGetPackage
-      id: jq
-      settings:
-        id: $missing
-        source: winget
-"@
+Write-Text (Join-Path $src '.hermitcrab\settings\apply.ps1') 'New-Item -ItemType File -Force -Path (Join-Path $env:USERPROFILE "caps-done") | Out-Null'
+Write-Text (Join-Path $src '.hermitcrab\settings\check.ps1') 'if (Test-Path (Join-Path $env:USERPROFILE "caps-done")) { exit 0 } else { exit 1 }'
 Write-Text (Join-Path $src 'hermitcrab.yaml') @'
-items:
-  - id: caps-to-escape
-    kind: setting
-    check: if (Test-Path (Join-Path $env:USERPROFILE 'caps-done')) { exit 0 } else { exit 1 }
-    apply: .chezmoiscripts/run_onchange_caps-to-escape.ps1
-  - id: testrc
-    kind: dotfile
-    path: ~/.testrc
-  - id: signin
-    kind: manual
+groups:
+  base:
+    cli: [git, jq]
+    dotfiles: [.testrc]
+    settings:
+      windows:
+        caps-to-escape: {check: .hermitcrab/settings/check.ps1, apply: .hermitcrab/settings/apply.ps1}
+    manual: {signin: Sign in}
+profiles: {test: {includes: [base]}}
 '@
 
 $saved = @{ USERPROFILE = $env:USERPROFILE; HOME = $env:HOME }
@@ -70,8 +53,8 @@ try {
     $env:USERPROFILE = $home_
     $env:HOME = $home_
 
-    & chezmoi --no-tty apply | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'initial chezmoi apply failed' }
+    Copy-Item (Join-Path $src 'dot_testrc') (Join-Path $home_ '.testrc')
+    New-Item -ItemType File (Join-Path $home_ 'caps-done') | Out-Null
 
     if ($Exe) {
         $hc = @((Resolve-Path $Exe).Path)
@@ -84,11 +67,18 @@ try {
     $hcArgs = @($hc | Select-Object -Skip 1)
 
     # Every run gets an empty, redirected stdin: like a script, never a terminal.
-    function Run { $script:out = ($null | & $hc[0] @hcArgs @args 2>&1 | Out-String); $script:code = $LASTEXITCODE }
+    function Run { $script:out = ($null | & $hc[0] @hcArgs @args --source $src 2>&1 | Out-String); $script:code = $LASTEXITCODE }
     function Check($description, [scriptblock] $condition) {
         if (& $condition) { "ok    $description" }
         else { "FAIL  $description"; ($script:out -split "`n" | ForEach-Object { "      | $_" }); $script:failures++ }
     }
+
+    Run generate test --write
+    if ($code -ne 0) { throw $out }
+    Run assign test
+    if ($code -ne 0 -or $out -notmatch 'Repeat with --save ([0-9a-f]+)') { throw $out }
+    Run assign test --save $Matches[1]
+    if ($code -ne 0) { throw $out }
 
     Run status
     Check 'status: exit 1 while a package is missing' { $code -eq 1 }
@@ -102,7 +92,7 @@ try {
     Check 'drift: the edited dotfile and the undone setting are drifted' { $out -match 'Drifted \(2\)' }
 
     Run fix --all --dry-run
-    Check 'dry run: exit 0 and shows the dotfile diff' { $code -eq 0 -and $out -match '\+export EDITOR=vim' }
+    Check 'dry run: shows the profile without running checks' { $code -eq 0 -and $out -match 'No check commands' }
     Check 'dry run: changes nothing' {
         (Get-Content -Raw (Join-Path $home_ '.testrc')) -eq "export EDITOR=nano`n" -and -not (Test-Path (Join-Path $home_ 'caps-done'))
     }
@@ -110,9 +100,12 @@ try {
     Run fix --all
     Check 'no terminal, no --yes: refuses' { $code -eq 1 -and $out -match 'Nothing changed\.' }
 
-    Run fix testrc caps-to-escape --yes
+    Run fix dotfiles..testrc caps-to-escape --yes
+    Check 'fix: unattended drift is protected' { $code -eq 1 -and (Get-Content (Join-Path $home_ '.testrc')) -match 'nano' }
+    Remove-Item (Join-Path $home_ '.testrc')
+    Run fix dotfiles..testrc caps-to-escape --yes
     Check 'fix: exit 0 when everything fixed checks ok' { $code -eq 0 }
-    Check 'fix: overwrote the hand-edited dotfile' { (Get-Content -Raw (Join-Path $home_ '.testrc')) -eq "export EDITOR=vim`n" }
+    Check 'fix: restored the missing dotfile' { (Get-Content -Raw (Join-Path $home_ '.testrc')) -eq "export EDITOR=vim`n" }
     Check 'fix: re-ran the unchanged PowerShell setting script' { Test-Path (Join-Path $home_ 'caps-done') }
 
     Run status
@@ -123,11 +116,7 @@ try {
 
     Remove-Item (Join-Path $src '.chezmoiignore')
     Run status --json
-    $json = $null; try { $json = $out | ConvertFrom-Json } catch { }
-    Check "no .chezmoiignore: warned, and HermitCrab's files aren't items" {
-        $json -and ($json.warnings -join ' ') -match '\.chezmoiignore' -and
-            -not ($json.items.id | Where-Object { $_ -in 'hermitcrab.yaml', 'configuration.dsc.yaml' })
-    }
+    Check 'missing selector refuses stale generation' { $code -eq 2 -and $out -match 'generate' }
 }
 finally {
     $env:USERPROFILE = $saved.USERPROFILE

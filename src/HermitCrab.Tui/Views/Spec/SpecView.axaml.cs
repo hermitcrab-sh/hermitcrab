@@ -57,12 +57,12 @@ public sealed partial class SpecView : UserControl
 
     private void OnShellChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(ShellViewModel.Columns) or nameof(ShellViewModel.Rows) or nameof(ShellViewModel.Layout))
+        if (e.PropertyName is nameof(ISpecHost.Columns) or nameof(ISpecHost.Rows) or nameof(ISpecHost.Layout))
         {
             Place();
         }
 
-        if (e.PropertyName is nameof(ShellViewModel.View) or nameof(ShellViewModel.Overlay) or nameof(ShellViewModel.Layout))
+        if (e.PropertyName is nameof(ISpecHost.View) or nameof(ISpecHost.Overlay) or nameof(ISpecHost.Layout))
         {
             Follow();
         }

@@ -13,7 +13,7 @@ using HermitCrab.Engine.Transport;
 namespace HermitCrab.Engine.Tests.Setup;
 
 /// <summary>A library setting Windows lets only a person change (the Copilot key): HermitCrab checks it, says what to
-/// choose and opens Settings. It writes no script, never calls it drift, and never holds setup up for it.</summary>
+/// choose and opens Settings. It writes no script, and reports the remaining manual step.</summary>
 [TestClass]
 public sealed class ByHandSettingTests
 {
@@ -22,8 +22,6 @@ public sealed class ByHandSettingTests
 
     private static readonly Tweak RightControl = LibraryLoader.BuiltIn.Settings.Single(t => t.Id == "windows-copilot-key-right-control");
 
-    private static readonly string Spec = BackendResults.Combine("/repo", SpecLoader.FileName, Windows().Target);
-
     private static FakeTransport Windows()
     {
         var transport = new FakeTransport();
@@ -31,23 +29,13 @@ public sealed class ByHandSettingTests
         return transport;
     }
 
-    private static CheckContext Context(FakeTransport transport) => new(transport, transport.Target, "/repo", new FleetState("t"));
+    private static CheckContext Context(FakeTransport transport) => new(transport, transport.Target, "/repo", new FleetState("t")) { Profile = "office" };
 
-    private static RepoActions Actions(FakeTransport transport, LibraryFile? library = null) =>
-        new(new Workspace(Context(transport), [], [])) { Library = library };
-
-    private static async Task<CatalogItem> AddedAsync(FakeTransport transport)
+    private static async Task<CatalogItem> ResolvedAsync()
     {
-        var added = await Actions(transport).AddItemAsync(ItemKind.Setting, RightControl.Id, RightControl.Title, RightControl.Check, RightControl.Set, tweak: RightControl.Id);
-        added.Problem.Should().BeNull();
-        return Read(transport);
-    }
-
-    private static CatalogItem Read(FakeTransport transport)
-    {
-        var parsed = SpecLoader.Parse(transport.Files[Spec], Spec);
-        parsed.Diagnostics.Should().BeEmpty();
-        return ItemCatalog.Build(parsed.Spec!, [], os: TargetOs.Windows).Items.Single();
+        var result = await ProfileSettingFixture.ResolveAsync(RightControl);
+        result.Files.Should().BeEmpty();
+        return ItemCatalog.Build(new MachineSpec(result.Items), [], "office", TargetOs.Windows, LibraryLoader.BuiltIn).Items.Single();
     }
 
     private static FakeTransport Answering(CliResult check) => Windows().Expect("pwsh", [], check);
@@ -68,14 +56,14 @@ public sealed class ByHandSettingTests
     }
 
     [TestMethod]
-    public async Task Adding_it_writes_the_check_and_the_pin_and_no_script_or_key_an_older_hermitcrab_refuses()
+    public async Task A_profile_pins_the_check_and_manual_instructions_without_a_script()
     {
-        var transport = Windows();
+        var item = await ResolvedAsync();
 
-        var item = await AddedAsync(transport);
-
-        transport.Files.Keys.Should().Equal(Spec);
-        transport.Files[Spec].Should().Contain("tweak: \"windows-copilot-key-right-control@1\"").And.NotContain("apply:").And.NotContain("setup-");
+        (item.Item.Tweak, item.Item.TweakVersion).Should().Be((RightControl.Id, RightControl.Version));
+        item.Item.Check.Should().Be(RightControl.Check);
+        item.Item.Apply.Should().BeNull();
+        item.Item.SetupWait.Should().BeTrue();
         item.ByHand!.Instructions.Should().Be(Choose);
         item.SetupLaunch.Should().Be($"Start-Process '{Page}'");
     }
@@ -83,7 +71,7 @@ public sealed class ByHandSettingTests
     [TestMethod]
     public async Task Until_its_chosen_its_manual_and_says_what_to_choose()
     {
-        var item = await AddedAsync(Windows());
+        var item = await ResolvedAsync();
 
         var result = (await new SettingBackend().CheckAsync([item], Context(Answering(Results.Fail(""))))).Single();
 
@@ -95,21 +83,21 @@ public sealed class ByHandSettingTests
     [TestMethod]
     public async Task Once_chosen_its_in_place_and_a_check_that_cant_run_is_neither()
     {
-        var item = await AddedAsync(Windows());
+        var item = await ResolvedAsync();
 
         (await new SettingBackend().CheckAsync([item], Context(Answering(Results.Ok())))).Single().State.Should().Be(ItemState.Ok);
         (await new SettingBackend().CheckAsync([item], Context(Answering(Results.TimedOut())))).Single().State.Should().Be(ItemState.CheckFailed);
     }
 
     [TestMethod]
-    public async Task Setup_offers_to_open_settings_but_never_waits_for_it()
+    public async Task After_a_full_apply_setup_offers_to_open_settings_and_reports_the_manual_step()
     {
         var transport = Answering(Results.Fail(""));
-        var item = await AddedAsync(Windows());
+        var item = await ResolvedAsync();
         var waiting = new ItemResult(item, ItemState.Manual, Choose);
         var host = new Host(q => q.StartsWith("Open ", StringComparison.Ordinal));
 
-        var outcome = await MachineSetup.FinishAsync(new Workspace(Context(transport), [item], []), new(true, "Applied.", ""), [waiting], host, default);
+        var outcome = await MachineSetup.FinishAsync(new Workspace(Context(transport), [item], []), new(true, "Applied.", ""), [waiting], host, default, afterFullApply: true);
 
         host.Asked.Should().HaveCount(2);
         host.Said.Should().Contain($"Start-Process '{Page}'");
@@ -120,54 +108,28 @@ public sealed class ByHandSettingTests
     }
 
     [TestMethod]
-    public async Task A_set_command_typed_for_it_makes_it_the_persons_own_setting()
+    public async Task A_setting_with_its_own_script_is_not_a_by_hand_choice()
     {
-        var transport = Windows();
-
-        (await Actions(transport).AddItemAsync(ItemKind.Setting, "mine", null, RightControl.Check, "exit 0", tweak: RightControl.Id)).Problem.Should().BeNull();
-
-        Read(transport).Item.Tweak.Should().BeNull();
-        Read(transport).ByHand.Should().BeNull();
+        var item = await ResolvedAsync();
+        TweakCatalog.ByHandFor(item.Item with { Apply = "mine.ps1" }, TargetOs.Windows).Should().BeNull();
     }
 
     [TestMethod]
-    public async Task The_checklist_saves_it_with_no_script_and_can_change_the_choice()
+    public async Task Updating_the_pin_changes_the_check_and_settings_page_without_a_script()
     {
-        var transport = Windows();
-        var context = TweakCatalog.For(TargetOs.Windows).Single(t => t.Id == "windows-copilot-key-context-menu");
-
-        var saved = await Actions(transport).SaveWindowsSettingsAsync([new WindowsChoice(RightControl.Ref, RightControl.Title)]);
-        saved.Problem.Should().BeNull();
-        saved.Summary.Should().Contain("Windows lets only you change it").And.NotContain("Use f");
-        var item = Read(transport);
-        var changed = await new RepoActions(new Workspace(Context(transport), [item], []))
-            .SaveWindowsSettingsAsync([new WindowsChoice(context.Ref, context.Title, RightControl.Title)]);
-
-        changed.Problem.Should().BeNull();
-        Read(transport).ByHand!.Instructions.Should().EndWith("choose Context menu.");
-        transport.Files.Keys.Should().Equal(Spec);
-    }
-
-    [TestMethod]
-    public async Task A_newer_version_moves_its_check_and_pin()
-    {
-        var transport = Windows();
-        var item = await AddedAsync(transport);
+        var repo = new FakeTransport();
+        await ProfileSettingFixture.ResolveAsync(RightControl, repo);
         var second = RightControl with
         {
             Version = 2, Check = RightControl.Check.Replace("'RightControl'", "'RightCtrl'", StringComparison.Ordinal),
             ByHand = RightControl.ByHand! with { Page = "ms-settings:keyboard-page" },
         };
-        var actions = Actions(transport, LibraryLoader.BuiltIn with { Settings = [.. LibraryLoader.BuiltIn.Settings, second] });
 
-        var review = await actions.ReviewNewerAsync(item);
-        review!.Refusal.Should().BeNull();
-        review.Details.Should().Contain("    now: ms-settings:keyboard-page").And.NotContain(d => d.Contains("script") || d.Contains("Undo"));
-        (await actions.AcceptNewerAsync(item, second.Ref)).Problem.Should().BeNull();
-
-        var moved = SpecLoader.Parse(transport.Files[Spec], Spec).Spec!.Items.Single();
+        var updated = await ProfileSettingFixture.ResolveAsync(second, repo);
+        var moved = updated.Items.Single();
         (moved.TweakVersion, moved.Check).Should().Be((2, second.Check));
-        transport.Files.Keys.Should().Equal(Spec);
+        moved.SetupLaunch.Should().Be("Start-Process 'ms-settings:keyboard-page'");
+        updated.Files.Should().BeEmpty();
     }
 
     /// <summary>The page is run on people's machines, so a library can name a page and nothing else.</summary>

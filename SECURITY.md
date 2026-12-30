@@ -11,73 +11,82 @@ You should hear back within a week. Fixes go into the next release, and the advi
 
 Only the latest release is supported.
 
-## What a spec repo can do
+## Trust the source before running checks
 
-HermitCrab runs what your spec repo tells it to, so **only point it at a repo you trust as much as code you'd run.**
+**Treat a profile source as executable code.** Review `hermitcrab.yaml`, imported groups, dotfiles,
+templates, scripts and `hermitcrab.lock.json` before running checks or setup. A clone or a shared
+group can contain commands written by someone else. Previewing a profile with `hermitcrab preview`
+does not run its checks.
 
-- A fix is a `chezmoi apply`, and chezmoi runs the repo's scripts (`run_onchange_`, `run_once_`, `run_`) as you.
-- A `setting` item's `check` command runs on every check, not only on a fix, and its `apply` script runs on a fix.
-- A package's `setup-check` runs without asking whenever the package is installed as configured. Interactive setup
-  shows the optional `setup-launch` command and asks before running it.
-- Setup can read the files under `sync-first` in the configured `sync-root`, including hidden files. Check the
-  selected paths and available disk space before running setup. These reads can trigger cloud downloads.
-- Brewfiles, WinGet configurations and mise configs install whatever they list.
-- A Windows cleanup profile can remove Appx packages and local data for the account running setup.
-  With `mode=automatic-all-accounts`, administrator setup can also remove selected desktop Microsoft 365
-  and OneNote products in every language for all accounts. HC downloads the Office Deployment Tool from
+- **Status can run code without a prompt.** Settings can run check scripts, and installed packages
+  can run `setup-check`. Review any `setup-launch` command before allowing setup to open an app.
+  Commands can read files, including private data, and contact external services.
+- **Review the settings lock as code.** [Profile lock review](docs/profile-settings.md) shows missing
+  definitions and custom scripts. Inspect existing pins too. A review hash identifies the reviewed
+  inputs and changes. It does not authenticate the author. Custom scripts under `.hermitcrab/settings/`
+  remain separate from library pins.
+- **Review generated outputs.** Inspect the [generation diff](docs/profile-generation.md), including
+  scripts and native package files under `.hermitcrab/generated/<profile>/<os>/`. Brewfiles, WinGet
+  configurations and mise configs can install software. A generated file manifest helps detect edits.
+  It cannot establish trust in the source that supplied it.
+
+`hermitcrab setup --source DIR` uses the [profile assigned locally](docs/profile-provisioning.md).
+Review the assignment and its local exceptions before applying. Setup and fixes can overwrite dotfiles
+and run scripts through chezmoi as your account. Running chezmoi directly uses shared outputs without
+machine-specific exceptions. Review the plan before using `--yes` or `--overwrite-local-changes`.
+Folder moves require separate approval even with `--yes`. Administrator settings need individual approval.
+
+## Separate commands
+
+- Use `hermitcrab 1password` explicitly to check access or sign in. Sign in directly in 1Password.
+  HermitCrab discards the output of its `op vault list` access check. Templates can still ask
+  chezmoi to resolve secrets.
+- Use `hermitcrab debloat` separately to review [Windows app removal](site/src/docs/setup.md#optional-windows-app-cleanup).
+  Removing Appx packages can delete local data for the current account. Removing desktop Microsoft 365
+  or OneNote requires administrator privileges and affects **all accounts and all installed languages**.
+  Sync notebooks and close Office apps first. HermitCrab downloads the Office Deployment Tool from
   Microsoft's Office CDN and checks its Microsoft Authenticode signature before running it.
-  Review the repo's Windows cleanup file before running setup. Automatic mode follows the profile to new
-  machines and also runs during unattended setup. Higher-risk apps are always skipped in automatic mode.
-
-HermitCrab shows you chezmoi's plan and the diff for each dotfile, and asks before applying (unless you pass `--yes`),
-but a check runs without asking. Reading an unfamiliar spec repo before you open HermitCrab on it is the same care
-you'd take before running `chezmoi apply` on it.
-
-On a clean machine, `hermitcrab setup` may install its own prerequisites (Homebrew or the Linux distribution's
-package manager, git, chezmoi) through their official installers, after showing you the exact commands and asking.
 
 ## Library updates
 
-HermitCrab's library of settings and recipes is a list of commands that can run on your machine. Between releases,
-HermitCrab downloads a newer library from this repository's GitHub release tagged `library`, at most once a day, and
-also when your spec names a recipe its library hasn't got, at most once an hour for the same missing recipes
-([How it works: Library updates](docs/how-it-works.md#library-updates)). It uses one only when:
+The library includes executable settings and recipe commands. Only `--version`, `info`, `prompt`,
+`1password` and `exclude` start the [library updater](docs/how-it-works.md#library-updates).
+Editor startup and assigned-source operations skip it. Update notices go to standard error.
 
-- its signature matches a public key built into HermitCrab. The private key is kept by the maintainer, off GitHub and
-  off the website, and is never given to CI, so taking over the GitHub account alone can't get a library accepted;
-- it's newer than both the library HermitCrab was built with and the copy it keeps, so an older signed library can't
-  replace a newer one;
-- it came over HTTPS, redirects included, and is at most 4 MB.
+A signed download from this repository's `library` release must meet all three conditions.
 
-Anything else is refused, changes nothing, and is noted in the Log, except a library no newer than the one HermitCrab
-was built with, which is passed over without a word (that's how it ends once a release catches up). The copy kept in
-HermitCrab's cache is checked again each time it's loaded.
+- The signature must match a public key built into HermitCrab. The maintainer keeps the private
+  key off GitHub and the website and never gives it to CI.
+- The library must be newer than both the built-in version and the verified cached copy.
+- The download must use HTTPS, including redirects, and be at most 4 MB.
+
+HermitCrab verifies the cached copy each time it loads it. A refused download leaves the
+previous verified copy intact.
 
 The copy is kept in HermitCrab's cache folder, which any program running as you can change. Such a program can't make
 HermitCrab use a library that isn't signed. If the copy is lost (that program deletes it, the cache is cleared, or
 `hermitcrab reset` deletes it), the machine is like a fresh install: it accepts any signed library newer than the one it
 was built with, an older published one included. That can restore older Windows catalog data or leave newer entries
-unavailable. Published versions of settings and recipes stay unchanged, and your repo pins the versions it uses.
+unavailable. Published versions of settings and recipes stay unchanged. Generation uses the definitions
+in the source's settings lock. Review any proposed changes with `hermitcrab profile-lock --update`
+before accepting them. The library signature covers the downloaded library only. It does not cover a
+source repository, its lock file or its generated scripts.
 
 Signed Windows catalogs can change what appears in the picker. Administrator choices reference actions built into
 HermitCrab. The application fixes the registry location, value and account scope and asks for individual approval.
-Updating the catalog never selects an app for removal or enables automatic cleanup.
+Updating the catalog does not select apps for removal.
 
-The download sends nothing about you, the machine or your repo: a plain GET, with HermitCrab's version in the
-User-Agent. To turn it off, untick **Download library updates** in Settings (`,`); HermitCrab then downloads nothing
-and uses only the library it was built with.
+The download sends a GET request with HermitCrab's version in the User-Agent. It sends no profile
+contents or machine details. With library updates disabled, HermitCrab uses its built-in catalog.
+Existing settings pins remain in the source.
 
-If the signing key ever leaked, installed copies would keep trusting it until they were updated to a HermitCrab that
-doesn't: a key can't be taken out of a binary already installed. The maintainer would publish an advisory here, and
-the advice would be to update HermitCrab, and until then to turn library updates off.
+If a signing key leaks, installed binaries still trust it. The maintainer would publish an advisory
+here. Follow the advisory and update to a release that no longer trusts the compromised key.
 
 ## Secrets
 
-HermitCrab redacts token-shaped strings (GitHub, GitLab, Slack and AWS keys) from the tool output it collects into
-the Log and its messages, and leaves the credentials out of a repo URL in the progress `hermitcrab setup` prints. It
-doesn't redact everything: a command run in the terminal pane writes straight to your terminal, a dry run's preview
-shows your own files as they are, and the welcome screen shows a repo as you typed it.
-
-When interactive setup detects a 1Password dependency or you request a check, HermitCrab runs
-`op vault list` and discards the output.
-Sign in directly in 1Password. HermitCrab leaves secret resolution to chezmoi. Rendered diffs can contain secrets.
+HermitCrab redacts some token-shaped strings (including GitHub, GitLab, Slack and AWS keys) in
+collected tool output. Terminal output, reviews, rendered diffs, logs and verbose status reports
+can still expose credentials. Inspect them before sharing. Keep credentials out of clone URLs,
+YAML, scripts and generated files. [Exported groups](docs/profile-sharing.md) can include private
+dotfiles and scripts. Their base64 encoding provides no confidentiality.

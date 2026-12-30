@@ -311,7 +311,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(IsProbing));
     }
 
-    /// <summary>The highlighted row is mise, used on this OS and not found: <c>i</c> offers to install it.</summary>
+    /// <summary>The highlighted row is mise, used on this OS and not found.</summary>
     public bool MiseMissing => Selected.Backend is { Name: "mise", Applies: true, Found: false };
 
     public void Move(int delta) => SelectedIndex = Math.Clamp(SelectedIndex + delta, 0, Rows.Count - 1);
@@ -403,7 +403,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         var status = _prefs.Status;
         var row = new SettingRow(SettingKind.Choice, "General", "Group status by",
-            "How the Items pane groups the list. By stage, the stages come in the order setup runs them, then the items with no stage. By kind, backend or stage, the items that need attention come first in each group. The States pane and the board are always by state.")
+            "How the Items pane groups the list. By stage, the stages come in the order setup runs them, then the items with no stage. By kind, backend or stage, the items that need attention come first in each group.")
         {
             GetChoice = () => status.GroupBy.ToString(),
             SetChoice = v => status.GroupBy = Enum.Parse<GroupBy>(v),
@@ -442,149 +442,18 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (_status.HasProfiles)
         {
             var profile = _status.Profile is { } p ? Profiles.Printable(p) : "none yet";
-            // chezmoi keeps it; only a repo whose template asks the question can have it answered again, and ↵ does
-            // that (ShellViewModel's profile picker). Otherwise the value is chezmoi's config, to change there.
-            var change = _status.RepoProfiles.Count > 0
-                ? $" ↵ picks another of the repo's profiles ({string.Join(", ", _status.RepoProfiles)}) and saves it with chezmoi init, after asking. It installs nothing: what the new profile has that this machine doesn't shows as missing."
-                : " The repo's chezmoi config template doesn't ask for one, so it was set by hand in chezmoi's config (chezmoi edit-config changes it). \"Enable profiles\" below adds the question, so the repo's profiles can be picked here.";
             yield return new SettingRow(SettingKind.Text, "General", ProfileLabel,
-                $"Which kind of machine this is, from chezmoi's config: it decides which Brewfile.<profile> and which items with profiles: apply here.{change}")
+                "The active profile for this machine.")
             {
                 GetText = () => profile,
             };
         }
-
-        // Only a list the template has can take another name.
-        if (_status.RepoProfiles.Count > 0)
-        {
-            yield return new SettingRow(SettingKind.Text, "General", "Add a profile",
-                "Another kind of machine for this repo: ↵, type a short name, ↵. It's added to the list in the repo's chezmoi config template, and left for you to save; nothing else changes. Its Brewfile.<profile> is made when you first add a package for it.")
-            {
-                GetText = () => null,
-                SetText = AddProfileNamed,
-                Placeholder = "a short name, such as work",
-            };
-
-            // Packages in the shared files go to every profile: a draft from before drafts used the profile's files put
-            // them all there.
-            if (_status.Items.Any(i => i.Kind == ItemKind.Package
-                && new[] { i.Item, i.Item.Linked }.Any(s => s is { Native.File: null, Item.Backend: PackageBackend.Brew or PackageBackend.Winget })))
-            {
-                yield return new SettingRow(SettingKind.Text, "General", MoveSharedLabel,
-                    "The packages in the shared Brewfile and WinGet configuration go to every profile. ↵, name one profile (↵ alone for " + DefaultProfile + "), ↵: HermitCrab shows what moves where and asks first, then moves every one into that profile's files, so the other profiles stop getting them. Nothing is installed or uninstalled, and the files are left for you to save.")
-                {
-                    GetText = () => null,
-                    SetText = MoveSharedNamed,
-                    Placeholder = $"{DefaultProfile}, or type another profile",
-                };
-            }
-        }
-        else
-        {
-            // No question to answer or add to: turning profiles on writes one, after asking (ShellViewModel).
-            yield return new SettingRow(SettingKind.Text, "General", EnableProfilesLabel,
-                "Let this repo serve different kinds of machine: ↵, name this machine's profile (↵ alone for " + DefaultProfile + "), ↵. HermitCrab shows exactly what it will write and asks first. It adds the profile question to the repo's chezmoi config template, or makes one from your chezmoi config, backed up first, so every setting in it is kept; then answers it for this machine. Nothing is installed, and the template is left for you to save.")
-            {
-                GetText = () => null,
-                SetText = EnableProfilesNamed,
-                Placeholder = $"{DefaultProfile}, or type another name",
-            };
-        }
     }
-
-    public const string EnableProfilesLabel = "Enable profiles";
 
     public const string LibraryUpdatesLabel = "Download library updates";
 
-    /// <summary>The name "Enable profiles" offers: this machine's profile if chezmoi's config has one already, else
-    /// <see cref="Profiles.DefaultProfile"/>.</summary>
-    public string DefaultProfile => _status.Profile is { } p && Profiles.IsValidName(p) ? p : Profiles.DefaultProfile;
-
-    /// <summary>Asks before turning profiles on with this machine as the profile named. Null when the host can't.</summary>
-    public Func<string, Task>? EnableProfiles { get; set; }
-
-    /// <summary>What the last name typed into "Enable profiles" started, for whoever needs to wait for it.</summary>
-    public Task ProfilesEnabling { get; private set; } = Task.CompletedTask;
-
-    // The name is checked here, so a typo is answered at once; the engine checks it again.
-    private void EnableProfilesNamed(string? typed)
-    {
-        var name = (typed ?? "").Trim() is { Length: > 0 } given ? given : DefaultProfile;
-        if (Profiles.NameProblem(name, []) is { } problem)
-        {
-            _status.Message = $"{problem} Nothing changed.";
-        }
-        else if (EnableProfiles is { } enable)
-        {
-            ProfilesEnabling = RunAsync(() => enable(name), "Couldn't turn profiles on");
-        }
-    }
-
-    private async Task RunAsync(Func<Task> work, string failed)
-    {
-        try
-        {
-            await work();
-        }
-        catch (Exception ex)
-        {
-            _status.Message = $"{failed}: {ex.Message}";
-        }
-    }
-
-    /// <summary>The profile row's label: ↵ on it opens the profile picker rather than editing it.</summary>
     public const string ProfileLabel = "This machine's profile";
 
-    /// <summary>The highlighted row is this machine's profile.</summary>
-    public bool OnProfile => Selected.Label == ProfileLabel;
-
-    /// <summary>Adds a profile to the repo's config template and loads the repo again. Null when the host can't.</summary>
-    public Func<string, Task>? AddProfile { get; set; }
-
-    /// <summary>The add the last name typed into "Add a profile" started, for whoever needs to wait for it.</summary>
-    public Task ProfileAdded { get; private set; } = Task.CompletedTask;
-
-    // The name is checked here too, so a typo is answered at once; the engine checks it again against the template itself.
-    private void AddProfileNamed(string? typed)
-    {
-        var name = (typed ?? "").Trim();
-        if (name.Length == 0)
-        {
-            return;
-        }
-
-        if (Profiles.NameProblem(name, _status.RepoProfiles) is { } problem)
-        {
-            _status.Message = $"{problem} Nothing changed.";
-        }
-        else if (AddProfile is { } add)
-        {
-            ProfileAdded = RunAsync(() => add(name), $"Couldn't add the {name} profile");
-        }
-    }
-
-    public const string MoveSharedLabel = "Move shared packages to a profile";
-
-    /// <summary>Asks before moving the shared packages into the profile named. Null when the host can't.</summary>
-    public Func<string, Task>? MoveShared { get; set; }
-
-    /// <summary>What the last name typed into "Move shared packages to a profile" started, for whoever needs to wait for it.</summary>
-    public Task SharedMoving { get; private set; } = Task.CompletedTask;
-
-    private void MoveSharedNamed(string? typed)
-    {
-        var name = (typed ?? "").Trim() is { Length: > 0 } given ? given : DefaultProfile;
-        if (!_status.RepoProfiles.Contains(name, StringComparer.Ordinal))
-        {
-            _status.Message = $"{Profiles.Printable(name)} isn't one of the repo's profiles ({string.Join(", ", _status.RepoProfiles)}). Nothing changed.";
-        }
-        else if (MoveShared is { } move)
-        {
-            SharedMoving = RunAsync(() => move(name), "Couldn't move the shared packages");
-        }
-    }
-
-    // What the status screen can use straight away.
     private void Apply()
     {
         var prefs = _prefs.Status;
@@ -600,7 +469,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private static string BackendHelp(BackendStatus backend) => backend switch
     {
         { Applies: false } => $"{backend.Name} isn't used on this OS; its items show as can't check here.",
-        { Found: false, Name: "mise" } => "mise wasn't found, so its tools can't be checked. i installs it: HermitCrab adds it to your spec if needed and installs it through chezmoi apply, after showing you what it will do.",
+        { Found: false, Name: "mise" } => "mise wasn't found, so its tools can't be checked.",
         { Found: false, Name: "brew" } => "brew wasn't found, so its packages can't be checked. Homebrew is one of HermitCrab's prerequisites: quit and start HermitCrab again, and it offers to install it before it opens.",
         { Found: false, Name: "winget" } => "winget wasn't found, so its packages can't be checked. It comes with App Installer: install or update App Installer from the Microsoft Store, then start HermitCrab again.",
         { Found: false, Name: "chezmoi" } => "chezmoi wasn't found, so dotfiles can't be checked and nothing can be fixed. It's one of HermitCrab's prerequisites: quit and start HermitCrab again, and it offers to install it before it opens.",

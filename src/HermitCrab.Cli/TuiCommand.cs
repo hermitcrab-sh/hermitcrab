@@ -1,7 +1,5 @@
 using System.Diagnostics;
-using HermitCrab.Engine.Library.Updates;
 using HermitCrab.Engine.Processes;
-using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Transport;
 using HermitCrab.Tui;
 using HermitCrab.Tui.Host;
@@ -10,62 +8,30 @@ using HermitCrab.Tui.Plain;
 namespace HermitCrab.Cli;
 
 /// <summary>
-/// <c>hermitcrab</c> with no command: HermitCrab's own prerequisites first, here, where their installers can ask for a
-/// password, then the TUI, always as a child process (<see cref="HandoffLoop"/>). Setting up, installing and fixing from the
-/// Enter menu, uninstalling, undoing and installing mise normally run in the TUI's own terminal pane (Tui/Views/Pty,
-/// <see cref="PaneCommand"/>). What it hands the terminal over for instead (the editor, everything when the pane can't
-/// start or <c>HERMITCRAB_NO_PANE=1</c>) runs here, once the child has exited, and then the child starts again:
-/// Consolonia's reader thread stays blocked on the terminal after its TUI closes and would take the first key of anything
-/// that ran after it in the same process, so this process never runs the TUI.
+/// Open the profile editor in a child process without preparing the machine. Only an explicit
+/// setup request hands the terminal back to this host.
 /// </summary>
 internal static class TuiCommand
 {
-    public static async Task<int> RunAsync(ITransport transport, string? source, bool composition)
+    public static async Task<int> RunAsync(ITransport transport, string? source)
     {
-        // What library updates say in this process (setting up or fixing here) goes to stderr, but never while the child
-        // has the terminal, and each sentence once, however often the sink comes back.
-        var shown = new HashSet<string>(StringComparer.Ordinal);
-        Action<string> stderr = note =>
-        {
-            lock (shown)
-            {
-                if (shown.Add(note))
-                {
-                    Console.Error.WriteLine(note);
-                }
-            }
-        };
-        if (!composition)
-        {
-            LibraryUpdater.Shared?.Report(stderr);
-            await SetupCommand.BeforeTuiAsync(transport, source);
-        }
-
         var terminal = TerminalModes.Save();
-        return await new HandoffLoop((start, requestFile) => RunChildAsync(start, requestFile, terminal, stderr), new Handoffs(transport, waitForEnter: true), Console.Error)
+        return await new HandoffLoop((start, requestFile) => RunChildAsync(start, requestFile, terminal), new Handoffs(transport, waitForEnter: true), Console.Error)
             .RunAsync(source);
     }
 
     /// <summary>This program again, as the TUI child, with the terminal. Run as <c>dotnet hermitcrab.dll</c>, the process
     /// is dotnet, which needs the assembly named again. However it ends, the terminal gets back the modes it had.</summary>
-    private static async Task<int> RunChildAsync(TuiStart start, string requestFile, TerminalModes terminal, Action<string> stderr)
+    private static async Task<int> RunChildAsync(TuiStart start, string requestFile, TerminalModes terminal)
     {
         var self = Environment.ProcessPath ?? "hermitcrab";
         string[] prefix = Path.GetFileNameWithoutExtension(self) == "dotnet" ? [Path.Combine(AppContext.BaseDirectory, "hermitcrab.dll")] : [];
         string[] source = start.Source is { } dir ? ["--source", dir] : [];
-        LibraryUpdater.Shared?.Report(null);
-        try
-        {
-            var run = await CliRunner.RunInteractiveAsync(self, null, [.. prefix, .. source], timeout: Timeout.InfiniteTimeSpan,
-                env: TuiHost.ChildEnvironment(start, requestFile));
-            var code = run.ExitCode ?? 1;
-            terminal.Restore(crashed: code != 0);
-            return code;
-        }
-        finally
-        {
-            LibraryUpdater.Shared?.Report(stderr);
-        }
+        var run = await CliRunner.RunInteractiveAsync(self, null, [.. prefix, .. source], timeout: Timeout.InfiniteTimeSpan,
+            env: TuiHost.ChildEnvironment(start, requestFile));
+        var code = run.ExitCode ?? 1;
+        terminal.Restore(crashed: code != 0);
+        return code;
     }
 }
 

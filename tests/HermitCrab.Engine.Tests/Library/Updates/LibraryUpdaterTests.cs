@@ -19,7 +19,10 @@ public sealed class LibraryUpdaterTests
 {
     private static readonly DateTimeOffset Start = new(2026, 12, 27, 9, 0, 0, TimeSpan.Zero);
 
-    private const string AppSpec = "items:\n  - {id: app, kind: package, backend: brew, os: macos, recipe: app@1}\n";
+    private static readonly SpecItem AppSpec = new("app", ItemKind.Package)
+    {
+        Backend = PackageBackend.Brew, Os = [TargetOs.MacOS], Recipe = new LibraryRef("app", 1),
+    };
 
     private static readonly LibraryFile BuiltInLibrary = LibraryFileTests.Parse(LibraryFileTests.File(BuiltIn.Serial));
 
@@ -75,10 +78,9 @@ public sealed class LibraryUpdaterTests
             return true;
         }
 
-        /// <summary>The spec loaded, as Workspace does: missing recipes looked for, then the catalog built.</summary>
-        public async Task<CatalogItem> LoadAsync(string yaml)
+        public async Task<CatalogItem> LoadAsync(SpecItem item)
         {
-            var spec = SpecLoader.Parse(yaml).Spec ?? throw new AssertFailedException("spec didn't parse");
+            var spec = new MachineSpec([item]);
             await Updater.FindMissingAsync(spec.Items);
             return ItemCatalog.Build(spec, [], null, TargetOs.MacOS, Current).Items.Single();
         }
@@ -146,15 +148,15 @@ public sealed class LibraryUpdaterTests
         await NewRun().LoadAsync(AppSpec);
         _server.Requests.Should().Be(2, "app@1 was asked about within the hour");
 
-        await NewRun().LoadAsync(AppSpec.Replace("app@1", "app@2", StringComparison.Ordinal));
+        await NewRun().LoadAsync(AppSpec with { Recipe = new LibraryRef("app", 2) });
         _server.Requests.Should().Be(3, "app@2 is another set of missing recipes");
 
         _clock.Now += TimeSpan.FromMinutes(1);
-        await NewRun().LoadAsync(AppSpec.Replace("app@1", "app@2", StringComparison.Ordinal));
+        await NewRun().LoadAsync(AppSpec with { Recipe = new LibraryRef("app", 2) });
         _server.Requests.Should().Be(3, "app@2 was asked about within the hour");
 
         _clock.Now += TimeSpan.FromMinutes(60);
-        await NewRun().LoadAsync(AppSpec.Replace("app@1", "app@2", StringComparison.Ordinal));
+        await NewRun().LoadAsync(AppSpec with { Recipe = new LibraryRef("app", 2) });
         _server.Requests.Should().Be(4, "an hour has passed since app@2 was asked about");
     }
 
@@ -259,7 +261,7 @@ public sealed class LibraryUpdaterTests
         _server.Offline = true;
         var run = NewRun();
 
-        var item = await run.LoadAsync(AppSpec.Replace("app@1", "app@3", StringComparison.Ordinal));
+        var item = await run.LoadAsync(AppSpec with { Recipe = new LibraryRef("app", 3) });
 
         run.Notes.Should().Contain("Couldn't check for a library update: couldn't find github.com: offline");
         RecipeCatalog.Resolve(item.Item, TargetOs.MacOS, run.Current, run.Updater.Advice).Problem

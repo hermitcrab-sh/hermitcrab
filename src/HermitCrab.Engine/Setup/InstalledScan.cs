@@ -47,8 +47,7 @@ public sealed record InstalledScanResult(IReadOnlyList<InstalledToolScan> Tools)
 /// request and its casks (<c>brew info --json=v2 --installed</c>, which reads Homebrew's local files only), what
 /// <c>winget export</c> can name (what WinGet can install again), and mise's global tools (<c>mise ls --global</c>).
 /// Each tool answers on its own: one that fails is a <see cref="InstalledToolScan.Problem"/> beside the others'
-/// packages. Nothing is downloaded; Homebrew's auto-update is off for every call. <see cref="RepoSetup.ScanAsync"/>,
-/// which drafts a repo, runs Homebrew and WinGet through the same helpers.
+/// packages. Nothing is downloaded; Homebrew's auto-update is off for every call.
 /// </summary>
 public static class InstalledScan
 {
@@ -121,7 +120,7 @@ public static class InstalledScan
     /// <summary>What WinGet can install again, and how many installed programs it can't; null when WinGet isn't here.</summary>
     internal static async Task<(InstalledToolScan? Scan, int? NotReinstallable)> WingetAsync(ITransport transport, TargetInfo target, CancellationToken ct)
     {
-        if (await ExportWingetAsync(transport, target, includeVersions: true, ct).ConfigureAwait(false) is not { } exported)
+        if (await ExportWingetAsync(transport, target, ct).ConfigureAwait(false) is not { } exported)
         {
             return (null, null);
         }
@@ -276,14 +275,14 @@ public static class InstalledScan
     /// <summary>Run <c>winget export</c> into a temporary file, read it back and delete it. Null when winget isn't here;
     /// a null Json, with the problem, when it wrote nothing; Output is what it printed. winget exits non-zero when some
     /// packages have no source, and still writes the rest, so its exit code decides nothing.</summary>
-    internal static async Task<(string? Json, string Output, string? Problem)?> ExportWingetAsync(
-        ITransport transport, TargetInfo target, bool includeVersions, CancellationToken ct)
+    private static async Task<(string? Json, string Output, string? Problem)?> ExportWingetAsync(
+        ITransport transport, TargetInfo target, CancellationToken ct)
     {
         var file = BackendResults.Combine(target.TempDirectory, $"hermitcrab-export-{Guid.NewGuid():N}.json", target);
         try
         {
             var export = await transport.RunAsync(new CommandRequest("winget",
-                ["export", "-o", file, .. includeVersions ? ["--include-versions"] : Array.Empty<string>(), "--accept-source-agreements", "--disable-interactivity"])
+                ["export", "-o", file, "--include-versions", "--accept-source-agreements", "--disable-interactivity"])
             {
                 Timeout = Timeout,
             }, ct).ConfigureAwait(false);

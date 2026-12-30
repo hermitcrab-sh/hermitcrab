@@ -1,5 +1,6 @@
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Tests.Fixtures;
 using HermitCrab.Engine.Transport;
@@ -11,7 +12,7 @@ namespace HermitCrab.Engine.Tests.Backends;
 public sealed class ChezmoiBackendTests
 {
     private static readonly IReadOnlyList<CatalogItem> Items =
-        BuildCatalog("items: []", ChezmoiManagedParser.Parse(Fixture.Read("chezmoi/managed.txt")));
+        BuildCatalog([], ChezmoiManagedParser.Parse(Fixture.Read("chezmoi/managed.txt")));
 
     private static bool Is(CommandRequest c, string verb) => c.Arguments.Contains(verb);
 
@@ -49,13 +50,7 @@ public sealed class ChezmoiBackendTests
     [TestMethod]
     public async Task A_spec_dotfile_matches_chezmoi_by_path_and_keeps_its_id_and_note()
     {
-        var items = BuildCatalog("""
-            items:
-              - id: zshrc
-                kind: dotfile
-                path: ~/.zshrc
-                note: Shell setup.
-            """, ChezmoiManagedParser.Parse(Fixture.Read("chezmoi/managed.txt")));
+        var items = BuildCatalog([new("zshrc", ItemKind.Dotfile) { Path = "~/.zshrc", Note = "Shell setup." }], ChezmoiManagedParser.Parse(Fixture.Read("chezmoi/managed.txt")));
         var transport = new FakeTransport().Expect(c => Is(c, "status"), Results.Ok(Fixture.Read("chezmoi/status-files.txt")));
 
         var zshrc = (await new ChezmoiBackend().CheckAsync(items, Context(transport))).Single(r => r.Id == "zshrc");
@@ -82,7 +77,7 @@ public sealed class ChezmoiBackendTests
     [TestMethod]
     public async Task A_spec_dotfile_chezmoi_doesnt_manage_says_how_to_add_it_without_running_chezmoi()
     {
-        var items = BuildCatalog("items:\n  - id: vimrc\n    kind: dotfile\n    path: ~/.vimrc\n", ChezmoiManagedParser.Parse(""));
+        var items = BuildCatalog([new("vimrc", ItemKind.Dotfile) { Path = "~/.vimrc" }], ChezmoiManagedParser.Parse(""));
         var transport = new FakeTransport();
 
         var result = (await new ChezmoiBackend().CheckAsync(items, Context(transport))).Should().ContainSingle().Which;

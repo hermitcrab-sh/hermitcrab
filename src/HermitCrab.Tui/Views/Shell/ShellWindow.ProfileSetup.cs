@@ -34,8 +34,13 @@ public sealed partial class ShellWindow
         }
     }
 
-    internal static Task<ProfileOutputReview> ReviewOutputsAsync(ITransport transport, string source, string? original, string draft)
+    internal static async Task<ProfileOutputReview> ReviewOutputsAsync(ITransport transport, string source, string? original, string draft)
     {
+        if (original is null && await transport.GetPathKindAsync(source.TrimEnd('/', '\\')) == PathKind.None)
+        {
+            return new(["Save YAML first (Esc, v, s) to create the folder. Then edit and review outputs."], null);
+        }
+
         var plan = ProfileGeneration.PlanEdit(source, original, draft);
         var lines = plan.Diagnostics.Select(d => ToolText.Printable(d.ToString())).ToList();
         foreach (var file in plan.Files.Where(f => f.Changed && f.Path != SpecLoader.FileName))
@@ -46,11 +51,11 @@ public sealed partial class ShellWindow
             }
             lines.Add(ToolText.Printable(file.Diff));
         }
-        return Task.FromResult(new ProfileOutputReview(lines, plan.CanWrite ? () =>
+        return new ProfileOutputReview(lines, plan.CanWrite ? () =>
         {
             ProfileGeneration.Write(plan);
             return Task.CompletedTask;
-        } : null));
+        } : null);
     }
 
     partial void OpenProfileTasks(ITransport transport, string source, string profile, ref bool opened)

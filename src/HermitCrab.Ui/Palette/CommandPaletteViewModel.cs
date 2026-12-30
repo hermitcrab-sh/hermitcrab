@@ -106,7 +106,7 @@ public sealed class PaletteOptions
 
 /// <summary>
 /// A filtered, keyboard-driven list over a fixed set of <see cref="PaletteItem"/>: type to narrow,
-/// ↑↓ to move, Enter to run. HermitCrab's view is <c>Views/Overlays/PalettePopup</c> in HermitCrab.Tui.
+/// ↑↓ to move, Enter to run.
 ///
 /// <para>It takes items rather than a command registry, so the same control serves a full command palette
 /// and a SCOPED picker ("Move to Project…", "Change type to…") over a handful of one kind of thing.</para>

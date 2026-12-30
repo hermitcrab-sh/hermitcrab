@@ -5,13 +5,7 @@
 # end. A user's fonts live in the account's own registry hive, so no throwaway home can stand in for them: run it only on
 # a throwaway VM. It refuses to run without HERMITCRAB_E2E_INSTALLS_FONTS=1.
 #
-# What it proves, end to end: status sees fonts that aren't installed; a fix on a repo without the script writes it,
-# chezmoi runs it (in Windows PowerShell, as chezmoi does), and each file is in the user's fonts folder, registered and
-# known to Windows, a name with brackets and an accent included; a changed file, and one no longer registered, are
-# drifted and put right; a font the spec keeps to macOS is left alone.
-#
-# Needs: Windows with PowerShell 7, chezmoi and the .NET 10 SDK.
-# Usage: $env:HERMITCRAB_E2E_INSTALLS_FONTS = '1'; pwsh tests/e2e/windows-fonts.ps1
+# Generate an explicit font allowlist, apply, check drift and reapply on this disposable VM.
 #Requires -Version 7
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -50,15 +44,12 @@ Copy-Item -LiteralPath $sample.FullName -Destination (Join-Path $src "fonts\E2E 
 Copy-Item -LiteralPath $sample.FullName -Destination (Join-Path $src 'fonts\HermitCrabE2E-Mac.ttf')
 Write-Text (Join-Path $src '.chezmoiignore') "hermitcrab.yaml`nfleet/**`nfonts/**`n"
 Write-Text (Join-Path $src 'hermitcrab.yaml') @"
-items:
-  - id: plain
-    kind: font
-    path: fonts/$plain
-    note: No os and no profiles
-  - id: mac
-    kind: font
-    path: fonts/HermitCrabE2E-Mac.ttf
-    os: macos
+groups:
+  selected: {fonts: ["fonts/$plain", "fonts/E2E Mono"]}
+  other: {fonts: [fonts/HermitCrabE2E-Mac.ttf]}
+profiles:
+  test: {includes: [selected]}
+  mac: {includes: [other]}
 "@
 
 $failures = 0
@@ -74,29 +65,37 @@ try {
         else { "FAIL  $description"; ($script:out -split "`n" | ForEach-Object { "      | $_" }); $script:failures++ }
     }
     function State($id) { (($script:out | ConvertFrom-Json).items | Where-Object id -eq $id).state }
-    $mono = 'fonts/E2E Mono'
+    Run generate test --write
+    if ($code -ne 0) { throw $out }
+    Run assign test
+    if ($code -ne 0 -or $out -notmatch 'Repeat with --save ([0-9a-f]+)') { throw $out }
+    Run assign test --save $Matches[1]
+    if ($code -ne 0) { throw $out }
+
+    $mono = 'fonts.fonts/E2E Mono'
+    $plainId = "fonts.fonts/$plain"
 
     Run status --json
-    Check 'status: both fonts are missing, and the Mac one is for another OS' {
-        (State plain) -eq 'missing' -and (State $mono) -eq 'missing' -and (State mac) -notin 'missing', 'ok'
+    Check 'status: both fonts are missing, and the other profile is excluded' {
+        (State $plainId) -eq 'missing' -and (State $mono) -eq 'missing' -and (State 'fonts.fonts/HermitCrabE2E-Mac.ttf') -notin 'missing', 'ok'
     }
 
     Run fix --all --yes
     Check 'fix: exit 0' { $code -eq 0 }
-    Check 'fix: wrote the script into the repo' { Test-Path (Join-Path $src '.chezmoiscripts\run_onchange_after_install-fonts.ps1.tmpl') }
+    Check 'generate: wrote the profile selector' { Test-Path (Join-Path $src '.chezmoiscripts\run_onchange_after_install-fonts.ps1.tmpl') }
     Check 'fix: both files are in the user''s fonts folder' { (Test-Path -LiteralPath (Join-Path $fonts $plain)) -and (Test-Path -LiteralPath (Join-Path $fonts $odd)) }
     Check 'fix: both are registered, once each' { @(Names-For $plain).Count -eq 1 -and @(Names-For $odd).Count -eq 1 }
     Check 'fix: the Mac font isn''t installed' { -not (Test-Path -LiteralPath (Join-Path $fonts 'HermitCrabE2E-Mac.ttf')) }
     Check 'fix: chezmoi copied no fonts folder home' { -not (Test-Path (Join-Path $env:USERPROFILE 'fonts')) }
 
     Run status --json
-    Check 'after: both are ok' { (State plain) -eq 'ok' -and (State $mono) -eq 'ok' }
+    Check 'after: both are ok' { (State $plainId) -eq 'ok' -and (State $mono) -eq 'ok' }
 
     [void][E2E.Fonts]::RemoveFontResourceW((Join-Path $fonts $plain))
     [IO.File]::WriteAllText((Join-Path $fonts $plain), 'not a font')
     Unregister $odd
     Run status --json
-    Check 'drift: a changed file and an unregistered one are drifted' { (State plain) -eq 'drifted' -and (State $mono) -eq 'drifted' }
+    Check 'drift: a changed file and an unregistered one are drifted' { (State $plainId) -eq 'drifted' -and (State $mono) -eq 'drifted' }
 
     Run fix --all --yes
     Check 'drift: the fix puts both right' {

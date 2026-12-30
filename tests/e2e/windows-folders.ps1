@@ -5,12 +5,7 @@
 # Known folders live in the account's own registry hive, so no throwaway home can stand in for them: run it only on a
 # throwaway VM. It refuses to run without HERMITCRAB_E2E_MOVES_FOLDERS=1.
 #
-# What it proves, end to end: status reads each folder where Windows records it; a fix on a repo without the folders
-# script writes it, chezmoi renders it from the spec and runs it, and Windows then has Documents and Downloads there
-# (registry and shell API both); Documents\PowerShell is a junction back to ~\Documents\PowerShell, so PowerShell loads
-# the profile chezmoi writes under the home folder; a second fix has nothing to do; Dropbox is missing, then ok once
-# its info.json names the folder, and its fix is refused with the steps.
-#
+# Verify status, separate approval for moves, generated scripts, shell junctions and the manual Dropbox path.
 # Needs: Windows with PowerShell 7, chezmoi and the .NET 10 SDK.
 # Usage: $env:HERMITCRAB_E2E_MOVES_FOLDERS = '1'; pwsh tests/e2e/windows-folders.ps1
 #Requires -Version 7
@@ -54,19 +49,14 @@ $ids = @{ Personal = [Guid]'FDD39AD0-238F-46AF-ADB4-6C85480369C7'; $downloadsVal
 Write-Text (Join-Path $src '.chezmoiignore') "hermitcrab.yaml`nfleet/**`n"
 Write-Text (Join-Path $src 'Documents\PowerShell\Microsoft.PowerShell_profile.ps1') "`$env:HERMITCRAB_E2E_PROFILE = 'loaded from chezmoi''s copy'`n"
 Write-Text (Join-Path $src 'hermitcrab.yaml') @"
-items:
-  - id: documents
-    kind: folder
-    folder: documents
-    path: $root\Documents
-  - id: downloads
-    kind: folder
-    folder: downloads
-    path: $root\Downloads
-  - id: dropbox
-    kind: folder
-    folder: dropbox
-    path: $root\Dropbox
+groups:
+  base:
+    dotfiles: [Documents/PowerShell/Microsoft.PowerShell_profile.ps1]
+    folders:
+      documents: $root\Documents
+      downloads: $root\Downloads
+      dropbox: $root\Dropbox
+profiles: {test: {includes: [base]}}
 "@
 
 $failures = 0
@@ -83,23 +73,31 @@ try {
     }
     function State($id) { (($script:out | ConvertFrom-Json).items | Where-Object id -eq $id).state }
 
-    & chezmoi --source $src --no-tty apply --force | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'initial chezmoi apply failed' }
+    Run generate test --write
+    if ($code -ne 0) { throw $out }
+    Run assign test
+    if ($code -ne 0 -or $out -notmatch 'Repeat with --save ([0-9a-f]+)') { throw $out }
+    Run assign test --save $Matches[1]
+    if ($code -ne 0) { throw $out }
 
     Run status --json
     Check 'status: Documents and Downloads are drifted, Dropbox is missing' {
-        (State documents) -eq 'drifted' -and (State downloads) -eq 'drifted' -and (State dropbox) -eq 'missing'
+        (State 'folders.documents') -eq 'drifted' -and (State 'folders.downloads') -eq 'drifted' -and (State 'folders.dropbox') -eq 'missing'
     }
 
-    Run fix documents downloads --dry-run
-    Check 'dry run: says it adds the folders script, and changes nothing' {
-        $out -match 'run_onchange_after_windows-folders\.ps1\.tmpl' -and -not (Test-Path (Join-Path $src '.chezmoiscripts')) -and
-            (Recorded 'Personal') -eq $before.Personal
+    Run fix folders.documents folders.downloads --dry-run
+    Check 'dry run: previews the moves and changes nothing' {
+        $code -eq 0 -and $out -match 'folders.documents' -and (Recorded 'Personal') -eq $before.Personal
     }
 
-    Run fix documents downloads --yes
-    Check 'fix: exit 0' { $code -eq 0 }
-    Check 'fix: wrote the folders script into the repo' { Test-Path (Join-Path $src '.chezmoiscripts\run_onchange_after_windows-folders.ps1.tmpl') }
+    Run setup --yes
+    Check 'unattended setup refuses to move folders' {
+        $code -eq 1 -and (Recorded 'Personal') -eq $before.Personal -and (Recorded $downloadsValue) -eq $before[$downloadsValue]
+    }
+
+    # Exercise the selected native outputs directly in the disposable VM after checking the CLI guard.
+    $out = (& chezmoi --source $src --no-tty apply --force 2>&1 | Out-String)
+    if ($LASTEXITCODE -ne 0) { throw $out }
     Check 'fix: Windows records Documents and Downloads on C:\HermitCrabE2E' {
         (Recorded 'Personal') -eq "$root\Documents" -and (Recorded $downloadsValue) -eq "$root\Downloads"
     }
@@ -124,17 +122,17 @@ try {
     }
 
     Run status --json
-    Check 'after: Documents and Downloads are ok' { (State documents) -eq 'ok' -and (State downloads) -eq 'ok' }
+    Check 'after: Documents and Downloads are ok' { (State 'folders.documents') -eq 'ok' -and (State 'folders.downloads') -eq 'ok' }
 
-    Run fix documents downloads --yes
+    Run fix folders.documents folders.downloads --yes
     Check 'again: nothing to fix' { $code -eq 0 -and (Recorded 'Personal') -eq "$root\Documents" }
 
-    Run fix dropbox --yes
-    Check 'dropbox: the fix is refused with the steps' { $out -match 'Only Dropbox moves its folder' -and $out -match [regex]::Escape("choose $root") }
+    Run fix folders.dropbox --yes
+    Check 'dropbox: an unattended fix cannot move it' { $code -eq 1 -and $out -match 'Use setup' }
 
     Write-Text $dropboxInfo ('{"personal": {"path": "' + "$root\Dropbox".Replace('\', '\\') + '", "host": 1}}')
     Run status --json
-    Check "dropbox: ok once info.json names the spec's folder" { (State dropbox) -eq 'ok' }
+    Check "dropbox: ok once info.json names the spec's folder" { (State 'folders.dropbox') -eq 'ok' }
 }
 finally {
     foreach ($value in $before.Keys) {

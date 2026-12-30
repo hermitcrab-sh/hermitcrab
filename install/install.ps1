@@ -24,8 +24,8 @@
 #                              installs a preview
 #   HERMITCRAB_INSTALL_DIR     the folder for hermitcrab.exe and its files (default %LOCALAPPDATA%\Programs\HermitCrab)
 #   HERMITCRAB_SETUP           1: run `hermitcrab setup` without asking; 0: don't offer to set the PC up
-#   HERMITCRAB_SETUP_ARGS      arguments for `hermitcrab setup`, e.g. the spec repo to clone; without them, a yes
-#                              opens HermitCrab, whose first run asks for the repo
+#   HERMITCRAB_SETUP_ARGS      setup arguments for an assigned local source, e.g. --source ./dotfiles
+#                              With no arguments, answering yes at the prompt opens the profile editor.
 #   HERMITCRAB_NO_MODIFY_PATH  1: don't change the user's PATH
 #   HERMITCRAB_RELEASE_BASE    for testing: a folder URL (http:, https: or file:) holding the archives and SHA256SUMS
 #                              directly, used instead of GitHub; -Preview, -Version and HERMITCRAB_VERSION are then
@@ -220,8 +220,8 @@ param([Alias('Preview')] [switch] $HermitCrabPreview, [Alias('Version')] [string
                     Say "Run 'hermitcrab' when you're ready."
                     return
                 }
-                # With no repo named, HermitCrab itself does it: it checks its prerequisites, then its first run asks
-                # for the spec repo. It runs in this console, which iex leaves free.
+                # An interactive yes without setup arguments opens HermitCrab (Blank or Sample on a fresh launch).
+                # The editor runs in this console, which iex leaves free.
                 if ($arguments.Count -eq 0) {
                     & $bin
                     $state.Code = $LASTEXITCODE

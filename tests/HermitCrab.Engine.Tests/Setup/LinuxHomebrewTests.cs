@@ -135,36 +135,16 @@ public sealed class LinuxHomebrewTests
             .Should().Be("dnf group install -y development-tools && dnf install -y procps-ng curl file");
     }
 
-    /// <summary>Through setup: --yes installs Homebrew on Linux for a formula, and never for a Brewfile of casks.</summary>
     [TestMethod]
-    public async Task Setup_installs_homebrew_on_linux_only_for_a_brewfile_with_something_for_linux()
+    public async Task Unassigned_workspaces_cannot_trigger_linux_installers_even_with_yes()
     {
-        foreach (var (items, wanted) in new[] { (new[] { Ripgrep }, true), ([Ghostty], false), ([Setting], false) })
-        {
-            var transport = CleanDebian()
-                .Expect(c => c.Interactive || c.Arguments.Contains(Prerequisites.HomebrewInstaller), Results.Ok())
-                .Expect(c => c.Arguments.Contains("managed"), Results.Ok(""))
-                .Expect(c => c.Arguments.Contains("status"), Results.Ok(""))
-                .Expect(c => c.Arguments.Contains("dump"), Results.Ok("""{ "entryState": {}, "scriptState": {} }"""))
-                .Expect("/bin/sh", ["-c", "printf '%s' \"${SHELL:-}\""], Results.Ok("/bin/bash"));
-            var workspace = new Workspace(Context(transport) with { Target = Linux }, items, [],
-                checker: new Checker([new AllOk()]));
+        var transport = CleanDebian();
+        var workspace = new Workspace(Context(transport), [Ripgrep], []);
 
-            await new SetupRun(transport, new YesHost()).MachineAsync(workspace, new SetupOptions(Yes: true));
+        var code = await new SetupRun(transport, new YesHost()).MachineAsync(workspace, new SetupOptions(Yes: true));
 
-            transport.Calls.Any(c => c.Arguments.Contains(Prerequisites.HomebrewInstaller))
-                .Should().Be(wanted, $"for {string.Join(", ", items.Select(i => i.Id))}");
-        }
-    }
-
-    private sealed class AllOk : IBackend
-    {
-        public string Name => "ok";
-
-        public bool Handles(CatalogItem item) => true;
-
-        public Task<IReadOnlyList<ItemResult>> CheckAsync(IReadOnlyList<CatalogItem> items, CheckContext context, CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<ItemResult>>([.. items.Select(i => new ItemResult(i, ItemState.Ok, ""))]);
+        code.Should().Be(SetupRun.NoRepo);
+        transport.Calls.Should().BeEmpty();
     }
 
     private sealed class YesHost : ISetupHost

@@ -5,34 +5,25 @@ order: 0
 description: "How HermitCrab checks a machine against its spec and fixes what has drifted."
 ---
 
-HermitCrab shows, on one screen, whether a machine matches how you want it set up, and fixes what has drifted. Your
-machine's spec lives in your chezmoi source repo: one `hermitcrab.yaml` beside your `Brewfile` and WinGet
-configuration. HermitCrab asks each tool whether its part of the machine is right, and every fix goes through
-`chezmoi apply`.
-
-Outside the fix flow, HermitCrab can run [optional Windows app cleanup](/docs/setup/#optional-windows-app-cleanup)
-for the current account (Appx) or all accounts (desktop Microsoft 365 and OneNote). It can also install its own prerequisites directly with your approval, including Homebrew,
-git and chezmoi. On Windows it installs git
-and chezmoi through WinGet, but can't install WinGet itself; it tells you how to get it. It also offers the GitHub CLI,
-to keep your setup on GitHub, and on Windows to turn on WinGet's configuration; setup goes on without either.
+Define groups of apps, tools, settings and tasks in `hermitcrab.yaml`. Include the groups you need
+in a profile, preview the result for each OS and choose a profile for this machine. HermitCrab
+checks the assigned profile and uses chezmoi to fix drift.
 
 ## Start here
 
 - [Install](/docs/install/): the one-line installer for macOS, direct downloads, and building from source.
-- [Using HermitCrab](/docs/using/): the status screen, its keys and views, and the `hermitcrab` command line.
-- [How it works](/docs/how-it-works/): why each tool does its own checking, how a fix gets past chezmoi's
-  `run_onchange_` scripts, and the item states.
+- [Using HermitCrab](/docs/using/) walks through Blank and Sample, Node via fnm, review and save.
+- [Setting up a machine](/docs/setup/) covers generation, assignment and setup of a local source.
+- [How it works](/docs/how-it-works/) explains how checks and fixes work.
 
 ## Reference
 
-- [The spec repo](/docs/spec-repo/): item kinds, where every file lives, and profiles for different kinds of machine.
-- [Adding packages](/docs/adding-packages/): searching Homebrew, WinGet and mise, and what gets written where.
-- [Toolchains](/docs/toolchains/): which tool owns each dev runtime (Node, Python, .NET, Rust, Go), and finding the
-  other installs.
-- [HermitCrab and mise](/docs/mise/): how mise fits in as a backend.
-- [Setting up a clean machine](/docs/setup/): from nothing to set up, with one `chezmoi apply`.
-- [Removing and undoing](/docs/removing/): how uninstall, undo and optional Windows app cleanup work, and starting over on a computer.
-- [Recipes](/docs/recipes/): copy-paste entries for apps that need you to sign in, starting with Tailscale.
+- [The spec repo](/docs/spec-repo/) shows a full example with three profiles.
+- [Adding packages](/docs/adding-packages/) covers package IDs, stages and cloud clients.
+- [Toolchains](/docs/toolchains/) covers runtime versions and defaults.
+- [HermitCrab and mise](/docs/mise/) explains how to use mise for runtimes.
+- [Removing choices](/docs/removing/) explains how to stop managing a choice.
+- [Recipes](/docs/recipes/) shows package checks and manual tasks.
 
 ## Not built yet
 

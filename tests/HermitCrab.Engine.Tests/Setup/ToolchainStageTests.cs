@@ -36,12 +36,12 @@ public sealed class ToolchainStageTests
     private static (Workspace Workspace, FakeTransport Transport, HashSet<string> Installed, List<string> Calls)
         FnmMachine(bool succeeds = true, bool present = true)
     {
-        const string yaml = """
-            items:
-              - {id: editor, kind: package, backend: brew, stage: 10}
-              - {id: node, kind: toolchain, runtime: node, via: fnm, version: "24"}
-              - {id: python, kind: toolchain, runtime: python, via: official, version: "3.14", profiles: elsewhere}
-            """;
+        List<SpecItem> items =
+        [
+            new("editor", ItemKind.Package) { Backend = PackageBackend.Brew, Stage = 10 },
+            new("node", ItemKind.Toolchain) { Runtime = "node", Via = ToolchainInstaller.Fnm, Version = "24" },
+            new("python", ItemKind.Toolchain) { Runtime = "python", Via = ToolchainInstaller.Official, Version = "3.14", Profiles = ["elsewhere"] },
+        ];
         const string brew = "cask \"editor\"\n";
         var transport = Machine(".chezmoiscripts/run_onchange_after_install-node-fnm.sh.tmpl\n")
             .WithFile(Repo + "/Brewfile.work", Tools)
@@ -84,7 +84,7 @@ public sealed class ToolchainStageTests
                 Results.Ok(installed.Contains("node") ? "* v24.1.0 default" : ""))
             .Expect(_ => true, Results.NotStarted());
         var profile = BrewfileParser.Parse(Tools, "Brewfile.work").ForProfile("work");
-        var workspace = new Workspace(Context(transport) with { Profile = "work" }, BuildCatalog(yaml, BrewfileParser.Parse(brew), profile), [],
+        var workspace = new Workspace(Context(transport) with { Profile = "work" }, BuildCatalog(items, BrewfileParser.Parse(brew), profile), [],
             checker: new Checker([new ToolchainBackend(), new BrewBackend()]));
         return (workspace, transport, installed, calls);
     }
@@ -174,13 +174,13 @@ public sealed class ToolchainStageTests
     [TestMethod]
     public async Task Official_go_prepares_only_its_declared_brew_prerequisites_before_the_first_stage()
     {
-        const string yaml = """
-            items:
-              - {id: editor, kind: package, backend: brew, stage: 1}
-              - {id: go, kind: toolchain, runtime: go, via: official, version: "1.27"}
-            """;
+        List<SpecItem> items =
+        [
+            new("editor", ItemKind.Package) { Backend = PackageBackend.Brew, Stage = 1 },
+            new("go", ItemKind.Toolchain) { Runtime = "go", Via = ToolchainInstaller.Official, Version = "1.27" },
+        ];
         var brew = BrewfileParser.Parse("brew \"jq\"\nbrew \"git\"\ncask \"editor\"\n");
-        var workspace = new Workspace(Context(Machine()), BuildCatalog(yaml, brew), [],
+        var workspace = new Workspace(Context(Machine()), BuildCatalog(items, brew), [],
             checker: new Checker([new Installed([])]));
 
         var plan = await MachineSetup.PlanAsync(workspace);
@@ -208,18 +208,18 @@ public sealed class ToolchainStageTests
     public async Task WinGet_sdk_is_isolated_from_the_first_stage_and_path_is_refreshed_before_it(bool missingEntries)
     {
         const string sdk = "Microsoft.DotNet.SDK.10";
-        var yaml = """
-            items:
-              - {id: editor, kind: package, backend: winget, stage: 1}
-              - {id: dotnet, kind: toolchain, runtime: dotnet, via: official, version: "10"}
-            """;
+        List<SpecItem> items =
+        [
+            new("editor", ItemKind.Package) { Backend = PackageBackend.Winget, Stage = 1 },
+            new("dotnet", ItemKind.Toolchain) { Runtime = "dotnet", Via = ToolchainInstaller.Official, Version = "10" },
+        ];
         if (missingEntries)
         {
-            yaml += "\n  - {id: older-sdk, kind: toolchain, runtime: dotnet, via: official, version: \"9\"}"
-                + "\n  - {id: python, kind: toolchain, runtime: python, via: mise, version: \"3.14\"}";
+            items.Add(new("older-sdk", ItemKind.Toolchain) { Runtime = "dotnet", Via = ToolchainInstaller.Official, Version = "9" });
+            items.Add(new("python", ItemKind.Toolchain) { Runtime = "python", Via = ToolchainInstaller.Mise, Version = "3.14" });
         }
 
-        var spec = SpecLoader.Parse(yaml).Spec!;
+        var spec = new MachineSpec(items);
         const string config = """
             properties:
               configurationVersion: 0.2.0
@@ -268,11 +268,11 @@ public sealed class ToolchainStageTests
     [TestMethod]
     public async Task Waiting_for_an_administrator_to_install_pymanager_does_not_block_stage_one()
     {
-        const string yaml = """
-            items:
-              - {id: python, kind: toolchain, runtime: python, via: official, version: "3.14", os: windows}
-              - {id: editor, kind: package, backend: winget, stage: 1}
-            """;
+        List<SpecItem> items =
+        [
+            new("python", ItemKind.Toolchain) { Runtime = "python", Via = ToolchainInstaller.Official, Version = "3.14", Os = [TargetOs.Windows] },
+            new("editor", ItemKind.Package) { Backend = PackageBackend.Winget, Stage = 1 },
+        ];
         var config = RepoSetup.WingetConfiguration([("editor", "winget")]);
         var transport = Machine(".chezmoiscripts/run_onchange_after_install-python-manager.ps1.tmpl\n")
             .WithFile(Repo + @"\configuration.dsc.yaml", config);
@@ -295,7 +295,7 @@ public sealed class ToolchainStageTests
 
             return Results.Ok();
         }).Expect(_ => true, Results.NotStarted());
-        var workspace = new Workspace(Context(transport), BuildCatalog(yaml, WingetConfigurationParser.Parse(config).ToNativeSource()), [],
+        var workspace = new Workspace(Context(transport), BuildCatalog(items, WingetConfigurationParser.Parse(config).ToNativeSource()), [],
             checker: new Checker([new ToolchainBackend(), new Installed(installed)]));
 
         var plan = await MachineSetup.PlanAsync(workspace);
@@ -310,12 +310,12 @@ public sealed class ToolchainStageTests
     [TestMethod]
     public async Task A_missing_script_is_reported_after_the_other_runtime_the_stage_and_the_full_apply()
     {
-        const string yaml = """
-            items:
-              - {id: rust, kind: toolchain, runtime: rust, via: official, version: stable}
-              - {id: node, kind: toolchain, runtime: node, via: fnm, version: "24"}
-              - {id: editor, kind: package, backend: brew, stage: 1}
-            """;
+        List<SpecItem> items =
+        [
+            new("rust", ItemKind.Toolchain) { Runtime = "rust", Via = ToolchainInstaller.Official, Version = "stable" },
+            new("node", ItemKind.Toolchain) { Runtime = "node", Via = ToolchainInstaller.Fnm, Version = "24" },
+            new("editor", ItemKind.Package) { Backend = PackageBackend.Brew, Stage = 1 },
+        ];
         const string brew = "brew \"fnm\"\ncask \"editor\"\n";
         var installed = new HashSet<string> { "fnm" };
         var calls = new List<string>();
@@ -330,7 +330,7 @@ public sealed class ToolchainStageTests
             installed.Add(id);
             return Results.Ok();
         });
-        var workspace = new Workspace(Context(transport), BuildCatalog(yaml, BrewfileParser.Parse(brew)), [],
+        var workspace = new Workspace(Context(transport), BuildCatalog(items, BrewfileParser.Parse(brew)), [],
             checker: new Checker([new Installed(installed)]));
 
         var outcome = await MachineSetup.ApplyAsync(workspace, await MachineSetup.PlanAsync(workspace), terminal: false);
@@ -343,20 +343,21 @@ public sealed class ToolchainStageTests
 
     [TestMethod]
     [DataRow("")]
-    [DataRow("profiles: elsewhere")]
-    [DataRow("os: linux")]
+    [DataRow("elsewhere")]
+    [DataRow("linux")]
     public async Task Absent_managers_without_applicable_packages_wait_for_the_repos_before_scripts(string restriction)
     {
-        var yaml = """
-            items:
-              - {id: node, kind: toolchain, runtime: node, via: fnm, version: "24"}
-              - {id: python, kind: toolchain, runtime: python, via: mise, version: "3.14"}
-              - {id: editor, kind: package, backend: brew, stage: 1}
-            """;
+        List<SpecItem> items =
+        [
+            new("node", ItemKind.Toolchain) { Runtime = "node", Via = ToolchainInstaller.Fnm, Version = "24" },
+            new("python", ItemKind.Toolchain) { Runtime = "python", Via = ToolchainInstaller.Mise, Version = "3.14" },
+            new("editor", ItemKind.Package) { Backend = PackageBackend.Brew, Stage = 1 },
+        ];
         var brew = "cask \"editor\"\n";
         if (restriction.Length > 0)
         {
-            yaml += $"\n  - {{id: fnm, kind: package, backend: brew, {restriction}}}";
+            var manager = new SpecItem("fnm", ItemKind.Package) { Backend = PackageBackend.Brew };
+            items.Add(restriction == "linux" ? manager with { Os = [TargetOs.Linux] } : manager with { Profiles = ["elsewhere"] });
             brew += "brew \"fnm\"\n";
         }
 
@@ -377,7 +378,7 @@ public sealed class ToolchainStageTests
         .Expect(c => installed.Contains("apply") && c.Arguments.Contains("--global"),
             Results.Ok("""{"python":[{"version":"3.14.0","requested_version":"3.14","installed":true}]}"""))
         .Expect(_ => true, Results.NotStarted());
-        var workspace = new Workspace(Context(transport) with { Profile = "work" }, BuildCatalog(yaml, BrewfileParser.Parse(brew), mise), [],
+        var workspace = new Workspace(Context(transport) with { Profile = "work" }, BuildCatalog(items, BrewfileParser.Parse(brew), mise), [],
             checker: new Checker([new ToolchainBackend(), new Installed(installed)]));
 
         var plan = await MachineSetup.PlanAsync(workspace);
@@ -402,12 +403,12 @@ public sealed class ToolchainStageTests
     public async Task Mise_config_precedes_only_the_runtime_and_other_tools_wait_for_the_full_apply(TargetOs os)
     {
         var windows = os == TargetOs.Windows;
-        var backend = windows ? "winget" : "brew";
-        var yaml = $$"""
-            items:
-              - {id: editor, kind: package, backend: {{backend}}, stage: 1}
-              - {id: python, kind: toolchain, runtime: python, via: mise, version: "3.14"}
-            """;
+        var backend = windows ? PackageBackend.Winget : PackageBackend.Brew;
+        List<SpecItem> items =
+        [
+            new("editor", ItemKind.Package) { Backend = backend, Stage = 1 },
+            new("python", ItemKind.Toolchain) { Runtime = "python", Via = ToolchainInstaller.Mise, Version = "3.14" },
+        ];
         var packages = windows ? RepoSetup.WingetConfiguration([("editor", "winget")]) : "brew \"mise\"\ncask \"editor\"\n";
         var source = windows ? WingetConfigurationParser.Parse(packages).ToNativeSource() : BrewfileParser.Parse(packages);
         var mise = MiseConfigParser.Parse("[tools]\npython = \"3.14\"\nripgrep = \"latest\"\n");
@@ -455,7 +456,7 @@ public sealed class ToolchainStageTests
 
             return Results.Ok();
         });
-        var workspace = new Workspace(Context(transport), BuildCatalog(yaml, source, mise), [],
+        var workspace = new Workspace(Context(transport), BuildCatalog(items, source, mise), [],
             checker: new Checker([new Installed(installed)]));
         var outcome = await MachineSetup.ApplyAsync(workspace, await MachineSetup.PlanAsync(workspace), terminal: false);
 

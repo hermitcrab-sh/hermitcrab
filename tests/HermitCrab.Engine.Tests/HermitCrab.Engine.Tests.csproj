@@ -24,7 +24,6 @@
     <None Include="../../src/HermitCrab.Engine/Setup/windows-settings.json" Link="Fixtures/windows-settings.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../src/HermitCrab.Engine/Setup/windows-apps.json" Link="Fixtures/windows-apps.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../docs/windows-settings.md" Link="Fixtures/windows-settings.md" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="../../docs/examples/*.yaml" Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
     <!-- What has been published of the library: PublishedLibraryTests holds library.json to it. -->
     <None Include="../../src/HermitCrab.Engine/Library/published.lock" Link="Fixtures/published.lock" CopyToOutputDirectory="PreserveNewest" />

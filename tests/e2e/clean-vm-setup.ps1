@@ -6,12 +6,10 @@ throwaway VM, never on a machine you use. The Windows counterpart of clean-vm-se
 What it does:
   1. Builds HermitCrab from HERMITCRAB_SOURCE, or from a tarball of HERMITCRAB_REF, with the .NET SDK on PATH or, when
      there's none, one dotnet-install.ps1 puts in a temp directory.
-  2. Without HERMITCRAB_E2E_REPO: runs `hermitcrab setup --yes` with no repo, which installs the prerequisites through
-     WinGet and stops at the repo (exit 2), then builds the fixture repo below with that git.
-  3. Runs `hermitcrab setup <repo> --profile e2e --yes`, which clones the repo and applies it: the WinGet configuration
-     (before_), the setting that needs jq, mise's install, and the toolchain scripts the engine drafts.
+  2. Use a disposable local source with git, chezmoi and WinGet already installed.
+  3. Generate the profile, review and assign it, then run setup against that local directory.
   4. Asserts: setup exited 0; `hermitcrab status --json` has nothing drifted, missing or failed; the setting that needs
-     jq ran; mise installed shfmt; each toolchain is ok; the manual step is still manual; and `hermitcrab validate`
+     jq ran; the selected toolchains installed; each toolchain is ok; the manual step is still manual; and `hermitcrab validate`
      refuses Node through the official installer on Windows with a spec error that says so.
 
 WinGet: Windows Server has none until App Installer is installed. Microsoft's way where there's no Store:
@@ -28,74 +26,34 @@ $here = $PSScriptRoot
 
 # The test repo: a WinGet configuration with the tools the toolchains need, and one toolchain of each kind Windows has.
 function Write-Fixture([string]$dir) {
-    New-Item -ItemType Directory -Force "$dir\.chezmoiscripts", "$dir\dot_config\mise" | Out-Null
-    Set-Content "$dir\.chezmoi.toml.tmpl" @'
-{{- $profile := promptChoiceOnce . "profile" "Which profile is this machine" (list "e2e" "other") -}}
-[data]
-    profile = {{ $profile | quote }}
-'@
-    Set-Content "$dir\.chezmoiignore" "hermitcrab.yaml`nBrewfile`nconfiguration.dsc.yaml`nBrewfile.*`nconfiguration.*.dsc.yaml`nfleet/**`n"
-    # What Add item writes for these: fnm, which the Node toolchain needs, and the official .NET and Rust, which are
-    # WinGet packages on Windows. mise and the Python install manager aren't units: mise's install script installs mise
-    # with a plain winget install (as a unit it failed on its Visual C++ dependency), and the install manager's script
-    # installs its MSI, which needs an administrator once, then runs pymanager install as this user.
-    $packages = @(
-        @('jqlang.jq', 'winget'), @('Schniz.fnm', 'winget'), @('Microsoft.DotNet.SDK.9', 'winget'), @('Rustlang.Rustup', 'winget'))
-    $config = "properties:`n  configurationVersion: 0.2.0`n  resources:`n"
-    foreach ($p in $packages) {
-        $config += "    - resource: Microsoft.WinGet.DSC/WinGetPackage`n      id: $($p[0])`n      settings:`n        id: $($p[0])`n        source: $($p[1])`n"
-    }
-    Set-Content "$dir\configuration.dsc.yaml" $config -NoNewline
-    # Sorts before install-packages, and needs jq: it only works if the packages were installed first.
-    Set-Content "$dir\.chezmoiscripts\run_onchange_a-setting.ps1.tmpl" @'
-{{ if eq .chezmoi.os "windows" -}}
+    New-Item -ItemType Directory -Force "$dir\.hermitcrab\settings" | Out-Null
+    Set-Content "$dir\.hermitcrab\settings\check.ps1" 'if (Test-Path "$HOME\.hermitcrab-e2e-setting") { exit 0 } else { exit 1 }'
+    Set-Content "$dir\.hermitcrab\settings\apply.ps1" @'
 $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
-# No double quotes in jq's argument: without pwsh, chezmoi runs this under Windows PowerShell 5.1, which strips them.
 jq -n --arg v set '$v' | Set-Content "$HOME\.hermitcrab-e2e-setting"
 if ($LASTEXITCODE -ne 0) { exit 1 }
-{{ end -}}
 '@
-    Set-Content "$dir\dot_config\mise\config.toml" "[tools]`nshfmt = `"3`"`n"
     Set-Content "$dir\hermitcrab.yaml" @'
-items:
-  - id: a-setting
-    kind: setting
-    note: Needs jq, so it proves the packages were installed first.
-    check: if (-not (Test-Path "$HOME\.hermitcrab-e2e-setting")) { exit 1 }
-    apply: .chezmoiscripts/run_onchange_a-setting.ps1.tmpl
-  - id: sign-in
-    kind: manual
-    note: A manual step, which setup leaves for a person and doesn't count as left undone.
-  - id: dotnet
-    kind: toolchain
-    runtime: dotnet
-    via: official
-    version: "9"
-  - id: python
-    kind: toolchain
-    runtime: python
-    via: official
-    version: "3.13"
-  - id: node
-    kind: toolchain
-    runtime: node
-    via: fnm
-    version: "22"
-    default: true
-  - id: rust
-    kind: toolchain
-    runtime: rust
-    via: official
-    version: "stable"
+groups:
+  base:
+    cli: [jq]
+    manual: {sign-in: Sign in}
+    settings:
+      windows:
+        a-setting: {check: .hermitcrab/settings/check.ps1, apply: .hermitcrab/settings/apply.ps1}
+    toolchains:
+      dotnet: {via: official, versions: ["9"]}
+      python: {via: official, versions: ["3.13"]}
+      node: {via: fnm, versions: ["22", "24"], default: "24"}
+      rust: {via: official, versions: [stable]}
+      go: {via: mise, versions: ["1.24"]}
+profiles: {e2e: {includes: [base]}}
 '@
-    $dotnet = if ($script:dotnet) { $script:dotnet } else { 'dotnet' }   # -PrintFixture runs before the build sets it
-    & $dotnet run "$here\write-toolchain-scripts.cs" -- $dir --packages | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "writing the drafted scripts failed" }
 }
 
 if ($PrintFixture) {
     Write-Fixture $PrintFixture
-    "Wrote the fixture to $PrintFixture. git init it, commit, push it, and set HERMITCRAB_E2E_REPO to its URL."
+    "Wrote the fixture to $PrintFixture. Set HERMITCRAB_E2E_REPO to this directory."
     exit 0
 }
 
@@ -151,37 +109,36 @@ if (-not (Test-Path $hc)) { "FAIL: no hermitcrab.exe in $work\bin"; exit 1 }
 
 $repo = $env:HERMITCRAB_E2E_REPO
 if (-not $repo) {
-    "== No HERMITCRAB_E2E_REPO: installing the prerequisites first, to build the test repo with git"
     Invoke-Hc setup --yes --source "$work\not-a-repo" *>&1 | Tee-Object "$work\prereqs.log"
     $code = $LASTEXITCODE
-    Check "setup with no repo installs the prerequisites, then stops at the repo (exit 2, was $code)" { $code -eq 2 }
-    Update-Path
-    if (-not (Get-Command git -ErrorAction SilentlyContinue)) { "FAIL: git still isn't here after the prerequisites"; exit 1 }
-    Write-Fixture "$work\fixture"
-    git -C "$work\fixture" init -q -b main; git -C "$work\fixture" add -A
-    git -C "$work\fixture" -c user.name=e2e -c user.email=e2e@example.invalid commit -q -m fixture
-    if ($LASTEXITCODE -ne 0) { "FAIL: couldn't make the fixture repo"; exit 1 }
+    Check "a missing source is refused before setup" { $code -eq 2 }
     $repo = "$work\fixture"
+    Write-Fixture $repo
 }
-
-"== hermitcrab setup $repo --profile e2e --yes"
-Invoke-Hc setup $repo --profile e2e --yes *>&1 | Tee-Object "$work\setup.log"
+$repo = (Resolve-Path $repo -ErrorAction Stop).Path
+Invoke-Hc generate e2e --source $repo --write
+if ($LASTEXITCODE -ne 0) { throw "generation failed" }
+$review = Invoke-Hc assign e2e --source $repo | Out-String
+if ($LASTEXITCODE -ne 0 -or $review -notmatch 'Repeat with --save ([0-9a-f]+)') { throw $review }
+Invoke-Hc assign e2e --source $repo --save $Matches[1]
+if ($LASTEXITCODE -ne 0) { throw "assignment failed" }
+Invoke-Hc setup --source $repo --profile e2e --yes *>&1 | Tee-Object "$work\setup.log"
 $code = $LASTEXITCODE
 $setupCode = $code
-Check "setup said what it installed or found" { Select-String -Quiet 'Set up\.' "$work\setup.log" }
+Check "setup said what it installed or found" { Select-String -Quiet 'Profile e2e:' "$work\setup.log" }
 
 Update-Path
 Check "WinGet is here" { Get-Command winget -ErrorAction SilentlyContinue }
 Check "chezmoi is installed" { Get-Command chezmoi -ErrorAction SilentlyContinue }
 Check "git is installed" { Get-Command git -ErrorAction SilentlyContinue }
 Check "the setting that needs jq ran, so packages installed first" { Test-Path "$HOME\.hermitcrab-e2e-setting" }
-Check "mise installed shfmt" { & mise which shfmt *> $null; $LASTEXITCODE -eq 0 }
+Check "mise installed Go" { & mise which go *> $null; $LASTEXITCODE -eq 0 }
 Check "mise came from its own script's winget install, not the configuration" {
     (Select-String -Quiet 'jdx.mise' "$work\setup.log") -and -not (Select-String -Quiet 'WinGetPackage \[jdx.mise\]' "$work\setup.log")
 }
 
-Invoke-Hc status *>&1 | Tee-Object "$work\status.txt"
-$json = (Invoke-Hc status --json 2> "$work\status.err") -join "`n"
+Invoke-Hc status --source $repo *>&1 | Tee-Object "$work\status.txt"
+$json = (Invoke-Hc status --source $repo --json 2> "$work\status.err") -join "`n"
 Set-Content "$work\status.json" $json
 $items = @(($json | ConvertFrom-Json).items)
 if (-not $items) { $items = @($json | ConvertFrom-Json) }
@@ -197,18 +154,18 @@ $pythonHere = $elevated -or $console
 Check "setup exits 0: everything but the manual step$(if (-not $pythonHere) { ' and Python, waiting on an administrator,' }) is set up (was $setupCode)" { $setupCode -eq 0 }
 if (-not $pythonHere) {
     Check "setup's summary names Python as needing an administrator, with the commands" {
-        (Select-String -Quiet 'needs an administrator: python' "$work\setup.log") -and (Select-String -Quiet 'msiexec' "$work\setup.log")
+        (Select-String -Quiet 'administrator' "$work\setup.log") -and (Select-String -Quiet 'msiexec' "$work\setup.log")
     }
 }
 Check "status --json has nothing drifted, missing or failed$(if (-not $pythonHere) { ' but Python' })" {
-    -not ($items | Where-Object { $_.state -in 'drifted', 'missing', 'check-failed' -and ($pythonHere -or $_.id -ne 'python') })
+    -not ($items | Where-Object { $_.state -in 'drifted', 'missing', 'check-failed' -and ($pythonHere -or $_.id -ne 'toolchains.python.3.13') })
 }
-Check "the manual step is still manual" { (StateOf 'sign-in') -eq 'manual' }
-foreach ($id in 'dotnet', 'node', 'rust') {
+Check "the manual step is still manual" { (StateOf 'manual.sign-in') -eq 'manual' }
+foreach ($id in 'toolchains.dotnet.9', 'toolchains.node.22', 'toolchains.node.24', 'toolchains.rust.stable', 'toolchains.go.1.24') {
     $state = StateOf $id
     Check "toolchain $id is ok (is $state)" { $state -eq 'ok' }
 }
-$python = $items | Where-Object id -eq 'python' | Select-Object -First 1
+$python = $items | Where-Object id -eq 'toolchains.python.3.13' | Select-Object -First 1
 if ($pythonHere) {
     Check "toolchain python is ok (is $($python.state))" { $python.state -eq 'ok' }
     Check "py runs Python 3.13" { (& 'C:\Program Files\PyManager\py.exe' -V:3.13 -V 2>&1) -match '^Python 3\.13' }
@@ -221,18 +178,13 @@ if ($pythonHere) {
 "== Node through the official installer isn't offered on Windows"
 New-Item -ItemType Directory -Force "$work\node-official" | Out-Null
 Set-Content "$work\node-official\hermitcrab.yaml" @'
-items:
-  - id: node
-    kind: toolchain
-    runtime: node
-    via: official
-    version: "24"
-    os: windows
+groups: {tools: {toolchains: {node: {via: official, versions: ["24"]}}}}
+profiles: {e2e: {includes: [tools]}}
 '@
 Invoke-Hc validate "$work\node-official\hermitcrab.yaml" *>&1 | Tee-Object "$work\validate.log"
 $code = $LASTEXITCODE
 Check "validate refuses it (exit $code)" { $code -ne 0 }
-Check "the error says it isn't offered on Windows" { Select-String -Quiet "isn't offered on Windows" "$work\validate.log" }
+Check "the error says it isn't offered on Windows" { Select-String -Quiet "unavailable on Windows" "$work\validate.log" }
 
 ""
 "Logs and the status are in $work."

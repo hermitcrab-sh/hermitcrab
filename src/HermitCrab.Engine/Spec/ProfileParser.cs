@@ -80,6 +80,12 @@ internal sealed class ProfileParser
             return;
         }
 
+        if (root.Children.Keys.FirstOrDefault(k => k is YamlScalarNode { Value: "items" }) is { } items)
+        {
+            Error("Top-level 'items:' is no longer supported. Define 'groups:' and 'profiles:' in hermitcrab.yaml, then run hermitcrab preview.", At(items.Start));
+            return;
+        }
+
         var fields = Fields(root, "document", "groups", "profiles");
         if (Required(fields, root, "groups") is { } groups)
         {

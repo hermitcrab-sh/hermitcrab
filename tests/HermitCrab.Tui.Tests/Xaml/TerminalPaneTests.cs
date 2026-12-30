@@ -1,33 +1,26 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Raw;
 using HermitCrab.Tui.Styles;
 using HermitCrab.Tui.Views.Pty;
-using HermitCrab.Tui.Views.Shell;
-using HermitCrab.Ui.Shell;
-using HermitCrab.Ui.Tests;
-
-using static HermitCrab.Tui.Tests.Xaml.WideStatusViewTests;
 
 namespace HermitCrab.Tui.Tests.Xaml;
 
 /// <summary>
-/// The terminal pane: a real command in a pseudo-terminal (Porta.Pty) drawn from XTerm.NET's buffer by Consolonia, in the
-/// real window. Its output and colours (and a theme changed while it's up), typing and ↵ reaching a program that reads the
+/// The terminal pane: a real command in a pseudo-terminal (Porta.Pty) drawn from XTerm.NET's buffer by Consolonia, in a
+/// headless window. Its output and colours (and a theme changed while it's up), typing and ↵ reaching a program that reads the
 /// terminal, keys reaching it raw (Alt, F-keys, Esc), Ctrl+C as SIGINT, a resize, the stop key (asks first; SIGTERM, then
 /// SIGKILL), redraws a frame at a time, and its exit code shown.
 /// </summary>
 [TestClass]
 public sealed class TerminalPaneTests
 {
-    private static async Task<XamlHost.OpenWindow> Open(ushort columns = 100, ushort rows = 24)
-    {
-        var rig = StatusRig.Build();
-        return await XamlHost.Open(new ShellViewModel(rig.Status, () => { }), columns, rows);
-    }
+    private static Task<XamlHost.OpenWindow> Open(ushort columns = 100, ushort rows = 24) =>
+        XamlHost.OpenTerminal(columns, rows);
 
     private static Task Run(XamlHost.OpenWindow window, string script) =>
-        XamlHost.Ui(() => ((ShellWindow)window.Window).RunInPaneAsync("probe", "/bin/sh", ["-c", script])).Unwrap();
+        XamlHost.Ui(() => XamlHost.Pane(window).RunAsync("probe", "/bin/sh", ["-c", script])).Unwrap();
 
     [TestMethod]
     [Timeout(20_000, CooperativeCancellation = true)]
@@ -37,7 +30,7 @@ public sealed class TerminalPaneTests
         await Run(window, @"printf 'plain \033[31mred\033[0m \033[38;2;120;210;140mrgb\033[0m \033[34mblue\033[0m \033[95mpink\033[0m \033[1;34mbold\033[0m \033[38;5;21mcube\033[0m\n'; exit 3");
 
         var screen = await window.WaitFor("exited 3");
-        var colors = await Colors();
+        var colors = await XamlHost.Colors();
         var line = screen.Find("plain red rgb blue pink bold cube") ?? throw new AssertFailedException(screen.Dump());
         screen.Fg(line.X, line.Y).Should().Be(colors[Tokens.Text]);
         screen.Fg(line.X + 6, line.Y).Should().Be(colors[Tokens.Ansi1], "ANSI red is the theme's Hc.Ansi1");
@@ -151,7 +144,7 @@ public sealed class TerminalPaneTests
         var sizeBefore = Words(before, "before ");
         var sizeAfter = Words(screen, "after ");
         sizeAfter.Should().NotBe(sizeBefore, screen.Dump());
-        // The pty is the cells inside the pane: less the header, command and status rows (3), the pane's top margin
+        // The pty uses the cells inside the pane, less the host padding (3), the pane's top margin
         // (1) and its frame (2) down; less the frame (2) and the surface's margin (2) across.
         sizeAfter.Should().Be($"{30 - 6} {80 - 4}", screen.Dump());
     }
@@ -161,8 +154,6 @@ public sealed class TerminalPaneTests
         var at = screen.Find(label) ?? throw new AssertFailedException(screen.Dump());
         return screen.Row(at.Y)[(at.X + label.Length)..].Split('│')[0].Trim();
     }
-
-    private static TerminalPane Pane(XamlHost.OpenWindow window) => window.Window.FindControl<TerminalPane>("TerminalPane")!;
 
     /// <summary>Ctrl+], as Consolonia reports the 0x1d a terminal sends for it: a key with no name, modifiers or symbol
     /// (<see cref="TerminalKeys.IsStop"/>).</summary>
@@ -216,7 +207,7 @@ public sealed class TerminalPaneTests
             await XamlHost.Ui(() => window.Console.Type('y'));
 
             await window.WaitFor("exited 137");
-            (await XamlHost.Ui(() => Pane(window).ExitCode)).Should().Be(137, "killed by SIGKILL, as a shell reports it");
+            (await XamlHost.Ui(() => XamlHost.Pane(window).ExitCode)).Should().Be(137, "killed by SIGKILL, as a shell reports it");
         }
         finally
         {
@@ -255,7 +246,7 @@ public sealed class TerminalPaneTests
         {
             await using var window = await Open();
             await Run(window, "i=0; while [ $i -lt 400 ]; do echo \"line $i\"; i=$((i+1)); sleep 0.002; done");
-            var surface = await XamlHost.Ui(() => Pane(window).FindControl<TerminalSurface>("Surface")!);
+            var surface = await XamlHost.Ui(() => XamlHost.Pane(window).FindControl<TerminalSurface>("Surface")!);
             var before = await XamlHost.Ui(() => surface.Renders);
             var started = DateTime.UtcNow;
 
@@ -263,7 +254,7 @@ public sealed class TerminalPaneTests
             // the 400 sleeps, and the bound below scales with however long it took.
             var deadline = started + TimeSpan.FromSeconds(15);
             int? code;
-            while ((code = await XamlHost.Ui(() => Pane(window).ExitCode)) is null && DateTime.UtcNow < deadline)
+            while ((code = await XamlHost.Ui(() => XamlHost.Pane(window).ExitCode)) is null && DateTime.UtcNow < deadline)
             {
                 await Task.Delay(20);
             }
@@ -287,7 +278,7 @@ public sealed class TerminalPaneTests
         await using var window = await Open();
         await Run(window, @"printf 'plain \033[31mred\033[0m\n'; sleep 30");
         var screen = await window.WaitFor("plain red");
-        var colors = await Colors();
+        var colors = await XamlHost.Colors();
         var at = screen.Find("plain red")!.Value;
         screen.Fg(at.X + 6, at.Y).Should().Be(colors[Tokens.Ansi1]);
 
@@ -302,7 +293,7 @@ public sealed class TerminalPaneTests
         finally
         {
             await XamlHost.Ui(() => Application.Current!.Resources[Tokens.Ansi1] = original);
-            await XamlHost.Ui(() => Pane(window).Close());
+            await XamlHost.Ui(() => XamlHost.Pane(window).Close());
         }
     }
 
@@ -315,7 +306,7 @@ public sealed class TerminalPaneTests
     public async Task The_pane_fits_at_80_columns_and_in_the_compact_layout(ushort columns, ushort rows)
     {
         await using var window = await Open(columns, rows);
-        await XamlHost.Ui(() => ((ShellWindow)window.Window).RunInPaneAsync("Install ripgrep", "/bin/sh",
+        await XamlHost.Ui(() => XamlHost.Pane(window).RunAsync("Install ripgrep", "/bin/sh",
             ["-c", "echo ready; while :; do sleep 0.1; done"])).Unwrap();
         var screen = await window.WaitFor("ready");
         Console.WriteLine(screen.Dump());
@@ -349,7 +340,7 @@ public sealed class TerminalPaneTests
         try
         {
             await using var window = await Open();
-            var running = XamlHost.Ui(() => ((ShellWindow)window.Window).RunInPaneAsync("probe", "/bin/sh", ["-c", "echo started; sleep 30"])).Unwrap();
+            var running = XamlHost.Ui(() => XamlHost.Pane(window).RunAsync("probe", "/bin/sh", ["-c", "echo started; sleep 30"])).Unwrap();
             await window.WaitFor("starting");
 
             await XamlHost.Ui(() =>
@@ -361,7 +352,7 @@ public sealed class TerminalPaneTests
 
             var screen = await window.WaitFor("started");
             screen.Find("running").Should().NotBeNull("the pane stayed up and the command runs in it: " + screen.Dump());
-            await XamlHost.Ui(() => Pane(window).Close());
+            await XamlHost.Ui(() => XamlHost.Pane(window).Close());
         }
         finally
         {
@@ -416,7 +407,7 @@ public sealed class TerminalPaneTests
             }
 
             Alive(pid).Should().BeFalse($"the child {pid}, which ignored SIGTERM, was killed with the rest of the group");
-            await XamlHost.Ui(() => Pane(window).Close());
+            await XamlHost.Ui(() => XamlHost.Pane(window).Close());
         }
         finally
         {
