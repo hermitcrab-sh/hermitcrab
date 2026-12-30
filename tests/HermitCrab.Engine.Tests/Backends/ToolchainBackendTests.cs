@@ -308,6 +308,18 @@ public sealed class ToolchainBackendTests
     }
 
     [TestMethod]
+    public async Task With_mise_disabled_the_shared_dotnet_root_is_not_a_removal_candidate()
+    {
+        var machine = MiseDotnetInDotnetRoot();
+        var context = Context(machine) with { DisabledBackends = new HashSet<string> { "mise" } };
+        var results = await new ToolchainBackend().CheckAsync([Toolchain("dotnet", ToolchainInstaller.Official, "10")], context);
+
+        results.Single().Toolchain!.Others.Select(o => o.Owner).Should().Equal("Homebrew");
+        machine.Calls.Should().NotContain(c => Path.GetFileName(c.Executable) == "mise" || c.Executable == "/Users/tester/.dotnet/dotnet");
+        machine.Calls.Should().Contain(c => c.Executable == "/usr/local/share/dotnet/dotnet");
+    }
+
+    [TestMethod]
     public async Task With_the_pkg_chosen_mises_dotnet_in_dotnet_root_is_one_other_install_named_as_mises()
     {
         var result = await Check(Toolchain("dotnet", ToolchainInstaller.Official, "10"), MiseDotnetInDotnetRoot());

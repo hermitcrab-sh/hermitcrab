@@ -565,9 +565,9 @@ public sealed partial class StatusViewModel : ObservableObject
     {
         if (IsEditingComposition)
         {
-            if (!IsChecking && ReviewChecks is { } review)
+            if (ReviewChecks is { } review)
             {
-                await review(which ?? Items, which is null, ct);
+                await WithCheckAsync(() => review(which ?? Items, which is null, ct));
             }
             return;
         }

@@ -209,7 +209,7 @@ public sealed class TerminalWorkTests
 
         public Task<string> InstallMiseAsync(string source) => Task.FromResult("mise is installed.");
 
-        public Task<string> FixAsync(HandoffFix fix) => Task.FromResult("Fixed.");
+        public Task<(string Lead, ReviewedFixResult? Result)> FixAsync(HandoffFix fix) => Task.FromResult<(string, ReviewedFixResult?)>(("Fixed.", null));
 
 
         public Task<string> SetUpOnePasswordAsync(string? source, string? profile) => Task.FromResult("1Password CLI is ready.");

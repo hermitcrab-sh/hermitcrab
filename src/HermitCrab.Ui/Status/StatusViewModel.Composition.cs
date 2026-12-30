@@ -7,6 +7,8 @@ using HermitCrab.Engine.Status;
 
 namespace HermitCrab.Ui.Status;
 
+public sealed record ReviewedFixResult(string Review, string Id, ItemState State, DateTimeOffset At);
+
 public sealed partial class StatusViewModel
 {
     internal Func<IReadOnlyList<ItemViewModel>, bool, CancellationToken, Task>? ReviewChecks { get; set; }
@@ -73,7 +75,8 @@ public sealed partial class StatusViewModel
 
     private DateTimeOffset? _checkedAt;
 
-    public async Task OpenCompositionAsync(bool check, string? returnedReview, CancellationToken ct)
+    public async Task OpenCompositionAsync(bool check, string? returnedReview, CancellationToken ct,
+        ReviewedFixResult? fixResult = null)
     {
         if (Workspace.CompositionIsFresh || Items.Count == 0)
         {
@@ -106,6 +109,16 @@ public sealed partial class StatusViewModel
                 _checkedAt = at;
                 OnPropertyChanged(nameof(CheckedAgo));
             }
+            // Return only the reviewed row to memory. Its check may require consent to run again.
+            if (fixResult is { } fix && fix.Review == runtime.Composition!.Review && Enum.IsDefined(fix.State) &&
+                (_checkedAt is null || fix.At >= _checkedAt) &&
+                Items.FirstOrDefault(i => selection.ByKey[i.Id] is [var match] && match.Id == fix.Id &&
+                    CompleteMapping(i.Item, selection.ByKey[i.Id])) is { } fixedItem)
+            {
+                Apply(new ItemResult(fixedItem.Item, fix.State, $"Checked during fix {Ago(fix.At)}."));
+                _checkedAt = fix.At;
+                OnPropertyChanged(nameof(CheckedAgo));
+            }
             if (!check)
             {
                 return;
@@ -131,8 +144,26 @@ public sealed partial class StatusViewModel
         }
     }
 
-    internal async Task CheckReviewedAsync(IReadOnlyList<ItemViewModel> wanted, IReadOnlyList<string> ids,
-        bool record, string review, CancellationToken ct)
+    // Include source validation in the busy interval, both before and after consent.
+    private async Task WithCheckAsync(Func<Task> check)
+    {
+        if (IsChecking)
+        {
+            return;
+        }
+        IsChecking = true;
+        try
+        {
+            await check();
+        }
+        finally
+        {
+            IsChecking = false;
+        }
+    }
+
+    internal Task CheckReviewedAsync(IReadOnlyList<ItemViewModel> wanted, IReadOnlyList<string> ids,
+        bool record, string review, CancellationToken ct) => WithCheckAsync(async () =>
     {
         var runtime = await LoadRuntimeAsync(review, ct);
         var selection = MatchingChecks(runtime, wanted);
@@ -141,12 +172,11 @@ public sealed partial class StatusViewModel
             throw new InvalidOperationException("The selected checks changed. Review them again.");
         }
         await RunChecksAsync(runtime, wanted, selection, record, ct, approved: true);
-    }
+    });
 
     internal async Task RunChecksAsync(Workspace runtime, IReadOnlyList<ItemViewModel> wanted,
         CheckSelection selection, bool record, CancellationToken ct, bool approved = false)
     {
-        IsChecking = true;
         var checking = wanted.Where(item => CompleteMapping(item.Item, selection.ByKey[item.Id])).ToList();
         foreach (var item in checking)
         {
@@ -197,7 +227,6 @@ public sealed partial class StatusViewModel
             {
                 item.IsBusy = false;
             }
-            IsChecking = false;
         }
     }
 

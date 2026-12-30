@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Text.Json;
+using HermitCrab.Ui.Status;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Consolonia;
@@ -122,6 +124,22 @@ public static class TuiHost
     /// Set, this process runs the TUI and nothing else (<see cref="RunChild"/>).</summary>
     public const string RequestVariable = "HERMITCRAB_TUI_REQUEST";
 
+    private const string FixVariable = "HERMITCRAB_REVIEWED_FIX";
+    internal static ReviewedFixResult? FixResult { get; private set; }
+
+    internal static ReviewedFixResult? TakeFixResult(Func<string, string?> take)
+    {
+        try
+        {
+            return take(FixVariable) is { Length: > 0 } json
+                ? JsonSerializer.Deserialize(json, HandoffJsonContext.Default.ReviewedFixResult) : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     private const string DirectoryVariable = "HERMITCRAB_DISCOVERED_SOURCE";
     private const string ErrorVariable = "HERMITCRAB_DISCOVERY_ERROR";
     internal static SourceDiscovery? Discovery { get; private set; }
@@ -145,6 +163,7 @@ public static class TuiHost
             [DirectoryVariable] = discovery?.Directory ?? "",
             [ErrorVariable] = discovery?.Error ?? "",
             [LeadVariable] = start.Lead ?? "",
+            [FixVariable] = start.FixResult is { } result ? JsonSerializer.Serialize(result, HandoffJsonContext.Default.ReviewedFixResult) : "",
             [OfferRemoveVariable] = start.OfferRemove ?? "",
             [ShowSpecVariable] = start.ShowSpec ?? "",
             [OpenSettingsVariable] = start.OpenSettings ? "1" : "",
@@ -161,6 +180,7 @@ public static class TuiHost
         Discovery = discovery;
         // Read once and taken out of the environment, so nothing the TUI starts sees them.
         var lead = Take(LeadVariable);
+        FixResult = TakeFixResult(Take);
         var offerRemove = Take(OfferRemoveVariable);
         var openSettings = Take(OpenSettingsVariable) == "1";
         OpenSave = Take(OpenSaveVariable) == "1";

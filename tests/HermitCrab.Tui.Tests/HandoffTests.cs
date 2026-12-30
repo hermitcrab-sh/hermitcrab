@@ -2,6 +2,8 @@ using System.Text;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Tui.Host;
+using HermitCrab.Ui.Status;
+using HermitCrab.Engine.Status;
 
 namespace HermitCrab.Tui.Tests;
 
@@ -244,10 +246,10 @@ public sealed class HandoffTests
             return Task.FromResult("mise is installed.");
         }
 
-        public Task<string> FixAsync(HandoffFix fix)
+        public Task<(string Lead, ReviewedFixResult? Result)> FixAsync(HandoffFix fix)
         {
             Ran.Add($"fix {string.Join(",", fix.Items)} from {fix.Source}" + (fix.Review is null ? "" : $" {fix.Review}"));
-            return Task.FromResult("Fixed.");
+            return Task.FromResult<(string, ReviewedFixResult?)>(("Fixed.", null));
         }
 
         public Task<string> SetUpOnePasswordAsync(string? source, string? profile)
@@ -270,6 +272,16 @@ public sealed class HandoffTests
         var error = new StringWriter();
         var code = await new HandoffLoop(tui.RunAsync, handoffs, error).RunAsync("/src");
         return (code, tui, handoffs, error.ToString());
+    }
+
+    [TestMethod]
+    public void A_reviewed_result_survives_the_plain_terminal_restart_once()
+    {
+        var result = new ReviewedFixResult("review", "git", ItemState.Ok, DateTimeOffset.UtcNow);
+        var env = TuiHost.ChildEnvironment(new TuiStart("/repo", FixResult: result), "request");
+        string? Take(string name) => env.Remove(name, out var value) ? value : null;
+        TuiHost.TakeFixResult(Take).Should().Be(result);
+        TuiHost.TakeFixResult(Take).Should().BeNull();
     }
 
     [TestMethod]

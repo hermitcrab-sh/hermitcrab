@@ -232,7 +232,8 @@ public sealed class ToolchainBackend : IBackend
         // Where mise's copies really are: its .NET's install_path is a link into the one root every SDK shares, which is
         // DOTNET_ROOT when that's set, so ~/.dotnet can be mise's. Whatever lives there is mise's, not another install.
         IReadOnlyList<string> miseRoots = [];
-        if (!machine.Context.DisabledBackends.Contains("mise") && runtime.MiseTool is { } tool)
+        var miseDisabled = machine.Context.DisabledBackends.Contains("mise");
+        if (!miseDisabled && runtime.MiseTool is { } tool)
         {
             var (mise, absent) = await machine.MiseAsync().ConfigureAwait(false);
             if (!absent && mise.Failure is { } failure)
@@ -249,6 +250,11 @@ public sealed class ToolchainBackend : IBackend
             miseRoots = await machine.ResolveAsync([.. installed.Select(v => v.InstallPath).OfType<string>().Distinct(StringComparer.Ordinal)]).ConfigureAwait(false);
         }
 
+        // With mise off we cannot distinguish its shared SDK root from dotnet-install.
+        // Keep checking the chosen installer, but never suggest removing this ambiguous copy.
+        var shared = miseDisabled && runtime.Id == "dotnet"
+            ? runtime.Installer(ToolchainInstaller.Official, target.Os, "user") : null;
+        bool InSharedRoot(string path) => shared?.Paths.Any(p => Within(path, RuntimeCatalog.Expand(p, target), target)) == true;
         bool UnderMise(string path) => miseRoots.Any(root => Within(path, root, target));
 
         if (runtime.Offers(ToolchainInstaller.Fnm))
@@ -268,7 +274,8 @@ public sealed class ToolchainBackend : IBackend
         foreach (var install in runtime.Installs.Where(i => i.RunsOn(target.Os) && i.Probe is not null && i.Via is not ("mise" or "fnm")))
         {
             // Its place is mise's root (DOTNET_ROOT=~/.dotnet): what's there is what mise listed above.
-            if (install.Paths.Select(p => RuntimeCatalog.Expand(p, target)).Any(place => IsDirectory(place) && miseRoots.Any(root => Within(root, place, target))))
+            if (install == shared || install.Paths.Select(p => RuntimeCatalog.Expand(p, target))
+                .Any(place => IsDirectory(place) && miseRoots.Any(root => Within(root, place, target))))
             {
                 continue;
             }
@@ -300,7 +307,7 @@ public sealed class ToolchainBackend : IBackend
         // Copies on PATH that none of those accounts for: by where they live, then where their links lead.
         foreach (var (path, resolved) in await machine.PathAsync(runtime.CommandOn(target.Os)).ConfigureAwait(false))
         {
-            if (Ignored(runtime, path, target))
+            if (Ignored(runtime, path, target) || InSharedRoot(path) || InSharedRoot(resolved))
             {
                 continue;
             }

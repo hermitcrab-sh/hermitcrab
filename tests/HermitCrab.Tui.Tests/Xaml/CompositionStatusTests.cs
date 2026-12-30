@@ -40,6 +40,22 @@ public sealed class CompositionStatusTests
     private static Task KeyPress(char key) => XamlHost.Ui(() => XamlHost.Console.Type(key));
 
     [TestMethod]
+    public async Task Repairing_startup_and_retrying_still_checks_the_saved_source()
+    {
+        Save(Apps);
+        var path = Path.Combine(_source, "preferences.json");
+        File.WriteAllText(path, "{");
+        _machine.Expect("brew", ["bundle", "check"], Results.Ok());
+        await using var window = await XamlHost.Open(() => new ShellWindow(_machine, null,
+            () => CompositionShellTests.Preferences(_source)), 150, 34);
+        await window.WaitFor("Cannot read the saved source");
+        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new { status = new { specRepo = _source } }));
+        await KeyPress('r');
+        await window.WaitFor("Fleet snapshot up to date");
+        _machine.Calls.Should().ContainSingle(c => c.Arguments.Contains("bundle"));
+    }
+
+    [TestMethod]
     public async Task Saved_casks_check_on_launch_show_progress_results_and_time_then_reopen_from_fleet()
     {
         Save(Apps);
@@ -232,6 +248,45 @@ public sealed class CompositionStatusTests
         await window.WaitFor("Setup declined.");
         await window.WaitFor("manual.login");
         shell.Shell!.View.Should().Be(ShellView.Status);
+    }
+
+    [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    [Timeout(20_000, CooperativeCancellation = true)]
+    public async Task Fix_returns_the_verified_state_without_replaying_commands_or_replacing_the_snapshot(bool guarded, bool stale)
+    {
+        Save(guarded ? "apps: [{id: cask:dropbox, setup-check: verify-browser}]" : "apps: [cask:dropbox]");
+        var snapshot = FleetFile.Serialize(new FleetState(FleetFile.NormalizeHost(_machine.Target.Hostname))
+        {
+            CheckedAt = DateTimeOffset.UtcNow.AddHours(-2),
+            Results = new Dictionary<string, RecordedResult> { ["dropbox"] = new(ItemState.Missing) },
+        });
+        _machine.WithFile(Fleet, snapshot);
+        await using var window = await XamlHost.Open(() => Open(check: guarded), 150, 34);
+        await window.WaitFor("Missing (1)");
+        var shell = (ShellWindow)window.Window;
+        await XamlHost.Ui(() =>
+        {
+            shell.Work.PaneTurnedOff = () => false;
+            shell.Work.Command = (path, result) =>
+            {
+                var fix = HandoffFile.Take(path).Request!.Fix!;
+                var verified = new ReviewedFixResult(stale ? "old" : fix.Review!, fix.Items.Single(), ItemState.Ok, DateTimeOffset.UtcNow);
+                PaneResultFile.Write(result, new TuiStart(_source, "Returned from fix.", FixResult: verified));
+                return ("/bin/sh", ["-c", "exit 0"]);
+            };
+        });
+        await KeyPress('f');
+        await window.WaitFor("Fix apps.cask:dropbox?");
+        await KeyPress('y');
+        await window.WaitFor("exited 0");
+        await XamlHost.Ui(() => window.Console.Press(Key.Escape));
+        await window.WaitFor("Returned from fix.");
+        await window.WaitFor(stale ? "Missing (1)" : "Ok (1)");
+        _machine.Files[Fleet].Should().Be(snapshot);
+        _machine.Calls.Should().BeEmpty();
     }
 
     [TestMethod]
