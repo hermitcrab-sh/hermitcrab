@@ -153,9 +153,12 @@ public sealed partial class ProfileSetupView : UserControl
 
     private async Task ConfirmAsync(Key action)
     {
-        if (action == Key.A && await Model.ReadyAsync())
+        if (action == Key.A)
         {
-            Apply?.Invoke();
+            if (await Model.ReadyAsync())
+            {
+                Apply?.Invoke();
+            }
             return;
         }
 

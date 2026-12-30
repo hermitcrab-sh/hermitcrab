@@ -89,6 +89,8 @@ public sealed class ProfileSetupViewTests
         await Type(']');
         await Type('P');
         await window.WaitFor("Preview · personal");
+        await Type('[');
+        await window.WaitFor("Active profile unchanged · personal");
         await Type('a');
         await window.WaitFor("c Check");
         await Type('c');
@@ -101,6 +103,9 @@ public sealed class ProfileSetupViewTests
         await Type('y');
         await window.WaitFor("Turn on brew in Settings");
         (await XamlHost.Ui(() => TuiHost.Requested)).Should().Be(previous);
+        await XamlHost.Ui(() => window.Console.Press(Key.Escape, '\u001b'));
+        var preview = await window.WaitFor("Last explicit check");
+        preview.Find("brew is turned off").Should().NotBeNull();
         _machine.Calls.Should().HaveCount(calls, "the disabled backend never runs");
     }
 
