@@ -338,6 +338,35 @@ public sealed class StartupViewTests
         TopLevel.GetTopLevel(window.Window)?.FocusManager?.GetFocusedElement() is TextBox;
 
     [TestMethod]
+    public async Task Linked_home_clone_checks_the_actual_desktop_and_hands_off_for_onepassword_templates()
+    {
+        var fake = new FakeTransport().WithLink("/linked").WithFolder("/linked")
+            .Expect(c => c.Arguments.Contains("source-path"), Results.Ok("/linked/repo"))
+            .Expect("git", ["-C", "/linked/repo", "grep"], Results.Ok());
+        // Editing metadata leaves the local session unverified until an explicit action.
+        fake.Target = fake.Target with { Session = SessionKind.Headless };
+        fake.Expect(c => c.Arguments.Contains("init"), _ =>
+        {
+            fake.Target = fake.Target with { Session = SessionKind.Desktop };
+            fake.WithFile("/linked/repo/dot_zshrc.tmpl", "{{ onepasswordRead \"op://example\" }}");
+            return Results.Ok();
+        });
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, null, Prefs()));
+        var screen = await window.WaitFor("› Clone my dotfiles repo");
+        screen.Find("Set up 1Password").Should().BeNull();
+        fake.Calls.Should().ContainSingle().Which.Arguments.Should().Contain("source-path");
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await XamlHost.Ui(() => window.Window.Closed += (_, _) => closed.TrySetResult());
+        await Press(window, '\r');
+        await window.WaitFor("↵ go · esc back");
+        await Press(window, 'j', 'c', '\r');
+        await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        fake.Calls.Should().ContainSingle(c => c.Arguments.Contains("grep"));
+        TuiHost.Requested!.OnePasswordSetup.Should().BeTrue();
+        TuiHost.Requested.ResumeInitSource.Should().BeNull();
+    }
+
+    [TestMethod]
     public async Task A_clone_that_fails_stays_on_the_welcome_and_says_why()
     {
         var fake = EmptyRepo(initFails: "fatal: repository not found");

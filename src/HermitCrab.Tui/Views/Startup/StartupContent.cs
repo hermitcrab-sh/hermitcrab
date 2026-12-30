@@ -50,7 +50,9 @@ public static class StartupContent
         if (missingUnderLink)
         {
             title = "Welcome to HermitCrab";
-            Add(lines, $"{load.Source} does not exist yet. Its path contains a link. Clone or draft a repo here, or choose another folder to start empty.", Tokens.Neutral200, inner);
+            Add(lines, $"{load.Source} does not exist yet. Its path contains a link.", Tokens.Neutral200, inner);
+            Add(lines, "Draft from this machine or clone a populated legacy repo here.", Tokens.Neutral200, inner);
+            Add(lines, "Empty repos, flat lists, groups and profiles need a folder without links.", Tokens.DriftedFg, inner);
         }
         else if (IsFirstRun(load))
         {

@@ -34,6 +34,39 @@ public sealed class WelcomeViewModelTests
     }
 
     [TestMethod]
+    [DataRow("dotfiles")]
+    [DataRow("./repo")]
+    public async Task Relative_legacy_alternates_are_inspected_and_opened_at_the_same_absolute_path(string typed)
+    {
+        var fake = new FakeTransport();
+        if (OperatingSystem.IsWindows())
+        {
+            fake.Target = fake.Target with { Os = TargetOs.Windows };
+        }
+        var full = Path.GetFullPath(typed);
+        var file = Path.Combine(full, SpecLoader.FileName);
+        fake.WithFile(file, "items: [{id: login, kind: manual}]");
+        string? opened = null;
+        var welcome = new WelcomeViewModel(fake, fake.Target, "/unused", ImmediateDispatcher.Instance,
+            folder => opened = folder, (_, _) => Task.CompletedTask, mode: WelcomeMode.AlternateOnly);
+
+        // The absolute path must be checked before the session switches to it.
+        fake.FailRead = path => path == file;
+        await welcome.ActivateAsync();
+        welcome.Field = typed;
+        await welcome.ActivateAsync();
+        opened.Should().BeNull();
+        welcome.Problem.Should().Contain(file);
+
+        fake.FailRead = null;
+        await welcome.ActivateAsync();
+        welcome.Field = typed;
+        await welcome.ActivateAsync();
+        opened.Should().Be(full);
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
     [DataRow(WelcomeAction.Clone)]
     [DataRow(WelcomeAction.Draft)]
     public async Task Linked_default_is_rechecked_before_starting_a_repo(WelcomeAction action)
@@ -130,6 +163,24 @@ public sealed class WelcomeViewModelTests
 
         runs.Should().Be(1);
         rig.Reloads.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    [DataRow(SessionKind.Ssh)]
+    [DataRow(SessionKind.Headless)]
+    public async Task A_clone_cannot_use_a_stale_desktop_session_to_start_onepassword(SessionKind actual)
+    {
+        var rig = new Rig();
+        rig.Transport.WithFile("/source/dot_zshrc.tmpl", "{{ onepasswordRead \"op://example\" }}")
+            .Expect(c => c.Arguments.Contains("init"), Results.Ok())
+            .Expect("git", ["-C", "/source", "grep"], Results.Ok());
+        var welcome = rig.Build(() => Assert.Fail("No desktop is available."));
+        rig.Transport.Target = rig.Transport.Target with { Session = actual };
+        await welcome.ActivateAsync();
+        welcome.Field = "example";
+        await welcome.ActivateAsync();
+        rig.Reloads.Should().ContainSingle();
+        rig.Transport.Calls.Should().NotContain(c => c.Arguments.Contains("grep"));
     }
 
     // gh signed in, or (null) installed but signed out.

@@ -345,10 +345,17 @@ public sealed partial class WelcomeViewModel(
                     Step = "Checking the folder…";
                     if (mode != WelcomeMode.Normal)
                     {
+                        // The host reopens this exact path as --source after a terminal handoff.
+                        folder = Path.GetFullPath(folder);
+                        if (folder.Any(char.IsControl))
+                        {
+                            Problem = "Choose a folder without control characters.";
+                            return;
+                        }
                         await ProfileEditor.InspectStartupAsync(transport, folder, target.Os, openEditor: true);
                     }
                     useFolder(folder);
-                    if (!await PrepareOnePasswordAsync(folder))
+                    if (mode != WelcomeMode.Normal || !OnePassword.Supported(target) || !await PrepareOnePasswordAsync(folder))
                     {
                         await reload(null, false);
                     }
@@ -366,7 +373,7 @@ public sealed partial class WelcomeViewModel(
 
                     if (cloned.NeedsOnePassword)
                     {
-                        if (resumeInit is not null && OnePassword.Supported(target) && await RepoSetup.IsRepoAsync(transport, target, sourceDirectory))
+                        if (resumeInit is not null && OnePassword.Supported(await transport.DescribeAsync()) && await RepoSetup.IsRepoAsync(transport, target, sourceDirectory))
                         {
                             resumeInit(sourceDirectory, null);
                         }
@@ -400,7 +407,7 @@ public sealed partial class WelcomeViewModel(
                     break;
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or NotSupportedException)
         {
             Problem = ex.Message;
         }
@@ -412,13 +419,15 @@ public sealed partial class WelcomeViewModel(
 
     private async Task<bool> PrepareOnePasswordAsync(string source)
     {
-        if (setUpOnePassword is null || !OnePassword.Supported(target))
+        if (setUpOnePassword is null)
         {
             return false;
         }
 
         var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(transport, source, target.Os, openEditor: true);
-        if (fresh || yaml is not null && ProfileComposer.IsComposition(yaml) || !await OnePassword.UsedAsync(transport, source))
+        // Startup intentionally leaves the local session unprobed. Verify it after an explicit clone.
+        if (fresh || yaml is not null && ProfileComposer.IsComposition(yaml) ||
+            !OnePassword.Supported(await transport.DescribeAsync()) || !await OnePassword.UsedAsync(transport, source))
         {
             return false;
         }
@@ -438,7 +447,7 @@ public sealed partial class WelcomeViewModel(
             var chosen = isNew
                 ? await RepoSetup.AddProfileAsync(transport, target, sourceDirectory, profile)
                 : await RepoSetup.ChooseProfileAsync(transport, target, sourceDirectory, profile);
-            if (chosen.NeedsOnePassword && resumeInit is not null && OnePassword.Supported(target))
+            if (chosen.NeedsOnePassword && resumeInit is not null && OnePassword.Supported(await transport.DescribeAsync()))
             {
                 resumeInit(sourceDirectory, profile);
                 return;

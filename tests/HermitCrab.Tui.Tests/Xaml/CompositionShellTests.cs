@@ -175,11 +175,20 @@ public sealed class CompositionShellTests
     [DataRow(false)]
     public async Task Only_a_missing_default_under_a_directory_link_offers_setup_and_the_alternate_folder_is_session_only(bool missing)
     {
-        var fake = new FakeTransport().WithLink("/linked").WithFolder("/linked").WithFile(Spec, "apps: [vscode]")
-            .Expect(c => c.Arguments.Contains("source-path"), Results.Ok("/linked/new"));
+        var linked = Path.GetFullPath("/linked");
+        var destination = Path.Combine(linked, "new");
+        var typed = missing ? "./dotfiles" : Path.GetFullPath("/repo");
+        var folder = Path.GetFullPath(typed);
+        var spec = Path.Combine(folder, SpecLoader.FileName);
+        var fake = new FakeTransport().WithLink(linked).WithFolder(linked).WithFile(spec, "apps: [vscode]")
+            .Expect(c => c.Arguments.Contains("source-path"), Results.Ok(destination));
+        if (OperatingSystem.IsWindows())
+        {
+            fake.Target = fake.Target with { Os = TargetOs.Windows };
+        }
         if (!missing)
         {
-            fake.WithFolder("/linked/new/.git");
+            fake.WithFolder(Path.Combine(destination, ".git"));
         }
         var prefs = Preferences();
         await using (var window = await XamlHost.Open(() => new ShellWindow(fake, null, prefs)))
@@ -191,6 +200,8 @@ public sealed class CompositionShellTests
                 screen.Find("Welcome to HermitCrab").Should().NotBeNull();
                 screen.Find("Clone my dotfiles repo").Should().NotBeNull();
                 screen.Find("Start a new repo").Should().NotBeNull();
+                screen.Find("Draft from this machine or clone a populated legacy repo here").Should().NotBeNull();
+                screen.Find("folder without links").Should().NotBeNull();
                 await Type("jj");
             }
             else
@@ -200,15 +211,16 @@ public sealed class CompositionShellTests
             }
             await Enter();
             await window.WaitFor("esc back");
-            await XamlHost.Ui(() => window.Console.Paste("/repo"));
+            await XamlHost.Ui(() => window.Console.Paste(typed));
             await Enter();
             await WaitForShell(window, s => s.Status.Find("apps.vscode") is not null, "alternate source in the shell");
-            await XamlHost.Ui(() => ((ShellWindow)window.Window).HandOver(new HandoffRequest(SetupSource: "/repo")));
-            TuiHost.Requested!.SessionSource.Should().Be("/repo");
+            await XamlHost.Ui(() => ((ShellWindow)window.Window).HandOver(new HandoffRequest(SetupSource: folder)));
+            TuiHost.Requested!.SessionSource.Should().Be(folder);
+            TuiHost.Requested.IsOne.Should().BeTrue("the host must accept the chosen path");
             prefs.Current.Status.SpecRepo.Should().BeNull();
         }
         File.Exists(prefs.PreferencesPath).Should().BeFalse();
-        fake.Files.Keys.Should().Equal(Spec);
+        fake.Files.Keys.Should().Equal(spec);
         fake.Calls.Should().ContainSingle().Which.Arguments.Should().Contain("source-path");
     }
 

@@ -210,7 +210,7 @@ public sealed partial class ShellWindow : Window
                 return LoadAsync();
             },
             signIn: repo => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(GitHubSignIn: true, CloneAfterSignIn: repo), "Sign in to GitHub", "Signing in to GitHub")),
-            setUpOnePassword: mode == WelcomeMode.Normal ? () => StartOnePassword() : null,
+            setUpOnePassword: mode == WelcomeMode.AlternateOnly ? null : () => StartOnePassword(),
             lead: TuiHost.CloneRepo is null ? _afterLoad : null,
             resumeInit: StartOnePassword,
             startEmpty: fresh ? () =>
