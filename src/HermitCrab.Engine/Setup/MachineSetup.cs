@@ -83,6 +83,10 @@ public static class MachineSetup
     /// Nothing changes.</summary>
     public static async Task<MachineSetupPlan> PlanAsync(Workspace workspace, CancellationToken ct = default)
     {
+        if (workspace.Composition is not null && !workspace.IsStaged)
+        {
+            throw new InvalidOperationException("Plan a composed profile inside its selected source.");
+        }
         var before = await CheckAllAsync(workspace, ct).ConfigureAwait(false);
         // Numbered packages use an isolated subset. Planning them against the shared installer would
         // promise a full batch and could clear its state even when no unstaged item needs it.
@@ -209,6 +213,16 @@ public static class MachineSetup
         Workspace workspace, MachineSetupPlan plan, bool terminal, bool overwrite = false, Action<string>? onStep = null, CancellationToken ct = default,
         string? currentPath = null, Action<string>? usePath = null, ISetupHost? packageHost = null)
     {
+        if (workspace.Composition is { } profile)
+        {
+            if (!workspace.IsStaged || ProfileProvisioning.Blocked(plan) is not null)
+            {
+                return new(new(false, ProfileProvisioning.Blocked(plan) ?? "Profile source was not prepared.", ""), plan.Before);
+            }
+
+            await profile.RequireCurrentAsync(ct).ConfigureAwait(false);
+        }
+
         var remaining = plan.Fix;
         var context = workspace.Context;
         var current = plan.Before;
@@ -229,6 +243,11 @@ public static class MachineSetup
             ct.ThrowIfCancellationRequested();
             onStep?.Invoke($"Installing toolchains before numbered stages: {string.Join(", ", toolchains.Runtimes.Select(r => r.Id))}");
             var (installed, refused) = await toolchains.InstallAsync(workspace, terminal, overwrite, ct).ConfigureAwait(false);
+            if (workspace.IsStaged && refused.Count > 0)
+            {
+                return new(new(false, refused[0].Summary, ""), current);
+            }
+
             refusedToolchains = refused;
             await RefreshPathAsync().ConfigureAwait(false);
             current = await CheckAllAsync(workspace, ct).ConfigureAwait(false);

@@ -4,6 +4,7 @@ using HermitCrab.Engine.Fix;
 using HermitCrab.Engine.Fleet;
 using HermitCrab.Engine.Fonts;
 using HermitCrab.Engine.Processes;
+using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Transport;
@@ -67,6 +68,12 @@ public sealed class Workspace
     /// <summary>This machine's profile, from chezmoi's data; null when it has none.</summary>
     public string? Profile => Context.Profile;
 
+    public ProfileProvisioning? Composition { get; init; }
+    internal bool IsStaged { get; init; }
+
+    public Task<T> InSourceAsync<T>(Func<Workspace, Task<T>> action, CancellationToken ct = default) =>
+        Composition is not null && !IsStaged ? Composition.InSourceAsync(this, action, ct) : action(this);
+
     /// <summary>The profiles the repo's chezmoi config template offers; empty when it has none.</summary>
     public IReadOnlyList<string> RepoProfiles { get; init; } = [];
 
@@ -77,8 +84,10 @@ public sealed class Workspace
     public const string WingetConfigurationName = "configuration.dsc.yaml";
 
     /// <summary>Load the workspace for <paramref name="transport"/>'s target. <paramref name="sourceDirectory"/> is
-    /// the spec repo (chezmoi's source); null asks chezmoi where it is.</summary>
-    public static async Task<WorkspaceLoad> LoadAsync(ITransport transport, string? sourceDirectory = null, CancellationToken ct = default)
+    /// the spec repo (chezmoi's source); null asks chezmoi where it is. Only explicit status, fix and setup
+    /// actions can load a composition. The legacy shell starts checking immediately after load.</summary>
+    public static async Task<WorkspaceLoad> LoadAsync(ITransport transport, string? sourceDirectory = null, CancellationToken ct = default,
+        bool allowComposition = false)
     {
         var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
         var diagnostics = new List<SpecDiagnostic>();
@@ -101,6 +110,26 @@ public sealed class Workspace
         var spec = new MachineSpec([]);
         if (await transport.ReadFileAsync(specPath, ct).ConfigureAwait(false) is { } yaml)
         {
+            if (ProfileComposer.IsComposition(yaml))
+            {
+                if (!allowComposition)
+                {
+                    return Failed($"Open hermitcrab --source {ToolText.Line(sourceDirectory)} to review the active profile before checking.");
+                }
+
+                try
+                {
+                    var assignment = await MachineAssignment.PlanAsync(transport, sourceDirectory, ct: ct).ConfigureAwait(false);
+                    var reviewed = await ProfileProvisioning.ReviewAsync(transport, assignment, ct).ConfigureAwait(false);
+                    var active = await reviewed.LoadAsync(ct).ConfigureAwait(false);
+                    return new WorkspaceLoad(active, active.Diagnostics, specPath);
+                }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+                {
+                    return Failed(ToolText.Clean(ex.Message));
+                }
+            }
+
             var loaded = SpecLoader.Parse(yaml, specPath);
             diagnostics.AddRange(loaded.Diagnostics);
             if (loaded.Spec is null)
@@ -348,7 +377,18 @@ public sealed class Workspace
     /// streaming results as they arrive. "As it is now" matters: a manual step ticked a moment ago rechecks as
     /// ok, because the check reads the current fleet state, not the one loaded at startup.</summary>
     public IAsyncEnumerable<ItemResult> CheckAsync(IEnumerable<CatalogItem>? items = null, CancellationToken ct = default) =>
-        _checker.CheckAsync(items?.ToList() ?? Items, Context, ct);
+        Composition is not null && !IsStaged ? CheckProfileAsync(items, ct) : _checker.CheckAsync(items?.ToList() ?? Items, Context, ct);
+
+    private async IAsyncEnumerable<ItemResult> CheckProfileAsync(IEnumerable<CatalogItem>? items,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        var checkedItems = await InSourceAsync(w => _checker.CheckAllAsync(items?.ToList() ?? Items, w.Context, ct), ct).ConfigureAwait(false);
+        await Composition!.RequireCurrentAsync(ct).ConfigureAwait(false);
+        foreach (var item in checkedItems)
+        {
+            yield return item;
+        }
+    }
 
     /// <summary>
     /// Apply a fix plan, one fix at a time: a second fix asked for while one runs waits for it, because two
@@ -357,6 +397,11 @@ public sealed class Workspace
     /// </summary>
     public async Task<FixOutcome> ApplyFixAsync(FixPlan plan, Action<string>? onOutputLine = null, CancellationToken ct = default)
     {
+        if (Composition is not null)
+        {
+            return new FixOutcome(false, "Review and apply fixes from the active profile setup.", "");
+        }
+
         await _fixGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -382,10 +427,22 @@ public sealed class Workspace
             var updated = change(current);
             if (updated.SameAs(current))
             {
+                // No save will run its freshness check. Stale results must still stay off screen.
+                if (Composition is { } active)
+                {
+                    await active.RequireCurrentAsync(ct).ConfigureAwait(false);
+                }
                 return false;
             }
 
-            await FleetFile.SaveAsync(Context.Transport, Context.SourceDirectory, updated, ct).ConfigureAwait(false);
+            if (Composition is { } profile)
+            {
+                await profile.SaveFleetAsync(current, updated, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await FleetFile.SaveAsync(Context.Transport, Context.SourceDirectory, updated, ct).ConfigureAwait(false);
+            }
             Context = Context with { Fleet = updated };
             return true;
         }

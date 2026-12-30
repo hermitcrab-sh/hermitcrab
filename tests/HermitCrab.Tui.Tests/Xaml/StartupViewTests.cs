@@ -42,6 +42,10 @@ public sealed class StartupViewTests
 
         public Task<CliResult> RunAsync(CommandRequest request, CancellationToken ct = default) => inner.RunAsync(request, ct);
 
+        public Task<PathKind> GetPathKindAsync(string path, CancellationToken ct = default) => inner.GetPathKindAsync(path, ct);
+
+        public Task<IReadOnlyList<string>?> ListDirectoryAsync(string path, CancellationToken ct = default) => inner.ListDirectoryAsync(path, ct);
+
         public Task<string?> ReadFileAsync(string path, CancellationToken ct = default) => inner.ReadFileAsync(path, ct);
 
         public Task WriteFileAsync(string path, string contents, CancellationToken ct = default) => inner.WriteFileAsync(path, contents, ct);
@@ -70,6 +74,18 @@ public sealed class StartupViewTests
         }
 
         public Task<CliResult> RunAsync(CommandRequest request, CancellationToken ct = default) => inner.RunAsync(request, ct);
+
+        public Task<PathKind> GetPathKindAsync(string path, CancellationToken ct = default)
+        {
+            ThrowIfBroken();
+            return inner.GetPathKindAsync(path, ct);
+        }
+
+        public Task<IReadOnlyList<string>?> ListDirectoryAsync(string path, CancellationToken ct = default)
+        {
+            ThrowIfBroken();
+            return inner.ListDirectoryAsync(path, ct);
+        }
 
         public Task<string?> ReadFileAsync(string path, CancellationToken ct = default)
         {

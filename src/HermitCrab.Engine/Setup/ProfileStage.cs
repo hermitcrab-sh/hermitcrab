@@ -1,0 +1,113 @@
+using HermitCrab.Engine.Backends;
+using HermitCrab.Engine.Fleet;
+using HermitCrab.Engine.Transport;
+
+namespace HermitCrab.Engine.Setup;
+
+/// <summary>Snapshot the reviewed inputs. Only this selection may enter a temporary chezmoi source.</summary>
+internal sealed class ProfileStage(ITransport transport, TargetInfo target, string source)
+{
+    private readonly Dictionary<string, string> _texts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _assets = new(StringComparer.OrdinalIgnoreCase);
+
+    internal void AddText(string relative, string text)
+    {
+        Validate(relative);
+        if (!_texts.TryAdd(relative, text) || _assets.ContainsKey(relative))
+        {
+            throw new InvalidDataException($"Duplicate output {relative}.");
+        }
+    }
+
+    internal async Task AddAssetAsync(string relative, string destination, CancellationToken ct)
+    {
+        Validate(relative);
+        Validate(destination);
+        if (destination.StartsWith(".config/chezmoi/", StringComparison.OrdinalIgnoreCase)
+            || relative.Split('/').Any(part => part.StartsWith("run_", StringComparison.OrdinalIgnoreCase)
+                || part.StartsWith("remove_", StringComparison.OrdinalIgnoreCase)
+                || part.StartsWith("exact_", StringComparison.OrdinalIgnoreCase)
+                || part.StartsWith("modify_", StringComparison.OrdinalIgnoreCase)
+                || part.StartsWith("symlink_", StringComparison.OrdinalIgnoreCase)
+                || part.StartsWith(".chezmoi", StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new InvalidDataException($"Unsafe profile asset {relative}.");
+        }
+
+        var path = await CheckedPathAsync(source, relative, ct).ConfigureAwait(false);
+        if (!relative.StartsWith("fonts/", StringComparison.Ordinal) && !relative.StartsWith(".hermitcrab/", StringComparison.Ordinal))
+        {
+            await CheckedPathAsync(target.HomeDirectory, destination, ct).ConfigureAwait(false);
+        }
+
+        var digest = await transport.HashFileAsync(path, ct).ConfigureAwait(false)
+            ?? throw new InvalidDataException($"Missing profile asset {relative}.");
+        if (!_assets.TryAdd(relative, digest) || _texts.ContainsKey(relative))
+        {
+            throw new InvalidDataException($"Duplicate asset {relative}.");
+        }
+    }
+
+    internal async Task CheckFleetAsync(CancellationToken ct) =>
+        await CheckedPathAsync(source, FleetFile.RepoPath(FleetFile.NormalizeHost(target.Hostname)), ct).ConfigureAwait(false);
+
+    internal IEnumerable<string> Inputs()
+    {
+        foreach (var (key, value) in _texts.Concat(_assets).OrderBy(p => p.Key, StringComparer.Ordinal))
+        {
+            yield return key;
+            yield return value;
+        }
+    }
+
+    internal Task<T> RunAsync<T>(Func<string, Task<T>> run, CancellationToken ct) =>
+        transport.WithTempDirectoryAsync(async directory =>
+        {
+            foreach (var (relative, digest) in _assets)
+            {
+                ct.ThrowIfCancellationRequested();
+                var path = await CheckedPathAsync(source, relative, ct).ConfigureAwait(false);
+                var copy = BackendResults.Combine(directory, relative, target);
+                await transport.CopyFileAsync(path, copy, ct).ConfigureAwait(false);
+                if (await transport.HashFileAsync(copy, ct).ConfigureAwait(false) != digest)
+                {
+                    throw new InvalidDataException($"{relative} changed. Review the profile again.");
+                }
+            }
+
+            foreach (var (relative, text) in _texts)
+            {
+                ct.ThrowIfCancellationRequested();
+                await transport.WriteFileAsync(BackendResults.Combine(directory, relative, target), text, ct).ConfigureAwait(false);
+            }
+
+            ct.ThrowIfCancellationRequested();
+            return await run(directory).ConfigureAwait(false);
+        });
+
+    private async Task<string> CheckedPathAsync(string root, string relative, CancellationToken ct)
+    {
+        var parts = relative.Split('/');
+        var path = root;
+        for (var i = 0; i < parts.Length; i++)
+        {
+            path = BackendResults.Combine(path, parts[i], target);
+            var kind = await transport.GetPathKindAsync(path, ct).ConfigureAwait(false);
+            if (kind != PathKind.None && kind != (i == parts.Length - 1 ? PathKind.File : PathKind.Directory))
+            {
+                throw new InvalidDataException($"Refusing link or unexpected path at {path}.");
+            }
+        }
+
+        return path;
+    }
+
+    private static void Validate(string relative)
+    {
+        if (relative.Any(char.IsControl) || relative.Contains('\\') || relative.Contains(':') ||
+            relative.Split('/').Any(part => part.Length == 0 || part.EndsWith('.') || part.EndsWith(' ')))
+        {
+            throw new InvalidDataException($"Unsafe profile path {relative}.");
+        }
+    }
+}

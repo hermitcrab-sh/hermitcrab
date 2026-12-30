@@ -1,0 +1,33 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sp="clr-namespace:HermitCrab.Ui.Spec;assembly=HermitCrab.Ui"
+             x:Class="HermitCrab.Tui.Views.Spec.ProfileChecklistView"
+             x:DataType="sp:ProfileChecklistViewModel" Focusable="True">
+  <UserControl.Styles>
+    <Style Selector="TextBlock.heading">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Accent200}" />
+    </Style>
+    <Style Selector="TextBlock.diagnostic">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.DriftedFg}" />
+    </Style>
+  </UserControl.Styles>
+  <Grid Margin="1,0" RowDefinitions="Auto,Auto,*,Auto,1">
+    <TextBlock Classes="muted" Text="{Binding Machine}" TextWrapping="Wrap" />
+    <TextBlock Grid.Row="1" Classes="heading" Text="{Binding Summary}" TextWrapping="Wrap" />
+    <ListBox Grid.Row="2" Name="Tasks" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+      <ListBox.ItemsPanel>
+        <ItemsPanelTemplate>
+          <StackPanel />
+        </ItemsPanelTemplate>
+      </ListBox.ItemsPanel>
+      <ListBox.ItemTemplate>
+        <DataTemplate x:DataType="sp:ProfileChecklistRow">
+          <TextBlock Classes.heading="{Binding Heading}" Classes.diagnostic="{Binding Diagnostic}"
+                     Text="{Binding Text}" TextWrapping="Wrap" />
+        </DataTemplate>
+      </ListBox.ItemTemplate>
+    </ListBox>
+    <TextBlock Grid.Row="3" Text="{Binding Message}" TextWrapping="Wrap" MaxHeight="3" />
+    <TextBlock Grid.Row="4" Classes="muted" Text="{Binding Hints}" TextTrimming="CharacterEllipsis" />
+  </Grid>
+</UserControl>

@@ -1,7 +1,10 @@
 using System.ComponentModel;
+using System.Globalization;
 using Avalonia.Controls;
+using Avalonia.Data.Converters;
 using Avalonia.Threading;
 using HermitCrab.Engine.Processes;
+using HermitCrab.Tui.Styles;
 using HermitCrab.Tui.Views.Shell;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Spec;
@@ -10,6 +13,20 @@ namespace HermitCrab.Tui.Views.Spec;
 
 public sealed partial class ProfilePreviewView : UserControl
 {
+    public static IValueConverter Syntax { get; } = new SyntaxBrush();
+
+    private sealed class SyntaxBrush : OneWayConverter
+    {
+        public override object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+        {
+            var line = (value as string)?.Trim() ?? "";
+            return HermitCrab.Tui.Styles.Theme.Brush(line.StartsWith('#') || line.StartsWith("//", StringComparison.Ordinal) ? Tokens.Neutral500
+                : line.EndsWith(':') || line.StartsWith('[') ? Tokens.Accent200
+                : line.StartsWith("- ", StringComparison.Ordinal) || line.Contains('=') ? Tokens.Neutral100
+                : Tokens.Neutral200);
+        }
+    }
+
     private ProfilePreviewViewModel? _model;
     private bool _placing;
 
@@ -56,7 +73,19 @@ public sealed partial class ProfilePreviewView : UserControl
         }
     }
 
-    private void OnModelChanged(object? sender, PropertyChangedEventArgs e) => Place(e.PropertyName);
+    private void OnModelChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ProfilePreviewViewModel.Spec))
+        {
+            Files.DataContext = null;
+            Files.DataContext = _model;
+        }
+
+        if (e.PropertyName != nameof(ProfilePreviewViewModel.FormText))
+        {
+            Place(e.PropertyName);
+        }
+    }
 
     private void Place(string? change = null)
     {
@@ -72,17 +101,73 @@ public sealed partial class ProfilePreviewView : UserControl
             var files = spec && model.Section == SpecSection.Files;
             var profiles = spec && model.Section == SpecSection.Profiles;
             var preview = model.Preview;
+            var panel = model.PanelTitle is not null;
+            Views.IsEnabled = !panel && !model.Editing && !model.Fresh;
+            Sections.IsEnabled = !panel && (!model.Fresh || model.Editing);
             Views.SelectedIndex = (int)model.View;
             Sections.SelectedIndex = (int)model.Section;
             Sections.IsVisible = spec;
             var name = ToolText.Line(preview.SelectedProfile ?? "none");
             var diagnostics = preview.Diagnostics.Count == 0 ? "" : $" · {preview.Diagnostics.Count} diagnostics";
-            Summary.Text = $"Preview · {name} · {model.Os}{diagnostics}";
-            Files.IsVisible = files;
-            Body.IsVisible = !files;
+            var mode = model.Editing ? "Draft" : model.Fresh ? "First run" : "Preview";
+            Summary.Text = $"{mode} · {name} · {model.Os}{diagnostics}";
+            Actions.Text = model.EditorHints;
+            Message.IsVisible = model.Notice.Length > 0;
+            Message.Text = ToolText.Line(model.Notice);
+            Form.IsVisible = panel && model.ReviewLines is null;
+            Files.IsVisible = files && !panel;
+            Body.IsVisible = (!files || panel) && !Form.IsVisible;
+            if (Form.IsVisible)
+            {
+                Form.Title = $"Draft · {name}";
+                Prompt.Text = ToolText.Line(model.PanelTitle!);
+                Field.IsVisible = model.Typing;
+                Options.IsVisible = !model.Typing;
+                Hints.Text = "Changes stay in the draft until review and save.";
+                if (model.Typing)
+                {
+                    Field.Focus();
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (Form.IsEffectivelyVisible && model.Typing)
+                        {
+                            Field.Focus();
+                        }
+                    }, DispatcherPriority.Loaded);
+                    if (change == nameof(model.PanelTitle))
+                    {
+                        Field.SelectAll();
+                    }
+                }
+                else
+                {
+                    Options.ItemsSource = model.Choices.Select(ToolText.Line).ToList();
+                    Options.SelectedIndex = model.ChoiceIndex;
+                    if (model.Choices.Count > 0)
+                    {
+                        Options.ScrollIntoView(model.ChoiceIndex);
+                    }
+                }
+
+                return;
+            }
+
+            if (model.ReviewLines is { } review)
+            {
+                Membership.IsVisible = false;
+                Body.ColumnDefinitions[0].Width = new GridLength(0);
+                Body.ColumnDefinitions[1].Width = new GridLength(0);
+                Details.Title = "Review changes";
+                Details.IsVisible = Details.IsActive = true;
+                Hints.Text = "↑↓ scroll · Review affected profiles and files";
+                Lines.ItemsSource = review.Select(l => l with { Text = ToolText.Printable(l.Text) }).ToList();
+                Scroller.ScrollToHome();
+                Scroller.Focus();
+                return;
+            }
             if (files)
             {
-                Hints.Text = "Tab panes · ↑↓ scroll · Enter open · Esc back";
+                Hints.Text = "Tab panes · ↑↓ line · Enter open · Esc back";
                 Files.Follow();
                 return;
             }
@@ -100,6 +185,11 @@ public sealed partial class ProfilePreviewView : UserControl
             Hints.Text = !spec ? "↑↓ scroll · Esc Spec"
                 : profiles ? "←→ profile · o OS · Tab items · Enter group"
                 : "↑↓ group · Enter contents · Esc back";
+            if (model.Editing)
+            {
+                Hints.Text = (profiles ? "Space toggle · x exceptions" : "Enter items · a add") +
+                    " · n new · r rename · d delete" + (profiles ? " · ←→ profile · o OS" : " · p Profiles");
+            }
             if (list && change != nameof(model.GroupIndex))
             {
                 DrawGroups(model, profiles, left);
@@ -122,7 +212,7 @@ public sealed partial class ProfilePreviewView : UserControl
 
             Dispatcher.UIThread.Post(() =>
             {
-                if (Details.IsEffectivelyVisible && (!Membership.IsVisible || model.InDetails))
+                if (!model.Typing && Details.IsEffectivelyVisible && (!Membership.IsVisible || model.InDetails))
                 {
                     Scroller.Focus();
                 }

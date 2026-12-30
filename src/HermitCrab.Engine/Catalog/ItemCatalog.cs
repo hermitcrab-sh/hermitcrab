@@ -250,7 +250,11 @@ public static class ItemCatalog
         var relevant = sources.Where(s => s.Supplies == (ItemKind.Package, backend)).ToList();
         var matching = relevant
             .SelectMany(s => s.Entries)
-            .Where(entry => !claimed.Contains(entry) && Matches(item with { Id = name }, entry))
+            // Several toolchain rows can share one [tools] array. Claim it once for
+            // catalog discovery but bind each of its requested versions for checking.
+            .Where(entry => (!claimed.Contains(entry) || backend == PackageBackend.Mise && item.Backend == PackageBackend.Mise &&
+                entry.Requested.Count > 1 && entry.Requested.Contains(item.Version, StringComparer.Ordinal))
+                && Matches(item with { Id = name }, entry))
             .ToList();
         claimed.UnionWith(matching);
 
@@ -282,6 +286,12 @@ public static class ItemCatalog
                 DiagnosticSeverity.Warning,
                 $"Toolchain `{item.Id}` asks for {runtime.Name} \"{item.Version}\" in {SpecLoader.FileName}, but mise's config asks for {string.Join(" and ", native.Requested.Select(r => $"\"{r}\""))}; mise installs what its config says.",
                 item.Location));
+        }
+
+        if (backend == PackageBackend.Mise && native.Requested.Count > 1 && item.Version is { } version &&
+            native.Requested.Contains(version, StringComparer.Ordinal) && item.Backend == PackageBackend.Mise)
+        {
+            native = native with { Requested = [version] };
         }
 
         var merged = item with { Backend = backend };

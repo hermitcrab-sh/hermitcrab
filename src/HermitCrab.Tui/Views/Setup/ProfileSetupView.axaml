@@ -1,0 +1,13 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="HermitCrab.Tui.Views.Setup.ProfileSetupView" Focusable="True">
+  <Grid Margin="1,0" RowDefinitions="Auto,*,Auto,Auto,Auto">
+    <TextBlock Name="Title" Foreground="{DynamicResource Hc.Accent200}" TextWrapping="Wrap" />
+    <ScrollViewer Grid.Row="1" Name="Body" Classes="pane" Theme="{DynamicResource HcPaneScroller}">
+      <TextBlock Name="Review" TextWrapping="Wrap" />
+    </ScrollViewer>
+    <TextBlock Grid.Row="2" Name="Message" TextWrapping="Wrap" />
+    <TextBox Grid.Row="3" Name="Input" IsVisible="False" />
+    <TextBlock Grid.Row="4" Name="Hints" Classes="muted" TextWrapping="Wrap" />
+  </Grid>
+</UserControl>

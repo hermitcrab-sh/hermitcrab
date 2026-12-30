@@ -35,6 +35,26 @@ public sealed class ProfilePreviewViewModelTests
         """;
 
     [TestMethod]
+    [DataRow("/linked/repo", "/linked", TargetOs.MacOS)]
+    [DataRow(@"\\host\share\repo", null, TargetOs.Windows)]
+    public async Task Legacy_sources_keep_their_paths_but_compositions_require_safe_local_directories(
+        string source, string? link, TargetOs os)
+    {
+        var path = source + (os == TargetOs.Windows ? "\\" : "/") + SpecLoader.FileName;
+        var fake = new FakeTransport().WithFile(path, "items: []");
+        fake.Target = fake.Target with { Os = os };
+        if (link is not null)
+        {
+            fake.WithLink(link);
+        }
+
+        (await ProfilePreviewViewModel.TryOpenAsync(fake, source)).Should().BeNull();
+        fake.WithFile(path, Yaml);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ProfilePreviewViewModel.TryOpenAsync(fake, source));
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
     public void Profile_details_show_one_merged_runtime_and_each_source_location()
     {
         const string yaml = """

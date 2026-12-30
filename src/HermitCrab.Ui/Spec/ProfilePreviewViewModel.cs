@@ -1,6 +1,8 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using HermitCrab.Engine.Processes;
+using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
+using HermitCrab.Ui.Status;
 using HermitCrab.Engine.Transport;
 using HermitCrab.Ui.Shell;
 
@@ -10,15 +12,18 @@ public enum SpecSection { Profiles, Groups, Files }
 
 public sealed record PreviewLine(string Text, bool Heading = false, bool Diagnostic = false);
 
-/// <summary>A read-only session. Only the initial read needs a transport. All navigation uses that snapshot.</summary>
+/// <summary>Browse a snapshot. Editing starts explicitly and changes only a draft until a reviewed save.</summary>
 public sealed partial class ProfilePreviewViewModel : ObservableObject, ISpecHost
 {
-    private readonly string _yaml;
+    private string _yaml;
+    private readonly string _source;
+    private ITransport? _transport;
     private readonly TargetInfo _target;
 
     internal ProfilePreviewViewModel(string source, string yaml, TargetInfo target)
     {
         _yaml = yaml;
+        _source = source;
         _target = target;
         Spec = new SpecViewModel(ToolText.Printable(source), yaml);
         Os = target.Os;
@@ -28,16 +33,44 @@ public sealed partial class ProfilePreviewViewModel : ObservableObject, ISpecHos
     public static async Task<ProfilePreviewViewModel?> TryOpenAsync(ITransport transport, string source, CancellationToken ct = default)
     {
         var target = await transport.DescribeAsync(ct);
-        var separator = target.Os == TargetOs.Windows ? '\\' : '/';
-        var path = $"{source.TrimEnd('/', '\\')}{separator}{SpecLoader.FileName}";
-        var yaml = await transport.ReadFileAsync(path, ct);
-        return yaml is not null && ProfileComposer.IsComposition(yaml) ? new(source, yaml, target) : null;
+        var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(transport, source, target.Os, openEditor: true, ct);
+        if (fresh)
+        {
+            return new(source, ProfileEditor.Blank, target) { _transport = transport, Fresh = true };
+        }
+
+        if (yaml is null || !ProfileComposer.IsComposition(yaml))
+        {
+            return null;
+        }
+
+        var model = new ProfilePreviewViewModel(source, yaml, target) { _transport = transport };
+        await model.RefreshMachineAsync(ct);
+        return model;
     }
 
-    public SpecViewModel Spec { get; }
+    public SpecViewModel Spec { get; private set; }
     public ProfilePreview Preview { get; private set; }
     public TargetOs Os { get; private set; }
-    public string Machine => ToolText.Printable($"{_target.Hostname} · {_target.Os}");
+    private AssignedProfile? _assigned;
+    private IReadOnlyList<string> _checks = [];
+    public LogViewModel History { get; } = new();
+    public string? ActiveProfile => _assigned?.Profile;
+    public string Machine => ToolText.Printable($"{_target.Hostname} · {_target.Os} · {ActiveProfile ?? "unassigned"}");
+
+    public async Task RefreshMachineAsync(CancellationToken ct = default)
+    {
+        _checks = [];
+        _assigned = _transport is null ? null : await MachineAssignment.ReadSnapshotAsync(_transport, _source, _yaml, ct);
+        OnPropertyChanged(nameof(Machine));
+    }
+
+    public void ReportMachineAction(string message, IReadOnlyList<string>? results = null)
+    {
+        _checks = results ?? [];
+        History.Append(message);
+        OnPropertyChanged(nameof(History));
+    }
     public Overlay Overlay => Overlay.None;
 
     [ObservableProperty]
@@ -77,19 +110,47 @@ public sealed partial class ProfilePreviewViewModel : ObservableObject, ISpecHos
 
     public IEnumerable<PreviewLine> Details()
     {
+        if (Fresh && !Editing)
+        {
+            yield return new("Create a profile", Heading: true);
+            yield return new(Spec.SourceDisplay);
+            yield return new("b Blank profile · s Sample groups");
+            yield return new("Review before saving. Nothing has been written.");
+            yield break;
+        }
+
         if (View == ShellView.Status)
         {
             yield return new($"Active machine · {Machine}", Heading: true);
-            yield return new("Active profile unchanged. No machine checks run in preview.");
+            yield return new($"Active profile unchanged · {ActiveProfile ?? "unassigned"}");
+            if (_assigned?.Problem is { } problem)
+            {
+                yield return new(problem, Diagnostic: true);
+            }
+            yield return new(_checks.Count == 0 ? "No machine checks run in preview." : "Last explicit check", Heading: true);
+            foreach (var result in _checks)
+            {
+                yield return new(result);
+            }
             yield return new($"Preview · {Preview.SelectedProfile ?? "none"} · {Os} · {Preview.Items.Count} effective items");
+            yield return new("p Profiles · g Groups · t Tasks · a Assign or check");
+            foreach (var item in _assigned?.Preview?.Items ?? [])
+            {
+                yield return new($"{item.Key} · {item.Value} · {string.Join(", ", item.Groups)} {item.Override}");
+            }
             yield break;
         }
 
         if (View == ShellView.Settings)
         {
-            yield return new("Read-only configuration", Heading: true);
+            yield return new($"Active · {ActiveProfile ?? "unassigned"}", Heading: true);
+            if (_assigned is { Profile: not null } active)
+            {
+                yield return new($"Local exclusions · {string.Join(", ", active.Excludes)}");
+                yield return new($"Local overrides · {active.Overrides}");
+            }
             yield return new(Spec.SourceDisplay);
-            yield return new("Machine preferences and profile assignment are unavailable during preview.");
+            yield return new("p Profiles · g Groups · a Assign or set up");
             yield break;
         }
 
@@ -102,7 +163,11 @@ public sealed partial class ProfilePreviewViewModel : ObservableObject, ISpecHos
 
             if (View == ShellView.Log)
             {
-                if (Preview.Diagnostics.Count == 0)
+                foreach (var line in History.Lines.Reverse())
+                {
+                    yield return new(line);
+                }
+                if (Preview.Diagnostics.Count == 0 && History.Lines.Count == 0)
                 {
                     yield return new("No preview diagnostics.");
                 }
@@ -152,12 +217,25 @@ public sealed partial class ProfilePreviewViewModel : ObservableObject, ISpecHos
         }
     }
 
-    /// <summary>False hands navigation to the focused scroller or file tree. There are no write commands.</summary>
+    /// <summary>False hands navigation or text entry to the focused control.</summary>
     public bool HandleKey(KeyPress key)
     {
         if (key.Ctrl)
         {
             return false;
+        }
+
+        try
+        {
+            if (EditorKey(key) is { } handled)
+            {
+                return handled;
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or KeyNotFoundException)
+        {
+            Notice = ex.Message;
+            return true;
         }
 
         switch (key.Char)
@@ -257,7 +335,7 @@ public sealed partial class ProfilePreviewViewModel : ObservableObject, ISpecHos
     private void Compose(string? name, TargetOs os)
     {
         Os = os;
-        Preview = ProfileComposer.Preview(_yaml, name, os);
+        Preview = ProfileComposer.Preview(_draft?.Yaml ?? _yaml, name, os);
         OnPropertyChanged(nameof(Preview));
     }
 }

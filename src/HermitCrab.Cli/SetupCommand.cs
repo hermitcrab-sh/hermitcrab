@@ -27,6 +27,12 @@ internal static class SetupCommand
         return await new SetupRun(transport, host).RunAsync(options);
     }
 
+    internal static async Task<int> ApplyProfileAsync(Workspace workspace, bool yes)
+    {
+        using var host = new ConsoleSetupHost(workspace.Context.Target.Os, banner: false, next: null);
+        return await new SetupRun(workspace.Context.Transport, host).MachineAsync(workspace, new SetupOptions(Yes: yes));
+    }
+
     /// <summary>Before the TUI: install what's missing of HermitCrab's own prerequisites, in this terminal where their
     /// installers can ask for a password, then, on a machine with no spec repo yet (at <paramref name="source"/>, or
     /// chezmoi's), ask whether to keep the setup on GitHub and sign in, until the person is signed in or says no. Says
@@ -84,6 +90,10 @@ internal static class SetupCommand
 
         var lead = run.Outcome?.Summary ?? (run.CleanupSummary is not null || code == SetupRun.Done
             ? "Nothing to set up." : "Setup stopped before applying anything.");
+        if (run.AppliedProfile is { } profile)
+        {
+            lead = $"Apply · {profile} · {lead}";
+        }
         return (run.CleanupSummary is { } cleanup ? $"{lead} {cleanup}" : lead, code == SetupRun.Done);
     }
 

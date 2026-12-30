@@ -1,0 +1,201 @@
+using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Tests;
+using HermitCrab.Engine.Setup;
+using HermitCrab.Engine.Transport;
+using HermitCrab.Ui.Shell;
+using HermitCrab.Ui.Spec;
+
+namespace HermitCrab.Ui.Tests;
+
+[TestClass]
+public sealed class ProfileEditorViewModelTests
+{
+    [TestMethod]
+    public async Task Local_package_choices_search_without_commands()
+    {
+        var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", ProfileEditor.Sample);
+        var model = (await ProfilePreviewViewModel.TryOpenAsync(fake, "/repo"))!;
+        model.HandleKey(KeyPress.Of('e'));
+        model.HandleKey(KeyPress.Of('a'));
+        model.HandleKey(KeyPress.Named(KeyName.Enter));
+        model.FormText = "/tailscale";
+        model.HandleKey(KeyPress.Named(KeyName.Enter));
+        model.Choices.Should().Contain(s => s.Contains("tailscale", StringComparison.OrdinalIgnoreCase));
+        model.HandleKey(KeyPress.Named(KeyName.Enter));
+        model.Preview.GroupItems["base"].Should().Contain(f => f.Key.StartsWith("apps.") && f.Key.Contains("tailscale", StringComparison.OrdinalIgnoreCase));
+        fake.Files.Values.Should().Equal(ProfileEditor.Sample);
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Files_edit_yaml_lines_in_draft_and_jump_from_generated_to_source()
+    {
+        const string output = ".hermitcrab/generated/personal/macos/Brewfile";
+        var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", ProfileEditor.Sample)
+            .WithFile("/repo/" + output, "brew 'git'");
+        var model = (await ProfilePreviewViewModel.TryOpenAsync(fake, "/repo"))!;
+        model.HandleKey(KeyPress.Of('f'));
+        var generated = model.Spec.Nodes.Single().Children.Single(n => n.Tag == "generated");
+        await model.Spec.SelectAsync(generated);
+        model.HandleKey(KeyPress.Named(KeyName.Enter));
+        model.HandleKey(KeyPress.Of('e'));
+        model.Section.Should().Be(SpecSection.Groups);
+        model.Group.Should().Be("base");
+        model.Notice.Should().Contain("cli.git");
+        model.HandleKey(KeyPress.Of('f'));
+        model.HandleKey(KeyPress.Named(KeyName.Enter));
+        for (var i = 0; i < 4; i++)
+        {
+            model.HandleKey(KeyPress.Named(KeyName.Down));
+        }
+
+        model.Spec.FirstItemLine.Should().Be(5);
+        model.HandleKey(KeyPress.Of('E'));
+        model.FormText = "    cli: [jq]";
+        model.HandleKey(KeyPress.Named(KeyName.Enter));
+        model.Preview.Items.Should().Contain(i => i.Key == "cli.jq");
+        model.Spec.Lines[4].IsChanged.Should().BeTrue();
+        model.HandleKey(KeyPress.Of('v'));
+        model.ReviewLines.Should().Contain(l => l.Text.Contains("+     cli: [jq]"));
+        fake.Files["/repo/hermitcrab.yaml"].Should().Be(ProfileEditor.Sample);
+        fake.Files["/repo/" + output].Should().Be("brew 'git'");
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Asset_save_protects_an_external_change()
+    {
+        const string yaml = "groups: {base: {dotfiles: [.gitconfig]}}\nprofiles: {p: {includes: [base]}}";
+        var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", yaml).WithFile("/repo/dot_gitconfig", "old");
+        var model = (await ProfilePreviewViewModel.TryOpenAsync(fake, "/repo"))!;
+        model.HandleKey(KeyPress.Of('f'));
+        await model.Spec.MoveAsync(1);
+        model.HandleKey(KeyPress.Named(KeyName.Enter));
+        model.HandleKey(KeyPress.Of('E'));
+        model.FormText = "replacement";
+        model.HandleKey(KeyPress.Named(KeyName.Enter));
+        fake.WithFile("/repo/dot_gitconfig", "external");
+        model.HandleKey(KeyPress.Of('s'));
+        model.Notice.Should().Contain("changed outside");
+        fake.Files["/repo/dot_gitconfig"].Should().Be("external");
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Generation_requires_distinct_review_and_consent()
+    {
+        const string path = "/repo/hermitcrab.yaml";
+        var fake = new FakeTransport().WithFile(path, ProfileEditor.Sample);
+        var model = (await ProfilePreviewViewModel.TryOpenAsync(fake, "/repo"))!;
+        var calls = 0;
+        var saves = 0;
+        model.ReviewOutputs = (transport, root, original, yaml) =>
+        {
+            calls++;
+            original.Should().Be(ProfileEditor.Sample);
+            return Task.FromResult(new ProfileOutputReview(["Generated changes\n- remove old selector"], async () =>
+            {
+                saves++;
+                await transport.WriteFileAsync(root + "/hermitcrab.yaml", yaml);
+            }));
+        };
+
+        foreach (var key in "e v")
+        {
+            model.HandleKey(KeyPress.Of(key));
+        }
+
+        calls.Should().Be(0);
+        model.HandleKey(KeyPress.Named(KeyName.Escape));
+        model.HandleKey(KeyPress.Of('V'));
+        calls.Should().Be(1);
+        model.ReviewLines.Should().Contain(l => l.Text == "Generated changes");
+        model.ReviewLines.Should().Contain(l => l.Diagnostic && l.Text == "- remove old selector");
+        model.HandleKey(KeyPress.Of('s'));
+        saves.Should().Be(0);
+        model.HandleKey(KeyPress.Of('G'));
+        saves.Should().Be(1);
+        model.Editing.Should().BeFalse();
+        fake.Files[path].Should().NotBe(ProfileEditor.Sample);
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Select_only_two_preset_choices_and_prevent_overlapping_library_slots()
+    {
+        var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", ProfileEditor.Sample);
+        var model = (await ProfilePreviewViewModel.TryOpenAsync(fake, "/repo"))!;
+        void Enter() => model.HandleKey(KeyPress.Named(KeyName.Enter));
+        void Select(int index)
+        {
+            index.Should().BeGreaterThanOrEqualTo(0);
+            model.HandleKey(KeyPress.Named(KeyName.Home));
+            for (var i = 0; i < index; i++)
+            {
+                model.HandleKey(KeyPress.Named(KeyName.Down));
+            }
+        }
+
+        void WindowsSettings()
+        {
+            model.HandleKey(KeyPress.Of('a'));
+            Select(model.Choices.ToList().IndexOf("Settings"));
+            Enter();
+            Select(0);
+            Enter();
+        }
+
+        model.HandleKey(KeyPress.Of('e'));
+        Enter();
+        WindowsSettings();
+        model.HandleKey(KeyPress.Named(KeyName.End));
+        Enter();
+        model.Choices.Should().OnlyContain(label => label.StartsWith("[ ]"));
+        var recommendations = WindowsRecommendations.TweakIds.ToList();
+        Select(recommendations.IndexOf("windows-file-extensions-shown"));
+        model.HandleKey(KeyPress.Of(' '));
+        var admin = TweakCatalog.LibraryFor(TargetOs.Windows).First(t => t.MachineSlot != null && recommendations.Contains(t.Id));
+        Select(recommendations.IndexOf(admin.Id));
+        model.HandleKey(KeyPress.Of(' '));
+        Enter();
+        var settings = model.Preview.GroupItems["base"].Where(f => f.Kind == ItemKind.Setting).ToList();
+        settings.Select(f => f.Key).Should().BeEquivalentTo(new[] { "settings.windows.show-file-extensions", "settings.windows." + admin.Id });
+        settings.Should().OnlyContain(f => f.Value == "true");
+        WindowsSettings();
+        Select(model.Choices.ToList().FindIndex(label => label.Contains("show-file-extensions = false")));
+        Enter();
+        model.Notice.Should().Contain("Already configured");
+        model.HandleKey(KeyPress.Named(KeyName.Escape));
+        model.HandleKey(KeyPress.Of('v'));
+        model.ReviewLines.Should().Contain(l => l.Text.Contains("Administrator approval") && l.Text.Contains(admin.Id));
+        fake.Files.Values.Should().Equal(ProfileEditor.Sample);
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Sample_draft_and_toolchain_picker_keep_the_default_among_selected_versions()
+    {
+        var fake = new FakeTransport().WithFolder("/repo");
+        var model = (await ProfilePreviewViewModel.TryOpenAsync(fake, "/repo"))!;
+        void Enter() => model.HandleKey(KeyPress.Named(KeyName.Enter));
+        model.HandleKey(KeyPress.Of('s'));
+        model.HandleKey(KeyPress.Of('j'));
+        Enter();
+        model.Choices.Should().ContainSingle().Which.Should().Contain("node");
+        Enter();
+        Enter();
+        Enter();
+        model.Typing.Should().BeTrue();
+        model.FormText = "20, 22";
+        Enter();
+        model.Choices.Should().Equal("No explicit default", "20", "22");
+        model.HandleKey(KeyPress.Named(KeyName.End));
+        Enter();
+        model.Choices.Single().Should().Contain("default 22");
+        model.HandleKey(KeyPress.Named(KeyName.Escape));
+        model.HandleKey(KeyPress.Of('v'));
+        model.ReviewLines.Should().Contain(l => l.Text.Contains("20, 22 via fnm"));
+        fake.Files.Should().BeEmpty();
+        fake.Calls.Should().BeEmpty();
+    }
+}
