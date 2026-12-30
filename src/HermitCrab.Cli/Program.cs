@@ -17,14 +17,39 @@ if (args is ["preview", .. var previewArgs])
 }
 
 var transport = new LocalTransport();
+switch (args)
+{
+    case ["assign", .. var rest]:
+        return await AssignCommand.RunAsync(transport, rest);
+    case ["tasks", .. var rest]:
+        return await ProfileTasksCommand.RunAsync(transport, rest);
+    case ["profile-lock", .. var rest]:
+        return await ProfileLockCommand.RunAsync(transport, rest);
+}
+
 // Both the terminal host and its TUI child reach this point before preferences or library updates.
 var composition = false;
-if (args is ["--source", var directory])
+var sourceIndex = Array.IndexOf(args, "--source");
+if (sourceIndex >= 0 && sourceIndex + 1 < args.Length)
 {
+    var directory = args[sourceIndex + 1];
     try
     {
-        var yaml = await transport.ReadFileAsync(Path.Combine(directory, SpecLoader.FileName));
+        var spec = Path.Combine(directory, SpecLoader.FileName);
+        if (await transport.GetPathKindAsync(spec) is PathKind.Link or PathKind.Directory ||
+            await transport.GetPathKindAsync(directory) is PathKind.Link or PathKind.File)
+        {
+            Console.Error.WriteLine(ToolText.Line($"Expected an ordinary file and directory at {spec}."));
+            return 2;
+        }
+
+        var yaml = await transport.ReadFileAsync(spec);
         composition = yaml is not null && ProfileComposer.IsComposition(yaml);
+        if (!composition && yaml is not null && SpecLoader.Parse(yaml, spec).Spec is null)
+        {
+            Console.Error.WriteLine(ToolText.Line($"Invalid {spec}. Use validate or preview to review the errors."));
+            return 2;
+        }
     }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
     {
@@ -140,6 +165,10 @@ switch (args)
                    hermitcrab 1password                       (check access or sign in without applying a repo)
                    hermitcrab status [--source DIR] [--json [--verbose]]
                    hermitcrab preview [--source DIR] [--profile NAME] [--os windows|macos|linux]
+                   hermitcrab assign [NAME] [--source DIR] [--clear] [--exclude KEY]... [--overrides YAML] [--save HASH]
+                   hermitcrab tasks [list] [--source DIR] [--profile NAME]
+                   hermitcrab tasks tick|untick manual.ID|wishes.ID [--source DIR]
+                   hermitcrab profile-lock [--source DIR] [--update] [--accept HASH]
                    hermitcrab prompt [--verbose]                (prints an audit prompt for an agent)
                    hermitcrab fix (ID... | --all) [--source DIR] [--dry-run] [--yes]
                    hermitcrab exclude (check | add | remove) FOLDER... [--backup | --search]   (macOS; Windows: --search only)
