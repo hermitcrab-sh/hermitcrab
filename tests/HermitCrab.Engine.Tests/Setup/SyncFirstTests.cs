@@ -119,7 +119,7 @@ public sealed class SyncFirstTests
     public async Task No_download_during_check_and_timeout_blocks_apply_until_setup_is_resumed()
     {
         var items = BuildCatalog([
-            new("cloud", ItemKind.Setting) { Stage = 20, Check = "signed-in", SyncRoot = "~/Cloud", SyncFirst = ["Settings", "Projects"], SetupWait = true },
+            new("cloud", ItemKind.Setting) { Stage = 20, SetupCheck = "signed-in", SyncRoot = "~/Cloud", SyncFirst = ["Settings", "Projects"], SetupWait = true },
         ]);
         var transport = new FakeTransport();
         var reads = new List<string>();

@@ -61,10 +61,7 @@ public sealed class WindowsFoldersScriptTests
                     return "";
                 }
                 template.Should().Contain("items.json").And.NotContain("include \"hermitcrab.yaml\"");
-                var data = plan.Files.Single(f => f.Path == $"{plan.OutputDirectory}/items.json");
-                var path = Path.Combine(dir.FullName, data.Path);
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                File.WriteAllText(path, data.Content);
+                ProfileGeneration.Write(plan);
                 if (windows)
                 {
                     template = template.Replace("{{ if eq .chezmoi.os \"windows\" -}}", "{{ if true -}}", StringComparison.Ordinal);

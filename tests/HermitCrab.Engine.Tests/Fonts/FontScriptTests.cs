@@ -100,8 +100,7 @@ public sealed class FontScriptTests
             return "";
         }
         template.Should().Contain("fonts.json").And.NotContain("hermitcrab.yaml");
-        var list = plan.Files.Single(f => f.Path == $"{plan.OutputDirectory}/fonts.json");
-        Write(list.Path, list.Content);
+        ProfileGeneration.Write(plan);
         var config = Path.Combine(_dir, "chezmoi.toml");
         File.WriteAllText(config, $"[data]\nprofile = \"{profile}\"\n");
         return Run(new ProcessStartInfo(chezmoi, ["--source", _dir, "--config", config,
