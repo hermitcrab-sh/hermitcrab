@@ -140,6 +140,11 @@ if command -v tmux >/dev/null; then
   }
   check_preview_startup "$example" 'Preview · personal'
   check_preview_startup "$work/broken" 'diagnostics'
+  mkdir "$work/compact" "$work/indented"
+  printf '%s\n' '{"groups":{"base":{}}' > "$work/compact/hermitcrab.yaml"
+  printf '%s\n' '{' '  "profiles": {"demo": {"includes": []}}' > "$work/indented/hermitcrab.yaml"
+  check_preview_startup "$work/compact" 'diagnostics'
+  check_preview_startup "$work/indented" 'diagnostics'
   diff -ru "$work/example-before" "$example"
 else
   echo "SKIP: tmux unavailable for the interactive startup check"

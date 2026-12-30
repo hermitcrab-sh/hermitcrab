@@ -2,6 +2,8 @@ using System.Text.RegularExpressions;
 using HermitCrab.Engine.Fonts;
 using HermitCrab.Engine.Toolchains;
 using HermitCrab.Engine.Transport;
+using YamlDotNet.Core;
+using YamlDotNet.Core.Events;
 using YamlDotNet.RepresentationModel;
 
 namespace HermitCrab.Engine.Spec;
@@ -39,9 +41,36 @@ public static class ProfileComposer
             return root.Children.Keys.Any(k => k is YamlScalarNode { Value: "groups" or "profiles" });
         }
 
-        // A broken value must not send a composition into machine setup. Only use an
-        // unindented key as a routing hint. Preview still reports the original YAML error.
-        return Regex.IsMatch(yaml, """(?m)^\uFEFF?(?:---[ \t]+|\{[ \t]*)?(?:groups|profiles|'groups'|'profiles'|"groups"|"profiles")[ \t]*:(?=[ \t\r\n]|$)""");
+        // A broken value can prevent the tree from loading. Read root keys before
+        // their values so block and flow mappings still route to preview diagnostics.
+        using var reader = new StringReader(yaml);
+        var parser = new Parser(reader);
+        try
+        {
+            if (!parser.TryConsume<StreamStart>(out _) || !parser.TryConsume<DocumentStart>(out _) ||
+                !parser.TryConsume<MappingStart>(out _))
+            {
+                return false;
+            }
+
+            while (parser.Current is not null and not MappingEnd)
+            {
+                if (parser.Current is Scalar { Value: "groups" or "profiles" })
+                {
+                    return true;
+                }
+
+                parser.SkipThisAndNestedEvents(); // key
+                parser.SkipThisAndNestedEvents(); // value
+            }
+        }
+        catch (Exception ex) when (ex is YamlException or InvalidOperationException)
+        {
+            // A malformed earlier value can stop parsing before the next block key.
+            return Regex.IsMatch(yaml, """(?m)^\uFEFF?(?:---[ \t]+)?(?:groups|profiles|'groups'|'profiles'|"groups"|"profiles")[ \t]*:(?=[ \t\r\n]|$)""");
+        }
+
+        return false;
     }
 
     public static ProfilePreview Preview(string yaml, string? profile, TargetOs os)

@@ -35,13 +35,21 @@ internal sealed class ProfileParser
     public static YamlMappingNode? Root(string yaml, List<SpecDiagnostic> diagnostics)
     {
         var stream = new YamlStream();
+        using var reader = new StringReader(yaml);
+        var scanner = new Scanner(reader);
         try
         {
-            stream.Load(new StringReader(yaml));
+            stream.Load(new Parser(scanner));
         }
         catch (YamlException ex)
         {
             diagnostics.Add(new(DiagnosticSeverity.Error, ex.GetBaseException().Message, At(ex.Start)));
+            return null;
+        }
+        catch (InvalidOperationException)
+        {
+            // YamlDotNet can throw this when a block key interrupts a flow sequence.
+            diagnostics.Add(new(DiagnosticSeverity.Error, "Invalid YAML syntax.", At(scanner.CurrentPosition)));
             return null;
         }
 
