@@ -1,9 +1,14 @@
 #:project ../../src/HermitCrab.Cli/HermitCrab.Cli.csproj
 #:project ../HermitCrab.Engine.Tests/HermitCrab.Engine.Tests.csproj
 #:property PublishAot=false
-// Legacy terminal handoffs must refuse a valid assigned composition before any command.
+// Run in a terminal for the reviewed check/apply path. In a pipe even a current review must refuse.
+// All commands use FakeTransport, including the simulated install.
 using System.Reflection;
+using HermitCrab.Engine;
+using HermitCrab.Engine.Fleet;
 using HermitCrab.Engine.Processes;
+using HermitCrab.Engine.Status;
+using HermitCrab.Ui.Status;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
@@ -15,8 +20,9 @@ var transport = (ITransport)Activator.CreateInstance(fake)!;
 var cli = Assembly.Load("hermitcrab");
 var mise = cli.GetType("HermitCrab.Cli.MiseCommand", true)!.GetMethod("RunForTuiAsync")!
     .CreateDelegate<Func<ITransport, string, bool, Task<(string, bool)>>>();
-var fix = cli.GetType("HermitCrab.Cli.FixCommand", true)!.GetMethod("RunForTuiAsync")!
-    .CreateDelegate<Func<ITransport, HandoffFix, bool, Task<(string, bool)>>>();
+var handoffType = cli.GetType("HermitCrab.Cli.Handoffs", true)!;
+var actions = (IHandoffs)Activator.CreateInstance(handoffType, transport, false)!;
+int ExitCode() => (int)handoffType.GetProperty("ExitCode")!.GetValue(actions)!;
 var setup = cli.GetType("HermitCrab.Cli.SetupCommand", true)!.GetMethod("SetUpForTuiAsync")!
     .CreateDelegate<Func<ITransport, string, bool, string?, Task<(string, bool)>>>();
 var prefs = Environment.GetEnvironmentVariable("HERMITCRAB_PREFS_DIR");
@@ -194,12 +200,11 @@ try
         }
 
         expect.Invoke(machine, [(Func<CommandRequest, bool>)(_ => true), (Func<CommandRequest, CliResult>)Run]);
-        var type = cli.GetType("HermitCrab.Cli.Handoffs", true)!;
-        var handoffs = Activator.CreateInstance(type, machine, false)!;
-        var review = type.GetMethod("ReviewPrerequisitesAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+        var handoffs = Activator.CreateInstance(handoffType, machine, false)!;
+        var review = handoffType.GetMethod("ReviewPrerequisitesAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
             .CreateDelegate<Func<ISetupHost, Task<string>>>(handoffs);
         var message = await review(host);
-        var code = (int)type.GetProperty("ExitCode")!.GetValue(handoffs)!;
+        var code = (int)handoffType.GetProperty("ExitCode")!.GetValue(handoffs)!;
         var question = os == TargetOs.Windows ? "Turn on WinGet configure now?" : "Install Homebrew now?";
         if (code != (ready ? 0 : 1) || message != (ready ? "Prerequisites reviewed." : "Some prerequisites are still missing.")
             || host.Questions.Count != 1 || !host.Questions.Single().StartsWith(question)
@@ -300,13 +305,15 @@ try
     }
 
     var (installMessage, miseInstalled) = await mise(transport, source, false);
-    var (fixMessage, fixedItems) = await fix(transport, new HandoffFix(source, ["git"]), false);
+    var (fixMessage, legacyResult) = await actions.FixAsync(new HandoffFix(source, ["git"]));
+    var fixedItems = ExitCode() == 0 || legacyResult is not null;
     var stale = reviewed.Review;
     if (active.Workspace.Composition!.Review == stale)
     {
         throw new Exception("Expected a new review after assignment.");
     }
-    var (_, staleFix) = await fix(transport, new HandoffFix(source, ["git"], stale), false);
+    var (_, staleResult) = await actions.FixAsync(new HandoffFix(source, ["git"], stale));
+    var staleFix = ExitCode() == 0 || staleResult is not null;
     var (_, missingSetup) = await setup(transport, source, false, null);
     var (_, staleSetup) = await setup(transport, source, false, stale);
     if (staleFix || missingSetup || staleSetup || miseInstalled || fixedItems || !installMessage.Contains("loaded") || !fixMessage.Contains("loaded") ||
@@ -315,6 +322,86 @@ try
         throw new Exception($"Unexpected handoff: {installMessage} / {fixMessage}");
     }
     Console.WriteLine("Legacy mise and fix handoffs refused the composition without executing commands.");
+
+    var token = active.Workspace.Composition.Review;
+    var request = new HandoffRequest(Fix: new HandoffFix(source, ["git"], token));
+    var loop = new HandoffLoop((_, _) => throw new Exception("Unexpected child launch."), actions, Console.Error);
+    var target = await transport.DescribeAsync();
+    var fleet = FleetFile.PathFor(source, target);
+    var snapshot = FleetFile.Serialize(new FleetState(FleetFile.NormalizeHost(target.Hostname))
+    {
+        CheckedAt = DateTimeOffset.UtcNow.AddHours(-1),
+        Results = new Dictionary<string, RecordedResult> { ["git"] = new(ItemState.Missing) },
+    });
+    await transport.WriteFileAsync(fleet, snapshot);
+    var checks = 0;
+    var applies = 0;
+    CliResult Package(CommandRequest command)
+    {
+        if (command.Arguments is ["bundle", "check", ..])
+        {
+            checks++;
+            return applies == 0
+                ? CliResult.Failed(CliFailure.ExitCode, "", "→ Formula git needs to be installed.", 1)
+                : CliResult.Success("");
+        }
+        if (command.Interactive && command.Arguments is [.., "apply"] && checks == 1)
+        {
+            applies++;
+            return CliResult.Success("");
+        }
+        throw new Exception($"Unexpected package command {command}");
+    }
+    expect.Invoke(transport, [(Func<CommandRequest, bool>)(c => c.Interactive || c.Arguments.Contains("bundle")),
+        (Func<CommandRequest, CliResult>)Package]);
+    if (Console.IsInputRedirected || Console.IsOutputRedirected)
+    {
+        var refused = await loop.HandOverAsync(source, request);
+        if (ExitCode() == 0 || refused.FixResult is not null || checks != 0 || applies != 0)
+        {
+            throw new Exception("A reviewed fix must still refuse redirected input or output.");
+        }
+        Console.WriteLine("Redirected fix refused. Run in a terminal to exercise check and apply.");
+        return;
+    }
+
+    var before = DateTimeOffset.UtcNow;
+    var input = Console.In;
+    TuiStart restart;
+    try
+    {
+        Console.SetIn(new StringReader("n\ny\ny\n"));
+        var declined = await loop.HandOverAsync(source, request);
+        if (ExitCode() == 0 || declined.FixResult is not null || checks != 0 || applies != 0)
+        {
+            throw new Exception("Declining the reviewed check must leave the machine alone.");
+        }
+        restart = await loop.HandOverAsync(source, request);
+    }
+    finally
+    {
+        Console.SetIn(input);
+    }
+    if (ExitCode() != 0 || checks != 2 || applies != 1 ||
+        restart.FixResult is not { Id: "git", State: ItemState.Ok } result ||
+        result.Review != token || result.At < before || result.At > DateTimeOffset.UtcNow)
+    {
+        throw new Exception($"Expected the post-apply check for git. {restart} checks={checks} applies={applies}");
+    }
+
+    var env = TuiHost.ChildEnvironment(restart, "request");
+    var takeResult = typeof(TuiHost).GetMethod("TakeFixResult", BindingFlags.NonPublic | BindingFlags.Static)!
+        .CreateDelegate<Func<Func<string, string?>, ReviewedFixResult?>>();
+    var returned = takeResult(key => env.Remove(key, out var value) ? value : null);
+    var editor = await Workspace.LoadForEditingAsync(transport, source, yaml, "personal");
+    var status = new StatusViewModel(editor.Workspace!, ImmediateDispatcher.Instance, TimeProvider.System);
+    await status.OpenCompositionAsync(false, null, CancellationToken.None, returned);
+    if (status.Items.Single().Result?.State != ItemState.Ok || checks != 2 || applies != 1 ||
+        await transport.ReadFileAsync(fleet) != snapshot)
+    {
+        throw new Exception("The restarted Status must show the verified result without replay or a partial fleet write.");
+    }
+    Console.WriteLine("Reviewed fix returned the verified state through the child environment to Status.");
 }
 finally
 {

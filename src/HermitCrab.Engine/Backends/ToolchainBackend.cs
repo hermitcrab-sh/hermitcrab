@@ -253,7 +253,8 @@ public sealed class ToolchainBackend : IBackend
         // With mise off we cannot distinguish its shared SDK root from dotnet-install.
         // Keep checking the chosen installer, but never suggest removing this ambiguous copy.
         var shared = miseDisabled && runtime.Id == "dotnet"
-            ? runtime.Installer(ToolchainInstaller.Official, target.Os, "user") : null;
+            // The Windows user install is discoverable only, so it has no selectable installer.
+            ? runtime.Installs.FirstOrDefault(i => i.RunsOn(target.Os) && i.Variant == "user") : null;
         bool InSharedRoot(string path) => shared?.Paths.Any(p => Within(path, RuntimeCatalog.Expand(p, target), target)) == true;
         bool UnderMise(string path) => miseRoots.Any(root => Within(path, root, target));
 
