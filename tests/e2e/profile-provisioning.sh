@@ -45,6 +45,19 @@ for directory in source/../legacy linked; do
   run_cli 2 status --source "$directory"
   grep -q 'hermitcrab.yaml:.*gadget' err
 done
+# Only editor startup rejects fresh directories behind a linked ancestor.
+mkdir -p legacy/empty legacy/git-only/.git bin offline-prefs
+printf '{"status":{"libraryUpdates":false}}\n' > offline-prefs/preferences.json
+printf '#!/bin/sh\nexit 0\n' > bin/chezmoi
+printf '#!/bin/sh\nexit 1\n' > bin/git
+chmod +x bin/chezmoi bin/git
+for directory in linked/empty linked/git-only; do
+  PATH="$work/bin:$PATH" HERMITCRAB_PREFS_DIR="$work/offline-prefs" run_cli 2 --source "$directory"
+  grep -q 'without links' err
+  PATH="$work/bin:$PATH" HERMITCRAB_PREFS_DIR="$work/offline-prefs" run_cli 0 status --source "$directory" --json
+  grep -q 'No hermitcrab.yaml' out
+  grep -Fq '"items": []' out
+done
 ln -s source linked-composition
 run_cli 2 status --source linked-composition
 grep -q 'without links' err
