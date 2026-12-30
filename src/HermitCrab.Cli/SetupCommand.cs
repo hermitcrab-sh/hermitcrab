@@ -49,18 +49,6 @@ internal static class SetupCommand
         }
     }
 
-    public static async Task<bool> ReviewPrerequisitesAsync(ITransport transport, bool waitForEnter)
-    {
-        var target = await transport.DescribeAsync();
-        using var host = new ConsoleSetupHost(target.Os, banner: false, next: null);
-        var ready = await PrepareTuiAsync(transport, host, null, prerequisitesOnly: true);
-        if (waitForEnter)
-        {
-            host.Pause("Press ↵ to return to Settings.");
-        }
-        return ready;
-    }
-
     internal static async Task<bool> PrepareTuiAsync(ITransport transport, ISetupHost host, string? source, bool prerequisitesOnly)
     {
         var run = new SetupRun(transport, host);
@@ -210,7 +198,7 @@ internal static class SetupCommand
     /// <see cref="PrerequisiteScreen"/>, whose installers' output goes to a <see cref="SetupLog"/>. What it says and asks
     /// is wrapped between words at the terminal's width (<see cref="TerminalLook.Wrap"/>), and left whole when piped; a
     /// command or a shell profile's line (<see cref="ISetupHost.SayWhole"/>) is never wrapped.</summary>
-    private sealed class ConsoleSetupHost : ISetupHost, IDisposable
+    internal sealed class ConsoleSetupHost : ISetupHost, IDisposable
     {
         private readonly TerminalLook _look = TerminalLook.Detect();
 

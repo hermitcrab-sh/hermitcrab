@@ -145,6 +145,76 @@ try
         }
         Console.WriteLine($"Fake reset, ordinary startup, accept={accept}, child and saved YAML passed.");
     }
+    async Task CheckSettingsReview(TargetOs os, bool accept, bool installSucceeds, bool ready)
+    {
+        var machine = (ITransport)Activator.CreateInstance(fake)!;
+        if (os == TargetOs.Windows)
+        {
+            fake.GetProperty("Target")!.SetValue(machine, (await machine.DescribeAsync()) with { Os = os });
+        }
+        var host = new Prompt(accept);
+        var probes = 0;
+        var installs = 0;
+        CliResult Run(CommandRequest c)
+        {
+            if (c.Arguments is ["--version"])
+            {
+                if (c.Executable == "git")
+                {
+                    probes++;
+                }
+                return c.Executable is "git" or "chezmoi" or "winget" || installs > 0 && installSucceeds
+                    ? CliResult.Success("2.0") : absent;
+            }
+            if (c.Arguments is ["configure", "list", ..])
+            {
+                return CliResult.Failed(CliFailure.ExitCode, "", "Extended features are not enabled.", Prerequisites.WingetPackageIsStub);
+            }
+            if (c.Arguments is ["-p"])
+            {
+                return CliResult.Success("/Library/Developer/CommandLineTools");
+            }
+            if (c.Arguments is ["--prefix"] or ["-s"])
+            {
+                return absent;
+            }
+            if (accept && host.Questions.Count == 1)
+            {
+                if (c.Arguments is ["-v"] && c.Executable == "sudo")
+                {
+                    return CliResult.Success("");
+                }
+                if (c.Arguments is ["-c", Prerequisites.HomebrewInstaller])
+                {
+                    installs++;
+                    return installSucceeds ? CliResult.Success("") : CliResult.Failed(CliFailure.ExitCode, "", "failed", 1);
+                }
+            }
+            throw new Exception($"Unexpected Settings command {c}");
+        }
+
+        expect.Invoke(machine, [(Func<CommandRequest, bool>)(_ => true), (Func<CommandRequest, CliResult>)Run]);
+        var type = cli.GetType("HermitCrab.Cli.Handoffs", true)!;
+        var handoffs = Activator.CreateInstance(type, machine, false)!;
+        var review = type.GetMethod("ReviewPrerequisitesAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .CreateDelegate<Func<ISetupHost, Task<string>>>(handoffs);
+        var message = await review(host);
+        var code = (int)type.GetProperty("ExitCode")!.GetValue(handoffs)!;
+        var question = os == TargetOs.Windows ? "Turn on WinGet configure now?" : "Install Homebrew now?";
+        if (code != (ready ? 0 : 1) || message != (ready ? "Prerequisites reviewed." : "Some prerequisites are still missing.")
+            || host.Questions.Count != 1 || !host.Questions.Single().StartsWith(question)
+            || installs != (accept ? 1 : 0) || probes != (accept ? 2 : 1))
+        {
+            throw new Exception($"Settings {os}, accept={accept}, installSucceeds={installSucceeds}: {message} exit={code} installs={installs} probes={probes}");
+        }
+    }
+
+    await CheckSettingsReview(TargetOs.MacOS, accept: false, installSucceeds: false, ready: false);
+    await CheckSettingsReview(TargetOs.MacOS, accept: true, installSucceeds: false, ready: false);
+    await CheckSettingsReview(TargetOs.MacOS, accept: true, installSucceeds: true, ready: true);
+    await CheckSettingsReview(TargetOs.Windows, accept: false, installSucceeds: false, ready: true);
+    Console.WriteLine("Settings review passed for Homebrew declined, failed and installed, and optional WinGet configure declined.");
+
     var linked = Path.Combine(source, "linked");
     var missing = Path.Combine(linked, "missing");
     fake.GetMethod("WithLink")!.Invoke(transport, [linked]);
