@@ -40,14 +40,14 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^(apps|cli|toolchains|fonts|dotfiles|folders|manual|wishes|settings\\.(windows|macos|linux))\\.\\S.*$",
-            "examples": ["apps.chrome", "toolchains.node-22", "settings.windows.advertising-id", "dotfiles..gitconfig"]
+            "pattern": "^(toolchains\\.(node|python|dotnet|go|rust)|(apps|cli|fonts|dotfiles|folders|manual|wishes|settings\\.(windows|macos|linux))\\.\\S.*)$",
+            "examples": ["apps.chrome", "toolchains.node", "settings.windows.advertising-id", "dotfiles..gitconfig"]
           }
         },
         "overrides": {
           "description": "Choose values for this profile only, using the same sections as a group.",
           "allOf": [{ "$ref": "#/definitions/group" }],
-          "examples": [{ "toolchains": { "node": { "version": "22", "via": "fnm" } } }]
+          "examples": [{ "toolchains": { "node": { "via": "fnm", "versions": ["22"] } } }]
         }
       }
     },
@@ -68,49 +68,35 @@
           "examples": [["git", "ripgrep", "jq"]]
         },
         "toolchains": {
-          "description": "Use a runtime name or give each install a stable ID and specify runtime. Overrides replace the whole entry by ID. After exclusions and overrides, HC requires one installer per runtime across all IDs.",
+          "description": "List each runtime once. HC merges versions across groups using one installer. A profile override replaces the whole runtime.",
           "type": "object",
-          "propertyNames": { "$ref": "#/definitions/text" },
+          "additionalProperties": false,
           "properties": {
             "node": {
-              "description": "Node.js via fnm or mise on all targets. The official installer is macOS only.",
-              "allOf": [{ "$ref": "#/definitions/node" }],
-              "examples": [{ "version": "24", "via": "fnm" }]
+              "description": "Use fnm or mise on any target. The official installer requires macOS.",
+              "allOf": [{ "$ref": "#/definitions/toolchain" }]
             },
             "python": {
-              "description": "Python via mise on all targets. The official installer supports Windows and macOS.",
-              "allOf": [{ "$ref": "#/definitions/toolchain" }],
-              "properties": { "runtime": { "const": "python" } },
-              "examples": [{ "version": "3.14", "via": "mise" }]
+              "description": "Use mise on any target. Official Python requires Windows or macOS.",
+              "allOf": [{ "$ref": "#/definitions/managedOrOfficial" }]
             },
             "dotnet": {
-              "description": ".NET SDK version and installer. For WinGet, use the major version.",
-              "allOf": [{ "$ref": "#/definitions/toolchain" }],
-              "properties": { "runtime": { "const": "dotnet" } },
-              "examples": [{ "version": "10", "via": "official" }]
+              "description": "Use major versions for WinGet. Official .NET supports side-by-side SDKs.",
+              "allOf": [{ "$ref": "#/definitions/managedOrOfficial" }]
             },
             "go": {
-              "description": "Choose one official Go release line (1.27) or exact version (1.27.1) per profile, or use mise for multiple versions.",
-              "allOf": [{ "$ref": "#/definitions/toolchain" }, { "$ref": "#/definitions/officialGo" }],
-              "properties": { "runtime": { "const": "go" } }
+              "description": "HC allows one effective official Go release line or exact version. Use mise for multiple versions.",
+              "allOf": [{ "$ref": "#/definitions/managedOrOfficial" }, { "$ref": "#/definitions/officialGo" }]
             },
             "rust": {
-              "description": "HC checks the combined profile after exclusions and overrides. Select at most one official Rust version across all groups. On Windows, the official installer supports stable only.",
-              "allOf": [{ "$ref": "#/definitions/toolchain" }],
-              "properties": { "runtime": { "const": "rust" } }
+              "description": "HC allows one effective official Rust version and requires stable on Windows. Use mise for multiple versions.",
+              "allOf": [{ "$ref": "#/definitions/managedOrOfficial" }]
             }
           },
-          "additionalProperties": {
-            "description": "A custom ID requires a runtime, version and installer.",
-            "type": "object",
-            "required": ["runtime"],
-            "if": { "properties": { "runtime": { "const": "go" } } },
-            "then": { "$ref": "#/definitions/officialGo" },
-            "oneOf": [{ "$ref": "#/definitions/node" }, { "$ref": "#/definitions/toolchain" }]
-          },
           "examples": [{
-            "node-22": { "runtime": "node", "version": "22", "via": "fnm" },
-            "node-24": { "runtime": "node", "version": "24", "via": "fnm", "default": true }
+            "node": { "via": "fnm", "versions": ["22", "24"], "default": "24" },
+            "python": { "via": "mise", "versions": ["3.13", "3.14"], "default": "3.14" },
+            "dotnet": { "via": "official", "versions": ["9", "10"] }
           }]
         },
         "fonts": {
@@ -219,51 +205,34 @@
       "if": { "properties": { "via": { "const": "official" } } },
       "then": {
         "properties": {
-          "version": { "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$" }
+          "versions": { "items": { "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$" } }
         }
       }
     },
-    "defaultVersion": {
-      "description": "For mise or fnm only. A sole version is the default. With multiple versions of the same runtime, mark exactly one true. Generated mise config lists the default first, then the rest in stable ID order.",
-      "type": "boolean"
-    },
-    "node": {
-      "type": "object",
-      "required": ["version", "via"],
-      "additionalProperties": false,
-      "properties": {
-        "runtime": {
-          "description": "Required for custom IDs. The node key implies this runtime.",
-          "const": "node"
-        },
-        "version": { "$ref": "#/definitions/version" },
-        "via": {
-          "description": "Use fnm or mise on Windows, macOS or Linux. Use official on macOS only.",
-          "enum": ["fnm", "mise", "official"]
-        },
-        "default": { "$ref": "#/definitions/defaultVersion" }
-      },
-      "if": { "required": ["default"] },
-      "then": { "properties": { "via": { "enum": ["fnm", "mise"] } } }
+    "managedOrOfficial": {
+      "allOf": [{ "$ref": "#/definitions/toolchain" }],
+      "properties": { "via": { "enum": ["mise", "official"] } }
     },
     "toolchain": {
       "type": "object",
-      "required": ["version", "via"],
+      "required": ["via", "versions"],
       "additionalProperties": false,
       "properties": {
-        "runtime": {
-          "description": "Required for custom IDs. A runtime key implies its own name.",
-          "enum": ["python", "dotnet", "go", "rust"]
+        "via": { "enum": ["fnm", "mise", "official"] },
+        "versions": {
+          "description": "One or more distinct version strings. Quote numeric versions.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/version" }
         },
-        "version": { "$ref": "#/definitions/version" },
-        "via": {
-          "description": "Use mise or the runtime's official installer. Official Python requires Windows or macOS. HC allows only one official Rust version per profile, and only stable on Windows.",
-          "enum": ["mise", "official"]
-        },
-        "default": { "$ref": "#/definitions/defaultVersion" }
+        "default": {
+          "description": "For fnm or mise, name a version in this list. HC requires exactly one distinct default for multiple effective versions. A sole effective version is implicit.",
+          "allOf": [{ "$ref": "#/definitions/version" }]
+        }
       },
       "if": { "required": ["default"] },
-      "then": { "properties": { "via": { "const": "mise" } } }
+      "then": { "properties": { "via": { "enum": ["fnm", "mise"] } } }
     },
     "setting": {
       "description": "Choose a value or reference custom scripts. Preview never runs the scripts.",

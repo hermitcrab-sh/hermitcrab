@@ -25,6 +25,9 @@ internal sealed class ProfileParser
         ["wishes"] = ItemKind.Wish,
     };
 
+    private static readonly Dictionary<string, ToolchainInstaller> Installers =
+        Enum.GetValues<ToolchainInstaller>().ToDictionary(RuntimeCatalog.ViaName, StringComparer.Ordinal);
+
     private static readonly Dictionary<string, TargetOs> Platforms =
         Enum.GetValues<TargetOs>().ToDictionary(RuntimeCatalog.OsName, StringComparer.Ordinal);
 
@@ -142,6 +145,12 @@ internal sealed class ProfileParser
                     continue;
                 }
 
+                if (parts[0] == "toolchains" && (parts.Length != 2 || RuntimeCatalog.Find(parts[1]) is null))
+                {
+                    Error($"Unknown toolchain exclusion `{key}`. Use a runtime such as `toolchains.node`.", location);
+                    continue;
+                }
+
                 if (excludes.Add(key) && declared is not null && !declared.Contains(key))
                 {
                     Diagnostics.Add(new(DiagnosticSeverity.Warning,
@@ -217,80 +226,77 @@ internal sealed class ProfileParser
         return entries;
     }
 
-    private Choice? Toolchain(string id, YamlNode node, SourceLocation location)
+    private ToolchainChoice? Toolchain(string id, YamlNode node, SourceLocation location)
     {
-        var fields = Fields(node, $"toolchains.{id}", "runtime", "version", "via", "default");
-        var version = Required(fields, node, "version");
-        var via = Required(fields, node, "via");
         var runtime = RuntimeCatalog.Find(id);
-        if (fields.TryGetValue("runtime", out var runtimeNode))
+        if (runtime is null)
         {
-            if (Text(runtimeNode, "runtime") is not { } runtimeName)
-            {
-                return null;
-            }
-
-            if (runtime is not null && runtime.Id != runtimeName)
-            {
-                Error($"`toolchains.{id}.runtime` must match `{id}`.", At(runtimeNode.Start));
-                return null;
-            }
-
-            runtime = RuntimeCatalog.Find(runtimeName);
-            if (runtime is null)
-            {
-                Error($"Unknown runtime `{runtimeName}`.", At(runtimeNode.Start));
-                return null;
-            }
-        }
-        else if (runtime is null)
-        {
-            Error($"`toolchains.{id}` needs a `runtime`.", location);
+            Error($"Unknown toolchain runtime `{id}`.", location);
             return null;
         }
 
-        if (version is null || Text(version, $"toolchains.{id}.version (quote numeric versions)") is not { } value ||
-            via is null || Text(via, "via") is not { } installer)
+        var path = $"toolchains.{id}";
+        var errors = Diagnostics.Count;
+        var fields = Fields(node, path, "via", "versions", "default");
+        var via = Required(fields, node, "via");
+        var list = Required(fields, node, "versions");
+        if (via is null || list is null || Text(via, $"{path}.via") is not { } installer)
         {
             return null;
         }
 
-        // Match the toolchain spelling accepted by SpecLoader without loading a machine spec.
-        if (!Regex.IsMatch(value, @"^[A-Za-z0-9][A-Za-z0-9._-]*\z"))
+        if (!Installers.TryGetValue(installer, out var method) || !runtime.Offers(method))
         {
-            Error($"Invalid version for {id}. Use letters, digits, dots, dashes and underscores.", At(version.Start));
+            Error($"Unsupported installer `{installer}` for `{id}`.", At(via.Start));
             return null;
         }
 
-        if (runtime.Id == "go" && installer == "official" && !Regex.IsMatch(value, @"^[0-9]+\.[0-9]+(\.[0-9]+)?\z"))
+        if (list is YamlSequenceNode { Children.Count: 0 })
         {
-            Error($"Official Go needs a release line or exact version for {id}, such as \"1.27\" or \"1.27.1\".", At(version.Start));
+            Error($"`{path}.versions` must contain at least one version.", At(list.Start));
             return null;
         }
 
-        var isDefault = false;
-        if (fields.TryGetValue("default", out var flag))
+        var versions = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (version, at) in Strings(list, $"{path}.versions (quote numeric versions)"))
         {
-            if (installer is not ("fnm" or "mise") || !IsPlain(flag) || flag is not YamlScalarNode { Value: { } boolean } ||
-                ScalarTypeOf(boolean) != ScalarType.Boolean)
+            if (!seen.Add(version))
             {
-                Error("`default` must be a boolean and is only available for fnm or mise.", At(flag.Start));
-                return null;
+                Error($"Duplicate version `{version}` in `{path}.versions`.", at);
             }
-
-            isDefault = bool.Parse(boolean);
+            else if (!Regex.IsMatch(version, @"^[A-Za-z0-9][A-Za-z0-9._-]*\z"))
+            {
+                Error($"Invalid version for {id}. Use letters, digits, dots, dashes and underscores.", at);
+            }
+            else if (id == "go" && method == ToolchainInstaller.Official && !Regex.IsMatch(version, @"^[0-9]+\.[0-9]+(\.[0-9]+)?\z"))
+            {
+                Error("Official Go needs a release line or exact version, such as \"1.27\" or \"1.27.1\".", at);
+            }
+            else
+            {
+                versions.Add(version);
+            }
         }
 
-        foreach (var candidate in Enum.GetValues<ToolchainInstaller>())
+        string? preferred = null;
+        if (fields.TryGetValue("default", out var selection))
         {
-            if (RuntimeCatalog.ViaName(candidate) == installer && runtime.Offers(candidate))
+            if (method == ToolchainInstaller.Official)
             {
-                return new ToolchainChoice(runtime.Id, value, candidate, isDefault);
+                Error($"`{path}.default` is only available for fnm or mise.", At(selection.Start));
+            }
+            else if (Text(selection, $"{path}.default") is { } value)
+            {
+                preferred = value;
+                if (!seen.Contains(value))
+                {
+                    Error($"`{path}.default` must match a version in this declaration.", At(selection.Start));
+                }
             }
         }
 
-        Error($"Unsupported installer `{installer}` for `{id}`.", At(via.Start));
-        return null;
+        return Diagnostics.Count == errors ? new(runtime, method, versions, preferred) : null;
     }
 
     private void Settings(List<Request> entries, string platform, YamlNode node, SourceLocation location)

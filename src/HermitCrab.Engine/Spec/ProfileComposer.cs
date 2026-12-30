@@ -44,8 +44,9 @@ public static class ProfileComposer
         // A lexical error can hide the opening flow key, or a stray indent can
         // end the mapping before a later block key. Only use hints for failed trees.
         const string key = """(?:groups|profiles|'groups'|'profiles'|"groups"|"profiles")[ \t]*:""";
+        const string trivia = @"(?:\s|#[^\r\n]*[\r\n])*";
         return HasCompositionKeyEvent(yaml) ||
-            Regex.IsMatch(yaml, @"\A\uFEFF?\s*(?:---\s+)?\{\s*" + key) ||
+            Regex.IsMatch(yaml, @"\A\uFEFF?" + trivia + @"(?:---(?=\s)" + trivia + @")?\{\s*" + key) ||
             Regex.IsMatch(yaml, @"(?m)^\uFEFF?(?:---[ \t]+)?" + key + @"(?=[ \t\r\n]|$)");
     }
 
@@ -120,7 +121,6 @@ public static class ProfileComposer
             .ToLookup(x => x.Item.Key, StringComparer.Ordinal);
         var overrides = profile.Overrides.Where(r => r.AppliesTo(os)).ToLookup(r => r.Key, StringComparer.Ordinal);
         var items = new List<ProfileEntry>();
-        var tools = new List<ResolvedTool>();
         foreach (var key in requests.Select(g => g.Key).Union(overrides.Select(g => g.Key)).Order(StringComparer.Ordinal))
         {
             var replacement = overrides[key].FirstOrDefault();
@@ -135,27 +135,22 @@ public static class ProfileComposer
             }
 
             var sources = requests[key].DistinctBy(x => x.Group, StringComparer.Ordinal).ToList();
-            if (replacement is null && sources.Select(x => x.Item.Choice).Distinct().Skip(1).Any())
+            var effective = replacement ?? sources[0].Item;
+            var display = effective.Choice.Display;
+            if (effective.Kind == ItemKind.Toolchain)
+            {
+                if (ResolveToolchain(spec, name, key, sources, replacement, os) is not { } resolved)
+                {
+                    continue;
+                }
+
+                display = resolved;
+            }
+            else if (replacement is null && sources.Select(x => x.Item.Choice).Distinct().Skip(1).Any())
             {
                 var choices = string.Join(", ", sources.Select(x => $"{x.Group} ({x.Item.Location}) = {x.Item.Choice.Display}"));
                 spec.Error($"Conflicting choices for `{key}`: {choices}. Exclude it or override it in `{name}`.", sources[0].Item.Location);
                 continue;
-            }
-
-            var effective = replacement ?? sources[0].Item;
-            if (effective.Choice is ToolchainChoice tool)
-            {
-                var installer = RuntimeCatalog.Find(tool.Runtime)?.Installer(tool.Via, os);
-                if (installer is null || !installer.Takes(tool.Version))
-                {
-                    spec.Error($"`{key}` {tool.Display} is unavailable on {RuntimeCatalog.DisplayOs(os)}.", effective.Location);
-                    continue;
-                }
-
-                var origin = replacement is null
-                    ? string.Join(", ", sources.Select(x => $"{x.Group} ({x.Item.Location})"))
-                    : $"profile {name} override ({replacement.Location})";
-                tools.Add(new(items.Count, tool, effective.Location, $"{key} = {tool.Display} from {origin}"));
             }
 
             var locations = sources.Select(x => x.Item.Location).ToList();
@@ -167,58 +162,57 @@ public static class ProfileComposer
                 explanation = $"{name} sets {replacement.Choice.Display}" + (sources.Count == 0 ? "" : $" instead of {inherited}");
             }
 
-            items.Add(new ProfileEntry(key, effective.Kind, effective.Choice.Display,
+            items.Add(new ProfileEntry(key, effective.Kind, display,
                 [.. sources.Select(x => x.Group)], explanation) { Locations = locations });
         }
 
-        CheckToolchains(spec, tools, items);
         return items;
     }
 
-    private sealed record ResolvedTool(int Index, ToolchainChoice Tool, SourceLocation Location, string Description);
-
-    private static void CheckToolchains(ProfileParser spec, List<ResolvedTool> tools, List<ProfileEntry> items)
+    private static string? ResolveToolchain(ProfileParser spec, string profile, string key,
+        List<(string Group, Request Item)> sources, Request? replacement, TargetOs os)
     {
-        foreach (var runtime in tools.GroupBy(t => t.Tool.Runtime, StringComparer.Ordinal))
+        // Overrides replace the entire runtime, even when the inherited installers disagree.
+        var effective = replacement is null ? sources : [($"profile {profile} override", replacement)];
+        var choices = effective.Select(x => (ToolchainChoice)x.Item.Choice).ToList();
+        var first = choices[0];
+        var via = first.Via;
+        var runtime = first.Runtime;
+
+        string? Conflict(string reason)
         {
-            var first = runtime.First();
-            var via = first.Tool.Via;
-            if (runtime.Any(t => t.Tool.Via != via))
-            {
-                var choices = string.Join(", ", runtime.Select(t => t.Description));
-                spec.Error($"Conflicting installers for `{runtime.Key}`. Choose one installer: {choices}.", first.Location);
-                continue;
-            }
-
-            var versions = runtime.GroupBy(t => t.Tool.Version, StringComparer.Ordinal).ToList();
-            foreach (var duplicate in versions.Where(g => g.Count() > 1))
-            {
-                var ids = string.Join(", ", duplicate.Select(t => t.Description));
-                spec.Error($"Duplicate installation under different IDs: {ids}.", duplicate.First().Location);
-            }
-
-            if (runtime.Key is "rust" or "go" && via == ToolchainInstaller.Official && versions.Count > 1)
-            {
-                var ids = string.Join(", ", runtime.Select(t => t.Description));
-                spec.Error($"Only one official {RuntimeCatalog.Find(runtime.Key)!.Name} version can be selected. Exclude or override one of these entries: {ids}.", first.Location);
-            }
-
-            if (via == ToolchainInstaller.Official || versions.Count != runtime.Count())
-            {
-                continue;
-            }
-
-            if (versions.Count == 1 && !first.Tool.Default)
-            {
-                var item = items[first.Index];
-                items[first.Index] = item with { Value = $"{item.Value} (implicit default)" };
-            }
-            else if (versions.Count > 1 && runtime.Count(t => t.Tool.Default) != 1)
-            {
-                var ids = string.Join(", ", runtime.Select(t => t.Description));
-                spec.Error($"Multiple {runtime.Key} versions via {RuntimeCatalog.ViaName(via)} require exactly one `default: true`: {ids}.", first.Location);
-            }
+            var origins = string.Join(", ", effective.Select(x => $"{x.Group} ({x.Item.Location}) = {x.Item.Choice.Display}"));
+            spec.Error($"{reason} for `{key}`: {origins}.", effective[0].Item.Location);
+            return null;
         }
+
+        if (choices.Any(c => c.Via != via))
+        {
+            return Conflict("Conflicting installers");
+        }
+
+        var versions = choices.SelectMany(c => c.Versions).Distinct(StringComparer.Ordinal).ToList();
+        var installer = runtime.Installer(via, os);
+        if (installer is null || versions.Any(version => !installer.Takes(version)))
+        {
+            return Conflict($"Selection unavailable on {RuntimeCatalog.DisplayOs(os)}");
+        }
+
+        if (via == ToolchainInstaller.Official && runtime.Id is "rust" or "go" && versions.Count > 1)
+        {
+            return Conflict($"Only one official {runtime.Name} version can be selected");
+        }
+
+        var defaults = choices.Select(c => c.Default).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
+        if (via != ToolchainInstaller.Official && versions.Count > 1 && defaults.Count != 1)
+        {
+            return Conflict($"Multiple versions via {RuntimeCatalog.ViaName(via)} require exactly one distinct `default`");
+        }
+
+        var merged = new ToolchainChoice(runtime, via, versions, defaults.SingleOrDefault());
+        return via != ToolchainInstaller.Official && merged.Default is null
+            ? $"{merged.Display} (implicit default {versions[0]})"
+            : merged.Display;
     }
 
     internal sealed record Definition(IReadOnlyList<string> Includes, HashSet<string> Excludes, List<Request> Overrides);
@@ -233,8 +227,8 @@ public static class ProfileComposer
     // Keep typed choices for equality. Arbitrary script names can contain the display separators.
     internal record Choice(string Display);
 
-    internal sealed record ToolchainChoice(string Runtime, string Version, ToolchainInstaller Via, bool Default)
-        : Choice($"{Runtime} {Version} via {RuntimeCatalog.ViaName(Via)}" + (Default ? " (default)" : ""));
+    internal sealed record ToolchainChoice(Runtime Runtime, ToolchainInstaller Via, IReadOnlyList<string> Versions, string? Default)
+        : Choice($"{string.Join(", ", Versions)} via {RuntimeCatalog.ViaName(Via)}" + (Default is null ? "" : $" (default {Default})"));
 
     internal sealed record CustomSetting(string Check, string Apply, string? Note)
         : Choice($"check: {Check}, apply: {Apply}" + (Note is null ? "" : $", note: {Note}"));

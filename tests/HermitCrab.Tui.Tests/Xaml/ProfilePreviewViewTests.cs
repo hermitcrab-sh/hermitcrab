@@ -13,7 +13,7 @@ public sealed class ProfilePreviewViewTests
         groups:
           development:
             toolchains:
-              node: { version: "24", via: fnm }
+              node: { via: fnm, versions: ["20", "24"], default: "24" }
           work:
             settings:
               macos:
@@ -29,7 +29,7 @@ public sealed class ProfilePreviewViewTests
             includes: [development, work]
             overrides:
               toolchains:
-                node: { version: "22", via: fnm }
+                node: { via: fnm, versions: ["22"] }
         """;
 
     private static ShellWindow Preview(FakeTransport fake) =>
@@ -43,6 +43,7 @@ public sealed class ProfilePreviewViewTests
         await using (var window = await XamlHost.Open(() => Preview(fake), 150, 36))
         {
             var screen = await window.WaitFor("Preview · personal");
+            screen.Find("20, 24 via fnm (default 24)").Should().NotBeNull();
             ((ShellWindow)window.Window).Shell.Should().BeNull();
             foreach (var label in new[] { "Status", "Spec", "Log", "Settings", "p Profiles", "g Groups", "f Files", "test-mac", "Membership" })
             {
@@ -54,7 +55,7 @@ public sealed class ProfilePreviewViewTests
             await XamlHost.Ui(() => window.Console.Press(Key.Right));
             screen = await window.WaitFor("Override · office");
             screen.Find("From development").Should().NotBeNull();
-            screen.Find("22").Should().NotBeNull();
+            screen.Find("22 via fnm (implicit default 22)").Should().NotBeNull();
             screen.Find("24").Should().NotBeNull();
             await XamlHost.Ui(() => window.Console.Type('['));
             await window.WaitFor("Active profile unchanged");

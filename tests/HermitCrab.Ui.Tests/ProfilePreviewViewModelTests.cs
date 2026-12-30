@@ -13,7 +13,7 @@ public sealed class ProfilePreviewViewModelTests
         groups:
           development:
             toolchains:
-              node: { version: "24", via: fnm }
+              node: { via: fnm, versions: ["20", "24"], default: "24" }
             settings:
               windows:
                 show-file-extensions: true
@@ -31,8 +31,27 @@ public sealed class ProfilePreviewViewModelTests
             includes: [development, work]
             overrides:
               toolchains:
-                node: { version: "22", via: fnm }
+                node: { via: fnm, versions: ["22"] }
         """;
+
+    [TestMethod]
+    public void Profile_details_show_one_merged_runtime_and_each_source_location()
+    {
+        const string yaml = """
+            groups:
+              base: { toolchains: { python: { via: mise, versions: ["3.13"] } } }
+              dev: { toolchains: { python: { via: mise, versions: ["3.14"], default: "3.14" } } }
+            profiles: { demo: { includes: [dev, base] } }
+            """;
+        var model = new ProfilePreviewViewModel("/repo", yaml, new FakeTransport().Target);
+        model.Entries.Should().ContainSingle().Which.Key.Should().Be("toolchains.python");
+        var details = model.Details().Select(l => l.Text).ToList();
+        details.Should().Contain("3.13, 3.14 via mise (default 3.14)");
+        details.Should().Contain(s => s.StartsWith("From base · hermitcrab.yaml:2:", StringComparison.Ordinal))
+            .And.Contain(s => s.StartsWith("From dev · hermitcrab.yaml:3:", StringComparison.Ordinal));
+        model.HandleKey(KeyPress.Of('g'));
+        model.Entries.Single().Value.Should().Be("3.13 via mise");
+    }
 
     [TestMethod]
     public void Repeated_list_items_keep_each_groups_own_location_and_the_override_last()
@@ -88,6 +107,7 @@ public sealed class ProfilePreviewViewModelTests
     {
         var model = new ProfilePreviewViewModel("/repo", Yaml, new FakeTransport().Target);
         model.Preview.SelectedProfile.Should().Be("personal");
+        model.Details().Select(l => l.Text).Should().Contain("20, 24 via fnm (default 24)");
         model.Includes("personal", "work").Should().BeFalse();
         model.Includes("office", "work").Should().BeTrue();
         model.Entries.Should().NotContain(e => e.Kind == ItemKind.Setting);
@@ -96,7 +116,7 @@ public sealed class ProfilePreviewViewModelTests
         model.Os.Should().Be(TargetOs.Windows);
         model.Preview.SelectedProfile.Should().Be("office");
         model.Entries.Should().Contain(e => e.Kind == ItemKind.Setting);
-        model.Entries.Single(e => e.Key == "toolchains.node").Value.Should().Contain("22");
+        model.Entries.Single(e => e.Key == "toolchains.node").Value.Should().Be("22 via fnm (implicit default 22)");
         var detail = model.Details().Select(l => l.Text).ToList();
         var node = model.Entries.Single(e => e.Key == "toolchains.node");
         detail.Should().Contain($"From development · hermitcrab.yaml:{node.Locations[0]}");
@@ -108,7 +128,7 @@ public sealed class ProfilePreviewViewModelTests
         model.Machine.Should().Contain("test-mac").And.Contain("MacOS");
         model.HandleKey(KeyPress.Of(']'));
         model.HandleKey(KeyPress.Named(KeyName.Left));
-        model.Entries.Single(e => e.Key == "toolchains.node").Value.Should().Contain("24");
+        model.Entries.Single(e => e.Key == "toolchains.node").Value.Should().Be("20, 24 via fnm (default 24)");
     }
 
     [TestMethod]
@@ -119,7 +139,7 @@ public sealed class ProfilePreviewViewModelTests
         model.HandleKey(KeyPress.Named(KeyName.Enter));
         model.Section.Should().Be(SpecSection.Groups);
         model.InDetails.Should().BeTrue();
-        model.Entries.Single(e => e.Key == "toolchains.node").Value.Should().Contain("24");
+        model.Entries.Single(e => e.Key == "toolchains.node").Value.Should().Be("20, 24 via fnm (default 24)");
         model.Entries.Should().Contain(e => e.Kind == ItemKind.Setting && e.Key.Contains("windows"));
         model.Details().First().Text.Should().Contain("personal").And.Contain("office");
 

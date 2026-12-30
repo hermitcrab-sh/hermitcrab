@@ -14,24 +14,31 @@ From this directory, preview the office profile for Windows with
 `hermitcrab preview --profile office --os windows`. The output shows the Node 22
 override and the group that requested Node 24. Preview leaves the machine unchanged.
 
-For side-by-side installs, give each toolchain a stable ID and specify its runtime.
-HC checks for one installer per runtime after exclusions and overrides. With mise
-or fnm, a single version is the default. For multiple versions of the same runtime,
-mark exactly one `default: true`. Omit `default` entirely for `official`.
-
-HC checks the combined profile after exclusions and overrides. The system Go
-installation takes a single release line (`"1.27"`) or exact version (`1.27.1`).
-Use mise to select several Go versions. On macOS and Linux,
-choose at most one official Rust version across all groups. Windows supports only
-`stable` with the official installer. Use mise for multiple Rust versions.
+List each runtime once per group. Choose an installer with `via` and list one or
+more distinct version strings in `versions`. For example, this group requests
+two versions each of Node, Python and the .NET SDK.
 
 ```yaml
 toolchains:
-  node-22: { runtime: node, version: "22", via: fnm }
-  node-24: { runtime: node, version: "24", via: fnm, default: true }
-  python-313: { runtime: python, version: "3.13", via: mise }
-  python-314: { runtime: python, version: "3.14", via: mise, default: true }
+  node: { via: fnm, versions: ["22", "24"], default: "24" }
+  python: { via: mise, versions: ["3.13", "3.14"], default: "3.14" }
+  dotnet: { via: official, versions: ["9", "10"] }
 ```
+
+HC combines versions from groups using the same installer and counts a shared
+version once. With fnm or mise, a sole effective version becomes the default.
+For multiple versions, set `default` to a string in that declaration’s `versions`.
+Groups can repeat the same default. Different defaults or installers conflict
+regardless of inclusion order.
+
+Use `excludes: [toolchains.node]` to omit all Node versions from a profile.
+A profile override replaces the entire runtime, including the installer, versions
+and default. The office example replaces Node 24 with Node 22.
+
+Omit `default` for official installers. Official .NET supports side-by-side SDKs.
+After exclusions and overrides, HC allows one official Go release line (`"1.27"`)
+or exact version (`1.27.1`) and one official Rust version. On Windows, official
+Rust requires `stable`. Use mise for multiple versions of Go or Rust.
 
 For a custom setting under `settings.macos`, keep HC scripts separate from personal scripts.
 
@@ -42,6 +49,7 @@ company-dock:
   note: Keep the support tools in the Dock
 ```
 
-The schema checks structure and installer names. HC’s preview checks group references,
+The schema checks structure, installer names and unique version strings.
+HC checks that a default belongs to its version list, then checks group references,
 conflicts and installer availability on the target OS. Opening the example selects
 no active profile and runs no scripts.

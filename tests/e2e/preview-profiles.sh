@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Run the real preview entry point with a throwaway home and source. Needs only the .NET 10 SDK.
+# PowerShell 7.4+ enables schema checks and tmux enables isolated startup checks.
 # Usage: bash tests/e2e/preview-profiles.sh
 set -euo pipefail
 
@@ -22,7 +23,7 @@ cat > "$src/hermitcrab.yaml" <<'YAML'
 groups:
   development:
     toolchains:
-      node: { version: "24", via: fnm }
+      node: { via: fnm, versions: ["20", "24"], default: "24" }
     settings:
       windows:
         show-file-extensions: true
@@ -38,7 +39,7 @@ profiles:
     includes: [development, work]
     overrides:
       toolchains:
-        node: { version: "22", via: fnm }
+        node: { via: fnm, versions: ["22"] }
 YAML
 cp -R "$src" "$work/original"
 printf 'profiles: [\n' > "$work/broken/hermitcrab.yaml"
@@ -63,7 +64,7 @@ preview() {
 preview 0 --profile office --os windows --source "$src"
 grep -Fq 'Profile: office (windows)' "$work/out" || fail "selected profile and OS"
 grep -Fq 'Included groups: development, work' "$work/out" || fail "included groups"
-grep -Eq 'toolchains\.node .*22' "$work/out" || fail "effective Node version"
+grep -Fq 'toolchains.node (Toolchain): 22 via fnm (implicit default 22)' "$work/out" || fail "effective Node version"
 grep -Fq 'From: development (hermitcrab.yaml:4:7)' "$work/out" || fail "origin"
 grep -Eq 'Override: office sets .*22.*instead of development = .*24.*hermitcrab\.yaml:20:9' "$work/out" || fail "override explanation and location"
 grep -Fq 'settings.windows.show-file-extensions' "$work/out" || fail "Windows setting"
@@ -72,12 +73,17 @@ grep -Fq 'Sign in to the company VPN' "$work/out" || fail "office task"
 
 preview 0 --os macos
 grep -Fq 'Profile: personal (macos)' "$work/out" || fail "first profile in the current directory"
-grep -Eq 'toolchains\.node .*24' "$work/out" || fail "personal version"
+grep -Fq 'toolchains.node (Toolchain): 20, 24 via fnm (default 24)' "$work/out" || fail "personal version"
 grep -Fq 'settings.macos.show-hidden-files' "$work/out" || fail "macOS setting"
 if grep -Eq 'Override:|company VPN|settings\.windows\.' "$work/out"; then fail "office or Windows changes leaked into personal"; fi
 
 example="$repo/docs/examples/composable-profiles"
 cp -R "$example" "$work/example-before"
+if command -v pwsh >/dev/null; then
+  pwsh -NoLogo -NoProfile -NonInteractive -File "$repo/tests/e2e/composable-profile-schema.ps1"
+else
+  echo "SKIP: pwsh unavailable for the toolchain schema checks"
+fi
 preview 0 --source "$example" --profile office --os windows
 grep -Fq 'Effective items (19):' "$work/out" || fail "example office item count"
 grep -Eq 'toolchains\.node .*22 via fnm' "$work/out" || fail "example office override"
@@ -92,6 +98,20 @@ grep -Fq 'settings.macos.show-hidden-files' "$work/out" || fail "example macOS s
 if grep -Eq 'folders\.|settings\.windows\.|company VPN' "$work/out"; then fail "example personal leakage"; fi
 diff -ru "$work/example-before" "$example"
 [[ -z "$(ls -A "$work/home")" ]] || fail "preview wrote to the temporary home"
+
+# Overlapping runtime declarations produce one entry with both source locations.
+mkdir "$work/merged"
+cat > "$work/merged/hermitcrab.yaml" <<'YAML'
+groups:
+  base: { toolchains: { node: { via: fnm, versions: ["22", "24"] } } }
+  dev: { toolchains: { node: { via: fnm, versions: ["24"], default: "24" } } }
+profiles:
+  demo: { includes: [dev, base] }
+YAML
+preview 0 --source "$work/merged"
+grep -Fq 'toolchains.node (Toolchain): 22, 24 via fnm (default 24)' "$work/out" || fail "merged Node versions"
+grep -Eq 'From: base, dev \(hermitcrab.yaml:2:.*hermitcrab.yaml:3:' "$work/out" || fail "merged origins"
+grep -Fq 'Effective items (1)' "$work/out" || fail "one effective runtime"
 
 # YAML can contain real terminal controls and embedded line breaks after decoding.
 mkdir "$work/untrusted"
@@ -148,6 +168,10 @@ if command -v tmux >/dev/null; then
   check_preview_startup "$work/compact" 'diagnostics'
   check_preview_startup "$work/indented" 'diagnostics'
   check_preview_startup "$work/quote" 'diagnostics'
+  mkdir "$work/commented"
+  head -n 1 "$example/hermitcrab.yaml" > "$work/commented/hermitcrab.yaml"
+  cat "$work/quote/hermitcrab.yaml" >> "$work/commented/hermitcrab.yaml"
+  check_preview_startup "$work/commented" 'diagnostics'
   check_preview_startup "$work/indent-error" 'diagnostics'
   diff -ru "$work/example-before" "$example"
 else

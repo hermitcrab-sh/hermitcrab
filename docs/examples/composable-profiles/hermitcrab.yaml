@@ -8,8 +8,8 @@ groups:
     apps: [docker]
     cli: [ripgrep, jq]
     toolchains:
-      node: { version: "24", via: fnm }
-      python: { version: "3.14", via: mise }
+      node: { via: fnm, versions: ["24"] }
+      python: { via: mise, versions: ["3.14"] }
     fonts: ["fonts/JetBrains Mono"]
     dotfiles: [.gitconfig]
     settings:
@@ -21,7 +21,7 @@ groups:
   dotnet:
     apps: [rider]
     toolchains:
-      dotnet: { version: "10", via: official }
+      dotnet: { via: official, versions: ["10"] }
 
   privacy:
     settings:
@@ -44,7 +44,7 @@ profiles:
     includes: [base, development, dotnet, privacy, work]
     overrides:
       toolchains:
-        node: { version: "22", via: fnm }
+        node: { via: fnm, versions: ["22"] }
   lightweight:
     includes: [base]
     excludes: [apps.chrome]

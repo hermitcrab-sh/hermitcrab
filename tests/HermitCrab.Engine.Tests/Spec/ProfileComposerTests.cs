@@ -16,8 +16,8 @@ public sealed class ProfileComposerTests
             apps: [docker]
             cli: [ripgrep, jq]
             toolchains:
-              node: { version: "24", via: fnm }
-              python: { version: "3.14", via: mise }
+              node: { via: fnm, versions: ["24"] }
+              python: { via: mise, versions: ["3.14"] }
             fonts: ["fonts/JetBrains Mono"]
             dotfiles: [.gitconfig]
             settings:
@@ -29,7 +29,7 @@ public sealed class ProfileComposerTests
           dotnet:
             apps: [rider]
             toolchains:
-              dotnet: { version: "10", via: official }
+              dotnet: { via: official, versions: ["10"] }
 
           privacy:
             settings:
@@ -52,7 +52,7 @@ public sealed class ProfileComposerTests
             includes: [base, development, dotnet, privacy, work]
             overrides:
               toolchains:
-                node: { version: "22", via: fnm }
+                node: { via: fnm, versions: ["22"] }
           lightweight:
             includes: [base]
             excludes: [apps.chrome]
@@ -222,14 +222,14 @@ public sealed class ProfileComposerTests
             groups:
               g:
                 toolchains:
-                  node: { version: "22", via: official }
-                  python: { version: 3.14.1, via: official }
+                  node: { via: official, versions: ["22"] }
+                  python: { via: official, versions: [3.14.1] }
             profiles:
               original: { includes: [g] }
               fixed:
                 includes: [g]
                 excludes: [toolchains.python]
-                overrides: { toolchains: { node: { version: "24", via: fnm } } }
+                overrides: { toolchains: { node: { via: fnm, versions: ["24"] } } }
             """;
         Preview(yaml, os: TargetOs.MacOS).Diagnostics.Should().BeEmpty();
         Preview(yaml).Diagnostics.Should().ContainSingle().Which.Message.Should().Contain("node").And.Contain("Windows");
@@ -242,220 +242,177 @@ public sealed class ProfileComposerTests
     }
 
     [TestMethod]
-    public void Side_by_side_installs_merge_by_ID_and_check_defaults_after_overrides_and_exclusions()
+    public void Merging_unions_versions_and_keeps_all_origins_and_original_declarations()
     {
         const string yaml = """
             groups:
-              old: { toolchains: { node-22: { runtime: node, version: "22", via: fnm } } }
-              same: { toolchains: { node-22: { via: fnm, version: "22", runtime: node } } }
-              current: { toolchains: { node-24: { runtime: node, version: "24", via: fnm, default: true } } }
-              other: { toolchains: { node-22: { runtime: node, version: "22", via: mise } } }
-              alias: { toolchains: { node: { runtime: node, version: "22", via: fnm, default: true } } }
+              a: { toolchains: { node: { via: fnm, versions: ["22", "24"], default: "24" } } }
+              b: { toolchains: { node: { via: fnm, versions: ["24", "26"], default: "24" } } }
+              c: { toolchains: { node: { via: fnm, versions: ["22"] } } }
             profiles:
-              pair: { includes: [old, current, same] }
-              conflict: { includes: [old, other] }
-              replace:
-                includes: [old, other, current]
-                overrides: { toolchains: { node-22: { runtime: node, version: "20", via: fnm } } }
-              excluded: { includes: [old, other, current], excludes: [toolchains.node-22] }
-              duplicate: { includes: [old, alias] }
-              two: { includes: [current, alias] }
-              none:
-                includes: [old, current]
-                overrides: { toolchains: { node-24: { runtime: node, version: "24", via: fnm } } }
-              single: { includes: [old, current], excludes: [toolchains.node-24] }
+              all: { includes: [c, b, a, a] }
+              reversed: { includes: [a, b, c] }
+              sole: { includes: [c] }
             """;
-        var pair = Preview(yaml);
-        pair.Diagnostics.Should().BeEmpty();
-        pair.Items.Should().HaveCount(2);
-        Item(pair, "toolchains.node-22").Groups.Should().Equal("old", "same");
-        Item(pair, "toolchains.node-22").Value.Should().NotContain("default");
-        Item(pair, "toolchains.node-24").Value.Should().Contain("default");
-        Preview(yaml, "conflict").Diagnostics.Should().ContainSingle().Which.Message.Should().Contain("Conflicting");
-        var replaced = Preview(yaml, "replace");
-        replaced.Diagnostics.Should().BeEmpty();
-        Item(replaced, "toolchains.node-22").Value.Should().Contain("20 via fnm");
-        Preview(yaml, "excluded").Diagnostics.Should().BeEmpty();
-        Preview(yaml, "duplicate").Diagnostics.Should().ContainSingle().Which.Message.Should().Contain("Duplicate installation");
-        Preview(yaml, "two").Diagnostics.Should().ContainSingle().Which.Message.Should().Contain("exactly one");
-        Preview(yaml, "none").Diagnostics.Should().ContainSingle().Which.Message.Should().Contain("exactly one");
-        Preview(yaml, "single").Items.Should().ContainSingle().Which.Value.Should().Contain("implicit default");
+        var result = Preview(yaml);
+        result.Diagnostics.Should().BeEmpty();
+        var node = result.Items.Should().ContainSingle().Which;
+        node.Key.Should().Be("toolchains.node");
+        node.Value.Should().Be("22, 24, 26 via fnm (default 24)");
+        node.Groups.Should().Equal("a", "b", "c");
+        node.Locations.Select(l => l.Line).Should().Equal(2, 3, 4);
+        result.GroupItems["b"].Single().Value.Should().Be("24, 26 via fnm (default 24)");
+        result.GroupItems["c"].Single().Value.Should().Be("22 via fnm");
+        Preview(yaml, "reversed").Items.Should().BeEquivalentTo(result.Items, o => o.WithStrictOrdering());
+        Preview(yaml, "sole").Items.Single().Value.Should().Be("22 via fnm (implicit default 22)");
     }
 
     [TestMethod]
-    public void Mixed_installers_across_IDs_name_each_origin_and_can_be_resolved_by_profile()
+    [DataRow("fnm")]
+    [DataRow("mise")]
+    public void Defaults_are_checked_only_after_merging_and_exceptions(string via)
+    {
+        var yaml = """
+            groups:
+              a: { toolchains: { node: { via: fnm, versions: ["22"] } } }
+              b: { toolchains: { node: { via: fnm, versions: ["24"] } } }
+              c: { toolchains: { node: { via: fnm, versions: ["22"], default: "22" } } }
+              d: { toolchains: { node: { via: fnm, versions: ["24"], default: "24" } } }
+              pair: { toolchains: { node: { via: fnm, versions: ["22", "24"] } } }
+            profiles:
+              missing: { includes: [a, b] }
+              single: { includes: [a, c] }
+              supplied: { includes: [pair, d] }
+              conflict: { includes: [c, d] }
+              reversed: { includes: [d, c] }
+              excluded: { includes: [c, d], excludes: [toolchains.node] }
+              chosen:
+                includes: [d, c]
+                overrides: { toolchains: { node: { via: fnm, versions: ["20"] } } }
+              incomplete:
+                includes: [c, d]
+                overrides: { toolchains: { node: { via: fnm, versions: ["20", "22"] } } }
+            """.Replace("fnm", via, StringComparison.Ordinal);
+        var missing = Preview(yaml);
+        missing.Items.Should().BeEmpty();
+        missing.Diagnostics.Should().ContainSingle().Which.Message.Should().Contain("exactly one")
+            .And.Contain("a (2:").And.Contain("b (3:").And.Contain(via);
+        Preview(yaml, "single").Items.Single().Value.Should().Be($"22 via {via} (default 22)");
+        var supplied = Preview(yaml, "supplied");
+        supplied.Diagnostics.Should().BeEmpty();
+        supplied.Items.Single().Value.Should().Be($"24, 22 via {via} (default 24)");
+        var conflict = Preview(yaml, "conflict");
+        conflict.Diagnostics.Should().ContainSingle().Which.Message.Should().Contain("toolchains.node")
+            .And.Contain("c (4:").And.Contain("d (5:").And.Contain("default 22").And.Contain("default 24");
+        Preview(yaml, "reversed").Diagnostics.Should().Equal(conflict.Diagnostics);
+        var excluded = Preview(yaml, "excluded");
+        excluded.Diagnostics.Should().BeEmpty();
+        excluded.Items.Should().BeEmpty();
+        var chosen = Preview(yaml, "chosen");
+        chosen.Diagnostics.Should().BeEmpty();
+        var entry = chosen.Items.Single();
+        entry.Value.Should().Be($"20 via {via} (implicit default 20)");
+        entry.Override.Should().Contain("c = 22").And.Contain("d = 24");
+        entry.Locations.Select(l => l.Line).Should().Equal(4, 5, 16);
+        Preview(yaml, "incomplete").Diagnostics.Single().Message.Should().Contain("profile incomplete override");
+    }
+
+    [TestMethod]
+    public void Conflicting_installers_name_both_groups_unless_excluded_or_replaced()
     {
         const string yaml = """
             groups:
-              base: { toolchains: { old: { runtime: node, version: "22", via: mise } } }
-              shared: { toolchains: { old: { runtime: node, version: "22", via: mise } } }
-              dev: { toolchains: { node: { version: "24", via: fnm, default: true } } }
+              base: { toolchains: { node: { via: fnm, versions: ["22"] } } }
+              dev: { toolchains: { node: { via: mise, versions: ["22"] } } }
             profiles:
-              mixed: { includes: [dev, shared, base] }
-              exclude: { includes: [base, dev], excludes: [toolchains.node] }
-              choose:
+              mixed: { includes: [base, dev] }
+              reversed: { includes: [dev, base] }
+              excluded: { includes: [base, dev], excludes: [toolchains.node] }
+              chosen:
                 includes: [base, dev]
-                overrides: { toolchains: { old: { runtime: node, version: "22", via: fnm } } }
-              mismatch:
-                includes: [base, dev]
-                overrides: { toolchains: { node: { version: "20", via: fnm } } }
+                overrides: { toolchains: { node: { via: mise, versions: ["24"] } } }
             """;
         var mixed = Preview(yaml);
-        var conflict = mixed.Diagnostics.Should().ContainSingle().Which;
-        conflict.Severity.Should().Be(DiagnosticSeverity.Error);
-        conflict.Location.Should().Be(Item(mixed, "toolchains.node").Locations.Single());
-        conflict.Message.Should().Contain("Conflicting installers").And.Contain("toolchains.old").And.Contain("via mise")
-            .And.Contain("base (2:").And.Contain("shared (3:").And.Contain("toolchains.node")
-            .And.Contain("via fnm").And.Contain("dev (4:");
-        var excluded = Preview(yaml, "exclude");
+        mixed.Items.Should().BeEmpty();
+        mixed.Diagnostics.Single().Message.Should().Contain("Conflicting installers").And.Contain("toolchains.node")
+            .And.Contain("base (2:").And.Contain("dev (3:").And.Contain("via fnm").And.Contain("via mise");
+        Preview(yaml, "reversed").Diagnostics.Should().Equal(mixed.Diagnostics);
+        var excluded = Preview(yaml, "excluded");
         excluded.Diagnostics.Should().BeEmpty();
-        excluded.Items.Should().ContainSingle().Which.Value.Should().Contain("22 via mise (implicit default)");
-        var chosen = Preview(yaml, "choose");
+        excluded.Items.Should().BeEmpty();
+        var chosen = Preview(yaml, "chosen");
         chosen.Diagnostics.Should().BeEmpty();
-        chosen.Items.Should().HaveCount(2).And.OnlyContain(i => i.Value.Contains("via fnm"));
-        Item(chosen, "toolchains.old").Override.Should().Contain("base").And.Contain("via mise");
-        Preview(yaml, "mismatch").Diagnostics.Should().ContainSingle().Which.Message.Should()
-            .Contain("profile mismatch override (").And.Contain("20 via fnm").And.Contain("base (2:");
-    }
-
-    [TestMethod]
-    public void Mise_defaults_are_independent_per_runtime_after_overrides_and_exclusions()
-    {
-        const string yaml = """
-            groups:
-              legacy:
-                toolchains:
-                  node-22: { runtime: node, version: "22", via: mise, default: false }
-                  py-313: { runtime: python, version: "3.13", via: mise, default: true }
-              current:
-                toolchains:
-                  node: { version: "24", via: mise, default: true }
-                  python: { version: "3.14", via: mise }
-                  dotnet: { version: "10", via: official }
-            profiles:
-              both: { includes: [legacy, current] }
-              single: { includes: [legacy, current], excludes: [toolchains.node, toolchains.py-313] }
-              invalid:
-                includes: [legacy, current]
-                overrides:
-                  toolchains:
-                    node: { version: "24", via: mise }
-                    python: { version: "3.14", via: mise, default: true }
-            """;
-        var both = Preview(yaml);
-        both.Diagnostics.Should().BeEmpty();
-        both.Items.Where(i => i.Value.Contains("default")).Select(i => i.Key)
-            .Should().Equal("toolchains.node", "toolchains.py-313");
-        var single = Preview(yaml, "single");
-        single.Diagnostics.Should().BeEmpty();
-        single.Items.Where(i => i.Value.Contains("implicit default")).Select(i => i.Key)
-            .Should().Equal("toolchains.node-22", "toolchains.python");
-        Item(single, "toolchains.dotnet").Value.Should().NotContain("default");
-        var invalid = Preview(yaml, "invalid");
-        invalid.Diagnostics.Should().HaveCount(2);
-        invalid.Diagnostics.Should().OnlyContain(d => d.Message.Contains("via mise") && d.Message.Contains("exactly one")
-            && d.Message.Contains("profile invalid override") && d.Message.Contains("legacy ("));
-        invalid.Diagnostics.Should().Contain(d => d.Message.Contains("toolchains.node-22") && d.Message.Contains("node versions"));
-        invalid.Diagnostics.Should().Contain(d => d.Message.Contains("toolchains.py-313") && d.Message.Contains("python versions"));
-    }
-
-    [TestMethod]
-    public void Official_Go_requires_one_system_version_after_profile_exceptions_but_mise_allows_several()
-    {
-        const string yaml = """
-            groups:
-              base: { toolchains: { go: { version: "1.26", via: official } } }
-              dev: { toolchains: { go-next: { runtime: go, version: 1.27.1, via: official } } }
-            profiles:
-              both: { includes: [dev, base] }
-              reversed: { includes: [base, dev] }
-              exclude: { includes: [base, dev], excludes: [toolchains.go] }
-              managed:
-                includes: [base, dev]
-                overrides:
-                  toolchains:
-                    go: { version: "1.26", via: mise }
-                    go-next: { runtime: go, version: latest, via: mise, default: true }
-            """;
-        var both = Preview(yaml);
-        both.Diagnostics.Should().ContainSingle().Which.Message.Should().Contain("one official Go")
-            .And.Contain("toolchains.go ").And.Contain("toolchains.go-next").And.Contain("base (2:").And.Contain("dev (3:");
-        Preview(yaml, "reversed").Diagnostics.Should().Equal(both.Diagnostics);
-        var excluded = Preview(yaml, "exclude");
-        excluded.Diagnostics.Should().BeEmpty();
-        excluded.Items.Should().ContainSingle().Which.Value.Should().Contain("1.27.1");
-        var managed = Preview(yaml, "managed");
-        managed.Diagnostics.Should().BeEmpty();
-        managed.Items.Should().HaveCount(2);
-        Item(managed, "toolchains.go-next").Value.Should().Contain("latest via mise (default)");
-    }
-
-    private const string OfficialRust = """
-        groups:
-          base: { toolchains: { rust: { version: stable, via: official } } }
-          dev: { toolchains: { rust-next: { runtime: rust, version: nightly, via: official } } }
-        profiles:
-          both: { includes: [dev, base] }
-          reversed: { includes: [base, dev] }
-          exclude: { includes: [base, dev], excludes: [toolchains.rust-next] }
-          replace:
-            includes: [base, dev]
-            overrides: { toolchains: { rust-next: { runtime: go, version: "1.26", via: mise } } }
-        """;
-
-    [TestMethod]
-    [DataRow(TargetOs.MacOS)]
-    [DataRow(TargetOs.Linux)]
-    public void Official_Rust_allows_one_effective_version_regardless_of_group_order(TargetOs os)
-    {
-        var both = Preview(OfficialRust, "both", os);
-        var conflict = both.Diagnostics.Should().ContainSingle().Which;
-        conflict.Severity.Should().Be(DiagnosticSeverity.Error);
-        conflict.Location.Should().Be(Item(both, "toolchains.rust").Locations.Single());
-        conflict.Message.Should().Contain("one official Rust version")
-            .And.Contain("toolchains.rust = rust stable").And.Contain("base (2:")
-            .And.Contain("toolchains.rust-next = rust nightly").And.Contain("dev (3:");
-        Preview(OfficialRust, "reversed", os).Diagnostics.Should().Equal(both.Diagnostics);
-
-        var excluded = Preview(OfficialRust, "exclude", os);
-        excluded.Diagnostics.Should().BeEmpty();
-        excluded.Items.Should().ContainSingle().Which.Value.Should().Contain("rust stable");
-        var replaced = Preview(OfficialRust, "replace", os);
-        replaced.Diagnostics.Should().BeEmpty();
-        Item(replaced, "toolchains.rust-next").Value.Should().Contain("go 1.26 via mise");
-        Item(replaced, "toolchains.rust").Value.Should().Contain("rust stable");
-    }
-
-    [TestMethod]
-    public void Windows_official_Rust_still_requires_stable()
-    {
-        var result = Preview(OfficialRust);
-        result.Diagnostics.Should().ContainSingle().Which.Message.Should().Contain("nightly").And.Contain("Windows");
-        result.Items.Should().ContainSingle().Which.Value.Should().Contain("rust stable");
+        chosen.Items.Single().Value.Should().Be("24 via mise (implicit default 24)");
+        chosen.Items.Single().Groups.Should().Equal("base", "dev");
     }
 
     [TestMethod]
     [DataRow(TargetOs.MacOS)]
     [DataRow(TargetOs.Linux)]
     [DataRow(TargetOs.Windows)]
-    public void Mise_Rust_and_official_dotnet_still_allow_side_by_side_versions(TargetOs os)
+    public void Official_Go_and_Rust_limits_apply_to_effective_versions(TargetOs os)
+    {
+        const string yaml = """
+            groups:
+              base:
+                toolchains:
+                  go: { via: official, versions: ["1.26"] }
+                  rust: { via: official, versions: [stable] }
+              dev:
+                toolchains:
+                  go: { via: official, versions: [1.27.1] }
+                  rust: { via: official, versions: [nightly] }
+            profiles:
+              both: { includes: [base, dev] }
+              reversed: { includes: [dev, base] }
+              exclude: { includes: [base, dev], excludes: [toolchains.go, toolchains.rust] }
+              chosen:
+                includes: [dev, base]
+                overrides:
+                  toolchains:
+                    rust: { via: official, versions: [stable] }
+                    go: { via: official, versions: [1.27.1] }
+            """;
+        var both = Preview(yaml, os: os);
+        both.Items.Should().BeEmpty();
+        both.Diagnostics.Should().HaveCount(2);
+        both.Diagnostics[0].Message.Should().Contain("one official Go").And.Contain("base (4:").And.Contain("dev (8:");
+        both.Diagnostics[1].Message.Should().Contain(os == TargetOs.Windows ? "Windows" : "one official Rust")
+            .And.Contain("base (5:").And.Contain("dev (9:").And.Contain("nightly");
+        Preview(yaml, "reversed", os).Diagnostics.Should().Equal(both.Diagnostics);
+        var excluded = Preview(yaml, "exclude", os);
+        excluded.Diagnostics.Should().BeEmpty();
+        excluded.Items.Should().BeEmpty();
+        var chosen = Preview(yaml, "chosen", os);
+        chosen.Diagnostics.Should().BeEmpty();
+        Item(chosen, "toolchains.rust").Value.Should().Be("stable via official");
+        Item(chosen, "toolchains.go").Value.Should().Be("1.27.1 via official");
+    }
+
+    [TestMethod]
+    [DataRow(TargetOs.MacOS)]
+    [DataRow(TargetOs.Linux)]
+    [DataRow(TargetOs.Windows)]
+    public void Mise_defaults_are_per_runtime_and_official_dotnet_allows_multiple_versions(TargetOs os)
     {
         const string yaml = """
             groups:
               dev:
                 toolchains:
-                  rust: { version: stable, via: mise, default: true }
-                  rust-next: { runtime: rust, version: nightly, via: mise }
-                  dotnet: { version: "10", via: official }
-                  dotnet-9: { runtime: dotnet, version: "9", via: official }
+                  rust: { via: mise, versions: [stable, nightly], default: stable }
+                  go: { via: mise, versions: ["1.27", latest], default: latest }
+                  dotnet: { via: official, versions: ["9", "10"] }
+                  python: { via: mise, versions: ["3.13", "3.14"], default: "3.14" }
             profiles:
               all: { includes: [dev] }
             """;
         var result = Preview(yaml, os: os);
         result.Diagnostics.Should().BeEmpty();
         result.Items.Should().HaveCount(4);
-        Item(result, "toolchains.rust").Value.Should().Contain("default");
-        Item(result, "toolchains.rust-next").Value.Should().NotContain("default");
+        Item(result, "toolchains.rust").Value.Should().Be("stable, nightly via mise (default stable)");
+        Item(result, "toolchains.go").Value.Should().Be("1.27, latest via mise (default latest)");
+        Item(result, "toolchains.dotnet").Value.Should().Be("9, 10 via official");
+        Item(result, "toolchains.python").Value.Should().Be("3.13, 3.14 via mise (default 3.14)");
     }
 
     [TestMethod]
@@ -515,6 +472,7 @@ public sealed class ProfileComposerTests
     [DataRow("items:\n  - groups: [", false)]
     [DataRow("items: [\n# profiles: {}", false)]
     [DataRow("items: [\n{\"groups\":{\"bad\":\"unfinished", false)]
+    [DataRow("# {\"profiles\":{}\n{\"items\":[\"unfinished", false)]
     [DataRow("metadata:\n  groups: [", false)]
     [DataRow("", false)]
     public void Routing_looks_only_at_top_level_keys(string yaml, bool expected) =>
@@ -522,6 +480,8 @@ public sealed class ProfileComposerTests
 
     [TestMethod]
     [DataRow("""{"groups":{"base":{"cli":["git]}}}""")]
+    [DataRow("# yaml-language-server: $schema=./hermitcrab.schema.json\n{\"groups\":{\"base\":{\"cli\":[\"git]}}}")]
+    [DataRow("\uFEFF  # first\r\n\r\n# second\r\n--- # document\r\n  # third\r\n{\"profiles\":{\"p\":\"unfinished")]
     [DataRow(" notes: x\ngroups: {}\nprofiles: {}")]
     [DataRow(" notes: x\nprofiles: {}")]
     public void Broken_composition_still_routes_to_preview_diagnostics(string yaml)
@@ -531,24 +491,73 @@ public sealed class ProfileComposerTests
     }
 
     [TestMethod]
-    [DataRow("go: { version: latest, via: official }")]
-    [DataRow("go-next: { runtime: go, version: '1.27.1.2', via: official }")]
-    [DataRow("python: { version: '3.14; rm x', via: mise }")]
-    [DataRow("rust: { version: '-nightly', via: official }")]
-    [DataRow("node: { version: 24, via: fnm }")]
-    [DataRow("python: { version: 3.14, via: mise }")]
-    [DataRow("node: { runtime: go, version: '22', via: fnm }")]
-    [DataRow("node-22: { version: '22', via: fnm }")]
-    [DataRow("x: { runtime: unknown, version: '22', via: mise }")]
-    [DataRow("python: { version: '3.14', via: fnm }")]
-    [DataRow("node: { version: '24', via: nvm }")]
-    [DataRow("node: { version: '24', via: mise, default: 'false' }")]
-    [DataRow("python: { version: '3.14', via: official, default: false }")]
-    [DataRow("python: { version: '3.14', via: official, default: true }")]
-    [DataRow("node: { version: '24', via: fnm, default: 'true' }")]
-    [DataRow("node: { version: '24', via: fnm, stage: 1 }")]
-    [DataRow("node: { version: '24' }")]
+    public void Default_must_belong_to_its_own_declaration_even_if_another_group_supplies_the_version()
+    {
+        const string yaml = """
+            groups:
+              a: { toolchains: { node: { via: fnm, versions: ["22"], default: "24" } } }
+              b: { toolchains: { node: { via: fnm, versions: ["24"] } } }
+            profiles: { demo: { includes: [a, b] } }
+            """;
+        var diagnostic = Preview(yaml).Diagnostics.Should().ContainSingle().Which;
+        diagnostic.Message.Should().Contain("toolchains.node.default").And.Contain("this declaration");
+        diagnostic.Location?.Line.Should().Be(2);
+    }
+
+    [TestMethod]
+    public void Limits_apply_after_exceptions_even_for_a_single_declaration()
+    {
+        const string yaml = """
+            groups:
+              dev:
+                toolchains:
+                  go: { via: official, versions: ["1.26", "1.27"] }
+                  rust: { via: official, versions: [stable, nightly] }
+            profiles:
+              both: { includes: [dev] }
+              fixed:
+                includes: [dev]
+                excludes: [toolchains.go]
+                overrides: { toolchains: { rust: { via: official, versions: [stable] } } }
+            """;
+        Preview(yaml, os: TargetOs.MacOS).Diagnostics.Should().HaveCount(2);
+        var windows = Preview(yaml);
+        windows.Diagnostics.Should().Contain(d => d.Message.Contains("nightly") && d.Message.Contains("Windows"));
+        var fixedProfile = Preview(yaml, "fixed");
+        fixedProfile.Diagnostics.Should().BeEmpty();
+        fixedProfile.Items.Single().Value.Should().Be("stable via official");
+        fixedProfile.GroupItems["dev"].Should().HaveCount(2);
+    }
+
+    [TestMethod]
+    [DataRow("go: { via: official, versions: [latest] }")]
+    [DataRow("go: { via: official, versions: ['1.27', '1.27.1.2'] }")]
+    [DataRow("python: { via: mise, versions: ['3.14; rm x'] }")]
+    [DataRow("rust: { via: official, versions: ['-nightly'] }")]
+    [DataRow("node: { via: fnm, versions: [24] }")]
+    [DataRow("python: { via: mise, versions: [3.14] }")]
+    [DataRow("node: { via: fnm, versions: ['24', 25], default: '24' }")]
+    [DataRow("node: { via: fnm, versions: [null] }")]
+    [DataRow("node: { via: fnm, versions: [''] }")]
+    [DataRow("node: { via: fnm, versions: [false] }")]
+    [DataRow("node: { via: fnm, versions: ['22', '22'] }")]
+    [DataRow("node: { via: fnm, versions: [] }")]
+    [DataRow("node: { via: fnm, versions: '24' }")]
+    [DataRow("node: { via: fnm, version: '24' }")]
+    [DataRow("node: { via: fnm, runtime: node, versions: ['22'] }")]
+    [DataRow("node-22: { via: fnm, runtime: node, versions: ['22'] }")]
+    [DataRow("node-22: { via: fnm, versions: ['22'] }")]
+    [DataRow("python: { via: fnm, versions: ['3.14'] }")]
+    [DataRow("node: { via: nvm, versions: ['24'] }")]
+    [DataRow("node: { via: mise, versions: ['24'], default: false }")]
+    [DataRow("node: { via: fnm, versions: ['24'], default: true }")]
+    [DataRow("node: { via: fnm, versions: ['24'], default: 24 }")]
+    [DataRow("node: { via: fnm, versions: ['24'], default: '22' }")]
+    [DataRow("python: { via: official, versions: ['3.14'], default: '3.14' }")]
+    [DataRow("node: { via: fnm, versions: ['24'], stage: 1 }")]
+    [DataRow("node: { versions: ['24'] }")]
     [DataRow("node: { via: fnm }")]
+    [DataRow("node: { via: fnm, versions: ['22'] }\n      node: { via: fnm, versions: ['24'] }")]
     public void Toolchain_fields_are_checked_at_source(string fields) =>
         HasError("groups:\n  g:\n    toolchains:\n      " + fields + "\nprofiles: { p: { includes: [g] } }");
 
@@ -571,6 +580,7 @@ public sealed class ProfileComposerTests
     [DataRow("groups: { g: { manual: { x: 1 } } }\nprofiles: { p: { includes: [g] } }")]
     [DataRow("groups: {}\nprofiles: { p: { includes: [], typo: [] } }")]
     [DataRow("groups: {}\nprofiles: { p: { excludes: [apps.foo] } }")]
+    [DataRow("groups: {}\nprofiles: { p: { includes: [], excludes: [toolchains.node-22] } }")]
     [DataRow("groups: {}\nprofiles: { p: { includes: [], excludes: [settings.show] } }")]
     [DataRow("groups: {}\nprofiles: { p: { includes: [], excludes: [apps.x], overrides: { apps: [x] } } }")]
     public void Invalid_input_yields_source_errors(string yaml) => HasError(yaml);
