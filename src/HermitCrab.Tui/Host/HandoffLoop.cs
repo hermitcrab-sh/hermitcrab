@@ -23,6 +23,8 @@ public interface IHandoffs
 
     Task<string> InstallMiseAsync(string source);
 
+    Task<string> PrerequisitesAsync();
+
     Task<string> FixAsync(HandoffFix fix);
 
     /// <summary>Install the GitHub CLI if needed, and sign in with it; returns what the save step says first, or the
@@ -99,6 +101,9 @@ public sealed class HandoffLoop(Func<TuiStart, string, Task<int>> runTui, IHando
     {
         switch (request)
         {
+            case { PrerequisitesOnly: true }:
+                return new TuiStart(source, await handoffs.PrerequisitesAsync(), OpenSettings: true);
+
             case { OnePasswordSetup: true }:
                 return new TuiStart(source, await handoffs.SetUpOnePasswordAsync(request.ResumeInitSource, request.ResumeProfile));
 

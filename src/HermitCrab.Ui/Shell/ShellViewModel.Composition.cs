@@ -19,6 +19,16 @@ public sealed partial class ShellViewModel
         item is { Stage: null, Kind: ItemKind.Package or ItemKind.Setting or ItemKind.Dotfile,
             Result.State: Engine.Status.ItemState.Missing or Engine.Status.ItemState.Drifted };
 
+    private bool CanApply(IEnumerable<CatalogItem> items)
+    {
+        if (StatusViewModel.ApplyBlockReason(Status.Workspace.Context.DisabledBackends, items) is not { } reason)
+        {
+            return true;
+        }
+        Status.Message = reason;
+        return false;
+    }
+
     private async Task ReviewFixAsync(ItemViewModel item)
     {
         var runtime = await Status.LoadRuntimeAsync(null, CancellationToken.None);
@@ -27,6 +37,11 @@ public sealed partial class ShellViewModel
         if (!StatusViewModel.CompleteMapping(item.Item, matches))
         {
             Status.Message = "No unambiguous set of runtime items. Review the active configuration again.";
+            return;
+        }
+
+        if (!CanApply(matches))
+        {
             return;
         }
 
@@ -39,7 +54,10 @@ public sealed partial class ShellViewModel
             {
                 throw new InvalidOperationException("Runtime items changed. Review the fix again.");
             }
-            await StartReviewedFix!(ids, active.Review);
+            if (CanApply(latest))
+            {
+                await StartReviewedFix!(ids, active.Review);
+            }
         })
         {
             Details = active.Details,
@@ -104,12 +122,19 @@ public sealed partial class ShellViewModel
             return;
         }
         var runtime = await Status.LoadRuntimeAsync(null, CancellationToken.None);
+        if (!CanApply(runtime.Items))
+        {
+            return;
+        }
         var active = runtime.Composition!;
         Ask(new Question("Review setup for this machine?", "Opens setup for the entire active configuration.", "continue",
             async () =>
             {
-                await Status.LoadRuntimeAsync(active.Review, CancellationToken.None);
-                await start(active.Review);
+                var current = await Status.LoadRuntimeAsync(active.Review, CancellationToken.None);
+                if (CanApply(current.Items))
+                {
+                    await start(active.Review);
+                }
             })
         {
             Details = active.Details,

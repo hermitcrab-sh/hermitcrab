@@ -34,7 +34,8 @@ switch (args)
         return await ProfileLockCommand.RunAsync(transport, rest);
 }
 
-var (skipStartup, implicitEditor, discovery, exitCode) = await TuiCommand.InspectAsync(transport, args);
+var interactive = !Console.IsInputRedirected && !Console.IsOutputRedirected;
+var (skipStartup, implicitEditor, discovery, exitCode, freshDefault) = await TuiCommand.InspectAsync(transport, args, interactive);
 if (exitCode is { } failure)
 {
     return failure;
@@ -81,8 +82,8 @@ async Task<int> DispatchAsync()
             return TuiHost.RunChild(args is [_, var childSource] ? childSource : null, requestFile, discovery);
 
         // No command opens the TUI, but only in a terminal: piped or scripted, a full-screen app would sit waiting.
-        case [] or ["--source", _] when !Console.IsInputRedirected && !Console.IsOutputRedirected:
-            return await TuiCommand.RunAsync(transport, args is [_, var source] ? source : null, skipStartup, discovery);
+        case [] or ["--source", _] when interactive:
+            return await TuiCommand.RunAsync(transport, args is [_, var source] ? source : null, skipStartup, discovery, freshDefault);
 
         // What the TUI runs in its terminal pane: one handoff request, run as the host would run it (PaneCommand). Not for
         // people, so not in the usage.

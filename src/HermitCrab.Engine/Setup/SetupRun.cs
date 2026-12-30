@@ -245,7 +245,11 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
     /// <summary>Step 1: detect HermitCrab's prerequisites, show what's missing with the commands that install it, ask
     /// once, install, detect again and put what was installed on <see cref="ISetupHost.Path"/>. True when git and
     /// chezmoi are here, so the rest can run. Says nothing when everything is already here.</summary>
-    public async Task<bool> PrerequisitesAsync(bool yes, CancellationToken ct = default)
+    public async Task<bool> PrerequisitesAsync(bool yes, CancellationToken ct = default) =>
+        (await ReviewPrerequisitesAsync(yes, ct).ConfigureAwait(false)).CanSetUp;
+
+    /// <summary>Run the prerequisite step and return the final plan, including tools setup can proceed without.</summary>
+    public async Task<PrerequisitePlan> ReviewPrerequisitesAsync(bool yes, CancellationToken ct = default)
     {
         var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
         // What setup can go on without is offered only to a person, once: never with --yes or without a terminal, which
@@ -255,7 +259,7 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
         var plan = await DetectAsync(target, c => Prerequisites.DetectAsync(transport, target, c, optional), ct).ConfigureAwait(false);
         if (plan.IsComplete)
         {
-            return true;
+            return plan;
         }
 
         var offered = plan.ToInstall.Any(i => i.Name == Prerequisites.WingetConfigure);
@@ -278,7 +282,7 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
             host.Say($"HermitCrab needs {string.Join(" and ", plan.Items.Where(i => i.Name is Prerequisites.Git or Prerequisites.Chezmoi && i.State != PrerequisiteState.Present).Select(i => i.Name))} before it can set this machine up.");
         }
 
-        return plan.CanSetUp;
+        return plan;
     }
 
     // On Windows, what was just installed and is found only through a PATH this process didn't start with: the window it

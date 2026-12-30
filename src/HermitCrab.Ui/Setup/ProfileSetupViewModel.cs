@@ -7,7 +7,7 @@ using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Ui.Setup;
 
-public sealed class ProfileSetupViewModel(ITransport transport, string source, string profile)
+public sealed class ProfileSetupViewModel(ITransport transport, string source, string profile, Func<IEnumerable<string>> disabledBackends)
 {
     private ProfileProvisioning? _review;
     public string Profile => profile;
@@ -55,6 +55,13 @@ public sealed class ProfileSetupViewModel(ITransport transport, string source, s
         Message = $"Assigned {profile}. Nothing installed or removed.";
     }
 
+    private async Task<Workspace> OpenReviewedAsync(ProfileProvisioning review)
+    {
+        var workspace = await ProfileProvisioning.OpenReviewedAsync(transport, source, review.Review);
+        await workspace.SetDisabledBackendsAsync(disabledBackends());
+        return workspace;
+    }
+
     public async Task<IReadOnlyList<string>> CheckAsync()
     {
         if (_review is not { Active: true } review)
@@ -62,13 +69,7 @@ public sealed class ProfileSetupViewModel(ITransport transport, string source, s
             return [];
         }
 
-        await review.RequireCurrentAsync();
-        var load = await Workspace.LoadAsync(transport, source, allowComposition: true);
-        if (load.Workspace is not { Composition: { } loaded } workspace || loaded.Review != review.Review)
-        {
-            throw new InvalidOperationException("The selection changed. Review the active profile again.");
-        }
-
+        var workspace = await OpenReviewedAsync(review);
         var results = new List<ItemResult>();
         await foreach (var row in workspace.CheckAsync())
         {
@@ -93,7 +94,12 @@ public sealed class ProfileSetupViewModel(ITransport transport, string source, s
             return false;
         }
 
-        await review.RequireCurrentAsync();
+        var workspace = await OpenReviewedAsync(review);
+        if (StatusViewModel.ApplyBlockReason(workspace.Context.DisabledBackends, workspace.Items) is { } reason)
+        {
+            Message = reason;
+            return false;
+        }
         return true;
     }
 

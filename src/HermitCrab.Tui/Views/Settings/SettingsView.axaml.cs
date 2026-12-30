@@ -150,6 +150,7 @@ public sealed partial class SettingsView : UserControl
         var apart = above is not null && (above.Section != row.Section || above.IsChoice);
         container.Margin = apart || row.IsText ? new Thickness(0, 1, 0, 0) : default;
         container.Classes.Set("field", row.IsText);
+        container.Classes.Set("firstBackend", index == 0 && row.IsBackend);
     }
 
     /// <summary>Put keyboard focus on the highlighted row (so ↑↓ move from it), or in the field being edited (so

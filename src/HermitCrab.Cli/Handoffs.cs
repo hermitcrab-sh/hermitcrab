@@ -39,6 +39,27 @@ internal sealed class Handoffs(ITransport transport, bool waitForEnter) : IHando
 
     public Task<string> EditAsync(EditRequest edit) => EditCommand.RunForTuiAsync(transport, edit);
 
+    public async Task<string> PrerequisitesAsync()
+    {
+        var target = await transport.DescribeAsync();
+        using var host = new SetupCommand.ConsoleSetupHost(target.Os, banner: false, next: null);
+        var message = await ReviewPrerequisitesAsync(host);
+        if (waitForEnter)
+        {
+            host.Pause("Press ↵ to return to Settings.");
+        }
+        return message;
+    }
+
+    internal async Task<string> ReviewPrerequisitesAsync(ISetupHost host)
+    {
+        var plan = await new SetupRun(transport, host).ReviewPrerequisitesAsync(yes: false);
+        // Settings reports every required tool, even when git and chezmoi suffice for setup.
+        var ready = plan.Items.All(item => item.Name == Prerequisites.WingetConfigure || item.State == PrerequisiteState.Present);
+        ExitCode = ready ? 0 : 1;
+        return ready ? "Prerequisites reviewed." : "Some prerequisites are still missing.";
+    }
+
     public async Task<string> InstallMiseAsync(string source)
     {
         var (lead, installed) = await MiseCommand.RunForTuiAsync(transport, source, waitForEnter);

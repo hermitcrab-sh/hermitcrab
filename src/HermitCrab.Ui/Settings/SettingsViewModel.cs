@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Transport;
 using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Ui.Settings;
@@ -212,7 +213,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         _prefs = prefs;
         _status = status;
         _probe = probe;
-        _probed = status.IsEditingComposition;
         Path = path;
         _rows = new ObservableCollection<SettingRow>(GeneralRows());
         foreach (var row in _rows)
@@ -235,7 +235,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public string Path { get; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Selected), nameof(SelectedSection), nameof(MiseMissing), nameof(OnOnePassword), nameof(OnePasswordMissing))]
+    [NotifyPropertyChangedFor(nameof(Selected), nameof(SelectedSection), nameof(CanOfferPrerequisites), nameof(MiseMissing), nameof(OnOnePassword), nameof(OnePasswordMissing))]
     private int _selectedIndex;
 
     /// <summary>The text being typed into a field, or null when not editing.</summary>
@@ -320,7 +320,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(IsProbing));
     }
 
-    /// <summary>The highlighted row is mise, used on this OS and not found: <c>i</c> offers to install it.</summary>
+    public Action? OfferPrerequisites { get; init; }
+
+    public bool CanOfferPrerequisites => Selected.Backend is { } backend && CanOffer(backend);
+
+    private bool CanOffer(BackendStatus backend) =>
+        OfferPrerequisites is not null && backend is { Found: false, Applies: true } &&
+        (backend.Name == "chezmoi" || backend.Name == "brew" && _status.Os == TargetOs.MacOS);
+
     public bool MiseMissing => Selected.Backend is { Name: "mise", Applies: true, Found: false };
 
     public void Move(int delta) => SelectedIndex = Math.Clamp(SelectedIndex + delta, 0, Rows.Count - 1);
@@ -625,7 +632,26 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
-    private static string BackendHelp(BackendStatus backend) => backend switch
+    private string BackendHelp(BackendStatus backend)
+    {
+        if (_status.IsEditingComposition && backend.Applies)
+        {
+            var help = backend.Found ? $"{backend.Name} is installed."
+                : CanOffer(backend) ? $"{backend.Name} wasn't found. Press i to review missing prerequisites in the terminal. HermitCrab asks before installing."
+                : backend.Name switch
+                {
+                    "winget" => "Install or update App Installer from the Microsoft Store to get WinGet.",
+                    "mise" => "mise wasn't found. Add a toolchain using mise to your configuration and review setup from Status.",
+                    "brew" => "Install Homebrew to check Homebrew packages.",
+                    _ => $"Install {backend.Name} to check its items.",
+                };
+            return $"{help} ␣ toggles this backend for future checks. The preview stays unchanged.";
+        }
+
+        return LegacyBackendHelp(backend);
+    }
+
+    private static string LegacyBackendHelp(BackendStatus backend) => backend switch
     {
         { Applies: false } => $"{backend.Name} isn't used on this OS; its items show as can't check here.",
         { Found: false, Name: "mise" } => "mise wasn't found, so its tools can't be checked. i installs it: HermitCrab adds it to your spec if needed and installs it through chezmoi apply, after showing you what it will do.",

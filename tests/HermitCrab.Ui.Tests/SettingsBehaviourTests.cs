@@ -1,8 +1,11 @@
 using System.Text.Json;
+using HermitCrab.Engine;
 using HermitCrab.Engine.Backends;
+using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Tests;
 using HermitCrab.Ui.Settings;
+using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Ui.Tests;
@@ -56,6 +59,86 @@ public sealed class SettingsBehaviourTests
 
         prefs.Status.DisabledBackends.Should().BeEmpty();
         ghostty.Group.Should().Be(DisplayGroup.Missing);
+    }
+
+    [TestMethod]
+    public async Task Reviewed_checks_and_handoffs_respect_switches_even_when_the_last_result_is_missing()
+    {
+        var folder = Directory.CreateTempSubdirectory("hc-switches-");
+        try
+        {
+            const string yaml = "cli: [ripgrep]\n";
+            var path = Path.Combine(folder.FullName, SpecLoader.FileName);
+            File.WriteAllText(path, yaml);
+            var fake = new FakeTransport().WithFile(path, yaml)
+                .Expect("brew", ["bundle", "check"], Results.Fail("→ Formula ripgrep needs to be installed."));
+            var workspace = (await Workspace.LoadForEditingAsync(fake, folder.FullName, yaml)).Workspace!;
+            var status = new StatusViewModel(workspace, ImmediateDispatcher.Instance, TimeProvider.System);
+            var settings = new SettingsViewModel(new HermitCrabPreferences(), "/prefs", status, _ => Task.FromResult(Found));
+            var handoffs = new List<string>();
+            var shell = new ShellViewModel(status, () => { })
+            {
+                Settings = settings,
+                StartReviewedFix = (ids, _) => { handoffs.Add(ids.Single()); return Task.CompletedTask; },
+                StartReviewedSetup = _ => { handoffs.Add("setup"); return Task.CompletedTask; },
+            };
+            var item = status.Find("cli.ripgrep")!;
+            Task Key(char key) => shell.HandleKeyAsync(KeyPress.Of(key));
+            async Task Toggle(string name)
+            {
+                Pick(settings, name);
+                settings.Activate();
+                await settings.BackendsApplied;
+            }
+
+            await settings.LoadAsync();
+            status.Select(item);
+            await Key('r');
+            await Key('y');
+            item.Result!.State.Should().Be(ItemState.Missing, status.Message);
+            var calls = fake.Calls.Count;
+            await Toggle("brew");
+            item.Result.State.Should().Be(ItemState.Missing);
+            foreach (var key in new[] { 'f', 'S' })
+            {
+                status.Select(item);
+                status.Message = null;
+                await Key(key);
+                shell.Overlay.Should().Be(Overlay.None);
+                status.Message.Should().Contain("Turn on brew");
+            }
+            await Key('r');
+            await Key('y');
+            item.Result.State.Should().Be(ItemState.CantCheckHere);
+            item.Summary.Should().Contain("brew is turned off");
+            fake.Calls.Should().HaveCount(calls, "no disabled backend ran");
+
+            await Toggle("brew");
+            status.Select(item);
+            await Key('r');
+            await Key('y');
+            item.Result.State.Should().Be(ItemState.Missing);
+            foreach (var key in new[] { 'f', 'S' })
+            {
+                status.Select(item);
+                await Key(key);
+                shell.Overlay.Should().Be(Overlay.Question);
+                await Toggle("chezmoi");
+                await Key('y');
+                status.Message.Should().Contain("Turn on chezmoi");
+                handoffs.Should().BeEmpty();
+                await Toggle("chezmoi");
+            }
+            await Key('f');
+            await Key('y');
+            await Key('S');
+            await Key('y');
+            handoffs.Should().Equal("ripgrep", "setup");
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
     }
 
     [TestMethod]

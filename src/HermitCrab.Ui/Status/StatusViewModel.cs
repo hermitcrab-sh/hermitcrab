@@ -742,6 +742,10 @@ public sealed partial class StatusViewModel : ObservableObject
     {
         var before = _workspace.Context.DisabledBackends;
         await _workspace.SetDisabledBackendsAsync(names, ct).ConfigureAwait(false);
+        if (IsEditingComposition)
+        {
+            return;   // Checks in the editor require a separate review.
+        }
         var after = _workspace.Context.DisabledBackends;
         var changed = Items.Where(i => BackendSwitches.NameFor(i.Item) is { } name && before.Contains(name) != after.Contains(name)).ToList();
         if (changed.Count > 0)

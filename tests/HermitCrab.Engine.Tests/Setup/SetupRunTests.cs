@@ -454,6 +454,22 @@ public sealed class SetupRunTests
     }
 
     [TestMethod]
+    public async Task Declining_Homebrew_with_git_and_chezmoi_present_still_allows_setup()
+    {
+        var transport = new FakeTransport()
+            .Expect("xcode-select", ["-p"], Results.Ok("/Library/Developer/CommandLineTools\n"))
+            .Expect("git", ["--version"], Results.Ok("git version 2.50.1\n"))
+            .Expect("chezmoi", ["--version"], Results.Ok("chezmoi version 2.0\n"))
+            .Expect(c => c.Arguments is ["--version"], Results.NotStarted());
+        var host = new Host(answer: false);
+
+        (await new SetupRun(transport, host).PrerequisitesAsync(yes: false)).Should().BeTrue();
+
+        host.Asked.Should().ContainSingle().Which.Should().StartWith("Install Homebrew now?");
+        transport.Calls.Should().NotContain(c => c.Interactive || c.OnOutputLine != null);
+    }
+
+    [TestMethod]
     public async Task Missing_prerequisites_are_shown_with_their_commands_then_asked_about_once()
     {
         var transport = new FakeTransport()

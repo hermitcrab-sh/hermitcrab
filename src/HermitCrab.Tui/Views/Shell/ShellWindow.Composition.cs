@@ -21,7 +21,12 @@ public sealed partial class ShellWindow
         var shell = new ShellViewModel(status, Close)
         {
             Settings = new SettingsViewModel(_prefs!, status,
-                _ => Task.FromResult<IReadOnlyList<BackendStatus>>([])),
+                ct => BackendProbe.ProbeAsync(workspace.Context.Transport, workspace.Context.Target, ct))
+            {
+                // Start empty has already chosen a folder. Installing chezmoi can reveal another
+                // default, but switching mid-edit would redirect the first save or reopen Welcome.
+                OfferPrerequisites = () => HandOver(new HandoffRequest(PrerequisitesOnly: true, SessionSource: workspace.Context.SourceDirectory)),
+            },
             OpenProfiles = () => OpenProfilesAsync(workspace),
             OpenTasks = status.Items.Any(i => i.Kind is ItemKind.Manual or ItemKind.Wish)
                 ? () => OpenTasksAsync(workspace) : null,
@@ -62,6 +67,7 @@ public sealed partial class ShellWindow
         status.Message = lead ?? (_prefs!.LastLoadError is { } error ? $"Settings changes won't be saved. Using defaults ({error.Message})."
             : status.Message ?? "Preview only · a add · ] Spec · R review checks");
         Present(shell);
+        ReopenSettings(shell);
         if (selected is not null && status.Find(selected) is { } same)
         {
             status.Select(same);
