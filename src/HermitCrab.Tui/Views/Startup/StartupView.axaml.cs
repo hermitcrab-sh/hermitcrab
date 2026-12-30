@@ -131,7 +131,7 @@ public sealed partial class StartupView : UserControl
 
         // A terminal too small for the box (under 4 columns or 2 rows) gets none rather than a negative size.
         var boxWidth = Math.Max(0, StartupContent.BoxWidth(width));
-        var (title, lines) = StartupContent.Content(load, Math.Max(0, boxWidth - 4));
+        var (title, lines) = StartupContent.Content(load, Math.Max(0, boxWidth - 4), _welcome?.MissingUnderLink == true);
         Help.Height = HelpRows(boxWidth - 4);
         var boxHeight = Math.Max(0, Math.Min(lines.Count + 4 + WelcomeRows(boxWidth - 4), height - 2));
         Box.Title = title;

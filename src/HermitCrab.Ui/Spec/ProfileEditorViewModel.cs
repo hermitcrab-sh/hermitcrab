@@ -23,9 +23,26 @@ public sealed partial class ProfilePreviewViewModel
     private int _index;
 
     public Func<ITransport, string, string?, string, Task<ProfileOutputReview>>? ReviewOutputs { get; set; }
+    public Func<string, Task>? Saved { get; set; }
+    public bool Converting { get; private set; }
     public bool Fresh { get; private set; }
+
+    private void StartConversion(string yaml)
+    {
+        Converting = true;
+        Input("New profile name", "personal", profile =>
+            Input("Group name (leave empty for profile only)", "", group =>
+            {
+                var draft = new ProfileEditor(yaml).GroupAs(group.Length == 0 ? null : group, profile);
+                _draft = draft;
+                ClosePanel();
+                LoadDraft(profile);
+                _ = RunEditorAsync(() => ReviewAsync(draft, generate: false));
+            }));
+    }
+
     public bool Editing => _draft is not null;
-    public bool CanOpenPanel => !Fresh && !Editing && (View is ShellView.Settings or ShellView.Status ||
+    public bool CanOpenPanel => !Converting && !Fresh && !Editing && (View is ShellView.Settings or ShellView.Status ||
         View == ShellView.Spec && Section != SpecSection.Files);
     public bool Busy { get; private set; }
     public bool Typing => _submit is not null;
@@ -46,10 +63,11 @@ public sealed partial class ProfilePreviewViewModel
         : _toggle is not null ? "Space select · Enter add selected · Esc cancel"
         : _entries ? "a Add · Enter edit · d Delete" + (_exceptions ? " · x Exclude / restore" : "") + " · Esc back"
         : PanelTitle is not null ? "↑↓ choose · Enter accept · Esc back"
+        : Converting ? "Esc cancel"
         : Fresh && !Editing ? "b Blank · s Sample · q quit"
         : Section == SpecSection.Files && View == ShellView.Spec ? Editing ? "e edit · i insert · d delete · v review · p profiles" :
             "Read only · E edit line / source · q quit" + (FileOutputs is null ? "" : " · P planned outputs")
-        : !Editing ? "Read only · e Edit in Spec · [ ] tabs · q quit"
+        : !Editing ? "e Edit · a Assignment · t Tasks · [ ] tabs · Esc return to shell · q quit"
         : "v Review · Esc cancel · u Undo" + (ReviewOutputs is null ? "" : " · V Review generated files");
 
     private bool? EditorKey(KeyPress key)
@@ -318,12 +336,21 @@ public sealed partial class ProfilePreviewViewModel
         var review = draft.Review(original);
         var lines = new List<PreviewLine>
         {
-            new("Affected profiles · " + (review.Affected.Count == 0 ? "none" : string.Join(", ", review.Affected)), true),
+            new("Affected profiles · " + (Converting ? Preview.SelectedProfile : review.Affected.Count == 0 ? "none" : string.Join(", ", review.Affected)), true),
             new(generate ? "Review YAML and generated files. No apply." : "YAML only · Generated files may be stale until regenerated. No apply.", true),
             new("Setup, administrator approvals, folder moves and script execution require separate review."),
         };
         lines.AddRange(review.Errors.Select(error => new PreviewLine(error, Diagnostic: true)));
-        lines.AddRange(review.Changes.Select(change => new PreviewLine(change)));
+        if (Converting)
+        {
+            lines.Add(new($"Create profile {Preview.SelectedProfile} · " +
+                (Preview.Groups.Count == 0 ? "profile only" : $"group {Preview.Groups[0]}"), true));
+            lines.AddRange(Preview.Items.Select(item => new PreviewLine($"{item.Key} · {item.Value}")));
+        }
+        else
+        {
+            lines.AddRange(review.Changes.Select(change => new PreviewLine(change)));
+        }
         lines.AddRange(SettingReview(draft, Preview));
         Func<Task>? save = null;
         if (review.Errors.Count == 0 && _transport is not null)
@@ -373,6 +400,11 @@ public sealed partial class ProfilePreviewViewModel
                 }
 
                 await save();
+                if (Saved is { } saved)
+                {
+                    await saved(generate ? "Saved YAML and generated files · No apply" : "Saved YAML only · No apply");
+                    return;
+                }
                 Fresh = false;
                 _yaml = draft.Yaml;
                 _draft = null;

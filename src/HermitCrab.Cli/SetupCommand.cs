@@ -76,13 +76,21 @@ internal static class SetupCommand
     /// <summary>What the TUI handed the terminal over for: set the machine up from the repo at <paramref name="source"/>,
     /// asking before applying, then wait for ↵ (<paramref name="waitForEnter"/>: in the TUI's terminal pane, the pane itself
     /// waits). Returns what the status screen should say first, and whether everything was set up.</summary>
-    public static async Task<(string Lead, bool Done)> SetUpForTuiAsync(ITransport transport, string source, bool waitForEnter = true)
+    public static async Task<(string Lead, bool Done)> SetUpForTuiAsync(ITransport transport, string source, bool waitForEnter = true, string? review = null)
     {
-        var target = await transport.DescribeAsync();
+        var target = await Workspace.DescribeForEditingAsync(transport);
         using var host = new ConsoleSetupHost(target.Os, banner: false, next: null);
         Console.WriteLine();
         var run = new SetupRun(transport, host);
-        var code = await run.MachineAsync(source, new SetupOptions(Source: source));
+        int code;
+        try
+        {
+            code = await run.MachineFromHandoffAsync(source, review);
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            return (HermitCrab.Engine.Processes.ToolText.Line($"Setup stopped: {ex.Message}"), false);
+        }
         if (waitForEnter)
         {
             host.Pause("Press ↵ to go back to HermitCrab.");
@@ -120,7 +128,7 @@ internal static class SetupCommand
             return SetupRun.Left;
         }
 
-        var load = await Workspace.LoadAsync(transport, source);
+        var load = await Workspace.LoadAsync(transport, source, allowComposition: true);
         if (load.Workspace is not { } workspace)
         {
             foreach (var diagnostic in load.Diagnostics)

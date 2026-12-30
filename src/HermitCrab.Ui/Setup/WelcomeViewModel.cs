@@ -6,9 +6,17 @@ using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Ui.Setup;
 
+public enum WelcomeMode
+{
+    Normal,
+    MissingUnderLink,
+    AlternateOnly,
+}
+
 /// <summary>What the welcome screen can do.</summary>
 public enum WelcomeAction
 {
+    Empty,
     Clone,
     Draft,
     UseFolder,
@@ -44,10 +52,19 @@ public sealed record WelcomeChoice(WelcomeAction Action, string Label, string He
 /// <param name="setUpOnePassword">Return to the host for optional setup before cloning.</param>
 /// <param name="resumeInit">Finish a clone locally after checking 1Password, keeping the selected profile.</param>
 /// <param name="lead">The host's result to show when returning to Welcome.</param>
+/// <param name="startEmpty">Open a new, unsaved configuration in the shell.</param>
+/// <param name="mode">Restrict setup and keep folder selection session-only when the default cannot be edited.</param>
 public sealed partial class WelcomeViewModel(
     ITransport transport, TargetInfo target, string sourceDirectory, IUiDispatcher ui, Action<string> useFolder, Func<string?, bool, Task> reload,
-    Action<string>? signIn = null, Action? setUpOnePassword = null, string? lead = null, Action<string, string?>? resumeInit = null) : ObservableObject
+    Action<string>? signIn = null, Action? setUpOnePassword = null, string? lead = null, Action<string, string?>? resumeInit = null,
+    Func<Task>? startEmpty = null, WelcomeMode mode = WelcomeMode.Normal) : ObservableObject
 {
+    private static readonly WelcomeChoice Alternate = new(WelcomeAction.UseFolder, "Use a different folder",
+        "Open another source for this session. Your saved Spec repo stays unchanged.", "Path to the folder");
+
+    private static readonly WelcomeChoice Empty = new(WelcomeAction.Empty, "Start empty",
+        "Choose apps, tools and settings yourself. Nothing is written until you save your first item.", null);
+
     private static readonly IReadOnlyList<WelcomeChoice> AllChoices =
     [
         new(WelcomeAction.Clone, "Clone my dotfiles repo",
@@ -77,11 +94,31 @@ public sealed partial class WelcomeViewModel(
     /// <summary>What the field asks for while naming a new profile.</summary>
     public const string NewProfilePlaceholder = "Name for the new profile, such as work-laptop";
 
-    public IReadOnlyList<WelcomeChoice> Choices { get; } =
-        setUpOnePassword is not null && OnePassword.Supported(target)
-            ? [.. AllChoices, new(WelcomeAction.OnePassword, "Set up 1Password",
-                "Optional. If your dotfiles use 1Password, do this before cloning. Install the app and CLI if needed, sign in and check access.", null)]
-            : AllChoices;
+    public bool MissingUnderLink => mode == WelcomeMode.MissingUnderLink;
+
+    public IReadOnlyList<WelcomeChoice> Choices { get; } = mode switch
+    {
+        WelcomeMode.AlternateOnly => [Alternate],
+        WelcomeMode.MissingUnderLink => [AllChoices[0], AllChoices[1], Alternate],
+        _ => BuildChoices(startEmpty is not null, setUpOnePassword is not null &&
+            (OnePassword.Supported(target) || startEmpty is not null && transport is LocalTransport &&
+                target.Os is TargetOs.MacOS or TargetOs.Windows)),
+    };
+
+    private static List<WelcomeChoice> BuildChoices(bool empty, bool password)
+    {
+        List<WelcomeChoice> choices = [.. AllChoices];
+        if (empty)
+        {
+            choices.Insert(0, Empty);
+        }
+        if (password)
+        {
+            choices.Add(new(WelcomeAction.OnePassword, "Set up 1Password",
+                "Optional. If your dotfiles use 1Password, do this before cloning. Install the app and CLI if needed, sign in and check access.", null));
+        }
+        return choices;
+    }
 
     /// <summary>The cloned repo's profiles, while this machine's is being chosen; empty otherwise.</summary>
     [ObservableProperty]
@@ -121,7 +158,8 @@ public sealed partial class WelcomeViewModel(
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowsField), nameof(HelpText), nameof(Placeholder))]
-    private WelcomeChoice? _selected = AllChoices[0];
+    private WelcomeChoice? _selected = mode == WelcomeMode.AlternateOnly ? Alternate
+        : mode == WelcomeMode.Normal && startEmpty is not null ? Empty : AllChoices[0];
 
     /// <summary>The text field, while <see cref="IsEditing"/>.</summary>
     [ObservableProperty]
@@ -154,7 +192,7 @@ public sealed partial class WelcomeViewModel(
         ? $"{(_note is null ? "" : _note + " ")}↵ go{(CanSignIn ? " · tab sign in to GitHub" : "")} · esc back"
         : IsChoosingProfile ? "j/k choose a profile · ↵ go · esc back" : lead is null ? "j/k choose · ↵ go" : $"{lead} j/k choose · ↵ go";
 
-    private WelcomeChoice Current => Selected ?? Choices[0];
+    private WelcomeChoice Current => Selected is { } choice && Choices.Contains(choice) ? choice : Choices[0];
 
     public void Move(int delta)
     {
@@ -278,16 +316,46 @@ public sealed partial class WelcomeViewModel(
         var text = Field.Trim();
         try
         {
+            if (MissingUnderLink && action is WelcomeAction.Clone or WelcomeAction.Draft)
+            {
+                Step = "Checking the destination…";
+                if (!await ProfileEditor.MissingUnderLinkAsync(transport, sourceDirectory, target.Os))
+                {
+                    Problem = "The destination changed or cannot be verified. Retry startup or choose a different folder.";
+                    return;
+                }
+            }
+
             switch (action)
             {
+                case WelcomeAction.Empty when startEmpty is not null:
+                    await startEmpty();
+                    break;
                 case WelcomeAction.OnePassword:
+                    Step = "Checking desktop session…";
+                    if (OnePassword.Unsupported(await transport.DescribeAsync()) is { } unsupported)
+                    {
+                        Problem = unsupported;
+                        break;
+                    }
                     setUpOnePassword?.Invoke();
                     break;
                 case WelcomeAction.UseFolder:
                     var folder = text.StartsWith('~') ? target.HomeDirectory.TrimEnd('/', '\\') + text[1..] : text;
                     Step = "Checking the folder…";
+                    if (mode != WelcomeMode.Normal)
+                    {
+                        // The host reopens this exact path as --source after a terminal handoff.
+                        folder = Path.GetFullPath(folder);
+                        if (folder.Any(char.IsControl))
+                        {
+                            Problem = "Choose a folder without control characters.";
+                            return;
+                        }
+                        await ProfileEditor.InspectStartupAsync(transport, folder, target.Os, openEditor: true);
+                    }
                     useFolder(folder);
-                    if (!await PrepareOnePasswordAsync(folder))
+                    if (mode != WelcomeMode.Normal || !OnePassword.Supported(target) || !await PrepareOnePasswordAsync(folder))
                     {
                         await reload(null, false);
                     }
@@ -305,7 +373,7 @@ public sealed partial class WelcomeViewModel(
 
                     if (cloned.NeedsOnePassword)
                     {
-                        if (resumeInit is not null && OnePassword.Supported(target) && await RepoSetup.IsRepoAsync(transport, target, sourceDirectory))
+                        if (resumeInit is not null && OnePassword.Supported(await transport.DescribeAsync()) && await RepoSetup.IsRepoAsync(transport, target, sourceDirectory))
                         {
                             resumeInit(sourceDirectory, null);
                         }
@@ -339,7 +407,7 @@ public sealed partial class WelcomeViewModel(
                     break;
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or NotSupportedException)
         {
             Problem = ex.Message;
         }
@@ -351,7 +419,15 @@ public sealed partial class WelcomeViewModel(
 
     private async Task<bool> PrepareOnePasswordAsync(string source)
     {
-        if (setUpOnePassword is null || !OnePassword.Supported(target) || !await OnePassword.UsedAsync(transport, source))
+        if (setUpOnePassword is null)
+        {
+            return false;
+        }
+
+        var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(transport, source, target.Os, openEditor: true);
+        // Startup intentionally leaves the local session unprobed. Verify it after an explicit clone.
+        if (fresh || yaml is not null && ProfileComposer.IsComposition(yaml) ||
+            !OnePassword.Supported(await transport.DescribeAsync()) || !await OnePassword.UsedAsync(transport, source))
         {
             return false;
         }
@@ -371,7 +447,7 @@ public sealed partial class WelcomeViewModel(
             var chosen = isNew
                 ? await RepoSetup.AddProfileAsync(transport, target, sourceDirectory, profile)
                 : await RepoSetup.ChooseProfileAsync(transport, target, sourceDirectory, profile);
-            if (chosen.NeedsOnePassword && resumeInit is not null && OnePassword.Supported(target))
+            if (chosen.NeedsOnePassword && resumeInit is not null && OnePassword.Supported(await transport.DescribeAsync()))
             {
                 resumeInit(sourceDirectory, profile);
                 return;

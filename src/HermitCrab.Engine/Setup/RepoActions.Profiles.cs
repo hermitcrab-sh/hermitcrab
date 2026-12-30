@@ -58,6 +58,11 @@ public sealed partial class RepoActions
     /// other).</summary>
     public async Task<MoveSharedPlan> PlanMoveSharedPackagesAsync(string profile, CancellationToken ct = default)
     {
+        if (IsComposition)
+        {
+            return MoveSharedPlan.Refused(profile, LegacyOperation);
+        }
+
         profile = profile.Trim();
         if (!workspace.RepoProfiles.Contains(profile, StringComparer.Ordinal) || !Profiles.IsValidName(profile))
         {
@@ -229,6 +234,11 @@ public sealed partial class RepoActions
     /// on disk since it was worked out. Left uncommitted, as every spec edit is; nothing is installed or uninstalled.</summary>
     public async Task<SetupResult> MoveSharedPackagesAsync(MoveSharedPlan plan, CancellationToken ct = default)
     {
+        if (IsComposition)
+        {
+            return LegacyOnly();
+        }
+
         if (plan.Problem is { } refused)
         {
             return new SetupResult(refused);
@@ -376,6 +386,11 @@ public sealed partial class RepoActions
     /// first.</summary>
     public async Task<SetupResult> AddProfileAsync(string profile, CancellationToken ct = default)
     {
+        if (IsComposition)
+        {
+            return LegacyOnly();
+        }
+
         profile = profile.Trim();
         if (await Profiles.ReadTemplateAsync(Context.Transport, Context.Target, Context.SourceDirectory, ct).ConfigureAwait(false) is { } template)
         {
@@ -401,6 +416,11 @@ public sealed partial class RepoActions
     /// with this machine's value.</summary>
     public async Task<EnableProfilesPlan> PlanEnableProfilesAsync(string profile, CancellationToken ct = default)
     {
+        if (IsComposition)
+        {
+            return EnableProfilesPlan.Refused(profile, LegacyOperation);
+        }
+
         profile = profile.Trim();
         if (Profiles.NameProblem(profile, []) is { } bad)
         {
@@ -471,6 +491,11 @@ public sealed partial class RepoActions
     /// the person to save.</summary>
     public async Task<SetupResult> EnableProfilesAsync(EnableProfilesPlan plan, CancellationToken ct = default)
     {
+        if (IsComposition)
+        {
+            return LegacyOnly();
+        }
+
         if (plan.Problem is { } refused)
         {
             return new SetupResult(refused);

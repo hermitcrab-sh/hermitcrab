@@ -159,6 +159,7 @@ public sealed partial class AddItemView : UserControl
         RuntimeLabel.Classes.Set("editing", at == AddItemField.Runtime);
         InstallerLabel.Classes.Set("editing", at == AddItemField.Installer);
         FnmDefaultLabel.Classes.Set("editing", at == AddItemField.FnmDefault);
+        DefaultVersionLabel.Classes.Set("editing", at == AddItemField.DefaultVersion);
         Mark(VersionLabel, VersionFrame, at == AddItemField.Version);
         Mark(PackageLabel, PackageFrame, at == AddItemField.Package);
         DestinationLabel.Classes.Set("editing", at == AddItemField.Destination);

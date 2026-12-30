@@ -81,7 +81,7 @@ public static class CliRunner
         }
         catch (Exception ex)
         {
-            return CliResult.Failed(CliFailure.NotStarted, "", ex.Message);
+            return LaunchFailure(ex, cwd);
         }
 
         if (process is null)
@@ -143,6 +143,15 @@ public static class CliRunner
         }
     }
 
+    internal static CliResult LaunchFailure(Exception error, string? cwd) =>
+        CliResult.Failed(CliFailure.NotStarted, "", error.Message) with
+        {
+            // ENOENT / ERROR_FILE_NOT_FOUND (2), or ERROR_PATH_NOT_FOUND on Windows (3).
+            // A caller-provided working directory could itself be the missing path.
+            ExecutableMissing = string.IsNullOrEmpty(cwd) && error is System.ComponentModel.Win32Exception native &&
+                (native.NativeErrorCode == 2 || OperatingSystem.IsWindows() && native.NativeErrorCode == 3),
+        };
+
     /// <summary>Run <paramref name="exe"/> with the terminal: nothing is redirected, so it reads the user's keys (a
     /// password prompt) and writes straight to their screen. Only the exit code comes back. Time-boxed and killed on
     /// cancel like <see cref="RunAsync"/>. Never while a full-screen UI owns the terminal.</summary>
@@ -171,7 +180,7 @@ public static class CliRunner
         }
         catch (Exception ex)
         {
-            return CliResult.Failed(CliFailure.NotStarted, "", ex.Message);
+            return LaunchFailure(ex, cwd);
         }
 
         if (process is null)

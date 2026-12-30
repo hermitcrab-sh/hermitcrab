@@ -1,11 +1,13 @@
 using System.Diagnostics;
+using HermitCrab.Engine;
 using HermitCrab.Engine.Library.Updates;
 using HermitCrab.Engine.Processes;
-using HermitCrab.Engine.Setup;
+using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
 using HermitCrab.Tui;
 using HermitCrab.Tui.Host;
 using HermitCrab.Tui.Plain;
+using HermitCrab.Ui.Settings;
 
 namespace HermitCrab.Cli;
 
@@ -20,7 +22,100 @@ namespace HermitCrab.Cli;
 /// </summary>
 internal static class TuiCommand
 {
-    public static async Task<int> RunAsync(ITransport transport, string? source, bool composition)
+    // Inspect before starting updates or installing prerequisites. Keep an implicit source implicit:
+    // the shell distinguishes a first launch (Welcome) from a requested empty editor.
+    internal static async Task<(bool SkipStartup, bool ImplicitEditor, SourceDiscovery? Discovery, int? ExitCode)> InspectAsync(
+        ITransport transport, string[] args)
+    {
+        var skipStartup = false;
+        var sourceIndex = Array.IndexOf(args, "--source");
+        var openEditor = args is [] or ["--source", _];
+        var implicitEditor = args.Length == 0 && ((!Console.IsInputRedirected && !Console.IsOutputRedirected)
+            || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TuiHost.RequestVariable)));
+        var discovery = implicitEditor && Environment.GetEnvironmentVariable(TuiHost.RequestVariable) is { Length: > 0 }
+            ? TuiHost.TakeDiscovery() : null;
+        var implicitSetup = sourceIndex < 0 && args is ["setup", ..];
+        if (sourceIndex >= 0 || implicitEditor || implicitSetup)
+        {
+            var directory = sourceIndex >= 0 ? args.ElementAtOrDefault(sourceIndex + 1) : null;
+            if (sourceIndex >= 0 && (string.IsNullOrWhiteSpace(directory) || directory.StartsWith('-') ||
+                Array.LastIndexOf(args, "--source") != sourceIndex))
+            {
+                Console.Error.WriteLine("Specify --source once with a directory.");
+                return (true, implicitEditor, discovery, 2);
+            }
+            try
+            {
+                if (directory is not null)
+                {
+                    directory = Path.GetFullPath(directory);
+                    args[sourceIndex + 1] = directory;
+                }
+                else if (implicitSetup)
+                {
+                    directory = await Workspace.DiscoverSourceAsync(transport);
+                }
+                else
+                {
+                    (directory, discovery) = await SourceDiscovery.ResolveAsync(transport, null, SavedSource, discovery);
+                }
+
+                if (directory is null)
+                {
+                    // Only the editor can retry failed default discovery. Setup must stop before prerequisites.
+                    skipStartup = true;
+                }
+                else
+                {
+                    var spec = Path.Combine(directory, SpecLoader.FileName);
+                    var os = OperatingSystem.IsWindows() ? TargetOs.Windows : OperatingSystem.IsMacOS() ? TargetOs.MacOS : TargetOs.Linux;
+                    var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(transport, directory, os, openEditor);
+                    skipStartup = fresh || yaml is not null && ProfileComposer.IsComposition(yaml);
+                    if (!skipStartup && yaml is not null && SpecLoader.Parse(yaml, spec) is { Spec: null } invalid)
+                    {
+                        // Keep the terminal's retry screen without running prerequisites on an invalid source.
+                        skipStartup = true;
+                        if (!openEditor || (Console.IsInputRedirected || Console.IsOutputRedirected) &&
+                            string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TuiHost.RequestVariable)))
+                        {
+                            foreach (var diagnostic in invalid.Diagnostics)
+                            {
+                                Console.Error.WriteLine(ToolText.Detail($"{spec}:{diagnostic}"));
+                            }
+                            return (true, implicitEditor, discovery, 2);
+                        }
+                    }
+                }
+            }
+            catch (InvalidOperationException) when (implicitEditor && discovery?.Directory is not null)
+            {
+                // The implicit destination cannot be opened safely. Let the shell offer another folder.
+                skipStartup = true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or InvalidOperationException or InvalidDataException or System.Text.Json.JsonException)
+            {
+                Console.Error.WriteLine(ToolText.Detail($"Cannot open {directory ?? "the configured source"}: {ex.Message}"));
+                return (true, implicitEditor, discovery, 2);
+            }
+        }
+        return (skipStartup, implicitEditor, discovery, null);
+    }
+
+    internal static string? SavedSource()
+    {
+        var folder = PreferencesLocation.Resolve([], HermitCrabPreferences.AppFolder, HermitCrabPreferences.DirectoryVariable);
+        using var service = new PreferencesService<HermitCrabPreferences>(folder, HermitCrabPreferences.JsonResolver, watch: false);
+        try
+        {
+            return service.Peek()?.Status?.SpecRepo;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            throw new IOException($"Cannot read the saved source. Repair or restore {service.PreferencesPath} or pass --source DIR. {ex.Message}", ex);
+        }
+    }
+
+    public static async Task<int> RunAsync(ITransport transport, string? source, bool skipStartup, SourceDiscovery? discovery)
     {
         // What library updates say in this process (setting up or fixing here) goes to stderr, but never while the child
         // has the terminal, and each sentence once, however often the sink comes back.
@@ -35,20 +130,24 @@ internal static class TuiCommand
                 }
             }
         };
-        if (!composition)
+        if (!skipStartup)
         {
             LibraryUpdater.Shared?.Report(stderr);
             await SetupCommand.BeforeTuiAsync(transport, source);
         }
 
         var terminal = TerminalModes.Save();
-        return await new HandoffLoop((start, requestFile) => RunChildAsync(start, requestFile, terminal, stderr), new Handoffs(transport, waitForEnter: true), Console.Error)
-            .RunAsync(source);
+        return await new HandoffLoop((start, requestFile) =>
+        {
+            var initial = discovery;
+            discovery = null;
+            return RunChildAsync(start, requestFile, terminal, stderr, initial);
+        }, new Handoffs(transport, waitForEnter: true), Console.Error).RunAsync(source);
     }
 
     /// <summary>This program again, as the TUI child, with the terminal. Run as <c>dotnet hermitcrab.dll</c>, the process
     /// is dotnet, which needs the assembly named again. However it ends, the terminal gets back the modes it had.</summary>
-    private static async Task<int> RunChildAsync(TuiStart start, string requestFile, TerminalModes terminal, Action<string> stderr)
+    private static async Task<int> RunChildAsync(TuiStart start, string requestFile, TerminalModes terminal, Action<string> stderr, SourceDiscovery? discovery)
     {
         var self = Environment.ProcessPath ?? "hermitcrab";
         string[] prefix = Path.GetFileNameWithoutExtension(self) == "dotnet" ? [Path.Combine(AppContext.BaseDirectory, "hermitcrab.dll")] : [];
@@ -57,7 +156,7 @@ internal static class TuiCommand
         try
         {
             var run = await CliRunner.RunInteractiveAsync(self, null, [.. prefix, .. source], timeout: Timeout.InfiniteTimeSpan,
-                env: TuiHost.ChildEnvironment(start, requestFile));
+                env: TuiHost.ChildEnvironment(start, requestFile, discovery));
             var code = run.ExitCode ?? 1;
             terminal.Restore(crashed: code != 0);
             return code;

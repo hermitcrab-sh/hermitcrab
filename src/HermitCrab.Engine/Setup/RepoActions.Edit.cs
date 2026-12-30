@@ -83,6 +83,8 @@ public sealed record EditPlan(IReadOnlyList<EditWrite> Writes, IReadOnlyList<str
     /// <summary>Saving writes nothing: the form holds what the item has.</summary>
     public bool IsEmpty => Problem is null && Writes.Count == 0;
 
+    internal (ItemEditor Editor, ItemEdit Edit)? CompositionEdit { get; init; }
+
     internal static EditPlan Refused(string problem) => new([], [], problem);
 }
 
@@ -176,6 +178,7 @@ public sealed class ItemEditor
 
     /// <summary>Each file's text when the form opened (null: not there), which saving checks it still has.</summary>
     internal IReadOnlyDictionary<string, string?> Snapshot { get; }
+    internal (string Name, bool Direct)? CompositionOwner { get; init; }
 
     /// <summary>Work out <paramref name="edit"/>: every file's new text, read back, and what changes where. Nothing is
     /// written.</summary>
@@ -198,6 +201,11 @@ public sealed partial class RepoActions
     /// </summary>
     public async Task<ItemEditor> BeginEditAsync(CatalogItem item, CancellationToken ct = default)
     {
+        if (IsComposition)
+        {
+            return BeginCompositionEdit(item);
+        }
+
         var snapshot = new Dictionary<string, string?>(StringComparer.Ordinal);
         async Task<string?> Read(string path)
         {
@@ -438,6 +446,11 @@ public sealed partial class RepoActions
         if (editor.Refusal is { } refused)
         {
             return EditPlan.Refused(refused);
+        }
+
+        if (IsComposition)
+        {
+            return PlanCompositionEdit(editor, edit);
         }
 
         var work = new EditWork(editor.Item.Id);
@@ -1312,6 +1325,11 @@ public sealed partial class RepoActions
         if (plan.Writes.Count == 0)
         {
             return new SetupResult(null, $"Nothing changed in {editor.Item.Id}, so nothing was written.");
+        }
+
+        if (IsComposition)
+        {
+            return await SaveCompositionEditAsync(editor, plan, ct).ConfigureAwait(false);
         }
 
         // Every file as the form found it, and as the plan read it: a file changed since is someone else's edit.

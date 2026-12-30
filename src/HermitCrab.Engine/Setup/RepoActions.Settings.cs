@@ -13,6 +13,11 @@ public sealed partial class RepoActions
     /// unmatched.</summary>
     public async Task<IReadOnlySet<string>?> CurrentChoicesAsync(CancellationToken ct)
     {
+        if (IsComposition)
+        {
+            return null;
+        }
+
         IEnumerable<string>? scripts = TargetOs switch
         {
             TargetOs.Windows => WindowsChoicesScripts(),

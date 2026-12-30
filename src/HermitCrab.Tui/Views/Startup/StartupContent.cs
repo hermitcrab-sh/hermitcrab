@@ -27,7 +27,8 @@ public static class StartupContent
     /// nothing in it yet.
     /// </summary>
     public static bool IsFirstRun(WorkspaceLoad load) =>
-        (load.Workspace is { Items.Count: 0 } && load.Diagnostics.Any(d => d.Message.StartsWith($"No {SpecLoader.FileName} in", StringComparison.Ordinal)))
+        load.Workspace is { CompositionIsFresh: true }
+        || (load.Workspace is { Items.Count: 0 } && load.Diagnostics.Any(d => d.Message.StartsWith($"No {SpecLoader.FileName} in", StringComparison.Ordinal)))
         || load.Diagnostics.Any(d => d.Message.StartsWith("Couldn't find the spec repo", StringComparison.Ordinal));
 
     /// <summary>The load-failed screen for a load that threw (an I/O or permissions error reading the target), so
@@ -41,12 +42,19 @@ public static class StartupContent
     public static bool CanSetUp(WorkspaceLoad load) => IsFirstRun(load) && load.Workspace is not null;
 
     /// <summary>The welcome or load-failed box's title and lines, wrapped to <paramref name="inner"/> columns.</summary>
-    public static (string Title, List<List<Seg>> Lines) Content(WorkspaceLoad load, int inner)
+    public static (string Title, List<List<Seg>> Lines) Content(WorkspaceLoad load, int inner, bool missingUnderLink = false)
     {
         var lines = new List<List<Seg>>();
         string title;
 
-        if (IsFirstRun(load))
+        if (missingUnderLink)
+        {
+            title = "Welcome to HermitCrab";
+            Add(lines, $"{load.Source} does not exist yet. Its path contains a link.", Tokens.Neutral200, inner);
+            Add(lines, "Draft from this machine or clone a populated legacy repo here.", Tokens.Neutral200, inner);
+            Add(lines, "Empty repos, flat lists, groups and profiles need a folder without links.", Tokens.DriftedFg, inner);
+        }
+        else if (IsFirstRun(load))
         {
             title = "Welcome to HermitCrab";
             Add(lines, "HermitCrab checks this machine against a spec repo: your chezmoi source, with a hermitcrab.yaml, a Brewfile or WinGet configuration, and your dotfiles.", Tokens.Neutral200, inner);

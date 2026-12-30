@@ -1,4 +1,5 @@
 using HermitCrab.Engine.Processes;
+using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Tests.Transport;
@@ -170,6 +171,53 @@ public sealed class LocalTransportTests
         (await _transport.GetPathKindAsync(Path.Combine(_dir, "none"))).Should().Be(PathKind.None);
         (await _transport.ListDirectoryAsync(_dir)).Should().BeEquivalentTo("real", "link");
         (await _transport.ListDirectoryAsync(file)).Should().BeNull();
+    }
+
+    [TestMethod]
+    public async Task A_linked_source_root_allows_existing_legacy_content_but_never_fresh_or_composed_edits()
+    {
+        // The temp directory itself can be below a link (notably /var on macOS).
+        var root = Path.GetPathRoot(_dir)!;
+        foreach (var segment in _dir[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var part = Path.Combine(root, segment);
+            root = Directory.ResolveLinkTarget(part, returnFinalTarget: true)?.FullName ?? part;
+        }
+        var real = Directory.CreateDirectory(Path.Combine(root, "repo")).FullName;
+        var link = Path.Combine(root, "source");
+        Link(link, real);
+        var os = (await Workspace.DescribeForEditingAsync(_transport)).Os;
+        var missing = Path.Combine(link, "missing");
+        Task Inspect(string path) => ProfileEditor.InspectStartupAsync(_transport, path, os, openEditor: true);
+
+        async Task Refused(Func<Task> action)
+        {
+            var refusal = await Assert.ThrowsAsync<InvalidOperationException>(action);
+            refusal.Message.Should().Contain(link);
+        }
+
+        (await ProfileEditor.InspectStartupAsync(_transport, real, os, openEditor: true)).Fresh.Should().BeTrue();
+        (await ProfileEditor.MissingUnderLinkAsync(_transport, missing, os)).Should().BeTrue();
+        (await ProfileEditor.MissingUnderLinkAsync(_transport, link, os)).Should().BeFalse();
+        await Refused(() => Inspect(missing));
+        await Refused(() => new ProfileEditor("[]").SaveAsync(_transport, missing, null));
+        Directory.Exists(Path.Combine(real, "missing")).Should().BeFalse();
+        await Refused(() => Inspect(link));
+        Directory.CreateDirectory(Path.Combine(real, ".git"));
+        await Refused(() => Inspect(link));
+
+        File.WriteAllText(Path.Combine(real, "Brewfile"), "brew 'git'");
+        (await _transport.ListDirectoryAsync(link)).Should().BeNull();
+        var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(_transport, link, os, openEditor: true);
+        yaml.Should().BeNull();
+        fresh.Should().BeFalse();
+        var file = Path.Combine(real, SpecLoader.FileName);
+        File.Exists(file).Should().BeFalse();
+        File.WriteAllText(file, "apps: [vscode]");
+        (await ProfileEditor.InspectStartupAsync(_transport, real, os, openEditor: true)).Yaml.Should().Be("apps: [vscode]");
+        await Refused(() => Inspect(link));
+        await Refused(() => new ProfileEditor("[]").SaveAsync(_transport, link, "apps: [vscode]"));
+        File.ReadAllText(file).Should().Be("apps: [vscode]");
     }
 
     [TestMethod]

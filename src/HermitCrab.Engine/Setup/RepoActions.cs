@@ -103,9 +103,14 @@ public sealed partial class RepoActions(Workspace workspace)
     public int? NotRightHere => Context.Fleet.Results.Count == 0 ? null
         : Context.Fleet.Results.Values.Count(r => r.State is ItemState.Drifted or ItemState.Missing or ItemState.CheckFailed);
 
-    /// <summary>Well-known dotfiles that exist on this machine and chezmoi doesn't manage yet.</summary>
+    /// <summary>Available repo assets for compositions, or unmanaged home dotfiles for legacy sources.</summary>
     public async Task<IReadOnlyList<string>> FindDotfilesAsync(CancellationToken ct = default)
     {
+        if (IsComposition)
+        {
+            return await CompositionDotfilesAsync(ct).ConfigureAwait(false);
+        }
+
         var managed = workspace.Items.Where(i => i.Kind == ItemKind.Dotfile).Select(i => i.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var found = await RepoSetup.FindDotfilesAsync(Context.Transport, Context.Target, ct).ConfigureAwait(false);
         return [.. found.Where(f => !managed.Contains(f))];
@@ -117,6 +122,11 @@ public sealed partial class RepoActions(Workspace workspace)
     /// config is edited in its source (a template's too), which chezmoi names.</summary>
     public async Task<SetupResult> LeaveOutAsync(IReadOnlyList<CatalogItem> packages, CancellationToken ct = default)
     {
+        if (IsComposition)
+        {
+            return LegacyOnly();
+        }
+
         if (packages.Count == 0)
         {
             return new SetupResult("Nothing to leave out.");
@@ -393,6 +403,11 @@ public sealed partial class RepoActions(Workspace workspace)
             return new SetupResult("Tick the files to add first.");
         }
 
+        if (IsComposition)
+        {
+            return await SaveAssetsAsync("dotfiles", files, ct).ConfigureAwait(false);
+        }
+
         var paths = files.Select(f => BackendResults.Combine(Context.Target.HomeDirectory, f, Context.Target));
         var run = await ToolLocator.RunAsync(Context.Transport, ToolLocator.Chezmoi(Context.Target),
             exe => new CommandRequest(exe, ["--source", Context.SourceDirectory, "--no-tty", "add", "--", .. paths]) { Timeout = GitTimeout }, ct).ConfigureAwait(false);
@@ -548,6 +563,11 @@ public sealed partial class RepoActions(Workspace workspace)
             return new SetupResult("Give it an id first.");
         }
 
+        if (IsComposition)
+        {
+            return await AddCompositionItemAsync(kind, id, note, check, set, tweak, stage, launch, ct).ConfigureAwait(false);
+        }
+
         if (kind == ItemKind.Setting && string.IsNullOrWhiteSpace(check))
         {
             return new SetupResult("A setting needs a check command: exit 0 means it's set.");
@@ -667,6 +687,13 @@ public sealed partial class RepoActions(Workspace workspace)
             return new SetupResult($"Dropbox names its folder itself, Dropbox, inside the one you choose in the app: end the path in Dropbox, such as {path.TrimEnd('\\', '/')}\\Dropbox.");
         }
 
+        if (IsComposition)
+        {
+            return !string.IsNullOrWhiteSpace(note) || id != folder && id != $"{folder}-folder"
+                ? new SetupResult("Folders use their folder name as the ID and store only the path.")
+                : await ChangeCompositionAsync(d => d.Add(new("folders", folder, path)), ct).ConfigureAwait(false);
+        }
+
         var specPath = BackendResults.Combine(Context.SourceDirectory, SpecLoader.FileName, Context.Target);
         var yaml = await Context.Transport.ReadFileAsync(specPath, ct).ConfigureAwait(false) ?? "items: []\n";
         var updated = WithFolder(yaml, id, folder, path, note);
@@ -731,6 +758,11 @@ public sealed partial class RepoActions(Workspace workspace)
     /// no profiles has only the shared file. mise's config has no profile files: a template's <c>if</c> does that.</summary>
     public async Task<IReadOnlyList<PackageDestination>> PackageDestinationsAsync(PackageRef package, CancellationToken ct = default)
     {
+        if (IsComposition)
+        {
+            return [new PackageDestination(SpecLoader.FileName, null)];
+        }
+
         if (package.Backend == PackageBackend.Mise)
         {
             return [new PackageDestination(MiseConfigName, null)];
@@ -800,6 +832,11 @@ public sealed partial class RepoActions(Workspace workspace)
     /// (the catalog makes it one item for each profile that lists it).</summary>
     public string? AlreadyListed(PackageHit package, PackageDestination destination)
     {
+        if (IsComposition)
+        {
+            return CompositionPackageProblem(package);
+        }
+
         if (PackageSearch.Listing(workspace.AllItems, package) is not { } listed)
         {
             return null;
@@ -910,6 +947,11 @@ public sealed partial class RepoActions(Workspace workspace)
     /// (<see cref="MarkNoCounterpartAsync"/>): written with the rest, or not at all.</param>
     public async Task<SetupResult> AddPackagesAsync(IReadOnlyList<PackageAddition> additions, CancellationToken ct = default, IReadOnlyList<ForeignPackage>? marks = null)
     {
+        if (IsComposition)
+        {
+            return await AddCompositionPackagesAsync(additions, marks, ct).ConfigureAwait(false);
+        }
+
         marks ??= [];
         if (additions.Count == 0)
         {
@@ -1296,6 +1338,13 @@ public sealed partial class RepoActions(Workspace workspace)
         string runtime, ToolchainInstaller via, string version, string? id = null, string? note = null,
         string? installer = null, bool fnmDefault = false, CancellationToken ct = default)
     {
+        if (IsComposition)
+        {
+            return !string.IsNullOrWhiteSpace(note) || id is not null && id != runtime || installer is not null
+                ? new SetupResult("Toolchains use the runtime ID, installer, versions and optional default only.")
+                : await SaveProfileToolchainAsync(runtime, via, version, fnmDefault ? version : null, ct: ct).ConfigureAwait(false);
+        }
+
         var os = Context.Target.Os;
         if (RuntimeCatalog.Find(runtime) is not { } known)
         {

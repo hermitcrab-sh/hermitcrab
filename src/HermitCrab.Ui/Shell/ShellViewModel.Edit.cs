@@ -15,7 +15,7 @@ public sealed partial class ShellViewModel
     public Func<CatalogItem, Task>? EditItem { get; set; }
 
     /// <summary>An item the repo has: in <c>hermitcrab.yaml</c>, or in a package file or chezmoi's files.</summary>
-    private static bool Editable(ItemViewModel? item) => item is { Item: { InSpec: true } or { Native: not null } };
+    private bool Editable(ItemViewModel? item) => item is not null && Status.IsEditingComposition || item is { Item: { InSpec: true } or { Native: not null } };
 
     private MenuAction? EditAction(ItemViewModel item) =>
         EditItem is { } edit && Editable(item) ? new MenuAction(EditKey, "Edit…", () => edit(item.Item)) : null;

@@ -26,6 +26,20 @@ public static partial class ProfileGeneration
         ["fnm"] = ("fnm", "Schniz.fnm", false),
     };
 
+    internal static (string Id, PackageBackend Backend, bool Cask)? PackageIdentity(string id, TargetOs os)
+    {
+        if (Aliases.TryGetValue(id, out var alias))
+        {
+            return os == TargetOs.Windows ? (alias.Winget, PackageBackend.Winget, false) : (alias.Brew, PackageBackend.Brew, alias.Cask);
+        }
+        return id.Split(':', 2) switch
+        {
+            ["winget", var name] => (name, PackageBackend.Winget, false),
+            ["brew" or "cask", var name] => (name, PackageBackend.Brew, id.StartsWith("cask:", StringComparison.Ordinal)),
+            _ => null,
+        };
+    }
+
     private sealed partial class Target(ProfileGenerationPlan plan, ProfilePreview preview, TargetOs os, HashSet<string> excludes)
     {
         public string Directory { get; } = $"{Generated}/{preview.SelectedProfile}/{RuntimeCatalog.OsName(os)}";
@@ -108,40 +122,31 @@ public static partial class ProfileGeneration
 
         private void Package(SpecItem item, string id)
         {
-            bool cask;
-            if (Aliases.TryGetValue(id, out var alias))
+            if (PackageIdentity(id, os) is not { } package)
             {
-                id = Windows ? alias.Winget : alias.Brew;
-                cask = alias.Cask;
+                plan.Error($"Unknown package {id}. Use brew:name, cask:name or winget:Publisher.Name.", item.Location);
+                return;
             }
-            else if (id.Split(':', 2) is [var manager, var native] && manager is "brew" or "cask" or "winget")
+            if (id.Split(':', 2) is [var manager, var native])
             {
-                cask = manager == "cask";
                 if (!Regex.IsMatch(native, manager == "winget" ? @"\A[A-Za-z0-9][A-Za-z0-9_.-]*\z"
                     : @"\A[A-Za-z0-9][A-Za-z0-9_+@.-]*(?:/[A-Za-z0-9][A-Za-z0-9_+@.-]*){0,2}\z"))
                 {
                     plan.Error($"Invalid native package ID for {manager}.", item.Location);
                     return;
                 }
-
-                if ((manager == "winget") != Windows)
-                {
-                    return;
-                }
-                id = native;
-            }
-            else
-            {
-                plan.Error($"Unknown package {id}. Use brew:name, cask:name or winget:Publisher.Name.", item.Location);
-                return;
             }
 
-            if (cask && os == TargetOs.Linux)
+            if (package.Backend != Manager)
             {
-                Warn($"Skipping macOS cask {id} on Linux.", item.Location);
                 return;
             }
-            AddPackage(item with { Id = id, Backend = Manager }, cask && !Windows);
+            if (package.Cask && os == TargetOs.Linux)
+            {
+                Warn($"Skipping macOS cask {package.Id} on Linux.", item.Location);
+                return;
+            }
+            AddPackage(item with { Id = package.Id, Backend = Manager }, package.Cask);
         }
 
         private void AddPackage(SpecItem item, bool cask)
@@ -254,7 +259,9 @@ public static partial class ProfileGeneration
                 var text = Native(ordered);
                 plan.Add(path, text);
                 var source = Windows ? WingetConfigurationParser.Parse(text).ToNativeSource(path) : BrewfileParser.Parse(text, path);
-                Sources.Add(source.ForProfile(preview.SelectedProfile!));
+                Sources.Add(plan.Input.FlatStage
+                    ? source with { Entries = [.. source.Entries.Select(e => e with { File = path })] }
+                    : source.ForProfile(preview.SelectedProfile!));
                 foreach (var stage in ordered.GroupBy(p => prerequisites.Contains(p.Item.Id) ? 0 : p.Item.Stage))
                 {
                     var prefix = stage.Key switch { 0 => "prerequisites", null => "final", int n => $"stage-{n:D10}" };
@@ -270,7 +277,7 @@ public static partial class ProfileGeneration
                 var path = $"{Directory}/config.toml";
                 plan.Add(path, content);
                 Sources.Add(MiseConfigParser.Parse(content, path));
-                Selector(plan, "dot_config/mise/config.toml.tmpl", "config.toml", false);
+                Selector(plan, Directory, "dot_config/mise/config.toml.tmpl", "config.toml", false);
                 scripts[RepoSetup.MiseScriptName + Extension] = Windows ? RepoSetup.MiseWindowsScript : RepoSetup.MiseScript;
             }
         }

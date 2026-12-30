@@ -14,6 +14,7 @@ public sealed partial class AddItemViewModel
 {
     private PackageSearch? _search;
     private IPackagePairs? _pairs;
+    private bool _warmed;
     private CancellationTokenSource? _searching;
     private CancellationTokenSource? _pairing;
     private readonly Dictionary<string, SourceResult> _answers = [];
@@ -87,7 +88,7 @@ public sealed partial class AddItemViewModel
 
     /// <summary>The package picked from the search, which ↵ on the form adds.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasPackage), nameof(PackageSummary), nameof(PackageDescription), nameof(PackageWrites), nameof(ShowsVersion), nameof(ShowsStage),
+    [NotifyPropertyChangedFor(nameof(HasPackage), nameof(PackageSummary), nameof(PackageDescription), nameof(PackageWrites), nameof(ShowsVersion), nameof(ShowsStage), nameof(ShowsNote),
         nameof(VersionLabel), nameof(ShowsPair), nameof(ShowsRecipe), nameof(Hint))]
     private PackageHit? _package;
 
@@ -119,7 +120,7 @@ public sealed partial class AddItemViewModel
     public bool HasSelectedResult => SelectedResult is not null;
 
     /// <summary>The For row shows only when there's a choice.</summary>
-    public bool ShowsDestinations => IsPackage && Destinations.Count > 1;
+    public bool ShowsDestinations => IsPackage && !IsComposition && Destinations.Count > 1;
 
     /// <summary>The version box: a toolchain's, or a mise package's.</summary>
     public bool ShowsVersion => IsEditing ? EditShowsVersion : IsToolchain || IsPackage && Package?.Ref.Kind == PackageSourceKind.Mise;
@@ -135,7 +136,9 @@ public sealed partial class AddItemViewModel
 
     /// <summary>What ↵ will write, and where. With the pair on, both, each with the note and stage: the pair is the
     /// same app, and stage numbers order every OS's setup alike.</summary>
-    public string? PackageWrites => LinkOnlyWrites ?? RememberOnlyWrites ?? (Package is { } hit && Destination?.Value is PackageDestination where
+    public string? PackageWrites => IsComposition && Package is { } chosen
+        ? $"Writes {chosen.Id}{(AddsPair ? $" and {Pair!.Hit.Id}" : "")} to {CompositionDestination}."
+        : LinkOnlyWrites ?? RememberOnlyWrites ?? (Package is { } hit && Destination?.Value is PackageDestination where
         ? (AddsPair && Pair is { } pair
             ? $"Writes {RepoActions.PackageEntry(hit.Ref, Version)} to {where.File} and {pair.Writes}{PairItemWrites(hit)}."
             : $"Writes {RepoActions.PackageEntry(hit.Ref, Version)} to {where.File}{(HasItemParts ? $", and its {ItemParts} to {SpecLoader.FileName}" : "")}.")
@@ -433,8 +436,7 @@ public sealed partial class AddItemViewModel
 
     partial void OnVersionChanged(string value) => OnPropertyChanged(nameof(PackageWrites));
 
-    /// <summary>Open the search, starting it with <paramref name="typed"/> when a key opened it. The search's sources
-    /// start getting ready (an index to load, what's installed) the first time.</summary>
+    /// <summary>Open the search, starting it with <paramref name="typed"/> when a key opened it.</summary>
     public void SearchPackages(string? typed = null)
     {
         StartSearch();
@@ -455,17 +457,30 @@ public sealed partial class AddItemViewModel
         }
     }
 
-    // The search's sources start getting ready (an index to load, what's installed) the first time.
+    // Source names are available immediately. In a composition, only a real query starts probes and downloads.
     private void StartSearch()
     {
         if (_search is null)
         {
             _search = _newSearch();
-            _search.Warm();
             _pairs = _newPairs(_search);
-            _ = _pairs?.WarmAsync();
+            if (!IsComposition)
+            {
+                WarmSearch(_search);
+            }
+
             OnPropertyChanged(nameof(SearchSources));
             OnPropertyChanged(nameof(PackageSummary));
+        }
+    }
+
+    private void WarmSearch(PackageSearch search)
+    {
+        if (!_warmed)
+        {
+            _warmed = true;
+            search.Warm();
+            _ = _pairs?.WarmAsync();
         }
     }
 
@@ -508,9 +523,15 @@ public sealed partial class AddItemViewModel
         }
 
         // This machine's profile's file is where it goes unless the user says otherwise, as before other profiles were offered.
-        Destination = Destinations.FirstOrDefault(d => d.Value is PackageDestination { Profile: not null, ThisMachine: true }) ?? Destinations[0];
+        Destination = Destinations.FirstOrDefault(d => d.Value is PackageDestination { Profile: not null, ThisMachine: true }) ?? Destinations.FirstOrDefault();
+        if (Destination is null)
+        {
+            SearchNote = Problem = "This package has no available destination.";
+            return;
+        }
+
         string? placing = null;
-        if (Original is { } original)
+        if (!IsComposition && Original is { } original)
         {
             (var forOriginal, placing) = RepoActions.CounterpartDestination(hit.Ref, original, destinations);
             Destination = Destinations.FirstOrDefault(d => Equals(d.Value, forOriginal)) ?? Destination;
@@ -518,7 +539,11 @@ public sealed partial class AddItemViewModel
 
         Version = hit.Ref.Kind == PackageSourceKind.Mise ? "latest" : "";
         Package = hit;
-        OfferRecipe(hit);
+        if (!IsComposition)
+        {
+            OfferRecipe(hit);
+        }
+
         Problem = placing ?? PackageProblem();
         IsSearchingPackages = false;
         OnPropertyChanged(nameof(ShowsDestinations));
@@ -526,7 +551,7 @@ public sealed partial class AddItemViewModel
         OnPropertyChanged(nameof(CounterpartFor));
         OnPropertyChanged(nameof(CounterpartDetail));
         OnPropertyChanged(nameof(CounterpartWhy));
-        Focus = AddItemField.Note;
+        Focus = ShowsNote ? AddItemField.Note : AddItemField.Version;
         if (Original is null)
         {
             FindPair();
@@ -582,7 +607,7 @@ public sealed partial class AddItemViewModel
         var result = AddsPair && Pair is { Destination: { } pairWhere } pair
             ? await _actions.AddPackagesAsync([package, new PackageAddition(pair.Hit, pairWhere) { Note = Note, Stage = stage, Recipe = RecipeForPairAdd }])
             : await _actions.AddPackagesAsync([package]);
-        if (result.Ok && Original is { } original)
+        if (result.Ok && !IsComposition && Original is { } original)
         {
             // What's next counts what's left without looking anything up.
             await _actions.CounterpartCache.SaveAsync([(original.Package, hit.Ref)]);
@@ -621,6 +646,8 @@ public sealed partial class AddItemViewModel
                 await Task.Delay(SearchDelay, mine.Token);
             }
 
+            mine.Token.ThrowIfCancellationRequested();
+            WarmSearch(search);
             await foreach (var answer in search.SearchAsync(query, mine.Token))
             {
                 _answers[answer.Source] = answer;

@@ -35,7 +35,13 @@ internal sealed class ProfileParser
     public Dictionary<string, Definition> Profiles { get; } = new(StringComparer.Ordinal);
     public List<SpecDiagnostic> Diagnostics { get; } = [];
 
-    public static YamlMappingNode? Root(string yaml, List<SpecDiagnostic> diagnostics)
+    internal static IEnumerable<string> SectionNames => Sections.Keys;
+
+    internal static bool IsFlatDocument(YamlNode root) => root is YamlSequenceNode ||
+        root is YamlMappingNode map && map.Children.Count > 0 &&
+        map.Children.Keys.All(k => k is YamlScalarNode { Value: { } name } && Sections.ContainsKey(name));
+
+    internal static YamlNode? Document(string yaml, List<SpecDiagnostic> diagnostics)
     {
         var stream = new YamlStream();
         using var reader = new StringReader(yaml);
@@ -63,25 +69,43 @@ internal sealed class ProfileParser
             return null;
         }
 
-        var root = stream.Documents[0].RootNode;
-        if (root is not YamlMappingNode mapping)
+        return stream.Documents[0].RootNode;
+    }
+
+    public static YamlMappingNode? Root(string yaml, List<SpecDiagnostic> diagnostics)
+    {
+        var root = Document(yaml, diagnostics);
+        if (root is not null and not YamlMappingNode)
         {
-            diagnostics.Add(new(DiagnosticSeverity.Error, "Expected a mapping with `groups` and `profiles`.", At(root.Start)));
-            return null;
+            diagnostics.Add(new(DiagnosticSeverity.Error, "Expected a mapping.", At(root.Start)));
         }
 
-        return mapping;
+        return root as YamlMappingNode;
     }
 
     public void Parse(string yaml)
     {
-        if (Root(yaml, Diagnostics) is not { } root)
+        if (Document(yaml, Diagnostics) is not { } root)
         {
             return;
         }
 
+        if (IsFlatDocument(root))
+        {
+            Groups[FlatGroup] = root is YamlSequenceNode apps ? Packages("apps", apps) : Entries(root, "document");
+            Profiles[FlatProfile] = new([FlatGroup], [], [], []);
+            return;
+        }
+
+        if (root is YamlMappingNode map && map.Children.Keys.FirstOrDefault(k =>
+            k is YamlScalarNode { Value: { } name } && (name == "items" || Sections.ContainsKey(name))) is { } mixed)
+        {
+            Error("Use only app lists, top-level sections, groups with profiles, or legacy `items` in a document. Do not mix formats.", At(mixed.Start));
+            return;
+        }
+
         var fields = Fields(root, "document", "groups", "profiles");
-        if (Required(fields, root, "groups") is { } groups)
+        if (fields.TryGetValue("groups", out var groups))
         {
             foreach (var (name, group, _) in Pairs(groups, "groups"))
             {
@@ -105,10 +129,9 @@ internal sealed class ProfileParser
 
     private Definition ParseProfile(string name, YamlNode node)
     {
-        var fields = Fields(node, $"profiles.{name}", "includes", "excludes", "overrides");
+        var fields = Fields(node, $"profiles.{name}", ["includes", "excludes", "overrides", .. Sections.Keys]);
         var includes = new List<string>();
-        var groups = Required(fields, node, "includes");
-        if (groups is not null)
+        if (fields.TryGetValue("includes", out var groups))
         {
             foreach (var (group, location) in Strings(groups, "includes"))
             {
@@ -123,13 +146,20 @@ internal sealed class ProfileParser
 
         var replacements = fields.TryGetValue("overrides", out var overrides)
             ? Entries(overrides, $"profiles.{name}.overrides") : [];
+        var direct = node is YamlMappingNode map ? Entries(map, $"profiles.{name}", direct: true) : [];
+        foreach (var item in direct.Where(d => replacements.Any(r => r.Key == d.Key)))
+        {
+            Error($"Declare `{item.Key}` either directly in profile `{name}` or in its overrides, not both.", item.Location);
+        }
+
         var excludes = new HashSet<string>(StringComparer.Ordinal);
         if (fields.TryGetValue("excludes", out var exclusions))
         {
             // An exclusion for another OS still matches. An excluded override gets its own error in Resolve.
-            var knownGroups = groups is YamlSequenceNode list && list.Children.Count == includes.Count && includes.All(Groups.ContainsKey);
+            var knownGroups = groups is null ||
+                groups is YamlSequenceNode list && list.Children.Count == includes.Count && includes.All(Groups.ContainsKey);
             var declared = knownGroups
-                ? includes.Distinct(StringComparer.Ordinal).SelectMany(group => Groups[group]).Concat(replacements)
+                ? includes.Distinct(StringComparer.Ordinal).SelectMany(group => Groups[group]).Concat(replacements).Concat(direct)
                     .Select(r => r.Key).ToHashSet(StringComparer.Ordinal)
                 : null;
             foreach (var (key, location) in Strings(exclusions, "excludes"))
@@ -159,33 +189,26 @@ internal sealed class ProfileParser
             }
         }
 
-        return new Definition(includes, excludes, replacements);
+        return new Definition(includes, excludes, replacements, direct);
     }
 
-    internal List<Request> Entries(YamlNode node, string path)
+    internal List<Request> Entries(YamlNode node, string path, bool direct = false)
     {
         var entries = new List<Request>();
         foreach (var (section, content, location) in Pairs(node, path))
         {
             if (!Sections.TryGetValue(section, out var kind))
             {
-                Error($"Unknown key `{section}` in `{path}`.", location);
+                if (!direct)
+                {
+                    Error($"Unknown key `{section}` in `{path}`.", location);
+                }
                 continue;
             }
 
             if (kind == ItemKind.Package && content is YamlSequenceNode packages)
             {
-                foreach (var package in packages)
-                {
-                    if (package is YamlMappingNode map)
-                    {
-                        Package(entries, section, map);
-                    }
-                    else if (Text(package, section) is { } name)
-                    {
-                        entries.Add(new($"{section}.{name}", kind, new TextChoice(name), At(package.Start)));
-                    }
-                }
+                entries.AddRange(Packages(section, packages));
                 continue;
             }
 
@@ -239,6 +262,23 @@ internal sealed class ProfileParser
             }
         }
 
+        return entries;
+    }
+
+    private List<Request> Packages(string section, YamlSequenceNode packages)
+    {
+        var entries = new List<Request>();
+        foreach (var package in packages)
+        {
+            if (package is YamlMappingNode map)
+            {
+                Package(entries, section, map);
+            }
+            else if (Text(package, section) is { } name)
+            {
+                entries.Add(new($"{section}.{name}", ItemKind.Package, new TextChoice(name), At(package.Start)));
+            }
+        }
         return entries;
     }
 

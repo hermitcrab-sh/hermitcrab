@@ -1,6 +1,8 @@
 using Avalonia.Input;
 using Avalonia.Input.Raw;
+using HermitCrab.Engine.Fleet;
 using HermitCrab.Engine.Setup;
+using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Tests;
 using HermitCrab.Engine.Transport;
@@ -33,7 +35,7 @@ public sealed class ProfileSetupViewTests
     [TestCleanup]
     public void Cleanup() => Directory.Delete(_source, true);
 
-    private ShellWindow Open() => new(_machine, _source, () => throw new InvalidOperationException("No preferences"));
+    private ShellWindow Open() => new(_machine, _source, CompositionShellTests.Preferences());
 
     [TestMethod]
     [DataRow(50, 22)]
@@ -43,7 +45,7 @@ public sealed class ProfileSetupViewTests
         var plan = await MachineAssignment.PlanAsync(_machine, _source, "personal");
         await MachineAssignment.SaveAsync(_machine, plan, plan.Review);
         var before = _machine.Files;
-        await using var window = await XamlHost.Open(Open, checked((ushort)width), checked((ushort)height));
+        await using var window = await CompositionShellTests.OpenAdvanced(Open, checked((ushort)width), checked((ushort)height));
         await window.WaitFor("Preview · personal");
         await XamlHost.Ui(() => window.Console.Press(Key.Right));
         await window.WaitFor("Preview · office");
@@ -62,7 +64,7 @@ public sealed class ProfileSetupViewTests
     public async Task First_run_requires_plain_confirmation_then_explicit_checks()
     {
         var before = _machine.Files;
-        await using var window = await XamlHost.Open(Open, 98, 30);
+        await using var window = await CompositionShellTests.OpenAdvanced(Open, 98, 30);
         await window.WaitFor("Preview · personal");
         await XamlHost.Ui(() => window.Console.Type('['));
         await window.WaitFor("Active profile unchanged · unassigned");
@@ -114,6 +116,75 @@ public sealed class ProfileSetupViewTests
         File.WriteAllText(path, Yaml + "\n# concurrent edit");
         await Assert.ThrowsAsync<IOException>(() => valid.SaveAsync!());
         File.ReadAllText(path).Should().EndWith("# concurrent edit");
+        _machine.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task A_partial_check_keeps_the_fleet_file_byte_for_byte_and_a_complete_check_records_all_rows()
+    {
+        const string yaml = "manual: {login: Sign in, backup: Make a backup}\n";
+        _machine.WithFile(_source + "/" + SpecLoader.FileName, yaml);
+        File.WriteAllText(Path.Combine(_source, SpecLoader.FileName), yaml);
+        var fleet = FleetFile.PathFor(_source, _machine.Target);
+        var original = FleetFile.Serialize(new FleetState(FleetFile.NormalizeHost(_machine.Target.Hostname))
+        {
+            Results = new Dictionary<string, RecordedResult> { ["manual.backup"] = new(ItemState.Ok) },
+        });
+        _machine.WithFile(fleet, original);
+        await using var window = await XamlHost.Open(Open);
+        await window.WaitFor("manual.login");
+        await XamlHost.Ui(() =>
+        {
+            var status = ((ShellWindow)window.Window).Shell!.Status;
+            status.Select(status.Find("manual.login")!);
+            window.Console.Type('r');
+        });
+        await window.WaitFor("Run the reviewed checks?");
+        await window.WaitFor("Results stay in memory");
+        await XamlHost.Ui(() => window.Console.Type('y'));
+        await window.WaitFor("Fleet snapshot unchanged");
+        _machine.Files[fleet].Should().Be(original);
+        await XamlHost.Ui(() =>
+        {
+            var status = ((ShellWindow)window.Window).Shell!.Status;
+            status.Find("manual.login")!.Result.Should().NotBeNull();
+            status.Find("manual.backup")!.Result.Should().BeNull();
+            window.Console.Type('R');
+        });
+        await window.WaitFor("Run the reviewed checks?");
+        await window.WaitFor("Update the fleet snapshot");
+        await XamlHost.Ui(() => window.Console.Type('y'));
+        await window.WaitFor("Fleet snapshot up to date");
+        (await FleetFile.LoadAsync(_machine, _source)).State!.Results.Keys.Should().BeEquivalentTo("manual.login", "manual.backup");
+        _machine.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    [DataRow("yaml")]
+    [DataRow("profile")]
+    [DataRow("review")]
+    public async Task Changing_the_reviewed_configuration_refuses_a_check(string change)
+    {
+        var plan = await MachineAssignment.PlanAsync(_machine, _source, "personal");
+        await MachineAssignment.SaveAsync(_machine, plan, plan.Review);
+        await using var window = await XamlHost.Open(Open);
+        await window.WaitFor("manual.login");
+        await XamlHost.Ui(() => window.Console.Type('R'));
+        await window.WaitFor("Run the reviewed checks?");
+        if (change == "yaml")
+        {
+            _machine.WithFile(_source + "/" + SpecLoader.FileName, Yaml + "\n# edited");
+        }
+        else
+        {
+            var next = change == "profile"
+                ? await MachineAssignment.PlanAsync(_machine, _source, "office")
+                : await MachineAssignment.PlanAsync(_machine, _source, "personal", overrides: "manual: {login: Changed}");
+            await MachineAssignment.SaveAsync(_machine, next, next.Review);
+        }
+        await XamlHost.Ui(() => window.Console.Type('y'));
+        await window.WaitFor("Failed:");
+        _machine.Files.Keys.Should().NotContain(k => k.Contains("/fleet/"));
         _machine.Calls.Should().BeEmpty();
     }
 }

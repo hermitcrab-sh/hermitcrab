@@ -13,6 +13,7 @@ public sealed record AssignedProfile(string? Profile, IReadOnlyList<string> Excl
 public sealed record AssignmentPlan(AssignedProfile Current, AssignedProfile Selection, string Review,
     IReadOnlyList<string> Changes)
 {
+    public bool IsFlat { get; internal init; }
     internal string ConfigPath { get; init; } = "";
     internal string? Before { get; init; }
     internal string After { get; init; } = "";
@@ -21,6 +22,14 @@ public sealed record AssignmentPlan(AssignedProfile Current, AssignedProfile Sel
 
     public IEnumerable<string> Describe()
     {
+        if (IsFlat)
+        {
+            foreach (var item in Selection.Preview?.Items ?? [])
+            {
+                yield return $"{item.Key} = {item.Value}";
+            }
+            yield break;
+        }
         yield return $"Active: {Current.Profile ?? "none"} → {Selection.Profile ?? "none"}";
         yield return $"This machine excludes: {string.Join(", ", Selection.Excludes)}";
         yield return $"This machine overrides: {Selection.Overrides}";
@@ -68,7 +77,8 @@ public static partial class MachineAssignment
         try
         {
             ct.ThrowIfCancellationRequested();
-            var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
+            var target = snapshot is null ? await transport.DescribeAsync(ct).ConfigureAwait(false)
+                : await Workspace.DescribeForEditingAsync(transport, ct).ConfigureAwait(false);
             if (transport is LocalTransport)
             {
                 source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(source));
@@ -77,12 +87,6 @@ public static partial class MachineAssignment
             string At(string root, string name) => BackendResults.Combine(root, name, target);
             var home = target.HomeDirectory;
             var config = At(home, ".config");
-            if (transport is LocalTransport && Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } xdg &&
-                Path.TrimEndingDirectorySeparator(Path.GetFullPath(xdg)) != config)
-            {
-                throw new InvalidDataException("Machine assignment requires the default chezmoi configuration directory. Check XDG_CONFIG_HOME.");
-            }
-
             var directory = At(config, "chezmoi");
             var path = At(directory, "chezmoi.toml");
             var spec = At(source, SpecLoader.FileName);
@@ -93,7 +97,42 @@ public static partial class MachineAssignment
                 throw new InvalidDataException("Choose a source outside the machine config and use a safe home directory.");
             }
 
-            foreach (var folder in new[] { source, home, config, directory })
+            if (await transport.GetPathKindAsync(home, ct).ConfigureAwait(false) is PathKind.Link or PathKind.File)
+            {
+                throw new InvalidDataException($"Expected an ordinary folder at {home}.");
+            }
+
+            if (await transport.GetPathKindAsync(source, ct).ConfigureAwait(false) is PathKind.Link or PathKind.File ||
+                await transport.GetPathKindAsync(spec, ct).ConfigureAwait(false) is PathKind.Link or PathKind.Directory)
+            {
+                throw new InvalidDataException($"Expected an ordinary source and file at {spec}.");
+            }
+
+            var yaml = snapshot ?? (transport is LocalTransport
+                ? await ProfileEditor.ReadSourceAsync(transport, source, target.Os, ct).ConfigureAwait(false)
+                : await transport.ReadFileAsync(spec, ct).ConfigureAwait(false))
+                ?? throw new InvalidDataException($"No {SpecLoader.FileName} at {source}.");
+            if (ProfileComposer.IsFlat(yaml))
+            {
+                if (profile is not null && profile != ProfileComposer.FlatProfile || excludes is { Count: > 0 } ||
+                    overrides is not (null or "" or "{}"))
+                {
+                    throw new InvalidDataException("A flat source has no named profiles or machine exceptions.");
+                }
+
+                var flat = Resolve(yaml, ProfileComposer.FlatProfile, target.Os, [], "{}");
+                var review = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+                    $"flat\0{target.Hostname}\0{target.Os}\0{source}\0{yaml}")));
+                return new(flat, flat, review, []) { Source = source, Yaml = yaml, IsFlat = true };
+            }
+
+            if (transport is LocalTransport && Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } xdg &&
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(xdg)) != config)
+            {
+                throw new InvalidDataException("Machine assignment requires the default chezmoi configuration directory. Check XDG_CONFIG_HOME.");
+            }
+
+            foreach (var folder in new[] { config, directory })
             {
                 if (await transport.GetPathKindAsync(folder, ct).ConfigureAwait(false) is PathKind.Link or PathKind.File)
                 {
@@ -101,12 +140,9 @@ public static partial class MachineAssignment
                 }
             }
 
-            foreach (var file in new[] { path, spec })
+            if (await transport.GetPathKindAsync(path, ct).ConfigureAwait(false) is PathKind.Link or PathKind.Directory)
             {
-                if (await transport.GetPathKindAsync(file, ct).ConfigureAwait(false) is PathKind.Link or PathKind.Directory)
-                {
-                    throw new InvalidDataException($"Expected an ordinary file at {file}.");
-                }
+                throw new InvalidDataException($"Expected an ordinary file at {path}.");
             }
 
             foreach (var name in new[] { "chezmoi.yaml", "chezmoi.yml", "chezmoi.json", "chezmoi.jsonc" })
@@ -117,10 +153,6 @@ public static partial class MachineAssignment
                 }
             }
 
-            var yaml = snapshot ?? (transport is LocalTransport
-                ? await ProfileEditor.ReadSourceAsync(transport, source, target.Os, ct).ConfigureAwait(false)
-                : await transport.ReadFileAsync(spec, ct).ConfigureAwait(false))
-                ?? throw new InvalidDataException($"No {SpecLoader.FileName} at {source}.");
             var before = await transport.GetPathKindAsync(path, ct).ConfigureAwait(false) == PathKind.None
                 ? null : await transport.ReadFileAsync(path, ct).ConfigureAwait(false);
             var data = new Config(before ?? "");
@@ -184,6 +216,10 @@ public static partial class MachineAssignment
 
     public static async Task SaveAsync(ITransport transport, AssignmentPlan plan, string review, CancellationToken ct = default)
     {
+        if (plan.IsFlat)
+        {
+            throw new InvalidDataException("A flat source needs no machine assignment.");
+        }
         if (plan.Selection.Problem is not null || plan.Selection.Profile is null || review != plan.Review || review.Length == 0)
         {
             throw new InvalidDataException(plan.Selection.Problem ?? "Select a profile and confirm its current preview.");

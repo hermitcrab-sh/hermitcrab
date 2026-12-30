@@ -53,6 +53,27 @@ public sealed class ProfileExchangeTests
 
     private void Export() => ProfileExchange.Export(From, "tools", Bundle);
 
+    [TestMethod]
+    [DataRow("- vscode\n")]
+    [DataRow("apps: []\n")]
+    [DataRow("profiles: {work: {apps: []}}")]
+    public void Sharing_requires_named_groups_and_does_not_rewrite_sources(string flat)
+    {
+        Put(From, SpecLoader.FileName, flat);
+        Action export = Export;
+        export.Should().Throw<InvalidDataException>().WithMessage("*groups and profiles*");
+        File.Exists(Bundle).Should().BeFalse();
+        File.ReadAllText(Path.Combine(From, SpecLoader.FileName)).Should().Be(flat);
+
+        Put(From, SpecLoader.FileName, Basic);
+        Export();
+        Put(To, SpecLoader.FileName, flat);
+        Action review = () => Review();
+        review.Should().Throw<InvalidDataException>().WithMessage("*groups and profiles*");
+        File.ReadAllText(Yaml).Should().Be(flat);
+        File.Exists(Dotfile).Should().BeFalse();
+    }
+
     private void Edit(Action<JsonObject> customize)
     {
         var data = JsonNode.Parse(File.ReadAllText(Bundle))!.AsObject();

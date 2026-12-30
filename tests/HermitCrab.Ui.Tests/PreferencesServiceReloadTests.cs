@@ -83,6 +83,37 @@ public sealed class PreferencesServiceReloadTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void Missing_preferences_after_a_failed_read_remain_failed_until_repaired(bool locked)
+    {
+        var rig = new Rig();
+        rig.Io.AddFile(PrefsPath, locked
+            ? new MockFileData("""{ "name": "saved" }""") { AllowedFileShare = FileShare.None }
+            : new MockFileData("{"));
+        rig.Service.OpenExisting();
+        var failure = rig.Service.LastLoadError;
+        failure.Should().NotBeNull();
+        var loaded = rig.Service.Current;
+        rig.Reloads = 0;
+
+        rig.Io.RemoveFile(PrefsPath);
+        rig.Watcher!.RaiseChanged();
+        rig.Service.LastLoadError.Should().BeSameAs(failure);
+        rig.Service.Load();
+        rig.Service.LastLoadError.Should().BeSameAs(failure);
+        rig.Service.Current.Should().BeSameAs(loaded);
+        rig.Io.File.Exists(PrefsPath).Should().BeFalse();
+        rig.Reloads.Should().Be(0);
+
+        rig.Io.AddFile(PrefsPath, new MockFileData("""{ "name": "saved" }"""));
+        rig.Watcher.RaiseChanged();
+        rig.Service.LastLoadError.Should().BeNull();
+        rig.Service.Current.Name.Should().Be("saved");
+        rig.Reloads.Should().Be(1);
+    }
+
+    [TestMethod]
     public void An_External_Edit_Reloads_Once()
     {
         var rig = new Rig();

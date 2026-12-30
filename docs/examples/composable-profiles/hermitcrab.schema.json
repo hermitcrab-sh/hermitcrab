@@ -1,34 +1,49 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "HermitCrab composable profiles",
-  "description": "Describe reusable groups and combine them into machine profiles for preview and generation.",
-  "type": "object",
-  "required": ["groups", "profiles"],
-  "additionalProperties": false,
-  "properties": {
-    "groups": {
-      "description": "Name each reusable group here. Profiles refer to these names in includes.",
-      "type": "object",
-      "propertyNames": { "$ref": "#/definitions/text" },
-      "additionalProperties": { "$ref": "#/definitions/group" },
-      "examples": [{ "base": { "apps": ["vscode", "chrome"], "cli": ["git"] } }]
-    },
-    "profiles": {
-      "description": "Name at least one profile. Use includes: [] to start with an empty profile.",
-      "minProperties": 1,
-      "type": "object",
-      "propertyNames": { "$ref": "#/definitions/text" },
-      "additionalProperties": { "$ref": "#/definitions/profile" },
-      "examples": [{ "lightweight": { "includes": ["base"], "excludes": ["apps.chrome"] } }]
-    }
-  },
+  "description": "List apps directly, use top-level sections, or name profiles with optional shared groups.",
+  "oneOf": [
+    { "$ref": "#/definitions/group/properties/apps" },
+    { "allOf": [{ "$ref": "#/definitions/group" }], "minProperties": 1 },
+    { "$ref": "#/definitions/grouped" }
+  ],
   "definitions": {
+    "grouped": {
+      "type": "object",
+      "required": ["profiles"],
+      "additionalProperties": false,
+      "properties": {
+        "groups": {
+          "description": "Name each reusable group here. Profiles refer to these names in includes.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/definitions/text" },
+          "additionalProperties": { "$ref": "#/definitions/group" },
+          "examples": [{ "base": { "apps": ["vscode", "chrome"], "cli": ["git"] } }]
+        },
+        "profiles": {
+          "description": "Name at least one profile. Use sections directly or include groups.",
+          "minProperties": 1,
+          "type": "object",
+          "propertyNames": { "$ref": "#/definitions/text" },
+          "additionalProperties": { "$ref": "#/definitions/profile" },
+          "examples": [{ "lightweight": { "includes": ["base"], "excludes": ["apps.chrome"] } }]
+        }
+      }
+    },
     "text": { "type": "string", "pattern": "\\S" },
     "profile": {
       "type": "object",
-      "required": ["includes"],
       "additionalProperties": false,
       "properties": {
+        "apps": { "$ref": "#/definitions/group/properties/apps" },
+        "cli": { "$ref": "#/definitions/group/properties/cli" },
+        "toolchains": { "$ref": "#/definitions/group/properties/toolchains" },
+        "fonts": { "$ref": "#/definitions/group/properties/fonts" },
+        "dotfiles": { "$ref": "#/definitions/group/properties/dotfiles" },
+        "settings": { "$ref": "#/definitions/group/properties/settings" },
+        "folders": { "$ref": "#/definitions/group/properties/folders" },
+        "manual": { "$ref": "#/definitions/group/properties/manual" },
+        "wishes": { "$ref": "#/definitions/group/properties/wishes" },
         "includes": {
           "description": "List group names from groups. Order does not resolve conflicts.",
           "type": "array",

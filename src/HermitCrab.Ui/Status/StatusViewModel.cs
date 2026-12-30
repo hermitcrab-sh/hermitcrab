@@ -51,9 +51,20 @@ public sealed partial class StatusViewModel : ObservableObject
         _clock = clock;
         _options = options ?? new StatusOptions();
 
-        Groups = [.. DisplayGroups.Order.Select(g => new GroupViewModel(g, g != DisplayGroup.Ok || _options.ShowOkExpanded))];
+        if (workspace.CompositionYaml is { } yaml)
+        {
+            Preview = ProfileComposer.Preview(yaml, workspace.Profile, workspace.Context.Target.Os);
+            IsFlat = ProfileComposer.IsFlat(yaml);
+        }
+
+        Groups = [.. DisplayGroups.Order.Select(g => new GroupViewModel(g, g != DisplayGroup.Ok || _options.ShowOkExpanded, IsEditingComposition))];
         Rows = new ReadOnlyObservableCollection<IStatusRow>(_rows);
-        Items = [.. workspace.Items.Select(i => new ItemViewModel(i))];
+        var entries = Preview?.Items.ToLookup(e => e.Key);
+        Items = [.. workspace.Items.Select(i => new ItemViewModel(i)
+        {
+            IsPreview = IsEditingComposition,
+            Declaration = entries?[i.Id].FirstOrDefault(),
+        })];
         BackendColumnWidth = Items.Any(i => i.Item.Linked is not null) ? 13 : 9;
         StageColumnWidth = Items.Max(i => i.StageLabel?.Length) ?? 0;
         ShortStageColumnWidth = Items.Max(i => i.ShortStageLabel?.Length) ?? 0;
@@ -64,9 +75,20 @@ public sealed partial class StatusViewModel : ObservableObject
 
         Detail = new DetailViewModel(workspace, ui, clock) { WaitForFixes = WhenFixesIdleAsync };
         Repo = new RepoTreeViewModel(this);
-        if (WindowsAppCleanup.Supported(workspace))
+        if (!IsEditingComposition && WindowsAppCleanup.Supported(workspace))
         {
             Cleanup = new CleanupViewModel(this);
+        }
+
+        if (IsEditingComposition)
+        {
+            foreach (var item in Items)
+            {
+                StateGroupOf(item)!.Insert(item);
+            }
+            Regroup();
+            SelectFirst();
+            return;
         }
 
         // Until the first check finishes, show what the fleet file last recorded, so the screen isn't empty.
@@ -222,6 +244,9 @@ public sealed partial class StatusViewModel : ObservableObject
 
     /// <summary>The machine and spec repo this screen shows, for the views that read the repo's files themselves (Spec).</summary>
     public Workspace Workspace => _workspace;
+    public ProfilePreview? Preview { get; }
+    public bool IsEditingComposition => Preview is not null;
+    public bool IsFlat { get; }
 
     // ── Status bar ───────────────────────────────────────────────────────────────────────────────────────
 
@@ -234,16 +259,17 @@ public sealed partial class StatusViewModel : ObservableObject
 
     /// <summary>This machine's profile, from chezmoi's data: <c>standard profile</c>, <c>no profile</c> when the repo has
     /// profiles and this machine hasn't chosen one, or null when the repo has none.</summary>
-    public string? ProfileLabel => !_workspace.HasProfiles ? null : _workspace.Profile is { } profile ? $"{Profiles.Printable(profile)} profile" : "no profile";
+    public string? ProfileLabel => IsEditingComposition ? Profile is { } name ? $"Preview · {Profiles.Printable(name)}" : null
+        : !_workspace.HasProfiles ? null : _workspace.Profile is { } profile ? $"{Profiles.Printable(profile)} profile" : "no profile";
 
     /// <summary>This machine's profile; null when it has none.</summary>
-    public string? Profile => _workspace.Profile;
+    public string? Profile => IsFlat ? null : _workspace.Profile;
 
     /// <summary>The repo has profiles, so the status bar and Settings say which this machine is.</summary>
-    public bool HasProfiles => _workspace.HasProfiles;
+    public bool HasProfiles => !IsFlat && _workspace.HasProfiles;
 
     /// <summary>The repo's profiles, as its chezmoi config template offers them.</summary>
-    public IReadOnlyList<string> RepoProfiles => _workspace.RepoProfiles;
+    public IReadOnlyList<string> RepoProfiles => IsFlat ? [] : _workspace.RepoProfiles;
 
     /// <summary>The status bar's badge: <c>SSH</c> in an SSH session, else <c>LOCAL</c>.</summary>
     public string Mode => _workspace.Context.Target.Session == SessionKind.Ssh ? "SSH" : "LOCAL";
@@ -535,6 +561,15 @@ public sealed partial class StatusViewModel : ObservableObject
     /// arrives, then record every item's latest result in the fleet file.</summary>
     public async Task CheckAsync(IReadOnlyList<ItemViewModel>? which = null, CancellationToken ct = default)
     {
+        if (IsEditingComposition)
+        {
+            if (ReviewChecks is { } review)
+            {
+                await review(which ?? Items, which is null, ct);
+            }
+            return;
+        }
+
         var cleanup = which is null ? Cleanup?.RefreshAsync(ct: ct) : null;
         var targets = which ?? Items;
         long run;
@@ -1218,7 +1253,7 @@ public sealed partial class StatusViewModel : ObservableObject
 
     // A setting whose check passes and that has its own script, which chezmoi may still have waiting to run here.
     private static bool InPlaceWithAScript(ItemViewModel item) =>
-        item is { IsFixable: false, Group: DisplayGroup.Ok, Kind: ItemKind.Setting, Result: not null, Item.Item.Apply.Length: > 0 };
+        !item.IsPreview && item is { IsFixable: false, Group: DisplayGroup.Ok, Kind: ItemKind.Setting, Result: not null, Item.Item.Apply.Length: > 0 };
 
     // Why f can't help an item that isn't drifted or missing.
     private static string WhyNot(ItemViewModel item) => item switch

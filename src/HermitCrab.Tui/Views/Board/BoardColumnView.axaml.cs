@@ -111,14 +111,15 @@ public sealed partial class BoardColumnView : UserControl
             _syncing = false;
         }
 
-        Frame.Title = $"{Group.Glyph()} {Group.Title()} {cards.Count}";
+        Frame.Title = shell.Status.IsEditingComposition && Group == DisplayGroup.CantCheck
+            ? $"· Unchecked {cards.Count}" : $"{Group.Glyph()} {Group.Title()} {cards.Count}";
         Frame.IsActive = ShellViewModel.BoardColumns[shell.BoardColumn] == Group;
 
         // The column's bulk action, on its last row.
         Footer.Text = Group switch
         {
             DisplayGroup.Drifted or DisplayGroup.Missing when cards.Any(i => i.IsFixable) => "F fix column",
-            DisplayGroup.Manual when cards.Count > 0 => shell.Status.Options.CommitTicks ? "␣ tick · commits to fleet/" : "␣ tick",
+            DisplayGroup.Manual when cards.Any(i => i.IsTickable) => shell.Status.Options.CommitTicks ? "␣ tick · commits to fleet/" : "␣ tick",
             _ => "",
         };
     }

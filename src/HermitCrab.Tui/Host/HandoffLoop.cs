@@ -13,7 +13,7 @@ public sealed record TuiStart(
 /// again says first (HermitCrab.Cli's SetupCommand, UninstallCommand, UndoCommand, EditCommand and MiseCommand).</summary>
 public interface IHandoffs
 {
-    Task<string> SetUpAsync(string source);
+    Task<string> SetUpAsync(string source, string? review);
 
     Task<(string Lead, bool Uninstalled)> UninstallAsync(UninstallPlan plan);
 
@@ -63,7 +63,7 @@ public sealed class HandoffLoop(Func<TuiStart, string, Task<int>> runTui, IHando
                     return code;
                 }
 
-                start = await HandOverAsync(source, request);
+                start = await HandOverAsync(start.Source ?? request.SessionSource, request);
             }
         }
         finally
@@ -103,7 +103,7 @@ public sealed class HandoffLoop(Func<TuiStart, string, Task<int>> runTui, IHando
                 return new TuiStart(source, await handoffs.SetUpOnePasswordAsync(request.ResumeInitSource, request.ResumeProfile));
 
             case { SetupSource: { } setup }:
-                return new TuiStart(source, await handoffs.SetUpAsync(setup));
+                return new TuiStart(source, await handoffs.SetUpAsync(setup, request.SetupReview));
 
             case { Edit: { } edit }:
                 return new TuiStart(source, await handoffs.EditAsync(edit), ShowSpec: edit.RepoPath);

@@ -455,6 +455,16 @@ public sealed class ProfileComposerTests
 
     [TestMethod]
     [DataRow("groups: {}", true)]
+    [DataRow("apps: []", true)]
+    [DataRow("[]", true)]
+    [DataRow("- vscode", true)]
+    [DataRow("apps: [", true)]
+    [DataRow("[\"unfinished", true)]
+    [DataRow("items: [{id: git, kind: package, profiles: [work]}]", false)]
+    [DataRow("items: []\n# apps: [vscode]", false)]
+    [DataRow("notes: |\n  apps: [git]", false)]
+    [DataRow("metadata: {apps: []}", false)]
+    [DataRow("metadata:\n  apps: [", false)]
     [DataRow("{'profiles': []}", true)]
     [DataRow("items: []\n# groups: {}", false)]
     [DataRow("x: { profiles: {} }", false)]
@@ -563,7 +573,17 @@ public sealed class ProfileComposerTests
 
     [TestMethod]
     [DataRow("")]
-    [DataRow("[]")]
+    [DataRow("{}")]
+    [DataRow("apps: git")]
+    [DataRow("- {id: git, kind: package}")]
+    [DataRow("apps: [null]")]
+    [DataRow("apps: []\nprofiles: {p: {}}")]
+    [DataRow("apps: []\nitems: []")]
+    [DataRow("profiles: {p: {includes: [missing]}}")]
+    [DataRow("profiles: {p: {apps: [git], overrides: {apps: [git]}}}")]
+    [DataRow("profiles: {p: {cli: [git], excludes: [cli.git]}}")]
+    [DataRow("profiles: {p: {cli: [git], typo: []}}")]
+    [DataRow("profiles: {p: {apps: [git, {id: git, stage: 4}]}}")]
     [DataRow("groups: [")]
     [DataRow("notes: [\ngroups: {}")]
     [DataRow("groups: {}\n---\nprofiles: {}")]
@@ -579,11 +599,58 @@ public sealed class ProfileComposerTests
     [DataRow("groups: { g: { settings: { windows: { x: { check: a, apply: b, run: c } } } } }\nprofiles: { p: { includes: [g] } }")]
     [DataRow("groups: { g: { manual: { x: 1 } } }\nprofiles: { p: { includes: [g] } }")]
     [DataRow("groups: {}\nprofiles: { p: { includes: [], typo: [] } }")]
-    [DataRow("groups: {}\nprofiles: { p: { excludes: [apps.foo] } }")]
+    [DataRow("groups: {}\nprofiles: { p: { includes: null } }")]
     [DataRow("groups: {}\nprofiles: { p: { includes: [], excludes: [toolchains.node-22] } }")]
     [DataRow("groups: {}\nprofiles: { p: { includes: [], excludes: [settings.show] } }")]
     [DataRow("groups: {}\nprofiles: { p: { includes: [], excludes: [apps.x], overrides: { apps: [x] } } }")]
     public void Invalid_input_yields_source_errors(string yaml) => HasError(yaml);
+
+    [TestMethod]
+    [DataRow("[]")]
+    [DataRow("# apps\n- vscode")]
+    [DataRow("---\n'cli': [git]\n...")]
+    [DataRow("{\"apps\": [\"vscode\"], \"settings\": {}}")]
+    public void Flat_shapes_use_an_implicit_selection(string yaml)
+    {
+        ProfileComposer.IsFlat(yaml).Should().BeTrue();
+        var preview = Preview(yaml);
+        preview.SelectedProfile.Should().Be(ProfileComposer.FlatProfile);
+        preview.Profiles[ProfileComposer.FlatProfile].Should().Equal(ProfileComposer.FlatGroup);
+        preview.Diagnostics.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public void Flat_sections_keep_locations_and_apply_os_filters_without_running_scripts()
+    {
+        const string yaml = """
+            apps: [vscode, {id: rider, os: macos}]
+            cli: [git]
+            settings: {windows: {show: true}}
+            toolchains: {node: {via: fnm, versions: ['24']}}
+            """;
+        var preview = Preview(yaml);
+        preview.Diagnostics.Should().BeEmpty();
+        preview.Items.Select(i => i.Key).Should().Equal("apps.vscode", "cli.git", "settings.windows.show", "toolchains.node");
+        Item(preview, "apps.vscode").Locations.Should().Equal(new SourceLocation(1, 8));
+        preview.GroupItems[ProfileComposer.FlatGroup].Should().HaveCount(5);
+        ProfileComposer.IsFlat("items: []").Should().BeFalse();
+        ProfileComposer.IsFlat("apps: []\nprofiles: {p: {}}").Should().BeFalse();
+    }
+
+    [TestMethod]
+    public void Named_profiles_can_contain_only_their_own_sections()
+    {
+        const string yaml = "profiles: {personal: {apps: [vscode]}, work: {cli: [git]}, empty: {}}";
+        ProfileComposer.IsFlat(yaml).Should().BeFalse();
+        var work = Preview(yaml, "work");
+        work.Diagnostics.Should().BeEmpty();
+        work.Groups.Should().BeEmpty();
+        work.Profiles["work"].Should().BeEmpty();
+        work.Items.Should().ContainSingle().Which.Key.Should().Be("cli.git");
+        Preview(yaml, "personal").Items.Should().ContainSingle().Which.Key.Should().Be("apps.vscode");
+        Preview(yaml, "empty").Items.Should().BeEmpty();
+        Preview(yaml, "missing").SelectedProfile.Should().BeNull();
+    }
 
     private static void HasError(string yaml)
     {

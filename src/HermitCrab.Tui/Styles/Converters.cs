@@ -204,6 +204,7 @@ public sealed class MultiConverters : OneWayMultiConverter
         return group.Group switch
         {
             DisplayGroup.Drifted or DisplayGroup.Missing or null when fixable > 0 => $"F fixes all {fixable} with chezmoi apply.",
+            _ when group.Items.Any(i => i.Result is null) => "Preview only. Press R for an explicit check.",
             DisplayGroup.Manual => "Steps only a person can do. ␣ ticks one off on this machine.",
             DisplayGroup.CantCheck => "These can't be checked from here; each says why.",
             DisplayGroup.Ok => "These match the spec.",
@@ -236,6 +237,7 @@ public sealed class MultiConverters : OneWayMultiConverter
 
         return !status.Filter.IsEmpty ? (status.Rows.Count > 0 ? "Nothing in the spec matches the filter. Esc clears it." : "Nothing matches the filter. Esc clears it.")
             : status.IsChecking ? $"{v[4]} Checking {status.Items.Count} items…"
+            : status.IsEditingComposition && status.Items.Count == 0 ? "Press a to add your first item."
             : status.Items.Count == 0 ? "The spec lists nothing yet."
             : "Nothing checked yet. Press R to check.";
     });

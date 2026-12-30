@@ -33,6 +33,42 @@ run_cli() {
 }
 trap 'echo "Failed at line $LINENO" >&2; cat out err >&2' ERR
 config="$XDG_CONFIG_HOME/chezmoi/chezmoi.toml"
+mkdir flat
+printf '%s\n' '- vscode' > flat/hermitcrab.yaml
+run_cli 0 preview --source flat
+grep -q 'apps.vscode' out
+if grep -q 'default' out; then exit 1; fi
+run_cli 0 validate flat/hermitcrab.yaml
+run_cli 0 validate source/hermitcrab.yaml
+printf 'items: []\n' > legacy.yaml
+run_cli 0 validate legacy.yaml
+printf 'profiles: {personal: {apps: [vscode]}, work: {cli: [git]}}\n' > direct.yaml
+run_cli 0 validate direct.yaml
+printf 'profiles: {personal: {}, work: {includes: [missing]}}\n' > invalid.yaml
+run_cli 1 validate invalid.yaml
+grep -q 'missing' err
+run_cli 1 validate absent.yaml
+grep -q 'absent.yaml' err
+printf 'apps: [\n' > invalid.yaml
+run_cli 1 validate invalid.yaml
+grep -q 'invalid.yaml' err
+printf 'manual: {login: Sign in}\n' > flat/hermitcrab.yaml
+run_cli 0 tasks list --source flat
+grep -q 'manual.login' out
+if grep -q 'default' out; then exit 1; fi
+run_cli 0 tasks tick manual.login --source flat
+grep -q '1/1 done' out
+run_cli 0 tasks untick manual.login --source flat
+grep -q '0/1 done' out
+run_cli 0 status --source flat --json
+grep -q 'manual.login' out
+if grep -q '"profile"' out; then exit 1; fi
+run_cli 0 fix --source flat --all --dry-run
+run_cli 1 fix --source flat --all --yes
+run_cli 1 setup --source flat --yes
+run_cli 1 debloat --source flat
+grep -q 'interactive Windows desktop' err
+[[ ! -e "$config" && ! -e flat/.hermitcrab && ! -e "$HERMITCRAB_PREFS_DIR" ]]
 run_cli 0 --help
 grep -q 'assign' out
 run_cli 2 status --source invalid --source source

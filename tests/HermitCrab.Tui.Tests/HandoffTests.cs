@@ -28,6 +28,8 @@ public sealed class HandoffTests
     public static IEnumerable<object[]> Requests() =>
     [
         [new HandoffRequest(SetupSource: "/Users/x/.local/share/chezmoi")],
+        [new HandoffRequest(SetupSource: "/repo", SetupReview: "current")],
+        [new HandoffRequest(Fix: new HandoffFix("/repo", ["git"], "current"))],
         [new HandoffRequest(Uninstall: Uninstall, ConfirmedByPerson: true)],
         [new HandoffRequest(Undo: Undo, ConfirmedByPerson: true)],
         [new HandoffRequest(Undo: Undo with { Restart = null, SavedFile = null, Commands = [] }, ConfirmedByPerson: true)],
@@ -98,6 +100,7 @@ public sealed class HandoffTests
     [TestMethod]
     [DataRow("""{"SetupSource":"/a","MiseInstallSource":"/a"}""", DisplayName = "setup and mise at once")]
     [DataRow("""{"SetupSource":"/a","Edit":{"Path":"/a/x","RepoPath":"x","Editor":{"Command":"vi","From":"vi"}}}""", DisplayName = "two at once")]
+    [DataRow("""{"SetupReview":"wrong","Fix":{"Source":"/a","Items":["git"]}}""", DisplayName = "setup review without setup")]
     [DataRow("""{}""", DisplayName = "nothing asked")]
     [DataRow("""{"ConfirmedByPerson":true}""", DisplayName = "only the confirmation")]
     [DataRow("""{"SetupSource":"/a","Shell":"rm -rf ~"}""", DisplayName = "a field the request doesn't have")]
@@ -204,9 +207,9 @@ public sealed class HandoffTests
     {
         public List<string> Ran { get; } = [];
 
-        public Task<string> SetUpAsync(string source)
+        public Task<string> SetUpAsync(string source, string? review)
         {
-            Ran.Add($"setup {source}");
+            Ran.Add($"setup {source}" + (review is null ? "" : $" {review}"));
             return Task.FromResult("Set up.");
         }
 
@@ -236,7 +239,7 @@ public sealed class HandoffTests
 
         public Task<string> FixAsync(HandoffFix fix)
         {
-            Ran.Add($"fix {string.Join(",", fix.Items)} from {fix.Source}");
+            Ran.Add($"fix {string.Join(",", fix.Items)} from {fix.Source}" + (fix.Review is null ? "" : $" {fix.Review}"));
             return Task.FromResult("Fixed.");
         }
 
@@ -260,6 +263,40 @@ public sealed class HandoffTests
         var error = new StringWriter();
         var code = await new HandoffLoop(tui.RunAsync, handoffs, error).RunAsync("/src");
         return (code, tui, handoffs, error.ToString());
+    }
+
+    [TestMethod]
+    public async Task Pane_and_fallback_route_the_exact_setup_and_fix_reviews()
+    {
+        var setup = new HandoffRequest(SetupSource: "/repo", SetupReview: "setup-hash");
+        var fix = new HandoffRequest(Fix: new("/repo", ["git"], "fix-hash"));
+        var pane = new RecordingHandoffs();
+        var loop = new HandoffLoop((_, _) => Task.FromResult(0), pane, TextWriter.Null);
+        foreach (var request in new[] { setup, fix })
+        {
+            HandoffFile.Write(RequestFile, request);
+            await loop.HandOverAsync(null, HandoffFile.Take(RequestFile).Request!);
+        }
+        var (_, _, fallback, _) = await RunLoopAsync((0, setup with { PaneDidntStart = true }),
+            (0, fix with { PaneDidntStart = true }), (0, null));
+        pane.Ran.Should().Equal("setup /repo setup-hash", "fix git from /repo fix-hash");
+        fallback.Ran.Should().Equal(pane.Ran);
+    }
+
+    [TestMethod]
+    public async Task A_session_folder_survives_the_editor_and_subsequent_host_work_without_overriding_an_explicit_source()
+    {
+        var alternate = Path.Combine(_folder, "alternate");
+        var edit = new HandoffRequest(Edit: Edit, SessionSource: alternate);
+        var tui = new ScriptedTui((0, edit), (0, new HandoffRequest(SetupSource: alternate)), (0, null));
+        var loop = new HandoffLoop(tui.RunAsync, new RecordingHandoffs(), TextWriter.Null);
+        (await loop.RunAsync(null)).Should().Be(0);
+        tui.Starts.Should().Equal(new TuiStart(null),
+            new TuiStart(alternate, "Back from the editor.", ShowSpec: "hermitcrab.yaml"),
+            new TuiStart(alternate, "Set up."));
+
+        var (_, requested, _, _) = await RunLoopAsync((0, edit), (0, null));
+        requested.Starts.Last().Source.Should().Be("/src");
     }
 
     [TestMethod]

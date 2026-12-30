@@ -16,9 +16,9 @@ internal sealed class Handoffs(ITransport transport, bool waitForEnter) : IHando
     /// <summary>0 when the last one did what it was asked, 1 when it didn't: the pane shows it as the exit code.</summary>
     public int ExitCode { get; private set; }
 
-    public async Task<string> SetUpAsync(string source)
+    public async Task<string> SetUpAsync(string source, string? review)
     {
-        var (lead, done) = await SetupCommand.SetUpForTuiAsync(transport, source, waitForEnter);
+        var (lead, done) = await SetupCommand.SetUpForTuiAsync(transport, source, waitForEnter, review);
         ExitCode = done ? 0 : 1;
         return lead;
     }

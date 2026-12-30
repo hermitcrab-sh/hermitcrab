@@ -123,7 +123,7 @@ public sealed class RepoTreeViewModel : ObservableObject
                 else
                 {
                     top.Add(node);
-                    if (file.Name == "dotfiles/")
+                    if (file.Name == "dotfiles/" || _status.IsEditingComposition && file.Key == "hermitcrab.yaml")
                     {
                         folder = node;
                     }

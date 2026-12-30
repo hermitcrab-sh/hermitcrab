@@ -149,6 +149,25 @@ public sealed class LogViewTests
     private static bool EndsAt(Screen screen, int n) => Regex.IsMatch(screen.Row(Bottom), $@"(?<!\d){n}(?!\d)");
 
     [TestMethod]
+    public async Task Bullets_in_ordinary_output_are_neutral_and_diff_lines_keep_their_colours()
+    {
+        var shell = await Build();
+        await Append(shell, ["- skipped package", "+ added choice", "@@ -1 +1 @@", "-  old", "+  new", "-flag", "+alias"]);
+        await using var window = await OpenLog(shell, "Log · 7 lines");
+        var screen = await window.Settled();
+        var colors = await Colors();
+        foreach (var bullet in new[] { "- skipped package", "+ added choice", "-flag", "+alias" })
+        {
+            var at = At(screen, bullet);
+            screen.Fg(at.X, at.Y).Should().Be(colors[Tokens.Neutral300]);
+        }
+        var old = At(screen, "-  old");
+        var added = At(screen, "+  new");
+        screen.Bg(old.X, old.Y).Should().Be(colors[Tokens.DiffDelBg]);
+        screen.Bg(added.X, added.Y).Should().Be(colors[Tokens.DiffAddBg]);
+    }
+
+    [TestMethod]
     public async Task The_empty_log_says_what_will_print_there()
     {
         var shell = await Build();
@@ -263,8 +282,8 @@ public sealed class LogViewTests
     public async Task A_long_warning_wraps_so_all_of_it_can_be_read(ushort columns, ushort rows, int wrapped)
     {
         var shell = await Build();
-        await Append(shell, [Leftover(), LongAdded, "line after"]);
-        await using var window = await OpenLog(shell, "Log · 3 lines");
+        await Append(shell, [Leftover(), "@@ -0,0 +1 @@", LongAdded, "line after"]);
+        await using var window = await OpenLog(shell, "Log · 4 lines");
         var colors = await Colors();
 
         var screen = await window.Resize(columns, rows);
@@ -280,7 +299,7 @@ public sealed class LogViewTests
             screen.Fg(2, y).Should().Be(colors[Tokens.DriftedFg], $"row {y} of the warning is in the warning's colour");
         }
 
-        var added = start.Y + count;
+        var added = start.Y + count + 1;
         var (diff, diffRows) = ReadFrom(screen, added, "end.");
         diff.Should().Be(LongAdded, "every word of the diff line is on the screen too");
         diffRows.Should().BeGreaterThan(1);
@@ -293,7 +312,7 @@ public sealed class LogViewTests
 
         Body(screen, added + diffRows).Should().Be("line after");
         screen.Bg(2, added + diffRows).Should().NotBe(colors[Tokens.DiffAddBg], "the shading stops with the line");
-        screen.Find("Log · 3 lines").Should().NotBeNull("the title counts lines, not rows");
+        screen.Find("Log · 4 lines").Should().NotBeNull("the title counts lines, not rows");
     }
 
     /// <summary>With lines of different heights, the Log still reaches its very end, follows new wrapped lines and

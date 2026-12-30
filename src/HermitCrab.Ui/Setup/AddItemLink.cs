@@ -15,13 +15,13 @@ public sealed partial class AddItemViewModel
 {
     /// <summary>What ↵ links the package to: the other OS's package <c>e</c> found it for, or its pair when that's on.
     /// Null for none, and for a pair that can't be linked (anything but a Homebrew package and a WinGet one).</summary>
-    private PackageRef? LinkTo => Package is { } hit && (Original?.Package ?? (AddsPair ? Pair?.Hit.Ref : null)) is { } other
+    private PackageRef? LinkTo => !IsComposition && Package is { } hit && (Original?.Package ?? (AddsPair ? Pair?.Hit.Ref : null)) is { } other
         && RepoActions.CanLink(hit.Ref, other)
             ? other
             : null;
 
     /// <summary>↵ writes only the link: the package <c>e</c> found is in the repo already.</summary>
-    public bool LinksOnly => Original is { } original && Package is { } hit && Destination?.Value is PackageDestination where
+    public bool LinksOnly => !IsComposition && Original is { } original && Package is { } hit && Destination?.Value is PackageDestination where
         && RepoActions.CanLink(hit.Ref, original.Package)
         && _actions.LinksOnly(new PackageAddition(hit, where) { Counterpart = original.Package });
 
@@ -34,7 +34,7 @@ public sealed partial class AddItemViewModel
     /// <summary>↵ only remembers the match: the package picked for another OS's is in the repo already, and the two can't
     /// be linked (an App Store app, a mise tool). Nothing in the repo changes; What's next and the review of them all stop
     /// looking for it.</summary>
-    public bool RemembersOnly => Original is { } original && Package is { } hit && Destination?.Value is PackageDestination where
+    public bool RemembersOnly => !IsComposition && Original is { } original && Package is { } hit && Destination?.Value is PackageDestination where
         && !RepoActions.CanLink(hit.Ref, original.Package)
         && _actions.AlreadyListed(hit, where) is not null;
 
@@ -56,5 +56,5 @@ public sealed partial class AddItemViewModel
 
     /// <summary>The package as ↵ adds it, with what it's linked to.</summary>
     private PackageAddition Addition(PackageHit hit, PackageDestination where, int? stage) =>
-        new(hit, where) { Note = Note, Version = Version, Stage = stage, Counterpart = LinkTo };
+        new(hit, where) { Note = ShowsNote ? Note : "", Version = Version, Stage = stage, Counterpart = LinkTo };
 }

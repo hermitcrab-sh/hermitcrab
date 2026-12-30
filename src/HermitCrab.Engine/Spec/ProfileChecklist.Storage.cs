@@ -11,14 +11,34 @@ public sealed partial class ProfileChecklist
 {
     private static readonly SemaphoreSlim SaveGate = new(1, 1);
 
-    public static async Task<ProfileChecklist> OpenAsync(ITransport transport, string source, string? profile = null,
-        CancellationToken ct = default)
+    public static Task<ProfileChecklist> OpenAsync(ITransport transport, string source, string? profile = null,
+        CancellationToken ct = default) => OpenAsync(transport, source, profile,
+            transport is LocalTransport ? LocalTargetProbe.DetectHostnameAsync : null, ct);
+
+    internal static async Task<ProfileChecklist> OpenAsync(ITransport transport, string source, string? profile,
+        Func<CancellationToken, Task<string>>? hostname, CancellationToken ct)
     {
-        var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
+        var target = await Workspace.DescribeForEditingAsync(transport, ct).ConfigureAwait(false);
+        // Fleet paths use the stable macOS LocalHostName. No session or OS version probes are needed.
+        if (hostname is not null)
+        {
+            target = target with { Hostname = await hostname(ct).ConfigureAwait(false) };
+        }
         await CheckPathsAsync(transport, source, target, ct).ConfigureAwait(false);
-        var assignment = await MachineAssignment.ReadAsync(transport, source, ct).ConfigureAwait(false);
+        if (transport is LocalTransport)
+        {
+            source = Path.GetFullPath(source);
+        }
+        var yaml = await ProfileEditor.ReadSourceAsync(transport, source, target.Os, ct).ConfigureAwait(false)
+            ?? throw new IOException($"Missing {SpecLoader.FileName} in {source}.");
+        var flat = ProfileComposer.IsFlat(yaml);
+        var assignment = await MachineAssignment.ReadSnapshotAsync(transport, source, yaml, ct).ConfigureAwait(false);
         var (active, effective, problem) = (assignment.Profile, assignment.Preview, assignment.Problem);
-        var selected = profile ?? active;
+        if (flat && profile is not null)
+        {
+            problem = "A flat source has no named profiles.";
+        }
+        var selected = flat ? null : profile ?? active;
         if (active is not null && effective?.SelectedProfile != active)
         {
             problem ??= "The machine assignment doesn't match the saved profile.";
@@ -27,8 +47,6 @@ public sealed partial class ProfileChecklist
         var preview = effective;
         if (problem is not null || active is null || selected != active || preview is null)
         {
-            var path = BackendResults.Combine(source, SpecLoader.FileName, target);
-            var yaml = await transport.ReadFileAsync(path, ct).ConfigureAwait(false) ?? throw new IOException($"Missing {path}.");
             preview = ProfileComposer.Preview(yaml, selected, target.Os);
         }
 
@@ -36,7 +54,7 @@ public sealed partial class ProfileChecklist
         var text = await transport.ReadFileAsync(fleetPath, ct).ConfigureAwait(false);
         var host = FleetFile.NormalizeHost(target.Hostname);
         var fleet = text is null ? new FleetState(host) : ReadFleet(text, host, fleetPath);
-        return new(transport, source, target, active, preview, fleet, text, problem);
+        return new(transport, source, target, active, preview, fleet, text, problem, flat, hostname);
     }
 
     // Status tolerates hand-edit mistakes. Never save a partial interpretation of such a file.
@@ -131,9 +149,9 @@ public sealed partial class ProfileChecklist
                 throw new IOException("Another checklist is saving. Try again.");
             }
 
-            var current = await OpenAsync(_transport, _source, ActiveProfile, ct).ConfigureAwait(false);
+            var current = await OpenAsync(_transport, _source, ActiveProfile, _hostname, ct).ConfigureAwait(false);
             var latest = current.Items.FirstOrDefault(i => i.Entry.Key == key);
-            if (!current.CanEdit || current.Target != Target || latest is null || latest.Entry.Value != item.Entry.Value)
+            if (!current.CanEdit || current.IsFlat != IsFlat || current.Target != Target || latest is null || latest.Entry.Value != item.Entry.Value)
             {
                 throw new InvalidOperationException(current.Problem ?? "Machine, profile or task changed. Reopen the checklist.");
             }
@@ -165,7 +183,7 @@ public sealed partial class ProfileChecklist
             }
 
             await _transport.WriteFileAsync(path, text, ct).ConfigureAwait(false);
-            return new(_transport, _source, Target, ActiveProfile, current.Preview, updated, text, null);
+            return new(_transport, _source, Target, ActiveProfile, current.Preview, updated, text, null, IsFlat, _hostname);
         }
         finally
         {

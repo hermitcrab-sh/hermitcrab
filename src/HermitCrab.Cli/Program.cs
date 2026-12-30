@@ -1,4 +1,5 @@
 using HermitCrab.Cli;
+using HermitCrab.Engine;
 using HermitCrab.Engine.Library.Updates;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
@@ -19,6 +20,8 @@ if (args is ["preview", .. var previewArgs])
 var transport = new LocalTransport();
 switch (args)
 {
+    case ["validate", .. var rest] when rest.Length <= 1:
+        return await PreviewCommand.ValidateAsync(transport, rest.Length == 1 ? rest[0] : SpecLoader.FileName);
     case ["assign", .. var rest]:
         return await AssignCommand.RunAsync(transport, rest);
     case ["generate", .. var rest]:
@@ -31,52 +34,16 @@ switch (args)
         return await ProfileLockCommand.RunAsync(transport, rest);
 }
 
-// Both the terminal host and its TUI child reach this point before preferences or library updates.
-var skipStartup = false;
-var sourceIndex = Array.IndexOf(args, "--source");
-if (sourceIndex >= 0 && sourceIndex + 1 < args.Length)
+var (skipStartup, implicitEditor, discovery, exitCode) = await TuiCommand.InspectAsync(transport, args);
+if (exitCode is { } failure)
 {
-    var directory = args[sourceIndex + 1];
-    if (string.IsNullOrWhiteSpace(directory) || directory.StartsWith('-') ||
-        Array.LastIndexOf(args, "--source") != sourceIndex)
-    {
-        Console.Error.WriteLine("Specify --source once with a directory.");
-        return 2;
-    }
-    try
-    {
-        directory = Path.GetFullPath(directory);
-        args[sourceIndex + 1] = directory;
-        var spec = Path.Combine(directory, SpecLoader.FileName);
-        var os = OperatingSystem.IsWindows() ? TargetOs.Windows : OperatingSystem.IsMacOS() ? TargetOs.MacOS : TargetOs.Linux;
-        var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(transport, directory, os, openEditor: args is ["--source", _]);
-        skipStartup = fresh || yaml is not null && ProfileComposer.IsComposition(yaml);
-        if (!skipStartup && yaml is not null && SpecLoader.Parse(yaml, spec) is { Spec: null } invalid)
-        {
-            // Keep the terminal's retry screen without running prerequisites on an invalid source.
-            skipStartup = true;
-            if (args is not ["--source", _] || (Console.IsInputRedirected || Console.IsOutputRedirected) &&
-                string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TuiHost.RequestVariable)))
-            {
-                foreach (var diagnostic in invalid.Diagnostics)
-                {
-                    Console.Error.WriteLine(ToolText.Detail($"{spec}:{diagnostic}"));
-                }
-                return 2;
-            }
-        }
-    }
-    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or InvalidOperationException or InvalidDataException)
-    {
-        Console.Error.WriteLine(ToolText.Detail($"Cannot read {SpecLoader.FileName} in {directory}: {ex.Message}"));
-        return 2;
-    }
+    return failure;
 }
 
 // Library updates, before anything reads the library: for the remaining commands and the TUI. A command reports on
 // stderr, out of the way of output a script reads. With no command, the TUI child writes it in its Log, and the TUI's
 // host only while its child isn't running (TuiCommand): a line from a check finishing late would land on top of a TUI.
-if (!skipStartup && args is not (["--help"] or ["-h"]))
+if (!skipStartup && args is not (["--help"] or ["-h"] or ["debloat", ..] or ["--run-in-pane", ..]) && !(args.Length == 0 && !implicitEditor))
 {
     var (libraryUpdatesOn, libraryUpdatesNote) = HermitCrabPreferences.PeekLibraryUpdates();
     var libraryUpdates = LibraryUpdater.Start(libraryUpdatesOn, libraryUpdatesNote);
@@ -111,11 +78,11 @@ async Task<int> DispatchAsync()
         // The TUI child this program starts for itself (TuiCommand): it runs the TUI and nothing else, and writes what it
         // closed for to the file the host named.
         case [] or ["--source", _] when Environment.GetEnvironmentVariable(TuiHost.RequestVariable) is { Length: > 0 } requestFile:
-            return TuiHost.RunChild(args is [_, var childSource] ? childSource : null, requestFile);
+            return TuiHost.RunChild(args is [_, var childSource] ? childSource : null, requestFile, discovery);
 
         // No command opens the TUI, but only in a terminal: piped or scripted, a full-screen app would sit waiting.
         case [] or ["--source", _] when !Console.IsInputRedirected && !Console.IsOutputRedirected:
-            return await TuiCommand.RunAsync(transport, args is [_, var source] ? source : null, skipStartup);
+            return await TuiCommand.RunAsync(transport, args is [_, var source] ? source : null, skipStartup, discovery);
 
         // What the TUI runs in its terminal pane: one handoff request, run as the host would run it (PaneCommand). Not for
         // people, so not in the usage.
@@ -165,24 +132,6 @@ async Task<int> DispatchAsync()
             return 0;
         }
 
-        case ["validate", .. var rest] when rest.Length <= 1:
-        {
-            var path = rest.Length == 1 ? rest[0] : SpecLoader.FileName;
-            var result = await SpecLoader.LoadAsync(transport, path);
-            foreach (var diagnostic in result.Diagnostics)
-            {
-                Console.Error.WriteLine($"{result.Source}:{diagnostic}");
-            }
-
-            if (result.Spec is null)
-            {
-                return 1;
-            }
-
-            Console.WriteLine($"{result.Source}: {result.Spec.Items.Count} items, no errors.");
-            return 0;
-        }
-
         default:
             var help = args is ["--help"] or ["-h"];
             (help ? Console.Out : Console.Error).WriteLine("""
@@ -211,8 +160,8 @@ async Task<int> DispatchAsync()
                        hermitcrab validate [path/to/hermitcrab.yaml]
 
                 assign reviews this machine's selection. Repeat with --save HASH to save without installing.
-                status can run checks. setup and fix use the assigned profile for a composed source.
-                preview shows a profile from hermitcrab.yaml without changing this machine. See preview --help.
+                status runs checks. Named profiles require assignment. Flat sources require interactive setup or fix review.
+                preview shows the selection from hermitcrab.yaml without changing this machine. See preview --help.
                 --1password guides interactive 1Password setup before loading the repo (macOS and Windows, without --yes).
                 Verbose JSON can include sensitive file diffs, check commands and output.
                 status exits 0 when nothing needs fixing, 1 when something is drifted, missing or couldn't be

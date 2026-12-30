@@ -19,7 +19,7 @@ public sealed class ProfileEditorViewTests
         """;
 
     private static ShellWindow Window(FakeTransport fake) =>
-        new(fake, "/repo", () => throw new InvalidOperationException("No preferences in the editor."));
+        new(fake, "/repo", CompositionShellTests.Preferences());
 
     private static Task Type(char c) => XamlHost.Ui(() => XamlHost.Console.Type(c));
     private static Task Enter() => XamlHost.Ui(() => XamlHost.Console.Press(Key.Enter, '\r'));
@@ -32,7 +32,7 @@ public sealed class ProfileEditorViewTests
         const string asset = "/repo/dot_gitconfig";
         const string original = "[user]\r\nname = old\r\n";
         var fake = new FakeTransport().WithFile(Path, yaml).WithFile(asset, original);
-        await using var window = await XamlHost.Open(() => Window(fake));
+        await using var window = await CompositionShellTests.OpenAdvanced(() => Window(fake));
         await window.WaitFor("Preview · p");
         await Type('f');
         await window.WaitFor("dot_gitconfig");
@@ -66,7 +66,7 @@ public sealed class ProfileEditorViewTests
     public async Task Compact_matrix_can_review_and_cancel_without_writing_or_activating()
     {
         var fake = new FakeTransport().WithFile(Path, Yaml);
-        await using var window = await XamlHost.Open(() => Window(fake), 50, 24);
+        await using var window = await CompositionShellTests.OpenAdvanced(() => Window(fake), 50, 24);
         await window.WaitFor("[ ] work");
         await Type('e');
         await window.WaitFor("Draft · home");
@@ -83,31 +83,34 @@ public sealed class ProfileEditorViewTests
     }
 
     [TestMethod]
-    public async Task Blank_repository_can_create_group_type_q_toggle_and_save_once()
+    public async Task Blank_repository_can_create_group_type_q_then_reopen_and_toggle_membership()
     {
         var fake = new FakeTransport().WithFolder("/repo");
-        await using var window = await XamlHost.Open(() => Window(fake));
-        await window.WaitFor("Create a profile");
-        await Type('b');
-        await window.WaitFor("Draft · personal");
-        await Type('g');
-        await Type('n');
-        await window.WaitFor("New group");
+        await using var window = await CompositionShellTests.OpenAdvanced(() => Window(fake));
+        await window.WaitFor("New profile name");
+        await Enter();
+        await window.WaitFor("Group name");
         foreach (var c in "quality")
         {
             await Type(c);
         }
-
         await Enter();
-        await window.WaitFor("quality · 0");
-        await Type('p');
-        await Type(' ');
-        await Type('v');
         await window.WaitFor("s Save YAML only");
         fake.Files.Should().BeEmpty();
         await Type('s');
         await window.WaitFor("Saved YAML only");
         ProfileComposer.Preview(fake.Files[Path], "personal", TargetOs.MacOS).Profiles["personal"].Should().Equal("quality");
+        await Type(']');
+        await Type('P');
+        await window.WaitFor("quality  ✓");
+        await Type('e');
+        await Type(' ');
+        await window.WaitFor("quality  ·");
+        await Type('v');
+        await window.WaitFor("s Save YAML only");
+        await Type('s');
+        await window.WaitFor("Saved YAML only");
+        ProfileComposer.Preview(fake.Files[Path], "personal", TargetOs.MacOS).Profiles["personal"].Should().BeEmpty();
         fake.Files.Should().ContainSingle();
         fake.Calls.Should().BeEmpty();
     }
@@ -116,7 +119,7 @@ public sealed class ProfileEditorViewTests
     public async Task Group_form_accepts_an_app_and_protects_an_external_edit_after_review()
     {
         var fake = new FakeTransport().WithFile(Path, Yaml);
-        await using var window = await XamlHost.Open(() => Window(fake));
+        await using var window = await CompositionShellTests.OpenAdvanced(() => Window(fake));
         await window.WaitFor("Preview · home");
         await Type('e');
         await Enter();

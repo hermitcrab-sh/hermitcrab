@@ -12,6 +12,7 @@ using HermitCrab.Engine.Library.Updates;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Setup;
+using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Transport;
 using HermitCrab.Tui.Controls;
@@ -50,6 +51,11 @@ public sealed partial class ShellWindow : Window
 {
     private readonly ITransport? _transport;
     private string? _source;
+    private string? _sessionSource;
+    private SourceDiscovery? _discovery;
+    private bool _expectSpec;
+    private bool? _composition;
+    private string? _profile;
     private readonly Func<PreferencesService<HermitCrabPreferences>>? _loadPreferences;
     private PreferencesService<HermitCrabPreferences>? _prefs;
     private ProfilePreviewViewModel? _preview;
@@ -138,10 +144,7 @@ public sealed partial class ShellWindow : Window
         {
             _timer.Stop();
             Terminal?.Close();   // a command still running in the pane goes with the TUI
-            if (_preview is null)
-            {
-                _prefs?.SaveNow();   // a change made in the last moment would otherwise wait on the debounce
-            }
+            _prefs?.FlushPending();
             _prefs?.Dispose();
         };
     }
@@ -154,11 +157,13 @@ public sealed partial class ShellWindow : Window
         _prefs = prefs;
     }
 
-    internal ShellWindow(ITransport transport, string? source, Func<PreferencesService<HermitCrabPreferences>> loadPreferences, string? lead = null)
+    internal ShellWindow(ITransport transport, string? source, Func<PreferencesService<HermitCrabPreferences>> loadPreferences, string? lead = null,
+        SourceDiscovery? discovery = null)
         : this()
     {
         _transport = transport;
         _source = source;
+        _discovery = discovery;
         _loadPreferences = loadPreferences;
         _afterLoad = lead;
     }
@@ -183,6 +188,47 @@ public sealed partial class ShellWindow : Window
         FollowFocus();
     }
 
+    private void ShowWelcome(TargetInfo target, string directory, WelcomeMode mode, bool fresh = false)
+    {
+        _welcome = new WelcomeViewModel(_transport!, target, directory, new AvaloniaDispatcher(),
+            folder =>
+            {
+                if (mode == WelcomeMode.Normal)
+                {
+                    _source = _sessionSource = null;
+                    _prefs!.Current.Status.SpecRepo = folder;
+                }
+                else
+                {
+                    _source = _sessionSource = folder;
+                }
+            },
+            (message, guide) =>
+            {
+                _afterLoad = message;
+                _guideAfterLoad = guide;
+                return LoadAsync();
+            },
+            signIn: repo => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(GitHubSignIn: true, CloneAfterSignIn: repo), "Sign in to GitHub", "Signing in to GitHub")),
+            setUpOnePassword: mode == WelcomeMode.AlternateOnly ? null : () => StartOnePassword(),
+            lead: TuiHost.CloneRepo is null ? _afterLoad : null,
+            resumeInit: StartOnePassword,
+            startEmpty: fresh ? () =>
+            {
+                _source = directory;
+                return LoadAsync();
+            } : null,
+            mode: mode);
+        if (mode != WelcomeMode.AlternateOnly && TuiHost.CloneRepo is { } repo)
+        {
+            var welcome = _welcome;
+            TuiHost.CloneRepo = null;
+            var note = _afterLoad;
+            _afterLoad = null;
+            _ = RunGuardedAsync(() => welcome.ResumeCloneAsync(repo, note));
+        }
+    }
+
     private async Task LoadAsync()
     {
         // A reload (a mark, an add, a leave-out) keeps the selection on the item it was on, when that's still there.
@@ -193,25 +239,91 @@ public sealed partial class ShellWindow : Window
         var installed = _shell?.Status.InstalledScan;
         _failed = null;
         _welcome = null;
+        if (_shell is not null)
+        {
+            _shell.PropertyChanged -= OnShellChanged;
+        }
         _shell = null;
+        _preview = null;
+        this.FindControl<ContentControl>("Preview")!.Content = null;
         CloseGuide();
         CloseAddItem();
         Redraw();
         WorkspaceLoad load;
         try
         {
-            // Preview never creates preferences, loads a workspace or wires up machine actions.
-            if (_source is not null && await ProfilePreviewViewModel.TryOpenAsync(_transport!, _source) is { } preview)
+            _prefs ??= _loadPreferences!();
+            var target = await Workspace.DescribeForEditingAsync(_transport!);
+            var initial = _discovery;
+            _discovery = null;
+            var (directory, discovery) = await SourceDiscovery.ResolveAsync(_transport!, _source, () =>
             {
-                ConfigureProfileEditor(preview);
-                this.FindControl<ContentControl>("Preview")!.Content = new ProfilePreviewView { DataContext = preview };
-                _preview = preview;
+                if (_prefs.LastLoadError is not null)
+                {
+                    _prefs.Load();
+                    if (_prefs.LastLoadError is { } problem)
+                    {
+                        throw new IOException($"Cannot read the saved source. Repair or restore {_prefs.PreferencesPath} before retrying. {problem.Message}", problem);
+                    }
+                }
+                return _prefs.Current.Status.SpecRepo;
+            }, initial);
+            if (directory is null)
+            {
+                throw new IOException(discovery?.Error ?? "Cannot determine the source.");
+            }
+            string? yaml;
+            bool fresh;
+            try
+            {
+                (yaml, fresh) = await ProfileEditor.InspectStartupAsync(_transport!, directory, target.Os, openEditor: true);
+            }
+            catch (InvalidOperationException ex) when (discovery is not null && _composition is null && !_expectSpec)
+            {
+                _failed = StartupContent.Unreadable(directory, ex);
+                var missing = await ProfileEditor.MissingUnderLinkAsync(_transport!, directory, target.Os);
+                ShowWelcome(target, directory, missing ? WelcomeMode.MissingUnderLink : WelcomeMode.AlternateOnly);
                 Redraw();
                 return;
             }
+            var composition = fresh || yaml is not null && ProfileComposer.IsComposition(yaml);
+            if (_composition is { } previous && previous != composition)
+            {
+                throw new IOException("The configuration format changed. Reopen the source to review it.");
+            }
+            if (_expectSpec && yaml is null)
+            {
+                throw new IOException($"{SpecLoader.FileName} disappeared. Restore the file before reloading.");
+            }
 
-            _prefs ??= _loadPreferences!();
-            load = await Workspace.LoadAsync(_transport!, _source ?? _prefs.Current.Status.SpecRepo);
+            _expectSpec |= yaml is not null;
+            if (composition)
+            {
+                if (_profile is { } profile && yaml is not null &&
+                    !ProfileComposer.Preview(yaml, null, target.Os).Profiles.ContainsKey(profile))
+                {
+                    _profile = null;
+                    _afterLoad = $"Profile {Profiles.Printable(profile)} is no longer available. Showing the current preview.";
+                }
+                load = await Workspace.LoadForEditingAsync(_transport!, directory, yaml, _profile);
+                if (discovery is null || !fresh)
+                {
+                    _source = directory;
+                }
+                if (load.Workspace is null && yaml is not null && !ProfileComposer.IsFlat(yaml) &&
+                    await ProfilePreviewViewModel.TryOpenAsync(_transport!, directory) is { } diagnostics &&
+                    diagnostics.Preview.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error))
+                {
+                    _preview = diagnostics;
+                    this.FindControl<ContentControl>("Preview")!.Content = new ProfilePreviewView { DataContext = diagnostics };
+                    Redraw();
+                    return;
+                }
+            }
+            else
+            {
+                load = await Workspace.LoadAsync(_transport!, directory);
+            }
         }
         catch (Exception ex)
         {
@@ -224,47 +336,28 @@ public sealed partial class ShellWindow : Window
         }
 
         var prefs = _prefs.Current.Status;
-        if (load.Workspace is not { } workspace || StartupContent.IsFirstRun(load))
+        if (load.Workspace is not { } workspace ||
+            (workspace.CompositionIsFresh ? _source is null : StartupContent.IsFirstRun(load)))
         {
             _failed = load;
-            _welcome = load.Workspace is { } empty && StartupContent.CanSetUp(load)
-                ? new WelcomeViewModel(_transport!, empty.Context.Target, empty.Context.SourceDirectory, new AvaloniaDispatcher(),
-                    folder =>
-                    {
-                        _source = null;
-                        prefs.SpecRepo = folder;
-                    },
-                    (message, guide) =>
-                    {
-                        _afterLoad = message;
-                        _guideAfterLoad = guide;
-                        return LoadAsync();
-                    },
-                    // A clone that failed while not signed in to GitHub: sign in with a terminal, in the pane, then come
-                    // back here with the repo in the field.
-                    signIn: repo => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(GitHubSignIn: true, CloneAfterSignIn: repo), "Sign in to GitHub", "Signing in to GitHub")),
-                    setUpOnePassword: () => StartOnePassword(),
-                    lead: TuiHost.CloneRepo is null ? _afterLoad : null,
-                    resumeInit: StartOnePassword)
-                : null;
-            if (_welcome is { } welcome && TuiHost.CloneRepo is { } repo)
+            if (load.Workspace is { } empty && StartupContent.CanSetUp(load))
             {
-                // Back from signing in to GitHub, at the clone it was started from.
-                TuiHost.CloneRepo = null;
-                var note = _afterLoad;
-                _afterLoad = null;
-                _ = RunGuardedAsync(() => welcome.ResumeCloneAsync(repo, note));
+                ShowWelcome(empty.Context.Target, empty.Context.SourceDirectory, WelcomeMode.Normal, empty.CompositionIsFresh);
             }
 
             Redraw();
             return;
         }
 
+        _composition = workspace.CompositionYaml is not null;
         await workspace.SetDisabledBackendsAsync(prefs.DisabledBackends);
         var status = new StatusViewModel(workspace, new AvaloniaDispatcher(), TimeProvider.System,
             new StatusOptions(prefs.ConfirmFixAll, prefs.ShowOkExpanded, prefs.GroupBy, prefs.CommitTicks));
-        status.Detail.BrewIndex = BrewIndexWarmer.Shared;
-        status.EnableNotInSetup(ct => InstalledScan.ScanAsync(workspace.Context, ct), installed);
+        if (!status.IsEditingComposition)
+        {
+            status.Detail.BrewIndex = BrewIndexWarmer.Shared;
+            status.EnableNotInSetup(ct => InstalledScan.ScanAsync(workspace.Context, ct), installed);
+        }
         foreach (var warning in status.LoadWarnings)
         {
             status.Log.Append(warning);
@@ -288,11 +381,17 @@ public sealed partial class ShellWindow : Window
 
         var transport = _transport!;
         var actions = new RepoActions(workspace);
+        if (status.IsEditingComposition)
+        {
+            PresentComposition(status, actions, selected, lead);
+            return;
+        }
+
         status.Detail.NewerFor = actions.Newer;
         ShellViewModel? created = null;
         var shell = created = new ShellViewModel(status, Close)
         {
-            Settings = new SettingsViewModel(_prefs.Current, _prefs.PreferencesPath, status,
+            Settings = new SettingsViewModel(_prefs, status,
                 ct => BackendProbe.ProbeAsync(transport, workspace.Context.Target, ct))
             {
                 // What's installed only: no op command that asks 1Password for access runs until ↵ on its row.
@@ -342,8 +441,7 @@ public sealed partial class ShellWindow : Window
                     return false;
                 }
 
-                TuiHost.RequestEdit(new EditRequest(path, created!.Spec.SelectedPath ?? path, editor));
-                Close();
+                HandOver(new HandoffRequest(Edit: new EditRequest(path, created!.Spec.SelectedPath ?? path, editor)));
                 return true;
             },
             OfferMise = actions.OfferMiseAsync,
@@ -361,7 +459,7 @@ public sealed partial class ShellWindow : Window
         shell.Settings.MoveShared = shell.AskMoveSharedAsync;
         if (_prefs.LastLoadError is { } error)
         {
-            status.Message = $"Settings didn't load ({error.Message}); using the defaults.";
+            status.Message = $"Settings changes won't be saved. Using defaults ({error.Message}).";
         }
 
         Present(shell);
@@ -566,7 +664,10 @@ public sealed partial class ShellWindow : Window
         }
     }
 
-    private void OpenAddItem(RepoActions actions) => ShowAddItem(new AddItemViewModel(actions, FinishAddItem));
+    internal Func<PackageSearch>? PackageSearchFactory { get; init; }
+
+    private void OpenAddItem(RepoActions actions) =>
+        ShowAddItem(new AddItemViewModel(actions, FinishAddItem, PackageSearchFactory));
 
     /// <summary>"Add to the setup" on a package that's installed but not in it: the Add screen at that package, as if
     /// picked from its search, offering the other OS's package as an add does.</summary>
@@ -581,6 +682,12 @@ public sealed partial class ShellWindow : Window
     /// offering the file to open instead.</summary>
     private async Task EditAsync(RepoActions actions, CatalogItem item)
     {
+        if (actions.IsComposition && item.Kind == ItemKind.Toolchain)
+        {
+            ShowAddItem(AddItemViewModel.ForProfileToolchain(actions, item, FinishEdit));
+            return;
+        }
+
         var editor = await actions.BeginEditAsync(item);
         if (editor.Refusal is { } why)
         {
@@ -598,6 +705,7 @@ public sealed partial class ShellWindow : Window
     {
         if (edited is { Wrote: true })
         {
+            _expectSpec = true;
             _afterLoad = edited.Message;
             _editedId = edited.Id;
             _ = LoadAsync();
@@ -673,6 +781,7 @@ public sealed partial class ShellWindow : Window
     {
         if (message is not null)
         {
+            _expectSpec |= _shell?.Status.IsEditingComposition == true;
             _afterLoad = message;
             _ = LoadAsync();
             return;
@@ -695,6 +804,10 @@ public sealed partial class ShellWindow : Window
             return;   // a key Deliver is handing to the focused control
         }
 
+        if (this.FindControl<ContentControl>("Preview")!.Content is ProfileChecklistView)
+        {
+            return;
+        }
         if (_preview is not null)
         {
             HandleProfileSetupKey(e);
@@ -745,9 +858,9 @@ public sealed partial class ShellWindow : Window
         (text, tone) => _shell?.Status.Say(text, tone));
 
     /// <summary>Close the TUI so the host runs <paramref name="request"/> in the plain terminal and starts the TUI again.</summary>
-    private void HandOver(HandoffRequest request)
+    internal void HandOver(HandoffRequest request)
     {
-        TuiHost.Request(request);
+        TuiHost.Request(request with { SessionSource = _sessionSource });
         Close();
     }
 
@@ -768,7 +881,7 @@ public sealed partial class ShellWindow : Window
         var lead = start is null
             ? code is null ? "It was stopped before it finished." : $"It stopped with exit code {code} before saying how it went."
             : start.Lead ?? "Done.";
-        if (request.Fix is { } fix && _shell is { } shell)
+        if (request.Fix is { Review: null } fix && _shell is { } shell)
         {
             shell.Status.Message = lead;
             var items = shell.Status.Items.Where(i => fix.Items.Contains(i.Id)).ToList();
@@ -803,7 +916,21 @@ public sealed partial class ShellWindow : Window
                 return;
             }
 
-            if (preview.CanOpenPanel && !key.Ctrl && key.Char is 't' or 'a' &&
+            if (key.Key == KeyName.Escape && (preview.Converting ||
+                !preview.Editing && preview.PanelTitle is null && !preview.InDetails &&
+                preview.View == ShellView.Spec && preview.Section == SpecSection.Profiles))
+            {
+                if (_shell is null)
+                {
+                    _ = LoadAsync();
+                    return;
+                }
+                _preview = null;
+                this.FindControl<ContentControl>("Preview")!.Content = null;
+                Redraw();
+                FollowFocus();
+            }
+            else if (preview.CanOpenPanel && !key.Ctrl && key.Char is 't' or 'a' &&
                 preview.Preview.SelectedProfile is { } profile)
             {
                 var opened = false;
@@ -859,7 +986,7 @@ public sealed partial class ShellWindow : Window
 
             var work = shell.HandleKeyAsync(key);
             Redraw();
-            if (!work.IsCompleted)
+            if (!work.IsCompletedSuccessfully)
             {
                 _ = RunGuardedAsync(() => work);
             }
@@ -1069,6 +1196,10 @@ public sealed partial class ShellWindow : Window
         else if (key.Char == '+' && form.IsPackage && form.Focus is AddItemField.Kind or AddItemField.Package)
         {
             form.OpenList();
+        }
+        else if (key.Char == 'w' && form.ShowsMachineSetting)
+        {
+            form.WriteYourOwn();
         }
         else if (key.Char == '/' && form.Focus is AddItemField.Kind or AddItemField.Library)
         {
@@ -1577,12 +1708,13 @@ public sealed partial class ShellWindow : Window
         var width = Math.Max(20, (int)ClientSize.Width);
         var height = Math.Max(8, (int)ClientSize.Height);
         var screen = this.FindControl<Grid>("Screen")!;
-        this.FindControl<ContentControl>("Preview")!.IsVisible = _preview is not null;
-        if (_preview is { } preview)
+        var previewHost = this.FindControl<ContentControl>("Preview")!;
+        previewHost.IsVisible = previewHost.Content is not null;
+        if (previewHost.IsVisible)
         {
             screen.IsVisible = false;
             this.FindControl<StartupView>("Startup")!.IsVisible = false;
-            preview.Resize(width, height);
+            _preview?.Resize(width, height);
             return;
         }
 

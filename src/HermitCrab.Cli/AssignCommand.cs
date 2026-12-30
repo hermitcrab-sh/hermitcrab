@@ -61,6 +61,12 @@ internal static class AssignCommand
                 return 2;
             }
 
+            if (plan.IsFlat)
+            {
+                Console.Error.WriteLine("This source has no profiles to assign. Use status to check it or setup to review changes.");
+                return 2;
+            }
+
             if (plan.Selection.Profile is null)
             {
                 Console.Error.WriteLine("No active profile here. Use preview to see the choices, then assign NAME.");

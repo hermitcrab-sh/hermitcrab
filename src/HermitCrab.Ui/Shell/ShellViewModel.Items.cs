@@ -60,6 +60,8 @@ public sealed partial class ShellViewModel
     public int CounterpartsToFind => CounterpartsLeft
         ?? Status.Items.Count(i => Counterparts.Of(i.Item, Status.Os) is not null && !Counterparts.IsMarked(i.Item, Status.Os));
 
+    public Func<CatalogItem, string?, Task>? RemoveDeclaration { get; init; }
+
     /// <summary>The open Enter menu, or null.</summary>
     public ItemMenuViewModel? Menu { get; private set; }
 
@@ -75,6 +77,10 @@ public sealed partial class ShellViewModel
     {
         var s = Status;
         var actions = new List<MenuAction>();
+        if (CanReviewFix(item))
+        {
+            actions.Add(new("f", "Review fix for this item…", () => ReviewFixAsync(item)));
+        }
         // Only a fix the plan has worked out: one it refuses (no script installs it) or is still working out does
         // nothing yet, and pane [4]'s fix line says which.
         var planned = s.Detail.Item == item && s.Detail.FixActions is { Count: > 0 };
@@ -239,6 +245,21 @@ public sealed partial class ShellViewModel
             return;
         }
 
+        if (RemoveDeclaration is { } removeDeclaration)
+        {
+            await ChooseDestination(item.Item, group => Do(() =>
+            {
+                var origin = group ?? Status.Profile;
+                Ask(new Question($"Remove {item.Id} from {origin ?? "the spec"}?",
+                    group is null ? "Only the YAML entry changes." : GroupConsumers(group), "remove",
+                    () => removeDeclaration(item.Item, group))
+                {
+                    Footer = "Installed software and files stay in place.",
+                });
+            }));
+            return;
+        }
+
         var here = MachineName(Status.Os);
         var (what, more) = item.Kind switch
         {
@@ -347,6 +368,7 @@ public sealed partial class ShellViewModel
     /// <summary><c>f</c>: the selected item's fix. A built-in administrator setting's opens its own question, as <c>a</c>
     /// does; nothing else ever elevates.</summary>
     private Task FixSelectedAsync() =>
+        CanReviewFix(Status.SelectedItem) ? ReviewFixAsync(Status.SelectedItem!) :
         Status.SelectedItem is { IsFixable: true } item && PlanMachineSetting is not null && Status.NeedsAdministrator(item)
             ? AskMachineSettingAsync(item, undo: false)
             : Status.FixSelectedAsync();
@@ -471,7 +493,7 @@ public sealed partial class ShellViewModel
                 Question = question with { ShowsDetails = !question.ShowsDetails };
                 OnPropertyChanged(nameof(Question));
                 return Task.CompletedTask;
-            case { Char: 'y' or 'Y' } when question.OnYes is { } yes:
+            case { Ctrl: false, Char: 'y' or 'Y' } when question.OnYes is { } yes:
                 _ = Close();
                 return Guard(yes);
             case { Char: 'b' or 'B' } when question.OnBoth is { } both:

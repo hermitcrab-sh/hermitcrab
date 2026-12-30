@@ -253,33 +253,16 @@ public sealed class StartupViewTests
         }
     }
 
-    /// <summary>The first run, both ways: chezmoi names no repo (it isn't installed), or names one with nothing
-    /// in it yet. At 100×30, so the box is centred somewhere other than the default size.</summary>
     [TestMethod]
-    [DataRow(null, "chezmoi isn't installed")]
-    [DataRow("/empty", "/empty has no hermitcrab.yaml")]
-    public async Task The_first_run_welcomes_and_says_how_to_start(string? source, string says)
+    public async Task The_first_run_welcomes_and_says_how_to_start()
     {
-        var fake = source is null ? new FakeTransport().Expect(_ => true, Results.NotStarted()) : new FakeTransport();
-        var load = await Workspace.LoadAsync(fake, source);
-        StartupContent.IsFirstRun(load).Should().BeTrue();
-        await using var window = await XamlHost.Open(() => new ShellWindow(fake, source, Prefs()), columns: 100, rows: 30);
-
-        var screen = await window.WaitFor(s => s.Width == 100 && s.Find("Welcome to HermitCrab") is not null, "the welcome at 100×30");
-        screen.Find(says).Should().NotBeNull();
-        if (source is null)
-        {
-            screen.Find("hermitcrab --source <dir>").Should().NotBeNull();
-            screen.Find("Clone my dotfiles repo").Should().BeNull("every choice needs chezmoi");
-        }
-        else
-        {
-            screen.Find("› Clone my dotfiles repo").Should().NotBeNull();
-            screen.Find("Start a new repo from this machine").Should().NotBeNull();
-            screen.Find("Use a folder that's already here").Should().NotBeNull();
-            screen.Find("Set up 1Password").Should().NotBeNull();
-            screen.Find("GitHub username or repo URL").Should().NotBeNull("the highlighted choice's field");
-        }
+        await using var window = await XamlHost.Open(() => Welcome(new FakeTransport()), columns: 100, rows: 30);
+        var screen = await window.WaitFor("› Start empty");
+        screen.Find("/empty has no hermitcrab.yaml").Should().NotBeNull();
+        screen.Find("Clone my dotfiles repo").Should().NotBeNull();
+        screen.Find("Start a new repo from this machine").Should().NotBeNull();
+        screen.Find("Use a folder that's already here").Should().NotBeNull();
+        screen.Find("Set up 1Password").Should().NotBeNull();
 
         var title = At(screen, "Welcome to HermitCrab");
         (title.X - 3).Should().Be((100 - StartupContent.BoxWidth(100)) / 2, "the box centred");
@@ -290,6 +273,9 @@ public sealed class StartupViewTests
 
     /// <summary>A chezmoi that keeps the profile <c>init --promptChoice</c> answers and gives it back from
     /// <c>chezmoi data</c>, as the real one does through its config.</summary>
+    internal static ShellWindow Welcome(FakeTransport fake) =>
+        new(fake.Expect(c => c.Arguments.Contains("source-path"), Results.Ok("/empty")), null, Prefs());
+
     private static FakeTransport EmptyRepo(Action<FakeTransport>? onInit = null, string? initFails = null)
     {
         var fake = new FakeTransport();
@@ -333,7 +319,9 @@ public sealed class StartupViewTests
     public async Task Cloning_from_the_welcome_opens_the_status_screen_and_says_what_it_did()
     {
         var fake = EmptyRepo(f => f.WithFile("/empty/hermitcrab.yaml", GoodSpec).WithFile("/empty/Brewfile", "brew \"git\"\n"));
-        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/empty", Prefs()), columns: 100, rows: 30);
+        await using var window = await XamlHost.Open(() => Welcome(fake), columns: 100, rows: 30);
+        await window.WaitFor("› Start empty");
+        await Press(window, 'j');
         await window.WaitFor("› Clone my dotfiles repo");
 
         await Press(window, '\r');
@@ -350,10 +338,41 @@ public sealed class StartupViewTests
         TopLevel.GetTopLevel(window.Window)?.FocusManager?.GetFocusedElement() is TextBox;
 
     [TestMethod]
+    public async Task Linked_home_clone_checks_the_actual_desktop_and_hands_off_for_onepassword_templates()
+    {
+        var fake = new FakeTransport().WithLink("/linked").WithFolder("/linked")
+            .Expect(c => c.Arguments.Contains("source-path"), Results.Ok("/linked/repo"))
+            .Expect("git", ["-C", "/linked/repo", "grep"], Results.Ok());
+        // Editing metadata leaves the local session unverified until an explicit action.
+        fake.Target = fake.Target with { Session = SessionKind.Headless };
+        fake.Expect(c => c.Arguments.Contains("init"), _ =>
+        {
+            fake.Target = fake.Target with { Session = SessionKind.Desktop };
+            fake.WithFile("/linked/repo/dot_zshrc.tmpl", "{{ onepasswordRead \"op://example\" }}");
+            return Results.Ok();
+        });
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, null, Prefs()));
+        var screen = await window.WaitFor("› Clone my dotfiles repo");
+        screen.Find("Set up 1Password").Should().BeNull();
+        fake.Calls.Should().ContainSingle().Which.Arguments.Should().Contain("source-path");
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await XamlHost.Ui(() => window.Window.Closed += (_, _) => closed.TrySetResult());
+        await Press(window, '\r');
+        await window.WaitFor("↵ go · esc back");
+        await Press(window, 'j', 'c', '\r');
+        await closed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        fake.Calls.Should().ContainSingle(c => c.Arguments.Contains("grep"));
+        TuiHost.Requested!.OnePasswordSetup.Should().BeTrue();
+        TuiHost.Requested.ResumeInitSource.Should().BeNull();
+    }
+
+    [TestMethod]
     public async Task A_clone_that_fails_stays_on_the_welcome_and_says_why()
     {
         var fake = EmptyRepo(initFails: "fatal: repository not found");
-        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/empty", Prefs()), columns: 100, rows: 30);
+        await using var window = await XamlHost.Open(() => Welcome(fake), columns: 100, rows: 30);
+        await window.WaitFor("› Start empty");
+        await Press(window, 'j');
         await window.WaitFor("› Clone my dotfiles repo");
         await Press(window, '\r');
         await window.WaitFor(_ => XamlHost.Ui(() => FocusManagerHasTextBox(window)).Result, "focus in the field");
@@ -369,7 +388,9 @@ public sealed class StartupViewTests
     {
         var fake = EmptyRepo();
         fake.Expect(c => c.Arguments.Contains("bundle"), Results.Ok("brew \"git\"\ncask \"ghostty\"\n"));
-        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/empty", Prefs()), columns: 100, rows: 30);
+        await using var window = await XamlHost.Open(() => Welcome(fake), columns: 100, rows: 30);
+        await window.WaitFor("› Start empty");
+        await Press(window, 'j');
         await window.WaitFor("› Clone my dotfiles repo");
 
         await Press(window, 'j');
@@ -406,11 +427,13 @@ public sealed class StartupViewTests
             return Results.Fail("Which profile is this machine (standard/minimal-dev)? chezmoi: template: chezmoi.toml:4:16: executing \"chezmoi.toml\" at <promptChoiceOnce . \"profile\" \"Which profile is this machine\" (list \"standard\" \"minimal-dev\")>: error calling promptChoiceOnce: EOF");
         });
         fake.Expect(c => c.Arguments.Contains("data"), _ => Results.Ok(profile is null ? "{}" : $$"""{"profile":"{{profile}}"}"""));
-        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/empty", Prefs()), columns: 100, rows: 30);
+        await using var window = await XamlHost.Open(() => Welcome(fake), columns: 100, rows: 30);
+        await window.WaitFor("› Start empty");
+        await Press(window, 'j');
         await window.WaitFor("› Clone my dotfiles repo");
         await Press(window, '\r');
         await window.WaitFor(_ => XamlHost.Ui(() => FocusManagerHasTextBox(window)).Result, "focus in the field");
-        var before = At(await window.Settled(), "› Clone my dotfiles repo");
+        var before = At(await window.Settled(), "Start empty");
 
         await Press(window, 'j', 'c', '\r');
 
@@ -443,7 +466,7 @@ public sealed class StartupViewTests
         fake.Expect(c => c.Arguments.Contains("bundle"), Results.Ok("brew \"git\"\ncask \"ghostty\"\n"))
             .Expect(c => c.Arguments.Contains("status"), Results.Ok(" M Brewfile.standard\n"))
             .Expect(c => c.Arguments.Contains("get-url"), Results.Fail("no remote"));
-        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/empty", Prefs()), columns: 100, rows: 30);
+        await using var window = await XamlHost.Open(() => Welcome(fake), columns: 100, rows: 30);
         await DraftFrom(window);
 
         var screen = await window.WaitFor("[x] brew git");
@@ -464,6 +487,8 @@ public sealed class StartupViewTests
 
     private static async Task DraftFrom(XamlHost.OpenWindow window)
     {
+        await window.WaitFor("› Start empty");
+        await Press(window, 'j');
         await window.WaitFor("› Clone my dotfiles repo");
         await Press(window, 'j');
         await window.WaitFor("› Start a new repo from this machine");
@@ -482,7 +507,7 @@ public sealed class StartupViewTests
             .Expect(c => c.Arguments.Contains("--no-tty") && c.Arguments.Contains("add"), Results.Ok())
             .Expect(c => c.Arguments.Contains("status"), Results.Ok(" M a\n"))
             .Expect(c => c.Arguments.Contains("get-url"), Results.Fail("no remote"));
-        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/empty", Prefs()), columns: 100, rows: 30);
+        await using var window = await XamlHost.Open(() => Welcome(fake), columns: 100, rows: 30);
         await DraftFrom(window);
         await KeepAllPackages(window);
 
@@ -514,7 +539,7 @@ public sealed class StartupViewTests
             .Expect(c => c.Arguments.Contains("get-url"), Results.Fail("no remote"))
             .Expect(c => c.Arguments.Contains("remote"), Results.Ok())
             .Expect(c => c.Arguments.Contains("push"), Results.Ok());
-        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/empty", Prefs()), columns: 100, rows: 30);
+        await using var window = await XamlHost.Open(() => Welcome(fake), columns: 100, rows: 30);
         await DraftFrom(window);
         await KeepAllPackages(window);
         await window.WaitFor("↵ push to this URL");
@@ -539,7 +564,7 @@ public sealed class StartupViewTests
             .Expect(c => c.Arguments.Contains("status"), Results.Ok(""))
             .Expect(c => c.Arguments.Contains("get-url"), Results.Fail("no remote"))
             .Expect(c => c.Arguments.Contains("api"), Results.Ok("""{"login":"octo","id":7}""" + "\n"));
-        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/empty", Prefs()), columns: 100, rows: 30);
+        await using var window = await XamlHost.Open(() => Welcome(fake), columns: 100, rows: 30);
         await DraftFrom(window);
         await KeepAllPackages(window);
         await window.WaitFor("github.com/octo/dotfiles");
@@ -745,7 +770,9 @@ public sealed class StartupViewTests
     public async Task Moving_the_highlight_moves_nothing_else()
     {
         var fake = EmptyRepo();
-        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/empty", Prefs()), columns: 100, rows: 30);
+        await using var window = await XamlHost.Open(() => Welcome(fake), columns: 100, rows: 30);
+        await window.WaitFor("› Start empty");
+        await Press(window, 'j');
         await window.WaitFor("› Clone my dotfiles repo");
         var clone = await window.Settled();
 
@@ -765,7 +792,9 @@ public sealed class StartupViewTests
     public async Task Escape_leaves_the_field_and_q_then_quits()
     {
         var fake = EmptyRepo();
-        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/empty", Prefs()), columns: 100, rows: 30);
+        await using var window = await XamlHost.Open(() => Welcome(fake), columns: 100, rows: 30);
+        await window.WaitFor("› Start empty");
+        await Press(window, 'j');
         await window.WaitFor("› Clone my dotfiles repo");
         await Press(window, '\r');
         await window.WaitFor("↵ go · esc back");

@@ -112,6 +112,14 @@ public sealed partial class ShellViewModel
             case { Key: KeyName.Escape }:
                 View = ShellView.Status;
                 break;
+            case { Ctrl: false, Char: 'K' } when Status.IsEditingComposition && !Status.Workspace.CompositionIsFresh:
+                return Guard(ReviewPinsAsync);
+            case { Ctrl: false, Char: 'P' } when OpenProfiles is { } open:
+                return Guard(open);
+            case { Char: 'r' } when ReloadSpec is { } reload:
+                return Guard(reload);
+            case { Char: 'e' } when Status.IsEditingComposition:
+                return Say("Use c in Status to edit an item or P here to manage profiles.");
             case { Char: 'e' }:
                 return EditSpecFile();
             case { Char: 'r' }:

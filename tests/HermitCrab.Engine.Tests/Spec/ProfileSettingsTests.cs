@@ -57,6 +57,35 @@ public sealed class ProfileSettingsTests
     }
 
     [TestMethod]
+    public async Task Profile_local_settings_contribute_pins_scripts_and_asset_checks()
+    {
+        const string yaml = """
+            profiles:
+              home: {apps: []}
+              work:
+                settings:
+                  windows: {show-file-extensions: true}
+                  macos:
+                    dock: {check: .hermitcrab/settings/check.sh, apply: .hermitcrab/settings/set.sh}
+            """;
+        var fake = Scripts(yaml);
+        var plan = await ProfileSettings.PlanAsync(fake, Root);
+        plan.Diagnostics.Should().BeEmpty();
+        plan.Changes.Should().ContainSingle().Which.Profiles.Should().Equal("work");
+        plan.Scripts.Should().HaveCount(2);
+        fake.Calls.Should().BeEmpty();
+
+        var editor = new ProfileEditor(yaml);
+        var repo = new FakeTransport().WithFile("/repo/hermitcrab.yaml", yaml)
+            .WithFile("/repo/.hermitcrab/settings/check.sh", "check")
+            .WithFile("/repo/.hermitcrab/settings/set.sh", "set");
+        (await editor.ReadFilesAsync(repo, "/repo", "work", TargetOs.MacOS)).Should().HaveCount(2);
+        repo.WithLink("/repo/.hermitcrab/settings");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => editor.SaveAsync(repo, "/repo", yaml));
+        repo.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
     public async Task Review_is_read_only_and_accept_shares_the_typed_choices_preserving_ignore()
     {
         var repo = Repo().WithFile(PathOf(".chezmoiignore"), "user\r\nscripts/private");

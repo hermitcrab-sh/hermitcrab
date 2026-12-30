@@ -107,7 +107,7 @@ public sealed partial class ProfilePreviewView : UserControl
             Views.SelectedIndex = (int)model.View;
             Sections.SelectedIndex = (int)model.Section;
             Sections.IsVisible = spec;
-            var name = ToolText.Line(preview.SelectedProfile ?? "none");
+            var name = model.Converting && !model.Editing ? "Create profile" : ToolText.Line(preview.SelectedProfile ?? "none");
             var diagnostics = preview.Diagnostics.Count == 0 ? "" : $" · {preview.Diagnostics.Count} diagnostics";
             var mode = model.Editing ? "Draft" : model.Fresh ? "First run" : "Preview";
             Summary.Text = $"{mode} · {name} · {model.Os}{diagnostics}";

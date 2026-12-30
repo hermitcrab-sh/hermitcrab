@@ -1,7 +1,16 @@
 # Profile checklists
 
-Put steps you do by hand in a group. Use a wish for something you want to automate later.
+Put steps you do by hand under `manual` and things you want to automate under `wishes`.
 Give each task a stable ID and keep passwords and tokens out of the instructions.
+A flat file can contain just these sections.
+
+```yaml
+manual: {account: Sign in to your account}
+wishes: {vpn: Automate VPN setup}
+```
+
+Press **t** in Status to open the saved checklist. Flat files need no assignment.
+You can also put tasks directly in named profiles, or share them through groups.
 
 ```yaml
 groups:
@@ -20,7 +29,8 @@ profiles:
   office: { includes: [first-run, work] }
 ```
 
-From the saved profile in Spec or Status, press **t**. Use **↑/↓** to select an item,
+In the advanced editor, **Spec → P → t** opens the selected profile’s checklist.
+Use **↑/↓** to select an item,
 **Space** or **Enter** to toggle it and **Esc** to return. Each toggle saves immediately.
 Office starts at **0/4**. Ticking `manual.account` advances both groups and counts once
 toward **1/4** overall. Empty groups show **0/0**. Tasks added only by a profile override
@@ -38,7 +48,7 @@ hermitcrab tasks tick wishes.vpn
 hermitcrab tasks untick wishes.vpn
 ```
 
-With no profile specified, the list shows the active profile, or previews the first one
+For named profiles, the list shows the active profile, or previews the first one
 when unassigned. Only the active assignment for this source and machine can save progress.
 The CLI accepts `--profile` only when listing. Browsing never records a tick. Review conflicts
 and assignment errors before trying to save. Reopen the checklist after changing the assignment

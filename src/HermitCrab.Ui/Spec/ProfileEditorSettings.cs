@@ -112,6 +112,7 @@ public sealed partial class ProfilePreviewViewModel
     private static IEnumerable<PreviewLine> SettingReview(ProfileEditor draft, ProfilePreview preview)
     {
         var settings = preview.Groups.SelectMany(g => draft.Fields(g))
+            .Concat(preview.Profiles.Keys.SelectMany(draft.DirectFields))
             .Concat(preview.Profiles.Keys.SelectMany(p => draft.Fields(p, true)))
             .Where(f => f.Platform is not null).Distinct().ToList();
         if (settings.Any(s => s.Platform == "windows"))

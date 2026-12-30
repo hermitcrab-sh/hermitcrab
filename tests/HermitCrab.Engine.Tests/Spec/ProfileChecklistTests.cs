@@ -40,6 +40,65 @@ public sealed class ProfileChecklistTests
     }
 
     [TestMethod]
+    public async Task Checklist_uses_the_runtime_hostname_for_read_write_and_revalidation()
+    {
+        var fake = new FakeTransport().WithFile(Spec, "manual: {login: Sign in}");
+        fake.Target = fake.Target with { Hostname = "test-mac.local" };
+        var runtimeHost = "test-mac";
+        fake.WithFile(Fleet, FleetFile.Serialize(new FleetState(runtimeHost).Tick("manual.login", new DateOnly(2026, 1, 1))));
+        var list = await ProfileChecklist.OpenAsync(fake, Source, null, _ => Task.FromResult(runtimeHost), CancellationToken.None);
+        list.Completed.Should().Be(1);
+        list = await list.SetAsync("manual.login", false);
+        fake.Files[Fleet].Should().NotContain("manual.login");
+        runtimeHost = "other-host";
+        await Assert.ThrowsAsync<InvalidOperationException>(() => list.SetAsync("manual.login", true));
+        fake.Files.Keys.Should().BeEquivalentTo(Spec, Fleet);
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Direct_profile_tasks_and_authored_overrides_have_distinct_origins()
+    {
+        const string yaml = """
+            profiles:
+              office:
+                manual: {login: Sign in}
+                overrides: {wishes: {login: Automate sign-in}}
+              home: {manual: {login: Sign in}}
+            """;
+        var fake = new FakeTransport().WithFile(Spec, yaml);
+        (await ProfileChecklist.OpenAsync(fake, Source)).CanEdit.Should().BeFalse();
+        await AssignAsync(fake);
+        var list = await ProfileChecklist.OpenAsync(fake, Source);
+        list.Groups.Single(g => g.Name == "Profile tasks").Items.Single().Entry.Key.Should().Be("manual.login");
+        list.Items.Single(i => i.Entry.Key == "manual.login").Origin.Should().BeEmpty();
+        list.Groups.Single(g => g.Name == "Profile overrides").Items.Single().Origin.Should().Contain("Override");
+        (await ProfileChecklist.OpenAsync(fake, Source, "home")).CanEdit.Should().BeFalse();
+        (await list.SetAsync("manual.login", true)).Completed.Should().Be(1);
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task A_real_default_profile_and_a_flat_file_cannot_share_pending_ticks()
+    {
+        const string named = "profiles: {default: {manual: {login: Sign in}}}";
+        const string flat = "manual: {login: Sign in}";
+        var fake = await AssignAsync(new FakeTransport().WithFile(Spec, named), "default");
+        var original = await ProfileChecklist.OpenAsync(fake, Source);
+        original.CanEdit.Should().BeTrue();
+        original.IsFlat.Should().BeFalse();
+        fake.WithFile(Spec, flat);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => original.SetAsync("manual.login", true));
+        var pending = await ProfileChecklist.OpenAsync(fake, Source);
+        pending.IsFlat.Should().BeTrue();
+        pending.CanEdit.Should().BeTrue();
+        fake.WithFile(Spec, named);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => pending.SetAsync("manual.login", true));
+        fake.Files.Should().NotContainKey(Fleet);
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
     public async Task Shared_tasks_have_one_tick_all_contributors_and_separate_wishes()
     {
         var fake = await AssignAsync();

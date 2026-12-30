@@ -59,7 +59,10 @@ public sealed class ProfileGenerationPlan
 public static partial class ProfileGeneration
 {
     internal sealed record Request(string Root, string Yaml, string? Profile, TargetOs Os,
-        string? Original, bool Edit, ProfilePreview? Local);
+        string? Original, bool Edit, ProfilePreview? Local)
+    {
+        public bool FlatStage { get; } = Local is not null && ProfileComposer.IsFlat(Yaml);
+    }
 
     public static ProfileGenerationPlan Plan(string root, string yaml, string profile, TargetOs os) =>
         Build(new(Path.GetFullPath(root), yaml, profile, os, yaml, false, null));
@@ -94,9 +97,10 @@ public static partial class ProfileGeneration
             }
 
             var source = Read(plan, SpecLoader.FileName);
-            if (input.Local is null && source != input.Original)
+            if (source != input.Original)
             {
                 plan.Error($"Stale {SpecLoader.FileName}. Review the current source before generating.");
+                return plan;
             }
 
             if (input.Edit)
@@ -134,7 +138,10 @@ public static partial class ProfileGeneration
                 }
             }
 
-            Selectors(plan, profiles);
+            if (!input.FlatStage)
+            {
+                Selectors(plan, profiles);
+            }
             Review(plan);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException or NotSupportedException)

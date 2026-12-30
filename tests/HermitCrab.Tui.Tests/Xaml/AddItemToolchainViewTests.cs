@@ -1,3 +1,4 @@
+using HermitCrab.Engine;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Tui.Views.Startup;
@@ -25,6 +26,39 @@ public sealed class AddItemToolchainViewTests
             return view;
         }, form, columns, rows);
         return (window, form);
+    }
+
+    [TestMethod]
+    public async Task The_composition_form_shows_the_saved_default_below_versions_and_no_synthetic_id()
+    {
+        const string yaml = "toolchains:\n  node: {via: fnm, versions: ['22', '24'], default: '24'}\n";
+        var transport = StatusRig.Build().Transport.WithFile("/repo/hermitcrab.yaml", yaml);
+        var workspace = (await Workspace.LoadForEditingAsync(transport, "/repo", yaml)).Workspace!;
+        var form = AddItemViewModel.ForProfileToolchain(new RepoActions(workspace), workspace.Items.Single(), _ => { });
+        await using var window = await XamlHost.OpenContent(() =>
+        {
+            var view = new AddItemView();
+            view.Show(form);
+            return view;
+        }, form, 90, 30);
+
+        var screen = await window.WaitFor("(•) 24");
+        screen.Find("Edit toolchains.node").Should().NotBeNull();
+        screen.Find("(•) fnm").Should().NotBeNull();
+        screen.Find("( ) 22")!.Value.Y.Should().BeGreaterThan(screen.Find("22, 24")!.Value.Y);
+        screen.Find("Id: a short name").Should().BeNull();
+        screen.Find("fnm's default Node").Should().BeNull();
+        screen.Find("Note: optional").Should().BeNull();
+
+        await XamlHost.Ui(() => form.Installer = form.Installers.Single(i => i.Label == "mise"));
+        screen = await window.WaitFor("(•) mise");
+        screen.Find("(•) 24").Should().NotBeNull();
+        await XamlHost.Ui(() => form.Installer = form.Installers.Single(i => i.Label == "official"));
+        screen = await window.WaitFor("(•) official");
+        screen.Find("Not set here").Should().BeNull();
+        screen.Find("(•) 24").Should().BeNull();
+        screen.Find("22, 24").Should().NotBeNull();
+        transport.Calls.Should().BeEmpty();
     }
 
     [TestMethod]

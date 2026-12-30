@@ -248,6 +248,25 @@ public sealed class ProfileEditorTests
     }
 
     [TestMethod]
+    [DataRow("/linked/repo", TargetOs.MacOS, "dot_zshrc")]
+    [DataRow(@"C:\linked\repo", TargetOs.Windows, "Brewfile")]
+    [DataRow(@"\\host\share\repo", TargetOs.Windows, "dot_gitconfig")]
+    public async Task Populated_legacy_sources_need_no_yaml_for_linked_parents_or_shares(string source, TargetOs os, string name)
+    {
+        var fake = new FakeTransport().WithFile(source + (os == TargetOs.Windows ? "\\" : "/") + name, "keep");
+        fake.Target = fake.Target with { Os = os };
+        if (!source.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            fake.WithLink(os == TargetOs.Windows ? @"C:\linked" : "/linked");
+        }
+        var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(fake, source, os, true);
+        yaml.Should().BeNull();
+        fresh.Should().BeFalse();
+        fake.Files.Values.Should().Equal("keep");
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
     [DataRow(TargetOs.MacOS, false)]
     [DataRow(TargetOs.MacOS, true)]
     [DataRow(TargetOs.Windows, false)]
@@ -291,6 +310,263 @@ public sealed class ProfileEditorTests
                 : ProfileEditor.ReadSourceAsync(fake, "/root/repo", TargetOs.MacOS);
             await read.Should().ThrowAsync<InvalidOperationException>();
         }
+    }
+
+    [TestMethod]
+    [DataRow("- vscode # keep\n", "[] # keep\n")]
+    [DataRow("[vscode] # keep", "[] # keep")]
+    [DataRow("apps: [vscode] # keep", "apps: [] # keep")]
+    public void Empty_and_refilled_lists_stay_in_their_original_shape(string yaml, string empty)
+    {
+        var draft = new ProfileEditor(yaml);
+        var field = draft.Fields(ProfileComposer.FlatGroup).Single();
+        draft = draft.Change(ProfileComposer.FlatGroup, false, field, null);
+        draft.Yaml.Should().Be(empty);
+        draft = draft.Change(ProfileComposer.FlatGroup, false, null, field);
+        draft.Yaml.Should().Be(empty.Replace("[]", "['vscode']"));
+        draft.Fields(ProfileComposer.FlatGroup).Should().Equal(field);
+    }
+
+    [TestMethod]
+    [DataRow("# header\r\n- vscode # keep\r\n- 'cask:foo'\r\n")]
+    [DataRow("---\n[vscode, 'cask:foo'] # keep\n...\n")]
+    [DataRow("[] # keep")]
+    public void Adding_another_section_wraps_only_the_original_apps(string yaml)
+    {
+        var draft = new ProfileEditor(yaml);
+        var owner = ProfileComposer.FlatGroup;
+        var added = draft.Change(owner, false, null, new("cli", "git"));
+        added.Fields(owner).Where(f => f.Section == "apps").Should().Equal(draft.Fields(owner));
+        added.Yaml.Should().Contain("apps:").And.Contain("# keep").And.NotContain("groups:").And.NotContain("profiles:");
+        if (yaml.Contains('\r'))
+        {
+            added.Yaml.Should().StartWith("# header\r\napps:\r\n- vscode # keep\r\n- 'cask:foo'\r\n");
+        }
+        draft.Yaml.Should().Be(yaml);
+    }
+
+    [TestMethod]
+    [DataRow("- id: jq # name\n  note: old # explain\n  stage: 2 # early\n  os: macos\n  setup-check: ready\n  setup-launch: go\n  setup-wait: true\n")]
+    [DataRow("cli: [{id: jq, stage: 2, note: old, os: macos, setup-check: ready, setup-launch: go, setup-wait: true}] # keep")]
+    public void Package_edits_patch_only_changed_keys(string yaml)
+    {
+        var owner = ProfileComposer.FlatGroup;
+        var draft = new ProfileEditor(yaml);
+        var field = draft.Fields(owner).Single();
+        field.Note.Should().Be("old");
+        field.Stage.Should().Be(2);
+        draft = draft.Change(owner, false, field, field with { Id = "new", Note = "a: #b", Stage = 3 });
+        draft.Yaml.Should().Be(yaml.Replace("id: jq", "id: new").Replace("stage: 2", "stage: 3").Replace("note: old", "note: 'a: #b'"));
+        field = draft.Fields(owner).Single();
+        draft = draft.Change(owner, false, field, field with { Note = null, Stage = null });
+        draft.Yaml.Should().NotContain("stage:").And.NotContain("note:").And.Contain("setup-wait: true");
+        if (yaml.Contains("# explain"))
+        {
+            draft.Yaml.Should().Contain("# explain").And.Contain("# early");
+        }
+        ProfileComposer.Preview(draft.Yaml, null, TargetOs.Windows).Items.Should().BeEmpty();
+        var choice = (ProfileComposer.PackageChoice)Preview(draft, owner).Items.Single().Choice!;
+        choice.SetupCheck.Should().Be("ready");
+        choice.SetupLaunch.Should().Be("go");
+        choice.SetupWait.Should().BeTrue();
+    }
+
+    [TestMethod]
+    public void Moving_a_bare_app_to_cli_keeps_setup_options_and_comments()
+    {
+        const string yaml = """
+            - id: git # name
+              os: macos
+              note: 'version control'
+              setup-check: ready
+              setup-launch: start
+              setup-wait: true
+            - vscode # editor
+            """;
+        var owner = ProfileComposer.FlatGroup;
+        var draft = new ProfileEditor(yaml);
+        var git = draft.Fields(owner).First();
+        var moved = draft.Change(owner, false, git, git with { Section = "cli", Stage = 3 });
+        moved.Yaml.Should().Contain("# name").And.Contain("- vscode # editor").And.NotContain("groups:");
+        var item = Preview(moved, owner).Items.Single(i => i.Key == "cli.git");
+        item.Choice.Should().Be(new ProfileComposer.PackageChoice("git", 3, "version control", "ready", "start", true));
+        ProfileComposer.Preview(moved.Yaml, null, TargetOs.Windows).Items.Should().ContainSingle().Which.Key.Should().Be("apps.vscode");
+    }
+
+    [TestMethod]
+    public void Changing_a_custom_setting_note_preserves_the_script_fields_and_their_comments()
+    {
+        const string yaml = """
+            settings:
+              macos:
+                dock:
+                  check: .hermitcrab/settings/check.sh # check
+                  note: original # instructions
+                  apply: .hermitcrab/settings/set.sh # apply
+            """;
+        var draft = new ProfileEditor(yaml);
+        var field = draft.Fields(ProfileComposer.FlatGroup).Single();
+        draft.Change(ProfileComposer.FlatGroup, false, field, field with { Note = "new" }).Yaml
+            .Should().Be(yaml.Replace("original", "'new'"));
+    }
+
+    [TestMethod]
+    public void Adding_and_upgrading_packages_preserves_siblings_and_rejects_ambiguous_edits()
+    {
+        var owner = ProfileComposer.FlatGroup;
+        var draft = new ProfileEditor("- vscode # keep\n- untouched\n");
+        var field = draft.Fields(owner).First();
+        draft = draft.Change(owner, false, field, field with { Note = "Editor", Stage = 2 });
+        draft = draft.Change(owner, false, null, new ProfileField("apps", "added", Note: "Label") { Stage = 4 });
+        draft.Yaml.Should().StartWith("- {id: vscode, stage: 2, note: 'Editor'} # keep\n- untouched\n- ");
+        draft.Fields(owner).Last().Stage.Should().Be(4);
+        Action badStage = () => draft.Change(owner, false, null, new ProfileField("apps", "bad") { Stage = 0 });
+        badStage.Should().Throw<InvalidOperationException>();
+        var duplicate = new ProfileEditor("[{id: git, os: windows}, {id: git, os: macos}]");
+        Action remove = () => duplicate.Change(owner, false, duplicate.Fields(owner).First(), null);
+        remove.Should().Throw<InvalidOperationException>();
+    }
+
+    [TestMethod]
+    [DataRow(null, "- vscode # keep\n- {id: git, stage: 1, os: windows}\n")]
+    [DataRow("base", "--- [vscode, git] # keep\n...\n")]
+    [DataRow(null, "---\r\n# keep\r\napps: []\r\nsettings: {macos: {text: 'true', enabled: true, count: 2}}\r\n...\r\n")]
+    [DataRow("base", "apps: [vscode] # keep\nmanual:\n  help: |-\n    first\n    second\n")]
+    public async Task Opting_into_a_profile_is_a_separate_reviewable_draft(string? group, string yaml)
+    {
+        var flat = new ProfileEditor(yaml);
+        var draft = flat.GroupAs(group, "work");
+        draft.Yaml.Should().Contain("# keep").And.Contain("profiles:");
+        draft.Yaml.Contains("groups:").Should().Be(group is not null);
+        foreach (var os in Enum.GetValues<TargetOs>())
+        {
+            var expected = ProfileComposer.Preview(yaml, null, os);
+            var actual = ProfileComposer.Preview(draft.Yaml, "work", os);
+            actual.Diagnostics.Should().BeEmpty();
+            actual.Items.Select(i => (i.Key, i.Choice)).Should().Equal(expected.Items.Select(i => (i.Key, i.Choice)));
+        }
+        draft.Review(yaml).Errors.Should().BeEmpty();
+        flat.Yaml.Should().Be(yaml);
+        var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", yaml + "# external");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => draft.SaveAsync(fake, "/repo", yaml));
+        fake.Files.Values.Should().Equal(yaml + "# external");
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public void Profile_local_edits_never_change_siblings_or_create_overrides()
+    {
+        const string yaml = """
+            profiles:
+              personal: {apps: [vscode]} # keep
+              work:
+                cli: [git]
+                toolchains:
+                  node:
+                    via: fnm # manager
+                    versions: ['22', '24'] # pinned
+                    default: '22'
+            """;
+        var draft = new ProfileEditor(yaml);
+        var node = draft.DirectFields("work").Single(f => f.Id == "node");
+        draft = draft.ChangeDirect("work", node, node with { Default = "24" });
+        draft.Yaml.Should().Be(yaml.Replace("default: '22'", "default: '24'"));
+        draft = draft.ChangeDirect("work", null, new("settings", "show", "false", "macos"));
+        draft = draft.ChangeDirect("work", draft.DirectFields("work").Single(f => f.Id == "git"), null);
+        draft.Review(yaml).Affected.Should().Equal("work");
+        draft.Fields("work", true).Should().BeEmpty();
+        draft.Yaml.Should().Contain("personal: {apps: [vscode]} # keep").And.Contain("cli: []")
+            .And.NotContain("groups:").And.NotContain("includes:").And.NotContain("overrides:");
+        Preview(draft, "work").Items.Select(i => i.Key).Should().Equal("settings.macos.show", "toolchains.node");
+    }
+
+    [TestMethod]
+    public void A_shared_edit_keeps_profile_specific_includes_exclusions_and_overrides()
+    {
+        const string yaml = """
+            groups:
+              common: {apps: [vscode], cli: [git]} # shared
+              extra: {cli: [jq]}
+            profiles:
+              personal: {includes: [common], excludes: [cli.git]}
+              work:
+                includes: [common, extra]
+                overrides: {apps: [{id: vscode, stage: 3}]}
+                manual: {vpn: Connect} # local
+              other: {includes: [extra]} # unrelated
+            """;
+        var draft = new ProfileEditor(yaml);
+        var app = draft.Fields("common").Single(f => f.Id == "vscode");
+        draft = draft.Change("common", false, app, app with { Stage = 1 });
+        draft.Yaml.Should().Be(yaml.Replace("[vscode]", "[{id: vscode, stage: 1}]"));
+        draft.Review(yaml).Affected.Should().Equal("personal", "work");
+        Preview(draft, "personal").Items.Should().ContainSingle().Which.Value.Should().Be("vscode (stage 1)");
+        Preview(draft, "work").Items.Single(i => i.Key == "apps.vscode").Value.Should().Be("vscode (stage 3)");
+        Preview(draft, "other").Items.Should().ContainSingle().Which.Key.Should().Be("cli.jq");
+        var local = draft.DirectFields("work").Single();
+        var edited = draft.ChangeDirect("work", local, local with { Value = "Sign in" });
+        edited.Yaml.Should().Be(draft.Yaml.Replace("Connect", "'Sign in'"));
+        edited.Review(draft.Yaml).Affected.Should().Equal("work");
+    }
+
+    [TestMethod]
+    [DataRow(TargetOs.MacOS, "/home/user/missing/nested", "/home/user/missing/nested/hermitcrab.yaml")]
+    [DataRow(TargetOs.Windows, "C:/home/user/missing/nested", @"C:\home\user\missing\nested\hermitcrab.yaml")]
+    public async Task Missing_folders_are_created_only_on_first_save(TargetOs os, string folder, string path)
+    {
+        var fake = new FakeTransport();
+        fake.Target = fake.Target with { Os = os };
+        var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(fake, folder, os, true);
+        yaml.Should().BeNull();
+        fresh.Should().BeTrue();
+        (await ProfileEditor.IsFreshAsync(fake, folder)).Should().BeTrue();
+        fake.Files.Should().BeEmpty();
+        var draft = new ProfileEditor("apps: []\n");
+        await draft.SaveAsync(fake, folder, null);
+        fake.Files[path].Should().Be(draft.Yaml);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => draft.SaveAsync(fake, folder, null));
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    [DataRow("relative/path")]
+    [DataRow("/home/../repo")]
+    [DataRow("/home/./repo")]
+    [DataRow("/linked/new/repo")]
+    [DataRow("/file/new/repo")]
+    [DataRow("/")]
+    public async Task Unsafe_destinations_are_refused_before_browsing_or_saving(string path)
+    {
+        var fake = new FakeTransport().WithLink("/linked").WithFile("/file", "keep");
+        fake.FailRead = _ => true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ProfileEditor.InspectStartupAsync(fake, path, TargetOs.MacOS, true));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new ProfileEditor("[]").SaveAsync(fake, path, null));
+        fake.Files.Values.Should().Equal("keep");
+    }
+
+    [TestMethod]
+    [DataRow("link")]
+    [DataRow("file")]
+    [DataRow("unrelated")]
+    public async Task First_save_rechecks_after_staging(string conflict)
+    {
+        var fake = new FakeTransport().WithFolder("/repo/new/.git");
+        (await ProfileEditor.IsFreshAsync(fake, "/repo/new")).Should().BeTrue();
+        fake.FailWrite = _ =>
+        {
+            if (conflict == "link")
+            {
+                fake.WithLink("/repo");
+            }
+            else
+            {
+                fake.WithFile("/repo/new/" + (conflict == "file" ? SpecLoader.FileName : "other"), "keep");
+            }
+            return false;
+        };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => new ProfileEditor("[]").SaveAsync(fake, "/repo/new", null));
+        fake.Files.Values.Should().NotContain("[]");
+        fake.Calls.Should().BeEmpty();
     }
 
     private static ProfilePreview Preview(ProfileEditor draft, string profile) =>

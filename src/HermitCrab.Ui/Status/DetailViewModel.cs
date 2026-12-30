@@ -98,6 +98,11 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
             OnPropertyChanged(nameof(Plan));
         });
 
+        if (workspace.CompositionYaml is not null)
+        {
+            return;
+        }
+
         if (item?.Kind is ItemKind.Package or ItemKind.Toolchain)
         {
             _ = LoadPagesAsync(item, loading.Token);
@@ -266,10 +271,20 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
         var spec = item.Item.Item;
         var facts = new List<(string, string)>
         {
-            ("state", item.Group?.Label() ?? "not checked"),
+            ("state", item.Result is null ? "not checked" : item.Group?.Label() ?? "not checked"),
             ("kind", item.BackendLabel.Length > 0 ? $"{item.KindLabel} · {item.BackendLabel}" : item.KindLabel),
             ("os", spec.Os.Count == 0 ? "all" : string.Join(", ", spec.Os.Select(Name))),
         };
+
+        if (item.Declaration is { } entry)
+        {
+            facts.Add(("requested", ToolText.Line(entry.Value)));
+            if (workspace.Profile is not null && entry.Groups.Count > 0 && !ProfileComposer.IsFlat(workspace.CompositionYaml!))
+            {
+                facts.Add(("from", ToolText.Line(string.Join(", ", entry.Groups))));
+            }
+            AddIf(facts, entry.IsDirect ? "profile" : "override", entry.Override);
+        }
 
         if (StageFact(item) is { } stage)
         {
@@ -369,7 +384,8 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
             { State: ItemState.Ok } => "yes",
             _ => item.Group?.Label() ?? "not checked",
         }));
-        plan.Add(("wanted", spec.Kind == ItemKind.Toolchain ? spec.Version ?? "any version"
+        plan.Add(("wanted", item.Declaration is { } entry ? ToolText.Line(entry.Value)
+            : spec.Kind == ItemKind.Toolchain ? spec.Version ?? "any version"
             : native?.Requested is { Count: > 0 } requested ? string.Join(", ", requested)
             : $"any version: {spec.Backend switch
             {
@@ -390,6 +406,11 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
                 { UpdatesItself: true } when version.Newest != version.Installed => version.Newest,
                 _ => $"{version.Newest} · up to date",
             }));
+        }
+
+        if (item.IsPreview)
+        {
+            return plan;
         }
 
         if (!item.IsFixable)

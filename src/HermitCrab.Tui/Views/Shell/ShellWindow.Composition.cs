@@ -1,0 +1,111 @@
+using Avalonia.Controls;
+using HermitCrab.Engine;
+using HermitCrab.Engine.Backends;
+using HermitCrab.Engine.Setup;
+using HermitCrab.Engine.Spec;
+using HermitCrab.Tui.Host;
+using HermitCrab.Tui.Views.Spec;
+using HermitCrab.Ui.Settings;
+using HermitCrab.Ui.Shell;
+using HermitCrab.Ui.Spec;
+using HermitCrab.Ui.Status;
+
+namespace HermitCrab.Tui.Views.Shell;
+
+public sealed partial class ShellWindow
+{
+    private void PresentComposition(StatusViewModel status, RepoActions actions, string? selected, string? lead)
+    {
+        var workspace = status.Workspace;
+        _profile = status.Profile;
+        var shell = new ShellViewModel(status, Close)
+        {
+            Settings = new SettingsViewModel(_prefs!, status,
+                _ => Task.FromResult<IReadOnlyList<BackendStatus>>([])),
+            OpenProfiles = () => OpenProfilesAsync(workspace),
+            OpenTasks = status.Items.Any(i => i.Kind is ItemKind.Manual or ItemKind.Wish)
+                ? () => OpenTasksAsync(workspace) : null,
+            StartReviewedSetup = review =>
+            {
+                HandOver(new HandoffRequest(SetupSource: workspace.Context.SourceDirectory, SetupReview: review));
+                return Task.CompletedTask;
+            },
+            StartReviewedFix = (ids, review) =>
+            {
+                HandOver(new HandoffRequest(Fix: new HandoffFix(workspace.Context.SourceDirectory, ids, Review: review)));
+                return Task.CompletedTask;
+            },
+            ReloadSpec = async () =>
+            {
+                await LoadAsync();
+                if (_shell is { } loaded)
+                {
+                    await loaded.ShowViewAsync(ShellView.Spec);
+                }
+            },
+            PreviewProfile = async profile =>
+            {
+                _profile = profile;
+                await LoadAsync();
+            },
+            RemoveItem = item => RemoveAsync(actions, item),
+            RemoveDeclaration = (item, group) => RemoveAsync(new RepoActions(workspace) { EditGroup = group }, item),
+        };
+
+        shell.OpenAddItem = () => shell.ChooseDestination(null, group =>
+        {
+            OpenAddItem(new RepoActions(workspace) { EditGroup = group });
+            return Task.CompletedTask;
+        });
+        shell.EditItem = item => shell.ChooseDestination(item, group =>
+            EditAsync(new RepoActions(workspace) { EditGroup = group }, item));
+        status.Message = lead ?? (_prefs!.LastLoadError is { } error ? $"Settings changes won't be saved. Using defaults ({error.Message})."
+            : status.Message ?? "Preview only · a add · ] Spec · R review checks");
+        Present(shell);
+        if (selected is not null && status.Find(selected) is { } same)
+        {
+            status.Select(same);
+        }
+    }
+
+    private async Task OpenTasksAsync(Workspace workspace)
+    {
+        var context = workspace.Context;
+        var model = await ProfileChecklistViewModel.OpenAsync(context.Transport, context.SourceDirectory, workspace.Profile);
+        var host = this.FindControl<ContentControl>("Preview")!;
+        if (_shell?.Status.Workspace != workspace || host.Content is not null)
+        {
+            return;
+        }
+
+        var view = new ProfileChecklistView { DataContext = model };
+        view.CloseRequested += (_, _) =>
+        {
+            host.Content = null;
+            Redraw();
+            FollowFocus();
+        };
+        host.Content = view;
+        Redraw();
+    }
+
+    private async Task OpenProfilesAsync(Workspace workspace)
+    {
+        var editor = await ProfilePreviewViewModel.OpenForShellAsync(workspace);
+        if (_shell?.Status.Workspace != workspace)
+        {
+            return;
+        }
+        ConfigureProfileEditor(editor);
+        editor.Saved = async message =>
+        {
+            _expectSpec = true;
+            _afterLoad = message;
+            _profile = editor.Preview.SelectedProfile;
+            await LoadAsync();
+        };
+        this.FindControl<ContentControl>("Preview")!.Content = new ProfilePreviewView { DataContext = editor };
+        _preview = editor;
+        Redraw();
+    }
+}

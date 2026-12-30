@@ -18,6 +18,7 @@ public sealed record ProfileEntry(
     /// <summary>Group declarations in contributor order, followed by the profile override if present.</summary>
     public IReadOnlyList<SourceLocation> Locations { get; init; } = [];
     public ProfileComposer.Choice? Choice { get; init; }
+    public bool IsDirect { get; init; }
 }
 
 public sealed record ProfilePreview(
@@ -36,19 +37,30 @@ public sealed record ProfilePreview(
 /// <summary>Previews a composition entirely from its text, independently of machine state.</summary>
 public static class ProfileComposer
 {
+    public const string FlatProfile = "default";
+    public const string FlatGroup = "default";
+
+    private static readonly HashSet<string> RootKeys = ["groups", "profiles", .. ProfileParser.SectionNames];
+
+    public static bool IsFlat(string yaml) =>
+        ProfileParser.Document(yaml, []) is { } root && ProfileParser.IsFlatDocument(root);
+
     public static bool IsComposition(string yaml)
     {
-        if (ProfileParser.Root(yaml, []) is { } root)
+        if (ProfileParser.Document(yaml, []) is { } root)
         {
-            return root.Children.Keys.Any(k => k is YamlScalarNode { Value: "groups" or "profiles" });
+            return root is YamlSequenceNode || root is YamlMappingNode map &&
+                map.Children.Keys.Any(k => k is YamlScalarNode { Value: { } name } && RootKeys.Contains(name));
         }
 
         // A lexical error can hide the opening flow key, or a stray indent can
         // end the mapping before a later block key. Only use hints for failed trees.
-        const string key = """(?:groups|profiles|'groups'|'profiles'|"groups"|"profiles")[ \t]*:""";
+        var names = "(?:" + string.Join('|', RootKeys) + ")";
+        var key = $"""(?:{names}|'{names}'|"{names}")[ \t]*:""";
         const string trivia = @"(?:\s|#[^\r\n]*[\r\n])*";
+        const string start = @"\A\uFEFF?" + trivia + @"(?:---(?=\s)" + trivia + @")?";
         return HasCompositionKeyEvent(yaml) ||
-            Regex.IsMatch(yaml, @"\A\uFEFF?" + trivia + @"(?:---(?=\s)" + trivia + @")?\{\s*" + key) ||
+            Regex.IsMatch(yaml, start + @"(?:\[|-(?=\s|$)|\{\s*" + key + ")") ||
             Regex.IsMatch(yaml, @"(?m)^\uFEFF?(?:---[ \t]+)?" + key + @"(?=[ \t\r\n]|$)");
     }
 
@@ -60,15 +72,19 @@ public static class ProfileComposer
         var parser = new Parser(reader);
         try
         {
-            if (!parser.TryConsume<StreamStart>(out _) || !parser.TryConsume<DocumentStart>(out _) ||
-                !parser.TryConsume<MappingStart>(out _))
+            if (!parser.TryConsume<StreamStart>(out _) || !parser.TryConsume<DocumentStart>(out _))
             {
                 return false;
             }
 
+            if (!parser.TryConsume<MappingStart>(out _))
+            {
+                return parser.Current is SequenceStart;
+            }
+
             while (parser.Current is not null and not MappingEnd)
             {
-                if (parser.Current is Scalar { Value: "groups" or "profiles" })
+                if (parser.Current is Scalar key && RootKeys.Contains(key.Value))
                 {
                     return true;
                 }
@@ -220,7 +236,12 @@ public static class ProfileComposer
             }
 
             items.Add(new ProfileEntry(key, effective.Kind, display,
-                [.. sources.Select(x => x.Group)], explanation) { Locations = locations, Choice = choice });
+                [.. sources.Select(x => x.Group)], explanation)
+            {
+                Locations = locations,
+                Choice = choice,
+                IsDirect = machineOverride is null && inheritedOverride is not null && profile.Direct.Contains(inheritedOverride),
+            });
         }
 
         return items;
@@ -282,7 +303,12 @@ public static class ProfileComposer
         return new(runtime, via, versions, defaults.SingleOrDefault());
     }
 
-    internal sealed record Definition(IReadOnlyList<string> Includes, HashSet<string> Excludes, List<Request> Overrides);
+    internal sealed record Definition(IReadOnlyList<string> Includes, HashSet<string> Excludes,
+        List<Request> ExplicitOverrides, List<Request> Direct)
+    {
+        // Settings pins, generation and asset sharing must see every profile-local declaration.
+        public IEnumerable<Request> Overrides => ExplicitOverrides.Concat(Direct);
+    }
 
     internal sealed record Request(string Key, ItemKind Kind, Choice Choice, SourceLocation Location, TargetOs? Os = null)
     {

@@ -203,6 +203,11 @@ public sealed partial class ProfilePreviewViewModel
         _save = async () =>
         {
             await new ProfileEditor(_yaml).SaveAssetAsync(_transport!, _source, file, text);
+            if (Saved is { } saved)
+            {
+                await saved($"Saved {file.Path} · No apply");
+                return;
+            }
             ClosePanel();
             await LoadFilesAsync(file.Path, line);
             await RefreshMachineAsync();

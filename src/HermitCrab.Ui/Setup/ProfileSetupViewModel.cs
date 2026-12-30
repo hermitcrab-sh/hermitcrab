@@ -3,6 +3,7 @@ using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Transport;
+using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Ui.Setup;
 
@@ -10,6 +11,7 @@ public sealed class ProfileSetupViewModel(ITransport transport, string source, s
 {
     private ProfileProvisioning? _review;
     public string Profile => profile;
+    public string? Review => _review?.Review;
     public string? Active { get; private set; }
     public string Excludes { get; private set; } = "";
     public string Overrides { get; private set; } = "{}";
@@ -72,8 +74,13 @@ public sealed class ProfileSetupViewModel(ITransport transport, string source, s
         {
             results.Add(row);
         }
-        await workspace.RecordAsync(results, DateTimeOffset.UtcNow);
-        Message = $"{profile} · {results.Count} checked · {results.Count(r => r.State.IsProblem())} need attention";
+        var complete = StatusViewModel.CompleteResults(workspace.Items, results);
+        if (complete)
+        {
+            await workspace.RecordAsync(results, DateTimeOffset.UtcNow);
+        }
+        Message = $"{profile} · {results.Count} checked · {results.Count(r => r.State.IsProblem())} need attention" +
+            (complete ? "" : " · Incomplete results in memory only");
         Lines = [Message, .. results.OrderByDescending(r => r.State.IsProblem())
             .Select(r => ToolText.Clean($"{r.State.Label()} · {r.Id} · {r.Summary}"))];
         return Lines;

@@ -30,6 +30,17 @@ Much of the engine also handles Linux, and the test suite covers it, but Linux i
 
 Expect the spec format and the screens to change before 1.0.
 
+## Start with a list
+
+Choose **Start empty** on the welcome screen, or open a directory with `hermitcrab --source DIR`.
+A single line such as `- vscode` in `hermitcrab.yaml` is enough. Add packages, toolchains and
+settings with **a** in Status. You can keep a flat file, use named profiles or share groups
+between profiles. Existing `items:` files keep their original workflow.
+
+The [editor guide](docs/profile-editor.md) covers adding a profile to a list, choosing where
+to save an item, and reviewing settings pins. Opening or saving these configurations never
+assigns a profile or runs setup.
+
 ## How it works
 
 **Each tool checks its own part of the machine.** HermitCrab uses chezmoi to fix drift. It can also install
