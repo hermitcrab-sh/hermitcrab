@@ -23,6 +23,7 @@ namespace HermitCrab.Tui.Host;
 /// <param name="CloneAfterSignIn">With <paramref name="GitHubSignIn"/>, from the welcome screen after a clone failed: the
 /// repo typed there, to come back to it in the clone's field rather than to the save step.</param>
 /// <param name="OnePasswordSetup">Offer installation and check access before cloning on the welcome screen.</param>
+/// <param name="SessionSource">An alternate folder to reopen for this session without changing preferences.</param>
 public sealed record HandoffRequest(
     string? SetupSource = null,
     UninstallPlan? Uninstall = null,
@@ -37,11 +38,14 @@ public sealed record HandoffRequest(
     bool OnePasswordSetup = false,
     string? ResumeInitSource = null,
     string? ResumeProfile = null,
-    string? SetupReview = null)
+    string? SetupReview = null,
+    string? SessionSource = null)
 {
     /// <summary>One thing asked for, as the TUI only ever writes.</summary>
     [JsonIgnore]
     internal bool IsOne => (SetupReview is null || SetupSource is not null)
+        && (SessionSource is null || Path.IsPathFullyQualified(SessionSource) && !SessionSource.Any(char.IsControl)
+            && !SessionSource.Split('/', '\\').Any(part => part is "." or ".."))
         && (ResumeInitSource is null || OnePasswordSetup) && (ResumeProfile is null || ResumeInitSource is not null)
         && (SetupSource is not null ? 1 : 0) + (Uninstall is not null ? 1 : 0) + (Undo is not null ? 1 : 0) + (Edit is not null ? 1 : 0)
         + (MiseInstallSource is not null ? 1 : 0) + (Fix is not null ? 1 : 0) + (GitHubSignIn ? 1 : 0) + (OnePasswordSetup ? 1 : 0) == 1;

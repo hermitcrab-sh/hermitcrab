@@ -284,6 +284,22 @@ public sealed class HandoffTests
     }
 
     [TestMethod]
+    public async Task A_session_folder_survives_the_editor_and_subsequent_host_work_without_overriding_an_explicit_source()
+    {
+        var alternate = Path.Combine(_folder, "alternate");
+        var edit = new HandoffRequest(Edit: Edit, SessionSource: alternate);
+        var tui = new ScriptedTui((0, edit), (0, new HandoffRequest(SetupSource: alternate)), (0, null));
+        var loop = new HandoffLoop(tui.RunAsync, new RecordingHandoffs(), TextWriter.Null);
+        (await loop.RunAsync(null)).Should().Be(0);
+        tui.Starts.Should().Equal(new TuiStart(null),
+            new TuiStart(alternate, "Back from the editor.", ShowSpec: "hermitcrab.yaml"),
+            new TuiStart(alternate, "Set up."));
+
+        var (_, requested, _, _) = await RunLoopAsync((0, edit), (0, null));
+        requested.Starts.Last().Source.Should().Be("/src");
+    }
+
+    [TestMethod]
     public async Task A_person_quitting_ends_the_host_with_the_TUI_s_code()
     {
         var (code, tui, handoffs, _) = await RunLoopAsync((0, null));

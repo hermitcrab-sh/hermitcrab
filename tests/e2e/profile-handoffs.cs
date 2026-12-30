@@ -27,6 +27,42 @@ try
     var savedSource = cli.GetType("HermitCrab.Cli.TuiCommand", true)!
         .GetMethod("SavedSource", BindingFlags.Static | BindingFlags.NonPublic)!.CreateDelegate<Func<string?>>();
     var path = Path.Combine(folder, "preferences.json");
+    var inspect = cli.GetType("HermitCrab.Cli.TuiCommand", true)!
+        .GetMethod("InspectAsync", BindingFlags.Static | BindingFlags.NonPublic)!
+        .CreateDelegate<Func<ITransport, string[], Task<(bool SkipStartup, bool ImplicitEditor, SourceDiscovery? Discovery, int? ExitCode)>>>();
+    var linked = Path.Combine(source, "linked");
+    var missing = Path.Combine(linked, "missing");
+    fake.GetMethod("WithLink")!.Invoke(transport, [linked]);
+    fake.GetMethod("WithFolder")!.Invoke(transport, [linked]);
+    var environment = TuiHost.ChildEnvironment(new TuiStart(null), Path.Combine(source, "request"), new SourceDiscovery(missing, null));
+    var prior = environment.Keys.ToDictionary(key => key, Environment.GetEnvironmentVariable);
+    try
+    {
+        foreach (var (key, value) in environment)
+        {
+            Environment.SetEnvironmentVariable(key, value);
+        }
+        var startup = await inspect(transport, []);
+        if (!startup.ImplicitEditor || !startup.SkipStartup || startup.ExitCode is not null || startup.Discovery?.Directory != missing ||
+            TuiHost.TakeDiscovery() is not null || File.Exists(path))
+        {
+            throw new Exception("The bare CLI child must reach Welcome without prerequisites, updates or preferences writes.");
+        }
+        var requestedStartup = await inspect(transport, ["--source", missing]);
+        if (requestedStartup.ExitCode != 2)
+        {
+            throw new Exception("A requested linked editor target must still fail closed.");
+        }
+        Console.WriteLine("Bare CLI child reached the linked default fallback. Explicit editor refused.");
+    }
+    finally
+    {
+        foreach (var (key, value) in prior)
+        {
+            Environment.SetEnvironmentVariable(key, value);
+        }
+    }
+
     File.WriteAllText(path, "{");
     try
     {

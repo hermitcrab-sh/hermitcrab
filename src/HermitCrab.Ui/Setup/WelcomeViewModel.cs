@@ -6,6 +6,13 @@ using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Ui.Setup;
 
+public enum WelcomeMode
+{
+    Normal,
+    MissingUnderLink,
+    AlternateOnly,
+}
+
 /// <summary>What the welcome screen can do.</summary>
 public enum WelcomeAction
 {
@@ -46,11 +53,11 @@ public sealed record WelcomeChoice(WelcomeAction Action, string Label, string He
 /// <param name="resumeInit">Finish a clone locally after checking 1Password, keeping the selected profile.</param>
 /// <param name="lead">The host's result to show when returning to Welcome.</param>
 /// <param name="startEmpty">Open a new, unsaved configuration in the shell.</param>
-/// <param name="folderOnly">Offer only an alternate source when the default cannot be opened safely.</param>
+/// <param name="mode">Restrict setup and keep folder selection session-only when the default cannot be edited.</param>
 public sealed partial class WelcomeViewModel(
     ITransport transport, TargetInfo target, string sourceDirectory, IUiDispatcher ui, Action<string> useFolder, Func<string?, bool, Task> reload,
     Action<string>? signIn = null, Action? setUpOnePassword = null, string? lead = null, Action<string, string?>? resumeInit = null,
-    Func<Task>? startEmpty = null, bool folderOnly = false) : ObservableObject
+    Func<Task>? startEmpty = null, WelcomeMode mode = WelcomeMode.Normal) : ObservableObject
 {
     private static readonly WelcomeChoice Alternate = new(WelcomeAction.UseFolder, "Use a different folder",
         "Open another source for this session. Your saved Spec repo stays unchanged.", "Path to the folder");
@@ -87,10 +94,16 @@ public sealed partial class WelcomeViewModel(
     /// <summary>What the field asks for while naming a new profile.</summary>
     public const string NewProfilePlaceholder = "Name for the new profile, such as work-laptop";
 
-    public IReadOnlyList<WelcomeChoice> Choices { get; } =
-        folderOnly ? [Alternate] : BuildChoices(startEmpty is not null, setUpOnePassword is not null &&
+    public bool MissingUnderLink => mode == WelcomeMode.MissingUnderLink;
+
+    public IReadOnlyList<WelcomeChoice> Choices { get; } = mode switch
+    {
+        WelcomeMode.AlternateOnly => [Alternate],
+        WelcomeMode.MissingUnderLink => [AllChoices[0], AllChoices[1], Alternate],
+        _ => BuildChoices(startEmpty is not null, setUpOnePassword is not null &&
             (OnePassword.Supported(target) || startEmpty is not null && transport is LocalTransport &&
-                target.Os is TargetOs.MacOS or TargetOs.Windows));
+                target.Os is TargetOs.MacOS or TargetOs.Windows)),
+    };
 
     private static List<WelcomeChoice> BuildChoices(bool empty, bool password)
     {
@@ -145,7 +158,8 @@ public sealed partial class WelcomeViewModel(
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowsField), nameof(HelpText), nameof(Placeholder))]
-    private WelcomeChoice? _selected = folderOnly ? Alternate : startEmpty is null ? AllChoices[0] : Empty;
+    private WelcomeChoice? _selected = mode == WelcomeMode.AlternateOnly ? Alternate
+        : mode == WelcomeMode.Normal && startEmpty is not null ? Empty : AllChoices[0];
 
     /// <summary>The text field, while <see cref="IsEditing"/>.</summary>
     [ObservableProperty]
@@ -178,7 +192,7 @@ public sealed partial class WelcomeViewModel(
         ? $"{(_note is null ? "" : _note + " ")}↵ go{(CanSignIn ? " · tab sign in to GitHub" : "")} · esc back"
         : IsChoosingProfile ? "j/k choose a profile · ↵ go · esc back" : lead is null ? "j/k choose · ↵ go" : $"{lead} j/k choose · ↵ go";
 
-    private WelcomeChoice Current => folderOnly ? Alternate : Selected ?? Choices[0];
+    private WelcomeChoice Current => Selected is { } choice && Choices.Contains(choice) ? choice : Choices[0];
 
     public void Move(int delta)
     {
@@ -302,6 +316,16 @@ public sealed partial class WelcomeViewModel(
         var text = Field.Trim();
         try
         {
+            if (MissingUnderLink && action is WelcomeAction.Clone or WelcomeAction.Draft)
+            {
+                Step = "Checking the destination…";
+                if (!await ProfileEditor.MissingUnderLinkAsync(transport, sourceDirectory, target.Os))
+                {
+                    Problem = "The destination changed or cannot be verified. Retry startup or choose a different folder.";
+                    return;
+                }
+            }
+
             switch (action)
             {
                 case WelcomeAction.Empty when startEmpty is not null:
@@ -319,7 +343,7 @@ public sealed partial class WelcomeViewModel(
                 case WelcomeAction.UseFolder:
                     var folder = text.StartsWith('~') ? target.HomeDirectory.TrimEnd('/', '\\') + text[1..] : text;
                     Step = "Checking the folder…";
-                    if (folderOnly)
+                    if (mode != WelcomeMode.Normal)
                     {
                         await ProfileEditor.InspectStartupAsync(transport, folder, target.Os, openEditor: true);
                     }

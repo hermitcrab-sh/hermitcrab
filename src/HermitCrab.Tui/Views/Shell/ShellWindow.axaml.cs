@@ -51,6 +51,7 @@ public sealed partial class ShellWindow : Window
 {
     private readonly ITransport? _transport;
     private string? _source;
+    private string? _sessionSource;
     private SourceDiscovery? _discovery;
     private bool _expectSpec;
     private bool? _composition;
@@ -187,6 +188,47 @@ public sealed partial class ShellWindow : Window
         FollowFocus();
     }
 
+    private void ShowWelcome(TargetInfo target, string directory, WelcomeMode mode, bool fresh = false)
+    {
+        _welcome = new WelcomeViewModel(_transport!, target, directory, new AvaloniaDispatcher(),
+            folder =>
+            {
+                if (mode == WelcomeMode.Normal)
+                {
+                    _source = _sessionSource = null;
+                    _prefs!.Current.Status.SpecRepo = folder;
+                }
+                else
+                {
+                    _source = _sessionSource = folder;
+                }
+            },
+            (message, guide) =>
+            {
+                _afterLoad = message;
+                _guideAfterLoad = guide;
+                return LoadAsync();
+            },
+            signIn: repo => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(GitHubSignIn: true, CloneAfterSignIn: repo), "Sign in to GitHub", "Signing in to GitHub")),
+            setUpOnePassword: mode == WelcomeMode.Normal ? () => StartOnePassword() : null,
+            lead: TuiHost.CloneRepo is null ? _afterLoad : null,
+            resumeInit: StartOnePassword,
+            startEmpty: fresh ? () =>
+            {
+                _source = directory;
+                return LoadAsync();
+            } : null,
+            mode: mode);
+        if (mode != WelcomeMode.AlternateOnly && TuiHost.CloneRepo is { } repo)
+        {
+            var welcome = _welcome;
+            TuiHost.CloneRepo = null;
+            var note = _afterLoad;
+            _afterLoad = null;
+            _ = RunGuardedAsync(() => welcome.ResumeCloneAsync(repo, note));
+        }
+    }
+
     private async Task LoadAsync()
     {
         // A reload (a mark, an add, a leave-out) keeps the selection on the item it was on, when that's still there.
@@ -239,8 +281,8 @@ public sealed partial class ShellWindow : Window
             catch (InvalidOperationException ex) when (discovery is not null && _composition is null && !_expectSpec)
             {
                 _failed = StartupContent.Unreadable(directory, ex);
-                _welcome = new WelcomeViewModel(_transport!, target, directory, new AvaloniaDispatcher(),
-                    folder => _source = folder, (_, _) => LoadAsync(), folderOnly: true);
+                var missing = await ProfileEditor.MissingUnderLinkAsync(_transport!, directory, target.Os);
+                ShowWelcome(target, directory, missing ? WelcomeMode.MissingUnderLink : WelcomeMode.AlternateOnly);
                 Redraw();
                 return;
             }
@@ -298,38 +340,9 @@ public sealed partial class ShellWindow : Window
             (workspace.CompositionIsFresh ? _source is null : StartupContent.IsFirstRun(load)))
         {
             _failed = load;
-            _welcome = load.Workspace is { } empty && StartupContent.CanSetUp(load)
-                ? new WelcomeViewModel(_transport!, empty.Context.Target, empty.Context.SourceDirectory, new AvaloniaDispatcher(),
-                    folder =>
-                    {
-                        _source = null;
-                        prefs.SpecRepo = folder;
-                    },
-                    (message, guide) =>
-                    {
-                        _afterLoad = message;
-                        _guideAfterLoad = guide;
-                        return LoadAsync();
-                    },
-                    // A clone that failed while not signed in to GitHub: sign in with a terminal, in the pane, then come
-                    // back here with the repo in the field.
-                    signIn: repo => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(GitHubSignIn: true, CloneAfterSignIn: repo), "Sign in to GitHub", "Signing in to GitHub")),
-                    setUpOnePassword: () => StartOnePassword(),
-                    lead: TuiHost.CloneRepo is null ? _afterLoad : null,
-                    resumeInit: StartOnePassword,
-                    startEmpty: empty.CompositionIsFresh ? () =>
-                    {
-                        _source = empty.Context.SourceDirectory;
-                        return LoadAsync();
-                    } : null)
-                : null;
-            if (_welcome is { } welcome && TuiHost.CloneRepo is { } repo)
+            if (load.Workspace is { } empty && StartupContent.CanSetUp(load))
             {
-                // Back from signing in to GitHub, at the clone it was started from.
-                TuiHost.CloneRepo = null;
-                var note = _afterLoad;
-                _afterLoad = null;
-                _ = RunGuardedAsync(() => welcome.ResumeCloneAsync(repo, note));
+                ShowWelcome(empty.Context.Target, empty.Context.SourceDirectory, WelcomeMode.Normal, empty.CompositionIsFresh);
             }
 
             Redraw();
@@ -428,8 +441,7 @@ public sealed partial class ShellWindow : Window
                     return false;
                 }
 
-                TuiHost.RequestEdit(new EditRequest(path, created!.Spec.SelectedPath ?? path, editor));
-                Close();
+                HandOver(new HandoffRequest(Edit: new EditRequest(path, created!.Spec.SelectedPath ?? path, editor)));
                 return true;
             },
             OfferMise = actions.OfferMiseAsync,
@@ -846,9 +858,9 @@ public sealed partial class ShellWindow : Window
         (text, tone) => _shell?.Status.Say(text, tone));
 
     /// <summary>Close the TUI so the host runs <paramref name="request"/> in the plain terminal and starts the TUI again.</summary>
-    private void HandOver(HandoffRequest request)
+    internal void HandOver(HandoffRequest request)
     {
-        TuiHost.Request(request);
+        TuiHost.Request(request with { SessionSource = _sessionSource });
         Close();
     }
 

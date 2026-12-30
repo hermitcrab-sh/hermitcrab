@@ -4,6 +4,7 @@ using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Tests;
 using HermitCrab.Engine.Transport;
+using HermitCrab.Tui.Host;
 using HermitCrab.Tui.Views.Shell;
 using HermitCrab.Ui.Settings;
 using HermitCrab.Ui.Shell;
@@ -170,22 +171,40 @@ public sealed class CompositionShellTests
     }
 
     [TestMethod]
-    public async Task Implicit_missing_source_under_a_link_offers_only_an_alternate_folder_for_this_session()
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Only_a_missing_default_under_a_directory_link_offers_setup_and_the_alternate_folder_is_session_only(bool missing)
     {
-        var fake = new FakeTransport().WithLink("/linked").WithFile(Spec, "apps: [vscode]")
+        var fake = new FakeTransport().WithLink("/linked").WithFolder("/linked").WithFile(Spec, "apps: [vscode]")
             .Expect(c => c.Arguments.Contains("source-path"), Results.Ok("/linked/new"));
+        if (!missing)
+        {
+            fake.WithFolder("/linked/new/.git");
+        }
         var prefs = Preferences();
         await using (var window = await XamlHost.Open(() => new ShellWindow(fake, null, prefs)))
         {
             var screen = await window.WaitFor("Use a different folder");
             screen.Find("Start empty").Should().BeNull();
-            screen.Find("Clone my dotfiles repo").Should().BeNull();
-            screen.Find("Start a new repo").Should().BeNull();
+            if (missing)
+            {
+                screen.Find("Welcome to HermitCrab").Should().NotBeNull();
+                screen.Find("Clone my dotfiles repo").Should().NotBeNull();
+                screen.Find("Start a new repo").Should().NotBeNull();
+                await Type("jj");
+            }
+            else
+            {
+                screen.Find("Clone my dotfiles repo").Should().BeNull();
+                screen.Find("Start a new repo").Should().BeNull();
+            }
             await Enter();
             await window.WaitFor("esc back");
             await XamlHost.Ui(() => window.Console.Paste("/repo"));
             await Enter();
             await WaitForShell(window, s => s.Status.Find("apps.vscode") is not null, "alternate source in the shell");
+            await XamlHost.Ui(() => ((ShellWindow)window.Window).HandOver(new HandoffRequest(SetupSource: "/repo")));
+            TuiHost.Requested!.SessionSource.Should().Be("/repo");
             prefs.Current.Status.SpecRepo.Should().BeNull();
         }
         File.Exists(prefs.PreferencesPath).Should().BeFalse();

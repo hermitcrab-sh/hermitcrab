@@ -145,6 +145,10 @@ public sealed class LocalTransport : ITransport
             : null);
 
     /// <inheritdoc/>
+    public Task<bool> LinksToDirectoryAsync(string path, CancellationToken ct = default) =>
+        Task.FromResult(KindOf(path) == PathKind.Link && Directory.Exists(path));
+
+    /// <inheritdoc/>
     public Task<bool> HasSourceContentAsync(string path, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();

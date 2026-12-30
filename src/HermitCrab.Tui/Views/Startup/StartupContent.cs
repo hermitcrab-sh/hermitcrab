@@ -42,12 +42,17 @@ public static class StartupContent
     public static bool CanSetUp(WorkspaceLoad load) => IsFirstRun(load) && load.Workspace is not null;
 
     /// <summary>The welcome or load-failed box's title and lines, wrapped to <paramref name="inner"/> columns.</summary>
-    public static (string Title, List<List<Seg>> Lines) Content(WorkspaceLoad load, int inner)
+    public static (string Title, List<List<Seg>> Lines) Content(WorkspaceLoad load, int inner, bool missingUnderLink = false)
     {
         var lines = new List<List<Seg>>();
         string title;
 
-        if (IsFirstRun(load))
+        if (missingUnderLink)
+        {
+            title = "Welcome to HermitCrab";
+            Add(lines, $"{load.Source} does not exist yet. Its path contains a link. Clone or draft a repo here, or choose another folder to start empty.", Tokens.Neutral200, inner);
+        }
+        else if (IsFirstRun(load))
         {
             title = "Welcome to HermitCrab";
             Add(lines, "HermitCrab checks this machine against a spec repo: your chezmoi source, with a hermitcrab.yaml, a Brewfile or WinGet configuration, and your dotfiles.", Tokens.Neutral200, inner);

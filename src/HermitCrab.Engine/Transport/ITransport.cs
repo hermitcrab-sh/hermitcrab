@@ -54,6 +54,10 @@ public interface ITransport
     Task<IReadOnlyList<string>?> ListDirectoryAsync(string path, CancellationToken ct = default) =>
         throw new NotSupportedException("This transport cannot list a folder.");
 
+    /// <summary>Whether an existing link points to a directory, for legacy source discovery only.</summary>
+    async Task<bool> LinksToDirectoryAsync(string path, CancellationToken ct = default) =>
+        await GetPathKindAsync(path, ct) == PathKind.Link && await ListDirectoryAsync(path, ct) is not null;
+
     /// <summary>For startup classification only, look for entries other than .git through a source
     /// directory link. This does not authorize writing through the link.</summary>
     async Task<bool> HasSourceContentAsync(string path, CancellationToken ct = default) =>

@@ -115,8 +115,7 @@ public sealed partial class ProfileEditor
             _ => false,
         };
 
-    private static async Task<string> SafeFolderAsync(ITransport transport, string source, char separator,
-        CancellationToken ct, bool allowMissing = false)
+    private static (string Folder, int Root) ValidateFolder(string source, char separator)
     {
         var windows = separator == '\\';
         var folder = (windows ? source.Replace('/', '\\') : source).TrimEnd(separator);
@@ -130,6 +129,48 @@ public sealed partial class ProfileEditor
             throw new InvalidOperationException("Choose an absolute source directory without traversal.");
         }
 
+        return (folder, root);
+    }
+
+    // Only legacy Clone and Draft may initialize a missing default under a linked directory.
+    // This never grants permission to open an empty editor or save a composition.
+    public static async Task<bool> MissingUnderLinkAsync(ITransport transport, string source, TargetOs os, CancellationToken ct = default)
+    {
+        try
+        {
+            var separator = os == TargetOs.Windows ? '\\' : '/';
+            var (folder, root) = ValidateFolder(source, separator);
+            var parent = folder[..(root - 1)];
+            var linked = false;
+            foreach (var segment in folder[root..].Split(separator))
+            {
+                parent += separator + segment;
+                var kind = await transport.GetPathKindAsync(parent, ct);
+                if (parent == folder)
+                {
+                    return linked && kind == PathKind.None;
+                }
+                if (kind == PathKind.Link && await transport.LinksToDirectoryAsync(parent, ct))
+                {
+                    linked = true;
+                }
+                else if (kind is not (PathKind.Directory or PathKind.None))
+                {
+                    return false;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
+        {
+            // A failed lookup cannot establish that the destination is absent.
+        }
+        return false;
+    }
+
+    private static async Task<string> SafeFolderAsync(ITransport transport, string source, char separator,
+        CancellationToken ct, bool allowMissing = false)
+    {
+        var (folder, root) = ValidateFolder(source, separator);
         // Inspect ancestors before descendants so that a link cannot redirect the checks.
         var parent = folder[..(root - 1)];
         foreach (var segment in folder[root..].Split(separator))

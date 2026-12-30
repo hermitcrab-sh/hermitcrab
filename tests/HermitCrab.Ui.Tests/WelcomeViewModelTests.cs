@@ -34,6 +34,25 @@ public sealed class WelcomeViewModelTests
     }
 
     [TestMethod]
+    [DataRow(WelcomeAction.Clone)]
+    [DataRow(WelcomeAction.Draft)]
+    public async Task Linked_default_is_rechecked_before_starting_a_repo(WelcomeAction action)
+    {
+        var fake = new FakeTransport().WithLink("/home").WithFolder("/home");
+        const string source = "/home/new";
+        var welcome = new WelcomeViewModel(fake, fake.Target, source, ImmediateDispatcher.Instance,
+            _ => Assert.Fail(), (_, _) => throw new AssertFailedException(), mode: WelcomeMode.MissingUnderLink);
+        welcome.Selected = welcome.Choices.Single(choice => choice.Action == action);
+        await welcome.ActivateAsync();
+        welcome.Field = "example";
+        fake.WithFile(source + "/hermitcrab.yaml", "apps: []");
+        await welcome.ActivateAsync();
+        welcome.Problem.Should().Contain("destination changed");
+        fake.Calls.Should().BeEmpty();
+        fake.Files.Should().ContainSingle();
+    }
+
+    [TestMethod]
     [DataRow(TargetOs.MacOS, SessionKind.Desktop, true)]
     [DataRow(TargetOs.Windows, SessionKind.Desktop, true)]
     [DataRow(TargetOs.Linux, SessionKind.Desktop, false)]

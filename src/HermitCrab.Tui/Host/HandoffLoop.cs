@@ -63,7 +63,7 @@ public sealed class HandoffLoop(Func<TuiStart, string, Task<int>> runTui, IHando
                     return code;
                 }
 
-                start = await HandOverAsync(source, request);
+                start = await HandOverAsync(start.Source ?? request.SessionSource, request);
             }
         }
         finally

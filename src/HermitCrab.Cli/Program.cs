@@ -34,78 +34,10 @@ switch (args)
         return await ProfileLockCommand.RunAsync(transport, rest);
 }
 
-// Inspect before starting updates or installing prerequisites. Keep an implicit source implicit:
-// the shell distinguishes a first launch (Welcome) from a requested empty editor.
-var skipStartup = false;
-var sourceIndex = Array.IndexOf(args, "--source");
-var openEditor = args is [] or ["--source", _];
-var implicitEditor = args.Length == 0 && ((!Console.IsInputRedirected && !Console.IsOutputRedirected)
-    || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TuiHost.RequestVariable)));
-var discovery = implicitEditor && Environment.GetEnvironmentVariable(TuiHost.RequestVariable) is { Length: > 0 }
-    ? TuiHost.TakeDiscovery() : null;
-var implicitSetup = sourceIndex < 0 && args is ["setup", ..];
-if (sourceIndex >= 0 || implicitEditor || implicitSetup)
+var (skipStartup, implicitEditor, discovery, exitCode) = await TuiCommand.InspectAsync(transport, args);
+if (exitCode is { } failure)
 {
-    var directory = sourceIndex >= 0 ? args.ElementAtOrDefault(sourceIndex + 1) : null;
-    if (sourceIndex >= 0 && (string.IsNullOrWhiteSpace(directory) || directory.StartsWith('-') ||
-        Array.LastIndexOf(args, "--source") != sourceIndex))
-    {
-        Console.Error.WriteLine("Specify --source once with a directory.");
-        return 2;
-    }
-    try
-    {
-        if (directory is not null)
-        {
-            directory = Path.GetFullPath(directory);
-            args[sourceIndex + 1] = directory;
-        }
-        else if (implicitSetup)
-        {
-            directory = await Workspace.DiscoverSourceAsync(transport);
-        }
-        else
-        {
-            (directory, discovery) = await SourceDiscovery.ResolveAsync(transport, null, TuiCommand.SavedSource, discovery);
-        }
-
-        if (directory is null)
-        {
-            // Only the editor can retry failed default discovery. Setup must stop before prerequisites.
-            skipStartup = true;
-        }
-        else
-        {
-            var spec = Path.Combine(directory, SpecLoader.FileName);
-            var os = OperatingSystem.IsWindows() ? TargetOs.Windows : OperatingSystem.IsMacOS() ? TargetOs.MacOS : TargetOs.Linux;
-            var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(transport, directory, os, openEditor);
-            skipStartup = fresh || yaml is not null && ProfileComposer.IsComposition(yaml);
-            if (!skipStartup && yaml is not null && SpecLoader.Parse(yaml, spec) is { Spec: null } invalid)
-            {
-                // Keep the terminal's retry screen without running prerequisites on an invalid source.
-                skipStartup = true;
-                if (!openEditor || (Console.IsInputRedirected || Console.IsOutputRedirected) &&
-                    string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TuiHost.RequestVariable)))
-                {
-                    foreach (var diagnostic in invalid.Diagnostics)
-                    {
-                        Console.Error.WriteLine(ToolText.Detail($"{spec}:{diagnostic}"));
-                    }
-                    return 2;
-                }
-            }
-        }
-    }
-    catch (InvalidOperationException) when (implicitEditor && discovery?.Directory is not null)
-    {
-        // The implicit destination cannot be opened safely. Let the shell offer another folder.
-        skipStartup = true;
-    }
-    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or InvalidOperationException or InvalidDataException or System.Text.Json.JsonException)
-    {
-        Console.Error.WriteLine(ToolText.Detail($"Cannot open {directory ?? "the configured source"}: {ex.Message}"));
-        return 2;
-    }
+    return failure;
 }
 
 // Library updates, before anything reads the library: for the remaining commands and the TUI. A command reports on
