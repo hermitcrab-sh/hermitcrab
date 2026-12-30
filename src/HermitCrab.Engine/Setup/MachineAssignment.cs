@@ -127,15 +127,18 @@ public static partial class MachineAssignment
             var saved = data.Value(Profiles.DataKey);
             var local = data.Value(LocalKey);
             var active = empty;
+            var mismatched = false;
             if (local is not null)
             {
                 var fields = Encoding.UTF8.GetString(Convert.FromBase64String(local)).Split('\0');
-                if (fields.Length < 3 || fields[1] != saved)
+                if (fields.Length < 3)
                 {
-                    throw new InvalidDataException($"Inconsistent {LocalKey} and profile in {path}.");
+                    throw new InvalidDataException($"Invalid {LocalKey} in {path}.");
                 }
 
-                if (fields[0] == source)
+                // An external profile edit revokes consent. Never inherit exceptions from the stale record.
+                mismatched = fields[1] != saved;
+                if (!mismatched && fields[0] == source)
                 {
                     active = Resolve(yaml, fields[1], target.Os, fields[3..], fields[2]);
                 }
@@ -156,6 +159,10 @@ public static partial class MachineAssignment
             }
 
             var changes = Diff(active, selection).ToList();
+            if (mismatched)
+            {
+                changes.Add("The chezmoi profile changed outside HermitCrab. Saving replaces the previous assignment and its exceptions.");
+            }
             if (saved is not null && saved != profile)
             {
                 changes.Insert(0, $"chezmoi profile: {saved} → {profile}");

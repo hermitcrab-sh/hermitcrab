@@ -24,6 +24,23 @@ public sealed class ProfileEditorTests
         """;
 
     [TestMethod]
+    [DataRow("cli: [{id: jq, stage: 10, setup-check: ready}, git]")]
+    [DataRow("cli:\n    - id: jq\n      stage: 10\n      setup-check: ready\n    - git")]
+    public void Package_mappings_keep_options_when_the_list_or_package_name_changes(string list)
+    {
+        var editor = new ProfileEditor($"groups:\n  tools:\n    {list.Replace("\n", "\n  ")}\nprofiles: {{office: {{includes: [tools]}}}}");
+        editor = editor.Change("tools", false, null, new("cli", "mise"));
+        var git = editor.Fields("tools").Single(f => f.Id == "git");
+        editor = editor.Change("tools", false, git, git with { Id = "ripgrep" });
+        var jq = editor.Fields("tools").Single(f => f.Id == "jq");
+        editor = editor.Change("tools", false, jq, jq with { Id = "fnm" });
+        editor.Yaml.Should().Contain("id: fnm").And.Contain("stage: 10").And.Contain("setup-check: ready");
+        editor = editor.Change("tools", false, editor.Fields("tools").Single(f => f.Id == "fnm"), null);
+        editor.Fields("tools").Select(f => f.Id).Should().Equal("ripgrep", "mise");
+        editor.Yaml.Should().NotContain("stage:");
+    }
+
+    [TestMethod]
     public void Rename_toggle_remove_update_references_and_preserve_other_text()
     {
         var source = Yaml.ReplaceLineEndings("\r\n");

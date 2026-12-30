@@ -48,6 +48,51 @@ public sealed class ProfileGenerationTests
         plan.Files.Single(f => f.Path == $"{plan.OutputDirectory}/{path}").Content;
 
     [TestMethod]
+    public void Windows_checkout_line_endings_do_not_count_as_edits_but_content_and_concurrent_changes_do()
+    {
+        var plan = Plan(os: TargetOs.Windows);
+        ProfileGeneration.Write(plan);
+        foreach (var file in plan.Files)
+        {
+            Put(file.Path, file.Content.ReplaceLineEndings("\r\n"));
+        }
+
+        var checkout = Plan(os: TargetOs.Windows);
+        checkout.IsCurrent.Should().BeTrue(string.Join("\n", checkout.Diagnostics));
+        var package = plan.Files.Single(f => f.Path == plan.OutputDirectory + "/configuration.dsc.yaml");
+        Put(package.Path, package.Content);
+        Action stale = () => ProfileGeneration.Write(checkout);
+        stale.Should().Throw<IOException>().WithMessage("*Stale*");
+        Put(package.Path, package.Content + "# manual change\r\n");
+        Plan(os: TargetOs.Windows).Diagnostics.Should().Contain(d => d.Message.Contains("Edited generated file"));
+        var retired = Plan(Yaml.Replace("includes: [base, tools]", "includes: []"), os: TargetOs.Windows);
+        retired.Diagnostics.Should().Contain(d => d.Message.Contains("cannot be retired"));
+    }
+
+    [TestMethod]
+    public void Ignore_rules_surrounding_the_owned_block_are_preserved_and_do_not_make_outputs_stale()
+    {
+        Put(".chezmoiignore", "first\r\n");
+        ProfileGeneration.Write(Plan());
+        var path = Path.Combine(root, ".chezmoiignore");
+        File.AppendAllText(path, "README.md\r\n");
+        Plan().IsCurrent.Should().BeTrue();
+        var renamed = Yaml.Replace("small:", "personal:");
+        var update = Plan(renamed);
+        update.CanWrite.Should().BeTrue();
+        File.AppendAllText(path, "last\n");
+        Action stale = () => ProfileGeneration.Write(update);
+        stale.Should().Throw<IOException>();
+        ProfileGeneration.Write(Plan(renamed));
+        var saved = File.ReadAllText(path);
+        saved.Should().StartWith("first\r\n").And.EndWith("README.md\r\nlast\n").And.Contain("personal");
+        Put(".chezmoiignore", saved.Replace("fonts/**", "modified"));
+        Plan(renamed).Diagnostics.Should().Contain(d => d.Message.Contains("Edited generated file .chezmoiignore"));
+        Put(".chezmoiignore", saved.Replace("# END HermitCrab", "# removed"));
+        Plan(renamed).CanWrite.Should().BeFalse();
+    }
+
+    [TestMethod]
     public void Plan_is_read_only_native_and_order_independent()
     {
         var first = Plan();

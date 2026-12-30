@@ -7,7 +7,8 @@ namespace HermitCrab.Engine.Spec;
 public sealed record ProfileGenerationFile(string Path, string Content, string? Previous)
 {
     public bool Remove { get; init; }
-    public bool Changed => Remove || Previous != Content;
+    public bool Changed => Remove || Previous != Content && (Previous is null || Path == SpecLoader.FileName ||
+        Previous.Replace("\r\n", "\n", StringComparison.Ordinal) != Content.Replace("\r\n", "\n", StringComparison.Ordinal));
     public string Diff => !Changed ? "" : $"--- {(Previous is null ? "/dev/null" : Path)}\n+++ {(Remove ? "/dev/null" : Path)}\n"
         + Lines("-", Previous) + Lines("+", Content);
 

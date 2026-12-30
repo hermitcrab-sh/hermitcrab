@@ -56,6 +56,17 @@ public static partial class ProfileGeneration
 
     private static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
 
+    // Ownership follows generated text across Git checkouts. Snapshot still covers every
+    // original byte, including user rules and line endings, for the write-time concurrency check.
+    private static string OwnershipHash(string path, string text)
+    {
+        if (path == Ignore)
+        {
+            text = IgnoreBlock(text) is { } range ? text[range] : "";
+        }
+        return Hash(Utf8.GetBytes(text.Replace("\r\n", "\n", StringComparison.Ordinal)));
+    }
+
     private static string? Read(ProfileGenerationPlan plan, string path)
     {
         var full = CheckedPath(plan.Input.Root, path);
@@ -81,7 +92,7 @@ public static partial class ProfileGeneration
             return;
         }
 
-        var previous = Read(plan, Manifest);
+        var previous = Read(plan, Manifest)?.Replace("\r\n", "\n", StringComparison.Ordinal);
         var owned = new SortedDictionary<string, string>(StringComparer.Ordinal);
         if (previous is not null)
         {
@@ -108,7 +119,7 @@ public static partial class ProfileGeneration
             {
                 if (before is not null)
                 {
-                    var firstIgnore = path == Ignore && !before.Contains(Begin, StringComparison.Ordinal);
+                    var firstIgnore = path == Ignore && IgnoreBlock(before) is null;
                     if (!owned.TryGetValue(path, out var hash) && !firstIgnore)
                     {
                         plan.Error($"Collision with existing file {path}. Move it aside or choose a fresh source.");
@@ -116,13 +127,16 @@ public static partial class ProfileGeneration
                         continue;
                     }
 
-                    if (hash is not null && hash != plan.Snapshot[path])
+                    // Earlier manifests covered the entire ignore file. Accept an intact one
+                    // and record just its managed block on the next reviewed write.
+                    if (hash is not null && hash != OwnershipHash(path, before) && hash != plan.Snapshot[path] &&
+                        !(path == Ignore && hash == OwnershipHash("", before)))
                     {
                         plan.Error($"Edited generated file {path}. Review the diff and preserve your changes before regenerating.");
                     }
                 }
 
-                owned[path] = before == content ? plan.Snapshot[path]! : Hash(Utf8.GetBytes(content));
+                owned[path] = OwnershipHash(path, content);
             }
 
             files.Add(new(path, content, before));
@@ -142,7 +156,7 @@ public static partial class ProfileGeneration
 
             if (Read(plan, path) is { } old)
             {
-                if (hash != plan.Snapshot[path])
+                if (hash != plan.Snapshot[path] && hash != OwnershipHash(path, old))
                 {
                     plan.Error($"Edited generated file {path} cannot be retired.");
                 }

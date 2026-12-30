@@ -41,7 +41,9 @@ Shared files never receive local exceptions.
 Assignment supports one ordinary `~/.config/chezmoi/chezmoi.toml` file with simple
 single-line fields. It preserves unrelated fields and stores the profile and a
 source-specific assignment in `[data]`. The active assignment replaces the previous one.
-A legacy `profile` value alone does not activate a composition. An alternate config
+A legacy `profile` value alone does not activate a composition. Changing it outside
+HermitCrab deactivates the previous assignment. Review `assign NAME` again to replace
+that assignment without inheriting its exceptions. An alternate config
 format, ambiguous TOML, a link or an `XDG_CONFIG_HOME` pointing anywhere other than
 the default `~/.config` blocks assignment. HermitCrab leaves the config untouched.
 On Unix, saving writes the file with owner-only read and write permissions.

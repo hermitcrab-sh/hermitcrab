@@ -46,8 +46,9 @@ rendered for isolated local use.
 ## Protecting edits
 
 The manifest at `.hermitcrab/generated/manifest.tsv` records owned paths and SHA-256
-hashes. Generation preserves existing ignore rules and appends a selection block.
-It refuses links, missing assets, collisions and edited outputs. Preserve your edits
+hashes. Git checkouts with LF or CRLF work. In `.chezmoiignore`, only the marked
+selection block belongs to HermitCrab. Add your rules above or below that block.
+Generation refuses links, missing assets, collisions and edited outputs. Preserve your edits
 outside the generated path and update the source before regenerating. Review removed
 payloads in the diff. Removing a choice never uninstalls anything. A reviewed save
 checks source and assets again, stages each file beside its destination and restores

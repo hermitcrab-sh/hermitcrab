@@ -38,6 +38,16 @@ grep -q 'assign' out
 run_cli 2 status --source invalid --source source
 run_cli 2 --source invalid
 grep -q 'occupied' err
+mkdir legacy
+printf 'items:\n  - id: broken\n    kind: gadget\n' > legacy/hermitcrab.yaml
+ln -s legacy linked
+for directory in source/../legacy linked; do
+  run_cli 2 status --source "$directory"
+  grep -q 'hermitcrab.yaml:.*gadget' err
+done
+ln -s source linked-composition
+run_cli 2 status --source linked-composition
+grep -q 'without links' err
 run_cli 0 preview --source source
 run_cli 0 groups --help
 grep -q 'groups export' out
@@ -63,7 +73,7 @@ test -n "$(find "$config" -perm 600)"
 if XDG_CONFIG_HOME="$work/elsewhere" dotnet "$hc" assign personal --source source </dev/null >out 2>err; then exit 1; fi
 grep -q 'XDG_CONFIG_HOME' err
 run_cli 0 tasks tick manual.login --source source
-run_cli 0 status --source source --json
+run_cli 0 status --source legacy/../source --json
 grep -q 'personal' out
 grep -q 'manual.login' out
 if grep -q 'wishes.login' out; then exit 1; fi

@@ -153,6 +153,9 @@ internal sealed class ProfileEditorSource
         return value is null ? _text : Append(map, keys, $"{KeyText(path[^1])}: {value}");
     }
 
+    private static YamlNode ListId(YamlNode item) =>
+        item is YamlMappingNode map && map.Children.TryGetValue("id", out var id) ? id : item;
+
     public string ListItem(string[] path, string? from, string? to)
     {
         if (Find(path) is not YamlSequenceNode list)
@@ -162,7 +165,7 @@ internal sealed class ProfileEditorSource
         }
 
         var items = list.Children.ToList();
-        if (to is not null && to != from && items.Any(i => Name(i) == to) &&
+        if (to is not null && to != from && items.Any(i => Name(ListId(i)) == to) &&
             !(from is not null && path[^1] == "includes"))
         {
             throw new InvalidOperationException($"Already present: {to}.");
@@ -173,14 +176,15 @@ internal sealed class ProfileEditorSource
             return Append(list, items, Quote(to!));
         }
 
-        var index = items.FindIndex(i => Name(i) == from);
+        var index = items.FindIndex(i => Name(ListId(i)) == from);
         if (index < 0)
         {
             throw new InvalidOperationException($"Missing entry: {from}.");
         }
 
+        var id = ListId(items[index]);
         return to is null ? Remove(list, items, index, End(items[index]), "[]")
-            : Replace(Start(items[index]), End(items[index]), KeyText(to));
+            : Replace(Start(id), End(id), KeyText(to));
     }
 
     public int Count(string[] path, string item) =>

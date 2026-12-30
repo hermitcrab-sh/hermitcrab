@@ -21,6 +21,27 @@ public sealed class MachineAssignmentTests
         """;
 
     [TestMethod]
+    public async Task External_profile_change_revokes_consent_but_an_explicit_review_can_repair_it()
+    {
+        var t = new FakeTransport().WithFile(Spec, Yaml).WithFile(Config, "[data]\nemail = 'keep'\n");
+        var initial = await MachineAssignment.PlanAsync(t, "/repo", "office", ["cli.git"]);
+        await MachineAssignment.SaveAsync(t, initial, initial.Review);
+        var edited = t.Files[Config].Replace("profile = \"office\"", "profile = \"home\"");
+        t.WithFile(Config, edited);
+        (await MachineAssignment.ReadAsync(t, "/repo")).Profile.Should().BeNull();
+        var next = await MachineAssignment.PlanAsync(t, "/repo", "office");
+        next.Selection.Problem.Should().BeNull();
+        next.Selection.Excludes.Should().BeEmpty();
+        next.Changes.Should().Contain(c => c.Contains("outside HermitCrab"));
+        t.Files[Config].Should().Be(edited);
+        await Assert.ThrowsAsync<InvalidDataException>(() => MachineAssignment.SaveAsync(t, next, initial.Review));
+        await MachineAssignment.SaveAsync(t, next, next.Review);
+        (await MachineAssignment.ReadAsync(t, "/repo")).Profile.Should().Be("office");
+        t.Files[Config].Should().Contain("email = 'keep'");
+        t.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
     public async Task First_run_requires_review_and_keeps_shared_file_and_unrelated_config()
     {
         const string original = "editor = 'vim'\r\n[data]\r\n  profile = 'legacy' # keep\r\n  email = 'abc'\r\n[git]\r\n  autoCommit = false\r\n";

@@ -60,7 +60,9 @@ body may move. New Unix files are private and non-executable. On Windows they in
 ## Supported inputs
 
 - Ordinary dotfiles use chezmoi's `dot_` mapping, for example `.config/editor/init` maps to
-  `dot_config/editor/init`. Plain `scripts/backup.sh` maps to itself. No template rendering,
+  `dot_config/editor/init`. Plain `scripts/backup.sh` maps to itself. Export refuses
+  templated dotfiles. An existing `.tmpl` variant blocks import or update of a plain file
+  for the same destination. Bundles exclude
   directory copies, links, traversal or automatic discovery of private files.
 - Font files and families under `fonts/` include only visible `.ttf`, `.ttc` and `.otf` files.
 - Custom checks and apply scripts must be UTF-8 files under `.hermitcrab/settings/`

@@ -98,6 +98,11 @@ public static partial class ProfileExchange
         var paths = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var asset in references.DistinctBy(a => a.Path))
         {
+            if (asset.Role == "dotfile" && Path.Exists(InRepo(root, asset.Path + ".tmpl")))
+            {
+                throw new InvalidDataException($"Cannot export templated dotfile {asset.Path}.tmpl. Group bundles support plain dotfiles only.");
+            }
+
             IEnumerable<string> files = asset.Font && Directory.Exists(InRepo(root, asset.Path))
                 ? FontFiles(root, asset.Path) : [asset.Path];
             var found = false;

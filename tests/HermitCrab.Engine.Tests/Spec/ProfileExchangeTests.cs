@@ -70,6 +70,28 @@ public sealed class ProfileExchangeTests
     }
 
     [TestMethod]
+    public void Templated_dotfiles_block_export_and_conflict_with_plain_import_even_after_review()
+    {
+        Export();
+        var review = Review();
+        review.Confirmation.Should().NotBeNull();
+        Put(To, "dot_gitconfig.tmpl", "private template");
+        var conflict = Review();
+        conflict.Confirmation.Should().BeNull();
+        conflict.Summary.Should().Contain("CONFLICT").And.Contain("dot_gitconfig.tmpl").And.NotContain("private template");
+        Action confirm = () => Confirm(review);
+        confirm.Should().Throw<InvalidDataException>();
+        File.Exists(Dotfile).Should().BeFalse();
+        File.ReadAllText(Yaml).Should().Be(Empty);
+
+        File.Delete(Bundle);
+        File.Move(Path.Combine(From, "dot_gitconfig"), Path.Combine(From, "dot_gitconfig.tmpl"));
+        Action export = Export;
+        export.Should().Throw<InvalidDataException>().WithMessage("*templated dotfile dot_gitconfig.tmpl*");
+        File.Exists(Bundle).Should().BeFalse();
+    }
+
+    [TestMethod]
     public void Round_trip_is_scoped_to_one_group_and_preserves_binary_assets_and_typed_versions()
     {
         Put(From, SpecLoader.FileName, """

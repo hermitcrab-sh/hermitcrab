@@ -51,25 +51,40 @@ public static partial class ProfileGeneration
             + "{{ " + include + " }}{{ end -}}\n");
     }
 
+    private static Range? IgnoreBlock(string text)
+    {
+        var begin = Begin.TrimEnd('\n');
+        var end = End.TrimEnd('\n');
+        var first = text.IndexOf(begin, StringComparison.Ordinal);
+        var last = text.IndexOf(end, StringComparison.Ordinal);
+        if (first < 0 && last < 0)
+        {
+            return null;
+        }
+
+        if (first < 0 || last <= first || first > 0 && text[first - 1] != '\n' || text[last - 1] != '\n' ||
+            text.LastIndexOf(begin, StringComparison.Ordinal) != first || text.LastIndexOf(end, StringComparison.Ordinal) != last ||
+            !LineEndsAt(first + begin.Length) || !LineEndsAt(last + end.Length))
+        {
+            throw new IOException($"Damaged selection block in {Ignore}.");
+        }
+        return first..(text.IndexOf('\n', last) + 1);
+
+        bool LineEndsAt(int i) => text.AsSpan(i).StartsWith("\n") || text.AsSpan(i).StartsWith("\r\n");
+    }
+
     private static void Selectors(ProfileGenerationPlan plan, string[] profiles)
     {
         var ignore = Read(plan, Ignore) ?? "";
-        var start = ignore.IndexOf(Begin, StringComparison.Ordinal);
-        if (start >= 0)
-        {
-            var end = ignore.IndexOf(End, start, StringComparison.Ordinal);
-            if (end < 0 || ignore.LastIndexOf(Begin, StringComparison.Ordinal) != start)
-            {
-                throw new IOException($"Damaged selection block in {Ignore}.");
-            }
-            ignore = ignore.Remove(start, end + End.Length - start);
-        }
         var block = Begin + "hermitcrab.yaml\nhermitcrab.lock.json\nfonts/**\nfleet/**\nBrewfile\nconfiguration.dsc.yaml\n"
             + "{{/* keep the preceding newline */}}\n" + Choose(profiles)
             + "{{- $ignore := printf \"%s/ignore\" $hc -}}\n"
             + "{{ if and $hc (stat (joinPath .chezmoi.sourceDir $ignore)) }}\n"
             + "{{ include $ignore }}{{ else }}\n**\n{{ end }}\n" + End;
-        plan.Add(Ignore, ignore + (ignore.Length > 0 && !ignore.EndsWith('\n') ? "\n" : "") + block);
+        // Ignore rules are order-sensitive. Leave the user's prefix and suffix in place.
+        plan.Add(Ignore, IgnoreBlock(ignore) is { } range
+            ? ignore[..range.Start] + block + ignore[range.End..]
+            : ignore + (ignore.Length > 0 && !ignore.EndsWith('\n') ? "\n" : "") + block);
     }
 
     private sealed partial class Target

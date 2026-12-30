@@ -32,7 +32,7 @@ switch (args)
 }
 
 // Both the terminal host and its TUI child reach this point before preferences or library updates.
-var composition = false;
+var skipStartup = false;
 var sourceIndex = Array.IndexOf(args, "--source");
 if (sourceIndex >= 0 && sourceIndex + 1 < args.Length)
 {
@@ -45,20 +45,30 @@ if (sourceIndex >= 0 && sourceIndex + 1 < args.Length)
     }
     try
     {
+        directory = Path.GetFullPath(directory);
+        args[sourceIndex + 1] = directory;
         var spec = Path.Combine(directory, SpecLoader.FileName);
         var os = OperatingSystem.IsWindows() ? TargetOs.Windows : OperatingSystem.IsMacOS() ? TargetOs.MacOS : TargetOs.Linux;
-        var yaml = await ProfileEditor.ReadSourceAsync(transport, directory, os);
-        composition = yaml is not null ? ProfileComposer.IsComposition(yaml) :
-            args is ["--source", _] && await ProfileEditor.IsFreshAsync(transport, directory);
-        if (!composition && yaml is not null && SpecLoader.Parse(yaml, spec).Spec is null)
+        var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(transport, directory, os);
+        skipStartup = yaml is not null ? ProfileComposer.IsComposition(yaml) : args is ["--source", _] && fresh;
+        if (!skipStartup && yaml is not null && SpecLoader.Parse(yaml, spec) is { Spec: null } invalid)
         {
-            Console.Error.WriteLine(ToolText.Line($"Invalid {spec}. Use validate or preview to review the errors."));
-            return 2;
+            // Keep the terminal's retry screen without running prerequisites on an invalid source.
+            skipStartup = true;
+            if (args is not ["--source", _] || (Console.IsInputRedirected || Console.IsOutputRedirected) &&
+                string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TuiHost.RequestVariable)))
+            {
+                foreach (var diagnostic in invalid.Diagnostics)
+                {
+                    Console.Error.WriteLine(ToolText.Detail($"{spec}:{diagnostic}"));
+                }
+                return 2;
+            }
         }
     }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or InvalidOperationException or InvalidDataException)
     {
-        Console.Error.WriteLine(ToolText.Line($"Cannot read {SpecLoader.FileName} in {directory}: {ex.Message}"));
+        Console.Error.WriteLine(ToolText.Detail($"Cannot read {SpecLoader.FileName} in {directory}: {ex.Message}"));
         return 2;
     }
 }
@@ -66,7 +76,7 @@ if (sourceIndex >= 0 && sourceIndex + 1 < args.Length)
 // Library updates, before anything reads the library: for the remaining commands and the TUI. A command reports on
 // stderr, out of the way of output a script reads. With no command, the TUI child writes it in its Log, and the TUI's
 // host only while its child isn't running (TuiCommand): a line from a check finishing late would land on top of a TUI.
-if (!composition && args is not (["--help"] or ["-h"]))
+if (!skipStartup && args is not (["--help"] or ["-h"]))
 {
     var (libraryUpdatesOn, libraryUpdatesNote) = HermitCrabPreferences.PeekLibraryUpdates();
     var libraryUpdates = LibraryUpdater.Start(libraryUpdatesOn, libraryUpdatesNote);
@@ -105,7 +115,7 @@ async Task<int> DispatchAsync()
 
         // No command opens the TUI, but only in a terminal: piped or scripted, a full-screen app would sit waiting.
         case [] or ["--source", _] when !Console.IsInputRedirected && !Console.IsOutputRedirected:
-            return await TuiCommand.RunAsync(transport, args is [_, var source] ? source : null, composition);
+            return await TuiCommand.RunAsync(transport, args is [_, var source] ? source : null, skipStartup);
 
         // What the TUI runs in its terminal pane: one handoff request, run as the host would run it (PaneCommand). Not for
         // people, so not in the usage.

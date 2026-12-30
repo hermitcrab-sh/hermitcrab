@@ -33,8 +33,8 @@ public sealed partial class ProfilePreviewViewModel : ObservableObject, ISpecHos
     public static async Task<ProfilePreviewViewModel?> TryOpenAsync(ITransport transport, string source, CancellationToken ct = default)
     {
         var target = await transport.DescribeAsync(ct);
-        var yaml = await ProfileEditor.ReadSourceAsync(transport, source, target.Os, ct);
-        if (yaml is null && await ProfileEditor.IsFreshAsync(transport, source, ct))
+        var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(transport, source, target.Os, ct);
+        if (fresh)
         {
             return new(source, ProfileEditor.Blank, target) { _transport = transport, Fresh = true };
         }

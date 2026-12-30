@@ -218,6 +218,12 @@ public static partial class ProfileExchange
             var target = InRepo(root, relative);
             var roles = references.Where(a => a.Matches(relative)).Select(a => a.Role).Distinct().ToArray();
             var font = roles.Contains("font");
+            if (roles.Contains("dotfile") && Path.Exists(InRepo(root, relative + ".tmpl")))
+            {
+                conflicts.Add($"Path collision: {relative}.tmpl already supplies the same dotfile as {relative}.");
+                continue;
+            }
+
             if (Directory.Exists(target))
             {
                 conflicts.Add($"Path collision: directory at {relative}.");

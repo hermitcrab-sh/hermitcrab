@@ -19,7 +19,32 @@ public sealed partial class ProfileEditor
         }
 
         var folder = await SafeFolderAsync(transport, source, separator, ct);
-        var path = folder + separator + SpecLoader.FileName;
+        return await ReadYamlFileAsync(transport, folder + separator + SpecLoader.FileName, ct);
+    }
+
+    // Legacy sources may live behind a linked directory or on a UNC share. Only a composition
+    // or an empty editor destination needs the stricter directory checks before opening.
+    public static async Task<(string? Yaml, bool Fresh)> InspectStartupAsync(ITransport transport, string source, TargetOs os,
+        CancellationToken ct = default)
+    {
+        var separator = os == TargetOs.Windows ? '\\' : '/';
+        var folder = source.TrimEnd('/', '\\');
+        if (os == TargetOs.Windows)
+        {
+            folder = folder.Replace('/', '\\');
+        }
+
+        var yaml = await ReadYamlFileAsync(transport, folder + separator + SpecLoader.FileName, ct);
+        var fresh = yaml is null && await IsFreshAsync(transport, folder, ct);
+        if (fresh || yaml is not null && ProfileComposer.IsComposition(yaml))
+        {
+            await SafeFolderAsync(transport, folder, separator, ct);
+        }
+        return (yaml, fresh);
+    }
+
+    private static async Task<string?> ReadYamlFileAsync(ITransport transport, string path, CancellationToken ct)
+    {
         if (await transport.GetPathKindAsync(path, ct) is PathKind.Link or PathKind.Directory)
         {
             throw new InvalidOperationException($"{path} is occupied. Choose a fresh directory without links.");
