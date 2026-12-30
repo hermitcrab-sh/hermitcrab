@@ -36,6 +36,7 @@ public sealed class HandoffTests
         [new HandoffRequest(Edit: Edit)],
         [new HandoffRequest(MiseInstallSource: "/Users/x/.local/share/chezmoi")],
         [new HandoffRequest(Fix: new HandoffFix("/Users/x/.local/share/chezmoi", ["ripgrep", "fd"]))],
+        [new HandoffRequest(PrerequisitesOnly: true)],
         [new HandoffRequest(OnePasswordSetup: true)],
         [new HandoffRequest(OnePasswordSetup: true, ResumeInitSource: "/repo", ResumeProfile: "work")],
         [new HandoffRequest(GitHubSignIn: true)],
@@ -231,6 +232,12 @@ public sealed class HandoffTests
             return Task.FromResult("Back from the editor.");
         }
 
+        public Task<string> PrerequisitesAsync()
+        {
+            Ran.Add("prerequisites");
+            return Task.FromResult("Prerequisites reviewed.");
+        }
+
         public Task<string> InstallMiseAsync(string source)
         {
             Ran.Add($"mise {source}");
@@ -281,6 +288,19 @@ public sealed class HandoffTests
             (0, fix with { PaneDidntStart = true }), (0, null));
         pane.Ran.Should().Equal("setup /repo setup-hash", "fix git from /repo fix-hash");
         fallback.Ran.Should().Equal(pane.Ran);
+    }
+
+    [TestMethod]
+    public async Task Prerequisites_return_once_to_settings_on_the_implicit_empty_editor_source()
+    {
+        var folder = Path.Combine(_folder, "empty");
+        var request = new HandoffRequest(PrerequisitesOnly: true, SessionSource: folder);
+        (request with { SetupSource = folder }).IsOne.Should().BeFalse();
+        var tui = new ScriptedTui((0, request), (0, null));
+        var handoffs = new RecordingHandoffs();
+        (await new HandoffLoop(tui.RunAsync, handoffs, TextWriter.Null).RunAsync(null)).Should().Be(0);
+        handoffs.Ran.Should().Equal("prerequisites");
+        tui.Starts.Should().Equal(new TuiStart(null), new TuiStart(folder, "Prerequisites reviewed.", OpenSettings: true));
     }
 
     [TestMethod]

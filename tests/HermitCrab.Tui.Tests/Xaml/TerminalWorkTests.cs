@@ -204,6 +204,8 @@ public sealed class TerminalWorkTests
 
         public Task<string> EditAsync(EditRequest edit) => Task.FromResult("Back from the editor.");
 
+        public Task<string> PrerequisitesAsync() => Task.FromResult("Prerequisites reviewed.");
+
         public Task<string> InstallMiseAsync(string source) => Task.FromResult("mise is installed.");
 
         public Task<string> FixAsync(HandoffFix fix) => Task.FromResult("Fixed.");

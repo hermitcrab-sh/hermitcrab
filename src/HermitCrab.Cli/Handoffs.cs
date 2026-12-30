@@ -39,6 +39,13 @@ internal sealed class Handoffs(ITransport transport, bool waitForEnter) : IHando
 
     public Task<string> EditAsync(EditRequest edit) => EditCommand.RunForTuiAsync(transport, edit);
 
+    public async Task<string> PrerequisitesAsync()
+    {
+        var ready = await SetupCommand.ReviewPrerequisitesAsync(transport, waitForEnter);
+        ExitCode = ready ? 0 : 1;
+        return ready ? "Prerequisites reviewed." : "Some prerequisites are still missing.";
+    }
+
     public async Task<string> InstallMiseAsync(string source)
     {
         var (lead, installed) = await MiseCommand.RunForTuiAsync(transport, source, waitForEnter);

@@ -3,6 +3,7 @@
 #:property PublishAot=false
 // Legacy terminal handoffs must refuse a valid assigned composition before any command.
 using System.Reflection;
+using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
@@ -29,11 +30,113 @@ try
     var path = Path.Combine(folder, "preferences.json");
     var inspect = cli.GetType("HermitCrab.Cli.TuiCommand", true)!
         .GetMethod("InspectAsync", BindingFlags.Static | BindingFlags.NonPublic)!
-        .CreateDelegate<Func<ITransport, string[], Task<(bool SkipStartup, bool ImplicitEditor, SourceDiscovery? Discovery, int? ExitCode)>>>();
+        .CreateDelegate<Func<ITransport, string[], bool, Task<(bool SkipStartup, bool ImplicitEditor, SourceDiscovery? Discovery, int? ExitCode, bool FreshDefault)>>>();
+    var prepare = cli.GetType("HermitCrab.Cli.SetupCommand", true)!
+        .GetMethod("PrepareTuiAsync", BindingFlags.Static | BindingFlags.NonPublic)!
+        .CreateDelegate<Func<ITransport, ISetupHost, string?, bool, Task<bool>>>();
+    var reset = cli.GetType("HermitCrab.Cli.ResetCommand", true)!.GetMethod("RunAsync")!
+        .CreateDelegate<Func<ITransport, IReadOnlyList<string>, Task<int>>>();
+    var expect = fake.GetMethod("Expect", [typeof(Func<CommandRequest, bool>), typeof(Func<CommandRequest, CliResult>)])!;
+    var absent = CliResult.Failed(CliFailure.NotStarted, "", "missing") with { ExecutableMissing = true };
+    foreach (var accept in new[] { false, true })
+    {
+        var machine = (ITransport)Activator.CreateInstance(fake)!;
+        var host = new Prompt(accept);
+        var installed = false;
+        var configured = Path.Combine(source, "configured");
+        var fallback = (await machine.DescribeAsync()).HomeDirectory + "/.local/share/chezmoi";
+        var installers = new List<string>();
+        CliResult Run(CommandRequest c)
+        {
+            if (c.Arguments.Contains("source-path"))
+            {
+                return installed ? CliResult.Success(configured) : absent;
+            }
+            if (c.Interactive || c.OnOutputLine is not null)
+            {
+                if (!accept || host.Questions.Count != 1)
+                {
+                    throw new Exception("Installer attempted without consent.");
+                }
+                installers.Add(c.Executable);
+                installed |= c.Arguments is ["install", "chezmoi"];
+                return CliResult.Success("");
+            }
+            if (c.Arguments is ["-p"] || c.Arguments is ["--version"] && (installed || c.Executable == "git"))
+            {
+                return CliResult.Success("2.0");
+            }
+            if (c.Arguments is ["--version"] or ["--prefix"] or ["-s"] || c.Arguments.Contains("dump-config"))
+            {
+                return absent;
+            }
+            throw new Exception($"Unexpected startup command {c}");
+        }
+        expect.Invoke(machine, [(Func<CommandRequest, bool>)(_ => true), (Func<CommandRequest, CliResult>)Run]);
+        var memory = Path.Combine(folder, "first-run.txt");
+        await machine.WriteFileAsync(path, "{}");
+        await machine.WriteFileAsync(memory, "github");
+        if (await reset(machine, ["--yes"]) != 0 || await machine.ReadFileAsync(path) is not null ||
+            await machine.ReadFileAsync(memory) is not null)
+        {
+            throw new Exception("Fake reset did not clear preferences and setup memory.");
+        }
+        var start = await inspect(machine, [], true);
+        if (!start.ImplicitEditor || !start.SkipStartup || !start.FreshDefault || start.ExitCode is not null ||
+            start.Discovery?.Directory != fallback)
+        {
+            throw new Exception("The empty implicit default must offer prerequisites without starting library updates.");
+        }
+        var ready = await prepare(machine, host, null, start.FreshDefault);
+        if (ready != accept || host.Questions.Count != 1 || !host.Questions.Single().StartsWith("Install Homebrew and chezmoi now?")
+            || installers.Count != (accept ? 3 : 0) || await machine.GetPathKindAsync(fallback) != PathKind.None)
+        {
+            throw new Exception("Expected a single interactive offer, installers only on yes and no source creation.");
+        }
+
+        var actual = installed ? configured : fallback;
+        Environment.SetEnvironmentVariable(TuiHost.RequestVariable, Path.Combine(source, "child"));
+        try
+        {
+            var child = await inspect(machine, [], true);
+            if (child.FreshDefault || !child.SkipStartup || child.ExitCode is not null || child.Discovery?.Directory != actual)
+            {
+                throw new Exception("The child must revalidate the actual source without repeating the offer.");
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(TuiHost.RequestVariable, null);
+        }
+        if ((await inspect(machine, [], false)).FreshDefault || (await inspect(machine, ["--source", actual], true)).FreshDefault)
+        {
+            throw new Exception("No prompt in a pipe or for an explicitly chosen empty editor.");
+        }
+        foreach (var text in new[] { "apps: []", "profiles: {work: {apps: []}}", "groups: {base: {cli: [git]}}\nprofiles: {work: {includes: [base]}}", "apps: [" })
+        {
+            var spec = Path.Combine(actual, SpecLoader.FileName);
+            await machine.WriteFileAsync(spec, text);
+            var existing = await inspect(machine, [], true);
+            if (!existing.SkipStartup || existing.FreshDefault || await machine.ReadFileAsync(spec) != text)
+            {
+                throw new Exception($"Saved or invalid YAML must not trigger startup: {text}");
+            }
+        }
+        Console.WriteLine($"Fake reset, ordinary startup, accept={accept}, child and saved YAML passed.");
+    }
     var linked = Path.Combine(source, "linked");
     var missing = Path.Combine(linked, "missing");
     fake.GetMethod("WithLink")!.Invoke(transport, [linked]);
     fake.GetMethod("WithFolder")!.Invoke(transport, [linked]);
+    var linkedMachine = (ITransport)Activator.CreateInstance(fake)!;
+    fake.GetMethod("WithLink")!.Invoke(linkedMachine, [linked]);
+    expect.Invoke(linkedMachine, [(Func<CommandRequest, bool>)(c => c.Arguments.Contains("source-path")),
+        (Func<CommandRequest, CliResult>)(_ => CliResult.Success(missing))]);
+    var unsafeDefault = await inspect(linkedMachine, [], true);
+    if (!unsafeDefault.SkipStartup || unsafeDefault.FreshDefault || unsafeDefault.Discovery?.Directory != missing)
+    {
+        throw new Exception("A linked implicit default must never prompt in the host.");
+    }
     var environment = TuiHost.ChildEnvironment(new TuiStart(null), Path.Combine(source, "request"), new SourceDiscovery(missing, null));
     var prior = environment.Keys.ToDictionary(key => key, Environment.GetEnvironmentVariable);
     try
@@ -42,13 +145,13 @@ try
         {
             Environment.SetEnvironmentVariable(key, value);
         }
-        var startup = await inspect(transport, []);
-        if (!startup.ImplicitEditor || !startup.SkipStartup || startup.ExitCode is not null || startup.Discovery?.Directory != missing ||
+        var startup = await inspect(transport, [], true);
+        if (startup.FreshDefault || !startup.ImplicitEditor || !startup.SkipStartup || startup.ExitCode is not null || startup.Discovery?.Directory != missing ||
             TuiHost.TakeDiscovery() is not null || File.Exists(path))
         {
             throw new Exception("The bare CLI child must reach Welcome without prerequisites, updates or preferences writes.");
         }
-        var requestedStartup = await inspect(transport, ["--source", missing]);
+        var requestedStartup = await inspect(transport, ["--source", missing], true);
         if (requestedStartup.ExitCode != 2)
         {
             throw new Exception("A requested linked editor target must still fail closed.");
@@ -78,6 +181,11 @@ try
         throw new Exception("An explicit source must bypass unreadable preferences without rewriting them.");
     }
     File.WriteAllText(path, """{"status":{"specRepo":"/saved"}}""");
+    var pinned = await inspect(transport, [], true);
+    if (!pinned.SkipStartup || pinned.FreshDefault || pinned.Discovery is not null)
+    {
+        throw new Exception("An empty saved source is not an implicit first run.");
+    }
     var saved = await SourceDiscovery.ResolveAsync(transport, null, savedSource, new SourceDiscovery("/other", null));
     if (saved.Directory != "/saved" || saved.Discovery is not null)
     {
@@ -100,7 +208,7 @@ try
         throw new Exception("The fixture must be loadable by an explicit action.");
     }
 
-    var (installMessage, installed) = await mise(transport, source, false);
+    var (installMessage, miseInstalled) = await mise(transport, source, false);
     var (fixMessage, fixedItems) = await fix(transport, new HandoffFix(source, ["git"]), false);
     var stale = reviewed.Review;
     if (active.Workspace.Composition!.Review == stale)
@@ -110,7 +218,7 @@ try
     var (_, staleFix) = await fix(transport, new HandoffFix(source, ["git"], stale), false);
     var (_, missingSetup) = await setup(transport, source, false, null);
     var (_, staleSetup) = await setup(transport, source, false, stale);
-    if (staleFix || missingSetup || staleSetup || installed || fixedItems || !installMessage.Contains("loaded") || !fixMessage.Contains("loaded") ||
+    if (staleFix || missingSetup || staleSetup || miseInstalled || fixedItems || !installMessage.Contains("loaded") || !fixMessage.Contains("loaded") ||
         ((System.Collections.IEnumerable)fake.GetProperty("Calls")!.GetValue(transport)!).Cast<object>().Any())
     {
         throw new Exception($"Unexpected handoff: {installMessage} / {fixMessage}");
@@ -121,4 +229,18 @@ finally
 {
     Environment.SetEnvironmentVariable("HERMITCRAB_PREFS_DIR", prefs);
     Directory.Delete(source, true);
+}
+
+sealed class Prompt(bool answer) : ISetupHost
+{
+    public bool HasTerminal => true;
+    public string? Path { get; set; } = "/usr/bin:/bin";
+    public List<string> Questions { get; } = [];
+    public void Say(string text) { }
+    public string? Choose(string question, IReadOnlyList<string> choices) => throw new Exception(question);
+    public bool Confirm(string question)
+    {
+        Questions.Add(question);
+        return answer;
+    }
 }

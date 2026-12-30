@@ -48,6 +48,22 @@ public sealed class CompositionShellTests
         }
     });
 
+    private static FakeTransport Backends() => new FakeTransport()
+        .Expect("/opt/homebrew/bin/chezmoi", ["--version"], Results.Ok("chezmoi version v2.73.3"))
+        .Expect(c => c.Arguments is ["--version"], Results.NotStarted());
+
+    private static async Task SelectSpecRepo(XamlHost.OpenWindow window)
+    {
+        await window.WaitFor("[x]chezmoi");
+        var distance = await XamlHost.Ui(() =>
+        {
+            var settings = ((ShellWindow)window.Window).Shell!.Settings!;
+            return settings.Rows.TakeWhile(row => row.Label != "Spec repo").Count() - settings.SelectedIndex;
+        });
+        await Type(new string('j', distance));
+        await window.WaitFor("┌─ Spec repo ─");
+    }
+
     private static Task Enter() => XamlHost.Ui(() => XamlHost.Console.Press(Key.Enter, '\r'));
     private static Task Escape() => XamlHost.Ui(() => XamlHost.Console.Press(Key.Escape, '\u001b'));
 
@@ -145,16 +161,13 @@ public sealed class CompositionShellTests
         {
             var path = Path.Combine(folder.FullName, "preferences.json");
             File.WriteAllText(path, "{");
-            var fake = new FakeTransport().WithFile(Spec, "apps: []");
+            var fake = Backends().WithFile(Spec, "apps: []");
             await using (var window = await XamlHost.Open(() => new ShellWindow(fake, "/repo", Preferences(folder.FullName))))
             {
                 await WaitForShell(window, s => s.Status.IsFlat, "flat status");
                 await Type(",");
                 await window.WaitFor("changes won't be saved");
-                var count = await XamlHost.Ui(() => ((ShellWindow)window.Window).Shell!.Settings!.Rows
-                    .TakeWhile(row => row.Label != "Spec repo").Count());
-                await Type(new string('j', count));
-                await window.WaitFor("┌─ Spec repo ─");
+                await SelectSpecRepo(window);
                 await Enter();
                 await XamlHost.Ui(() => window.Console.Paste("/another"));
                 await Enter();
@@ -162,7 +175,7 @@ public sealed class CompositionShellTests
                     "unsaved source warning");
             }
             File.ReadAllText(path).Should().Be("{");
-            fake.Calls.Should().BeEmpty();
+            fake.Calls.Should().OnlyContain(c => c.Arguments.SequenceEqual(new[] { "--version" }));
         }
         finally
         {
@@ -225,6 +238,185 @@ public sealed class CompositionShellTests
     }
 
     [TestMethod]
+    public async Task Start_empty_shows_missing_prerequisites_only_on_opening_settings_and_i_keeps_the_source()
+    {
+        var source = Path.GetFullPath("/repo");
+        var fake = Backends().Expect(c => c.Arguments.Contains("source-path"), Results.Ok(source));
+        if (OperatingSystem.IsWindows())
+        {
+            fake.Target = fake.Target with { Os = TargetOs.Windows };
+        }
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, null, Preferences()));
+        await window.WaitFor("Start empty");
+        await Enter();
+        await WaitForShell(window, s => s.Status.Workspace.CompositionIsFresh, "empty editor");
+        fake.Calls.Should().ContainSingle().Which.Arguments.Should().Contain("source-path");
+        await Type(",");
+        var screen = await window.WaitFor("[x]mise");
+        screen.Find("not found").Should().NotBeNull();
+        screen.Find("NAME").Should().NotBeNull();
+        screen.Find("i review prerequisites").Should().BeNull();
+        await Type("kkkk");
+        if (!OperatingSystem.IsWindows())
+        {
+            await window.WaitFor("┌─ chezmoi ─");
+            await Type("j");
+        }
+        await window.WaitFor("i review prerequisites");
+        await Type("j");
+        await window.WaitFor(s => s.Find("i review prerequisites") is null, "hint gone on an unsupported row");
+        await Type("k");
+        await window.WaitFor("i review prerequisites");
+        await Type("i");
+        (await XamlHost.Ui(() => TuiHost.Requested)).Should().Be(new HandoffRequest(PrerequisitesOnly: true, SessionSource: source));
+        fake.Files.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    [DataRow("apps: [vscode] # keep\n")]
+    [DataRow("profiles: {work: {apps: [vscode]}}\n")]
+    [DataRow("groups: {common: {apps: [vscode]}}\nprofiles: {work: {includes: [common]}}\n")]
+    public async Task Saved_compositions_probe_once_in_settings_and_toggle_without_checking_or_writing_yaml(string yaml)
+    {
+        var folder = Directory.CreateTempSubdirectory("hc-backends-");
+        try
+        {
+            var fake = Backends().WithFile(Spec, yaml);
+            var prefs = Preferences(folder.FullName);
+            await using (var window = await XamlHost.Open(() => new ShellWindow(fake, "/repo", prefs)))
+            {
+                await window.WaitFor("apps.vscode");
+                fake.Calls.Should().BeEmpty();
+                await Type(",");
+                var screen = await window.WaitFor("[x]chezmoi");
+                screen.Find("2.73.3").Should().NotBeNull();
+                screen.Find("/opt/homebrew/bin/chezmoi").Should().NotBeNull();
+                screen.Find("not used on macOS").Should().NotBeNull();
+                screen.Find("[x]brew").Should().NotBeNull();
+                screen.Find("[x]mise").Should().NotBeNull();
+                fake.Calls.Should().OnlyContain(c => c.Arguments.SequenceEqual(new[] { "--version" }));
+                var probes = fake.Calls.Count;
+                await Type("k");
+                var mise = await window.WaitFor("┌─ mise ─");
+                mise.Find("i install").Should().BeNull();
+                await Type("kk");
+                await window.WaitFor("i review prerequisites");
+                await XamlHost.Ui(() => window.Console.Press(Key.Space, ' '));
+                await window.WaitFor("[ ]brew");
+                var shell = ((ShellWindow)window.Window).Shell!;
+                await shell.Settings!.BackendsApplied;
+                shell.Status.Workspace.Context.DisabledBackends.Should().Contain("brew");
+                shell.Overlay.Should().Be(Overlay.None);
+                await Escape();
+                await window.WaitFor("apps.vscode");
+                await Type(",");
+                await window.WaitFor("[ ]brew");
+                fake.Calls.Should().HaveCount(probes);
+            }
+            using var saved = Preferences(folder.FullName);
+            saved.Current.Status.DisabledBackends.Should().Equal("brew");
+            fake.Files.Should().ContainSingle();
+            fake.Files[Spec].Should().Be(yaml);
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [TestMethod]
+    public async Task Installing_chezmoi_from_settings_does_not_redirect_the_first_save_to_a_newly_discovered_repo()
+    {
+        var installed = false;
+        var missing = Results.NotStarted() with { ExecutableMissing = true };
+        var fake = new FakeTransport()
+            .Expect(c => c.Arguments.Contains("source-path"), _ => installed ? Results.Ok("/configured") : missing)
+            .Expect("chezmoi", ["--version"], _ => installed ? Results.Ok("chezmoi 2.73.3") : missing)
+            .Expect(c => c.Arguments is ["--version"], missing)
+            .WithFile("/configured/hermitcrab.yaml", "apps: [vscode]");
+        var fallback = fake.Target.HomeDirectory + "/.local/share/chezmoi";
+        HandoffRequest request;
+        await using (var window = await XamlHost.Open(() => new ShellWindow(fake, null, Preferences())))
+        {
+            await window.WaitFor("Start empty");
+            await Enter();
+            await WaitForShell(window, s => s.Status.Workspace.CompositionIsFresh, "empty editor");
+            await Type(",");
+            await window.WaitFor("[x]chezmoi");
+            await Type("kkkk");
+            await window.WaitFor("i review prerequisites");
+            await Type("i");
+            request = (await XamlHost.Ui(() => TuiHost.Requested))!;
+            request.SessionSource.Should().Be(fallback);
+        }
+
+        installed = true;
+        await using var returned = await XamlHost.Open(() =>
+        {
+            TuiHost.OpenSettings = true;
+            return new ShellWindow(fake, request.SessionSource, Preferences());
+        });
+        await returned.WaitFor("2.73.3");
+        await Escape();
+        await WaitForShell(returned, s => s.View == ShellView.Status && s.Status.Workspace.CompositionIsFresh, "same editor");
+        fake.Files.Should().ContainSingle();
+        await Type("a");
+        await AddManual(returned, "vpn");
+        fake.Files[fallback + "/hermitcrab.yaml"].Should().Contain("vpn");
+        fake.Files["/configured/hermitcrab.yaml"].Should().Be("apps: [vscode]");
+    }
+
+    [TestMethod]
+    public async Task Returning_to_settings_on_Windows_probes_again_and_only_offers_supported_actions()
+    {
+        const string source = @"C:\repo";
+        var fake = new FakeTransport()
+            .WithFile(source + @"\hermitcrab.yaml", "apps: []")
+            .Expect("winget", ["--version"], Results.Ok("v1.9.1"))
+            .Expect("where.exe", ["winget"], Results.Ok(@"C:\Apps\winget.exe"))
+            .Expect(c => c.Arguments is ["--version"], Results.NotStarted());
+        fake.Target = fake.Target with { Os = TargetOs.Windows, HomeDirectory = @"C:\Users\tester" };
+        await using var window = await XamlHost.Open(() =>
+        {
+            TuiHost.OpenSettings = true;
+            return new ShellWindow(fake, source, Preferences());
+        });
+        var screen = await window.WaitFor(@"C:\Apps\winget.exe");
+        TuiHost.OpenSettings.Should().BeFalse();
+        screen.Find("1.9.1").Should().NotBeNull();
+        screen.Find("not used on Windows").Should().NotBeNull();
+        fake.Calls.Should().NotContain(c => c.Executable == "brew");
+        await Type("kk");
+        var installed = await window.WaitFor("┌─ winget ─");
+        installed.Find("i review prerequisites").Should().BeNull();
+        await Type("kk");
+        await window.WaitFor("i review prerequisites");
+        fake.Files.Should().ContainSingle();
+    }
+
+    [TestMethod]
+    public async Task Short_settings_scrolls_the_heading_out_with_the_backends_and_back_with_the_first_row()
+    {
+        var fake = Backends().WithFile(Spec, "apps: []");
+        await using var window = await XamlHost.Open(() => Window(fake), rows: 13);
+        await WaitForShell(window, s => s.Status.IsFlat, "flat status");
+        await Type(",");
+        await window.WaitFor("Group status by");
+        await Type("jjj");
+        var general = await window.WaitFor("┌─ Spec repo ─");
+        general.Find("[x]mise").Should().BeNull();
+        general.Find("NAME").Should().BeNull();
+        general.Find("VERSION").Should().BeNull();
+        general.Find("PATH").Should().BeNull();
+        await Type("kkkkkkk");
+        var top = await window.WaitFor("[x]chezmoi");
+        top.Find("NAME").Should().NotBeNull();
+        top.Find("┌─ chezmoi ─").Should().NotBeNull();
+        await Type("j");
+        await window.WaitFor("┌─ brew ─");
+    }
+
+    [TestMethod]
     public async Task Ordinary_welcome_starts_empty_without_creating_a_directory_or_looping_back()
     {
         var fake = new FakeTransport().Expect(c => c.Arguments.Contains("source-path"), Results.Ok("/repo"));
@@ -254,7 +446,7 @@ public sealed class CompositionShellTests
         var folder = Directory.CreateTempSubdirectory("hc-pref-");
         try
         {
-            var fake = new FakeTransport();
+            var fake = Backends();
             if (yaml is not null)
             {
                 fake.WithFile(Spec, yaml);
@@ -266,11 +458,7 @@ public sealed class CompositionShellTests
                 await Type(",");
                 var screen = await window.WaitFor("Group status by");
                 screen.Find("Run all checks on launch").Should().BeNull();
-                await WaitForShell(window, s => s.Settings!.Rows.Any(r => r.Label == "Spec repo"), "Spec repo setting");
-                var count = await XamlHost.Ui(() => ((ShellWindow)window.Window).Shell!.Settings!.Rows
-                    .TakeWhile(row => row.Label != "Spec repo").Count());
-                await Type(new string('j', count));
-                await window.WaitFor("┌─ Spec repo ─");
+                await SelectSpecRepo(window);
                 await Enter();
                 await XamlHost.Ui(() => window.Console.Paste("/repo"));
                 await Enter();
@@ -278,12 +466,14 @@ public sealed class CompositionShellTests
             }
 
             var original = File.ReadAllText(prefs.PreferencesPath);
+            fake.Calls.Should().OnlyContain(c => c.Arguments.SequenceEqual(new[] { "--version" }));
+            var probes = fake.Calls.Count;
             await using (var window = await XamlHost.Open(() => new ShellWindow(fake, null, Preferences(folder.FullName))))
             {
                 await WaitForShell(window, s => s.Status.IsEditingComposition && s.Status.Items.Count == 0, "reopened status");
             }
             File.ReadAllText(prefs.PreferencesPath).Should().Be(original);
-            fake.Calls.Should().BeEmpty();
+            fake.Calls.Should().HaveCount(probes);
             fake.Files.GetValueOrDefault(Spec).Should().Be(yaml);
         }
         finally

@@ -24,16 +24,15 @@ internal static class TuiCommand
 {
     // Inspect before starting updates or installing prerequisites. Keep an implicit source implicit:
     // the shell distinguishes a first launch (Welcome) from a requested empty editor.
-    internal static async Task<(bool SkipStartup, bool ImplicitEditor, SourceDiscovery? Discovery, int? ExitCode)> InspectAsync(
-        ITransport transport, string[] args)
+    internal static async Task<(bool SkipStartup, bool ImplicitEditor, SourceDiscovery? Discovery, int? ExitCode, bool FreshDefault)> InspectAsync(
+        ITransport transport, string[] args, bool interactive)
     {
         var skipStartup = false;
         var sourceIndex = Array.IndexOf(args, "--source");
         var openEditor = args is [] or ["--source", _];
-        var implicitEditor = args.Length == 0 && ((!Console.IsInputRedirected && !Console.IsOutputRedirected)
-            || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TuiHost.RequestVariable)));
-        var discovery = implicitEditor && Environment.GetEnvironmentVariable(TuiHost.RequestVariable) is { Length: > 0 }
-            ? TuiHost.TakeDiscovery() : null;
+        var child = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TuiHost.RequestVariable));
+        var implicitEditor = args.Length == 0 && (interactive || child);
+        var discovery = implicitEditor && child ? TuiHost.TakeDiscovery() : null;
         var implicitSetup = sourceIndex < 0 && args is ["setup", ..];
         if (sourceIndex >= 0 || implicitEditor || implicitSetup)
         {
@@ -42,7 +41,7 @@ internal static class TuiCommand
                 Array.LastIndexOf(args, "--source") != sourceIndex))
             {
                 Console.Error.WriteLine("Specify --source once with a directory.");
-                return (true, implicitEditor, discovery, 2);
+                return (true, implicitEditor, discovery, 2, false);
             }
             try
             {
@@ -70,19 +69,23 @@ internal static class TuiCommand
                     var spec = Path.Combine(directory, SpecLoader.FileName);
                     var os = OperatingSystem.IsWindows() ? TargetOs.Windows : OperatingSystem.IsMacOS() ? TargetOs.MacOS : TargetOs.Linux;
                     var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(transport, directory, os, openEditor);
-                    skipStartup = fresh || yaml is not null && ProfileComposer.IsComposition(yaml);
+                    if (fresh)
+                    {
+                        // Only the original interactive host with a verified default. No library or GitHub startup.
+                        return (true, implicitEditor, discovery, null, implicitEditor && !child && discovery is not null);
+                    }
+                    skipStartup = yaml is not null && ProfileComposer.IsComposition(yaml);
                     if (!skipStartup && yaml is not null && SpecLoader.Parse(yaml, spec) is { Spec: null } invalid)
                     {
                         // Keep the terminal's retry screen without running prerequisites on an invalid source.
                         skipStartup = true;
-                        if (!openEditor || (Console.IsInputRedirected || Console.IsOutputRedirected) &&
-                            string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TuiHost.RequestVariable)))
+                        if (!openEditor || !interactive && !child)
                         {
                             foreach (var diagnostic in invalid.Diagnostics)
                             {
                                 Console.Error.WriteLine(ToolText.Detail($"{spec}:{diagnostic}"));
                             }
-                            return (true, implicitEditor, discovery, 2);
+                            return (true, implicitEditor, discovery, 2, false);
                         }
                     }
                 }
@@ -95,10 +98,10 @@ internal static class TuiCommand
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or InvalidOperationException or InvalidDataException or System.Text.Json.JsonException)
             {
                 Console.Error.WriteLine(ToolText.Detail($"Cannot open {directory ?? "the configured source"}: {ex.Message}"));
-                return (true, implicitEditor, discovery, 2);
+                return (true, implicitEditor, discovery, 2, false);
             }
         }
-        return (skipStartup, implicitEditor, discovery, null);
+        return (skipStartup, implicitEditor, discovery, null, false);
     }
 
     internal static string? SavedSource()
@@ -115,7 +118,7 @@ internal static class TuiCommand
         }
     }
 
-    public static async Task<int> RunAsync(ITransport transport, string? source, bool skipStartup, SourceDiscovery? discovery)
+    public static async Task<int> RunAsync(ITransport transport, string? source, bool skipStartup, SourceDiscovery? discovery, bool freshDefault)
     {
         // What library updates say in this process (setting up or fixing here) goes to stderr, but never while the child
         // has the terminal, and each sentence once, however often the sink comes back.
@@ -130,7 +133,14 @@ internal static class TuiCommand
                 }
             }
         };
-        if (!skipStartup)
+        if (freshDefault)
+        {
+            await SetupCommand.BeforeTuiAsync(transport, prerequisitesOnly: true);
+            // Newly installed chezmoi may point somewhere other than the fallback. The child
+            // resolves and inspects it again, still implicitly so an empty source gets Welcome.
+            discovery = null;
+        }
+        else if (!skipStartup)
         {
             LibraryUpdater.Shared?.Report(stderr);
             await SetupCommand.BeforeTuiAsync(transport, source);

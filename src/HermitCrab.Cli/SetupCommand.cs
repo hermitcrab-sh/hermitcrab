@@ -34,25 +34,42 @@ internal static class SetupCommand
     }
 
     /// <summary>Before the TUI: install what's missing of HermitCrab's own prerequisites, in this terminal where their
-    /// installers can ask for a password, then, on a machine with no spec repo yet (at <paramref name="source"/>, or
+    /// installers can ask for a password. Unless <paramref name="prerequisitesOnly"/>, on a machine with no spec repo yet (at <paramref name="source"/>, or
     /// chezmoi's), ask whether to keep the setup on GitHub and sign in, until the person is signed in or says no. Says
     /// nothing when everything is there and nothing is asked. Otherwise waits for ↵ once it's done, so how it went, and
     /// what went wrong, is read before the TUI covers it.</summary>
-    public static async Task BeforeTuiAsync(ITransport transport, string? source = null)
+    public static async Task BeforeTuiAsync(ITransport transport, string? source = null, bool prerequisitesOnly = false)
     {
         var target = await transport.DescribeAsync();
         using var host = new ConsoleSetupHost(target.Os, banner: true, next: "Next, HermitCrab opens and walks you through your first run.");
-        var run = new SetupRun(transport, host);
-        var ready = await run.PrerequisitesAsync(yes: false);
-        if (ready)
-        {
-            await run.GitHubAsync(source, yes: false);
-        }
-
+        var ready = await PrepareTuiAsync(transport, host, source, prerequisitesOnly);
         if (host.Said || host.Screen.ShowedAnything)
         {
             host.Pause(ready ? "Press ↵ to open HermitCrab." : "Press ↵ to open HermitCrab anyway.");
         }
+    }
+
+    public static async Task<bool> ReviewPrerequisitesAsync(ITransport transport, bool waitForEnter)
+    {
+        var target = await transport.DescribeAsync();
+        using var host = new ConsoleSetupHost(target.Os, banner: false, next: null);
+        var ready = await PrepareTuiAsync(transport, host, null, prerequisitesOnly: true);
+        if (waitForEnter)
+        {
+            host.Pause("Press ↵ to return to Settings.");
+        }
+        return ready;
+    }
+
+    internal static async Task<bool> PrepareTuiAsync(ITransport transport, ISetupHost host, string? source, bool prerequisitesOnly)
+    {
+        var run = new SetupRun(transport, host);
+        var ready = await run.PrerequisitesAsync(yes: false);
+        if (ready && !prerequisitesOnly)
+        {
+            await run.GitHubAsync(source, yes: false);
+        }
+        return ready;
     }
 
     /// <summary>What the guide's save step, or the welcome screen after a clone failed (<paramref name="forClone"/>), handed

@@ -491,11 +491,7 @@ public sealed partial class ShellWindow : Window
         }
 
         _ = RunGuardedAsync(() => RefreshNextStepsAsync(shell, actions));
-        if (TuiHost.OpenSettings)
-        {
-            TuiHost.OpenSettings = false;
-            _ = RunGuardedAsync(() => shell.ShowViewAsync(ShellView.Settings));
-        }
+        ReopenSettings(shell);
 
         if (_guideAfterLoad)
         {
@@ -518,6 +514,15 @@ public sealed partial class ShellWindow : Window
         else
         {
             _ = RunGuardedAsync(() => status.RefreshNotInSetupAsync());
+        }
+    }
+
+    private void ReopenSettings(ShellViewModel shell)
+    {
+        if (TuiHost.OpenSettings)
+        {
+            TuiHost.OpenSettings = false;
+            _ = RunGuardedAsync(() => shell.ShowViewAsync(ShellView.Settings));
         }
     }
 
@@ -860,7 +865,7 @@ public sealed partial class ShellWindow : Window
     /// <summary>Close the TUI so the host runs <paramref name="request"/> in the plain terminal and starts the TUI again.</summary>
     internal void HandOver(HandoffRequest request)
     {
-        TuiHost.Request(request with { SessionSource = _sessionSource });
+        TuiHost.Request(request with { SessionSource = request.SessionSource ?? _sessionSource });
         Close();
     }
 

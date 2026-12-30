@@ -23,6 +23,7 @@ namespace HermitCrab.Tui.Host;
 /// <param name="CloneAfterSignIn">With <paramref name="GitHubSignIn"/>, from the welcome screen after a clone failed: the
 /// repo typed there, to come back to it in the clone's field rather than to the save step.</param>
 /// <param name="OnePasswordSetup">Offer installation and check access before cloning on the welcome screen.</param>
+/// <param name="PrerequisitesOnly">Review missing prerequisites from Settings without applying a source.</param>
 /// <param name="SessionSource">An alternate folder to reopen for this session without changing preferences.</param>
 public sealed record HandoffRequest(
     string? SetupSource = null,
@@ -39,7 +40,8 @@ public sealed record HandoffRequest(
     string? ResumeInitSource = null,
     string? ResumeProfile = null,
     string? SetupReview = null,
-    string? SessionSource = null)
+    string? SessionSource = null,
+    bool PrerequisitesOnly = false)
 {
     /// <summary>One thing asked for, as the TUI only ever writes.</summary>
     [JsonIgnore]
@@ -48,7 +50,8 @@ public sealed record HandoffRequest(
             && !SessionSource.Split('/', '\\').Any(part => part is "." or ".."))
         && (ResumeInitSource is null || OnePasswordSetup) && (ResumeProfile is null || ResumeInitSource is not null)
         && (SetupSource is not null ? 1 : 0) + (Uninstall is not null ? 1 : 0) + (Undo is not null ? 1 : 0) + (Edit is not null ? 1 : 0)
-        + (MiseInstallSource is not null ? 1 : 0) + (Fix is not null ? 1 : 0) + (GitHubSignIn ? 1 : 0) + (OnePasswordSetup ? 1 : 0) == 1;
+        + (MiseInstallSource is not null ? 1 : 0) + (Fix is not null ? 1 : 0) + (GitHubSignIn ? 1 : 0) + (OnePasswordSetup ? 1 : 0)
+        + (PrerequisitesOnly ? 1 : 0) == 1;
 
     /// <summary>No null inside a plan's lists: the serializer's nullable checks stop at a collection's elements.</summary>
     [JsonIgnore]

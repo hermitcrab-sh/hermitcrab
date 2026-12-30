@@ -107,6 +107,19 @@ public sealed class SettingsViewTests
     }
 
     [TestMethod]
+    public async Task Empty_probe_leaves_general_without_a_table_heading()
+    {
+        using var rig = await Build();
+        await using var window = await OpenSettings(rig, probed: false, rows: 13);
+        rig.Probe.SetResult([]);
+        var screen = await window.WaitFor(s => s.Find("Looking for") is null && s.Find("Group status by") is not null,
+            "General after an empty probe");
+        screen.Find("NAME").Should().BeNull();
+        screen.Find("VERSION").Should().BeNull();
+        screen.Find("PATH").Should().BeNull();
+    }
+
+    [TestMethod]
     public async Task The_wide_screen_has_sections_the_backends_table_checkboxes_the_field_and_help()
     {
         using var rig = await Build();

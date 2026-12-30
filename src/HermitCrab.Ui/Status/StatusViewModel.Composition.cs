@@ -29,6 +29,7 @@ public sealed partial class StatusViewModel
         {
             throw new InvalidOperationException("The active configuration differs from this preview. Review the selection again.");
         }
+        await runtime.SetDisabledBackendsAsync(context.DisabledBackends, ct);
         return runtime;
     }
 

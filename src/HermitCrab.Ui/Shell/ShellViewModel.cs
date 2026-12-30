@@ -819,6 +819,17 @@ public sealed partial class ShellViewModel : ObservableObject, ISpecHost
                     yield return hint;
                 }
             }
+            else if (Settings is { Selected.IsBackend: true } backend && Status.IsEditingComposition)
+            {
+                if (backend.CanOfferPrerequisites)
+                {
+                    yield return ("i", "review prerequisites");
+                }
+                if (backend.Selected.CanToggle)
+                {
+                    yield return ("␣", "toggle");
+                }
+            }
             else
             {
                 yield return ("␣", "toggle");
@@ -1000,6 +1011,9 @@ public sealed partial class ShellViewModel : ObservableObject, ISpecHost
                 break;
             case { Key: KeyName.Escape } or { Char: ',' }:
                 View = ShellView.Status;
+                break;
+            case { Char: 'i' } when settings.CanOfferPrerequisites:
+                settings.OfferPrerequisites!();
                 break;
             case { Char: 'i' } when CanInstallMise:
                 return AskInstallMise();
