@@ -1,0 +1,241 @@
+using System.Security.Cryptography;
+using System.Text;
+using HermitCrab.Engine.Backends;
+using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Fleet;
+using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Status;
+using HermitCrab.Engine.Transport;
+
+namespace HermitCrab.Engine.Setup;
+
+/// <summary>A machine review never publishes the local plan to the repository.</summary>
+public sealed class ProfileProvisioning
+{
+    private readonly ITransport _transport;
+    private readonly ProfileStage _stage;
+    private readonly TargetInfo _target;
+    private readonly ItemCatalogResult _catalog;
+
+    private ProfileProvisioning(ITransport transport, TargetInfo target, AssignmentPlan plan, ProfileStage stage,
+        ItemCatalogResult catalog, IReadOnlyList<string> details)
+    {
+        _transport = transport;
+        _target = target;
+        Assignment = plan;
+        _stage = stage;
+        _catalog = catalog;
+        Details = details;
+        Review = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            string.Join('\0', stage.Inputs().Prepend(plan.Review).Concat(details)))));
+    }
+
+    public AssignmentPlan Assignment { get; }
+    public IReadOnlyList<string> Details { get; }
+    public string Review { get; }
+    public string Source => Assignment.Source;
+    public string Profile => Assignment.Selection.Profile!;
+    public bool Active => Assignment.Selection.Profile == Assignment.Current.Profile &&
+        Assignment.Selection.Excludes.SequenceEqual(Assignment.Current.Excludes) &&
+        Assignment.Selection.Overrides == Assignment.Current.Overrides;
+
+    public static async Task<ProfileProvisioning> ReviewAsync(ITransport transport, AssignmentPlan plan, CancellationToken ct = default)
+    {
+        if (plan.Selection.Problem is not null || plan.Selection.Profile is not { } name || plan.Selection.Preview is not { } preview)
+        {
+            throw new InvalidDataException(plan.Selection.Problem ?? "No active profile here. Review and save a selection with assign NAME first.");
+        }
+
+        var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
+        var shared = ProfileGeneration.Plan(plan.Source, plan.Yaml, name, target.Os);
+        var local = ProfileGeneration.PlanLocal(plan.Source, plan.Yaml, preview, target.Os);
+        if (local.HasErrors)
+        {
+            throw new InvalidDataException(string.Join("\n", local.Diagnostics));
+        }
+
+        // A machine exception can make an otherwise conflicting selection valid. In that case
+        // there is no publishable shared plan. Never use a shared payload as a fallback.
+        var localOnly = shared.Preview.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error)
+            && shared.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).All(shared.Preview.Diagnostics.Contains);
+        if (!shared.IsCurrent && !localOnly)
+        {
+            var changed = shared.Files.Where(f => f.Changed).Select(f => (f.Remove ? "Retire " : "Update ") + f.Path);
+            throw new InvalidDataException($"Review generate {name} for {target.Os} and save current outputs before assignment or setup.\n" +
+                string.Join("\n", shared.Diagnostics.Select(d => d.ToString()).Concat(changed)));
+        }
+
+        var stage = new ProfileStage(transport, target, plan.Source);
+        await stage.CheckFleetAsync(ct).ConfigureAwait(false);
+        var catalog = ItemCatalog.Build(local.Spec, local.Sources, name, target.Os);
+        var details = plan.Describe().ToList();
+        if (localOnly)
+        {
+            details.Add("Using only the local selection. Shared conflicts remain unresolved.");
+        }
+        details.AddRange(local.Diagnostics.Concat(catalog.Diagnostics).Select(d => d.ToString()));
+        details.Add($"Generation · {name} · {target.Os} · {catalog.Items.Count} resolved items");
+        foreach (var item in catalog.Items.OrderBy(i => i.Kind == ItemKind.Toolchain ? 0 : i.Item.Stage ?? int.MaxValue))
+        {
+            var s = item.Item;
+            var when = s.Kind == ItemKind.Toolchain ? "Toolchain" : s.Stage is int n ? $"Stage {n}" : "Final";
+            details.Add($"{when} · {s.Id} · {s.Kind} {s.Path} {s.Note}".TrimEnd());
+            if (s.Check is { } check)
+            {
+                details.Add($"  Check: {check}");
+            }
+            if (item.SetupCheck is { } setup)
+            {
+                details.Add($"  Setup check: {setup}");
+            }
+            if (item.SetupLaunch is { } launch)
+            {
+                details.Add($"  Launch: {launch}");
+            }
+            if (s.Apply is { } apply)
+            {
+                details.Add($"  Apply: {apply}");
+            }
+        }
+
+        foreach (var (path, text) in local.Scripts)
+        {
+            details.Add($"{path}\n{text}");
+        }
+
+        foreach (var (path, destination) in local.Assets)
+        {
+            await stage.AddAssetAsync(path, destination, ct).ConfigureAwait(false);
+        }
+
+        // Only selected inputs enter this disposable source. Don't import any hand-written
+        // ignore rules (including executable templates), hooks or other profiles' scripts.
+        var files = local.Files.Where(f => !f.Remove).ToDictionary(f => f.Path, f => f.Content, StringComparer.Ordinal);
+        foreach (var (path, content) in files)
+        {
+            if (path == ".chezmoiignore")
+            {
+                continue;
+            }
+
+            // Fixer identifies package installers by their contents. In this one-profile
+            // source use the actual payload at the normal script path instead of the dispatcher.
+            var script = local.OutputDirectory + "/scripts/" + Path.GetFileName(path);
+            var text = path.StartsWith(".chezmoiscripts/", StringComparison.Ordinal)
+                ? files.GetValueOrDefault(script) ?? throw new InvalidDataException($"Missing script payload for {path}.")
+                : content;
+            stage.AddText(path, text);
+        }
+
+        stage.AddText(".chezmoiignore", "fonts\nfonts/**\nfleet/**\nhermitcrab.yaml\nhermitcrab.lock.json\n.hermitcrab\n.hermitcrab/**\n");
+        return new(transport, target, plan, stage, catalog, details);
+    }
+
+    public async Task SaveAsync(string review, CancellationToken ct = default)
+    {
+        if (Review != review)
+        {
+            throw new InvalidDataException("Review the current assignment before saving.");
+        }
+        await RequireCurrentAsync(ct).ConfigureAwait(false);
+        await MachineAssignment.SaveAsync(_transport, Assignment, Assignment.Review, ct).ConfigureAwait(false);
+    }
+
+    public async Task RequireCurrentAsync(CancellationToken ct = default)
+    {
+        var selection = Assignment.Selection;
+        var latest = await MachineAssignment.PlanAsync(_transport, Source, Profile, selection.Excludes, selection.Overrides, ct).ConfigureAwait(false);
+        if (latest.Review != Assignment.Review || (await ReviewAsync(_transport, latest, ct).ConfigureAwait(false)).Review != Review)
+        {
+            throw new InvalidDataException("Machine selection or reviewed inputs changed. Refresh the profile and check again.");
+        }
+    }
+
+    internal async Task<Workspace> LoadAsync(CancellationToken ct)
+    {
+        if (!Active)
+        {
+            throw new InvalidDataException("Save this selection before checking it.");
+        }
+
+        var fleet = await FleetFile.LoadAsync(_transport, Source, ct).ConfigureAwait(false);
+        if (fleet.State is null || fleet.Diagnostics.Count > 0)
+        {
+            throw new InvalidDataException($"{fleet.Source}: {string.Join(" ", fleet.Diagnostics)}");
+        }
+
+        var context = new CheckContext(_transport, _target, Source, fleet.State) { Profile = Profile };
+        return new Workspace(context, _catalog.Items, _catalog.Diagnostics)
+        {
+            Composition = this, RepoProfiles = [.. Assignment.Selection.Preview!.Profiles.Keys],
+        };
+    }
+
+    internal async Task<T> InSourceAsync<T>(Workspace workspace, Func<Workspace, Task<T>> run, CancellationToken ct)
+    {
+        await RequireCurrentAsync(ct).ConfigureAwait(false);
+        return await _stage.RunAsync(directory =>
+        {
+            var staged = new Workspace(workspace.Context with { SourceDirectory = directory }, workspace.Items, workspace.Diagnostics)
+            {
+                Composition = this, RepoProfiles = workspace.RepoProfiles, IsStaged = true,
+            };
+            return run(staged);
+        }, ct).ConfigureAwait(false);
+    }
+
+    public async Task<Fix.FixOutcome> InstallPackagesAsync(Workspace workspace, IReadOnlyList<ItemResult> selected,
+        bool terminal, CancellationToken ct = default)
+    {
+        if (workspace.Composition != this || !workspace.IsStaged ||
+            selected.Any(row => row.Item.Kind != ItemKind.Package || row.Item.Item.Stage.HasValue ||
+                row.NeedsPerson is not null || !workspace.Items.Contains(row.Item)))
+        {
+            throw new InvalidOperationException("Use a reviewed selection of unstaged packages.");
+        }
+        await RequireCurrentAsync(ct).ConfigureAwait(false);
+        return await PackageStage.InstallAsync(workspace.Context, selected.Where(row => row.State.IsFixable()), terminal, ct).ConfigureAwait(false);
+    }
+
+    internal async Task SaveFleetAsync(FleetState previous, FleetState updated, CancellationToken ct)
+    {
+        await RequireCurrentAsync(ct).ConfigureAwait(false);
+        await _stage.CheckFleetAsync(ct).ConfigureAwait(false);
+        var disk = await FleetFile.LoadAsync(_transport, Source, ct).ConfigureAwait(false);
+        if (disk.Diagnostics.Count != 0 || disk.State is null || disk.State.CheckedAt != previous.CheckedAt || !disk.State.SameAs(previous))
+        {
+            throw new IOException($"Concurrent change or invalid state in {disk.Source}. Refresh before saving.");
+        }
+        await FleetFile.SaveAsync(_transport, Source, updated, ct).ConfigureAwait(false);
+    }
+
+    // Neither can be run by the generated scripts. Keep them visible as separate work.
+    private static bool HasNoBulkAction(ItemResult row) => row.Item.Item is
+        { Kind: ItemKind.Setting, Apply: null } or { Kind: ItemKind.Folder, Folder: Folders.WindowsFolders.Dropbox };
+
+    public static string? Blocked(MachineSetupPlan plan)
+    {
+        if (plan.LocalChangesProblem is { } failed)
+        {
+            return $"Could not verify local changes: {failed}";
+        }
+
+        foreach (var row in plan.Before)
+        {
+            if (HasNoBulkAction(row))
+            {
+                continue;
+            }
+            if (row.NeedsPerson is not null || row.State == ItemState.CantCheckHere ||
+                row.State == ItemState.CheckFailed && !row.ManagerMissing)
+            {
+                return $"{row.Id}: {row.Summary} Resolve this before applying.";
+            }
+        }
+        if (plan.Fix.Refused.FirstOrDefault(r => !HasNoBulkAction(r)) is { } refused)
+        {
+            return $"{refused.Id}: {refused.Summary}";
+        }
+        return null;
+    }
+}

@@ -37,25 +37,26 @@ var sourceIndex = Array.IndexOf(args, "--source");
 if (sourceIndex >= 0 && sourceIndex + 1 < args.Length)
 {
     var directory = args[sourceIndex + 1];
+    if (string.IsNullOrWhiteSpace(directory) || directory.StartsWith('-') ||
+        Array.LastIndexOf(args, "--source") != sourceIndex)
+    {
+        Console.Error.WriteLine("Specify --source once with a directory.");
+        return 2;
+    }
     try
     {
         var spec = Path.Combine(directory, SpecLoader.FileName);
-        if (await transport.GetPathKindAsync(spec) is PathKind.Link or PathKind.Directory ||
-            await transport.GetPathKindAsync(directory) is PathKind.Link or PathKind.File)
-        {
-            Console.Error.WriteLine(ToolText.Line($"Expected an ordinary file and directory at {spec}."));
-            return 2;
-        }
-
-        var yaml = await transport.ReadFileAsync(spec);
-        composition = yaml is not null && ProfileComposer.IsComposition(yaml);
+        var os = OperatingSystem.IsWindows() ? TargetOs.Windows : OperatingSystem.IsMacOS() ? TargetOs.MacOS : TargetOs.Linux;
+        var yaml = await ProfileEditor.ReadSourceAsync(transport, directory, os);
+        composition = yaml is not null ? ProfileComposer.IsComposition(yaml) :
+            args is ["--source", _] && await ProfileEditor.IsFreshAsync(transport, directory);
         if (!composition && yaml is not null && SpecLoader.Parse(yaml, spec).Spec is null)
         {
             Console.Error.WriteLine(ToolText.Line($"Invalid {spec}. Use validate or preview to review the errors."));
             return 2;
         }
     }
-    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or InvalidOperationException or InvalidDataException)
     {
         Console.Error.WriteLine(ToolText.Line($"Cannot read {SpecLoader.FileName} in {directory}: {ex.Message}"));
         return 2;
@@ -65,7 +66,7 @@ if (sourceIndex >= 0 && sourceIndex + 1 < args.Length)
 // Library updates, before anything reads the library: for the remaining commands and the TUI. A command reports on
 // stderr, out of the way of output a script reads. With no command, the TUI child writes it in its Log, and the TUI's
 // host only while its child isn't running (TuiCommand): a line from a check finishing late would land on top of a TUI.
-if (!composition)
+if (!composition && args is not (["--help"] or ["-h"]))
 {
     var (libraryUpdatesOn, libraryUpdatesNote) = HermitCrabPreferences.PeekLibraryUpdates();
     var libraryUpdates = LibraryUpdater.Start(libraryUpdatesOn, libraryUpdatesNote);
@@ -83,123 +84,139 @@ if (Environment.GetEnvironmentVariable(TuiHost.RequestVariable) is not { Length:
     ConsoleModes.RepairInput();
 }
 
-switch (args)
+try
 {
-    // The TUI child this program starts for itself (TuiCommand): it runs the TUI and nothing else, and writes what it
-    // closed for to the file the host named.
-    case [] or ["--source", _] when Environment.GetEnvironmentVariable(TuiHost.RequestVariable) is { Length: > 0 } requestFile:
-        return TuiHost.RunChild(args is [_, var childSource] ? childSource : null, requestFile);
+    return await DispatchAsync();
+}
+catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or NotSupportedException)
+{
+    Console.Error.WriteLine(ToolText.Line(ex.Message));
+    return 2;
+}
 
-    // No command opens the TUI, but only in a terminal: piped or scripted, a full-screen app would sit waiting.
-    case [] or ["--source", _] when !Console.IsInputRedirected && !Console.IsOutputRedirected:
-        return await TuiCommand.RunAsync(transport, args is [_, var source] ? source : null, composition);
-
-    // What the TUI runs in its terminal pane: one handoff request, run as the host would run it (PaneCommand). Not for
-    // people, so not in the usage.
-    case ["--run-in-pane", var request, var result]:
-        return await PaneCommand.RunAsync(transport, request, result);
-
-    case ["1password"]:
-        return await SetupCommand.OnePasswordAsync(transport, waitForEnter: false) ? 0 : 1;
-
-    case ["debloat"]:
-        return await SetupCommand.DebloatAsync(transport, null);
-
-    case ["debloat", "--source", var cleanupSource]:
-        return await SetupCommand.DebloatAsync(transport, cleanupSource);
-
-    case ["setup", .. var rest]:
-        return await SetupCommand.RunAsync(transport, rest);
-
-    case ["status", .. var rest]:
-        return await StatusCommand.RunAsync(transport, Options.Parse(rest));
-
-    case ["prompt"] or ["prompt", "--verbose"]:
-        Console.WriteLine(AuditPrompt.Create(verbose: args.Length == 2));
-        return 0;
-
-    case ["fix", .. var rest]:
-        return await FixCommand.RunAsync(transport, Options.Parse(rest));
-
-    case ["exclude", .. var rest]:
-        return await ExcludeCommand.RunAsync(transport, rest);
-
-    case ["reset", .. var rest]:
-        return await ResetCommand.RunAsync(transport, rest);
-
-    case ["--version"]:
-        Console.WriteLine($"hermitcrab {AppVersion.Current}");
-        return 0;
-
-    case ["info"]:
+async Task<int> DispatchAsync()
+{
+    switch (args)
     {
-        var target = await transport.DescribeAsync();
-        Console.WriteLine($"Host:     {target.Hostname}");
-        Console.WriteLine($"OS:       {target.OsName} ({target.Os}, {target.Arch})");
-        Console.WriteLine($"User:     {target.User}");
-        Console.WriteLine($"Home:     {target.HomeDirectory}");
-        Console.WriteLine($"Session:  {target.Session}. {target.SessionDetail}");
-        return 0;
-    }
+        // The TUI child this program starts for itself (TuiCommand): it runs the TUI and nothing else, and writes what it
+        // closed for to the file the host named.
+        case [] or ["--source", _] when Environment.GetEnvironmentVariable(TuiHost.RequestVariable) is { Length: > 0 } requestFile:
+            return TuiHost.RunChild(args is [_, var childSource] ? childSource : null, requestFile);
 
-    case ["validate", .. var rest] when rest.Length <= 1:
-    {
-        var path = rest.Length == 1 ? rest[0] : SpecLoader.FileName;
-        var result = await SpecLoader.LoadAsync(transport, path);
-        foreach (var diagnostic in result.Diagnostics)
+        // No command opens the TUI, but only in a terminal: piped or scripted, a full-screen app would sit waiting.
+        case [] or ["--source", _] when !Console.IsInputRedirected && !Console.IsOutputRedirected:
+            return await TuiCommand.RunAsync(transport, args is [_, var source] ? source : null, composition);
+
+        // What the TUI runs in its terminal pane: one handoff request, run as the host would run it (PaneCommand). Not for
+        // people, so not in the usage.
+        case ["--run-in-pane", var request, var result]:
+            return await PaneCommand.RunAsync(transport, request, result);
+
+        case ["1password"]:
+            return await SetupCommand.OnePasswordAsync(transport, waitForEnter: false) ? 0 : 1;
+
+        case ["debloat"]:
+            return await SetupCommand.DebloatAsync(transport, null);
+
+        case ["debloat", "--source", var cleanupSource]:
+            return await SetupCommand.DebloatAsync(transport, cleanupSource);
+
+        case ["setup", .. var rest]:
+            return await SetupCommand.RunAsync(transport, rest);
+
+        case ["status", .. var rest]:
+            return await StatusCommand.RunAsync(transport, Options.Parse(rest));
+
+        case ["prompt"] or ["prompt", "--verbose"]:
+            Console.WriteLine(AuditPrompt.Create(verbose: args.Length == 2));
+            return 0;
+
+        case ["fix", .. var rest]:
+            return await FixCommand.RunAsync(transport, Options.Parse(rest));
+
+        case ["exclude", .. var rest]:
+            return await ExcludeCommand.RunAsync(transport, rest);
+
+        case ["reset", .. var rest]:
+            return await ResetCommand.RunAsync(transport, rest);
+
+        case ["--version"]:
+            Console.WriteLine($"hermitcrab {AppVersion.Current}");
+            return 0;
+
+        case ["info"]:
         {
-            Console.Error.WriteLine($"{result.Source}:{diagnostic}");
+            var target = await transport.DescribeAsync();
+            Console.WriteLine($"Host:     {target.Hostname}");
+            Console.WriteLine($"OS:       {target.OsName} ({target.Os}, {target.Arch})");
+            Console.WriteLine($"User:     {target.User}");
+            Console.WriteLine($"Home:     {target.HomeDirectory}");
+            Console.WriteLine($"Session:  {target.Session}. {target.SessionDetail}");
+            return 0;
         }
 
-        if (result.Spec is null)
+        case ["validate", .. var rest] when rest.Length <= 1:
         {
-            return 1;
+            var path = rest.Length == 1 ? rest[0] : SpecLoader.FileName;
+            var result = await SpecLoader.LoadAsync(transport, path);
+            foreach (var diagnostic in result.Diagnostics)
+            {
+                Console.Error.WriteLine($"{result.Source}:{diagnostic}");
+            }
+
+            if (result.Spec is null)
+            {
+                return 1;
+            }
+
+            Console.WriteLine($"{result.Source}: {result.Spec.Items.Count} items, no errors.");
+            return 0;
         }
 
-        Console.WriteLine($"{result.Source}: {result.Spec.Items.Count} items, no errors.");
-        return 0;
+        default:
+            var help = args is ["--help"] or ["-h"];
+            (help ? Console.Out : Console.Error).WriteLine("""
+                usage: hermitcrab [--source DIR]                 (opens the TUI)
+                       hermitcrab setup [REPO] [--profile NAME] [--source DIR] [--yes] [--manage-shell-profile]
+                                        [--overwrite-local-changes] [--1password]
+                       hermitcrab debloat [--source DIR]         (review Windows apps and automatic cleanup)
+                       hermitcrab 1password                       (check access or sign in without applying a repo)
+                       hermitcrab status [--source DIR] [--json [--verbose]]
+                       hermitcrab preview [--source DIR] [--profile NAME] [--os windows|macos|linux]
+                       hermitcrab assign [NAME] [--source DIR] [--clear] [--exclude KEY]... [--overrides YAML] [--save HASH]
+                       hermitcrab generate NAME [--source DIR] [--os macos|windows|linux] [--write]
+                       hermitcrab groups export NAME BUNDLE [--source DIR]    (--repo is an alias for --source)
+                       hermitcrab groups import|update BUNDLE [--source DIR] [--as NAME] [--confirm HASH]
+                                        [--replace-assets (update only)]
+                       hermitcrab tasks [list] [--source DIR] [--profile NAME]
+                       hermitcrab tasks tick|untick manual.ID|wishes.ID [--source DIR]
+                       hermitcrab profile-lock [--source DIR] [--update] [--accept HASH]
+                       hermitcrab prompt [--verbose]                (prints an audit prompt for an agent)
+                       hermitcrab fix (ID... | --all) [--source DIR] [--dry-run] [--yes]
+                       hermitcrab exclude (check | add | remove) FOLDER... [--backup | --search]   (macOS; Windows: --search only)
+                       hermitcrab exclude list [--backup | --search] [--all]
+                       hermitcrab reset [--yes [--discard-changes]]   (start over: this computer back to the first run)
+                       hermitcrab info
+                       hermitcrab --version
+                       hermitcrab validate [path/to/hermitcrab.yaml]
+
+                assign reviews this machine's selection. Repeat with --save HASH to save without installing.
+                status can run checks. setup and fix use the assigned profile for a composed source.
+                preview shows a profile from hermitcrab.yaml without changing this machine. See preview --help.
+                --1password guides interactive 1Password setup before loading the repo (macOS and Windows, without --yes).
+                Verbose JSON can include sensitive file diffs, check commands and output.
+                status exits 0 when nothing needs fixing, 1 when something is drifted, missing or couldn't be
+                checked, and 2 when the spec repo can't be loaded. setup exits 0 when everything is set up but
+                manual steps, items for other machines, and items that wait on an administrator (which its summary
+                names, with the commands to run), 1 when something else is left, and 2 when the repo can't be got.
+                reset deletes chezmoi's source (the local repo), its config file and state, its cache, and HermitCrab's
+                cache and preferences, after showing each path and asking (No by default). It keeps everything else in
+                chezmoi's config folder, the keys chezmoi's config names, installed apps, the dotfiles in your home folder,
+                and what's saved for undoing settings, and touches nothing on GitHub. It asks the remote whether it still
+                has every commit here; with work in the local repo that may exist nowhere else, or a remote that can't
+                confirm it, you type the word reset, and --yes refuses unless --discard-changes is given too. It exits
+                0 when done or there's nothing to clear, and 1 when it stopped, was refused or didn't finish.
+                """);
+            return help ? 0 : 2;
     }
-
-    default:
-        Console.Error.WriteLine("""
-            usage: hermitcrab [--source DIR]                 (opens the TUI)
-                   hermitcrab setup [REPO] [--profile NAME] [--source DIR] [--yes] [--manage-shell-profile]
-                                    [--overwrite-local-changes] [--1password]
-                   hermitcrab debloat [--source DIR]         (review Windows apps and automatic cleanup)
-                   hermitcrab 1password                       (check access or sign in without applying a repo)
-                   hermitcrab status [--source DIR] [--json [--verbose]]
-                   hermitcrab preview [--source DIR] [--profile NAME] [--os windows|macos|linux]
-                   hermitcrab assign [NAME] [--source DIR] [--clear] [--exclude KEY]... [--overrides YAML] [--save HASH]
-                   hermitcrab generate NAME [--source DIR] [--os macos|windows|linux] [--write]
-                   hermitcrab groups export NAME BUNDLE [--source DIR]
-                   hermitcrab groups import|update BUNDLE [--source DIR] [--as NAME] [--confirm HASH]
-                                    [--replace-assets (update only)]
-                   hermitcrab tasks [list] [--source DIR] [--profile NAME]
-                   hermitcrab tasks tick|untick manual.ID|wishes.ID [--source DIR]
-                   hermitcrab profile-lock [--source DIR] [--update] [--accept HASH]
-                   hermitcrab prompt [--verbose]                (prints an audit prompt for an agent)
-                   hermitcrab fix (ID... | --all) [--source DIR] [--dry-run] [--yes]
-                   hermitcrab exclude (check | add | remove) FOLDER... [--backup | --search]   (macOS; Windows: --search only)
-                   hermitcrab exclude list [--backup | --search] [--all]
-                   hermitcrab reset [--yes [--discard-changes]]   (start over: this computer back to the first run)
-                   hermitcrab info
-                   hermitcrab --version
-                   hermitcrab validate [path/to/hermitcrab.yaml]
-
-            preview shows a profile from hermitcrab.yaml without changing this machine. See preview --help.
-            --1password guides interactive 1Password setup before loading the repo (macOS and Windows, without --yes).
-            Verbose JSON can include sensitive file diffs, check commands and output.
-            status exits 0 when nothing needs fixing, 1 when something is drifted, missing or couldn't be
-            checked, and 2 when the spec repo can't be loaded. setup exits 0 when everything is set up but
-            manual steps, items for other machines, and items that wait on an administrator (which its summary
-            names, with the commands to run), 1 when something else is left, and 2 when the repo can't be got.
-            reset deletes chezmoi's source (the local repo), its config file and state, its cache, and HermitCrab's
-            cache and preferences, after showing each path and asking (No by default). It keeps everything else in
-            chezmoi's config folder, the keys chezmoi's config names, installed apps, the dotfiles in your home folder,
-            and what's saved for undoing settings, and touches nothing on GitHub. It asks the remote whether it still
-            has every commit here; with work in the local repo that may exist nowhere else, or a remote that can't
-            confirm it, you type the word reset, and --yes refuses unless --discard-changes is given too. It exits
-            0 when done or there's nothing to clear, and 1 when it stopped, was refused or didn't finish.
-            """);
-        return 2;
 }

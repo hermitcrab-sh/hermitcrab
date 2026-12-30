@@ -85,6 +85,8 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
     /// <summary>The last apply's outcome, for whoever shows the status screen next.</summary>
     public MachineSetupOutcome? Outcome { get; private set; }
 
+    public string? AppliedProfile { get; private set; }
+
     public string? CleanupSummary { get; private set; }
 
     /// <summary>Whether to keep the setup on GitHub, asked on a machine with no spec repo yet (<see cref="GitHubAsync"/>).
@@ -97,6 +99,11 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
     /// <summary>Every step, in order. Returns one of the exit codes.</summary>
     public async Task<int> RunAsync(SetupOptions options, CancellationToken ct = default)
     {
+        if (options.Source is { } explicitSource && await IsComposedAsync(explicitSource, ct).ConfigureAwait(false))
+        {
+            return await LoadMachineAsync(explicitSource, options, ct).ConfigureAwait(false);
+        }
+
         if (options.OnePassword && options.Yes)
         {
             host.Say("1Password needs your approval. Run setup with --1password without --yes.");
@@ -428,6 +435,11 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
     /// plan, ask once, apply everything with the terminal, and check again. Returns one of the exit codes.</summary>
     public async Task<int> MachineAsync(string source, SetupOptions options, CancellationToken ct = default)
     {
+        if (await IsComposedAsync(source, ct).ConfigureAwait(false))
+        {
+            return await LoadMachineAsync(source, options, ct).ConfigureAwait(false);
+        }
+
         if (CanGuide(await transport.DescribeAsync(ct).ConfigureAwait(false), options)
             && await OnePassword.UsedAsync(transport, source, ct).ConfigureAwait(false)
             && !await SetUpOnePasswordAsync(ct).ConfigureAwait(false))
@@ -438,9 +450,16 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
         return await LoadMachineAsync(source, options, ct).ConfigureAwait(false);
     }
 
+    private async Task<bool> IsComposedAsync(string source, CancellationToken ct)
+    {
+        var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
+        var path = BackendResults.Combine(source, SpecLoader.FileName, target);
+        return await transport.ReadFileAsync(path, ct).ConfigureAwait(false) is { } yaml && ProfileComposer.IsComposition(yaml);
+    }
+
     private async Task<int> LoadMachineAsync(string source, SetupOptions options, CancellationToken ct)
     {
-        var load = await Workspace.LoadAsync(transport, source, ct).ConfigureAwait(false);
+        var load = await Workspace.LoadAsync(transport, source, ct, allowComposition: true).ConfigureAwait(false);
         foreach (var diagnostic in load.Diagnostics)
         {
             host.Say(diagnostic.Location is null ? diagnostic.ToString() : $"{load.Source}:{diagnostic}");
@@ -454,6 +473,37 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
     {
         var target = workspace.Context.Target;
         var source = workspace.Context.SourceDirectory;
+
+        if (workspace.Composition is { } profile)
+        {
+            if (options.Profile is { } requested && profile.Profile != requested || options.Repo is not null ||
+                options.ManageShellProfile || options.OnePassword)
+            {
+                host.Say($"Active profile: {profile.Profile}. Use assign to switch first. Clone and shell or sign-in changes are separate.");
+                return NoRepo;
+            }
+
+            AppliedProfile = profile.Profile;
+            foreach (var line in profile.Details)
+            {
+                host.Say(Processes.ToolText.Clean(line));
+            }
+            if (!options.Yes && !host.Confirm($"Check {profile.Profile} now, including its check commands? Apply is separate."))
+            {
+                host.Say("Nothing changed.");
+                return Left;
+            }
+
+            try
+            {
+                return await workspace.InSourceAsync(staged => ApplyMachineAsync(staged, options, null, ct), ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException)
+            {
+                host.Say(Processes.ToolText.Clean(ex.Message));
+                return Left;
+            }
+        }
 
         // Homebrew on Linux only when the Brewfile has something for it, which only the repo says. Without it the Brewfile's
         // packages are left, and the check says why.
@@ -487,10 +537,20 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
         }
 
         var shell = await ShellAsync(workspace, source, options, ct).ConfigureAwait(false);
+        return await ApplyMachineAsync(workspace, options, shell, ct).ConfigureAwait(false);
+    }
+
+    private async Task<int> ApplyMachineAsync(Workspace workspace, SetupOptions options,
+        (string Note, ShellPlan Plan)? shell, CancellationToken ct)
+    {
 
         host.Say("");
-        host.Say("== Setting up this machine");
+        host.Say(workspace.IsStaged ? $"== Setting up profile {workspace.Profile}" : "== Setting up this machine");
         var plan = await MachineSetup.PlanAsync(workspace, ct).ConfigureAwait(false);
+        if (workspace.Composition is { } current)
+        {
+            await current.RequireCurrentAsync(ct).ConfigureAwait(false);
+        }
         host.Say(Counts(plan.Before));
         foreach (var action in plan.Fix.Actions)
         {
@@ -500,6 +560,25 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
         foreach (var refused in plan.Fix.Refused)
         {
             host.Say($"  {refused.Id}: {refused.Summary}");
+        }
+
+        if (workspace.IsStaged)
+        {
+            if (ProfileProvisioning.Blocked(plan) is { } problem)
+            {
+                host.Say(problem);
+                return Left;
+            }
+            foreach (var folder in plan.Before.Where(r => r.Item.Kind == ItemKind.Folder && r.State.IsFixable() &&
+                r.Item.Item.Folder != Folders.WindowsFolders.Dropbox))
+            {
+                host.Say($"{folder.Id}: {folder.Summary}");
+                if (!host.HasTerminal || !host.Confirm($"Approve this folder move to {folder.Item.Item.Path}?"))
+                {
+                    host.Say("Folder moves require separate approval. Nothing was applied.");
+                    return Left;
+                }
+            }
         }
 
         var code = Left;
@@ -602,6 +681,12 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
         if (shell is var (note, lines))
         {
             SayWithLines($"  shell: {note}", lines);
+        }
+
+        if (workspace.IsStaged)
+        {
+            host.Say($"Profile {workspace.Profile}: {(code == Done ? "finished" : "incomplete")}");
+            return code;
         }
 
         if (code == Done)

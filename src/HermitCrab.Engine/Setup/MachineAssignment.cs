@@ -54,8 +54,15 @@ public static partial class MachineAssignment
     public static async Task<AssignedProfile> ReadAsync(ITransport transport, string source, CancellationToken ct = default) =>
         (await PlanAsync(transport, source, ct: ct).ConfigureAwait(false)).Current;
 
-    public static async Task<AssignmentPlan> PlanAsync(ITransport transport, string source, string? profile = null,
-        IReadOnlyList<string>? excludes = null, string? overrides = null, CancellationToken ct = default)
+    public static async Task<AssignedProfile> ReadSnapshotAsync(ITransport transport, string source, string yaml, CancellationToken ct = default) =>
+        (await BuildAsync(transport, source, null, null, null, yaml, ct).ConfigureAwait(false)).Current;
+
+    public static Task<AssignmentPlan> PlanAsync(ITransport transport, string source, string? profile = null,
+        IReadOnlyList<string>? excludes = null, string? overrides = null, CancellationToken ct = default) =>
+        BuildAsync(transport, source, profile, excludes, overrides, null, ct);
+
+    private static async Task<AssignmentPlan> BuildAsync(ITransport transport, string source, string? profile,
+        IReadOnlyList<string>? excludes, string? overrides, string? snapshot, CancellationToken ct)
     {
         var empty = new AssignedProfile(null, [], "{}", null, null);
         try
@@ -70,6 +77,12 @@ public static partial class MachineAssignment
             string At(string root, string name) => BackendResults.Combine(root, name, target);
             var home = target.HomeDirectory;
             var config = At(home, ".config");
+            if (transport is LocalTransport && Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } xdg &&
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(xdg)) != config)
+            {
+                throw new InvalidDataException("Machine assignment requires the default chezmoi configuration directory. Check XDG_CONFIG_HOME.");
+            }
+
             var directory = At(config, "chezmoi");
             var path = At(directory, "chezmoi.toml");
             var spec = At(source, SpecLoader.FileName);
@@ -104,9 +117,12 @@ public static partial class MachineAssignment
                 }
             }
 
-            var yaml = await transport.ReadFileAsync(spec, ct).ConfigureAwait(false)
+            var yaml = snapshot ?? (transport is LocalTransport
+                ? await ProfileEditor.ReadSourceAsync(transport, source, target.Os, ct).ConfigureAwait(false)
+                : await transport.ReadFileAsync(spec, ct).ConfigureAwait(false))
                 ?? throw new InvalidDataException($"No {SpecLoader.FileName} at {source}.");
-            var before = await transport.ReadFileAsync(path, ct).ConfigureAwait(false);
+            var before = await transport.GetPathKindAsync(path, ct).ConfigureAwait(false) == PathKind.None
+                ? null : await transport.ReadFileAsync(path, ct).ConfigureAwait(false);
             var data = new Config(before ?? "");
             var saved = data.Value(Profiles.DataKey);
             var local = data.Value(LocalKey);
@@ -152,7 +168,7 @@ public static partial class MachineAssignment
                 Source = source, Yaml = yaml, ConfigPath = path, Before = before, After = after,
             };
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or FormatException or NotSupportedException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or FormatException or NotSupportedException or InvalidOperationException)
         {
             var error = empty with { Problem = ex.Message };
             return new(error, error, "", []);
@@ -179,12 +195,51 @@ public static partial class MachineAssignment
             ct.ThrowIfCancellationRequested();
             if (current.Before != current.After)
             {
-                await transport.WriteFileAsync(current.ConfigPath, current.After, ct).ConfigureAwait(false);
+                if (transport is LocalTransport && !OperatingSystem.IsWindows())
+                {
+                    await WritePrivateConfigAsync(transport, current, ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    await transport.WriteFileAsync(current.ConfigPath, current.After, ct).ConfigureAwait(false);
+                }
             }
         }
         finally
         {
             Gate.Release();
+        }
+    }
+
+    // The config may contain secrets. A normal temp-file swap could make it world-readable.
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    private static async Task WritePrivateConfigAsync(ITransport transport, AssignmentPlan plan, CancellationToken ct)
+    {
+        var path = plan.ConfigPath;
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temp = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await using (var stream = new FileStream(temp, new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew, Access = FileAccess.Write,
+                UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+            }))
+            {
+                await stream.WriteAsync(Encoding.UTF8.GetBytes(plan.After), ct).ConfigureAwait(false);
+            }
+
+            if (await transport.GetPathKindAsync(path, ct).ConfigureAwait(false) is PathKind.Link or PathKind.Directory ||
+                await transport.ReadFileAsync(path, ct).ConfigureAwait(false) != plan.Before)
+            {
+                throw new InvalidDataException("The machine config changed. Review the selection again.");
+            }
+            ct.ThrowIfCancellationRequested();
+            File.Move(temp, path, overwrite: plan.Before is not null);
+        }
+        finally
+        {
+            File.Delete(temp);
         }
     }
 

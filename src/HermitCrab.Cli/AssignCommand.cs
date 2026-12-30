@@ -67,18 +67,19 @@ internal static class AssignCommand
                 return 2;
             }
 
-            foreach (var line in plan.Describe())
+            var reviewed = await ProfileProvisioning.ReviewAsync(transport, plan);
+            foreach (var line in reviewed.Details)
             {
                 Console.WriteLine(ToolText.Clean(line));
             }
 
             if (save is null)
             {
-                Console.WriteLine($"Repeat with --save {plan.Review} to assign. Nothing changed.");
+                Console.WriteLine($"Repeat with --save {reviewed.Review} to assign. Nothing changed.");
                 return 0;
             }
 
-            await MachineAssignment.SaveAsync(transport, plan, save);
+            await reviewed.SaveAsync(save);
             Console.WriteLine($"Assigned {plan.Selection.Profile}. Run status to check or setup to apply this profile.");
             return 0;
         }
