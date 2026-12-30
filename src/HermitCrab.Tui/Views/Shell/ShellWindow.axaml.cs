@@ -783,7 +783,7 @@ public sealed partial class ShellWindow : Window
     {
         if (_preview is { } preview)
         {
-            if (key.Char == 'q' || key is { Ctrl: true, Char: 'c' })
+            if (key is { Ctrl: false, Char: 'q' } or { Ctrl: true, Char: 'c' })
             {
                 Close();
             }

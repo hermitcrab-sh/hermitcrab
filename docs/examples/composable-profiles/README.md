@@ -19,7 +19,9 @@ HC checks for one installer per runtime after exclusions and overrides. With mis
 or fnm, a single version is the default. For multiple versions of the same runtime,
 mark exactly one `default: true`. Omit `default` entirely for `official`.
 
-HC checks the combined profile after exclusions and overrides. On macOS and Linux,
+HC checks the combined profile after exclusions and overrides. The system Go
+installation takes a single release line (`"1.27"`) or exact version (`1.27.1`).
+Use mise to select several Go versions. On macOS and Linux,
 choose at most one official Rust version across all groups. Windows supports only
 `stable` with the official installer. Use mise for multiple Rust versions.
 

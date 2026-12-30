@@ -87,7 +87,7 @@ public static class ProfileComposer
                 continue;
             }
 
-            var sources = requests[key].ToList();
+            var sources = requests[key].DistinctBy(x => x.Group, StringComparer.Ordinal).ToList();
             if (replacement is null && sources.Select(x => x.Item.Choice).Distinct().Skip(1).Any())
             {
                 var choices = string.Join(", ", sources.Select(x => $"{x.Group} ({x.Item.Location}) = {x.Item.Choice.Display}"));
@@ -121,7 +121,7 @@ public static class ProfileComposer
             }
 
             items.Add(new ProfileEntry(key, effective.Kind, effective.Choice.Display,
-                [.. sources.Select(x => x.Group).Distinct(StringComparer.Ordinal)], explanation) { Locations = locations });
+                [.. sources.Select(x => x.Group)], explanation) { Locations = locations });
         }
 
         CheckToolchains(spec, tools, items);
@@ -150,10 +150,10 @@ public static class ProfileComposer
                 spec.Error($"Duplicate installation under different IDs: {ids}.", duplicate.First().Location);
             }
 
-            if (runtime.Key == "rust" && via == ToolchainInstaller.Official && versions.Count > 1)
+            if (runtime.Key is "rust" or "go" && via == ToolchainInstaller.Official && versions.Count > 1)
             {
                 var ids = string.Join(", ", runtime.Select(t => t.Description));
-                spec.Error($"Only one official Rust version can be selected. Exclude or override one of these entries: {ids}.", first.Location);
+                spec.Error($"Only one official {RuntimeCatalog.Find(runtime.Key)!.Name} version can be selected. Exclude or override one of these entries: {ids}.", first.Location);
             }
 
             if (via == ToolchainInstaller.Official || versions.Count != runtime.Count())

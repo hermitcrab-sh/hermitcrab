@@ -146,6 +146,36 @@ public sealed class ProfileComposerTests
     }
 
     [TestMethod]
+    public void Typed_choices_merge_by_value_but_strings_and_distinct_large_numbers_stay_distinct()
+    {
+        const string yaml = """
+            groups:
+              a:
+                settings:
+                  windows: { enabled: true, hidden: FALSE, size: 2, ratio: -0.25, count: 9007199254740992 }
+              b:
+                settings:
+                  windows: { enabled: True, hidden: false, size: 2.0, ratio: -25e-2, count: 9007199254740993 }
+              text:
+                settings:
+                  windows: { enabled: "True", size: "2.0" }
+            profiles:
+              together: { includes: [b, a] }
+              strings: { includes: [b, text] }
+            """;
+        var together = Preview(yaml);
+        together.Diagnostics.Should().ContainSingle().Which.Message.Should().Contain("count");
+        together.Items.Should().HaveCount(4).And.OnlyContain(i => i.Groups.Count == 2);
+        Item(together, "settings.windows.enabled").Value.Should().Be("true");
+        Item(together, "settings.windows.size").Value.Should().Be("2");
+        Item(together, "settings.windows.ratio").Value.Should().Be("-0.25");
+        var strings = Preview(yaml, "strings");
+        strings.Diagnostics.Should().HaveCount(2);
+        strings.Diagnostics.Should().Contain(d => d.Message.Contains("\"True\""));
+        strings.Diagnostics.Should().Contain(d => d.Message.Contains("\"2.0\""));
+    }
+
+    [TestMethod]
     public void Settings_are_typed_OS_scoped_and_can_be_overridden_one_profile_at_a_time()
     {
         const string yaml = """
@@ -329,6 +359,37 @@ public sealed class ProfileComposerTests
         invalid.Diagnostics.Should().Contain(d => d.Message.Contains("toolchains.py-313") && d.Message.Contains("python versions"));
     }
 
+    [TestMethod]
+    public void Official_Go_requires_one_system_version_after_profile_exceptions_but_mise_allows_several()
+    {
+        const string yaml = """
+            groups:
+              base: { toolchains: { go: { version: "1.26", via: official } } }
+              dev: { toolchains: { go-next: { runtime: go, version: 1.27.1, via: official } } }
+            profiles:
+              both: { includes: [dev, base] }
+              reversed: { includes: [base, dev] }
+              exclude: { includes: [base, dev], excludes: [toolchains.go] }
+              managed:
+                includes: [base, dev]
+                overrides:
+                  toolchains:
+                    go: { version: "1.26", via: mise }
+                    go-next: { runtime: go, version: latest, via: mise, default: true }
+            """;
+        var both = Preview(yaml);
+        both.Diagnostics.Should().ContainSingle().Which.Message.Should().Contain("one official Go")
+            .And.Contain("toolchains.go ").And.Contain("toolchains.go-next").And.Contain("base (2:").And.Contain("dev (3:");
+        Preview(yaml, "reversed").Diagnostics.Should().Equal(both.Diagnostics);
+        var excluded = Preview(yaml, "exclude");
+        excluded.Diagnostics.Should().BeEmpty();
+        excluded.Items.Should().ContainSingle().Which.Value.Should().Contain("1.27.1");
+        var managed = Preview(yaml, "managed");
+        managed.Diagnostics.Should().BeEmpty();
+        managed.Items.Should().HaveCount(2);
+        Item(managed, "toolchains.go-next").Value.Should().Contain("latest via mise (default)");
+    }
+
     private const string OfficialRust = """
         groups:
           base: { toolchains: { rust: { version: stable, via: official } } }
@@ -446,6 +507,10 @@ public sealed class ProfileComposerTests
         ProfileComposer.IsComposition(yaml).Should().Be(expected);
 
     [TestMethod]
+    [DataRow("go: { version: latest, via: official }")]
+    [DataRow("go-next: { runtime: go, version: '1.27.1.2', via: official }")]
+    [DataRow("python: { version: '3.14; rm x', via: mise }")]
+    [DataRow("rust: { version: '-nightly', via: official }")]
     [DataRow("node: { version: 24, via: fnm }")]
     [DataRow("python: { version: 3.14, via: mise }")]
     [DataRow("node: { runtime: go, version: '22', via: fnm }")]

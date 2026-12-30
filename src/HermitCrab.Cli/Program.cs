@@ -1,5 +1,6 @@
 using HermitCrab.Cli;
 using HermitCrab.Engine.Library.Updates;
+using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
 using HermitCrab.Tui;
@@ -16,15 +17,33 @@ if (args is ["preview", .. var previewArgs])
 }
 
 var transport = new LocalTransport();
+// Both the terminal host and its TUI child reach this point before preferences or library updates.
+var composition = false;
+if (args is ["--source", var directory])
+{
+    try
+    {
+        var yaml = await transport.ReadFileAsync(Path.Combine(directory, SpecLoader.FileName));
+        composition = yaml is not null && ProfileComposer.IsComposition(yaml);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+    {
+        Console.Error.WriteLine(ToolText.Line($"Cannot read {SpecLoader.FileName} in {directory}: {ex.Message}"));
+        return 2;
+    }
+}
 
 // Library updates, before anything reads the library: for the remaining commands and the TUI. A command reports on
 // stderr, out of the way of output a script reads. With no command, the TUI child writes it in its Log, and the TUI's
 // host only while its child isn't running (TuiCommand): a line from a check finishing late would land on top of a TUI.
-var (libraryUpdatesOn, libraryUpdatesNote) = HermitCrabPreferences.PeekLibraryUpdates();
-var libraryUpdates = LibraryUpdater.Start(libraryUpdatesOn, libraryUpdatesNote);
-if (args is not ([] or ["--source", _]))
+if (!composition)
 {
-    libraryUpdates.Report(note => Console.Error.WriteLine(note));
+    var (libraryUpdatesOn, libraryUpdatesNote) = HermitCrabPreferences.PeekLibraryUpdates();
+    var libraryUpdates = LibraryUpdater.Start(libraryUpdatesOn, libraryUpdatesNote);
+    if (args is not ([] or ["--source", _]))
+    {
+        libraryUpdates.Report(note => Console.Error.WriteLine(note));
+    }
 }
 
 // On Windows, typed answers shown and ended by Enter in this console before anything asks in it: an earlier TUI, an
@@ -44,7 +63,7 @@ switch (args)
 
     // No command opens the TUI, but only in a terminal: piped or scripted, a full-screen app would sit waiting.
     case [] or ["--source", _] when !Console.IsInputRedirected && !Console.IsOutputRedirected:
-        return await TuiCommand.RunAsync(transport, args is [_, var source] ? source : null);
+        return await TuiCommand.RunAsync(transport, args is [_, var source] ? source : null, composition);
 
     // What the TUI runs in its terminal pane: one handoff request, run as the host would run it (PaneCommand). Not for
     // people, so not in the usage.

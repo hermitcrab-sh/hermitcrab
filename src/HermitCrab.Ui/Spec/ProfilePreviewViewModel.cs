@@ -155,6 +155,11 @@ public sealed partial class ProfilePreviewViewModel : ObservableObject, ISpecHos
     /// <summary>False hands navigation to the focused scroller or file tree. There are no write commands.</summary>
     public bool HandleKey(KeyPress key)
     {
+        if (key.Ctrl)
+        {
+            return false;
+        }
+
         switch (key.Char)
         {
             case '[': View = (ShellView)(((int)View + 3) % 4); return true;
@@ -224,7 +229,7 @@ public sealed partial class ProfilePreviewViewModel : ObservableObject, ISpecHos
             case { Key: KeyName.Escape } when !InDetails: Open(SpecSection.Profiles); break;
             case { Key: KeyName.Escape } or { Char: '1' }: InDetails = false; break;
             default:
-                if (InDetails)
+                if (InDetails || Preview.Groups.Count == 0)
                 {
                     return false;
                 }

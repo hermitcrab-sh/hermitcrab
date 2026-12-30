@@ -5,7 +5,14 @@ set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+socket="$work/preview.sock"
+cleanup() {
+  if [[ -S "$socket" ]]; then
+    tmux -S "$socket" kill-session -t hc-preview 2>/dev/null || true
+  fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
 dotnet build "$repo/src/HermitCrab.Cli" -v q -nologo > "$work/build.log" 2>&1 || { cat "$work/build.log"; exit 1; }
 hc="$repo/src/HermitCrab.Cli/bin/Debug/net10.0/hermitcrab.dll"
 
@@ -85,6 +92,53 @@ grep -Fq 'settings.macos.show-hidden-files' "$work/out" || fail "example macOS s
 if grep -Eq 'folders\.|settings\.windows\.|company VPN' "$work/out"; then fail "example personal leakage"; fi
 diff -ru "$work/example-before" "$example"
 [[ -z "$(ls -A "$work/home")" ]] || fail "preview wrote to the temporary home"
+
+# YAML can contain real terminal controls and embedded line breaks after decoding.
+mkdir "$work/untrusted"
+cat > "$work/untrusted/hermitcrab.yaml" <<'YAML'
+groups:
+  "base\e[2K\nname":
+    manual:
+      "task\e[2K\nid": "first\e]52;c;ZXZpbA==\a\nsecond"
+profiles:
+  "demo\e[2K\nname":
+    includes: ["base\e[2K\nname", "missing\e[2K\nname"]
+    overrides:
+      manual:
+        "task\e[2K\nid": "café\e[2K\r\nlast"
+YAML
+preview 1 --source "$work/untrusted" --os windows
+if LC_ALL=C grep -q '[[:cntrl:]]' "$work/out" "$work/err"; then fail "terminal control in preview"; fi
+grep -Fq 'Profile: demo name' "$work/out" || fail "profile line"
+grep -Fq 'manual.task id (Manual): café last' "$work/out" || fail "item line"
+grep -Fq 'base name = first second' "$work/out" || fail "override line"
+grep -Fq 'missing name' "$work/err" || fail "diagnostic line"
+[[ $(wc -l < "$work/err") -eq 1 ]] || fail "injected diagnostic line"
+
+# Exercise the host before the child window opens, without real setup tools or preferences.
+if command -v tmux >/dev/null; then
+  mkdir "$work/bin" "$work/tui-home"
+  for tool in git chezmoi gh brew; do
+    printf '%s\n' '#!/bin/sh' 'echo "$0" >> "$HOME/probes"' 'exit 1' > "$work/bin/$tool"
+    chmod +x "$work/bin/$tool"
+  done
+  tmux -S "$socket" -f /dev/null new-session -d -s hc-preview -x 150 -y 36 \
+    env HOME="$work/tui-home" HERMITCRAB_PREFS_DIR="$work/tui-home/prefs" PATH="$work/bin:$PATH" \
+    dotnet "$hc" --source "$example"
+  for ((i=0; i<100; i++)); do
+    tmux -S "$socket" capture-pane -p -t hc-preview > "$work/out" || fail "preview exited before drawing"
+    if grep -Fq 'Preview · personal' "$work/out"; then break; fi
+    [[ ! -e "$work/tui-home/probes" ]] || fail "preview probed setup tools"
+    sleep 0.1
+  done
+  grep -Fq 'Preview · personal' "$work/out" || fail "explicit source did not open preview directly"
+  [[ ! -e "$work/tui-home/probes" && ! -e "$work/tui-home/prefs" ]] || fail "setup or preferences ran"
+  tmux -S "$socket" kill-session -t hc-preview
+  diff -ru "$work/example-before" "$example"
+  echo "ok    explicit composition skipped setup"
+else
+  echo "SKIP: tmux unavailable for the interactive startup check"
+fi
 
 preview 0 --help
 grep -Fq 'usage: hermitcrab preview' "$work/out" || fail "help"

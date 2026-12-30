@@ -90,7 +90,7 @@
               "examples": [{ "version": "10", "via": "official" }]
             },
             "go": {
-              "description": "Go version and installer.",
+              "description": "Choose one official Go release line (1.27) or exact version (1.27.1) per profile, or use mise for multiple versions.",
               "allOf": [{ "$ref": "#/definitions/toolchain" }],
               "properties": { "runtime": { "const": "go" } }
             },
@@ -210,7 +210,7 @@
     "version": {
       "description": "Use a string such as 3.14.1. Quote numeric versions like \"24\" or \"10\".",
       "type": "string",
-      "pattern": "\\S",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
       "examples": ["24", "3.14", "10"]
     },
     "defaultVersion": {

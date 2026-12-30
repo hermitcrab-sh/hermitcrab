@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using HermitCrab.Engine.Folders;
 using HermitCrab.Engine.Fonts;
 using HermitCrab.Engine.Toolchains;
@@ -246,6 +247,19 @@ internal sealed class ProfileParser
             return null;
         }
 
+        // Match the toolchain spelling accepted by SpecLoader without loading a machine spec.
+        if (!Regex.IsMatch(value, @"^[A-Za-z0-9][A-Za-z0-9._-]*\z"))
+        {
+            Error($"Invalid version for {id}. Use letters, digits, dots, dashes and underscores.", At(version.Start));
+            return null;
+        }
+
+        if (runtime.Id == "go" && installer == "official" && !Regex.IsMatch(value, @"^[0-9]+\.[0-9]+(\.[0-9]+)?\z"))
+        {
+            Error($"Official Go needs a release line or exact version for {id}, such as \"1.27\" or \"1.27.1\".", At(version.Start));
+            return null;
+        }
+
         var isDefault = false;
         if (fields.TryGetValue("default", out var flag))
         {
@@ -297,7 +311,13 @@ internal sealed class ProfileParser
             else if (Text(value, key, allowChoice: true) is { } choice)
             {
                 var type = IsPlain(value) ? ScalarTypeOf(choice) : ScalarType.String;
-                entries.Add(new(key, ItemKind.Setting, new SettingChoice(choice, type), at, os));
+                var normalized = type switch
+                {
+                    ScalarType.Boolean => choice.ToLowerInvariant(),
+                    ScalarType.Number => NormalizeNumber(choice),
+                    _ => choice,
+                };
+                entries.Add(new(key, ItemKind.Setting, new SettingChoice(normalized, type), at, os));
             }
         }
     }
@@ -363,6 +383,52 @@ internal sealed class ProfileParser
                 yield return (id, At(item.Start));
             }
         }
+    }
+
+    // Keep precision for IDs and sizes that exceed the range of floating-point integers.
+    private static string NormalizeNumber(string value)
+    {
+        var e = value.IndexOfAny(['e', 'E']);
+        var mantissa = e < 0 ? value : value[..e];
+        long exponent = 0;
+        if (e >= 0)
+        {
+            if (!int.TryParse(value.AsSpan(e + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out var power))
+            {
+                return value;
+            }
+
+            exponent = power;
+        }
+
+        var point = mantissa.IndexOf('.');
+        if (point >= 0)
+        {
+            exponent -= mantissa.Length - point - 1;
+            mantissa = mantissa.Remove(point, 1);
+        }
+
+        var digits = mantissa.TrimStart('+', '-').TrimStart('0');
+        if (digits.Length == 0)
+        {
+            return "0";
+        }
+
+        var significant = digits.TrimEnd('0');
+        exponent += digits.Length - significant.Length;
+        var sign = value.StartsWith('-') ? "-" : "";
+        if (exponent is >= 0 and <= 20)
+        {
+            return sign + significant + new string('0', (int)exponent);
+        }
+
+        if (exponent is < 0 and >= -20)
+        {
+            digits = significant.PadLeft(1 - (int)exponent, '0');
+            return sign + digits.Insert(digits.Length + (int)exponent, ".");
+        }
+
+        return $"{sign}{significant}e{exponent.ToString(CultureInfo.InvariantCulture)}";
     }
 
     private static bool IsPlain(YamlNode node) =>

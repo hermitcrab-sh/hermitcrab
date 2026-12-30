@@ -1,3 +1,4 @@
+using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Toolchains;
 using HermitCrab.Engine.Transport;
@@ -75,7 +76,7 @@ internal static class PreviewCommand
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            Console.Error.WriteLine($"Cannot read {path}: {ex.Message}");
+            Error($"Cannot read {path}: {ex.Message}");
             return 2;
         }
 
@@ -84,31 +85,35 @@ internal static class PreviewCommand
         var preview = ProfileComposer.Preview(yaml, profile, target);
         foreach (var diagnostic in preview.Diagnostics)
         {
-            Console.Error.WriteLine($"{path}:{diagnostic}");
+            Error($"{path}:{diagnostic}");
         }
 
         if (preview.SelectedProfile is { } name && preview.Profiles.TryGetValue(name, out var groups))
         {
-            Console.WriteLine($"Profile: {name} ({RuntimeCatalog.OsName(target)})");
-            Console.WriteLine($"Included groups: {Names(groups)}");
-            Console.WriteLine($"Effective items ({preview.Items.Count}):");
+            Output($"Profile: {name} ({RuntimeCatalog.OsName(target)})");
+            Output($"Included groups: {Names(groups)}");
+            Output($"Effective items ({preview.Items.Count}):");
             foreach (var item in preview.Items)
             {
-                Console.WriteLine($"  {item.Key} ({item.Kind}): {item.Value}");
+                Output($"  {item.Key} ({item.Kind}): {item.Value}");
                 if (item.Groups.Count > 0)
                 {
                     var declarations = item.Override is null ? item.Locations : item.Locations.SkipLast(1);
-                    Console.WriteLine($"    From: {Names(item.Groups)} ({string.Join(", ", declarations.Select(At))})");
+                    Output($"    From: {Names(item.Groups)} ({string.Join(", ", declarations.Select(At))})");
                 }
 
                 if (item.Override is { } explanation)
                 {
-                    Console.WriteLine($"    Override: {explanation} ({At(item.Locations[^1])})");
+                    Output($"    Override: {explanation} ({At(item.Locations[^1])})");
                 }
             }
         }
 
         return preview.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error) ? 1 : 0;
+
+        static void Output(string line) => Console.WriteLine(ToolText.Printable(line).Replace('\n', ' '));
+
+        static void Error(string line) => Console.Error.WriteLine(ToolText.Printable(line).Replace('\n', ' '));
 
         static string Names(IReadOnlyList<string> groups) => groups.Count == 0 ? "(none)" : string.Join(", ", groups);
 
@@ -116,7 +121,7 @@ internal static class PreviewCommand
 
         static int Fail(string message)
         {
-            Console.Error.WriteLine(message);
+            Error(message);
             Console.Error.WriteLine(Usage);
             return 2;
         }

@@ -35,6 +35,55 @@ public sealed class ProfilePreviewViewModelTests
         """;
 
     [TestMethod]
+    public void Repeated_list_items_keep_each_groups_own_location_and_the_override_last()
+    {
+        const string yaml = """
+            groups:
+              a: { cli: [git, git] }
+              b: { cli: [git] }
+            profiles:
+              p: { includes: [b, a], overrides: { cli: [git] } }
+            """;
+        var model = new ProfilePreviewViewModel("/repo", yaml, new FakeTransport().Target);
+        var entry = model.Entries.Should().ContainSingle().Which;
+        entry.Groups.Should().Equal("a", "b");
+        entry.Locations.Select(l => l.Line).Should().Equal(2, 3, 5);
+        var lines = model.Details().Select(l => l.Text);
+        lines.Should().Contain("From a · hermitcrab.yaml:2:14").And.Contain("From b · hermitcrab.yaml:3:14");
+    }
+
+    [TestMethod]
+    public void Ctrl_shortcuts_do_not_navigate_the_preview()
+    {
+        var model = new ProfilePreviewViewModel("/repo", Yaml, new FakeTransport().Target);
+        foreach (var key in "lofg")
+        {
+            model.HandleKey(KeyPress.CtrlOf(key)).Should().BeFalse();
+            model.Preview.SelectedProfile.Should().Be("personal");
+            model.Os.Should().Be(TargetOs.MacOS);
+            model.Section.Should().Be(SpecSection.Profiles);
+        }
+    }
+
+    [TestMethod]
+    public void Without_groups_navigation_goes_directly_to_the_details_scroller()
+    {
+        const string yaml = """
+            groups: {}
+            profiles: { p: { includes: [], overrides: { cli: [git] } } }
+            """;
+        var model = new ProfilePreviewViewModel("/repo", yaml, new FakeTransport().Target);
+        model.Entries.Should().ContainSingle();
+        foreach (var key in new[] { KeyName.Up, KeyName.Down, KeyName.PageUp, KeyName.PageDown, KeyName.Home, KeyName.End })
+        {
+            model.HandleKey(KeyPress.Named(key)).Should().BeFalse();
+        }
+
+        model.HandleKey(KeyPress.Of('o')).Should().BeTrue();
+        model.Os.Should().Be(TargetOs.Windows);
+    }
+
+    [TestMethod]
     public void Browsing_changes_only_the_preview_and_explains_the_override()
     {
         var model = new ProfilePreviewViewModel("/repo", Yaml, new FakeTransport().Target);
