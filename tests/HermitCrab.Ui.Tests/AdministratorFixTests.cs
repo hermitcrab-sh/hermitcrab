@@ -8,36 +8,29 @@ using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Tests;
 using HermitCrab.Engine.Transport;
-using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Ui.Tests;
 
 /// <summary>
-/// A built-in administrator setting on a Windows desktop, through <c>f</c>: the same question the Enter menu's apply
-/// opens, then Windows' approval and reg.exe (a fake registry), then a check, each shown on the item. Its check is the
+/// Built-in administrator settings on a fake Windows desktop. Each check is the
 /// real one, run through the fake transport against the fake registry, so a value Windows kept checks ok and one it
 /// refused stays drifted. Whatever happens, the item is checked again, and how it went stays on it until its next check.
 /// </summary>
 [TestClass]
 public sealed class AdministratorFixTests
 {
-    private static readonly KeyPress Enter = KeyPress.Named(KeyName.Enter);
-
-    private sealed record Rig(ShellViewModel Shell, StatusViewModel Status, FakeTransport Transport, FakeMachineRegistry Registry)
+    private sealed record Rig(StatusViewModel Status, FakeTransport Transport, FakeMachineRegistry Registry)
     {
         public ItemViewModel Item(string id = "widgets") => Status.Find(id)!;
 
         public int Checks(string id = "widgets") =>
             Transport.Calls.Count(c => c.Arguments.LastOrDefault() == Item(id).Item.Item.Check);
 
-        public async Task Press(params KeyPress[] keys)
-        {
-            foreach (var key in keys)
-            {
-                await Shell.HandleKeyAsync(key);
-            }
-        }
+        public Task<MachineSettingPlan> Plan() =>
+            MachineSetting.PlanAsync(Transport, Transport.Target, Status.SelectedItem!.Item.Item, false, Registry);
+
+        public async Task Fix() => await Status.FixAsAdministratorAsync(Status.SelectedItem!, (await Plan()).Execute!);
     }
 
     private static Tweak Choice(string id) => TweakCatalog.LibraryFor(TargetOs.Windows).Single(t => t.Id == id);
@@ -70,13 +63,9 @@ public sealed class AdministratorFixTests
         var context = new CheckContext(transport, transport.Target, "/repo", new FleetState(transport.Target.Hostname));
         var workspace = new Workspace(context, items, [], checker: new Checker([new SettingBackend()]));
         var status = new StatusViewModel(workspace, ImmediateDispatcher.Instance, new StatusRig.ManualClock(StatusRig.Noon));
-        var shell = new ShellViewModel(status, () => { })
-        {
-            PlanMachineSetting = (item, undo) => MachineSetting.PlanAsync(transport, transport.Target, item, undo, registry),
-        };
         await status.CheckAsync();
         status.Select(status.Find(settings[0].Id)!);
-        return new Rig(shell, status, transport, registry);
+        return new Rig(status, transport, registry);
     }
 
     private const string WidgetsByHand = "Windows doesn't let apps change this one. Set it yourself: Edit group policy › Computer "
@@ -96,33 +85,18 @@ public sealed class AdministratorFixTests
     }
 
     [TestMethod]
-    public async Task The_enter_menu_lists_it_as_the_fix_with_f_and_keeps_a_and_undo()
+    public async Task The_plan_names_the_command_and_the_row_shows_progress_then_the_outcome()
     {
         var rig = await Build(current: 1);
 
-        await rig.Press(Enter);
-
-        var menu = rig.Shell.Menu!;
-        menu.Actions.Select(a => (a.Key, a.Label)).Should().Contain(("f", "Fix · apply as administrator…")).And.Contain(("u", "Undo as administrator…"));
-        menu.For('a').Should().BeSameAs(menu.For('f'), "a still applies it");
-    }
-
-    [TestMethod]
-    public async Task F_asks_the_same_question_and_after_its_yes_the_row_shows_the_fix_then_its_outcome()
-    {
-        var rig = await Build(current: 1);
-
-        await rig.Press(KeyPress.Of('f'));
-        rig.Shell.Question!.Title.Should().Be("Apply for all users?");
-        rig.Shell.Question.Commands.Should().Equal(@"reg.exe add HKLM\SOFTWARE\Policies\Microsoft\Dsh /v AllowNewsAndInterests /t REG_DWORD /d 0 /f /reg:64");
-        rig.Shell.Question.Footer.Should().Be("Windows may refuse apps this one even with approval; if so, the item says which Group Policy to set. This affects all users.");
-        await rig.Press(Enter);
-        rig.Registry.Writes.Should().Be(0, "no is the default");
+        var plan = await rig.Plan();
+        plan.AllUsers.Should().BeTrue();
+        plan.Command.Should().Be(@"reg.exe add HKLM\SOFTWARE\Policies\Microsoft\Dsh /v AllowNewsAndInterests /t REG_DWORD /d 0 /f /reg:64");
+        rig.Registry.Writes.Should().Be(0, "planning does not apply the setting");
 
         var prompt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         rig.Registry.Prompt = () => prompt.Task;
-        await rig.Press(KeyPress.Of('f'));
-        var yes = rig.Shell.HandleKeyAsync(KeyPress.Of('y'));
+        var yes = rig.Fix();
         rig.Item().IsBusy.Should().BeTrue("the row spins while Windows asks");
         rig.Item().Fix!.Text.Should().Be("Asking Windows for administrator approval; then reg.exe sets it for all users.");
         rig.Status.Message.Should().Be("Fixing widgets: Windows asks for administrator approval.");
@@ -137,7 +111,7 @@ public sealed class AdministratorFixTests
         rig.Status.Message.Should().Be("Fixed widgets.");
     }
 
-    /// <summary>The Settings Home Page is the signed-in user's own policy: the question, its footer, the fix line and the
+    /// <summary>The Settings Home Page is the signed-in user's own policy: the plan, the fix line and the
     /// row's progress say it's for their account, and reg.exe names their hive by SID, never HKCU.</summary>
     [TestMethod]
     public async Task Settings_home_page_asks_for_your_account_and_writes_your_hive_by_sid()
@@ -148,14 +122,13 @@ public sealed class AdministratorFixTests
         await rig.Status.Detail.ShowAsync(item);
         rig.Status.Detail.FixPath.Should().Be("f asks Windows for administrator approval, then reg.exe sets it for your account.");
 
-        await rig.Press(KeyPress.Of('f'));
-        rig.Shell.Question!.Title.Should().Be("Apply for your account?");
-        rig.Shell.Question.Commands.Should().Equal(@"reg.exe add HKU\S-1-5-21-1004336348-1177238915-682003330-1001\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer /v SettingsPageVisibility /t REG_SZ /d hide:home /f /reg:64");
-        rig.Shell.Question.Footer.Should().Be("Windows keeps this as a policy, which only an administrator can change, so it asks for administrator approval. This affects only your account.");
+        var plan = await rig.Plan();
+        plan.AllUsers.Should().BeFalse();
+        plan.Command.Should().Be(@"reg.exe add HKU\S-1-5-21-1004336348-1177238915-682003330-1001\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer /v SettingsPageVisibility /t REG_SZ /d hide:home /f /reg:64");
 
         var prompt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         rig.Registry.Prompt = () => prompt.Task;
-        var yes = rig.Shell.HandleKeyAsync(KeyPress.Of('y'));
+        var yes = rig.Status.FixAsAdministratorAsync(item, plan.Execute!);
         rig.Item("settings-home").Fix!.Text.Should().Be("Asking Windows for administrator approval; then reg.exe sets it for your account.");
         prompt.SetResult();
         await yes;
@@ -166,17 +139,15 @@ public sealed class AdministratorFixTests
 
     /// <summary>f again while Windows' approval is open (or the fix is being checked) asks nothing more.</summary>
     [TestMethod]
-    public async Task F_again_while_its_fix_runs_asks_no_second_question()
+    public async Task A_second_fix_while_the_first_runs_does_not_request_approval_again()
     {
         var rig = await Build(current: 1);
         var prompt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         rig.Registry.Prompt = () => prompt.Task;
-        await rig.Press(KeyPress.Of('f'));
-        var yes = rig.Shell.HandleKeyAsync(KeyPress.Of('y'));
+        var yes = rig.Fix();
 
-        await rig.Press(KeyPress.Of('f'));
+        await rig.Fix();
 
-        rig.Shell.Question.Should().BeNull("no second approval question");
         rig.Status.Message.Should().Be("widgets is already being fixed.");
         prompt.SetResult();
         await yes;
@@ -194,7 +165,7 @@ public sealed class AdministratorFixTests
         var rig = await Build(before, SessionKind.Desktop, ("widgets", tweak));
         rig.Registry.Exit = 1;
 
-        await rig.Press(KeyPress.Of('f'), KeyPress.Of('y'));
+        await rig.Fix();
 
         var byHand = string.Format(WidgetsByHand, policy);
         rig.Checks().Should().Be(2, "checked again after the refusal");
@@ -205,7 +176,7 @@ public sealed class AdministratorFixTests
         rig.Status.Message.Should().Be(byHand);
 
         rig.Registry.Current = ValueOf(Choice(tweak));   // set by hand in Group Policy
-        await rig.Press(KeyPress.Of('r'));
+        await rig.Status.RecheckSelectedAsync();
 
         rig.Item().Result!.State.Should().Be(ItemState.Ok);
         rig.Item().Fix.Should().BeNull("the message goes with the item's next check");
@@ -217,7 +188,7 @@ public sealed class AdministratorFixTests
         var rig = await Build(0, SessionKind.Desktop, ("long-paths", "windows-long-paths-on"));
         rig.Registry.Exit = 5;
 
-        await rig.Press(KeyPress.Of('f'), KeyPress.Of('y'));
+        await rig.Fix();
 
         rig.Checks("long-paths").Should().Be(2);
         rig.Item("long-paths").Fix!.Text.Should().Be("Windows refused the change even as an administrator: reg.exe exited 5. "
@@ -231,7 +202,7 @@ public sealed class AdministratorFixTests
         var rig = await Build(0, SessionKind.Desktop, ("long-paths", "windows-long-paths-on"));
         rig.Registry.Keeps = false;
 
-        await rig.Press(KeyPress.Of('f'), KeyPress.Of('y'));
+        await rig.Fix();
 
         rig.Checks("long-paths").Should().Be(2);
         rig.Item("long-paths").Fix!.Text.Should().Be("reg.exe finished, but Windows didn't keep the value. Group Policy or device management may be setting it.");
@@ -244,7 +215,7 @@ public sealed class AdministratorFixTests
         var rig = await Build(current: 1);
         rig.Registry.Declined = true;
 
-        await rig.Press(KeyPress.Of('f'), KeyPress.Of('y'));
+        await rig.Fix();
 
         rig.Checks().Should().Be(2);
         rig.Item().Fix!.Stage.Should().Be(FixStage.Failed);
@@ -260,9 +231,10 @@ public sealed class AdministratorFixTests
         var rig = await Build(current: 1);
         rig.Registry.Current = 0;
 
-        await rig.Press(KeyPress.Of('f'));
+        var plan = await rig.Plan();
+        plan.Execute.Should().BeNull();
+        await rig.Status.FixAsAdministratorAsync(rig.Item(), plan);
 
-        rig.Shell.Question.Should().BeNull("nothing to approve");
         rig.Registry.Writes.Should().Be(0);
         rig.Checks().Should().Be(2);
         rig.Item().Result!.State.Should().Be(ItemState.Ok);
@@ -275,10 +247,10 @@ public sealed class AdministratorFixTests
     public async Task A_setting_changed_since_the_question_opened_is_checked_again()
     {
         var rig = await Build(current: 1);
-        await rig.Press(KeyPress.Of('f'));
+        var plan = await rig.Plan();
         rig.Registry.Current = 0;   // changed while the question was open
 
-        await rig.Press(KeyPress.Of('y'));
+        await rig.Status.FixAsAdministratorAsync(rig.Item(), plan.Execute!);
 
         rig.Registry.Writes.Should().Be(0);
         rig.Checks().Should().Be(2);
@@ -292,7 +264,7 @@ public sealed class AdministratorFixTests
         var rig = await Build(current: 1);
         rig.Registry.Prompt = () => throw new InvalidOperationException("The handle is invalid.");
 
-        await rig.Press(KeyPress.Of('f'), KeyPress.Of('y'));
+        await rig.Fix();
 
         rig.Checks().Should().Be(2);
         rig.Item().IsBusy.Should().BeFalse();
@@ -317,7 +289,7 @@ public sealed class AdministratorFixTests
         var whole = rig.Status.CheckAsync();
         await answered.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
-        await rig.Press(KeyPress.Of('f'), KeyPress.Of('y'));
+        await rig.Fix();
         rig.Item().Result!.State.Should().Be(ItemState.Ok);
 
         late.SetResult(Results.Fail(""));   // what the registry held when that check read it
@@ -350,8 +322,7 @@ public sealed class AdministratorFixTests
 
             return rCheck.Task;
         });
-        await rig.Press(KeyPress.Of('f'));
-        var yes = rig.Shell.HandleKeyAsync(KeyPress.Of('y'));
+        var yes = rig.Fix();
         await fixCheckStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
         var r = rig.Status.CheckAsync([rig.Item()]);
 
@@ -366,17 +337,14 @@ public sealed class AdministratorFixTests
     }
 
     [TestMethod]
-    public async Task Over_SSH_f_says_on_the_item_to_open_HermitCrab_on_the_Windows_desktop()
+    public async Task Over_SSH_an_administrator_setting_cannot_be_applied()
     {
         var rig = await Build(1, SessionKind.Ssh);
+        var plan = await rig.Plan();
 
-        await rig.Press(KeyPress.Of('f'));
-
-        rig.Shell.Question.Should().BeNull();
+        plan.Execute.Should().BeNull();
+        plan.What.Should().Contain("local Windows desktop");
         rig.Registry.Writes.Should().Be(0);
-        rig.Item().Fix!.Stage.Should().Be(FixStage.CantFix);
-        rig.Item().Fix!.Text.Should().Be("Open HermitCrab on this PC's Windows desktop: only there can it ask Windows for administrator approval.");
-        rig.Status.Message.Should().Be(rig.Item().Fix!.Text);
     }
 
     /// <summary>F, Fix all and <c>:fix</c> never set one: each is left out, says so on itself, and the message line says to
@@ -402,20 +370,6 @@ public sealed class AdministratorFixTests
         }
 
         rig.Registry.Writes.Should().Be(0);
-        rig.Shell.Question.Should().BeNull();
         rig.Transport.Calls.Should().NotContain(c => c.Arguments.Contains("apply"));
-    }
-
-    [TestMethod]
-    public async Task Adding_one_says_to_press_f_on_it()
-    {
-        var transport = new FakeTransport();
-        transport.Target = transport.Target with { Os = TargetOs.Windows, HomeDirectory = @"C:\Users\tester" };
-        var workspace = new Workspace(new CheckContext(transport, transport.Target, "/repo", new FleetState("winbox")), [], []);
-        var choice = Choice("windows-widgets-blocked");
-
-        var added = await new RepoActions(workspace).AddItemAsync(ItemKind.Setting, "widgets", null, choice.Check, tweak: choice.Id);
-
-        added.Summary.Should().Be("Added widgets. Press f on it to set it; Windows asks for administrator approval.");
     }
 }

@@ -8,7 +8,7 @@ groups:
     apps: [docker]
     cli: [ripgrep, jq]
     toolchains:
-      node: { via: fnm, versions: ["24"] }
+      node: { via: fnm, versions: ["22", "24"], default: "24" }
       python: { via: mise, versions: ["3.14"] }
     fonts: ["fonts/JetBrains Mono"]
     dotfiles: [.gitconfig]

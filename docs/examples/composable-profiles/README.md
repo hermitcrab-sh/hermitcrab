@@ -12,7 +12,7 @@ A version like `3.14.1` is already a YAML string and can stay unquoted.
 
 From this directory, preview the office profile for Windows with
 `hermitcrab preview --profile office --os windows`. The output shows the Node 22
-override and the group that requested Node 24. Preview leaves the machine unchanged.
+override and the development group that requested both versions. Preview leaves the machine unchanged.
 
 List each runtime once per group. Choose an installer with `via` and list one or
 more distinct version strings in `versions`. For example, this group requests
@@ -33,7 +33,7 @@ regardless of inclusion order.
 
 Use `excludes: [toolchains.node]` to omit all Node versions from a profile.
 A profile override replaces the entire runtime, including the installer, versions
-and default. The office example replaces Node 24 with Node 22.
+and default. The office example keeps only Node 22 instead of both 22 and 24.
 
 Omit `default` for official installers. Official .NET supports side-by-side SDKs.
 After exclusions and overrides, HC allows one official Go release line (`"1.27"`)
@@ -54,5 +54,6 @@ HC checks that a default belongs to its version list, then checks group referenc
 conflicts and installer availability on the target OS. Opening the example selects
 no active profile and runs no scripts.
 
-When your own configuration is ready, [generate native files](../../profile-generation.md)
+For the font and dotfile in this example, supply the matching source assets before generation.
+[Review settings](../../profile-settings.md), then [generate native files](../../profile-generation.md)
 and [review assignment and setup](../../profile-provisioning.md).

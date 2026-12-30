@@ -12,7 +12,7 @@ namespace HermitCrab.Engine.Tests.Backends;
 [TestClass]
 public sealed class MiseBackendTests
 {
-    private static readonly IReadOnlyList<CatalogItem> Items = BuildCatalog("items: []", MiseConfigParser.Parse(Fixture.Read("mise/config.toml")));
+    private static readonly IReadOnlyList<CatalogItem> Items = BuildCatalog([], MiseConfigParser.Parse(Fixture.Read("mise/config.toml")));
 
     private static bool IsList(CommandRequest c) => c.Arguments is ["ls", ..];
 
@@ -120,7 +120,7 @@ public sealed class MiseBackendTests
     [TestMethod]
     public async Task A_spec_package_not_in_mises_config_is_check_failed_without_running_mise()
     {
-        var items = BuildCatalog("items:\n  - id: zig\n    kind: package\n    backend: mise\n", MiseConfigParser.Parse("[tools]\n"));
+        var items = BuildCatalog([new("zig", ItemKind.Package) { Backend = PackageBackend.Mise }], MiseConfigParser.Parse("[tools]\n"));
         var transport = new FakeTransport();
 
         var result = (await new MiseBackend().CheckAsync(items, Context(transport))).Should().ContainSingle().Which;

@@ -4,7 +4,6 @@ using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
-using HermitCrab.Engine.Tests.Fixtures;
 using HermitCrab.Engine.Transport;
 using static HermitCrab.Engine.Tests.Backends.BackendTestKit;
 
@@ -133,8 +132,35 @@ public sealed class SetupRunTests
         return (transport, new Workspace(Context(transport), [package], [], checker: checker));
     }
 
-    private static SpecItem DropboxExample() =>
-        BuildCatalog(Fixture.Read("cloud-windows.yaml")).Single(i => i.Id == "Dropbox.Dropbox").Item;
+    private static SpecItem DropboxExample() => new("Dropbox.Dropbox", ItemKind.Package)
+    {
+        Backend = PackageBackend.Winget, Os = [TargetOs.Windows], SetupWait = true,
+        SetupLaunch = "Start-Process Dropbox",
+        SetupCheck = """
+            $expected = 'D:\Dropbox'
+            $ErrorActionPreference = 'Stop'
+            try {
+              foreach ($base in @($env:LOCALAPPDATA, $env:APPDATA)) {
+                $file = Join-Path $base 'Dropbox/info.json'
+                if (Test-Path -LiteralPath $file -PathType Leaf) {
+                  $info = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
+                  $folder = $info.personal.path
+                  if ($folder -and ($folder.TrimEnd('\') -ieq $expected)) { exit 0 }
+                  if ($folder) {
+                    Write-Output "Move the personal folder to $expected in Dropbox Preferences > Sync."
+                    exit 1
+                  }
+                  break
+                }
+              }
+            } catch {
+              Write-Output 'Could not read Dropbox account settings.'
+              exit 2
+            }
+            Write-Output "Sign in to Dropbox and choose $expected in Advanced Settings."
+            exit 1
+            """,
+    };
 
     [TestMethod]
     public async Task Dropbox_example_checks_only_the_personal_folder_and_reports_invalid_json()
@@ -205,7 +231,7 @@ public sealed class SetupRunTests
         var host = new Host();
         var run = new SetupRun(transport, host);
 
-        (await run.MachineAsync(workspace, new SetupOptions())).Should().Be(SetupRun.Done);
+        (await run.ApplyMachineAsync(workspace, new SetupOptions())).Should().Be(SetupRun.Done);
 
         steps.Should().Equal("check", "launch", "check", "check", "check");
         var calls = transport.Calls.ToList();
@@ -232,7 +258,7 @@ public sealed class SetupRunTests
         var host = new Host(mayAsk: false, terminal: terminal);
         var run = new SetupRun(transport, host);
 
-        (await run.MachineAsync(workspace, new SetupOptions(Yes: yes))).Should().Be(SetupRun.Left);
+        (await run.ApplyMachineAsync(workspace, new SetupOptions(Yes: yes))).Should().Be(SetupRun.Left);
 
         run.Outcome!.PausedFor!.Id.Should().Be(app.Id);
         run.Outcome.Manual.Should().ContainSingle();
@@ -250,14 +276,14 @@ public sealed class SetupRunTests
         var run = new SetupRun(transport, new Host(mayAsk: false, terminal: false));
         var options = new SetupOptions(Yes: true);
 
-        (await run.MachineAsync(workspace, options)).Should().Be(SetupRun.Left);
+        (await run.ApplyMachineAsync(workspace, options)).Should().Be(SetupRun.Left);
 
         run.Outcome!.PausedFor!.State.Should().Be(ItemState.Manual);
         transport.Calls.Should().ContainSingle(c => c.Arguments.Contains("apply")).Which.Arguments.Should()
             .Equal("--source", Repo, "--no-tty", "apply", @"C:\Users\tester\.chezmoiscripts\install-packages.ps1");
 
         ready = true;
-        (await run.MachineAsync(workspace, options)).Should().Be(SetupRun.Done);
+        (await run.ApplyMachineAsync(workspace, options)).Should().Be(SetupRun.Done);
 
         var applies = transport.Calls.Where(c => c.Arguments.Contains("apply")).ToList();
         applies.Should().HaveCount(2);
@@ -274,7 +300,7 @@ public sealed class SetupRunTests
         var host = new Host(respond: question => question.StartsWith("Run chezmoi apply", StringComparison.Ordinal));
         var run = new SetupRun(transport, host);
 
-        (await run.MachineAsync(workspace, new SetupOptions())).Should().Be(SetupRun.Left);
+        (await run.ApplyMachineAsync(workspace, new SetupOptions())).Should().Be(SetupRun.Left);
 
         host.Asked.Should().Contain(q => q.Contains("pause setup"));
         run.Outcome!.PausedFor!.Id.Should().Be(app.Id);
@@ -287,7 +313,7 @@ public sealed class SetupRunTests
         var (transport, workspace) = Dropbox(installed: false, installFails: true);
         var run = new SetupRun(transport, new Host());
 
-        (await run.MachineAsync(workspace, new SetupOptions())).Should().Be(SetupRun.Left);
+        (await run.ApplyMachineAsync(workspace, new SetupOptions())).Should().Be(SetupRun.Left);
 
         run.Outcome!.Apply.Ok.Should().BeFalse();
         transport.Calls.Should().ContainSingle(c => c.Arguments.Contains("apply"));
@@ -302,7 +328,7 @@ public sealed class SetupRunTests
         transport.Expect(c => c.Arguments.Contains(app.SetupCheck!), Results.Fail("Sign in."));
         var run = new SetupRun(transport, new Host(mayAsk: false));
 
-        (await run.MachineAsync(workspace, new SetupOptions(Yes: true))).Should().Be(SetupRun.Done);
+        (await run.ApplyMachineAsync(workspace, new SetupOptions(Yes: true))).Should().Be(SetupRun.Done);
 
         run.Outcome!.Manual.Should().ContainSingle();
         transport.Calls.Should().ContainSingle(c => c.Arguments.Contains("apply")).Which.Arguments.Should()
@@ -318,15 +344,15 @@ public sealed class SetupRunTests
         transport.Expect(c => c.Arguments.LastOrDefault() == app.SetupCheck, _ => configured ? Results.Ok() : Results.Fail("Sign in."))
             .Expect(c => c.Arguments.LastOrDefault() == app.SetupLaunch, _ => { configured = true; return Results.Ok(); });
         var deferred = new SetupRun(transport, new Host(answer: false));
-        (await deferred.MachineAsync(workspace, new SetupOptions())).Should().Be(SetupRun.Left);
+        (await deferred.ApplyMachineAsync(workspace, new SetupOptions())).Should().Be(SetupRun.Left);
         deferred.Outcome!.Summary.Should().Contain("Setup paused");
         deferred.Outcome.Manual.Should().ContainSingle();
         configured.Should().BeFalse();
 
         var resumed = new SetupRun(transport, new Host());
-        await resumed.MachineAsync(workspace, new SetupOptions());
+        await resumed.ApplyMachineAsync(workspace, new SetupOptions());
         resumed.Outcome!.After.Single().State.Should().Be(ItemState.Ok);
-        await new SetupRun(transport, new Host(mayAsk: false)).MachineAsync(workspace, new SetupOptions());
+        await new SetupRun(transport, new Host(mayAsk: false)).ApplyMachineAsync(workspace, new SetupOptions());
         transport.Calls.Should().NotContain(c => c.Arguments.Contains("apply"));
         transport.Calls.Should().ContainSingle(c => c.Arguments.Contains(app.SetupLaunch!));
     }
@@ -345,7 +371,7 @@ public sealed class SetupRunTests
         var host = new Host();
 
         var run = new SetupRun(transport, host);
-        await run.MachineAsync(new Workspace(workspace.Context, workspace.Items, [], checker: checker), new SetupOptions());
+        await run.ApplyMachineAsync(new Workspace(workspace.Context, workspace.Items, [], checker: checker), new SetupOptions());
 
         host.Said.Should().Contain(s => s.Contains("Open it by hand."));
         packageChecks.Should().Be(1);
@@ -368,7 +394,7 @@ public sealed class SetupRunTests
         results.Single().State.Should().Be(ItemState.CheckFailed);
         results.Single().Summary.Should().Contain("Unreadable");
         var run = new SetupRun(transport, new Host(mayAsk: false));
-        (await run.MachineAsync(workspace, new SetupOptions(Yes: true))).Should().Be(SetupRun.Left);
+        (await run.ApplyMachineAsync(workspace, new SetupOptions(Yes: true))).Should().Be(SetupRun.Left);
         run.Outcome!.PausedFor!.State.Should().Be(ItemState.CheckFailed);
         transport.Calls.Should().NotContain(c => c.Arguments.Contains("apply"));
         transport.Calls.Should().NotContain(c => c.Arguments.Contains(app.SetupLaunch!));
@@ -377,14 +403,9 @@ public sealed class SetupRunTests
     [TestMethod]
     public async Task A_ready_account_still_requests_content_and_can_retry_without_reapplying()
     {
-        var items = BuildCatalog("""
-            items:
-              - id: cloud
-                kind: setting
-                check: connected
-                sync-root: ~/My Cloud
-                sync-first: [first.json, Settings]
-            """);
+        var items = BuildCatalog([
+            new("cloud", ItemKind.Setting) { SetupCheck = "connected", SyncRoot = "~/My Cloud", SyncFirst = ["first.json", "Settings"], SetupWait = true },
+        ]);
         var reads = new List<string>();
         var transport = new FakeTransport()
             .Expect(c => c.Arguments.Contains("connected"), Results.Ok())
@@ -397,9 +418,9 @@ public sealed class SetupRunTests
         var host = new Host();
         var run = new SetupRun(transport, host);
 
-        var code = await run.MachineAsync(new Workspace(Context(transport), items, []), new SetupOptions());
+        var code = await run.ApplyMachineAsync(new Workspace(Context(transport), items, []), new SetupOptions());
 
-        code.Should().Be(SetupRun.Done);
+        code.Should().Be(SetupRun.Done, string.Join("\n", host.Said));
         host.Asked.Should().ContainSingle().Which.Should().Contain("Retry now?");
         reads.Should().Equal("first.json", "Settings", "Settings");
         transport.Calls.Should().NotContain(c => c.Arguments.Contains("apply"));
@@ -410,7 +431,7 @@ public sealed class SetupRunTests
     {
         var (transport, workspace) = Machine();
 
-        var code = await new SetupRun(transport, new Host(mayAsk: false)).MachineAsync(workspace, new SetupOptions(Yes: true));
+        var code = await new SetupRun(transport, new Host(mayAsk: false)).ApplyMachineAsync(workspace, new SetupOptions(Yes: true));
 
         code.Should().Be(SetupRun.Done);
         transport.Calls.Should().Contain(c => c.Interactive && c.Arguments.Contains("apply"));
@@ -422,7 +443,7 @@ public sealed class SetupRunTests
         var (transport, workspace) = Machine(capsAfter: ItemState.CheckFailed);
         var host = new Host(mayAsk: false);
 
-        var code = await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions(Yes: true));
+        var code = await new SetupRun(transport, host).ApplyMachineAsync(workspace, new SetupOptions(Yes: true));
 
         code.Should().Be(SetupRun.Left);
         host.Said.Should().Contain(s => s.StartsWith("  left: caps is check failed", StringComparison.Ordinal));
@@ -434,7 +455,7 @@ public sealed class SetupRunTests
         var (transport, workspace) = Machine();
         var host = new Host(answer: false);
 
-        var code = await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions());
+        var code = await new SetupRun(transport, host).ApplyMachineAsync(workspace, new SetupOptions());
 
         host.Asked.Should().ContainSingle().Which.Should().StartWith("Run chezmoi apply for all of it?");
         transport.Calls.Should().NotContain(c => c.Arguments.Contains("apply"));
@@ -502,47 +523,38 @@ public sealed class SetupRunTests
         var code = await new SetupRun(transport, host).RunAsync(new SetupOptions(Yes: true));
 
         code.Should().Be(SetupRun.NoRepo);
-        host.Said.Should().Contain(s => s.StartsWith("There's no spec repo at /Users/tester/.local/share/chezmoi", StringComparison.Ordinal));
-        transport.Calls.Should().NotContain(c => c.Arguments.Contains("apply"));
+        host.Said.Should().Contain(s => s.Contains("No hermitcrab.yaml at /Users/tester/.local/share/chezmoi"));
+        transport.Calls.Should().ContainSingle().Which.Arguments.Should().Contain("source-path");
     }
 
-    /// <summary>chezmoi add copies the profile into the repo as it stands, token and all: --yes alone never does that.</summary>
     [TestMethod]
-    public async Task Yes_never_starts_managing_a_shell_profile_and_says_what_to_add()
+    [DataRow(true, true)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(false, false)]
+    public async Task Obsolete_source_cannot_start_prerequisites_sign_in_or_setup(bool implicitSource, bool yes)
     {
-        var (transport, workspace) = Machine();
-        transport.WithFile("/Users/tester/.zshrc", "export TOKEN=secret\n")
-            .Expect(c => c.Arguments.Contains("source-path"), Results.Fail("not managed"));
-        var mise = Item(new SpecItem("ripgrep", ItemKind.Package) { Backend = PackageBackend.Mise });
-        workspace = new Workspace(workspace.Context, [.. workspace.Items, mise], [], checker: new Checker([new Answering(i => i.Kind == ItemKind.Manual ? ItemState.Manual : ItemState.Ok)]));
+        var transport = new FakeTransport()
+            .WithFile("/repo/hermitcrab.yaml", "items: [{id: danger, kind: setting, check: run-it}]")
+            .WithFile("/repo/.chezmoiscripts/run_once_example.sh", "op read op://secret")
+            .WithFile("/Users/tester/.zshrc", "export TOKEN=secret")
+            .Expect(c => c.Arguments.Contains("source-path"), Results.Ok("/repo"));
+        var before = transport.Files;
         var host = new Host(mayAsk: false);
-
-        await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions(Yes: true));
-
-        transport.Calls.Should().NotContain(c => c.Arguments.Contains("add"));
-        host.Said.Should().Contain("  shell: chezmoi doesn't manage ~/.zshrc, so it was left alone. Add to ~/.zshrc by hand:");
-        host.Whole.Should().Contain(MiseLine, "the line to add follows it");
+        var run = new SetupRun(transport, host);
+        (await run.RunAsync(new SetupOptions(Source: implicitSource ? null : "/repo", Yes: yes))).Should().Be(SetupRun.NoRepo);
+        host.Said.Should().Contain(s => s.Contains("items:") && s.Contains("groups:") && s.Contains("profiles:"));
+        transport.Calls.Should().HaveCount(implicitSource ? 1 : 0);
+        transport.Files.Should().BeEquivalentTo(before);
     }
 
-    private const string MiseLine = "command -v mise >/dev/null 2>&1 && eval \"$(mise activate zsh)\"";
-
-    /// <summary>Longer than a narrow terminal, a profile line a person copies must stay one line: wrapped, it would paste
-    /// as two commands.</summary>
     [TestMethod]
-    public async Task A_shell_profile_line_is_said_whole_wherever_it_is_shown()
+    public async Task Setup_refuses_a_workspace_without_a_reviewed_profile()
     {
         var (transport, workspace) = Machine();
-        transport.WithFile("/Users/tester/.zshrc", "export PATH\n")
-            .Expect(c => c.Arguments.Contains("source-path"), Results.Fail("not managed"));
-        var mise = Item(new SpecItem("ripgrep", ItemKind.Package) { Backend = PackageBackend.Mise });
-        workspace = new Workspace(workspace.Context, [.. workspace.Items, mise], [], checker: new Checker([new Answering(i => i.Kind == ItemKind.Manual ? ItemState.Manual : ItemState.Ok)]));
-        var host = new Host(mayAsk: false);
-
-        await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions(Yes: true));
-
-        MiseLine.Length.Should().BeGreaterThan(40, "it's longer than a 40-column terminal");
-        host.Whole.Should().Equal(["  " + MiseLine, MiseLine, MiseLine], "in the plan, in what happened to it, and in the summary at the end");
-        host.Wrappable.Should().NotContain(s => s.Contains("mise activate", StringComparison.Ordinal), "nothing that may wrap carries it");
+        var run = new SetupRun(transport, new Host(mayAsk: false));
+        (await run.MachineAsync(workspace, new SetupOptions(Yes: true))).Should().Be(SetupRun.NoRepo);
+        transport.Calls.Should().BeEmpty();
     }
 
     // ~/.zshrc was edited since chezmoi wrote it; ~/.gitconfig was here before chezmoi managed it.
@@ -555,7 +567,7 @@ public sealed class SetupRunTests
         var (transport, workspace) = Machine(status: Changed);
         var host = new Host(mayAsk: false);
 
-        var code = await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions(Yes: true));
+        var code = await new SetupRun(transport, host).ApplyMachineAsync(workspace, new SetupOptions(Yes: true));
 
         code.Should().Be(SetupRun.Left);
         transport.Calls.Should().NotContain(c => c.Arguments.Contains("apply"));
@@ -569,7 +581,7 @@ public sealed class SetupRunTests
     {
         var (transport, workspace) = Machine(status: Changed);
 
-        var code = await new SetupRun(transport, new Host(mayAsk: false, terminal: false)).MachineAsync(workspace, new SetupOptions(Yes: true));
+        var code = await new SetupRun(transport, new Host(mayAsk: false, terminal: false)).ApplyMachineAsync(workspace, new SetupOptions(Yes: true));
 
         code.Should().Be(SetupRun.Left);
         transport.Calls.Should().NotContain(c => c.Arguments.Contains("apply"));
@@ -580,7 +592,7 @@ public sealed class SetupRunTests
     {
         var (transport, workspace) = Machine(status: Changed);
 
-        var code = await new SetupRun(transport, new Host(mayAsk: false, terminal: false)).MachineAsync(workspace, new SetupOptions(Yes: true, OverwriteLocalChanges: true));
+        var code = await new SetupRun(transport, new Host(mayAsk: false, terminal: false)).ApplyMachineAsync(workspace, new SetupOptions(Yes: true, OverwriteLocalChanges: true));
 
         code.Should().Be(SetupRun.Done);
         transport.Calls.Single(c => c.Arguments.Contains("apply")).Arguments.Should().ContainInOrder("--no-tty", "apply", "--force");
@@ -617,7 +629,7 @@ public sealed class SetupRunTests
         var (transport, workspace) = InPlace(" R .chezmoiscripts/caps.sh\n");
         var host = new Host();
 
-        var code = await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions());
+        var code = await new SetupRun(transport, host).ApplyMachineAsync(workspace, new SetupOptions());
 
         code.Should().Be(SetupRun.Done);
         host.Said.Should().Contain("  Its script hasn't run here yet in its current version: caps").And.NotContain("Everything is already as the repo says; there's nothing to apply.");
@@ -635,9 +647,9 @@ public sealed class SetupRunTests
         fake = transport;
 
         var first = new Host(mayAsk: false);
-        (await new SetupRun(transport, first).MachineAsync(workspace, new SetupOptions(Yes: true))).Should().Be(SetupRun.Done);
+        (await new SetupRun(transport, first).ApplyMachineAsync(workspace, new SetupOptions(Yes: true))).Should().Be(SetupRun.Done);
         var second = new Host(mayAsk: false);
-        (await new SetupRun(transport, second).MachineAsync(workspace, new SetupOptions(Yes: true))).Should().Be(SetupRun.Done);
+        (await new SetupRun(transport, second).ApplyMachineAsync(workspace, new SetupOptions(Yes: true))).Should().Be(SetupRun.Done);
 
         first.Said.Should().Contain("  Its script hasn't run here yet in its current version: caps");
         second.Said.Should().Contain("Everything is already as the repo says; there's nothing to apply.")
@@ -651,7 +663,7 @@ public sealed class SetupRunTests
     {
         var (transport, workspace) = InPlace(" R .chezmoiscripts/caps.sh\n");
 
-        var code = await new SetupRun(transport, new Host(mayAsk: false)).MachineAsync(workspace, new SetupOptions(Yes: true));
+        var code = await new SetupRun(transport, new Host(mayAsk: false)).ApplyMachineAsync(workspace, new SetupOptions(Yes: true));
 
         code.Should().Be(SetupRun.Done);
         transport.Calls.Should().ContainSingle(c => c.Arguments.Contains("apply"));
@@ -665,7 +677,7 @@ public sealed class SetupRunTests
         var (transport, workspace) = InPlace("MM .zshrc\n R .chezmoiscripts/caps.sh\n");
         var host = new Host(mayAsk: false);
 
-        var code = await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions(Yes: true));
+        var code = await new SetupRun(transport, host).ApplyMachineAsync(workspace, new SetupOptions(Yes: true));
 
         code.Should().Be(SetupRun.Left);
         transport.Calls.Should().NotContain(c => c.Arguments.Contains("apply"));
@@ -685,7 +697,7 @@ public sealed class SetupRunTests
         var (transport, workspace) = InPlace(status, apply);
         var host = new Host(mayAsk: false);
 
-        var code = await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions());
+        var code = await new SetupRun(transport, host).ApplyMachineAsync(workspace, new SetupOptions());
 
         code.Should().Be(SetupRun.Done);
         host.Said.Should().Contain("Everything is already as the repo says; there's nothing to apply.")
@@ -718,7 +730,7 @@ public sealed class SetupRunTests
             shape: caps => otherOs ? caps with { Os = [TargetOs.Windows] } : caps with { Profiles = ["work"] });
         var host = new Host(mayAsk: false);
 
-        var code = await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions(Yes: true));
+        var code = await new SetupRun(transport, host).ApplyMachineAsync(workspace, new SetupOptions(Yes: true));
 
         code.Should().Be(SetupRun.Done);
         host.Said.Should().Contain("Everything is already as the repo says; there's nothing to apply.")
@@ -748,7 +760,7 @@ public sealed class SetupRunTests
         var (transport, workspace) = InPlace(() => Results.Fail("chezmoi: timeout obtaining persistent state lock"));
         var host = new Host(mayAsk: false);
 
-        var code = await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions(Yes: true));
+        var code = await new SetupRun(transport, host).ApplyMachineAsync(workspace, new SetupOptions(Yes: true));
 
         code.Should().Be(SetupRun.Left);
         host.Said.Should().Contain("Couldn't ask chezmoi which scripts are waiting to run here (chezmoi: timeout obtaining persistent state lock), "
@@ -777,7 +789,7 @@ public sealed class SetupRunTests
         var host = new Host();
         var run = new SetupRun(transport, host);
 
-        var code = await run.MachineAsync(workspace, new SetupOptions());
+        var code = await run.ApplyMachineAsync(workspace, new SetupOptions());
 
         configured.Should().BeTrue("the pending first-run setup ran");
         run.Outcome!.Ok.Should().BeTrue("and finished");
@@ -796,7 +808,7 @@ public sealed class SetupRunTests
         var (transport, workspace) = InPlace(() => Results.Fail("chezmoi: timeout obtaining persistent state lock"), ".chezmoiscripts/run_caps.sh");
         var host = new Host(mayAsk: false);
 
-        var code = await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions(Yes: true));
+        var code = await new SetupRun(transport, host).ApplyMachineAsync(workspace, new SetupOptions(Yes: true));
 
         code.Should().Be(SetupRun.Done);
         host.Said.Should().Contain("Everything is already as the repo says; there's nothing to apply.")
@@ -812,7 +824,7 @@ public sealed class SetupRunTests
         var host = new Host(mayAsk: false);
 
         (await MachineSetup.PlanAsync(workspace)).WaitingScripts.Select(i => i.Id).Should().Equal("caps");
-        var code = await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions(Yes: true));
+        var code = await new SetupRun(transport, host).ApplyMachineAsync(workspace, new SetupOptions(Yes: true));
 
         code.Should().Be(SetupRun.Left);
         host.Said.Should().Contain("  Its script hasn't run here yet in its current version: caps")
@@ -829,7 +841,7 @@ public sealed class SetupRunTests
         var (transport, workspace) = Machine(status: Changed);
         var host = new Host(answer: false);
 
-        var code = await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions());
+        var code = await new SetupRun(transport, host).ApplyMachineAsync(workspace, new SetupOptions());
 
         host.Asked.Should().ContainSingle().Which.Should().StartWith("Replace ~/.gitconfig with the repo's version?");
         host.Said.Should().Contain("  ~/.zshrc: changed since chezmoi last wrote it; chezmoi asks what to do with it.");
@@ -843,7 +855,7 @@ public sealed class SetupRunTests
         var (transport, workspace) = Machine(status: "MM .zshrc\n");
         var host = new Host(answer: true);
 
-        await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions());
+        await new SetupRun(transport, host).ApplyMachineAsync(workspace, new SetupOptions());
 
         host.Asked.Should().ContainSingle().Which.Should().StartWith("Run chezmoi apply for all of it?");
         transport.Calls.Single(c => c.Arguments.Contains("apply")).Arguments.Should().Equal("--source", "/repo", "apply");
@@ -967,24 +979,15 @@ public sealed class SetupRunTests
     /// <summary>A Mac with Homebrew, git and chezmoi but no spec repo and no gh. <c>brew install gh</c> puts gh there;
     /// gh's sign-in signs in as octo when <paramref name="signsIn"/>. <paramref name="holding"/> says whether Ctrl+C was
     /// held while it ran. <paramref name="installs"/> false makes brew install gh fail; <paramref name="signedIn"/>
-    /// starts it signed in. <paramref name="clone"/> answers chezmoi init.</summary>
+    /// starts it signed in.</summary>
     private static FakeTransport NoRepoYet(Host host, bool signsIn = true, bool gh = false, List<bool>? holding = null, bool installs = true,
-        bool signedIn = false, CliResult? clone = null, bool onePassword = false, bool clonedLocally = false)
+        bool signedIn = false, bool onePassword = false)
     {
         var installed = gh || signedIn;
         var machine = new FakeTransport();
         return machine
             .Expect("op", ["--version"], onePassword ? Results.Ok("2.32.0") : Results.NotStarted())
             .Expect(c => c.Arguments.Contains("source-path"), Results.Ok(ChezmoiSource + "\n"))
-            .Expect(c => c.Arguments.Contains("init"), _ =>
-            {
-                if (clonedLocally)
-                {
-                    machine.WithFile(ChezmoiSource + "/.git/HEAD", "ref: refs/heads/main");
-                }
-
-                return clone ?? Results.Fail("fatal: repository 'https://github.com/octo/private.git/' not found");
-            })
             .Expect("xcode-select", ["-p"], Results.Ok("/Library/Developer/CommandLineTools\n"))
             .Expect("git", ["--version"], Results.Ok("git version 2.50.1\n"))
             .Expect(c => c.Executable.EndsWith("chezmoi", StringComparison.Ordinal) && c.Arguments is ["--version"], Results.Ok("chezmoi version v2.73.3\n"))
@@ -1067,53 +1070,6 @@ public sealed class SetupRunTests
         transport.Calls.Should().NotContain(c => c.Arguments.Contains("auth") && c.Arguments.Contains("login"));
     }
 
-    private static int Clones(FakeTransport transport) => transport.Calls.Count(c => c.Arguments.Contains("init"));
-
-    /// <summary>GitHub answers a private repo as it does one that doesn't exist, so a failed clone while signed out may be
-    /// either: in a terminal, setup offers the sign-in and clones again.</summary>
-    [TestMethod]
-    public async Task A_failed_github_clone_while_signed_out_offers_the_sign_in_and_tries_again()
-    {
-        var host = new Host(respond: q => !q.StartsWith("Keep your setup on GitHub?", StringComparison.Ordinal));
-        var transport = NoRepoYet(host);
-
-        var code = await new SetupRun(transport, host).RunAsync(new SetupOptions(Repo: "octo/private"));
-
-        code.Should().Be(SetupRun.NoRepo, "the fake's clone always fails");
-        host.Asked.Should().Contain("If it's private, HermitCrab can sign you in to GitHub and try again. Sign in now?");
-        transport.Calls.Should().ContainSingle(c => c.Arguments.Contains("auth") && c.Arguments.Contains("login"));
-        Clones(transport).Should().Be(2);
-        transport.Calls.Last(c => c.Arguments.Contains("init")).Environment!["GIT_CONFIG_VALUE_1"].Should().Be("!gh auth git-credential",
-            "the second clone has the sign-in");
-    }
-
-    [TestMethod]
-    public async Task With_yes_a_failed_github_clone_says_what_to_do_and_asks_nothing()
-    {
-        var host = new Host(mayAsk: false);
-        var transport = NoRepoYet(host, gh: true);
-
-        (await new SetupRun(transport, host).RunAsync(new SetupOptions(Repo: "octo/private", Yes: true))).Should().Be(SetupRun.NoRepo);
-
-        host.Said.Should().Contain(s => s.StartsWith("If it's private, sign in to GitHub first", StringComparison.Ordinal));
-        transport.Calls.Should().NotContain(c => c.Interactive);
-        Clones(transport).Should().Be(1);
-    }
-
-    [TestMethod]
-    [DataRow("git@github.com:octo/private.git", false)]
-    [DataRow("octo/private", true)]
-    public async Task A_failed_clone_signed_in_or_not_from_github_over_https_offers_nothing(string repo, bool signedIn)
-    {
-        var host = new Host(mayAsk: false);
-        var transport = NoRepoYet(host, gh: true, signedIn: signedIn);
-
-        (await new SetupRun(transport, host).RunAsync(new SetupOptions(Repo: repo, Yes: true))).Should().Be(SetupRun.NoRepo);
-
-        host.Said.Should().NotContain(s => s.Contains("If it's private"));
-        Clones(transport).Should().Be(1);
-    }
-
     [TestMethod]
     public async Task A_cancelled_sign_in_leaves_setup_going_without_github()
     {
@@ -1174,32 +1130,20 @@ public sealed class SetupRunTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task An_explicit_check_accepts_working_access_without_login_or_installation(bool optedIn)
+    public async Task An_explicit_check_accepts_working_access_without_login_or_installation()
     {
         var host = new Host(mayAsk: false);
         var transport = NoRepoYet(host, signedIn: true, onePassword: true)
             .Expect("/bin/sh", ["-c"], Results.Fail("app missing"))
             .Expect("op", ["vault", "list"], Results.Ok("private vault name"));
 
-        await new SetupRun(transport, host).RunAsync(new SetupOptions(Repo: "octo/private", OnePassword: optedIn));
+        (await new SetupRun(transport, host).SetUpOnePasswordAsync()).Should().BeTrue();
 
-        var calls = transport.Calls.ToList();
-        var source = calls.FindIndex(c => c.Arguments.Contains("source-path"));
-        source.Should().BeGreaterThanOrEqualTo(0);
-        if (optedIn)
-        {
-            var check = calls.Single(c => c.Arguments is ["vault", "list"]);
-            calls.IndexOf(check).Should().BeLessThan(source);
-            check.Interactive.Should().BeFalse();
-            check.OnOutputLine.Should().BeNull();
-            host.Said.Should().NotContain(s => s.Contains("private vault name"));
-        }
-        else
-        {
-            calls.Should().NotContain(c => c.Executable == "op");
-        }
+        var check = transport.Calls.Single(c => c.Arguments is ["vault", "list"]);
+        check.Interactive.Should().BeFalse();
+        check.OnOutputLine.Should().BeNull();
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("source-path") || c.Arguments.Contains("init"));
+        host.Said.Should().NotContain(s => s.Contains("private vault name"));
     }
 
     [TestMethod]
@@ -1229,46 +1173,6 @@ public sealed class SetupRunTests
     }
 
     [TestMethod]
-    [DataRow(true, false)]
-    [DataRow(true, true)]
-    [DataRow(false, true)]
-    [DataRow(false, false)]
-    public async Task Only_an_interactive_setup_of_a_matching_repo_checks_access(bool matches, bool yes)
-    {
-        var host = new Host(mayAsk: false);
-        var transport = new FakeTransport()
-            .WithFile("/repo/hermitcrab.yaml", "items: [")
-            .Expect("git", ["-C", "/repo", "grep"], matches ? Results.Ok() : Results.Fail(""))
-            .Expect("/bin/sh", ["-c"], Results.Ok())
-            .Expect("op", ["--version"], Results.Ok("2.32.0"))
-            .Expect("op", ["vault", "list"], Results.Ok("private vault"));
-
-        await new SetupRun(transport, host).MachineAsync("/repo", new SetupOptions(Yes: yes));
-
-        transport.Calls.Count(c => c.Arguments.Contains("vault")).Should().Be(matches && !yes ? 1 : 0);
-        host.Said.Should().NotContain(s => s.Contains("private vault"));
-    }
-
-    [TestMethod]
-    public async Task A_cloned_repo_that_needs_onepassword_resumes_init_locally_only_once()
-    {
-        var host = new Host(mayAsk: false);
-        var transport = NoRepoYet(host, signedIn: true, onePassword: true,
-                clone: Results.Fail("chezmoi: error calling onepasswordRead: op://private/item/field"), clonedLocally: true)
-            .Expect("/bin/sh", ["-c"], Results.Ok())
-            .Expect("op", ["vault", "list"], Results.Ok());
-        var source = ChezmoiSource;
-        var result = await new SetupRun(transport, host).RunAsync(new SetupOptions(Repo: "octo/private"));
-
-        result.Should().Be(SetupRun.Left);
-        var calls = transport.Calls.Where(c => c.Arguments.Contains("init")).ToList();
-        calls.Should().HaveCount(2);
-        calls.Last().Arguments.Should().Equal("--source", source, "--no-tty", "init");
-        transport.Calls.Count(c => c.Arguments.Contains("vault")).Should().Be(1);
-        host.Said.Should().NotContain(s => s.Contains("op://"));
-    }
-
-    [TestMethod]
     public async Task Declining_a_retry_stops_before_the_repo_and_keeps_diagnostics_private()
     {
         var host = new Host(respond: q => q.StartsWith("Ready to check", StringComparison.Ordinal));
@@ -1276,9 +1180,7 @@ public sealed class SetupRunTests
             .Expect("/bin/sh", ["-c"], Results.Ok())
             .Expect("op", ["vault", "list"], Results.Fail("private diagnostics"));
 
-        var code = await new SetupRun(transport, host).RunAsync(new SetupOptions(Repo: "octo/private", OnePassword: true));
-
-        code.Should().Be(SetupRun.Left);
+        (await new SetupRun(transport, host).SetUpOnePasswordAsync()).Should().BeFalse();
         transport.Calls.Should().NotContain(c => c.Arguments.Contains("source-path") || c.Arguments.Contains("init"));
         host.Said.Should().NotContain(s => s.Contains("private diagnostics"));
         host.Asked.Last().Should().EndWith("Try again?");
@@ -1419,7 +1321,6 @@ public sealed class SetupRunTests
         var host = new Host(mayAsk: false);
         var transport = new FakeTransport();
         var run = new SetupRun(transport, host);
-        (await run.RunAsync(new SetupOptions(Yes: true, OnePassword: true))).Should().Be(SetupRun.Left);
         (await new SetupRun(transport, new Host(mayAsk: false, terminal: false)).SetUpOnePasswordAsync()).Should().BeFalse();
         transport.Target = transport.Target with { Session = SessionKind.Ssh };
         (await run.SetUpOnePasswordAsync()).Should().BeFalse();
@@ -1533,7 +1434,7 @@ public sealed class SetupRunTests
         var (transport, workspace) = WaitingOnAnAdministrator([]);
         var host = new Host(mayAsk: false, terminal: false);
 
-        await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions(Yes: true));
+        await new SetupRun(transport, host).ApplyMachineAsync(workspace, new SetupOptions(Yes: true));
 
         host.Said.Should().Contain(s => s.StartsWith("  python: Can't fix: ", StringComparison.Ordinal) && s.Contains("As an administrator, run in PowerShell:"));
     }
@@ -1546,7 +1447,7 @@ public sealed class SetupRunTests
         var (transport, workspace) = WaitingOnAnAdministrator([], Item(new SpecItem("signin", ItemKind.Manual)));
         var host = new Host(mayAsk: false, terminal: false);
 
-        var code = await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions(Yes: true));
+        var code = await new SetupRun(transport, host).ApplyMachineAsync(workspace, new SetupOptions(Yes: true));
 
         code.Should().Be(SetupRun.Done);
         host.Said.Should().Contain(s => s.StartsWith("  needs an administrator: python. Can't fix: ", StringComparison.Ordinal)
@@ -1575,7 +1476,7 @@ public sealed class SetupRunTests
         var workspace = new Workspace(Context(transport), [widgets], [], checker: new Checker([new SettingBackend()]));
         var host = new Host(mayAsk: false, terminal: false);
 
-        var code = await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions(Yes: true));
+        var code = await new SetupRun(transport, host).ApplyMachineAsync(workspace, new SetupOptions(Yes: true));
 
         code.Should().Be(SetupRun.Done);
         host.Said.Should().Contain($"  needs an administrator: widgets. Can't fix: {MachineSetting.OnlyItsOwnYes}");
@@ -1590,7 +1491,7 @@ public sealed class SetupRunTests
         var (transport, workspace) = WaitingOnAnAdministrator([], Item(new SpecItem("caps", ItemKind.Setting) { Check = "true", Apply = ".chezmoiscripts/run_onchange_caps.sh" }));
         var host = new Host(mayAsk: false, terminal: false);
 
-        var code = await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions(Yes: true));
+        var code = await new SetupRun(transport, host).ApplyMachineAsync(workspace, new SetupOptions(Yes: true));
 
         code.Should().Be(SetupRun.Left);
         host.Said.Should().Contain(s => s.StartsWith("  left: caps is missing.", StringComparison.Ordinal));
@@ -1604,7 +1505,7 @@ public sealed class SetupRunTests
         var (transport, workspace) = WaitingOnAnAdministrator([HomebrewPython]);
         var host = new Host(mayAsk: false, terminal: false);
 
-        var code = await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions(Yes: true));
+        var code = await new SetupRun(transport, host).ApplyMachineAsync(workspace, new SetupOptions(Yes: true));
 
         code.Should().Be(SetupRun.Left);
         host.Said.Should().Contain(s => s.StartsWith("  left: python is missing.", StringComparison.Ordinal));
@@ -1635,7 +1536,7 @@ public sealed class SetupRunTests
             : new ItemResult(i, applied ? ItemState.Ok : ItemState.Missing, "Installed."))]);
         var workspace = new Workspace(Context(transport), [python], [], checker: checker);
 
-        var code = await new SetupRun(transport, host).MachineAsync(workspace, new SetupOptions(Yes: true));
+        var code = await new SetupRun(transport, host).ApplyMachineAsync(workspace, new SetupOptions(Yes: true));
 
         host.Path.Should().Be($@"C:\Windows;{PyManager}");
         code.Should().Be(SetupRun.Left, "checked as a new shell sees it, python is drifted");

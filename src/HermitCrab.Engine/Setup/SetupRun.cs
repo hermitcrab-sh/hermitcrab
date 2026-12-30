@@ -50,27 +50,9 @@ public interface ISetupHost
 }
 
 /// <summary>What <c>hermitcrab setup</c> was asked to do.</summary>
-/// <param name="Repo">The repo to clone (a GitHub username or a URL); null uses the repo chezmoi already has.</param>
-/// <param name="Profile">This machine's profile, for a repo that has them.</param>
-/// <param name="Source">The source directory, instead of chezmoi's.</param>
-/// <param name="Yes">Don't ask: install, rename and apply. A shell profile chezmoi doesn't manage is still left alone.</param>
-/// <param name="ManageShellProfile">Start managing an unmanaged shell profile without asking, to add its lines.</param>
-/// <param name="OverwriteLocalChanges">Let the apply replace files changed here with the repo's version without asking
-/// (<c>chezmoi apply --force</c>). Without it nothing is ever replaced unasked: see <see cref="MachineSetup.LocalChangesAsync"/>.</param>
-/// <param name="OnePassword">Guide the user through 1Password before chezmoi reads the repo.</param>
-public sealed record SetupOptions(
-    string? Repo = null, string? Profile = null, string? Source = null, bool Yes = false, bool ManageShellProfile = false, bool OverwriteLocalChanges = false,
-    bool OnePassword = false);
+public sealed record SetupOptions(string? Profile = null, string? Source = null, bool Yes = false, bool OverwriteLocalChanges = false);
 
-/// <summary>
-/// A clean machine to set up, from a plain terminal: HermitCrab's prerequisites, the spec repo, the package scripts' order,
-/// the shell's lines, required package setup and a full <c>chezmoi apply</c>, then where every item stands. <c>hermitcrab setup</c>
-/// runs all of it; the TUI runs <see cref="PrerequisitesAsync"/> before it starts, and hands the terminal over for
-/// <see cref="MachineAsync(Workspace,SetupOptions,CancellationToken)"/>, since both run installers that ask for a password.
-///
-/// <para>Each step shows what it will do and asks once, unless <see cref="SetupOptions.Yes"/> says not to. Without a
-/// terminal and without it, nothing is installed or applied.</para>
-/// </summary>
+/// <summary>Review the assigned profile and apply only its staged inputs.</summary>
 public sealed partial class SetupRun(ITransport transport, ISetupHost host)
 {
     /// <summary>Exit codes: everything is set up, apart from manual steps.</summary>
@@ -96,105 +78,8 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
     /// <summary>Whether to turn on WinGet's configuration, offered once: declined or not turned on, it isn't offered again.</summary>
     public const string AskedWingetConfigure = "winget-configure";
 
-    /// <summary>Every step, in order. Returns one of the exit codes.</summary>
-    public async Task<int> RunAsync(SetupOptions options, CancellationToken ct = default)
-    {
-        if (options.Source is { } explicitSource && await IsComposedAsync(explicitSource, ct).ConfigureAwait(false))
-        {
-            return await LoadMachineAsync(explicitSource, options, ct).ConfigureAwait(false);
-        }
-
-        if (options.OnePassword && options.Yes)
-        {
-            host.Say("1Password needs your approval. Run setup with --1password without --yes.");
-            return Left;
-        }
-
-        if (!await PrerequisitesAsync(options.Yes, ct).ConfigureAwait(false)
-            || options.OnePassword && !await SetUpOnePasswordAsync(ct).ConfigureAwait(false))
-        {
-            return Left;
-        }
-
-        var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
-        host.Say("");
-        host.Say("== The spec repo");
-        var source = options.Source ?? await RepoSetup.SourceDirectoryAsync(transport, target, ct).ConfigureAwait(false);
-        if (source is null)
-        {
-            host.Say("chezmoi couldn't say where its source directory is. Pass --source DIR.");
-            return NoRepo;
-        }
-
-        if (options.Repo is { } repo)
-        {
-            if (await RepoSetup.IsRepoAsync(transport, target, source, ct).ConfigureAwait(false))
-            {
-                host.Say($"{source} is already a repo, so it's used as it is; nothing was cloned.");
-            }
-            else
-            {
-                // A private repo on GitHub needs the sign-in before the clone.
-                if (GitHub.IsHttps(repo))
-                {
-                    await GitHubAsync(source, options.Yes, ct).ConfigureAwait(false);
-                }
-
-                host.Say($"Cloning {RepoSetup.Shown(repo)} into {source}…");
-                var cloned = await RepoSetup.CloneAsync(transport, target, source, repo, ct).ConfigureAwait(false);
-                if (!cloned.Ok && !cloned.NeedsOnePassword && await MaybePrivateAsync(repo, options.Yes, ct).ConfigureAwait(false))
-                {
-                    host.Say($"Cloning {RepoSetup.Shown(repo)} into {source} again…");
-                    cloned = await RepoSetup.CloneAsync(transport, target, source, repo, ct).ConfigureAwait(false);
-                }
-
-                if (cloned.NeedsOnePassword && CanGuide(target, options))
-                {
-                    return await ResumeAfterOnePasswordAsync(source, options.Profile, ct).ConfigureAwait(false)
-                        ? await LoadMachineAsync(source, options, ct).ConfigureAwait(false) : Left;
-                }
-
-                if (!cloned.Ok)
-                {
-                    host.Say(cloned.Problem!);
-                    return NoRepo;
-                }
-
-                host.Say(cloned.Summary ?? "Cloned.");
-                if (cloned.NeedsProfile)
-                {
-                    var profile = options.Profile ?? host.Choose("The repo has profiles. Which kind of machine is this?", cloned.ProfileChoices!);
-                    if (profile is null)
-                    {
-                        host.Say($"The repo has profiles ({string.Join(", ", cloned.ProfileChoices!)}); pass --profile to choose this machine's.");
-                        return NoRepo;
-                    }
-
-                    var chosen = await RepoSetup.ChooseProfileAsync(transport, target, source, profile, ct).ConfigureAwait(false);
-                    if (chosen.NeedsOnePassword && CanGuide(target, options))
-                    {
-                        return await ResumeAfterOnePasswordAsync(source, profile, ct).ConfigureAwait(false)
-                            ? await LoadMachineAsync(source, options, ct).ConfigureAwait(false) : Left;
-                    }
-
-                    host.Say(chosen.Problem ?? chosen.Summary!);
-                    if (!chosen.Ok)
-                    {
-                        return NoRepo;
-                    }
-                }
-            }
-        }
-        else if (!await RepoSetup.IsRepoAsync(transport, target, source, ct).ConfigureAwait(false)
-            && await transport.ReadFileAsync(BackendResults.Combine(source, SpecLoader.FileName, target), ct).ConfigureAwait(false) is null)
-        {
-            // An empty source would load as a repo with nothing in it, and "set up" would be true of nothing.
-            host.Say($"There's no spec repo at {source}. Name one to clone: hermitcrab setup <github-user-or-repo-url>.");
-            return NoRepo;
-        }
-
-        return await MachineAsync(source, options, ct).ConfigureAwait(false);
-    }
+    public Task<int> RunAsync(SetupOptions options, CancellationToken ct = default) =>
+        MachineAsync(options.Source, options, ct);
 
     /// <summary>Step 1: detect HermitCrab's prerequisites, show what's missing with the commands that install it, ask
     /// once, install, detect again and put what was installed on <see cref="ISetupHost.Path"/>. True when git and
@@ -342,27 +227,6 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
         }
     }
 
-    /// <summary>A github.com clone over HTTPS failed while gh isn't signed in. GitHub answers a private repo as it does one
-    /// that doesn't exist, so it may be private: in a terminal, without <paramref name="yes"/>, offer to sign in, and say
-    /// whether it did (the clone is worth trying again); otherwise say what to do, and ask nothing.</summary>
-    private async Task<bool> MaybePrivateAsync(string repo, bool yes, CancellationToken ct)
-    {
-        var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
-        if (!GitHub.IsHttps(repo) || (await GitHub.AccountAsync(transport, target, ct).ConfigureAwait(false)).Login is not null)
-        {
-            return false;
-        }
-
-        if (yes || !host.HasTerminal)
-        {
-            host.Say("If it's private, sign in to GitHub first: run hermitcrab setup again in a terminal without --yes, which offers to sign you in, or run gh auth login.");
-            return false;
-        }
-
-        return host.Confirm("If it's private, HermitCrab can sign you in to GitHub and try again. Sign in now?")
-            && (await SignInToGitHubAsync(firstRun: false, ct).ConfigureAwait(false)).Login is not null;
-    }
-
     /// <summary>Install the GitHub CLI if it isn't here, through the OS's package manager as a prerequisite is (the plan
     /// with its command, then a yes), and run its own sign-in with the terminal (<see cref="GitHub.SignIn"/>).
     /// <paramref name="firstRun"/> asks first whether to keep the setup on GitHub at all; otherwise (the save step's sign
@@ -431,35 +295,10 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
         return (account, false);
     }
 
-    /// <summary>Steps 3 and 4, then the status: put the package scripts first, add the shell's lines, check, show the
-    /// plan, ask once, apply everything with the terminal, and check again. Returns one of the exit codes.</summary>
-    public async Task<int> MachineAsync(string source, SetupOptions options, CancellationToken ct = default)
+    /// <summary>Load only an assigned profile. No checks or sign-in before review.</summary>
+    public async Task<int> MachineAsync(string? source, SetupOptions options, CancellationToken ct = default)
     {
-        if (await IsComposedAsync(source, ct).ConfigureAwait(false))
-        {
-            return await LoadMachineAsync(source, options, ct).ConfigureAwait(false);
-        }
-
-        if (CanGuide(await transport.DescribeAsync(ct).ConfigureAwait(false), options)
-            && await OnePassword.UsedAsync(transport, source, ct).ConfigureAwait(false)
-            && !await SetUpOnePasswordAsync(ct).ConfigureAwait(false))
-        {
-            return Left;
-        }
-
-        return await LoadMachineAsync(source, options, ct).ConfigureAwait(false);
-    }
-
-    private async Task<bool> IsComposedAsync(string source, CancellationToken ct)
-    {
-        var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
-        var path = BackendResults.Combine(source, SpecLoader.FileName, target);
-        return await transport.ReadFileAsync(path, ct).ConfigureAwait(false) is { } yaml && ProfileComposer.IsComposition(yaml);
-    }
-
-    private async Task<int> LoadMachineAsync(string source, SetupOptions options, CancellationToken ct)
-    {
-        var load = await Workspace.LoadAsync(transport, source, ct, allowComposition: true).ConfigureAwait(false);
+        var load = await Workspace.LoadAsync(transport, source, ct).ConfigureAwait(false);
         foreach (var diagnostic in load.Diagnostics)
         {
             host.Say(diagnostic.Location is null ? diagnostic.ToString() : $"{load.Source}:{diagnostic}");
@@ -471,79 +310,42 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
     /// <inheritdoc cref="MachineAsync(string,SetupOptions,CancellationToken)"/>
     public async Task<int> MachineAsync(Workspace workspace, SetupOptions options, CancellationToken ct = default)
     {
-        var target = workspace.Context.Target;
-        var source = workspace.Context.SourceDirectory;
-
-        if (workspace.Composition is { } profile)
+        if (workspace.Composition is not { } profile)
         {
-            if (options.Profile is { } requested && profile.Profile != requested || options.Repo is not null ||
-                options.ManageShellProfile || options.OnePassword)
-            {
-                host.Say($"Active profile: {profile.Profile}. Use assign to switch first. Clone and shell or sign-in changes are separate.");
-                return NoRepo;
-            }
-
-            AppliedProfile = profile.Profile;
-            foreach (var line in profile.Details)
-            {
-                host.Say(Processes.ToolText.Clean(line));
-            }
-            if (!options.Yes && !host.Confirm($"Check {profile.Profile} now, including its check commands? Apply is separate."))
-            {
-                host.Say("Nothing changed.");
-                return Left;
-            }
-
-            try
-            {
-                return await workspace.InSourceAsync(staged => ApplyMachineAsync(staged, options, null, ct), ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException)
-            {
-                host.Say(Processes.ToolText.Clean(ex.Message));
-                return Left;
-            }
+            host.Say("Review and assign a profile before running setup.");
+            return NoRepo;
         }
 
-        // Homebrew on Linux only when the Brewfile has something for it, which only the repo says. Without it the Brewfile's
-        // packages are left, and the check says why.
-        if (await Prerequisites.DetectLinuxHomebrewAsync(transport, target, workspace.AllItems, workspace.Profile, ct).ConfigureAwait(false) is { IsComplete: false } brew)
+        if (options.Profile is { } requested && profile.Profile != requested)
         {
-            host.Say("");
-            await OfferAsync(brew, "== Homebrew, for the Brewfile's Linux packages", options.Yes,
-                async c => await Prerequisites.DetectLinuxHomebrewAsync(transport, target, workspace.AllItems, workspace.Profile, c).ConfigureAwait(false) ?? new PrerequisitePlan([]),
-                ct).ConfigureAwait(false);
-        }
-        var renames = await ScriptOrder.FindAsync(transport, target, source, ct).ConfigureAwait(false);
-        if (renames.Count > 0)
-        {
-            host.Say("");
-            host.Say("== Install order");
-            host.Say("chezmoi runs these package scripts among the files, so a setting can run before the app it sets is installed:");
-            foreach (var rename in renames)
-            {
-                host.Say($"  {rename.From} → {rename.To}");
-            }
-
-            if (options.Yes || host.Confirm("Rename them, so packages install first? Nothing runs again because of it."))
-            {
-                var renamed = await ScriptOrder.RenameAsync(transport, target, source, renames, ct).ConfigureAwait(false);
-                host.Say(renamed.Problem ?? renamed.Summary!);
-            }
-            else
-            {
-                host.Say("Left as they are: packages may install after a setting that needs them.");
-            }
+            host.Say($"Active profile: {profile.Profile}. Use assign to switch first.");
+            return NoRepo;
         }
 
-        var shell = await ShellAsync(workspace, source, options, ct).ConfigureAwait(false);
-        return await ApplyMachineAsync(workspace, options, shell, ct).ConfigureAwait(false);
+        AppliedProfile = profile.Profile;
+        foreach (var line in profile.Details)
+        {
+            host.Say(Processes.ToolText.Clean(line));
+        }
+        if (!options.Yes && !host.Confirm($"Check {profile.Profile} now, including its check commands? Apply is separate."))
+        {
+            host.Say("Nothing changed.");
+            return Left;
+        }
+
+        try
+        {
+            return await workspace.InSourceAsync(staged => ApplyMachineAsync(staged, options, ct), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException)
+        {
+            host.Say(Processes.ToolText.Clean(ex.Message));
+            return Left;
+        }
     }
 
-    private async Task<int> ApplyMachineAsync(Workspace workspace, SetupOptions options,
-        (string Note, ShellPlan Plan)? shell, CancellationToken ct)
+    internal async Task<int> ApplyMachineAsync(Workspace workspace, SetupOptions options, CancellationToken ct = default)
     {
-
         host.Say("");
         host.Say(workspace.IsStaged ? $"== Setting up profile {workspace.Profile}" : "== Setting up this machine");
         var plan = await MachineSetup.PlanAsync(workspace, ct).ConfigureAwait(false);
@@ -678,20 +480,9 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
             code = outcome.Ok && !unanswered ? Done : Left;
         }
 
-        if (shell is var (note, lines))
-        {
-            SayWithLines($"  shell: {note}", lines);
-        }
-
         if (workspace.IsStaged)
         {
             host.Say($"Profile {workspace.Profile}: {(code == Done ? "finished" : "incomplete")}");
-            return code;
-        }
-
-        if (code == Done)
-        {
-            return await CleanupAsync(workspace, options.Yes, edit: false, ct).ConfigureAwait(false);
         }
 
         return code;
@@ -701,7 +492,7 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
     public Task<int> ReviewWindowsAppsAsync(Workspace workspace, CancellationToken ct = default) =>
         CleanupAsync(workspace, unattended: false, edit: true, ct);
 
-    private async Task<int> CleanupAsync(Workspace workspace, bool unattended, bool edit, CancellationToken ct)
+    internal async Task<int> CleanupAsync(Workspace workspace, bool unattended, bool edit, CancellationToken ct = default)
     {
         var cleanup = await WindowsAppCleanup.RunAsync(workspace, host, unattended, edit, ct).ConfigureAwait(false);
         CleanupSummary = cleanup.Summary;
@@ -765,63 +556,6 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
 
         host.Say("Nothing was applied.");
         return false;
-    }
-
-    // Add the shell's lines to its profile's chezmoi source, before the apply, so the one apply writes it. What was done,
-    // or what to add by hand, for the summary, with the plan the lines are in; null when nothing needs a line.
-    private async Task<(string Note, ShellPlan Plan)?> ShellAsync(Workspace workspace, string source, SetupOptions options, CancellationToken ct)
-    {
-        var target = workspace.Context.Target;
-        var plan = await ShellSetup.PlanAsync(transport, target, source, workspace.AllItems, workspace.Profile, ct).ConfigureAwait(false);
-        if (plan.IsEmpty)
-        {
-            return null;
-        }
-
-        host.Say("");
-        host.Say("== Your shell");
-        host.Say($"{string.Join(", ", plan.Lines.Select(l => l.Tool))} need{(plan.Lines.Count == 1 ? "s" : "")} {(plan.Lines.Count == 1 ? "a line" : "lines")} in {plan.Profile}, or what they install isn't found there:");
-        foreach (var line in plan.Lines)
-        {
-            host.SayWhole($"  {line.Line}");
-        }
-
-        var manage = plan.State switch
-        {
-            ProfileState.Managed => options.Yes || host.Confirm($"Add {(plan.Lines.Count == 1 ? "it" : "them")} to {plan.Profile} in the repo?"),
-            ProfileState.Unmanaged => options.ManageShellProfile || !options.Yes
-                && host.Confirm($"chezmoi doesn't manage {plan.Profile}. Start managing it, to add {(plan.Lines.Count == 1 ? "it" : "them")}? chezmoi add copies it into the repo as it is: say no if it holds a token or password."),
-            ProfileState.Absent => options.ManageShellProfile || !options.Yes
-                && host.Confirm($"There's no {plan.Profile}. Start one in the repo with just {(plan.Lines.Count == 1 ? "this line" : "these lines")}? Every machine that applies the repo gets it."),
-            _ => false,
-        };
-        if (plan.State == ProfileState.Managed && !manage)
-        {
-            return ($"left alone. Add to {plan.Profile} by hand:\n{plan.Text}", plan);
-        }
-
-        var result = await ShellSetup.ApplyAsync(transport, target, source, plan, manage, ct).ConfigureAwait(false);
-        var said = result.Problem ?? result.Summary ?? "";
-        SayWithLines(said, plan);
-        return said.Length == 0 ? null : (said, plan);
-    }
-
-    // A message about the shell's lines that ends with them, for adding by hand (ShellSetup's and the note above): the
-    // sentence may wrap, and each line is said whole, so it pastes as one.
-    private void SayWithLines(string text, ShellPlan plan)
-    {
-        var lines = "\n" + plan.Text;
-        if (!text.EndsWith(lines, StringComparison.Ordinal))
-        {
-            host.Say(text);
-            return;
-        }
-
-        host.Say(text[..^lines.Length]);
-        foreach (var line in plan.Lines)
-        {
-            host.SayWhole(line.Line);
-        }
     }
 
     private static string Who(PersonNeeded person) => person switch

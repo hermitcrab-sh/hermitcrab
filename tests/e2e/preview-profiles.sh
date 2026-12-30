@@ -6,10 +6,11 @@ set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 work="$(mktemp -d)"
+work="$(cd "$work" && pwd -P)"
 socket="$work/preview.sock"
 cleanup() {
   if [[ -S "$socket" ]]; then
-    tmux -S "$socket" kill-session -t hc-preview 2>/dev/null || true
+    tmux -S "$socket" -f /dev/null kill-session -t hc-preview 2>/dev/null || true
   fi
   rm -rf "$work"
 }
@@ -23,7 +24,7 @@ cat > "$src/hermitcrab.yaml" <<'YAML'
 groups:
   development:
     toolchains:
-      node: { via: fnm, versions: ["20", "24"], default: "24" }
+      node: { via: fnm, versions: ["22", "24"], default: "24" }
     settings:
       windows:
         show-file-extensions: true
@@ -73,7 +74,7 @@ grep -Fq 'Sign in to the company VPN' "$work/out" || fail "office task"
 
 preview 0 --os macos
 grep -Fq 'Profile: personal (macos)' "$work/out" || fail "first profile in the current directory"
-grep -Fq 'toolchains.node (Toolchain): 20, 24 via fnm (default 24)' "$work/out" || fail "personal version"
+grep -Fq 'toolchains.node (Toolchain): 22, 24 via fnm (default 24)' "$work/out" || fail "personal version"
 grep -Fq 'settings.macos.show-hidden-files' "$work/out" || fail "macOS setting"
 if grep -Eq 'Override:|company VPN|settings\.windows\.' "$work/out"; then fail "office or Windows changes leaked into personal"; fi
 
@@ -86,14 +87,14 @@ else
 fi
 preview 0 --source "$example" --profile office --os windows
 grep -Fq 'Effective items (19):' "$work/out" || fail "example office item count"
-grep -Eq 'toolchains\.node .*22 via fnm' "$work/out" || fail "example office override"
+grep -Fq 'toolchains.node (Toolchain): 22 via fnm (implicit default 22)' "$work/out" || fail "example office override"
 grep -Fq 'folders.documents (Folder): C:\Work\Documents' "$work/out" || fail "example Windows folder"
 grep -Fq 'settings.windows.show-file-extensions' "$work/out" || fail "example Windows setting"
 grep -Fq 'Sign in to the company VPN' "$work/out" || fail "example office task"
 
 preview 0 --source "$example" --profile personal --os macos
 grep -Fq 'Effective items (13):' "$work/out" || fail "example personal item count"
-grep -Eq 'toolchains\.node .*24 via fnm' "$work/out" || fail "example personal version"
+grep -Fq 'toolchains.node (Toolchain): 22, 24 via fnm (default 24)' "$work/out" || fail "example personal version"
 grep -Fq 'settings.macos.show-hidden-files' "$work/out" || fail "example macOS setting"
 if grep -Eq 'folders\.|settings\.windows\.|company VPN' "$work/out"; then fail "example personal leakage"; fi
 diff -ru "$work/example-before" "$example"
@@ -137,29 +138,63 @@ grep -Fq 'missing name' "$work/err" || fail "diagnostic line"
 
 # Exercise the host before the child window opens, without real setup tools or preferences.
 if command -v tmux >/dev/null; then
-  mkdir "$work/bin" "$work/tui-home"
-  for tool in git chezmoi gh brew; do
-    printf '%s\n' '#!/bin/sh' 'echo "$0" >> "$HOME/probes"' 'exit 1' > "$work/bin/$tool"
+  mkdir "$work/bin" "$work/tui-home" "$work/dotnet"
+  for tool in git chezmoi gh brew mise op fnm; do
+    printf '%s\n' '#!/bin/sh' 'echo "$0 $*" >> "$HOME/probes"' 'exit 1' > "$work/bin/$tool"
     chmod +x "$work/bin/$tool"
   done
+  # Keep the pane alive long enough to capture the last frame and the actual child exit code.
+  cat > "$work/start" <<'SH'
+#!/bin/sh
+dotnet "$1" --source "$2"
+echo "$?" > "$3"
+exec sleep 30
+SH
   check_preview_startup() {
-    local source="$1" expected="$2" i
+    local source="$1" expected="$2" second="${3:-}" i
+    rm -f "$work/exit"
+    : > "$work/err"
+    if [[ -d "$source" ]]; then cp -R "$source" "$work/snapshot"; fi
     tmux -S "$socket" -f /dev/null new-session -d -s hc-preview -x 150 -y 36 \
-      env HOME="$work/tui-home" HERMITCRAB_PREFS_DIR="$work/tui-home/prefs" PATH="$work/bin:$PATH" \
-      dotnet "$hc" --source "$source"
-    for ((i=0; i<100; i++)); do
-      tmux -S "$socket" capture-pane -p -t hc-preview > "$work/out" || fail "preview exited before drawing"
-      if grep -Fq "$expected" "$work/out"; then break; fi
-      [[ ! -e "$work/tui-home/probes" ]] || fail "preview probed setup tools"
+      env HOME="$work/tui-home" USERPROFILE="$work/tui-home" XDG_CONFIG_HOME="$work/tui-home/.config" \
+      XDG_CACHE_HOME="$work/tui-home/.cache" HERMITCRAB_PREFS_DIR="$work/tui-home/prefs" \
+      DOTNET_CLI_HOME="$work/dotnet" DOTNET_CLI_TELEMETRY_OPTOUT=1 PATH="$work/bin:$PATH" \
+      sh "$work/start" "$hc" "$source" "$work/exit"
+    for ((i=0; i<150; i++)); do
+      tmux -S "$socket" -f /dev/null capture-pane -p -S - -t hc-preview > "$work/out" || fail "lost pane for $source"
+      if [[ -f "$work/exit" ]]; then
+        tmux -S "$socket" -f /dev/null capture-pane -p -S - -t hc-preview > "$work/out"
+        fail "$source exited $(cat "$work/exit") before showing $expected"
+      fi
+      if grep -Fq "$expected" "$work/out" && grep -Fq "$second" "$work/out"; then break; fi
+      [[ ! -e "$work/tui-home/probes" ]] || fail "startup probed setup tools"
       sleep 0.1
     done
-    grep -Fq "$expected" "$work/out" || fail "explicit source did not open preview directly"
+    [[ $i -lt 150 ]] || fail "$source did not show $expected $second"
+    [[ ! -e "$work/exit" ]] || fail "$source exited $(cat "$work/exit")"
+    tmux -S "$socket" -f /dev/null kill-session -t hc-preview
     [[ ! -e "$work/tui-home/probes" && ! -e "$work/tui-home/prefs" ]] || fail "setup or preferences ran"
-    tmux -S "$socket" kill-session -t hc-preview
-    echo "ok    $expected skipped setup"
+    [[ -z "$(ls -A "$work/tui-home")" ]] || fail "startup wrote to HOME"
+    if [[ -d "$work/snapshot" ]]; then
+      diff -ru "$work/snapshot" "$source" || fail "startup changed $source"
+      rm -rf "$work/snapshot"
+    else
+      [[ ! -e "$source" ]] || fail "startup created $source"
+    fi
+    echo "ok    $expected $second skipped setup"
   }
+  mkdir -p "$work/mixed" "$work/git-only/.git" "$work/occupied"
+  printf 'groups: {}\nprofiles: {demo: {includes: []}}\nitems: []\n' > "$work/mixed/hermitcrab.yaml"
+  printf 'keep me\n' > "$work/occupied/notes"
   check_preview_startup "$example" 'Preview · personal'
   check_preview_startup "$work/broken" 'diagnostics'
+  for kind in legacy mixed; do
+    check_preview_startup "$work/$kind" 'left untouched' 'Choose a fresh folder'
+  done
+  for kind in empty missing git-only; do
+    check_preview_startup "$work/$kind" 'Create a profile' 'b Blank'
+  done
+  check_preview_startup "$work/occupied" 'Folder occupied'
   mkdir "$work/compact" "$work/indented" "$work/quote" "$work/indent-error"
   printf '%s\n' '{"groups":{"base":{}}' > "$work/compact/hermitcrab.yaml"
   printf '%s\n' '{' '  "profiles": {"demo": {"includes": []}}' > "$work/indented/hermitcrab.yaml"
@@ -169,7 +204,7 @@ if command -v tmux >/dev/null; then
   check_preview_startup "$work/indented" 'diagnostics'
   check_preview_startup "$work/quote" 'diagnostics'
   mkdir "$work/commented"
-  head -n 1 "$example/hermitcrab.yaml" > "$work/commented/hermitcrab.yaml"
+  printf '# shared profile\n' > "$work/commented/hermitcrab.yaml"
   cat "$work/quote/hermitcrab.yaml" >> "$work/commented/hermitcrab.yaml"
   check_preview_startup "$work/commented" 'diagnostics'
   check_preview_startup "$work/indent-error" 'diagnostics'

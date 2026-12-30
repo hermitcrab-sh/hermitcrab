@@ -8,11 +8,11 @@ description: "How HermitCrab checks your machine and uses chezmoi to fix drift."
 **Each tool checks its own part of the machine.** HermitCrab uses `chezmoi apply` to fix drift in managed
 packages, settings and dotfiles.
 
+Start with a group in `hermitcrab.yaml`, include it in a profile and preview the result for each OS.
+[Setup](/docs/setup/) uses a reviewed assignment on the local machine.
+
 Optional Windows cleanup uses `Remove-AppxPackage` for the current account. Desktop Microsoft 365 and
-standalone OneNote use Microsoft's Office Deployment Tool for all accounts and all languages. They require
-administrator privileges and separate consent for automatic removal. Automatic cleanup follows the repo
-profile to each Windows desktop, including setup with `--yes`.
-Higher-risk apps always require manual confirmation.
+standalone OneNote removal affects all accounts and requires administrator privileges.
 
 HermitCrab can install its own prerequisites directly with your approval. These include the package manager, git
 and chezmoi, plus optional WinGet configuration, the GitHub CLI and the 1Password desktop app and CLI. See [Setting up a clean machine](/docs/setup/).
@@ -39,7 +39,7 @@ chezmoi knows two things:
 
 It has no idea whether a package is actually installed, or whether a setting is still set. For example:
 
-- Your Brewfile lists `ghostty`, and a `run_onchange_before_install-packages.sh` runs `brew bundle`.
+- Your generated Brewfile lists `ghostty`, and a `run_onchange_before_install-packages.sh` runs `brew bundle`.
 - You uninstall Ghostty by hand.
 - `chezmoi status` reports **nothing**: no managed file changed, and the script's contents are the same. A
   `chezmoi apply` would do nothing either.
@@ -68,19 +68,9 @@ Which entry to delete, as tested with chezmoi v2.73.3:
 Deleting the `scriptState` entry of a `run_onchange_` script does nothing. A script that fails isn't recorded
 as having run, so a failed fix is simply pending again next time.
 
-Which script fixes what:
-
-- **A setting:** the one its `apply:` names, by its path in the source repo
-  (`.chezmoiscripts/run_onchange_caps-to-escape.sh`).
-- **A package:** the scripts in the source repo that mention `brew bundle` (Homebrew), `winget configure`
-  (WinGet) or `mise install` (mise; only this OS's script, `.ps1` on Windows and the other elsewhere). If there's
-  none, HermitCrab says so instead of guessing. A mise tool also applies `~/.config/mise/config.toml`, because
-  `mise install` installs what the config on disk lists; the fix writes the config in a run before the script's (see
-  below), and the fix's preview shows what writing it would change.
-- **A toolchain:** as a package when its choice is mise's config or the WinGet configuration; otherwise its installer's
-  own script (`.chezmoiscripts/run_onchange_after_install-<runtime>-<installer>.sh.tmpl`). An installer that needs an
-  administrator password, and a toolchain whose only drift is another install, aren't run: see [Toolchains](/docs/toolchains/).
-- **A dotfile:** `chezmoi apply ~/<path>` for that file alone.
+The assigned profile and OS determine the generated scripts. Settings use reviewed definitions
+or custom scripts, packages use the target's native package file and toolchains use the selected
+installer. A dotfile can be applied by its target path. Review the proposed changes before applying.
 
 chezmoi doesn't create a missing folder above a file it's told to apply: `chezmoi apply ~/.config/mise/config.toml` on
 a machine with no `~/.config/mise` fails with "no such file or directory" ("The system cannot find the path specified"
@@ -107,49 +97,8 @@ applies them. A fix of only files, or only scripts, is one run, as before. The f
 every run's output kept, and a script that didn't run keeps the state it had, so it isn't counted as run. The fix's
 steps, and the commands HermitCrab shows for them, are listed in the order they run.
 
-mise itself is installed the same way, never by HermitCrab directly. Settings › mise › **i**, offered only while mise
-isn't found, adds mise to the spec as a mise toolchain would (the Brewfile on macOS and Linux; on Windows mise's own
-install script and a config for it to render beside, since `jdx.mise` fails inside `winget configure`), then runs the
-fix of that one item in the terminal pane, as **Set up this machine** does ([Where commands run](/docs/setup/#where-commands-run)),
-and comes back to Settings so the backends are found afresh. It asks first, showing each file it will add or change and the exact commands.
-
-On Windows, without an administrator or Developer Mode, WinGet can't link mise into `%LOCALAPPDATA%\Microsoft\WinGet\Links`;
-it puts the package's own folder (`WinGet\Packages\jdx.mise_…\mise\bin`) on the user's PATH in the registry instead,
-which a script already running doesn't see. So mise's script looks in `~\.local\bin`, the Links folder and the
-registry's Machine and User PATH (expanded, after the script's own PATH) before it decides to install, and again
-after. winget's exit code counts only when mise still isn't found: a second run's `winget install` exits
--1978335189 (nothing newer to install), which is no failure once mise is found. If WinGet says mise is installed and
-it still can't be found, the script says so, lists every folder it looked in, and fails. A repo whose script is exactly
-one an earlier HermitCrab wrote gets the current one when **i** installs mise, uncommitted, and the question says so; a
-script someone changed is left alone. Either way, when the apply fails but mise is then found on the PATH a new shell
-gets, the apply runs once more with that PATH, once only, and a failure with mise there says its tools failed rather
-than that mise wasn't installed. fnm's toolchain script, the other tool WinGet installs as a portable package, reads
-the registry's PATH the same way before it gives up, and HermitCrab's own checks look in both packages' folders too.
-
-### What a fix shows while it runs
-
-From the moment `f` is pressed (and `F`, `⇧A` after its yes, `:fix` and the Enter menu's fix), every item the fix
-covers shows the spinner in place of its glyph, and its detail says where the fix is: working out what to run,
-waiting for another fix to finish, fixing (with how long so far), then checking it again. While `chezmoi apply` runs,
-the detail shows its latest three lines, cleaned as the Log cleans them; the Log (`L`) has all of it.
-
-chezmoi runs one at a time. While one `chezmoi apply` runs, a second chezmoi can't read its state: it gives up after
-about a second with "timeout obtaining persistent state lock". So fixes queue in the order they were asked for, and
-working out a fix waits its turn too: a second `f` shows as waiting until the first fix and its check are done.
-Pressing `f` again on an item that's being planned, waiting or fixed does nothing more. Quitting while a fix runs
-works as it always has.
-
-When the fix ends, its items are checked again, and each detail keeps how it went until that item's next check or
-fix: fixed; finished but still not right, with what's wrong; or failed, with the reason and chezmoi's last lines.
-`f` on an item it can't fix says why, on the item and in the message line: it can't be checked here, there's nothing
-to fix, it needs an administrator or a terminal, or no script fixes it. When only a terminal can fix it, the item
-says which key does: `↵ f`. A built-in Windows administrator setting is fixed only by its own `f`, after its own yes;
-`F`, Fix all and `hermitcrab fix` leave it out and say so.
-
-The detail pane puts these first. Right after the item's state line come the fix's progress or outcome, while there is
-one, and then why the item needs attention (such as "It needs administrator approval: … press f on it"), before the
-longer lines: the check, its output, the apply script and the rest. The narrow layout's detail has the same order under
-its title, so neither has to be scrolled to see how a fix went.
+See [Toolchains](/docs/toolchains/) for runtime installers and [setup](/docs/setup/) for
+the order in which generated files and package stages run.
 
 ## Item states
 
@@ -164,96 +113,9 @@ Every item ends in one of six states:
 | **can't check here** | Doesn't apply to this OS or profile, needs a desktop session and this is SSH, or its backend is turned off. |
 | **ok** | Matches the spec. |
 
-"Can't check here" is decided **before** any command runs, from the item's `os` and `profiles` lists, which
-platforms its package manager runs on, `session: local`, and whether its backend is turned off in Settings. So it
-always says why, and it's never a failing command in disguise.
-
-A broken check is neither drift nor "not applicable", and calling it either would be dishonest. The status screen
-shows a failed check in its ⊘ "can't check" group with the reason, so the screen has five groups; `hermitcrab status`
-and `--json` keep all six states.
-
-### Installed but not in the setup
-
-The Status view also lists what this machine has installed that the setup doesn't have: a group at the end of the
-Items list, **Not in setup**, with a line for it in the States pane. It isn't a state. Nothing in it counts as drifted
-or missing, it isn't in the tab badges, `F` never touches it, `hermitcrab status` doesn't report it or change its exit
-code, and the fleet file doesn't record it as a result.
-
-The package managers are asked once the checks are done, never before, so neither the first screen nor a check waits
-for them. Until they answer, the group and its States line say they're looking. HermitCrab asks:
-
-- Homebrew: `brew info --json=v2 --installed`, which reads Homebrew's own files, with its auto-update off. It lists
-  the formulae installed on request (not those installed as another's dependency) and every cask.
-- WinGet, on Windows: `winget export --include-versions`, into a temporary file deleted afterwards. A program no
-  WinGet source has isn't in the export, so WinGet couldn't install it again; the group says how many there are in one
-  line, without listing them.
-- mise: `mise ls --global --json`.
-
-It leaves out anything the repo already has in any form:
-
-- a package any of the repo's files lists, for any profile or OS, matched the way the Add screen's search says
-  "already in": the same package manager and kind, by any of its names (a tap's formula by its short name, aliases,
-  old names);
-- either half of a linked pair (`brew "awscli" # winget: Amazon.AWSCLI`);
-- what a toolchain brings: its installer (mise, fnm, or a WinGet package such as `Rustlang.Rustup`), its mise tool,
-  and Homebrew's own copies of its runtime (`node`, `node@22`);
-- on Windows, mise's own WinGet package when the repo has mise tools, since the mise script installs it;
-- the parts of Windows a draft leaves out too, and HermitCrab itself.
-
-HermitCrab's prerequisites (git, chezmoi, the GitHub CLI, mise) are listed like any other package: a draft lists them,
-and a repo that doesn't wouldn't install them on a new machine. A package the repo has only for another profile isn't
-listed; the group's detail names it with its profile, and it already shows under Can't check here.
-
-`↵` on a package offers:
-
-- **Add to the setup**: the Add screen at that package, as if it had been picked from the search, including its offer
-  of the other OS's package. The files are written and left uncommitted, as with any add.
-- **Leave it out on this machine**: it moves to **Left out here**, and `↵` there brings it back.
-- **Open its homepage**, only when the package manager's own output named one. Nothing is looked up for it.
-- **Uninstall**: the same question and command as uninstalling an item, run in the terminal pane.
-
-Under a `/` filter, both headers count what the filter leaves of all they have, as the state groups' headers do:
-**Not in setup (1 of 3)**, **Left out here (0 of 2)**.
-
-The detail shows the tool that installed it, its version, its homepage when known, and that the setup doesn't have it.
-What's left out is kept in this machine's `fleet/<host>.yaml`, by kind:
-
-```yaml
-left-out:
-  cask:
-  - zoom
-  formula:
-  - wget
-```
-
-An older HermitCrab reads that file with a warning that it doesn't know `left-out`, never an error, and drops the key
-when it next writes the file.
-
-The package managers are asked again after `R`, a fix, or a check of a package or toolchain. After an add, a removal or
-an uninstall, the reloaded screen shows the last answer, marked "looking again", until the next one. A package manager
-that fails is a line in the group saying which and why, and the others' packages are still listed. Names and versions
-are made printable before they're shown. The Status list can't select several rows, so packages are added one at a
-time. These packages have no stage: the group stays at the end when the list is grouped by stage, their stage column is
-blank, and the `/` filter's `stage:none` finds them where `stage:10` doesn't.
-
-## Stages on the status screen
-
-A staged item shows its stage on the status screen. In the Items list it's a column between the id and the kind:
-`stage 10` where the list has room, `s10` where it's narrow, and blank for an item without a stage. A repo with no stages
-has no column at all. The id comes first: where even `s10` would leave the id too short to read, the column goes, as
-the kind column does in the narrow layout. A linked pair (a Homebrew package and its WinGet package) shows this OS's
-stage, or the other's when only that one has one, and the detail pane's `stage` line says when the two differ
-(`10 · its windows package has 20`). Setup stages an item by its own stage only, so a pair whose stage comes from the
-other OS's half alone is listed, grouped and filtered under that stage, but setup on this OS installs it with the
-unstaged items, and its detail line says so (`20, from its windows package; setup here doesn't stage it`). Give both
-halves the stage to have both OSes install it there. The board's cards end their second line with the stage.
-
-Settings › **Group status by** › stage groups the list by stage, in the order setup runs them, with the items that have
-no stage last. Grouping by kind and backend work the same way: the items that need attention come first in each group,
-`F` fixes the selected group (`Fix all stage 10`) and the headers count what the filter leaves. The setting is saved
-as `"groupBy": "state"` with `"groupByStage": true`, so an older HermitCrab still reads the file, grouping by state.
-The `/` filter takes `stage:10` (that stage exactly, so `stage:1` isn't stage 10; a linked pair answers to either
-OS's stage) and `stage:none`.
+HermitCrab resolves [group membership and profile exceptions](/docs/spec-repo/#profiles)
+for the target OS before running checks. A broken check reports a failure independently of the
+machine's desired state. See [install stages](/docs/adding-packages/#install-stages) for setup order.
 
 ## Each tool's quirks
 

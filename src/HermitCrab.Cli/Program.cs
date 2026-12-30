@@ -31,8 +31,7 @@ switch (args)
         return await ProfileLockCommand.RunAsync(transport, rest);
 }
 
-// Both the terminal host and its TUI child reach this point before preferences or library updates.
-var skipStartup = false;
+// Resolve an explicit source once, before the terminal host passes it to the TUI child.
 var sourceIndex = Array.IndexOf(args, "--source");
 if (sourceIndex >= 0 && sourceIndex + 1 < args.Length)
 {
@@ -47,24 +46,6 @@ if (sourceIndex >= 0 && sourceIndex + 1 < args.Length)
     {
         directory = Path.GetFullPath(directory);
         args[sourceIndex + 1] = directory;
-        var spec = Path.Combine(directory, SpecLoader.FileName);
-        var os = OperatingSystem.IsWindows() ? TargetOs.Windows : OperatingSystem.IsMacOS() ? TargetOs.MacOS : TargetOs.Linux;
-        var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(transport, directory, os, openEditor: args is ["--source", _]);
-        skipStartup = fresh || yaml is not null && ProfileComposer.IsComposition(yaml);
-        if (!skipStartup && yaml is not null && SpecLoader.Parse(yaml, spec) is { Spec: null } invalid)
-        {
-            // Keep the terminal's retry screen without running prerequisites on an invalid source.
-            skipStartup = true;
-            if (args is not ["--source", _] || (Console.IsInputRedirected || Console.IsOutputRedirected) &&
-                string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TuiHost.RequestVariable)))
-            {
-                foreach (var diagnostic in invalid.Diagnostics)
-                {
-                    Console.Error.WriteLine(ToolText.Detail($"{spec}:{diagnostic}"));
-                }
-                return 2;
-            }
-        }
     }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or InvalidOperationException or InvalidDataException)
     {
@@ -73,17 +54,12 @@ if (sourceIndex >= 0 && sourceIndex + 1 < args.Length)
     }
 }
 
-// Library updates, before anything reads the library: for the remaining commands and the TUI. A command reports on
-// stderr, out of the way of output a script reads. With no command, the TUI child writes it in its Log, and the TUI's
-// host only while its child isn't running (TuiCommand): a line from a check finishing late would land on top of a TUI.
-if (!skipStartup && args is not (["--help"] or ["-h"]))
+// Library updates, before anything reads the library: for the remaining commands.
+if (args is ["--version"] or ["info"] or ["prompt", ..] or ["1password"] or ["exclude", ..])
 {
     var (libraryUpdatesOn, libraryUpdatesNote) = HermitCrabPreferences.PeekLibraryUpdates();
     var libraryUpdates = LibraryUpdater.Start(libraryUpdatesOn, libraryUpdatesNote);
-    if (args is not ([] or ["--source", _]))
-    {
-        libraryUpdates.Report(note => Console.Error.WriteLine(note));
-    }
+    libraryUpdates.Report(note => Console.Error.WriteLine(note));
 }
 
 // On Windows, typed answers shown and ended by Enter in this console before anything asks in it: an earlier TUI, an
@@ -115,7 +91,17 @@ async Task<int> DispatchAsync()
 
         // No command opens the TUI, but only in a terminal: piped or scripted, a full-screen app would sit waiting.
         case [] or ["--source", _] when !Console.IsInputRedirected && !Console.IsOutputRedirected:
-            return await TuiCommand.RunAsync(transport, args is [_, var source] ? source : null, skipStartup);
+            return await TuiCommand.RunAsync(transport, args is [_, var source] ? source : null);
+
+        case ["--source", var folder]:
+            // A redirected invocation cannot display the editor. Still explain an unsafe source.
+            if (await ProfileEditor.InspectStartupAsync(transport, folder, LocalTransport.Os) is (null, false))
+            {
+                Console.Error.WriteLine("Folder occupied. Choose a fresh folder.");
+                return 2;
+            }
+            Console.Error.WriteLine("Open the profile editor in a terminal, or use hermitcrab preview --source DIR.");
+            return 2;
 
         // What the TUI runs in its terminal pane: one handoff request, run as the host would run it (PaneCommand). Not for
         // people, so not in the usage.
@@ -174,21 +160,20 @@ async Task<int> DispatchAsync()
                 Console.Error.WriteLine($"{result.Source}:{diagnostic}");
             }
 
-            if (result.Spec is null)
+            if (!result.Ok)
             {
                 return 1;
             }
 
-            Console.WriteLine($"{result.Source}: {result.Spec.Items.Count} items, no errors.");
+            Console.WriteLine($"{result.Source}: {result.Profiles.Count} profiles, no errors.");
             return 0;
         }
 
         default:
             var help = args is ["--help"] or ["-h"];
             (help ? Console.Out : Console.Error).WriteLine("""
-                usage: hermitcrab [--source DIR]                 (opens the TUI)
-                       hermitcrab setup [REPO] [--profile NAME] [--source DIR] [--yes] [--manage-shell-profile]
-                                        [--overwrite-local-changes] [--1password]
+                usage: hermitcrab [--source DIR]                 (opens the profile editor)
+                       hermitcrab setup [--profile NAME] [--source DIR] [--yes] [--overwrite-local-changes]
                        hermitcrab debloat [--source DIR]         (review Windows apps and automatic cleanup)
                        hermitcrab 1password                       (check access or sign in without applying a repo)
                        hermitcrab status [--source DIR] [--json [--verbose]]
@@ -210,10 +195,10 @@ async Task<int> DispatchAsync()
                        hermitcrab --version
                        hermitcrab validate [path/to/hermitcrab.yaml]
 
+                Open an empty folder to start blank or with a sample. Existing files are never imported.
                 assign reviews this machine's selection. Repeat with --save HASH to save without installing.
-                status can run checks. setup and fix use the assigned profile for a composed source.
+                status can run checks. setup and fix use the assigned profile.
                 preview shows a profile from hermitcrab.yaml without changing this machine. See preview --help.
-                --1password guides interactive 1Password setup before loading the repo (macOS and Windows, without --yes).
                 Verbose JSON can include sensitive file diffs, check commands and output.
                 status exits 0 when nothing needs fixing, 1 when something is drifted, missing or couldn't be
                 checked, and 2 when the spec repo can't be loaded. setup exits 0 when everything is set up but

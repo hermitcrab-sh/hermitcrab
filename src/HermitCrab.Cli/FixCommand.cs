@@ -6,7 +6,6 @@ using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Fix;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Transport;
-using HermitCrab.Tui.Host;
 
 namespace HermitCrab.Cli;
 
@@ -24,38 +23,40 @@ internal static class FixCommand
             return 2;
         }
 
-        var workspace = await StatusCommand.LoadAsync(transport, options.Source, allowComposition: true);
+        var workspace = await StatusCommand.LoadAsync(transport, options.Source);
         if (workspace is null)
         {
             return 2;
         }
 
-        if (workspace.Composition is { } profile)
+        if (workspace.Composition is not { } profile)
         {
-            if (options.Ids.FirstOrDefault(id => workspace.Items.All(i => i.Id != id)) is { } unknown)
-            {
-                Console.Error.WriteLine(ToolText.Line($"No item named {unknown}."));
-                return 2;
-            }
-
-            if (options.All && !options.DryRun)
-            {
-                return await SetupCommand.ApplyProfileAsync(workspace, options.Yes);
-            }
-
-            foreach (var line in profile.Details)
-            {
-                Console.WriteLine(ToolText.Clean(line));
-            }
-            if (options.DryRun)
-            {
-                Console.WriteLine("Profile preview only. No check commands or installers ran.");
-                return 0;
-            }
-
-            return await workspace.InSourceAsync(w => FixAsync(w, options));
+            Console.Error.WriteLine("Assign a profile before running fix.");
+            return 2;
         }
-        return await FixAsync(workspace, options);
+
+        if (options.Ids.FirstOrDefault(id => workspace.Items.All(i => i.Id != id)) is { } unknown)
+        {
+            Console.Error.WriteLine(ToolText.Line($"No item named {unknown}."));
+            return 2;
+        }
+
+        if (options.All && !options.DryRun)
+        {
+            return await SetupCommand.ApplyProfileAsync(workspace, options.Yes);
+        }
+
+        foreach (var line in profile.Details)
+        {
+            Console.WriteLine(ToolText.Clean(line));
+        }
+        if (options.DryRun)
+        {
+            Console.WriteLine("Profile preview only. No check commands or installers ran.");
+            return 0;
+        }
+
+        return await workspace.InSourceAsync(w => FixAsync(w, options));
     }
 
     private static async Task<int> FixAsync(Workspace workspace, Options options)
@@ -63,73 +64,60 @@ internal static class FixCommand
         var checker = Checker.Default();
         var results = await checker.CheckAllAsync(workspace.Items, workspace.Context);
 
-        if (workspace.Composition is { } checkedProfile)
+        var profile = workspace.Composition!;
+        await profile.RequireCurrentAsync();
+        var selected = results.Where(r => options.Ids.Contains(r.Id)).ToList();
+        var target = workspace.Context.Target;
+        if (selected.FirstOrDefault(r => r.State.IsFixable() && MachineSetting.Matches(r.Item.Item, target.Os)) is { } admin)
         {
-            await checkedProfile.RequireCurrentAsync();
-        }
-
-        var unknown = options.Ids.Where(id => !results.Any(r => r.Id == id)).ToList();
-        if (unknown.Count > 0)
-        {
-            Console.Error.WriteLine($"No item named {string.Join(", ", unknown)}.");
-            return 2;
-        }
-
-        var selected = options.All ? results : [.. results.Where(r => options.Ids.Contains(r.Id))];
-        if (workspace.Composition is { } profile)
-        {
-            var target = workspace.Context.Target;
-            if (selected.FirstOrDefault(r => r.State.IsFixable() && MachineSetting.Matches(r.Item.Item, target.Os)) is { } admin)
+            if (selected.Count != 1 || options.Yes)
             {
-                if (selected.Count != 1 || options.Yes)
-                {
-                    Console.Error.WriteLine($"Run fix {admin.Id} alone without --yes for separate administrator approval.");
-                    return 1;
-                }
-                var approval = await MachineSetting.PlanAsync(workspace.Context.Transport, target, admin.Item.Item, undo: false);
-                Console.WriteLine(approval.What);
-                Console.WriteLine(approval.Command);
-                if (approval.Execute is null || Console.IsInputRedirected || !Confirm())
-                {
-                    return 1;
-                }
-                await profile.RequireCurrentAsync();
-                var applied = await approval.Execute();
-                Console.WriteLine(applied.Problem ?? applied.Summary);
-                var afterApproval = await checker.CheckAllAsync(workspace.Items, workspace.Context);
-                await workspace.RecordAsync(afterApproval, DateTimeOffset.UtcNow);
-                return applied.Ok && afterApproval.Single(r => r.Id == admin.Id).State == ItemState.Ok ? 0 : 1;
-            }
-
-            if (selected.Any(r => r.State.IsFixable() && (r.NeedsPerson is not null ||
-                r.Item.Kind is ItemKind.Folder or ItemKind.Toolchain or ItemKind.Font || r.Item.Item.Stage.HasValue)))
-            {
-                Console.Error.WriteLine("Use setup for grouped scripts, toolchains, moves and staged items so prerequisites and approvals are checked.");
+                Console.Error.WriteLine($"Run fix {admin.Id} alone without --yes for separate administrator approval.");
                 return 1;
             }
-            if (selected.Any(r => r.Item.Kind == ItemKind.Package && r.State.IsFixable()))
+            var approval = await MachineSetting.PlanAsync(workspace.Context.Transport, target, admin.Item.Item, undo: false);
+            Console.WriteLine(approval.What);
+            Console.WriteLine(approval.Command);
+            if (approval.Execute is null || Console.IsInputRedirected || !Confirm())
             {
-                if (selected.Any(r => r.Item.Kind != ItemKind.Package || r.Item.Item.Stage.HasValue || r.NeedsPerson is not null))
-                {
-                    Console.Error.WriteLine("Fix packages separately or run setup.");
-                    return 1;
-                }
-
-                Console.WriteLine($"Install missing packages from {profile.Profile}: {string.Join(", ", options.Ids)}");
-                if (!options.Yes && !Confirm())
-                {
-                    return 1;
-                }
-                var installed = await profile.InstallPackagesAsync(workspace, selected, !Console.IsInputRedirected);
-                Console.WriteLine(installed.Summary);
-                var rechecked = await checker.CheckAllAsync(workspace.Items, workspace.Context);
-                await workspace.RecordAsync(rechecked, DateTimeOffset.UtcNow);
-                return installed.Ok && !rechecked.Any(r => options.Ids.Contains(r.Id) && r.State.IsProblem()) ? 0 : 1;
+                return 1;
             }
+            await profile.RequireCurrentAsync();
+            var applied = await approval.Execute();
+            Console.WriteLine(applied.Problem ?? applied.Summary);
+            var afterApproval = await checker.CheckAllAsync(workspace.Items, workspace.Context);
+            await workspace.RecordAsync(afterApproval, DateTimeOffset.UtcNow);
+            return applied.Ok && afterApproval.Single(r => r.Id == admin.Id).State == ItemState.Ok ? 0 : 1;
+        }
+
+        if (selected.Any(r => r.State.IsFixable() && (r.NeedsPerson is not null ||
+            r.Item.Kind is ItemKind.Folder or ItemKind.Toolchain or ItemKind.Font || r.Item.Item.Stage.HasValue)))
+        {
+            Console.Error.WriteLine("Use setup for grouped scripts, toolchains, moves and staged items so prerequisites and approvals are checked.");
+            return 1;
+        }
+        if (selected.Any(r => r.Item.Kind == ItemKind.Package && r.State.IsFixable()))
+        {
+            if (selected.Any(r => r.Item.Kind != ItemKind.Package || r.Item.Item.Stage.HasValue || r.NeedsPerson is not null))
+            {
+                Console.Error.WriteLine("Fix packages separately or run setup.");
+                return 1;
+            }
+
+            Console.WriteLine($"Install missing packages from {profile.Profile}: {string.Join(", ", options.Ids)}");
+            if (!options.Yes && !Confirm())
+            {
+                return 1;
+            }
+            var installed = await profile.InstallPackagesAsync(workspace, selected, !Console.IsInputRedirected);
+            Console.WriteLine(installed.Summary);
+            var rechecked = await checker.CheckAllAsync(workspace.Items, workspace.Context);
+            await workspace.RecordAsync(rechecked, DateTimeOffset.UtcNow);
+            return installed.Ok && !rechecked.Any(r => options.Ids.Contains(r.Id) && r.State.IsProblem()) ? 0 : 1;
         }
 
         var unanswered = Fixer.Unanswered(selected);
-        foreach (var settled in selected.Where(r => !options.All && !r.State.IsFixable() && !unanswered.Contains(r)))
+        foreach (var settled in selected.Where(r => !r.State.IsFixable() && !unanswered.Contains(r)))
         {
             Console.WriteLine($"{settled.Id} is {settled.State.Label()}: there's nothing for a fix to do. {settled.Summary}");
         }
@@ -189,26 +177,18 @@ internal static class FixCommand
             Console.WriteLine(preview.TrimEnd());
         }
 
-        if (options.DryRun)
-        {
-            return Finish(succeeded: true, spaced: true, remind: preview.Length > 0);
-        }
-
         if (!options.Yes && !Confirm())
         {
             Console.WriteLine("Nothing changed.");
             return Finish(succeeded: false, spaced: false, remind: false);
         }
 
-        if (workspace.Composition is { } active)
+        if (options.Yes && selected.Any(r => r.Item.Kind == ItemKind.Dotfile && r.State == ItemState.Drifted))
         {
-            if (options.Yes && selected.Any(r => r.Item.Kind == ItemKind.Dotfile && r.State == ItemState.Drifted))
-            {
-                Console.Error.WriteLine("Review changed dotfiles interactively without --yes.");
-                return 1;
-            }
-            await active.RequireCurrentAsync();
+            Console.Error.WriteLine("Review changed dotfiles interactively without --yes.");
+            return 1;
         }
+        await profile.RequireCurrentAsync();
 
         var outcome = await fixer.ApplyAsync(plan, workspace.Context);
         if (outcome.Output.Length > 0)
@@ -221,10 +201,7 @@ internal static class FixCommand
         // Check the fixed items again: chezmoi succeeding isn't the same as the machine now matching.
         var fixedItems = plan.Actions.SelectMany(a => a.Items).Distinct().ToList();
         var after = await checker.CheckAllAsync(fixedItems, workspace.Context);
-        if (workspace.Composition is { } afterProfile)
-        {
-            await afterProfile.RequireCurrentAsync();
-        }
+        await profile.RequireCurrentAsync();
         Console.WriteLine();
         foreach (var result in after)
         {
@@ -235,88 +212,6 @@ internal static class FixCommand
         await workspace.RecordAsync([.. results.Where(r => !recheckedIds.Contains(r.Id)), .. after], DateTimeOffset.UtcNow);
 
         return Finish(outcome.Ok && after.All(r => r.State == ItemState.Ok), spaced: true, remind: true);
-    }
-
-    /// <summary>The Enter menu's install or fix for <paramref name="fix"/>'s items, with a terminal (the TUI's terminal pane,
-    /// or the plain terminal it handed over): check them, show what chezmoi will do, apply it with the terminal, so an
-    /// installer's password prompt reaches the person rather than the fix being refused, and check them again. The menu's
-    /// <c>f</c> is the person's go-ahead, as it is in the TUI. Then wait for ↵ unless <paramref name="waitForEnter"/> is
-    /// off (the pane waits itself). Returns what the status screen says first, and whether every item is now right.</summary>
-    public static async Task<(string Lead, bool Fixed)> RunForTuiAsync(ITransport transport, HandoffFix fix, bool waitForEnter = true)
-    {
-        var workspace = await StatusCommand.LoadAsync(transport, fix.Source, quiet: true);
-        if (workspace is null)
-        {
-            return ("Nothing was fixed: the spec repo couldn't be loaded.", false);
-        }
-
-        if (workspace.Composition is not null)
-        {
-            return ("Review this profile using its setup panel before applying.", false);
-        }
-
-        var items = workspace.Items.Where(i => fix.Items.Contains(i.Id)).ToList();
-        if (items.Count == 0)
-        {
-            return ($"Nothing was fixed: no item named {string.Join(", ", fix.Items)}.", false);
-        }
-
-        Console.WriteLine();
-        Console.WriteLine($"== Fixing {string.Join(", ", items.Select(i => i.Id))}");
-        var checker = Checker.Default();
-        var results = await checker.CheckAllAsync(items, workspace.Context);
-        var fixer = new Fixer { WithTerminal = true };
-        var plan = await fixer.PlanAsync([.. results.Where(r => r.State.IsFixable())], workspace.Context);
-        foreach (var refused in plan.Refused)
-        {
-            Console.WriteLine($"{refused.Id}: {refused.Summary}");
-        }
-
-        string lead;
-        var ok = false;
-        if (plan.IsEmpty)
-        {
-            // Nothing to apply: say what the fresh check found, and call it fixed only when every item is right (an item
-            // that couldn't be checked isn't).
-            var notOk = results.Where(r => r.State != ItemState.Ok).ToList();
-            lead = plan.Refused.FirstOrDefault()?.Summary ?? (notOk.Count == 0
-                ? "Nothing to fix: it's already right."
-                : string.Join(" ", notOk.Select(r => $"{r.Id}: {r.State.Label()}. {r.Summary}")));
-            ok = plan.Refused.Count == 0 && notOk.Count == 0;
-            Console.WriteLine(lead);
-        }
-        else
-        {
-            Console.WriteLine("chezmoi apply will:");
-            foreach (var action in plan.Actions)
-            {
-                Console.WriteLine($"  {action.Description}");
-            }
-
-            Console.WriteLine();
-            var outcome = await fixer.ApplyInTerminalAsync(plan, workspace.Context);
-            Console.WriteLine();
-            Console.WriteLine(outcome.Summary);
-
-            // chezmoi succeeding isn't the machine matching: check the fixed items again. Not recorded here: the fleet file
-            // takes a whole check's results at once, and the TUI checks these items again when it's back, and records that.
-            var after = await checker.CheckAllAsync(items, workspace.Context);
-            foreach (var result in after)
-            {
-                Console.WriteLine($"  {result.Id}: {result.State.Label()}. {result.Summary}");
-            }
-
-            ok = outcome.Ok && after.All(r => r.State == ItemState.Ok);
-            lead = outcome.Ok ? $"{outcome.Summary} {string.Join(" ", after.Select(r => $"{r.Id}: {r.State.Label()}."))}" : outcome.Summary;
-        }
-
-        if (waitForEnter && !Console.IsInputRedirected)
-        {
-            Console.Write("Press ↵ to go back to HermitCrab.");
-            Console.ReadLine();
-        }
-
-        return (lead, ok);
     }
 
     private static bool Confirm()

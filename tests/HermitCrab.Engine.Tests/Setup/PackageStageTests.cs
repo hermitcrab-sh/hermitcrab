@@ -1,5 +1,6 @@
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
@@ -28,14 +29,18 @@ public sealed class PackageStageTests
     public async Task Shared_package_files_are_split_and_later_stages_wait_across_resume(TargetOs os)
     {
         var windows = os == TargetOs.Windows;
-        var backend = windows ? "winget" : "brew";
-        var yaml = $$"""
-            items:
-              - {id: editor, kind: package, backend: {{backend}}, stage: 30}
-              - {id: cloud, kind: package, backend: {{backend}}, stage: 20, setup-wait: true, setup-check: ready, sync-root: ~/Cloud, sync-first: [settings.json]}
-              - {id: git, kind: package, backend: {{backend}}, stage: 10}
-              - {id: other, kind: package, backend: {{backend}}, stage: 5, profiles: elsewhere}
-            """;
+        var backend = windows ? PackageBackend.Winget : PackageBackend.Brew;
+        SpecItem[] packages =
+        [
+            new("editor", ItemKind.Package) { Backend = backend, Stage = 30 },
+            new("cloud", ItemKind.Package)
+            {
+                Backend = backend, Stage = 20, SetupWait = true, SetupCheck = "ready",
+                SyncRoot = "~/Cloud", SyncFirst = ["settings.json"],
+            },
+            new("git", ItemKind.Package) { Backend = backend, Stage = 10 },
+            new("other", ItemKind.Package) { Backend = backend, Stage = 5, Profiles = ["elsewhere"] },
+        ];
         var config = windows ? RepoSetup.WingetConfiguration([("cloud", "winget"), ("editor", "winget"), ("git", "winget")])
             : "cask \"cloud\"\ncask \"editor\"\nbrew \"git\"\n";
         var path = windows ? Repo + @"\configuration.dsc.yaml" : Repo + "/Brewfile";
@@ -70,7 +75,8 @@ public sealed class PackageStageTests
 
                 return Results.Ok();
             });
-        var workspace = new Workspace(Context(transport), BuildCatalog(yaml, source), [], checker: new Checker([new Installed(installed)]));
+        var catalog = ItemCatalog.Build(new(packages), [source]);
+        var workspace = new Workspace(Context(transport), catalog.Items, [], checker: new Checker([new Installed(installed)]));
 
         var first = await MachineSetup.ApplyAsync(workspace, await MachineSetup.PlanAsync(workspace), terminal: false);
         first.PausedFor!.Id.Should().Be("cloud");
@@ -168,9 +174,25 @@ public sealed class PackageStageTests
     [TestMethod]
     public async Task Windows_checks_and_launch_commands_parse_without_running_any_launcher()
     {
-        var scripts = BuildCatalog(Fixture.Read("cloud-windows.yaml")).Where(i => i.Item.SetupWait)
-            .Concat(BuildCatalog(Fixture.Read("tailscale-own-check.yaml")).Where(i => i.Id == "Tailscale.Tailscale"))
-            .SelectMany(i => new[] { i.Item.SetupCheck!, i.Item.SetupLaunch! });
+        var preview = ProfileComposer.Preview("""
+            groups:
+              cloud:
+                apps:
+                  - id: winget:Microsoft.OneDrive
+                    stage: 30
+                    setup-wait: true
+                    setup-check: |
+                      $expected = Join-Path $env:USERPROFILE 'OneDrive\Projects'
+                      if (Test-Path -LiteralPath $expected -PathType Container) { exit 0 }
+                      Write-Output "Sign in to OneDrive and confirm $expected."
+                      exit 1
+                    setup-launch: Start-Process -FilePath (Join-Path $env:LOCALAPPDATA 'Microsoft\OneDrive\OneDrive.exe')
+            profiles:
+              work: {includes: [cloud]}
+            """, "work", TargetOs.Windows);
+        preview.Diagnostics.Should().BeEmpty();
+        var package = (ProfileComposer.PackageChoice)preview.Items.Single().Choice!;
+        string[] scripts = [package.SetupCheck!, package.SetupLaunch!];
         var script = string.Join('\n', scripts.Select(s =>
             $"[void][scriptblock]::Create('{s.Replace("'", "''")}')"));
         var run = await new LocalTransport().RunAsync(CommandRequest.Of("pwsh", "-NoProfile", "-NonInteractive", "-Command",
@@ -212,34 +234,53 @@ public sealed class PackageStageTests
     }
 
     [TestMethod]
-    [DataRow("stage: 0, kind: package, backend: brew")]
-    [DataRow("stage: -1, kind: package, backend: winget")]
-    [DataRow("stage: later, kind: package, backend: brew")]
-    [DataRow("stage: 10, kind: package, backend: mise")]
-    [DataRow("stage: 10, kind: manual")]
-    [DataRow("stage: 10, kind: setting, check: probe, apply: path")]
-    public void Invalid_stages_are_diagnosed(string fields) =>
-        SpecLoader.Parse($"items: [{{id: app, {fields}}}]").Ok.Should().BeFalse();
+    [DataRow("0")]
+    [DataRow("-1")]
+    [DataRow("later")]
+    [DataRow("'10'")]
+    public void Invalid_stages_are_diagnosed(string stage)
+    {
+        var yaml = $$"""
+            groups:
+              tools:
+                cli: [{id: git, stage: {{stage}}}]
+            profiles:
+              work: {includes: [tools]}
+            """;
+        ProfileComposer.Preview(yaml, "work", TargetOs.MacOS).Diagnostics.Should()
+            .Contain(d => d.Severity == DiagnosticSeverity.Error && d.Message.Contains("positive integer"));
+    }
 
     [TestMethod]
-    [DataRow("windows")]
-    [DataRow("macos")]
-    public void Cloud_examples_have_five_checkpoints_between_essentials_and_editor(string platform)
+    [DataRow(TargetOs.Windows, "winget:Dropbox.Dropbox")]
+    [DataRow(TargetOs.MacOS, "cask:dropbox")]
+    public void A_cloud_checkpoint_can_run_between_essentials_and_editor(TargetOs os, string id)
     {
-        var items = BuildCatalog(Fixture.Read($"cloud-{platform}.yaml")).Select(i => i.Item).ToList();
-        var checks = items.Where(i => i.SetupWait).ToList();
-        var cloud = SetupStages.With([]).Single(s => s.Purpose == "Install cloud sync").Number;
-        checks.Select(i => i.Stage).Should().Equal(Enumerable.Repeat(cloud, 5), "they're the stage the add screen suggests for cloud sync");
-        items.First().Stage.Should().BeLessThan(cloud!.Value);
-        items.Last().Stage.Should().BeGreaterThan(cloud.Value);
-        checks.Should().OnlyContain(i => i.SetupCheck != null && i.SetupLaunch != null);
-        checks.Last().Kind.Should().Be(ItemKind.Setting);
+        var yaml = $$"""
+            groups:
+              tools:
+                cli: [{id: git, stage: 10}]
+                apps:
+                  - {id: "{{id}}", stage: 30, setup-wait: true, setup-check: ready, setup-launch: launch}
+                  - {id: vscode, stage: 40}
+            profiles:
+              work: {includes: [tools]}
+            """;
+        var preview = ProfileComposer.Preview(yaml, "work", os);
+        preview.Diagnostics.Should().BeEmpty();
+        var packages = preview.Items.Select(i => (ProfileComposer.PackageChoice)i.Choice!).OrderBy(p => p.Stage).ToList();
+        packages.Select(p => p.Stage!.Value).Should().Equal(10, 30, 40);
+        var cloud = packages.Single(p => p.SetupWait);
+        (cloud.Id, cloud.Stage, cloud.SetupCheck, cloud.SetupLaunch).Should().Be((id, 30, "ready", "launch"));
     }
 
     [TestMethod]
     public async Task Built_in_services_can_pause_setup_without_a_package_or_installer()
     {
-        var item = BuildCatalog(Fixture.Read("cloud-macos.yaml")).Single(i => i.Id == "icloud-macos");
+        var item = Item(new SpecItem("icloud-macos", ItemKind.Setting)
+        {
+            Stage = 30, SetupWait = true, Check = "icloud-ready", SetupCheck = "icloud-ready",
+        });
         var transport = new FakeTransport()
             .Expect(c => c.Arguments.Contains(item.Item.Check!), Results.Fail("Enable iCloud Drive."));
         var workspace = new Workspace(Context(transport), [item], []);
@@ -255,30 +296,65 @@ public sealed class PackageStageTests
         rechecked.Summary.Should().Be("Set up.");
     }
 
+    private const string DropboxCheck = """
+        storage="$HOME/Library/CloudStorage"
+        for root in "$storage/Dropbox" "$storage/Dropbox ("*")"; do
+          [ -d "$root/Projects" ] && exit 0
+        done
+        exit 1
+        """;
+
     [TestMethod]
-    [DataRow("Dropbox (Personal)")]
-    [DataRow("Dropbox (Example Team)")]
-    public async Task Mac_dropbox_accepts_named_accounts_only_when_the_subfolder_exists(string name)
+    [DataRow("CloudStorage/Dropbox (Personal)", DropboxCheck)]
+    [DataRow("CloudStorage/Dropbox (Example Team)", DropboxCheck)]
+    [DataRow("CloudStorage/Dropbox", DropboxCheck)]
+    [DataRow("CloudStorage/OneDrive-Personal", "test -d \"$HOME/Library/CloudStorage/OneDrive-Personal/Projects\"")]
+    [DataRow("CloudStorage/GoogleDrive-you@example.com/My Drive", "test -d \"$HOME/Library/CloudStorage/GoogleDrive-you@example.com/My Drive/Projects\"")]
+    [DataRow("CloudStorage/Box-Box", "test -d \"$HOME/Library/CloudStorage/Box-Box/Projects\"")]
+    [DataRow("Mobile Documents/com~apple~CloudDocs", "test -d \"$HOME/Library/Mobile Documents/com~apple~CloudDocs/Projects\"")]
+    public async Task Mac_cloud_setup_waits_for_the_subfolder_in_the_correct_account(string root, string check)
     {
         if (OperatingSystem.IsWindows())
         {
             return;
         }
 
-        var check = BuildCatalog(Fixture.Read("cloud-macos.yaml")).Single(i => i.Id == "dropbox").Item.SetupCheck!;
+        var yaml = $$"""
+            groups:
+              cloud:
+                apps:
+                  - id: cask:sync-client
+                    stage: 30
+                    setup-wait: true
+                    setup-check: |-
+                      {{check.Replace("\n", "\n          ")}}
+            profiles:
+              work: {includes: [cloud]}
+            """;
         var local = new LocalTransport();
         await local.WithTempDirectoryAsync(async home =>
         {
-            var storage = Directory.CreateDirectory(Path.Combine(home, "Library", "CloudStorage"));
-            storage.CreateSubdirectory("Dropbox Backup/Projects");
-            var account = storage.CreateSubdirectory(name);
-            var request = CommandRequest.Of("/bin/sh", "-c", check) with
+            var preview = ProfileComposer.Preview(yaml, "work", TargetOs.MacOS);
+            var plan = ProfileGeneration.PlanLocal(home, yaml, preview, TargetOs.MacOS);
+            plan.HasErrors.Should().BeFalse(string.Join("\n", plan.Diagnostics));
+            var package = ItemCatalog.Build(plan.Spec, plan.Sources, "work", TargetOs.MacOS).Items.Single();
+            package.Item.SetupWait.Should().BeTrue();
+            package.SetupCheck.Should().Be(check);
+
+            var transport = new FakeTransport().Expect(c => c.Executable == "/bin/sh", c => local.RunAsync(c with
             {
+                WorkingDirectory = null,
                 Environment = new Dictionary<string, string> { ["HOME"] = home },
-            };
-            (await local.RunAsync(request)).ExitCode.Should().Be(1);
+            }).GetAwaiter().GetResult());
+            transport.Target = transport.Target with { Os = TargetOs.MacOS };
+            Directory.CreateDirectory(Path.Combine(home, "Library/CloudStorage/Dropbox Backup/Projects"));
+            var account = Directory.CreateDirectory(Path.Combine(home, "Library", root));
+            var installed = new ItemResult(package, ItemState.Ok, "Installed.");
+            var pending = await Checker.CheckSetupAsync(installed, Context(transport), default);
+            pending.State.Should().Be(ItemState.Manual);
             account.CreateSubdirectory("Projects");
-            (await local.RunAsync(request)).ExitCode.Should().Be(0);
+            var ready = await Checker.CheckSetupAsync(pending, Context(transport), default);
+            ready.State.Should().Be(ItemState.Ok);
             return true;
         });
     }
@@ -294,14 +370,14 @@ public sealed class PackageStageTests
     [DataRow("Tailscale.Tailscale", "NeedsMachineAuth", 1, "approve this PC")]
     [DataRow("Tailscale.Tailscale", "NeedsLogin", 1, "Log in")]
     [DataRow("Tailscale.Tailscale", null, 1, "Log in")]
-    public async Task Tailscale_example_is_ready_once_signed_in_and_otherwise_says_what_to_do(string id, string? state, int exit, string says)
+    public async Task Tailscale_check_is_ready_once_signed_in_and_otherwise_says_what_to_do(string id, string? state, int exit, string says)
     {
         if (OperatingSystem.IsWindows())
         {
             return;
         }
 
-        var check = BuildCatalog(Fixture.Read("tailscale-own-check.yaml")).Single(i => i.Id == id).Item.SetupCheck!;
+        var check = RecipeCatalog.Find(new LibraryRef("tailscale", 1))!.Packages.Single(p => p.Id == id).CheckCommand;
         var local = new LocalTransport();
         await local.WithTempDirectoryAsync(async bin =>
         {
@@ -336,38 +412,5 @@ public sealed class PackageStageTests
             }
             return true;
         });
-    }
-
-    [TestMethod]
-    public async Task Mac_checks_require_the_expected_subfolder_in_the_correct_account()
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
-        var temp = Directory.CreateTempSubdirectory();
-        try
-        {
-            var checks = BuildCatalog(Fixture.Read("cloud-macos.yaml")).Where(i => i.Item.SetupWait);
-            string[] roots = ["CloudStorage/Dropbox", "CloudStorage/OneDrive-Personal", "CloudStorage/GoogleDrive-you@example.com/My Drive",
-                "CloudStorage/Box-Box", "Mobile Documents/com~apple~CloudDocs"];
-            foreach (var (item, root) in checks.Zip(roots))
-            {
-                var folder = temp.CreateSubdirectory("Library/" + root);
-                var request = CommandRequest.Of("/bin/sh", "-c", item.Item.SetupCheck!) with
-                {
-                    Environment = new Dictionary<string, string> { ["HOME"] = temp.FullName },
-                };
-                var local = new LocalTransport();
-                (await local.RunAsync(request)).ExitCode.Should().Be(1);
-                folder.CreateSubdirectory("Projects");
-                (await local.RunAsync(request)).ExitCode.Should().Be(0);
-            }
-        }
-        finally
-        {
-            temp.Delete(recursive: true);
-        }
     }
 }

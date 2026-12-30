@@ -237,9 +237,9 @@ public sealed class FixerTests
         plan.Actions.Should().BeEmpty();
         plan.Refused.ToDictionary(r => r.Id, r => r.Summary).Should().BeEquivalentTo(new Dictionary<string, string>
         {
-            ["Git.Git"] = "Can't fix: No chezmoi script in the source repo runs `winget configure`, so nothing can install it. Add a run_onchange_ script that does.",
+            ["Git.Git"] = "Can't fix: No chezmoi script in the source repo runs `winget configure`, so nothing can install it. Review hermitcrab generate for the assigned profile.",
             ["dock"] = "Can't fix: It has no `apply` script in hermitcrab.yaml.",
-            ["keys"] = "Can't fix: Its `apply` names scripts/macos/keys.sh, which isn't a chezmoi script in the source repo. Name the script's source path, such as .chezmoiscripts/run_onchange_keys.sh.",
+            ["keys"] = "Can't fix: Its `apply` names scripts/macos/keys.sh, which isn't a chezmoi script in the source repo. Review hermitcrab generate for the assigned profile.",
         }, "manual and ok items aren't fixable, so they're neither planned nor refused");
     }
 
@@ -435,7 +435,7 @@ public sealed class FixerTests
 
         plan.Actions.Should().BeEmpty();
         plan.Refused.Single().Summary.Should().Be(
-            "Can't fix: No chezmoi script in the source repo runs `mise install`, so nothing can install it. Add a run_onchange_ script that does.");
+            "Can't fix: No chezmoi script in the source repo runs `mise install`, so nothing can install it. Review hermitcrab generate for the assigned profile.");
     }
 
     [TestMethod]
@@ -557,10 +557,11 @@ public sealed class FixerTests
         var transport = Target();
         transport.Target = transport.Target with { Os = TargetOs.Windows, HomeDirectory = @"C:\Users\tester" };
         var published = LibraryLoader.BuiltIn.Settings.Single(t => t.Id == id && t.Version == 1);
-        var yaml = $"items:\n  - id: {id}\n    kind: setting\n    os: windows\n    tweak: {id}{pin}\n    check: '{published.Check.Replace("'", "''", StringComparison.Ordinal)}'\n";
-        var loaded = SpecLoader.Parse(yaml);
-        loaded.Diagnostics.Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
-        var old = loaded.Spec!.Items.Single();
+        var old = new SpecItem(id, ItemKind.Setting)
+        {
+            Os = [TargetOs.Windows], Tweak = id, Check = published.Check,
+            TweakVersion = pin.Length == 0 ? 1 : int.Parse(pin.AsSpan(1), System.Globalization.CultureInfo.InvariantCulture),
+        };
         TweakCatalog.ForSetting(old, TargetOs.Windows).Should().BeSameAs(published, "it keeps its link, and its Undo");
 
         var plan = await new Fixer().PlanAsync([new ItemResult(Item(old), ItemState.Drifted, "not set")], Context(transport));

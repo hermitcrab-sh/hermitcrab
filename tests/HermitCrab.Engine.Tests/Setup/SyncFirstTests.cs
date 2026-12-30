@@ -26,7 +26,8 @@ public sealed class SyncFirstTests
     [DataRow("sync-root: relative, sync-first: [a]")]
     [DataRow("sync-root: ~/Cloud, sync-first: [a], setup-wait: false")]
     public void Invalid_or_unbounded_selections_are_rejected(string fields) =>
-        SpecLoader.Parse($"items: [{{ id: cloud, kind: package, backend: brew, {fields} }}]").Ok.Should().BeFalse();
+        SpecLoader.Parse("groups: {base: {cli: [{id: cloud, " + fields + "}]}}\nprofiles: {p: {includes: [base]}}")
+            .Diagnostics.Should().Contain(d => d.Message.Contains("sync-"));
 
     [TestMethod]
     [DataRow(false)]
@@ -93,15 +94,10 @@ public sealed class SyncFirstTests
     [TestMethod]
     public async Task Windows_fallback_preserves_order_and_keeps_names_out_of_the_script()
     {
-        var entry = BuildCatalog("""
-            items:
-              - id: cloud
-                kind: package
-                backend: winget
-                sync-root: 'D:\My Cloud'
-                sync-first: ['A\first.json', 'A/first.json', 'B/$data']
-            """).Single();
-        entry.Item.SetupWait.Should().BeTrue();
+        var entry = Item(new SpecItem("cloud", ItemKind.Package)
+        {
+            Backend = PackageBackend.Winget, SyncRoot = @"D:\My Cloud", SyncFirst = ["A/first.json", "B/$data"], SetupWait = true,
+        });
         var transport = new FakeTransport().Expect("pwsh", [], Results.NotStarted())
             .Expect("powershell.exe", [], Results.Ok());
         transport.Target = transport.Target with { Os = TargetOs.Windows };
@@ -122,15 +118,9 @@ public sealed class SyncFirstTests
     [TestMethod]
     public async Task No_download_during_check_and_timeout_blocks_apply_until_setup_is_resumed()
     {
-        var items = BuildCatalog("""
-            items:
-              - id: cloud
-                kind: setting
-                stage: 20
-                check: signed-in
-                sync-root: ~/Cloud
-                sync-first: [Settings, Projects]
-            """);
+        var items = BuildCatalog([
+            new("cloud", ItemKind.Setting) { Stage = 20, SetupCheck = "signed-in", SyncRoot = "~/Cloud", SyncFirst = ["Settings", "Projects"], SetupWait = true },
+        ]);
         var transport = new FakeTransport();
         var reads = new List<string>();
         var ready = false;

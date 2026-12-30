@@ -14,7 +14,7 @@ namespace HermitCrab.Engine.Setup;
 public sealed record MiseInstallOutcome(bool Ok, string Summary, BackendStatus Mise);
 
 /// <summary>
-/// Install mise, once it's in the spec (<see cref="RepoActions.AddMiseAsync"/>), through the fix of its one item: on
+/// Install mise, once it's in the spec, through the fix of its one item: on
 /// macOS and Linux its line in the Brewfile, so the Brewfile's script runs again; on Windows mise's own script, which
 /// installs it with a plain <c>winget install</c>. HermitCrab still installs nothing itself: chezmoi runs the script.
 /// The fix runs in the plain terminal, so an installer's prompt reaches the person (<see cref="Fixer.ApplyInTerminalAsync"/>).

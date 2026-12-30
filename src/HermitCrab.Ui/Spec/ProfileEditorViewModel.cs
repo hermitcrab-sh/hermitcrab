@@ -49,7 +49,7 @@ public sealed partial class ProfilePreviewViewModel
         : Fresh && !Editing ? "b Blank · s Sample · q quit"
         : Section == SpecSection.Files && View == ShellView.Spec ? Editing ? "e edit · i insert · d delete · v review · p profiles" :
             "Read only · E edit line / source · q quit" + (FileOutputs is null ? "" : " · P planned outputs")
-        : !Editing ? "Read only · e Edit in Spec · [ ] tabs · q quit"
+        : !Editing ? "Read only · e Edit · w Folder · [ ] tabs · q quit"
         : "v Review · Esc cancel · u Undo" + (ReviewOutputs is null ? "" : " · V Review generated files");
 
     private bool? EditorKey(KeyPress key)
@@ -382,6 +382,18 @@ public sealed partial class ProfilePreviewViewModel
                 await RefreshMachineAsync();
                 ReportMachineAction($"{(generate ? "Generated" : "Saved YAML")} · {string.Join(", ", Preview.Profiles.Keys)} · No apply");
                 Notice = generate ? "Saved YAML and generated files" : "Saved YAML only · No apply";
+                if (Saved is { } remember)
+                {
+                    try
+                    {
+                        remember();
+                        Saved = null;
+                    }
+                    catch (Exception)
+                    {
+                        Notice += " · Could not remember this folder in preferences.";
+                    }
+                }
             };
         }
     }

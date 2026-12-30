@@ -106,7 +106,7 @@ public sealed class WingetListTests
                 "WinGetPackage [powershell]\n  System is in the described configuration state.\n" +
                 "WinGetPackage [jq]\n  System is in the described configuration state.\n"))
             .Expect(IsList, Results.Ok(Fixture.Read("winget/list.txt")));
-        var items = BuildCatalog("items: []", WingetConfigurationParser.Parse(Fixture.Read("winget/configuration.dsc.yaml")).ToNativeSource());
+        var items = BuildCatalog([], WingetConfigurationParser.Parse(Fixture.Read("winget/configuration.dsc.yaml")).ToNativeSource());
 
         var results = (await new WingetBackend().CheckAsync(items, Context(transport))).ToDictionary(r => r.Id);
 
@@ -126,7 +126,7 @@ public sealed class WingetListTests
             .Expect(IsTest, Results.Fail("The configuration file is invalid.", exitCode: -1978286075));
         var transport = new HangingTransport(fake, IsList);
         var context = new CheckContext(transport, fake.Target, Repo, new HermitCrab.Engine.Fleet.FleetState(fake.Target.Hostname));
-        var items = BuildCatalog("items: []", WingetConfigurationParser.Parse(Fixture.Read("winget/configuration.dsc.yaml")).ToNativeSource());
+        var items = BuildCatalog([], WingetConfigurationParser.Parse(Fixture.Read("winget/configuration.dsc.yaml")).ToNativeSource());
 
         var results = await new WingetBackend().CheckAsync(items, context).WaitAsync(TimeSpan.FromSeconds(10));
 
@@ -144,7 +144,7 @@ public sealed class WingetListTests
                 + "WinGetPackage [jq]\n  System is in the described configuration state.\n"));
         var transport = new HangingTransport(fake, IsList);
         var context = new CheckContext(transport, fake.Target, Repo, new HermitCrab.Engine.Fleet.FleetState(fake.Target.Hostname));
-        var items = BuildCatalog("items: []", WingetConfigurationParser.Parse(Fixture.Read("winget/configuration.dsc.yaml")).ToNativeSource());
+        var items = BuildCatalog([], WingetConfigurationParser.Parse(Fixture.Read("winget/configuration.dsc.yaml")).ToNativeSource());
 
         var results = await new WingetBackend { ListGrace = TimeSpan.FromMilliseconds(50) }
             .CheckAsync(items, context).WaitAsync(TimeSpan.FromSeconds(10));
@@ -163,7 +163,7 @@ public sealed class WingetListTests
             .Expect(c => c.Arguments is ["export", ..], Results.Ok());
         var transport = new HangingTransport(fake, IsList) { ReadThrows = true };
         var context = new CheckContext(transport, fake.Target, Repo, new HermitCrab.Engine.Fleet.FleetState(fake.Target.Hostname));
-        var items = BuildCatalog("items: []", WingetConfigurationParser.Parse(Fixture.Read("winget/configuration.dsc.yaml")).ToNativeSource());
+        var items = BuildCatalog([], WingetConfigurationParser.Parse(Fixture.Read("winget/configuration.dsc.yaml")).ToNativeSource());
 
         var check = () => new WingetBackend().CheckAsync(items, context).WaitAsync(TimeSpan.FromSeconds(10));
 
@@ -179,7 +179,7 @@ public sealed class WingetListTests
             .Expect(IsTest, Results.Ok("WinGetPackage [git]\n  System is in the described configuration state.\n"
                 + "WinGetPackage [powershell]\n  System is in the described configuration state.\n"
                 + "WinGetPackage [jq]\n  System is in the described configuration state.\n"));
-        var items = BuildCatalog("items: []", WingetConfigurationParser.Parse(Fixture.Read("winget/configuration.dsc.yaml")).ToNativeSource());
+        var items = BuildCatalog([], WingetConfigurationParser.Parse(Fixture.Read("winget/configuration.dsc.yaml")).ToNativeSource());
 
         var results = await new WingetBackend().CheckAsync(items, Context(transport));
 

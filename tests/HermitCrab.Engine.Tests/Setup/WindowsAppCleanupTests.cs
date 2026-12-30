@@ -88,7 +88,7 @@ public sealed class WindowsAppCleanupTests
     private static bool IsRemoval(CommandRequest command) => command.ToString().Contains("Remove-AppxPackage");
 
     private static Task<int> Setup(FakeTransport transport, Host host, bool yes = false) =>
-        new SetupRun(transport, host).MachineAsync(new Workspace(Context(transport), [], []), new SetupOptions(Yes: yes));
+        new SetupRun(transport, host).CleanupAsync(new Workspace(Context(transport), [], []), unattended: yes, edit: false);
 
     [TestMethod]
     [DataRow(TargetOs.Windows, SessionKind.Desktop, true, true)]
@@ -417,10 +417,10 @@ public sealed class WindowsAppCleanupTests
         second.Target = second.Target with { User = "alex", HomeDirectory = @"D:\Users\alex", Hostname = "new-pc" };
         var later = new Host { HasTerminal = false };
         var home = new Workspace(Context(second) with { Profile = "home" }, [], []);
-        (await new SetupRun(second, later).MachineAsync(home, new SetupOptions(Yes: true))).Should().Be(SetupRun.Done);
+        (await new SetupRun(second, later).CleanupAsync(home, unattended: true, edit: false)).Should().Be(SetupRun.Done);
         second.Calls.Where(IsRemoval).Should().BeEmpty();
         var replica = new Workspace(Context(second) with { Profile = "work" }, [], []);
-        (await new SetupRun(second, later).MachineAsync(replica, new SetupOptions(Yes: true))).Should().Be(SetupRun.Done);
+        (await new SetupRun(second, later).CleanupAsync(replica, unattended: true, edit: false)).Should().Be(SetupRun.Done);
         later.Lines.Should().Contain(s => s.Contains("Applying windows-cleanup.work.txt for alex only"));
         second.Calls.Single(IsRemoval).ToString().Should().Contain(Weather).And.NotContain(News);
     }

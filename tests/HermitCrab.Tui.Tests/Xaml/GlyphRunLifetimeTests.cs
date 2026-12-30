@@ -38,7 +38,7 @@ public sealed class GlyphRunLifetimeTests
             behind.Background = Theme.Brush(Tokens.Surface);
         });
 
-        var colors = await WideStatusViewTests.Colors();
+        var colors = await XamlHost.Colors();
         var screen = await window.WaitFor(s => s.Bg(15, 2) == colors[Tokens.Surface], "the repaint behind the text");
         screen.Find("still here").Should().NotBeNull($"the text was drawn before its glyphs were freed:\n{screen.Dump()}");
     }

@@ -1,17 +1,31 @@
-# Copy the entry for each OS you use. List the package too:
-#   Brewfile:               cask "tailscale-app"
-#   configuration.dsc.yaml: Tailscale.Tailscale
-# The recipe from HermitCrab's library checks that Tailscale is signed in, even while it's turned off.
-# If later setup needs your tailnet, add a stage and setup-wait: true.
-items:
-  - id: tailscale-app
-    kind: package
-    backend: brew
-    os: macos
-    recipe: tailscale@1
+groups:
+  network:
+    apps:
+      - id: "cask:tailscale-app"
+        os: macos
+        setup-check: |
+          cli=$(command -v tailscale || echo /Applications/Tailscale.app/Contents/MacOS/Tailscale)
+          state=$(TAILSCALE_BE_CLI=1 "$cli" status --json 2>/dev/null | grep '"BackendState"')
+          case "$state" in
+            *Running*|*Starting*|*Stopped*) exit 0 ;;
+            *NeedsMachineAuth*) echo "Signed in. Ask your tailnet's admin to approve this Mac."; exit 1 ;;
+          esac
+          echo "In Tailscale, allow its network extension and VPN configuration when macOS asks, then sign in."
+          exit 1
+        setup-launch: open -a Tailscale
 
-  - id: Tailscale.Tailscale
-    kind: package
-    backend: winget
-    os: windows
-    recipe: tailscale@1
+      - id: "winget:Tailscale.Tailscale"
+        os: windows
+        setup-check: |
+          $cli = (Get-Command tailscale -ErrorAction SilentlyContinue).Source
+          if (!$cli) { $cli = Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe' }
+          $state = ''
+          try { $state = "$(& $cli status --json 2>$null | Select-String '"BackendState"')" } catch { }
+          if ($state -match 'Running|Starting|Stopped') { exit 0 }
+          if ($state -match 'NeedsMachineAuth') { Write-Output "Signed in. Ask your tailnet's admin to approve this PC."; exit 1 }
+          Write-Output 'Choose Log in from the Tailscale icon in the taskbar notification area.'
+          exit 1
+        setup-launch: Start-Process -FilePath (Join-Path $env:ProgramFiles 'Tailscale\tailscale-ipn.exe') -ErrorAction Stop
+profiles:
+  work:
+    includes: [network]

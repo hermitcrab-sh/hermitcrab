@@ -61,7 +61,7 @@ public sealed class ProfileSetupViewModel(ITransport transport, string source, s
         }
 
         await review.RequireCurrentAsync();
-        var load = await Workspace.LoadAsync(transport, source, allowComposition: true);
+        var load = await Workspace.LoadAsync(transport, source);
         if (load.Workspace is not { Composition: { } loaded } workspace || loaded.Review != review.Review)
         {
             throw new InvalidOperationException("The selection changed. Review the active profile again.");

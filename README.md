@@ -2,15 +2,10 @@
 
 HermitCrab shows, on one screen, whether a machine matches how you want it set up, and fixes what has drifted.
 
-You describe the machine once, in a [chezmoi](https://www.chezmoi.io/) source repo: dotfiles, a Brewfile or WinGet
-configuration, dev toolchains, fonts, settings with their own check and apply commands, and the manual steps no tool can
-do.
+In your [chezmoi](https://www.chezmoi.io/) source, `hermitcrab.yaml` describes reusable groups of packages,
+toolchains, dotfiles, fonts, settings and manual steps. Each profile selects the groups a machine needs.
 HermitCrab asks each tool whether the machine is right, groups everything by state (drifted, missing, can't check,
 manual, ok), and when something isn't right, it asks chezmoi to put it right.
-
-![The wide Status screen: states, the repo, the items grouped by state, and the selected dotfile's diff](docs/screenshots/xaml-wide-status/01-open.png)
-
-<sub>The wide Status screen of the running app, against the sample repo from `tests/e2e/tui-fixture.sh`.</sub>
 
 ## Status
 
@@ -29,6 +24,32 @@ Much of the engine also handles Linux, and the test suite covers it, but Linux i
 [docs/installing.md](docs/installing.md) and, for Windows, [docs/windows.md](docs/windows.md).
 
 Expect the spec format and the screens to change before 1.0.
+
+## Start a profile
+
+Run `hermitcrab` in a terminal. On a fresh launch, choose **Blank** (`b`) to start with an empty
+personal profile or **Sample** (`s`) to edit a working example. Press `w` to [choose a folder or clone](docs/profile-editor.md#choose-a-folder-or-clone).
+If your source contains an unsupported top-level `items` list, leave it intact.
+Press Enter on **Use a folder**, type a fresh path and press Enter.
+
+In Sample, press `g` for **Groups**, then ↓ and Enter for **development**. Press Enter on
+**node**, then Enter again in **Runtime** to keep **node**. Press Enter at each prompt to
+keep **fnm**, versions **22, 24** and default **24**. Press Esc once, `v` to review and `s`
+to save the YAML. Run `hermitcrab` again to reopen the saved folder.
+
+```yaml
+groups:
+  development:
+    toolchains:
+      node: { via: fnm, versions: ["22", "24"], default: "24" }
+profiles:
+  personal:
+    includes: [development]
+```
+
+The [editor guide](docs/profile-editor.md) walks through both starting points. Saving a profile installs
+nothing. Review [generated files](docs/profile-generation.md) and [assignment](docs/profile-provisioning.md)
+before setting up a machine.
 
 ## How it works
 
@@ -52,7 +73,10 @@ Homebrew and WinGet apps and waiting for Dropbox, OneDrive, Google Drive, Box Dr
 
 ```text
 hermitcrab [--source DIR]                       opens the TUI
-hermitcrab setup [REPO] [--1password] ...       sets up a machine without the TUI
+hermitcrab preview --source DIR --profile NAME  shows the effective profile
+hermitcrab generate NAME --source DIR           reviews generated files
+hermitcrab assign NAME --source DIR             reviews the local assignment
+hermitcrab setup [--source DIR]                 sets up the assigned profile
 hermitcrab debloat [--source DIR]               reviews Windows apps and automatic cleanup
 hermitcrab 1password                            checks access or helps you sign in at any time
 hermitcrab status [--source DIR] [--json [--verbose]]   checks every item
@@ -60,18 +84,12 @@ hermitcrab prompt [--verbose]                  prints an audit prompt for an age
 hermitcrab fix (ID... | --all) [--dry-run]      shows chezmoi's plan and diffs, asks, applies, checks again
 ```
 
-On a Windows desktop, expand **Windows cleanup** in Status Items or open **Cleanup**. Press Space to
-select apps, `s` to save for review, `a` to opt into automatic setup, or `p` to preview local removal.
-[Windows cleanup](site/src/docs/setup.md#optional-windows-app-cleanup) explains how the selection and automatic mode follow your profile.
-
-For Windows preferences, open **Add item → Setting → Pick from the library**. Browse by category or search,
-then choose **Win11Debloat Recommended** to preview and customize the preset. Saving records individual
-settings in your profile. It leaves Windows and installed apps unchanged.
+Use `hermitcrab debloat` on a Windows desktop to review
+[optional cleanup](site/src/docs/setup.md#optional-windows-app-cleanup). For Windows preferences,
+add **Settings** in a group and choose **Windows recommendations**.
 See the [coverage and limitations](docs/windows-settings.md).
 
-Interactive setup on macOS and Windows looks for 1Password use in your templates and scripts.
-To check access or sign in again, choose **Set up 1Password** on Welcome or in the command palette, or use
-`hermitcrab 1password` without a repo.
+Use `hermitcrab 1password` to check access or sign in, even without a source.
 [The setup guide](site/src/docs/setup.md#using-1password) covers installation and sign-in.
 
 Status exits 1 when something needs fixing. Use `hermitcrab prompt --verbose` to ask an agent to verify

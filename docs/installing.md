@@ -22,8 +22,8 @@ The website serves `install/install.sh` from this repository as it is. The insta
 3. puts the `hermitcrab` binary in `~/.local/bin`, replacing an older one in place;
 4. adds `~/.local/bin` to PATH in the shell's startup file (`~/.zshrc`, `~/.bash_profile`, fish's `conf.d`) if it
    isn't on PATH already, and says so;
-5. runs `hermitcrab --version`, then, in a terminal, asks whether to set the Mac up. A yes opens HermitCrab, which
-   installs its own prerequisites (Homebrew, git, chezmoi) and then, on its first run, asks for the spec repo. With
+5. runs `hermitcrab --version`, then, in a terminal, asks whether to set the Mac up. A yes opens HermitCrab.
+   On a fresh launch, choose [Blank or Sample](profile-editor.md). With
    `HERMITCRAB_SETUP_ARGS` it runs `hermitcrab setup` with those arguments instead.
 
 Running it again upgrades in place. It needs only curl, tar and shasum, which every Mac has. When something goes
@@ -43,15 +43,15 @@ anything.
 | --- | --- |
 | `HERMITCRAB_VERSION` | Install this version (`1.2.3` or `v1.2.3`), or `preview` for the newest preview build: what `--version` and `--preview` do. Still supported, so lines written with it keep working; an option wins over it. |
 | `HERMITCRAB_SETUP` | `1`: run `hermitcrab setup` without asking, with no terminal needed. `0`: don't offer to set the Mac up. |
-| `HERMITCRAB_SETUP_ARGS` | Arguments for `hermitcrab setup`, e.g. the spec repo: `HERMITCRAB_SETUP_ARGS=you/dotfiles`. A yes then runs `hermitcrab setup` with them rather than opening HermitCrab. |
+| `HERMITCRAB_SETUP_ARGS` | Arguments for setup of an assigned local source, e.g. `--source ./dotfiles`. A yes runs setup with these arguments. |
 | `HERMITCRAB_INSTALL_DIR` | Install somewhere other than `~/.local/bin`. |
 | `HERMITCRAB_NO_MODIFY_PATH` | `1`: leave the shell's startup files alone. |
 | `HERMITCRAB_RELEASE_BASE` | For testing: a folder URL (`https:`, `http:` or `file:`) holding the archives and `SHA256SUMS`, used instead of GitHub. The version asked for is then ignored. |
 
-Variables go after the pipe, on `sh`:
+For an already assigned source in `./dotfiles`, pass the variables to `sh` after the pipe.
 
 ```bash
-curl -fsSL https://hermitcrab.sh/install.sh | HERMITCRAB_SETUP=1 HERMITCRAB_SETUP_ARGS=you/dotfiles sh
+curl -fsSL https://hermitcrab.sh/install.sh | HERMITCRAB_SETUP=1 HERMITCRAB_SETUP_ARGS='--source ./dotfiles' sh
 ```
 
 To read the script before running it:
@@ -84,7 +84,7 @@ The website serves `install/install.ps1` from this repository as it is. The inst
    as they are, and tells Windows the environment changed, so new terminals find `hermitcrab`. The PowerShell window it
    ran in has it at once;
 5. runs `hermitcrab --version`, then, at a console, asks whether to set the PC up. A yes opens HermitCrab in the same
-   window, which checks its prerequisites (WinGet, git, chezmoi) and then, on its first run, asks for the spec repo.
+   window. On a fresh launch, choose [Blank or Sample](profile-editor.md).
    With `HERMITCRAB_SETUP_ARGS` it runs `hermitcrab setup` with those arguments instead;
 6. once hermitcrab has run, whatever it exited with, reads the machine's and the user's `PATH` from the registry again
    and adds to the end of this window's `PATH` the folders it doesn't have yet (with their `%VARIABLES%` expanded), so
@@ -94,10 +94,10 @@ The website serves `install/install.ps1` from this repository as it is. The inst
 
 It takes the same variables as `install.sh`, except that `HERMITCRAB_INSTALL_DIR` names the folder for
 `hermitcrab.exe` and its files, and `HERMITCRAB_NO_MODIFY_PATH=1` leaves the user's `PATH` alone. Set them in the
-session first:
+session first. This example assumes an assigned source in `./dotfiles`.
 
 ```powershell
-$env:HERMITCRAB_SETUP = '1'; $env:HERMITCRAB_SETUP_ARGS = 'you/dotfiles'; irm https://hermitcrab.sh/install.ps1 | iex
+$env:HERMITCRAB_SETUP = '1'; $env:HERMITCRAB_SETUP_ARGS = '--source ./dotfiles'; irm https://hermitcrab.sh/install.ps1 | iex
 ```
 
 In place of the options it takes `-Preview` and `-Version VERSION`, which `iex` can't pass, so the script is run as a

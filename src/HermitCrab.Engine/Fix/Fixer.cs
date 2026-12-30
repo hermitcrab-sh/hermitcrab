@@ -22,10 +22,6 @@ public sealed record FixAction(
     IReadOnlyList<(string Bucket, string Key)> ClearState,
     IReadOnlyList<CatalogItem> Items)
 {
-    /// <summary>Files to write in the source repo before chezmoi runs, by full path: a script HermitCrab writes that the
-    /// repo doesn't have yet. The description says so, and the files are left uncommitted.</summary>
-    public IReadOnlyList<(string Path, string Text)> Writes { get; init; } = [];
-
     /// <summary>The folders above a file's <see cref="Target"/> that aren't in the home folder yet, outermost first, by full
     /// path. chezmoi doesn't create a missing parent of a target it's given, so the apply names them too (see
     /// <see cref="Fixer.MissingFoldersAsync"/>).</summary>
@@ -91,10 +87,7 @@ public sealed record FixOutcome(bool Ok, string Summary, string Output)
 /// <item>A toolchain: as a package when its choice is an entry in mise's config or the WinGet configuration; otherwise
 /// its installer's own script (<see cref="ToolchainScripts"/>). One that needs an administrator password is refused,
 /// with the command to run in a terminal, and so is one whose only drift is another install: only a person removes that.</item>
-/// <item>A Windows folder: the folders script (<see cref="WindowsFolders.Script"/>), written into the source repo first
-/// when it isn't there, since it reads every folder from the spec and a spec written by hand has no other way to get it.
-/// Dropbox's folder is refused with the steps: only Dropbox moves it.</item>
-/// <item>A font: the fonts script (<see cref="RepoFonts.Script"/>), written first in the same way.</item>
+/// <item>Windows folders and fonts use generated scripts. Only Dropbox can move its own folder.</item>
 /// </list>
 /// A plan with both files and scripts is applied in separate chezmoi runs, <c>before_</c> scripts, then the files, then
 /// the other scripts, since chezmoi doesn't keep that order among targets it's named (<see cref="FixStep"/>); the plan's
@@ -276,7 +269,7 @@ public sealed class Fixer
         return $"Only Dropbox moves its folder. In Dropbox, open Settings › Sync › Dropbox folder location › Move, and choose {parent}: Dropbox puts its folder inside it, as {normalized}. If Dropbox isn't signed in here yet, sign in first.";
     }
 
-    /// <summary>Apply the plan: write the scripts it adds to the repo, then each of its runs (<see cref="Runs"/>) in turn:
+    /// <summary>Apply each of the plan's runs (<see cref="Runs"/>) in turn:
     /// delete the run's scripts' state entries, then one <c>chezmoi apply</c> over its targets. It stops at the first run
     /// that fails, so the scripts never run over files that weren't written, and their state is left as it was.
     /// Re-check the items afterwards; this only reports whether chezmoi itself succeeded. <c>onOutputLine</c> gets
@@ -291,7 +284,7 @@ public sealed class Fixer
         // --force: chezmoi otherwise stops to ask before overwriting a file edited by hand, and with no terminal
         // the question hits end-of-input and the whole apply fails. The user has already confirmed this plan,
         // whose descriptions say which files get overwritten, so HermitCrab's confirmation stands in for chezmoi's.
-        return await ApplyRunsAsync(plan, context, Runs(plan.Actions), ApplyArguments,
+        return await ApplyRunsAsync(context, Runs(plan.Actions), ApplyArguments,
             arguments => RunAsync(context, arguments, ApplyTimeout, ct, onOutputLine),
             apply => OnePassword.NeededBy(apply) ? OnePassword.TemplateNeedsIt(context.Target)
                 : apply.Failure == CliFailure.ExitCode ? $"chezmoi apply failed: {BackendResults.FirstLine(apply.Message("no output"))}"
@@ -310,7 +303,7 @@ public sealed class Fixer
     {
         string[] tty = terminal ? [] : ["--no-tty"];
         string[] force = overwrite ? ["--force"] : [];
-        return ApplyWithTerminalAsync(plan, context, [plan.Actions], _ => [.. tty, "apply", .. force], ct);
+        return ApplyWithTerminalAsync(context, [plan.Actions], _ => [.. tty, "apply", .. force], ct);
     }
 
     // Package prerequisites use setup's overwrite and terminal policy, even if the plan includes mise's config.
@@ -320,7 +313,7 @@ public sealed class Fixer
         string[] force = overwrite ? ["--force"] : [];
         return plan.IsEmpty
             ? Task.FromResult(new FixOutcome(true, "Nothing to install.", ""))
-            : ApplyWithTerminalAsync(plan, context, Runs(plan.Actions), run => [.. tty, "apply", .. force, .. TargetArguments(run)], ct);
+            : ApplyWithTerminalAsync(context, Runs(plan.Actions), run => [.. tty, "apply", .. force, .. TargetArguments(run)], ct);
     }
 
     /// <summary>Apply the plan as <see cref="ApplyAsync"/> does, with the terminal: chezmoi's and the scripts' output goes
@@ -331,14 +324,14 @@ public sealed class Fixer
         FixPlan plan, CheckContext context, CancellationToken ct = default, IReadOnlyDictionary<string, string>? environment = null) =>
         plan.IsEmpty
             ? Task.FromResult(new FixOutcome(true, "Nothing to apply.", ""))
-            : ApplyWithTerminalAsync(plan, context, Runs(plan.Actions), ApplyArguments, ct, environment);
+            : ApplyWithTerminalAsync(context, Runs(plan.Actions), ApplyArguments, ct, environment);
 
     // The runs as ApplyRunsAsync makes them, with the terminal: chezmoi's output and any prompt are the person's, so only
     // the exit code comes back.
     private static Task<FixOutcome> ApplyWithTerminalAsync(
-        FixPlan plan, CheckContext context, IReadOnlyList<IReadOnlyList<FixAction>> runs, Func<IReadOnlyList<FixAction>, string[]> arguments,
+        CheckContext context, IReadOnlyList<IReadOnlyList<FixAction>> runs, Func<IReadOnlyList<FixAction>, string[]> arguments,
         CancellationToken ct, IReadOnlyDictionary<string, string>? environment = null) =>
-        ApplyRunsAsync(plan, context, runs, arguments,
+        ApplyRunsAsync(context, runs, arguments,
             args => ToolLocator.RunAsync(context.Transport, ToolLocator.Chezmoi(context.Target), exe =>
                 new CommandRequest(exe, ["--source", context.SourceDirectory, .. args])
                 {
@@ -358,18 +351,13 @@ public sealed class Fixer
             ? [actions]
             : [.. actions.GroupBy(a => a.Step).OrderBy(g => g.Key).Select(g => (IReadOnlyList<FixAction>)[.. g])];
 
-    // Write the scripts the plan adds to the repo, then each run in turn: delete its scripts' state entries, so chezmoi
+    // For each run, delete its scripts' state entries, so chezmoi
     // runs them again, then apply its targets. Stops at the first run that fails, with what every run so far printed: a
     // later run's scripts then keep the state they had, so nothing counts as run that didn't run.
     private static async Task<FixOutcome> ApplyRunsAsync(
-        FixPlan plan, CheckContext context, IReadOnlyList<IReadOnlyList<FixAction>> runs, Func<IReadOnlyList<FixAction>, string[]> arguments,
+        CheckContext context, IReadOnlyList<IReadOnlyList<FixAction>> runs, Func<IReadOnlyList<FixAction>, string[]> arguments,
         Func<string[], Task<CliResult>> chezmoi, Func<CliResult, string> failure, CancellationToken ct)
     {
-        if (await WriteScriptsAsync(plan, context, ct).ConfigureAwait(false) is { } notWritten)
-        {
-            return notWritten;
-        }
-
         var output = new List<string>();
         string Output() => string.Join('\n', output.Where(s => s.Length > 0));
         foreach (var run in runs)
@@ -394,16 +382,9 @@ public sealed class Fixer
 
     /// <summary>The chezmoi commands applying <paramref name="action"/> alone runs, as a person would type them: the state
     /// deletions, then the apply. Built from the same arguments <see cref="ApplyAsync"/> passes; a plan's actions are in the
-    /// order its runs apply them, so its actions' commands, one after another, are in the order they run. None for an action that
-    /// first writes a script into the repo: without that file, its apply would do nothing, and its description says what
-    /// the fix writes.</summary>
+    /// order its runs apply them, so its actions' commands, one after another, are in the order they run.</summary>
     public static IReadOnlyList<string> Commands(FixAction action, CheckContext context)
     {
-        if (action.Writes.Count > 0)
-        {
-            return [];
-        }
-
         string Line(string[] args) => string.Join(' ', new[] { "chezmoi", "--source", context.SourceDirectory, "--no-tty" }.Concat(args).Select(w => ShellWord(w, context.Target.Os)));
         return [.. action.ClearState.Select(c => Line(ClearArguments(c.Bucket, c.Key))), Line(ApplyArguments([action]))];
     }
@@ -466,28 +447,6 @@ public sealed class Fixer
         word.Length > 0 && word.All(c => char.IsAsciiLetterOrDigit(c) || (os == TargetOs.Windows ? "-_./=:\\" : "-_./=:@~+,").Contains(c)) ? word
         : os == TargetOs.Windows ? $"'{word.Replace("'", "''", StringComparison.Ordinal)}'"
         : ShellQuote(word);
-
-    // Write the scripts the plan adds to the repo. Null when that worked.
-    private static async Task<FixOutcome?> WriteScriptsAsync(FixPlan plan, CheckContext context, CancellationToken ct)
-    {
-        foreach (var (path, text) in plan.Actions.SelectMany(a => a.Writes).DistinctBy(w => w.Path))
-        {
-            try
-            {
-                await context.Transport.WriteFileAsync(path, text, ct).ConfigureAwait(false);
-            }
-            catch (IOException ex)
-            {
-                return new FixOutcome(false, $"Couldn't write {path}: {ex.Message}", "");
-            }
-            catch (UnauthorizedAccessException ex)
-            {
-                return new FixOutcome(false, $"Couldn't write {path}: {ex.Message}", "");
-            }
-        }
-
-        return null;
-    }
 
     // Delete the state entry of each of the run's scripts, so chezmoi runs it again. Null when that worked.
     private static async Task<FixOutcome?> ClearStateAsync(IEnumerable<FixAction> run, CheckContext context, CancellationToken ct)
@@ -553,20 +512,20 @@ public sealed class Fixer
             if (script is null)
             {
                 refused.Add(Refuse(setting,
-                    $"Its `apply` names {apply}, which isn't a chezmoi script in the source repo. Name the script's source path, such as .chezmoiscripts/run_onchange_{setting.Id}.sh."));
+                    $"Its `apply` names {apply}, which isn't a chezmoi script in the source repo. Review hermitcrab generate for the assigned profile."));
                 continue;
             }
 
             actions.Add(Rerun(script, setting.Item));
         }
 
-        // Every folder is set by the one script, which reads them all from the spec.
+        // The generated script moves the selected folders together.
         var folders = scripted.Where(r => r.Item.Kind == ItemKind.Folder).ToList();
         if (folders.Count > 0)
         {
             var moves = string.Join(", ", folders.Select(f => $"{WindowsFolders.Display(f.Item.Item.Folder)} to {f.Item.Item.Path}"));
-            await PlanOwnScriptAsync(folders, WindowsFolders.SourcePath, WindowsFolders.TargetName, WindowsFolders.Script(),
-                $"moves {moves}. Files in the old folders stay where they are; sign out and back in afterwards.").ConfigureAwait(false);
+            PlanGenerated(folders, WindowsFolders.SourcePath, WindowsFolders.TargetName,
+                $"moves {moves}. Files in the old folders stay where they are; sign out and back in afterwards.");
         }
 
         // So is every font, from the repo's fonts/. One the spec names and fonts/ doesn't have, no script can install.
@@ -586,15 +545,12 @@ public sealed class Fixer
         if (fonts.Count > 0)
         {
             var os = context.Target.Os;
-            await PlanOwnScriptAsync(fonts, RepoFonts.SourcePath(os), RepoFonts.TargetName(os), RepoFonts.Script(os),
-                $"installs {string.Join(", ", fonts.Select(f => f.Item.Item.Path))} for this user.").ConfigureAwait(false);
+            PlanGenerated(fonts, RepoFonts.SourcePath(os), RepoFonts.TargetName(os),
+                $"installs {string.Join(", ", fonts.Select(f => f.Item.Item.Path))} for this user.");
         }
 
-        // One action for items a script HermitCrab writes fixes together. A repo without the script gets it, written when
-        // the plan is applied.
-        async Task PlanOwnScriptAsync(List<ItemResult> items, string sourcePath, string targetName, string text, string does)
+        void PlanGenerated(List<ItemResult> items, string sourcePath, string targetName, string does)
         {
-            var path = BackendResults.Combine(context.SourceDirectory, sourcePath, context.Target);
             if (scripts.FirstOrDefault(s => string.Equals(s.TargetName, targetName, StringComparison.OrdinalIgnoreCase)) is { } script)
             {
                 actions.Add(Rerun(script, items[0].Item) with
@@ -603,23 +559,10 @@ public sealed class Fixer
                     Items = [.. items.Select(i => i.Item)],
                 });
             }
-            else if (await context.Transport.ReadFileAsync(path, ct).ConfigureAwait(false) is not null)
-            {
-                // The file is there but chezmoi doesn't run it (ignored, most likely): it's the person's, never overwritten.
-                refused.AddRange(items.Select(i => Refuse(i,
-                    $"{sourcePath} is in the repo, but chezmoi doesn't run it; is it in .chezmoiignore? HermitCrab doesn't write over it.")));
-            }
             else
             {
-                actions.Add(new FixAction(
-                    $"Add {sourcePath} to the repo (uncommitted) and run it: it {does}",
-                    BackendResults.Combine(context.Target.HomeDirectory, targetName, context.Target),
-                    [],
-                    [.. items.Select(i => i.Item)])
-                {
-                    Writes = [(path, text)],
-                    Step = StepOf(ChezmoiScript.FromSourcePath(sourcePath)!),
-                });
+                refused.AddRange(items.Select(i => Refuse(i,
+                    $"The generated script {sourcePath} is unavailable. Review hermitcrab generate for the assigned profile.")));
             }
         }
 
@@ -651,7 +594,7 @@ public sealed class Fixer
             if (scripts.FirstOrDefault(s => string.Equals(s.TargetName, targetName, StringComparison.Ordinal)) is not { } script)
             {
                 refused.Add(Refuse(toolchain,
-                    $"No chezmoi script in the source repo installs it: {ToolchainScripts.SourcePath(name, context.Target.Os)} isn't there. Adding the toolchain from Add packages, toolchains or settings (a) writes it.")
+                    $"No chezmoi script in the source repo installs it: {ToolchainScripts.SourcePath(name, context.Target.Os)} isn't there. Review hermitcrab generate for the assigned profile.")
                     with { MissingInstallerScript = true });
                 continue;
             }
@@ -708,7 +651,7 @@ public sealed class Fixer
             if (installers.Count == 0)
             {
                 refused.Add(Refuse(package,
-                    $"No chezmoi script in the source repo runs `{marker.Marker}`, so nothing can install it. Add a run_onchange_ script that does."));
+                    $"No chezmoi script in the source repo runs `{marker.Marker}`, so nothing can install it. Review hermitcrab generate for the assigned profile."));
                 continue;
             }
 
@@ -738,7 +681,6 @@ public sealed class Fixer
             {
                 ClearState = [.. g.SelectMany(a => a.ClearState).Distinct()],
                 Items = [.. g.SelectMany(a => a.Items).Distinct()],
-                Writes = [.. g.SelectMany(a => a.Writes).DistinctBy(w => w.Path)],
                 Folders = [.. g.SelectMany(a => a.Folders).Distinct(StringComparer.Ordinal)],
             })];
 

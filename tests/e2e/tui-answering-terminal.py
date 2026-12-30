@@ -35,8 +35,8 @@ KITTY_GRAPHICS_QUERY = re.compile(rb"\x1b_G[^\x1b]*i=(\d+)[^\x1b]*\x1b\\")
 
 
 def main(app):
-    home = tempfile.mkdtemp(prefix="hermitcrab-answering-")
-    env = dict(os.environ, HOME=home, HERMITCRAB_PREFS_DIR=os.path.join(home, "prefs"),
+    home = os.path.realpath(tempfile.mkdtemp(prefix="hermitcrab-answering-"))
+    env = dict(os.environ, HOME=home, USERPROFILE=home, XDG_CONFIG_HOME=os.path.join(home, ".config"), HERMITCRAB_PREFS_DIR=os.path.join(home, "prefs"),
                TERM="xterm-256color", COLORTERM="truecolor", TERM_PROGRAM="ghostty")
     env.pop("TMUX", None)
     pid, fd = pty.fork()
@@ -51,7 +51,6 @@ def main(app):
     resizes = 0
     seen = bytearray()
     answered = set()
-    prompts = set()
     status = None
     quit_at = time.time() + 6
     deadline = quit_at + 6
@@ -79,17 +78,6 @@ def main(app):
                 for match in KITTY_GRAPHICS_QUERY.finditer(data):
                     answered.add(b"kitty-graphics")
                     os.write(fd, b"\x1b_Gi=" + match.group(1) + b";OK\x1b\\")
-                # On a machine without HermitCrab's prerequisites (a clean Mac) the host offers to install them first:
-                # no, then Enter to open the TUI anyway. The TUI starts only then, so the resizes and the quit start
-                # again from there.
-                text = seen.decode("utf-8", "replace")
-                for prompt, answer in (("[y/N]", b"n\r"), ("Press ↵ to open HermitCrab", b"\r")):
-                    if prompt in text and prompt not in prompts:
-                        prompts.add(prompt)
-                        os.write(fd, answer)
-                        started = time.time()
-                        quit_at = started + 6
-                        deadline = quit_at + 6
             done, code = os.waitpid(pid, os.WNOHANG)
             if done:
                 status = code
@@ -119,7 +107,7 @@ def main(app):
         failures.append("crashed:\n" + text[text.index("Unhandled exception"):][:900])
     if not answered:
         failures.append("no query was seen, so this run proved nothing")
-    if not crashed and "HermitCrab" not in text and "spec repo" not in text.replace("\x1b", ""):
+    if not crashed and "HermitCrab" not in text and "Create a profile" not in text.replace("\x1b", ""):
         failures.append("never drew its screen")
     if not quit_sent:
         failures.append("it exited before q was sent")

@@ -16,6 +16,20 @@ public sealed class LocalTransport : ITransport
     /// <inheritdoc/>
     public Task<TargetInfo> DescribeAsync(CancellationToken ct = default) => _info.Value.WaitAsync(ct);
 
+    public static TargetOs Os => OperatingSystem.IsWindows() ? TargetOs.Windows
+        : OperatingSystem.IsMacOS() ? TargetOs.MacOS : TargetOs.Linux;
+
+    /// <inheritdoc/>
+    public Task<TargetInfo> DescribeForPreviewAsync(CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var home = LocalTargetProbe.ResolveHome(OperatingSystem.IsWindows(),
+            Environment.GetEnvironmentVariable("USERPROFILE"), Environment.GetEnvironmentVariable("HOME"),
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        return Task.FromResult(new TargetInfo(Os, Os.ToString(), "", Environment.MachineName, "", home,
+            SessionKind.Headless, "Session not probed for preview."));
+    }
+
     /// <inheritdoc/>
     public Task<CliResult> RunAsync(CommandRequest request, CancellationToken ct = default) => request.Interactive
         ? CliRunner.RunInteractiveAsync(request.Executable, request.WorkingDirectory, request.Arguments, ct, request.Timeout, request.Environment, request.RemovedEnvironment)

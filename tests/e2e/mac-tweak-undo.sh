@@ -10,8 +10,16 @@ set -eu
 driver="$1"
 src="$(mktemp -d)/source"
 mkdir -p "$src"
-printf 'items: []\n' > "$src/hermitcrab.yaml"
-printf 'hermitcrab.yaml\n' > "$src/.chezmoiignore"
+src="$(cd "$src" && pwd -P)"
+cat > "$src/hermitcrab.yaml" <<'YAML'
+groups:
+  desktop:
+    settings:
+      macos: {desktop-createdesktop: true, dock-tilesize: true}
+profiles: {test: {includes: [desktop]}}
+YAML
+printf '[data]\nprofile = "test"\n' > "$src/../config.toml"
+"$driver" generate "$src"
 saved="$HOME/Library/Application Support/HermitCrab/undo"
 
 show() {
@@ -30,10 +38,9 @@ rm -rf "$saved"
 sleep 3
 show "before: the Mac as its person had it"
 
-for id in desktop-createdesktop dock-tilesize; do "$driver" add "$src" "$id"; done
 # A tweak's set restarts its app best effort: with no one logged in there's no Finder or Dock, and the scripts still
 # succeed. Then each must have saved what was there, and each value must be the tweak's.
-chezmoi --source "$src" apply --no-tty
+chezmoi --source "$src" --config "$src/../config.toml" apply --no-tty
 echo "chezmoi apply exited 0"
 [ "$(cat "$saved/com.apple.finder.CreateDesktop" 2>/dev/null)" = absent ] \
   && [ "$(tr '\n' ' ' < "$saved/com.apple.dock.tilesize" 2>/dev/null)" = "integer 64 " ] \
