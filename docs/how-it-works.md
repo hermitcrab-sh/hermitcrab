@@ -165,7 +165,8 @@ Save each example as `hermitcrab.yaml` in its own fresh folder to preview it ind
 
 ## Toolchains: who installs a runtime
 
-Open **Toolchains** in a group. For Node via fnm, enter `22,24` and choose **24** as the default.
+Open **Toolchains** in a group. Confirm **node** in **Runtime**, choose **fnm** in **Installer**,
+then enter `22,24` and choose **24** as the default.
 The [editor guide](profile-editor.md) covers Blank and Sample, review, save and reopen.
 
 ```yaml

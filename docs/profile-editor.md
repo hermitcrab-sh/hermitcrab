@@ -2,7 +2,7 @@
 
 Run `hermitcrab` in a terminal. On a fresh launch, choose **Blank** (`b`) or **Sample** (`s`).
 If an existing source has an unsupported top-level `items` list, leave it intact.
-Start in a [fresh folder](#choose-a-folder-or-clone) with `hermitcrab --source DIR`.
+On the Welcome screen, press Enter on **Use a folder**, type a [fresh path](#choose-a-folder-or-clone) and press Enter.
 
 ## Set up Node with fnm
 
@@ -11,11 +11,14 @@ Both paths below put Node in the **development** group.
 
 - **Blank** starts with an empty **personal** profile. Open **Groups** (`g`), press `n`,
   type `development` and press Enter. Return to **Profiles** (`p`), press Space to include
-  the group, then Enter to open it. Press `a` and choose **Toolchains** → **node**.
+  the group, then Enter to open it. Press `a`, ↓ twice and Enter for **Toolchains**.
+  In **Runtime**, press Enter for **node**. In **Installer**, press ↓ and Enter for **fnm**.
+  Type `22,24` and press Enter. In **Default version**, press ↓ twice and Enter for **24**.
 - **Sample** already includes **development** in **personal** and **office**. Open
-  **Groups** (`g`), select **development**, press Enter, then press Enter on **node**.
+  **Groups** (`g`), press ↓ and Enter for **development**, then Enter on **node**.
+  In **Runtime**, press Enter to keep **node**. Press Enter at each of the next three
+  prompts to keep **fnm**, versions **22, 24** and default **24**.
 
-Choose **fnm**, enter `22,24` in **Versions** and choose **24** as the default.
 Press Esc once to leave the entries, then `v` to review the profiles and YAML.
 Check that **personal** includes **development** and both versions appear. Press `s`
 to save only `hermitcrab.yaml`. This leaves the machine unassigned and installs nothing.
@@ -31,8 +34,9 @@ profiles:
 ```
 
 This is the minimal Blank result. Sample keeps its other groups and profiles too.
-Quit and reopen the same folder with `hermitcrab --source DIR`. In Spec, check that
-Node still shows 22 and 24 via fnm with default 24. To edit again, press `e`.
+Quit and run `hermitcrab` again to reopen the saved folder. If you started with an
+explicit `--source DIR`, repeat that flag. In Spec, check that Node still shows 22 and 24
+via fnm with default 24. To edit again, press `e`.
 
 Sample's schema hint points to [hermitcrab.schema.json](examples/composable-profiles/hermitcrab.schema.json).
 The editor does not copy that optional file. For offline YAML help see the
@@ -43,7 +47,7 @@ The editor does not copy that optional file. For offline YAML help see the
 On the fresh **Blank** / **Sample** screen, press `w`. Esc cancels.
 
 - **Folder**. Press Enter, type an absolute path or `~/path` and press Enter.
-  An empty folder or one containing only `.git` works for Blank or Sample.
+  A missing folder, an empty folder or one containing only `.git` works for Blank or Sample.
   Save the YAML so HermitCrab remembers the folder.
 - **Clone a profile repo**. Press ↓ to select it and Enter to open it. Enter an HTTPS
   or `ssh://` URL, press Enter, check the destination and press `y` for **Clone here**.

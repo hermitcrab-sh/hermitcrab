@@ -6,7 +6,8 @@ description: "Choose an installer, request multiple versions and set the default
 ---
 
 Open a group in the [editor](/docs/using/#set-up-node-with-fnm). Add **Toolchains** or open
-an existing runtime. For Node choose **node** → **fnm**, enter `22,24` and choose **24**.
+an existing runtime. Press Enter on **node** in **Runtime**, select **fnm** in **Installer**,
+then enter `22,24` and choose **24**.
 Review the change for each profile that includes the group.
 
 ```yaml

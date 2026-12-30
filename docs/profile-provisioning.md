@@ -2,7 +2,8 @@
 
 Run `hermitcrab` and choose **Blank** or **Sample** on a fresh launch. Follow the
 [editor guide](profile-editor.md) to review and save your groups and profiles.
-Reopen the same source with `hermitcrab --source DIR`. Before assignment, review and
+Run `hermitcrab` again to reopen the saved folder. If you launched with `--source DIR`,
+repeat that flag. Before assignment, review and
 [generate native files](profile-generation.md) for the selected profile and OS.
 Saving YAML alone leaves assignment and installation for later.
 

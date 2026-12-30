@@ -1,5 +1,7 @@
 ---
-"HermitCrab": patch
+"HermitCrab": minor
 ---
 
-HermitCrab now opens the profile editor after reset. Start blank or with a sample, choose a folder, or clone a profile repo. Save multiple toolchain versions and a default in a group. The old items format and machine capture are retired. Existing files stay untouched.
+After reset, HermitCrab opens the profile editor. Start blank or with a sample, choose a folder, or clone a profile repo. Groups can hold multiple toolchain versions and a default.
+
+The editor, status, fix and setup now refuse sources with top-level `items:`. Machine capture is retired. Your existing files stay untouched. Choose a fresh folder to start using groups and profiles.

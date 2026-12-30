@@ -182,6 +182,54 @@ public sealed class StartupViewTests
     }
 
     [TestMethod]
+    public async Task Sample_confirms_existing_node_choices_and_reopens_both_profiles_without_installing()
+    {
+        var fake = new FakeTransport().WithFolder("/new/.git")
+            .Expect(c => c.Arguments.Contains("source-path"), Results.Ok("/new"));
+        await using (var window = await Open(() => Launch(fake)))
+        {
+            await window.WaitFor("Create a profile");
+            await Type('s');
+            await window.WaitFor("Draft · personal");
+            await Type('g');
+            await Down();
+            await Enter();
+            await window.WaitFor("toolchains.node");
+            await Enter();
+            await window.WaitFor("Runtime");
+            await Enter();
+            await window.WaitFor("node · Installer");
+            await Enter();
+            await window.WaitFor("node via fnm · Versions");
+            await Enter();
+            await window.WaitFor("Default version");
+            await Enter();
+            await window.WaitFor("toolchains.node · 22, 24 via fnm · default 24");
+            await Escape();
+            await window.WaitFor("v Review");
+            await Type('v');
+            await window.WaitFor("s Save YAML only");
+            await window.WaitFor("22, 24 via fnm (default 24)");
+            fake.Files.Should().BeEmpty();
+            Directory.Exists(_settings).Should().BeFalse();
+            await Type('s');
+            await window.WaitFor("Saved YAML only");
+        }
+
+        var yaml = fake.Files["/new/hermitcrab.yaml"];
+        yaml.Should().NotContain("items:");
+        foreach (var profile in new[] { "personal", "office" })
+        {
+            var preview = ProfileComposer.Preview(yaml, profile, fake.Target.Os);
+            preview.Items.Single(i => i.Key == "toolchains.node").Value.Should().Be("22, 24 via fnm (default 24)");
+        }
+        await using var reopened = await Open(() => Launch(fake));
+        await reopened.WaitFor("Preview · personal");
+        await reopened.WaitFor("22, 24 via fnm (default 24)");
+        fake.Calls.Should().ContainSingle().Which.Arguments.Should().Contain("source-path");
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task Empty_and_git_only_defaults_offer_sample_and_cancel_without_writes(bool git)

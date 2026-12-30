@@ -29,11 +29,13 @@ Expect the spec format and the screens to change before 1.0.
 
 Run `hermitcrab` in a terminal. On a fresh launch, choose **Blank** (`b`) to start with an empty
 personal profile or **Sample** (`s`) to edit a working example. Press `w` to [choose a folder or clone](docs/profile-editor.md#choose-a-folder-or-clone).
-If your source contains an unsupported top-level `items` list, leave it alone and choose a fresh folder.
+If your source contains an unsupported top-level `items` list, leave it intact.
+Press Enter on **Use a folder**, type a fresh path and press Enter.
 
-In Sample, open **Groups** (`g`), select **development** and open **node**. Choose **fnm**,
-enter `22,24` and select **24** as the default. Press Esc once, `v` to review and `s` to save
-the YAML. Reopen the same folder with `hermitcrab --source DIR` to see both versions.
+In Sample, press `g` for **Groups**, then ↓ and Enter for **development**. Press Enter on
+**node**, then Enter again in **Runtime** to keep **node**. Press Enter at each prompt to
+keep **fnm**, versions **22, 24** and default **24**. Press Esc once, `v` to review and `s`
+to save the YAML. Run `hermitcrab` again to reopen the saved folder.
 
 ```yaml
 groups:

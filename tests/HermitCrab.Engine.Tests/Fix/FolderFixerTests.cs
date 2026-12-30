@@ -94,6 +94,7 @@ public sealed class FolderFixerTests
         var transport = Windows($"{WindowsFolders.SourcePath}\n")
             .WithFile(Written, reviewed)
             .Expect(c => c.Interactive, Results.Ok());
+        transport.FailWrite = _ => true;
         var fixer = new Fixer { WithTerminal = true };
         var plan = await fixer.PlanAsync([Drifted("documents", @"C:\Data\Documents")], Context(transport));
 
