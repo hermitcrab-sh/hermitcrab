@@ -203,6 +203,7 @@ public sealed partial class ShellWindow : Window
             // Preview never creates preferences, loads a workspace or wires up machine actions.
             if (_source is not null && await ProfilePreviewViewModel.TryOpenAsync(_transport!, _source) is { } preview)
             {
+                ConfigureProfileEditor(preview);
                 this.FindControl<ContentControl>("Preview")!.Content = new ProfilePreviewView { DataContext = preview };
                 _preview = preview;
                 Redraw();
@@ -682,11 +683,25 @@ public sealed partial class ShellWindow : Window
         FollowFocus();
     }
 
+    partial void ConfigureProfileEditor(ProfilePreviewViewModel preview);
+    partial void OpenProfileTasks(ITransport transport, string source, string profile, ref bool opened);
+    partial void OpenProfileSetup(ITransport transport, string source, string profile, ref bool opened);
+    partial void HandleProfileSetupKey(KeyEventArgs e);
+
     private void OnKey(object? sender, KeyEventArgs e)
     {
         if (_delivering)
         {
             return;   // a key Deliver is handing to the focused control
+        }
+
+        if (_preview is not null)
+        {
+            HandleProfileSetupKey(e);
+            if (e.Handled || this.FindControl<ContentControl>("Preview")!.Content is not ProfilePreviewView)
+            {
+                return;
+            }
         }
 
         // Handled, so Consolonia doesn't also raise it as text input; Deliver does that when it should.
@@ -783,7 +798,30 @@ public sealed partial class ShellWindow : Window
     {
         if (_preview is { } preview)
         {
-            if (key is { Ctrl: false, Char: 'q' } or { Ctrl: true, Char: 'c' })
+            if (preview.Busy)
+            {
+                return;
+            }
+
+            if (preview.CanOpenPanel && !key.Ctrl && key.Char is 't' or 'a' &&
+                preview.Preview.SelectedProfile is { } profile)
+            {
+                var opened = false;
+                if (key.Char == 't')
+                {
+                    OpenProfileTasks(_transport!, _source!, profile, ref opened);
+                }
+                else
+                {
+                    OpenProfileSetup(_transport!, _source!, profile, ref opened);
+                }
+
+                if (!opened)
+                {
+                    preview.Notice = "This machine panel is unavailable.";
+                }
+            }
+            else if (key is { Ctrl: false, Char: 'q' } && !preview.Editing && !preview.Typing || key is { Ctrl: true, Char: 'c' })
             {
                 Close();
             }

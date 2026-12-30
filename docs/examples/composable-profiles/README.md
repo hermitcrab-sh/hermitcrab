@@ -53,3 +53,6 @@ The schema checks structure, installer names and unique version strings.
 HC checks that a default belongs to its version list, then checks group references,
 conflicts and installer availability on the target OS. Opening the example selects
 no active profile and runs no scripts.
+
+When your own configuration is ready, [generate native files](../../profile-generation.md)
+and [review assignment and setup](../../profile-provisioning.md).

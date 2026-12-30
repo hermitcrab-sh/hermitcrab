@@ -6,6 +6,9 @@
              x:Class="HermitCrab.Tui.Views.Spec.ProfilePreviewView"
              x:DataType="sp:ProfilePreviewViewModel">
   <UserControl.Styles>
+    <Style Selector="v|SpecView TextBlock.line" x:DataType="sp:SpecLine">
+      <Setter Property="Foreground" Value="{Binding Text, Converter={x:Static v:ProfilePreviewView.Syntax}}" />
+    </Style>
     <Style Selector="TextBlock.heading">
       <Setter Property="Foreground" Value="{DynamicResource Hc.Accent200}" />
     </Style>
@@ -13,7 +16,7 @@
       <Setter Property="Foreground" Value="{DynamicResource Hc.DriftedFg}" />
     </Style>
   </UserControl.Styles>
-  <Grid RowDefinitions="1,1,1,*,1,1">
+  <Grid RowDefinitions="1,1,1,*,Auto,1,1">
     <DockPanel>
       <TabStrip Name="Views" DockPanel.Dock="Right">
         <TabStripItem Content=" Status " />
@@ -56,7 +59,21 @@
       </hc:Pane>
     </Grid>
     <v:SpecView Name="Files" Grid.Row="3" IsVisible="False" />
-    <TextBlock Name="Hints" Grid.Row="4" Classes="muted" Margin="1,0" TextTrimming="CharacterEllipsis" />
-    <TextBlock Grid.Row="5" Margin="1,0" Text="Read only · [ ] tabs · L diagnostics · q quit" TextTrimming="CharacterEllipsis" />
+    <hc:Pane Name="Form" Grid.Row="3" IsVisible="False" IsActive="True">
+      <DockPanel Margin="1,0">
+        <TextBlock Name="Prompt" DockPanel.Dock="Top" Classes="heading" TextWrapping="Wrap" />
+        <TextBox Name="Field" DockPanel.Dock="Top" Classes="field" Text="{Binding FormText, Mode=TwoWay}" />
+        <ListBox Name="Options">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="x:String">
+              <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" />
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </DockPanel>
+    </hc:Pane>
+    <TextBlock Name="Message" Grid.Row="4" Classes="diagnostic" MaxHeight="3" TextWrapping="Wrap" Margin="1,0" />
+    <TextBlock Name="Hints" Grid.Row="5" Classes="muted" Margin="1,0" TextTrimming="CharacterEllipsis" />
+    <TextBlock Name="Actions" Grid.Row="6" Margin="1,0" TextTrimming="CharacterEllipsis" />
   </Grid>
 </UserControl>

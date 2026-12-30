@@ -1,0 +1,243 @@
+using HermitCrab.Engine.Folders;
+using HermitCrab.Engine.Library;
+using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Toolchains;
+
+namespace HermitCrab.Ui.Spec;
+
+public sealed partial class ProfilePreviewViewModel
+{
+    private sealed record Row(ProfileField? Declared, ProfileField? Inherited, string Key, string Label);
+    private List<Row> _entryRows = [];
+
+    private static string Describe(ProfileField field) => field.IsList ? field.Key
+        : field.Via is not null ? $"{field.Key} · {field.Value} via {field.Via}" + (field.Default is null ? "" : $" · default {field.Default}")
+        : $"{field.Key} · {field.Value}";
+
+    private void ShowEntries(bool exceptions, int index = 0)
+    {
+        var draft = _draft!;
+        var profile = Preview.SelectedProfile!;
+        var owner = exceptions ? profile : Group!;
+        var declared = draft.Fields(owner, exceptions);
+        _entryRows = [];
+        string title;
+        if (!exceptions)
+        {
+            var users = Preview.Profiles.Keys.Where(p => Includes(p, owner));
+            title = $"{owner} · Used by {string.Join(", ", users.DefaultIfEmpty("no profiles"))}";
+            _entryRows.AddRange(declared.Select(field => new Row(field, null, field.Key, Describe(field))));
+        }
+        else
+        {
+            title = $"Exceptions · {profile} · Enter to override";
+            var inherited = Preview.Profiles[profile].SelectMany(g => draft.Fields(g).Select(f => (Group: g, Field: f)))
+                .ToLookup(item => item.Field.Key);
+            var excluded = draft.Exclusions(profile);
+            foreach (var key in inherited.Select(i => i.Key).Union(declared.Select(f => f.Key)).Union(excluded))
+            {
+                var replacement = declared.FirstOrDefault(f => f.Key == key);
+                var sources = string.Join(", ", inherited[key].Select(i => $"{i.Group} = {i.Field.Value}"));
+                var label = replacement is null ? key : $"Override · {Describe(replacement)}";
+                if (excluded.Contains(key))
+                {
+                    label = "Excluded · " + label;
+                }
+
+                _entryRows.Add(new(replacement, inherited[key].FirstOrDefault().Field, key, $"{label} · {sources}"));
+            }
+        }
+
+        Pick(title, [.. _entryRows.Select(r => r.Label)], _ => EntryAction('e'), index);
+        _entries = true;
+        _exceptions = exceptions;
+        RefreshEditor();
+    }
+
+    private void EntryAction(char action)
+    {
+        var exceptions = _exceptions;
+        if (action == 'a')
+        {
+            AddField(exceptions);
+            return;
+        }
+
+        if (_entryRows.ElementAtOrDefault(_index) is not { } row)
+        {
+            Notice = "No entries · a Add";
+            return;
+        }
+
+        var profile = Preview.SelectedProfile!;
+        if (action == 'x' && exceptions)
+        {
+            Stage(_draft!.Exclude(profile, row.Key), profile);
+            ShowEntries(true, _index);
+        }
+        else if (action == 'd')
+        {
+            if (row.Declared is null)
+            {
+                Notice = "Inherited · x excludes this item from the profile.";
+                return;
+            }
+
+            SaveField(exceptions, row.Declared, null);
+        }
+        else if (action == 'e' && (row.Declared ?? row.Inherited) is { } field)
+        {
+            if (exceptions && _draft!.Exclusions(profile).Contains(row.Key))
+            {
+                Notice = "Press x to restore this item before overriding.";
+                return;
+            }
+
+            EditField(exceptions, row.Declared, field);
+        }
+    }
+
+    private void SaveField(bool exceptions, ProfileField? before, ProfileField? after)
+    {
+        var owner = exceptions ? Preview.SelectedProfile! : Group!;
+        if (after is { Section: "settings" })
+        {
+            CheckSlot(_draft!, owner, exceptions, before, after);
+        }
+
+        var draft = _draft!.Change(owner, exceptions, before, after);
+        Stage(draft, Preview.SelectedProfile, Group);
+        ShowEntries(exceptions, after is null ? _index : draft.Fields(owner, exceptions).ToList().FindIndex(f => f.Key == after.Key));
+    }
+
+    private void AddField(bool exceptions)
+    {
+        string[] sections = ["apps", "cli", "toolchains", "settings", "dotfiles", "fonts", "folders", "manual", "wishes"];
+        Pick(exceptions ? "New profile override" : $"Add to {Group}",
+            ["Apps", "CLI", "Toolchains", "Settings", "Dotfiles", "Fonts", "Folders · Windows", "Tasks · Manual", "Tasks · Wishes"],
+            i => EditField(exceptions, null, new(sections[i], "")));
+    }
+
+    private void EditField(bool exceptions, ProfileField? before, ProfileField field)
+    {
+        void Commit(ProfileField result) => SaveField(exceptions, before, result);
+
+        switch (field.Section)
+        {
+            case "apps" or "cli":
+                Input($"{field.Section} · Package name or ID · /query searches the local catalog", field.Id, id =>
+                {
+                    if (!id.StartsWith('/'))
+                    {
+                        Commit(field with { Id = id });
+                        return;
+                    }
+
+                    var query = id[1..].Trim();
+                    var matches = LibraryLoader.Current.Recipes.SelectMany(r => r.Packages.Select(p =>
+                        (Name: $"{r.Title} · {p.Os} · {p.Backend} · {p.Id}", p.Id)))
+                        .Where(p => p.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+                        .Distinct().OrderBy(p => p.Name).ToList();
+                    if (matches.Count == 0)
+                    {
+                        throw new InvalidOperationException("No local matches. Enter a package name or ID directly.");
+                    }
+
+                    Pick("Local catalog · select package ID", [.. matches.Select(p => p.Name)],
+                        i => Commit(field with { Id = matches[i].Id }));
+                });
+                break;
+            case "fonts" or "dotfiles":
+                Input(field.Section == "fonts" ? "File or family under fonts/" : "Path relative to home · e.g. .gitconfig",
+                    field.Id, id => Commit(field with { Id = id }));
+                break;
+            case "folders":
+                Choose("Known folder · Windows", WindowsFolders.Names, field.Id, id =>
+                    Input(id == "dropbox" ? "Absolute path · Dropbox moves are manual" : "Absolute Windows destination",
+                        field.Value, value => Commit(field with { Id = id, Value = value })));
+                break;
+            case "manual" or "wishes":
+                Input($"{field.Section} · Stable task ID", field.Id, id =>
+                    Input(field.Section == "manual" ? "Instructions" : "Desired outcome", field.Value,
+                        value => Commit(field with { Id = id, Value = value })));
+                break;
+            case "toolchains":
+                Choose("Runtime", [.. RuntimeCatalog.All.Select(r => r.Id)], field.Id, id =>
+                {
+                    var runtime = RuntimeCatalog.Find(id)!;
+                    var installers = Enum.GetValues<ToolchainInstaller>().Where(runtime.Offers).Select(RuntimeCatalog.ViaName).ToList();
+                    Choose($"{id} · Installer", installers, field.Via, via =>
+                        Input($"{id} via {via} · Versions separated by commas · e.g. {string.Join(", ", runtime.Versions.Take(2))}",
+                            field.Value, value =>
+                            {
+                                var selection = field with { Id = id, Value = value, Via = via, Default = null };
+                                if (via == "official")
+                                {
+                                    Commit(selection);
+                                    return;
+                                }
+
+                                Choose("Default version", ["No explicit default", .. selection.Versions], field.Default,
+                                    version => Commit(selection with { Default = version == "No explicit default" ? null : version }));
+                            }));
+                });
+                break;
+            case "settings": Setting(field, Commit, exceptions, before is null); break;
+        }
+    }
+
+    private void Choose(string label, IReadOnlyList<string> values, string? selected, Action<string> accept) =>
+        Pick(label, values, i => accept(values[i]), values.ToList().FindIndex(v => v == selected));
+
+    private void Setting(ProfileField field, Action<ProfileField> commit, bool exceptions, bool adding)
+    {
+        Choose("Settings · Target OS", ["windows", "macos", "linux"], field.Platform ?? RuntimeCatalog.OsName(Os), platform =>
+        {
+            var choices = Catalog(platform).Where(t => Choice(t).Id != t.Id).ToList();
+            var options = new List<string> { "Typed choice", "Custom scripts", "Search library" };
+            options.AddRange(choices.Select(t => $"{t.Title} · {Choice(t).Id} = {Choice(t).Value}"));
+            if (platform == "windows" && adding)
+            {
+                options.Add("Windows recommendations · select from preset");
+            }
+
+            Pick($"{platform} · Review definitions before generation",
+                options, choice =>
+                {
+                    if (choice == 2)
+                    {
+                        SearchSettings(platform, commit);
+                        return;
+                    }
+
+                    if (choice >= 3 + choices.Count)
+                    {
+                        Preset(exceptions);
+                        return;
+                    }
+
+                    if (choice >= 3)
+                    {
+                        commit(Choice(choices[choice - 3]));
+                        return;
+                    }
+
+                    Input("Setting key", field.Id, id =>
+                    {
+                        if (choice == 0)
+                        {
+                            Input("Choice · boolean, number or text · quote numeric strings", field.Check is null ? field.Value : "",
+                                text => commit(new("settings", id, text, platform)));
+                            return;
+                        }
+
+                        const string directory = ".hermitcrab/settings/";
+                        Input("Check script under " + directory, field.Check ?? directory, check =>
+                            Input("Apply script under " + directory, field.Apply ?? directory, apply =>
+                                Input("Optional note", field.Note ?? "", note =>
+                                    commit(new("settings", id, Platform: platform, Check: check, Apply: apply, Note: note)))));
+                    });
+                }, field.Check is null ? 0 : 1);
+        });
+    }
+}

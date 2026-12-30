@@ -36,7 +36,8 @@ and script inputs. Native package files are also split into prerequisites, ascen
 numbered stages and final packages for staged installs. Install the managers and
 toolchains before numbered stages. The full package file is for a single native run.
 
-Set `profile` in chezmoi's local data. The shared selectors use that value and the OS
+Use the [provisioning guide](profile-provisioning.md) to review and assign a profile
+in chezmoi's local data. The shared selectors use that value and the OS
 to load the matching scripts and mise configuration. An unknown or missing selection
 activates no generated scripts. Check the chezmoi diff before applying. Native tools
 and chezmoi can use these files without HermitCrab. Machine exceptions are only
