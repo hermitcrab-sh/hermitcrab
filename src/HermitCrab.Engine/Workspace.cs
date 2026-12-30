@@ -424,13 +424,14 @@ public sealed class Workspace
         try
         {
             var current = Context.Fleet;
-            if (Composition is { } active)
-            {
-                await active.RequireCurrentAsync(ct).ConfigureAwait(false);
-            }
             var updated = change(current);
             if (updated.SameAs(current))
             {
+                // No save will run its freshness check. Stale results must still stay off screen.
+                if (Composition is { } active)
+                {
+                    await active.RequireCurrentAsync(ct).ConfigureAwait(false);
+                }
                 return false;
             }
 
