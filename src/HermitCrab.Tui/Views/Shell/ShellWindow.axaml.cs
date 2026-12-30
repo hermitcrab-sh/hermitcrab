@@ -230,7 +230,20 @@ public sealed partial class ShellWindow : Window
             {
                 throw new IOException(discovery?.Error ?? "Cannot determine the source.");
             }
-            var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(_transport!, directory, target.Os, openEditor: true);
+            string? yaml;
+            bool fresh;
+            try
+            {
+                (yaml, fresh) = await ProfileEditor.InspectStartupAsync(_transport!, directory, target.Os, openEditor: true);
+            }
+            catch (InvalidOperationException ex) when (discovery is not null && _composition is null && !_expectSpec)
+            {
+                _failed = StartupContent.Unreadable(directory, ex);
+                _welcome = new WelcomeViewModel(_transport!, target, directory, new AvaloniaDispatcher(),
+                    folder => _source = folder, (_, _) => LoadAsync(), folderOnly: true);
+                Redraw();
+                return;
+            }
             var composition = fresh || yaml is not null && ProfileComposer.IsComposition(yaml);
             if (_composition is { } previous && previous != composition)
             {

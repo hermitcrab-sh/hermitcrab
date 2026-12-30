@@ -145,6 +145,16 @@ public sealed class LocalTransport : ITransport
             : null);
 
     /// <inheritdoc/>
+    public Task<bool> HasSourceContentAsync(string path, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        // Only the source root may be a link. Inspect names at that level without opening any entry.
+        var root = new DirectoryInfo(path);
+        return Task.FromResult(root.Exists && root.EnumerateFileSystemInfos("*",
+            new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false }).Any(entry => entry.Name != ".git"));
+    }
+
+    /// <inheritdoc/>
     public Task DeleteDirectoryAsync(string path, bool recursive, CancellationToken ct = default)
     {
         if (KindOf(path) == PathKind.Directory)

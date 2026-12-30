@@ -46,11 +46,15 @@ public sealed record WelcomeChoice(WelcomeAction Action, string Label, string He
 /// <param name="resumeInit">Finish a clone locally after checking 1Password, keeping the selected profile.</param>
 /// <param name="lead">The host's result to show when returning to Welcome.</param>
 /// <param name="startEmpty">Open a new, unsaved configuration in the shell.</param>
+/// <param name="folderOnly">Offer only an alternate source when the default cannot be opened safely.</param>
 public sealed partial class WelcomeViewModel(
     ITransport transport, TargetInfo target, string sourceDirectory, IUiDispatcher ui, Action<string> useFolder, Func<string?, bool, Task> reload,
     Action<string>? signIn = null, Action? setUpOnePassword = null, string? lead = null, Action<string, string?>? resumeInit = null,
-    Func<Task>? startEmpty = null) : ObservableObject
+    Func<Task>? startEmpty = null, bool folderOnly = false) : ObservableObject
 {
+    private static readonly WelcomeChoice Alternate = new(WelcomeAction.UseFolder, "Use a different folder",
+        "Open another source for this session. Your saved Spec repo stays unchanged.", "Path to the folder");
+
     private static readonly WelcomeChoice Empty = new(WelcomeAction.Empty, "Start empty",
         "Choose apps, tools and settings yourself. Nothing is written until you save your first item.", null);
 
@@ -84,7 +88,7 @@ public sealed partial class WelcomeViewModel(
     public const string NewProfilePlaceholder = "Name for the new profile, such as work-laptop";
 
     public IReadOnlyList<WelcomeChoice> Choices { get; } =
-        BuildChoices(startEmpty is not null, setUpOnePassword is not null &&
+        folderOnly ? [Alternate] : BuildChoices(startEmpty is not null, setUpOnePassword is not null &&
             (OnePassword.Supported(target) || startEmpty is not null && transport is LocalTransport &&
                 target.Os is TargetOs.MacOS or TargetOs.Windows));
 
@@ -141,7 +145,7 @@ public sealed partial class WelcomeViewModel(
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowsField), nameof(HelpText), nameof(Placeholder))]
-    private WelcomeChoice? _selected = startEmpty is null ? AllChoices[0] : Empty;
+    private WelcomeChoice? _selected = folderOnly ? Alternate : startEmpty is null ? AllChoices[0] : Empty;
 
     /// <summary>The text field, while <see cref="IsEditing"/>.</summary>
     [ObservableProperty]
@@ -174,7 +178,7 @@ public sealed partial class WelcomeViewModel(
         ? $"{(_note is null ? "" : _note + " ")}↵ go{(CanSignIn ? " · tab sign in to GitHub" : "")} · esc back"
         : IsChoosingProfile ? "j/k choose a profile · ↵ go · esc back" : lead is null ? "j/k choose · ↵ go" : $"{lead} j/k choose · ↵ go";
 
-    private WelcomeChoice Current => Selected ?? Choices[0];
+    private WelcomeChoice Current => folderOnly ? Alternate : Selected ?? Choices[0];
 
     public void Move(int delta)
     {
@@ -315,6 +319,10 @@ public sealed partial class WelcomeViewModel(
                 case WelcomeAction.UseFolder:
                     var folder = text.StartsWith('~') ? target.HomeDirectory.TrimEnd('/', '\\') + text[1..] : text;
                     Step = "Checking the folder…";
+                    if (folderOnly)
+                    {
+                        await ProfileEditor.InspectStartupAsync(transport, folder, target.Os, openEditor: true);
+                    }
                     useFolder(folder);
                     if (!await PrepareOnePasswordAsync(folder))
                     {

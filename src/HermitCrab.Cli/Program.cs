@@ -96,6 +96,11 @@ if (sourceIndex >= 0 || implicitEditor || implicitSetup)
             }
         }
     }
+    catch (InvalidOperationException) when (implicitEditor && discovery?.Directory is not null)
+    {
+        // The implicit destination cannot be opened safely. Let the shell offer another folder.
+        skipStartup = true;
+    }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or InvalidOperationException or InvalidDataException or System.Text.Json.JsonException)
     {
         Console.Error.WriteLine(ToolText.Detail($"Cannot open {directory ?? "the configured source"}: {ex.Message}"));

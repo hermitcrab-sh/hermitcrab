@@ -58,8 +58,7 @@ public sealed partial class ProfileEditor
             {
                 throw new InvalidOperationException("Choose an absolute source directory without traversal.");
             }
-            var entries = await transport.ListDirectoryAsync(folder, ct);
-            if (entries is null || entries.All(name => name == ".git"))
+            if (!await transport.HasSourceContentAsync(folder, ct))
             {
                 return (null, await IsFreshAsync(transport, source, ct));
             }

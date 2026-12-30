@@ -54,6 +54,11 @@ public interface ITransport
     Task<IReadOnlyList<string>?> ListDirectoryAsync(string path, CancellationToken ct = default) =>
         throw new NotSupportedException("This transport cannot list a folder.");
 
+    /// <summary>For startup classification only, look for entries other than .git through a source
+    /// directory link. This does not authorize writing through the link.</summary>
+    async Task<bool> HasSourceContentAsync(string path, CancellationToken ct = default) =>
+        await ListDirectoryAsync(path, ct).ConfigureAwait(false) is { } names && names.Any(name => name != ".git");
+
     /// <summary>Remove the folder. <paramref name="recursive"/>: with everything in it, read-only files included, a link
     /// inside it removed itself and never followed; anything that can't be removed throws, leaving the rest removed.
     /// Otherwise only an empty folder is removed, and one with anything in it throws. A missing folder is not an error.</summary>

@@ -170,6 +170,30 @@ public sealed class CompositionShellTests
     }
 
     [TestMethod]
+    public async Task Implicit_missing_source_under_a_link_offers_only_an_alternate_folder_for_this_session()
+    {
+        var fake = new FakeTransport().WithLink("/linked").WithFile(Spec, "apps: [vscode]")
+            .Expect(c => c.Arguments.Contains("source-path"), Results.Ok("/linked/new"));
+        var prefs = Preferences();
+        await using (var window = await XamlHost.Open(() => new ShellWindow(fake, null, prefs)))
+        {
+            var screen = await window.WaitFor("Use a different folder");
+            screen.Find("Start empty").Should().BeNull();
+            screen.Find("Clone my dotfiles repo").Should().BeNull();
+            screen.Find("Start a new repo").Should().BeNull();
+            await Enter();
+            await window.WaitFor("esc back");
+            await XamlHost.Ui(() => window.Console.Paste("/repo"));
+            await Enter();
+            await WaitForShell(window, s => s.Status.Find("apps.vscode") is not null, "alternate source in the shell");
+            prefs.Current.Status.SpecRepo.Should().BeNull();
+        }
+        File.Exists(prefs.PreferencesPath).Should().BeFalse();
+        fake.Files.Keys.Should().Equal(Spec);
+        fake.Calls.Should().ContainSingle().Which.Arguments.Should().Contain("source-path");
+    }
+
+    [TestMethod]
     public async Task Ordinary_welcome_starts_empty_without_creating_a_directory_or_looping_back()
     {
         var fake = new FakeTransport().Expect(c => c.Arguments.Contains("source-path"), Results.Ok("/repo"));
