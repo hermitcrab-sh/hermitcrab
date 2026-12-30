@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Consolonia.Core.Drawing.PixelBufferImplementation;
 using HermitCrab.Tui.Styles;
+using static HermitCrab.Tui.Tests.Xaml.WideStatusViewTests;
 
 namespace HermitCrab.Tui.Tests.Xaml;
 
@@ -30,7 +31,7 @@ public sealed class TestConsoleTests
                 new TextBlock { Text = "after", Foreground = Theme.Brush(Tokens.OkFg), Background = Theme.Brush(Tokens.Accent900) },
             },
         }, new object(), 20, 3);
-        var colors = await XamlHost.Colors();
+        var colors = await Colors();
 
         var screen = await window.WaitFor("after");
         screen.Find("after").Should().Be((2, 0), "the wide glyph takes cells 0 and 1");
@@ -61,7 +62,7 @@ public sealed class TestConsoleTests
                 new TextBlock { Text = "after", Foreground = Theme.Brush(Tokens.OkFg) },
             },
         }, new object(), 20, 3);
-        var colors = await XamlHost.Colors();
+        var colors = await Colors();
 
         var screen = await window.WaitFor("after");
         screen.Find("after").Should().Be((1, 0), "the letter and its mark take one cell");

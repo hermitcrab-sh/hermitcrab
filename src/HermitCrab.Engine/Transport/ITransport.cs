@@ -17,9 +17,6 @@ public interface ITransport
     /// the transport's lifetime, so implementations probe once and cache.</summary>
     Task<TargetInfo> DescribeAsync(CancellationToken ct = default);
 
-    /// <summary>OS, home and display name for browsing. Never probe the session or run a command.</summary>
-    Task<TargetInfo> DescribeForPreviewAsync(CancellationToken ct = default) => DescribeAsync(ct);
-
     /// <summary>Run one command on the target. Never throws for a failing, missing or hung command — that is
     /// reported in-band through <see cref="CliResult.Failure"/>, because "brew isn't installed" is a status to
     /// show, not an exception.</summary>

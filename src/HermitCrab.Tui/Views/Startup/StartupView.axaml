@@ -1,3 +1,7 @@
+<!-- The screens before the status screen (StartupContent's words): the loading line with its spinner, centred,
+     over Consolonia's indeterminate ProgressBar; and the first-run welcome or the load error, in a box centred on
+     the surface ground, with Try again (the default, ↵ or r) and Quit (q) as Buttons at its foot. Positions and the
+     box's lines are StartupView.axaml.cs's, from StartupContent. -->
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
@@ -87,10 +91,14 @@
       <Grid Margin="1,0" RowDefinitions="*,Auto,1,1">
         <ItemsControl Name="Lines" Grid.Row="0" ClipToBounds="True" />
 
+        <!-- What the welcome can do: a ListBox of choices, the highlighted one's help, its text field if it has one
+             (↵ opens it and ↵ again goes), and what's running or what went wrong. Every part keeps its height whatever
+             is highlighted, so only the highlight moves (the help's is set from the longest, StartupView.axaml.cs).
+             A clone of a repo with profiles swaps the choices for its profiles, in the same rows. -->
         <StackPanel Name="Welcome" Grid.Row="1" IsVisible="False" x:DataType="su:WelcomeViewModel">
           <Panel Name="Lists" Margin="0,1,0,0">
             <ListBox Name="Choices" ItemsSource="{Binding Choices}" SelectedItem="{Binding Selected, Mode=TwoWay}"
-                     Focusable="False" IsEnabled="{Binding IsIdle}" VerticalAlignment="Top">
+                     Focusable="False" IsEnabled="{Binding IsIdle}" IsVisible="{Binding IsChoosingAction}" VerticalAlignment="Top">
               <ListBox.ItemTemplate>
                 <DataTemplate x:DataType="su:WelcomeChoice">
                   <StackPanel Orientation="Horizontal">
@@ -102,13 +110,26 @@
                 </DataTemplate>
               </ListBox.ItemTemplate>
             </ListBox>
+            <ListBox Name="Profiles" ItemsSource="{Binding ProfileChoices}" SelectedItem="{Binding SelectedProfile, Mode=TwoWay}"
+                     Focusable="False" IsEnabled="{Binding IsIdle}" IsVisible="{Binding IsChoosingProfile}" VerticalAlignment="Top">
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="x:String">
+                  <StackPanel Orientation="Horizontal">
+                    <Panel Width="2">
+                      <TextBlock Classes="marker" Text="›" />
+                    </Panel>
+                    <TextBlock Classes="choice" Text="{Binding}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
           </Panel>
-          <TextBlock Name="Help" Classes="note wrap" Margin="0,1,0,0" Text="{Binding Selected.Help}" />
+          <TextBlock Name="Help" Classes="note wrap" Margin="0,1,0,0" Text="{Binding HelpText}" />
           <Panel Height="3">
-            <Border Classes="field" Classes.editing="{Binding IsEditing}" BorderThickness="1">
+            <Border Classes="field" Classes.editing="{Binding IsEditing}" BorderThickness="1" IsVisible="{Binding ShowsField}">
               <TextBox Name="Field" Classes="field" Margin="1,0" Text="{Binding Field, Mode=TwoWay}"
                        IsReadOnly="{Binding !IsEditing}" Focusable="{Binding IsEditing}"
-                       PlaceholderText="{Binding Selected.Placeholder, FallbackValue=''}" />
+                       PlaceholderText="{Binding Placeholder, FallbackValue=''}" />
             </Border>
           </Panel>
           <!-- One of these at a time. -->

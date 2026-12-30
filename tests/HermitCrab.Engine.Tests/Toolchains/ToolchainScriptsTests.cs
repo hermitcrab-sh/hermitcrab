@@ -229,18 +229,49 @@ public sealed class ToolchainScriptsTests
         var dir = Directory.CreateTempSubdirectory("hermitcrab-render-");
         try
         {
-            // Resolved script inputs include installer variants even where the public profile
-            // format selects just the platform default. No source YAML is present.
-            File.WriteAllText(Path.Combine(dir.FullName, "items.json"), """
-                {"items":[
-                  {"kind":"toolchain","runtime":"node","via":"fnm","version":"24"},
-                  {"kind":"toolchain","runtime":"node","via":"fnm","version":"22","profiles":"work","default":true},
-                  {"kind":"toolchain","runtime":"node","via":"fnm","version":"20","os":["windows"]},
-                  {"kind":"toolchain","runtime":"node","via":"official","version":"18"},
-                  {"kind":"toolchain","runtime":"dotnet","via":"official","version":"10"},
-                  {"kind":"toolchain","runtime":"dotnet","via":"official","version":"9","installer":"user"},
-                  {"kind":"toolchain","runtime":"go","via":"official","version":"1.27"}
-                ]}
+            File.WriteAllText(Path.Combine(dir.FullName, "hermitcrab.yaml"), """
+                items:
+                  - id: node
+                    kind: toolchain
+                    runtime: node
+                    via: fnm
+                    version: "24"
+                  - id: node-work
+                    kind: toolchain
+                    runtime: node
+                    via: fnm
+                    version: "22"
+                    profiles: work
+                    default: true
+                  - id: node-windows
+                    kind: toolchain
+                    runtime: node
+                    via: fnm
+                    version: "20"
+                    os: [windows]
+                  - id: node-official
+                    kind: toolchain
+                    runtime: node
+                    via: official
+                    version: "18"
+                  - id: dotnet
+                    kind: toolchain
+                    runtime: dotnet
+                    via: official
+                    version: "10"
+                  - id: dotnet-user
+                    kind: toolchain
+                    runtime: dotnet
+                    via: official
+                    installer: user
+                    version: "9"
+                  - id: go
+                    kind: toolchain
+                    runtime: go
+                    via: official
+                    version: "1.27"
+                  - id: signin
+                    kind: manual
                 """);
             var script = For("node", ToolchainInstaller.Fnm, TargetOs.MacOS)[0].Text;
             string Render(string data, string? template = null)
@@ -255,7 +286,7 @@ public sealed class ToolchainScriptsTests
                     RedirectStandardError = true,
                 };
                 using var process = Process.Start(start)!;
-                process.StandardInput.Write((template ?? script).Replace("\"hermitcrab.yaml\"", "\"items.json\"", StringComparison.Ordinal));
+                process.StandardInput.Write(template ?? script);
                 process.StandardInput.Close();
                 var output = process.StandardOutput.ReadToEnd();
                 var error = process.StandardError.ReadToEnd();
@@ -291,7 +322,7 @@ public sealed class ToolchainScriptsTests
                 channels[1].Should().Contain("--channel 9.0");
             }
 
-            File.WriteAllText(Path.Combine(dir.FullName, "items.json"), """{"items":[]}""");
+            File.WriteAllText(Path.Combine(dir.FullName, "hermitcrab.yaml"), "items:\n  - id: signin\n    kind: manual\n");
             Render("").Trim().Should().BeEmpty("with no toolchain for it here the script renders empty, which chezmoi skips");
         }
         finally

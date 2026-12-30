@@ -5,8 +5,24 @@ using HermitCrab.Engine.Setup;
 
 namespace HermitCrab.Tui.Host;
 
-/// <summary>The profile editor hands off explicit setup after it releases the terminal.
-/// Retain the previous request fields to decode and reject stale operations in both terminal paths.</summary>
+/// <summary>
+/// What the TUI runs with a terminal: exactly one of setting the machine up from a spec repo, one uninstall or one undo
+/// a person picked and confirmed, a file to open in their editor, installing mise from the spec repo once a person said
+/// yes in Settings, or installing or fixing items from the Enter menu. It normally runs in the TUI's terminal pane: the
+/// TUI writes this to a file and runs <c>hermitcrab --run-in-pane</c> on it there (<see cref="PaneResultFile"/>). When
+/// it can't (<see cref="TerminalRoute"/>), the TUI runs as a child of the host (<see cref="HandoffLoop"/>), writes this
+/// to a file the host named and exits, so nothing of Consolonia's (its reader thread, blocked in <c>read()</c> on the
+/// terminal) is left to take the keys the handoff needs.
+/// </summary>
+/// <param name="ConfirmedByPerson">Set only where a person said yes in the TUI; the host runs no uninstall or undo
+/// without it.</param>
+/// <param name="PaneDidntStart">Handed over because the terminal pane couldn't start, not on purpose (the editor, or
+/// <c>HERMITCRAB_NO_PANE=1</c>): the TUI says so when it's back (<see cref="HandoffLoop.PaneDidntStartNote"/>).</param>
+/// <param name="GitHubSignIn">Sign in to GitHub from the save step: the GitHub CLI's install, if it needs one, and its
+/// sign-in, which both ask with the terminal.</param>
+/// <param name="CloneAfterSignIn">With <paramref name="GitHubSignIn"/>, from the welcome screen after a clone failed: the
+/// repo typed there, to come back to it in the clone's field rather than to the save step.</param>
+/// <param name="OnePasswordSetup">Offer installation and check access before cloning on the welcome screen.</param>
 public sealed record HandoffRequest(
     string? SetupSource = null,
     UninstallPlan? Uninstall = null,

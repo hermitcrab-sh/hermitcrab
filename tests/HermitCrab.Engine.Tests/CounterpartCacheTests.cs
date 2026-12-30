@@ -10,16 +10,21 @@ namespace HermitCrab.Engine.Tests;
 
 /// <summary>What finding every one of another OS's packages needs from the engine: the counterparts found here kept
 /// (<see cref="CounterpartCache"/>), how many are left without looking anything up
-/// (<see cref="RepoActions.CounterpartsLeftAsync"/>).</summary>
+/// (<see cref="RepoActions.CounterpartsLeftAsync"/>), and marks written with the packages added, or not at all.</summary>
 [TestClass]
 public sealed class CounterpartCacheTests
 {
+    private const string GitOnly = "properties:\n  configurationVersion: 0.2.0\n  resources:\n    - resource: Microsoft.WinGet.DSC/WinGetPackage\n      id: Git.Git\n      settings:\n        id: Git.Git\n        source: winget\n";
+
     private static readonly PackageRef Firefox = new(PackageSourceKind.BrewCask, "firefox");
     private static readonly PackageRef MozillaFirefox = new(PackageSourceKind.Winget, "Mozilla.Firefox") { Channel = "winget" };
 
-    private static (RepoActions Actions, FakeTransport Transport) Windows(params CatalogItem[] items)
+    private static (RepoActions Actions, FakeTransport Transport) Windows(string spec, params CatalogItem[] items)
     {
-        var transport = new FakeTransport();
+        var transport = new FakeTransport()
+            .WithFile("/repo\\hermitcrab.yaml", spec)
+            .WithFile("/repo\\Brewfile", "cask \"firefox\"\nbrew \"tmux\"\nbrew \"jq\"\n")
+            .WithFile("/repo\\configuration.dsc.yaml", GitOnly);
         transport.Target = transport.Target with { Os = TargetOs.Windows, HomeDirectory = "C:\\Users\\t" };
         var context = new CheckContext(transport, transport.Target, "/repo", new FleetState("t"));
         return (new RepoActions(new Workspace(context, items, [])), transport);
@@ -83,7 +88,7 @@ public sealed class CounterpartCacheTests
     [TestMethod]
     public async Task The_cache_keeps_what_was_found_and_a_file_that_wont_read_is_an_empty_cache()
     {
-        var (actions, transport) = Windows();
+        var (actions, transport) = Windows("items: []\n");
         var cache = actions.CounterpartCache;
 
         (await cache.LoadAsync()).Should().BeEmpty("there's no file yet");
@@ -104,7 +109,7 @@ public sealed class CounterpartCacheTests
     [TestMethod]
     public async Task Saving_says_whether_it_could_be_written()
     {
-        var (actions, transport) = Windows();
+        var (actions, transport) = Windows("items: []\n");
         var cache = actions.CounterpartCache;
 
         transport.FailWrite = path => path == cache.CachePath;
@@ -121,12 +126,40 @@ public sealed class CounterpartCacheTests
     {
         var tmux = new SpecItem("tmux", ItemKind.Package) { Backend = PackageBackend.Brew, Os = [TargetOs.MacOS, TargetOs.Linux] };
         var listed = new CatalogItem(new SpecItem("Mozilla.Firefox", ItemKind.Package) { Backend = PackageBackend.Winget }, new NativeEntry("Mozilla.Firefox") { Subtype = "WinGetPackage" });
-        var (actions, _) = Windows(Brew("firefox", "cask"), Brew("tmux", spec: tmux), Brew("jq"), listed);
+        var (actions, _) = Windows("items:\n  - id: tmux\n    kind: package\n    backend: brew\n    os: [macos, linux]\n",
+            Brew("firefox", "cask"), Brew("tmux", spec: tmux), Brew("jq"), listed);
 
         (await actions.CounterpartsLeftAsync()).Should().Be(2, "firefox and jq: tmux is marked, and nothing was found here yet");
 
         await actions.CounterpartCache.SaveAsync([(Firefox, MozillaFirefox), (new PackageRef(PackageSourceKind.BrewFormula, "jq"), new PackageRef(PackageSourceKind.Winget, "jqlang.jq"))]);
 
         (await actions.CounterpartsLeftAsync()).Should().Be(1, "firefox's counterpart is listed; jq's was found but isn't in the repo");
+    }
+
+    [TestMethod]
+    public async Task Marks_are_written_with_the_packages_added_and_not_at_all_when_one_is_refused()
+    {
+        var (actions, transport) = Windows("items: []\n", Brew("firefox", "cask"), Brew("tmux"));
+        var tmux = actions.ForeignPackages.Single(f => f.Package.Id == "tmux");
+        var firefox = new PackageAddition(new PackageHit(MozillaFirefox, "Mozilla Firefox"), new PackageDestination("configuration.dsc.yaml", null));
+
+        // Git.Git is listed already: the whole save is refused, the mark with it.
+        var refused = await actions.AddPackagesAsync([firefox, new PackageAddition(new PackageHit(new PackageRef(PackageSourceKind.Winget, "Git.Git") { Channel = "winget" }, "Git"),
+            new PackageDestination("configuration.dsc.yaml", null))], marks: [tmux]);
+        refused.Ok.Should().BeFalse();
+        transport.Files["/repo\\hermitcrab.yaml"].Should().Be("items: []\n");
+        transport.Files["/repo\\configuration.dsc.yaml"].Should().Be(GitOnly);
+
+        var result = await actions.AddPackagesAsync([firefox], marks: [tmux]);
+
+        result.Ok.Should().BeTrue(result.Problem);
+        result.Summary.Should().StartWith("Added Mozilla.Firefox (from winget) to configuration.dsc.yaml.").And.EndWith("Marked tmux as having no Windows version, in hermitcrab.yaml.");
+        var spec = SpecLoader.Parse(transport.Files["/repo\\hermitcrab.yaml"]);
+        spec.Diagnostics.Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
+        spec.Spec!.Items.Single().Os.Should().Equal(TargetOs.MacOS, TargetOs.Linux);
+        WingetConfigurationParser.Parse(transport.Files["/repo\\configuration.dsc.yaml"]).Packages.Select(p => p.PackageId).Should().Equal("Git.Git", "Mozilla.Firefox");
+
+        var marksOnly = await Windows("items: []\n", Brew("tmux")).Actions.AddPackagesAsync([], marks: [tmux]);
+        marksOnly.Summary.Should().Be("Marked tmux as having no Windows version, in hermitcrab.yaml.", "marks alone are a save too");
     }
 }

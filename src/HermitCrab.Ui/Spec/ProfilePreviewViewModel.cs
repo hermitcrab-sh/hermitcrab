@@ -30,13 +30,10 @@ public sealed partial class ProfilePreviewViewModel : ObservableObject, ISpecHos
         Preview = ProfileComposer.Preview(yaml, null, Os);
     }
 
-    public string Source => _source;
-    public Action? Saved { get; set; }
-
     public static async Task<ProfilePreviewViewModel?> TryOpenAsync(ITransport transport, string source, CancellationToken ct = default)
     {
-        var target = await transport.DescribeForPreviewAsync(ct);
-        var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(transport, source, target.Os, ct);
+        var target = await transport.DescribeAsync(ct);
+        var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(transport, source, target.Os, openEditor: true, ct);
         if (fresh)
         {
             return new(source, ProfileEditor.Blank, target) { _transport = transport, Fresh = true };
@@ -94,8 +91,8 @@ public sealed partial class ProfilePreviewViewModel : ObservableObject, ISpecHos
     [ObservableProperty]
     private int _rows;
 
-    public LayoutMode Layout => Columns >= LayoutModeExtensions.WideColumns ? LayoutMode.Wide
-        : Columns >= LayoutModeExtensions.NarrowColumns ? LayoutMode.Narrow : LayoutMode.Compact;
+    public LayoutMode Layout => Columns >= ShellViewModel.WideColumns ? LayoutMode.Wide
+        : Columns >= ShellViewModel.NarrowColumns ? LayoutMode.Narrow : LayoutMode.Compact;
 
     public void Resize(int columns, int rows)
     {
@@ -118,8 +115,7 @@ public sealed partial class ProfilePreviewViewModel : ObservableObject, ISpecHos
             yield return new("Create a profile", Heading: true);
             yield return new(Spec.SourceDisplay);
             yield return new("b Blank profile · s Sample groups");
-            yield return new("w Use another folder or clone");
-            yield return new("Nothing is written until you save.");
+            yield return new("Review before saving. Nothing has been written.");
             yield break;
         }
 

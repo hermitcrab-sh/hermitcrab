@@ -209,6 +209,38 @@ public static partial class Prerequisites
 
 public sealed partial class SetupRun
 {
+    private bool CanGuide(TargetInfo target, SetupOptions options) =>
+        !options.OnePassword && !options.Yes && host.HasTerminal && OnePassword.Supported(target);
+
+    /// <summary>Resume a clone that stopped while rendering its config. Never clone or apply here.</summary>
+    public async Task<bool> ResumeAfterOnePasswordAsync(string source, string? profile, CancellationToken ct = default)
+    {
+        var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
+        if (!await RepoSetup.IsRepoAsync(transport, target, source, ct).ConfigureAwait(false)
+            || !await SetUpOnePasswordAsync(ct).ConfigureAwait(false))
+        {
+            return false;
+        }
+
+        var result = profile is null
+            ? await RepoSetup.ResumeInitAsync(transport, target, source, ct).ConfigureAwait(false)
+            : await RepoSetup.ChooseProfileAsync(transport, target, source, profile, ct).ConfigureAwait(false);
+        if (result.ProfileChoices is { } choices)
+        {
+            profile ??= host.Choose("The repo has profiles. Which kind of machine is this?", choices);
+            if (profile is null)
+            {
+                host.Say("No profile selected. Initialization paused.");
+                return false;
+            }
+
+            result = await RepoSetup.ChooseProfileAsync(transport, target, source, profile, ct).ConfigureAwait(false);
+        }
+
+        host.Say(result.Problem ?? "Finished initializing the repo.");
+        return result.Ok;
+    }
+
     /// <summary>Check the active CLI account before asking the user to install or sign in.</summary>
     public async Task<bool> SetUpOnePasswordAsync(CancellationToken ct = default)
     {

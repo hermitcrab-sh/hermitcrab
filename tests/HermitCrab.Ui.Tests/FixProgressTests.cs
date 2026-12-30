@@ -4,6 +4,7 @@ using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Tests;
 using HermitCrab.Engine.Transport;
+using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Ui.Tests;
@@ -219,6 +220,7 @@ public sealed class FixProgressTests
     {
         var rig = await Build();
         ChezmoiKnowsTheScripts(rig, "");
+        var shell = new ShellViewModel(rig.Status, () => { });
 
         foreach (var (id, why) in new[]
         {
@@ -228,7 +230,7 @@ public sealed class FixProgressTests
         })
         {
             rig.Status.Select(Item(rig, id));
-            await rig.Status.FixSelectedAsync();
+            await shell.HandleKeyAsync(KeyPress.Of('f'));
 
             Item(rig, id).Fix.Should().Be(new FixProgress(FixStage.CantFix, why), id);
             rig.Status.Message.Should().Be(why, id);
@@ -237,7 +239,7 @@ public sealed class FixProgressTests
 
         // Fixable, but the plan refuses it: no chezmoi script runs its apply.
         rig.Status.Select(Item(rig, "caps-to-escape"));
-        await rig.Status.FixSelectedAsync();
+        await shell.HandleKeyAsync(KeyPress.Of('f'));
         var caps = Item(rig, "caps-to-escape");
         caps.Fix!.Stage.Should().Be(FixStage.CantFix);
         caps.Fix.Text.Should().StartWith("Can't fix: Its `apply` names .chezmoiscripts/run_onchange_caps-to-escape.sh");
@@ -260,9 +262,10 @@ public sealed class FixProgressTests
         rig.Transport.Expect(c => c.Arguments.Contains("status"), Results.Ok(waiting ? "MM .zshrc\n R .chezmoiscripts/caps-to-escape.sh\n R .chezmoiscripts/other.sh\n" : " R .chezmoiscripts/other.sh\n"));
         ChezmoiKnowsTheScripts(rig, ".chezmoiscripts/run_onchange_caps-to-escape.sh\n.chezmoiscripts/run_onchange_other.sh\n");
         rig.Transport.Expect(IsApply, Results.Ok());
+        var shell = new ShellViewModel(rig.Status, () => { });
         rig.Status.Select(caps);
 
-        await rig.Status.FixSelectedAsync();
+        await shell.HandleKeyAsync(KeyPress.Of('f'));
 
         caps.IsBusy.Should().BeFalse();
         caps.Group.Should().Be(DisplayGroup.Ok);
@@ -380,17 +383,28 @@ public sealed class FixProgressTests
         rig.Backend.Answers["dotnet-10"] = (ItemState.Missing, "No .NET SDK 10 in /usr/local/share/dotnet.", null);
         await rig.Status.CheckAsync();
         ChezmoiKnowsTheScripts(rig, ".chezmoiscripts/run_onchange_after_install-dotnet-pkg.sh.tmpl\n");
-        rig.Status.TerminalFixHint = () => "↵ f fixes it in a terminal pane here.";
+        var shell = new ShellViewModel(rig.Status, () => { }) { RunsInPane = true };
+        List<string> inTerminal = [];
+        shell.FixWithTerminal = items =>
+        {
+            inTerminal.AddRange(items.Select(i => i.Id));
+            return Task.CompletedTask;
+        };
         var item = Item(rig, "dotnet-10");
         rig.Status.Select(item);
 
-        await rig.Status.FixSelectedAsync();
+        await shell.HandleKeyAsync(KeyPress.Of('f'));
 
         item.Fix!.Stage.Should().Be(FixStage.CantFix);
         item.Fix.Text.Should().Contain("needs an administrator password").And.EndWith("↵ f fixes it in a terminal pane here.");
         item.Fix.InTerminal.Should().BeTrue();
         rig.Status.Message.Should().EndWith("↵ f fixes it in a terminal pane here.");
         rig.Transport.Calls.Should().NotContain(c => IsApply(c));
+
+        await shell.HandleKeyAsync(KeyPress.Named(KeyName.Enter));
+        shell.Menu!.Actions.Should().Contain(a => a.Key == "f" && a.Label.Contains("in a terminal pane here"));
+        await shell.HandleKeyAsync(KeyPress.Of('f'));
+        inTerminal.Should().Equal("dotnet-10");
     }
 
     [TestMethod]
@@ -463,6 +477,28 @@ public sealed class FixProgressTests
         await waiting.WaitAsync(Patience);
         first.Runs.Should().Be(1);
         rig.Transport.Calls.Count(IsApply).Should().Be(2, "one for each item, however often it was asked for");
+    }
+
+    [TestMethod]
+    public async Task Quitting_while_a_fix_runs_or_waits_asks_first_as_it_did()
+    {
+        var rig = await Build();
+        var apply = new Held();
+        rig.Transport.Hold(IsApply, apply.Run);
+        var quits = 0;
+        var shell = new ShellViewModel(rig.Status, () => quits++);
+        rig.Status.Select(Item(rig, ".zshrc"));
+        var fixing = rig.Status.FixSelectedAsync();
+        await apply.Started;
+
+        await shell.HandleKeyAsync(KeyPress.Of('q'));
+        quits.Should().Be(0);
+        rig.Status.Message.Should().Be("A check or fix is still running. Press q again to quit anyway.");
+        await shell.HandleKeyAsync(KeyPress.Of('q'));
+        quits.Should().Be(1);
+
+        apply.Finish(Results.Ok());
+        await fixing;
     }
 
     [TestMethod]

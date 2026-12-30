@@ -13,14 +13,16 @@ public sealed partial class SettingRow
 
     public bool IsTool => Kind == SettingKind.Tool;
 
-    /// <summary>Whether guided setup is available for this target.</summary>
+    /// <summary>↵ on the row starts its guided setup here. False where it can't run, and the help says why.</summary>
     public bool CanSetUp { get; init; }
 
-    /// <summary>Whether the app or CLI is missing.</summary>
+    /// <summary>Something the setup installs wasn't found: <c>i</c> starts it too, as on mise's row.</summary>
     public bool IsMissing { get; init; }
 }
 
-/// <summary>The optional 1Password row reports installation without requesting vault access.</summary>
+/// <summary>Settings › 1Password: what's installed, found without asking 1Password anything, and ↵ to start the
+/// guided setup (the <c>setup.1password</c> command). 1Password isn't a backend: no item is checked with it and it can't
+/// be turned off, so it's a row of its own after the backends, in their columns.</summary>
 public sealed partial class SettingsViewModel
 {
     public const string OnePasswordSection = "1Password";
@@ -70,7 +72,7 @@ public sealed partial class SettingsViewModel
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return new SettingRow(SettingKind.Tool, OnePasswordSection, OnePasswordLabel,
-                $"HermitCrab couldn't look for 1Password: {ex.Message} Guided setup checks again and asks before installing anything.")
+                $"HermitCrab couldn't look for 1Password: {ex.Message} ↵ starts the guided setup anyway: it looks again, installs what's missing after asking, and checks access.")
             {
                 State = "couldn't look",
                 CanSetUp = true,
@@ -109,7 +111,7 @@ public sealed partial class SettingsViewModel
         var install = found.App && found.Cli ? "" : $"installs what's missing through {manager}, after asking, then ";
         return missing
             + "Whether op can reach your vaults isn't checked here: asking would make 1Password want your approval. "
-            + $"Guided setup {install}checks access with op vault list, "
+            + $"↵{(found.App && found.Cli ? "" : " (or i)")} starts the guided setup in the terminal: it {install}checks access with op vault list, "
             + "and helps you sign in or turn on the app's CLI integration if that fails. Use it when a chezmoi template needs 1Password.";
     }
 }

@@ -1,7 +1,6 @@
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Processes;
-using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Tests.Fixtures;
 using HermitCrab.Engine.Transport;
@@ -12,7 +11,7 @@ namespace HermitCrab.Engine.Tests.Backends;
 [TestClass]
 public sealed class BrewBackendTests
 {
-    private static readonly IReadOnlyList<CatalogItem> Items = BuildCatalog([], BrewfileParser.Parse(Fixture.Read("brew/Brewfile")));
+    private static readonly IReadOnlyList<CatalogItem> Items = BuildCatalog("items: []", BrewfileParser.Parse(Fixture.Read("brew/Brewfile")));
 
     private static bool IsBundleCheck(CommandRequest c) => c.Arguments is ["bundle", "check", ..];
 
@@ -100,7 +99,7 @@ public sealed class BrewBackendTests
     [TestMethod]
     public async Task A_spec_package_not_in_the_brewfile_is_check_failed_without_running_brew()
     {
-        var items = BuildCatalog([new("wezterm", ItemKind.Package) { Backend = PackageBackend.Brew, Location = new(2, 5) }], BrewfileParser.Parse(""));
+        var items = BuildCatalog("items:\n  - id: wezterm\n    kind: package\n    backend: brew\n", BrewfileParser.Parse(""));
         var transport = new FakeTransport();
 
         var result = (await new BrewBackend().CheckAsync(items, Context(transport))).Should().ContainSingle().Which;
@@ -126,7 +125,7 @@ public sealed class BrewBackendTests
     [TestMethod]
     public async Task The_shared_brewfile_and_the_profiles_are_checked_each_against_its_own_file()
     {
-        var items = BuildCatalog([],
+        var items = BuildCatalog("items: []",
             BrewfileParser.Parse("brew \"asciiquarium\"\n", "Brewfile"),
             BrewfileParser.Parse("brew \"gh\"\nbrew \"jq\"\n", "Brewfile.standard").ForProfile("standard"));
         var transport = new FakeTransport()

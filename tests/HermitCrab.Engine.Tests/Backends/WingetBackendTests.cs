@@ -18,7 +18,7 @@ public sealed class WingetBackendTests
     private static readonly string Configuration = Fixture.Read("winget/configuration.dsc.yaml");
 
     private static IReadOnlyList<CatalogItem> Items(string configuration) =>
-        BuildCatalog([], WingetConfigurationParser.Parse(configuration).ToNativeSource());
+        BuildCatalog("items: []", WingetConfigurationParser.Parse(configuration).ToNativeSource());
 
     private static bool IsTest(CommandRequest c) => c.Arguments is ["configure", "test", ..];
 

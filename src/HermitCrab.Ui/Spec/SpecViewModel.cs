@@ -141,8 +141,12 @@ public sealed record SpecLine(int Number, string Text, bool IsItem, bool IsChang
 }
 
 /// <summary>
-/// The Files view shows a configuration snapshot or a workspace's <see cref="SpecFiles"/>.
-/// Workspace files include the selected item's lines and changes since the last commit.
+/// The Spec view: the spec repo's files as HermitCrab reads them (<see cref="SpecFiles"/>), grouped, each marked for
+/// this machine, and the chosen file's lines, numbered, with the Status selection's lines and the changes since the last
+/// commit marked. Read-only: <c>e</c> hands the file to the person's editor (<c>ShellViewModel.EditFile</c>).
+///
+/// <para>Read again each time the view opens, so it shows the repo as it is, and on <c>r</c>. Opening it shows the file
+/// that holds the Status selection, at its lines.</para>
 /// </summary>
 public sealed partial class SpecViewModel : ObservableObject
 {

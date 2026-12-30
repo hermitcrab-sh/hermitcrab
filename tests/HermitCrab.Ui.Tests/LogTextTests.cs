@@ -1,6 +1,3 @@
-using HermitCrab.Engine.Tests;
-using HermitCrab.Ui.Shell;
-using HermitCrab.Ui.Spec;
 using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Ui.Tests;
@@ -17,35 +14,6 @@ public sealed class LogTextTests
         log.Append("\u001b]0;title\u0007Pushing to https://jc:s3cret@github.com/x/y\r\n\u001b[32mdone\u001b[0m");
 
         log.Lines.Should().Equal("Pushing to https://***@github.com/x/y", "done");
-    }
-
-    [TestMethod]
-    public void The_log_drops_the_oldest_lines_at_its_limit()
-    {
-        var log = new LogViewModel();
-        log.Append("oldest");
-        for (var i = 1; i < LogViewModel.MaxLines; i++)
-        {
-            log.Append("kept");
-        }
-
-        log.Append("latest");
-
-        log.Lines.Should().HaveCount(LogViewModel.MaxLines).And.NotContain("oldest");
-        log.Lines.Last().Should().Be("latest");
-    }
-
-    [TestMethod]
-    public void Preview_log_shows_cleaned_machine_actions_newest_first()
-    {
-        const string yaml = "groups:\n  base: { manual: { vpn: Sign in } }\nprofiles:\n  work: { includes: [base] }";
-        var preview = new ProfilePreviewViewModel("/repo", yaml, new FakeTransport().Target);
-        preview.ReportMachineAction("Checked work.");
-        preview.ReportMachineAction("\u001b[32mDone.\u001b[0m");
-
-        preview.HandleKey(KeyPress.Of('L'));
-
-        preview.Details().Select(line => line.Text).Should().Equal("Done.", "Checked work.");
     }
 
     /// <summary>A dry run's preview is the user's own files: printable, but read as it is, as the confirmation shows it.</summary>

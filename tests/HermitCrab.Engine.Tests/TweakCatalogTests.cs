@@ -429,21 +429,16 @@ public sealed class TweakCatalogTests
     }
 
     [TestMethod]
-    public void Every_offered_tweak_keeps_its_version_and_check_in_the_catalog()
+    public void Every_tweak_makes_a_spec_item_that_loads()
     {
         foreach (var tweak in Mac.Concat(Windows))
         {
-            var os = tweak.Os == "macos" ? TargetOs.MacOS : TargetOs.Windows;
-            var setting = new SpecItem(tweak.Id, ItemKind.Setting)
-            {
-                Os = [os], Profiles = ["office"], Tweak = tweak.Id, TweakVersion = tweak.Version, Check = tweak.Check,
-            };
-            var catalog = ItemCatalog.Build(new MachineSpec([setting]), [], "office", os);
+            var yaml = RepoActions.WithItem("items: []\n", ItemKind.Setting, tweak.Id, tweak.Description, tweak.Check, tweak.Os == "macos" ? TargetOs.MacOS : TargetOs.Windows, ".chezmoiscripts/x.sh.tmpl");
 
-            catalog.Diagnostics.Should().NotContain(d => d.Severity == DiagnosticSeverity.Error, tweak.Id);
-            var item = catalog.Items.Single();
-            TweakCatalog.ForSetting(item.Item, os).Should().BeSameAs(tweak);
-            item.ByHand.Should().Be(tweak.ByHand);
+            var parsed = SpecLoader.Parse(yaml, "t");
+
+            parsed.Diagnostics.Should().NotContain(d => d.Severity == DiagnosticSeverity.Error, tweak.Id);
+            parsed.Spec!.Items.Single().Check.Should().Be(tweak.Check);
         }
     }
 

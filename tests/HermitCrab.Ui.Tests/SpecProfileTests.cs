@@ -1,3 +1,4 @@
+using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Spec;
 
 namespace HermitCrab.Ui.Tests;
@@ -11,31 +12,34 @@ namespace HermitCrab.Ui.Tests;
 [TestClass]
 public sealed class SpecProfileTests
 {
-    private static async Task<SpecViewModel> OpenSpec(StatusRig.Rig rig)
+    private static readonly KeyPress P = KeyPress.Of('p');
+
+    private static async Task<ShellViewModel> OpenSpec(StatusRig.Rig rig)
     {
-        var spec = await SpecRig.Checked(rig);
-        await spec.LoadAsync();
-        return spec;
+        var shell = await SpecRig.Shell(rig);
+        await shell.HandleKeyAsync(KeyPress.Of(']'));
+        return shell;
     }
 
     private static List<string> Shown(SpecViewModel spec) => [.. spec.Nodes.SelectMany(n => n.Children).Select(n => n.Label)];
 
-    private static async Task<SpecViewModel> ShowFile(SpecViewModel spec, string path)
+    private static async Task<SpecViewModel> ShowFile(ShellViewModel shell, string path)
     {
-        await spec.SelectAsync(spec.Nodes.SelectMany(n => n.Children).Single(n => n.File!.Path == path));
-        return spec;
+        await shell.Spec.SelectAsync(shell.Spec.Nodes.SelectMany(n => n.Children).Single(n => n.File!.Path == path));
+        return shell.Spec;
     }
 
     [TestMethod]
     public async Task Each_file_is_tagged_with_its_profiles_and_a_shared_one_with_every_machine()
     {
-        var spec = await OpenSpec(SpecRig.BuildProfiles());
+        var spec = (await OpenSpec(SpecRig.BuildProfiles())).Spec;
 
         spec.Nodes.SelectMany(n => n.Children).Select(n => (n.Label, n.Tag, n.IsMine)).Should().Equal(
             ("hermitcrab.yaml", "shared", false),
-            ("Brewfile", "work", true),
-            ("Brewfile", "home", false),
-            ("config.toml", "work", true),
+            ("Brewfile", "shared", false),
+            ("Brewfile.work", "work", true),
+            ("Brewfile.home", "home", false),
+            ("config.toml.tmpl", "shared", false),
             ("install-packages.sh", "shared", false),
             ("caps-to-escape.sh", "home", false),
             ("test-mac.yaml", "", false));
@@ -47,122 +51,126 @@ public sealed class SpecProfileTests
     {
         var spec = await ShowFile(await OpenSpec(SpecRig.BuildProfiles()), "hermitcrab.yaml");
 
-        spec.Lines.Where(l => l.Tag.Length > 0).Select(l => (l.Number, l.Tag, l.IsMine)).Should().Equal((4, "work", true), (9, "home", false));
-        spec.Lines.Where(l => l.Profiles.Count > 0).Select(l => l.Number).Should().Equal(4, 5, 9, 10, 11);
-        spec.Lines.Single(l => l.Number == 3).Profiles.Should().BeEmpty("the section header is shared");
+        spec.Lines.Where(l => l.Tag.Length > 0).Select(l => (l.Number, l.Tag, l.IsMine)).Should().Equal((6, "work", true), (11, "home", false));
+        spec.Lines.Where(l => l.Profiles.Count > 0).Select(l => l.Number).Should().Equal(6, 7, 8, 9, 11, 12, 13, 14, 15, 16);
+        spec.Lines.Single(l => l.Number == 3).Profiles.Should().BeEmpty("ripgrep is every machine's");
         spec.Lines.Should().AllSatisfy(l => l.IsMuted.Should().BeFalse("the filter starts at all"));
     }
 
     [TestMethod]
     public async Task A_line_of_a_profile_file_isnt_tagged_as_the_file_is()
     {
-        var spec = await ShowFile(await OpenSpec(SpecRig.BuildProfiles()), SpecRig.WorkBrew);
+        var spec = await ShowFile(await OpenSpec(SpecRig.BuildProfiles()), "Brewfile.work");
 
         spec.Lines.Single().Profiles.Should().Equal("work");
         spec.Lines.Single().Tag.Should().BeEmpty();
     }
 
     [TestMethod]
-    public async Task Generated_mise_lines_inherit_the_profile_from_the_file()
+    public async Task A_mise_template_reads_unrendered_so_its_profile_blocks_lines_are_tagged()
     {
-        var spec = await ShowFile(await OpenSpec(SpecRig.BuildProfiles()), SpecRig.WorkMise);
+        var spec = await ShowFile(await OpenSpec(SpecRig.BuildProfiles()), "dot_config/mise/config.toml.tmpl");
 
-        spec.Lines.Should().HaveCount(2).And.AllSatisfy(l => l.Profiles.Should().Equal("work"));
+        spec.Lines.Where(l => l.Tag.Length > 0).Select(l => (l.Number, l.Tag)).Should().Equal((4, "work"));
     }
 
     [TestMethod]
-    public async Task The_filter_cycles_in_both_directions()
+    public async Task P_steps_all_every_machine_each_profile_and_round_and_capital_p_goes_back()
     {
-        var spec = await OpenSpec(SpecRig.BuildProfiles());
+        var shell = await OpenSpec(SpecRig.BuildProfiles());
+        var spec = shell.Spec;
         spec.Profiles.Should().Equal("work", "home");
 
         var seen = new List<string> { spec.FilesCaption };
         for (var i = 0; i < 4; i++)
         {
-            await spec.CycleProfileAsync();
+            await shell.HandleKeyAsync(P);
             seen.Add(spec.FilesCaption);
         }
 
         seen.Should().Equal("p profile: all", "p profile: shared", "p profile: work (this machine)", "p profile: home", "p profile: all");
-        await spec.CycleProfileAsync(-1);
+        await shell.HandleKeyAsync(KeyPress.Of('P'));
         spec.Filter.Should().Be(ProfileFilter.For("home"));
+        shell.Hints(LayoutMode.Wide).Should().Contain(("p", "profile"));
     }
 
     [TestMethod]
     public async Task Every_machine_shows_the_shared_files_and_mutes_the_profiles_items()
     {
-        var spec = await ShowFile(await OpenSpec(SpecRig.BuildProfiles()), "hermitcrab.yaml");
+        var shell = await OpenSpec(SpecRig.BuildProfiles());
+        var spec = await ShowFile(shell, "hermitcrab.yaml");
 
-        await spec.CycleProfileAsync();
+        await shell.HandleKeyAsync(P);
 
         spec.Filter.Should().Be(ProfileFilter.EveryMachine);
-        Shown(spec).Should().Equal("hermitcrab.yaml", "install-packages.sh");
-        spec.Lines.Where(l => l.IsMuted).Select(l => l.Number).Should().Equal(4, 5, 9, 10, 11);
+        Shown(spec).Should().Equal("hermitcrab.yaml", "Brewfile", "config.toml.tmpl", "install-packages.sh");
+        spec.Lines.Where(l => l.IsMuted).Select(l => l.Number).Should().Equal(6, 7, 8, 9, 11, 12, 13, 14, 15, 16);
         spec.Caption.Should().EndWith(" · showing shared");
     }
 
     [TestMethod]
     public async Task A_profile_shows_its_files_and_the_shared_files_with_lines_for_it_and_mutes_the_rest()
     {
-        var spec = await ShowFile(await OpenSpec(SpecRig.BuildProfiles()), "hermitcrab.yaml");
+        var shell = await OpenSpec(SpecRig.BuildProfiles());
+        var spec = await ShowFile(shell, "hermitcrab.yaml");
 
-        await spec.CycleProfileAsync();
-        await spec.CycleProfileAsync();
+        await shell.HandleKeyAsync(P);
+        await shell.HandleKeyAsync(P);
 
         spec.Filter.Should().Be(ProfileFilter.For("work"));
-        Shown(spec).Should().Equal("hermitcrab.yaml", "Brewfile", "config.toml");
-        spec.Lines.Where(l => !l.IsMuted).Select(l => l.Number).Should().Equal(4, 5);
+        Shown(spec).Should().Equal("hermitcrab.yaml", "Brewfile.work", "config.toml.tmpl");
+        spec.Lines.Where(l => !l.IsMuted).Select(l => l.Number).Should().Equal(6, 7, 8, 9);
 
-        await spec.CycleProfileAsync();
+        await shell.HandleKeyAsync(P);
 
-        Shown(spec).Should().Equal("hermitcrab.yaml", "Brewfile", "caps-to-escape.sh");
-        spec.Lines.Where(l => !l.IsMuted).Select(l => l.Number).Should().Equal(9, 10, 11);
+        Shown(spec).Should().Equal("hermitcrab.yaml", "Brewfile.home", "caps-to-escape.sh");
+        spec.Lines.Where(l => !l.IsMuted).Select(l => l.Number).Should().Equal(11, 12, 13, 14, 15, 16);
     }
 
     [TestMethod]
     public async Task A_file_the_filter_leaves_out_gives_way_to_the_first_it_keeps()
     {
-        var spec = await ShowFile(await OpenSpec(SpecRig.BuildProfiles()), SpecRig.HomeBrew);
+        var shell = await OpenSpec(SpecRig.BuildProfiles());
+        var spec = await ShowFile(shell, "Brewfile");
 
-        await spec.CycleProfileAsync();
-        await spec.CycleProfileAsync();
+        await shell.HandleKeyAsync(P);
+        await shell.HandleKeyAsync(P);
 
-        spec.SelectedPath.Should().Be("hermitcrab.yaml", "the home Brewfile has nothing for work");
+        spec.SelectedPath.Should().Be("hermitcrab.yaml", "the shared Brewfile has nothing for work");
         spec.Lines.Should().NotBeEmpty();
     }
 
     [TestMethod]
-    public async Task A_repo_without_profiles_has_no_tags_no_filter_and_cycling_does_nothing()
+    public async Task A_repo_without_profiles_has_no_tags_no_filter_and_p_does_nothing()
     {
-        var spec = await OpenSpec(SpecRig.BuildWithoutProfiles());
+        var shell = await OpenSpec(SpecRig.BuildWithoutProfiles());
+        var spec = shell.Spec;
 
         spec.HasProfiles.Should().BeFalse();
         spec.FilesCaption.Should().BeEmpty();
         spec.Nodes.SelectMany(n => n.Children).Should().AllSatisfy(n => n.Tag.Should().BeEmpty());
         spec.Lines.Should().AllSatisfy(l => l.Tag.Should().BeEmpty());
-        Shown(spec).Should().Equal("hermitcrab.yaml", "install-packages.sh", "install-packages.ps1", "caps-to-escape.sh", "test-mac.yaml");
+        Shown(spec).Should().Equal("hermitcrab.yaml", "Brewfile", "configuration.dsc.yaml", "config.toml", "install-packages.sh", "install-packages.ps1", "caps-to-escape.sh", "test-mac.yaml");
 
         var caption = spec.Caption;
-        await spec.CycleProfileAsync();
+        await shell.HandleKeyAsync(P);
 
         spec.Filter.Should().Be(ProfileFilter.All);
         spec.Caption.Should().Be(caption);
 
         await spec.CycleProfileAsync();
         spec.Filter.Should().Be(ProfileFilter.All, "the view model steps no filter without profiles, whoever asks");
+        shell.Hints(LayoutMode.Wide).Select(h => h.Key).Should().NotContain("p");
     }
 
     [TestMethod]
-    public async Task Native_files_in_the_source_do_not_become_profile_outputs()
+    public async Task A_profile_block_in_mise_s_template_alone_doesnt_give_a_repo_profiles()
     {
-        var rig = SpecRig.BuildProfiles();
-        rig.Transport.WithFile("/repo/dot_config/mise/config.toml", "local edits")
-            .WithFile("/repo/Brewfile", "local edits");
+        var rig = SpecRig.BuildWithoutProfiles();
+        rig.Transport.WithFile("/repo/dot_config/mise/config.toml", SpecRig.MiseTemplate);
+        var spec = await ShowFile(await OpenSpec(rig), "dot_config/mise/config.toml");
 
-        var spec = await OpenSpec(rig);
-
-        spec.Nodes.SelectMany(n => n.Children).Select(n => n.File!.Path)
-            .Should().Contain(SpecRig.WorkMise).And.Contain(SpecRig.WorkBrew)
-            .And.NotContain("dot_config/mise/config.toml").And.NotContain("Brewfile");
+        spec.HasProfiles.Should().BeFalse("the repo asks no profile question and no item names one");
+        spec.Lines.Should().AllSatisfy(l => l.Tag.Should().BeEmpty());
     }
 }

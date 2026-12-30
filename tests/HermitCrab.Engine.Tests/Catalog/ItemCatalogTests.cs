@@ -20,6 +20,8 @@ public sealed class ItemCatalogTests
         brew "git"
         """;
 
+    private static MachineSpec Spec(string yaml) => SpecLoader.Parse(yaml).Spec ?? throw new AssertFailedException("spec didn't parse");
+
     [TestMethod]
     public void Brewfile_lists_packages_with_their_lines_and_skips_taps_comments_and_repeats()
     {
@@ -45,11 +47,19 @@ public sealed class ItemCatalogTests
     [TestMethod]
     public void A_spec_note_lands_on_the_native_entry_and_unlisted_native_entries_still_appear()
     {
-        var spec = new MachineSpec([
-            new("ghostty", ItemKind.Package) { Backend = PackageBackend.Brew, Note = "The terminal." },
-            new("zshrc", ItemKind.Dotfile) { Path = "~/.zshrc", Note = "Shell setup." },
-            new("1password-signin", ItemKind.Manual),
-        ]);
+        var spec = Spec("""
+            items:
+              - id: ghostty
+                kind: package
+                backend: brew
+                note: The terminal.
+              - id: zshrc
+                kind: dotfile
+                path: ~/.zshrc
+                note: Shell setup.
+              - id: 1password-signin
+                kind: manual
+            """);
         var sources = new[] { BrewfileParser.Parse(Brewfile), ChezmoiManagedParser.Parse(".zshrc\n.gitconfig\n") };
 
         var result = ItemCatalog.Build(spec, sources);
@@ -80,11 +90,18 @@ public sealed class ItemCatalogTests
     [TestMethod]
     public void A_spec_package_missing_from_a_read_native_file_is_a_warning_but_one_never_read_is_not()
     {
-        var spec = new MachineSpec([
-            new("wezterm", ItemKind.Package) { Backend = PackageBackend.Brew, Location = new(2, 5) },
-            new("Microsoft.PowerToys", ItemKind.Package) { Backend = PackageBackend.Winget },
-            new("vimrc", ItemKind.Dotfile) { Path = "~/.vimrc" },
-        ]);
+        var spec = Spec("""
+            items:
+              - id: wezterm
+                kind: package
+                backend: brew
+              - id: Microsoft.PowerToys
+                kind: package
+                backend: winget
+              - id: vimrc
+                kind: dotfile
+                path: ~/.vimrc
+            """);
 
         var result = ItemCatalog.Build(spec, [BrewfileParser.Parse(Brewfile)]);
 
@@ -97,10 +114,15 @@ public sealed class ItemCatalogTests
     [TestMethod]
     public void Package_names_match_case_insensitively_but_different_taps_do_not_match()
     {
-        var spec = new MachineSpec([
-            new("GIT", ItemKind.Package) { Backend = PackageBackend.Brew },
-            new("other/tap/ghostty", ItemKind.Package) { Backend = PackageBackend.Brew },
-        ]);
+        var spec = Spec("""
+            items:
+              - id: GIT
+                kind: package
+                backend: brew
+              - id: other/tap/ghostty
+                kind: package
+                backend: brew
+            """);
 
         var result = ItemCatalog.Build(spec, [BrewfileParser.Parse(Brewfile)]);
 
@@ -111,7 +133,7 @@ public sealed class ItemCatalogTests
     [TestMethod]
     public void A_winget_spec_item_never_claims_a_brew_entry()
     {
-        var spec = new MachineSpec([new("git", ItemKind.Package) { Backend = PackageBackend.Winget }]);
+        var spec = Spec("items:\n  - id: git\n    kind: package\n    backend: winget\n");
 
         var result = ItemCatalog.Build(spec, [BrewfileParser.Parse(Brewfile)]);
 
@@ -125,7 +147,7 @@ public sealed class ItemCatalogTests
         var shared = BrewfileParser.Parse("brew \"git\"\n", "Brewfile");
         var standard = BrewfileParser.Parse("brew \"jq\"\ncask \"slack\"\n", "Brewfile.standard").ForProfile("standard");
 
-        var items = ItemCatalog.Build(new MachineSpec([new("jq", ItemKind.Package) { Backend = PackageBackend.Brew, Note = "JSON." }]), [shared, standard]).Items;
+        var items = ItemCatalog.Build(Spec("items:\n  - id: jq\n    kind: package\n    backend: brew\n    note: JSON.\n"), [shared, standard]).Items;
 
         items.Select(i => (i.Id, string.Join(",", i.Item.Profiles), i.Native!.File)).Should().Equal(
             ("jq", "standard", "Brewfile.standard"),
@@ -141,7 +163,7 @@ public sealed class ItemCatalogTests
         var standard = BrewfileParser.Parse("brew \"jq\"\n", "Brewfile.standard").ForProfile("standard");
         var minimal = BrewfileParser.Parse("brew \"jq\"\n", "Brewfile.minimal-dev").ForProfile("minimal-dev");
 
-        var items = ItemCatalog.Build(new MachineSpec([new("jq", ItemKind.Package) { Backend = PackageBackend.Brew, Profiles = ["minimal-dev"] }]), [standard, minimal]).Items;
+        var items = ItemCatalog.Build(Spec("items:\n  - id: jq\n    kind: package\n    backend: brew\n    profiles: [minimal-dev]\n"), [standard, minimal]).Items;
 
         items.Single(i => i.InSpec).Native!.File.Should().Be("Brewfile.minimal-dev");
     }
@@ -153,7 +175,7 @@ public sealed class ItemCatalogTests
         var minimal = BrewfileParser.Parse("brew \"jq\"\n", "Brewfile.minimal-dev").ForProfile("minimal-dev");
         var standard = BrewfileParser.Parse("brew \"jq\"\n", "Brewfile.standard").ForProfile("standard");
 
-        var result = ItemCatalog.Build(new MachineSpec([new("jq", ItemKind.Package) { Backend = PackageBackend.Brew, Profiles = ["standard", "minimal-dev"] }]),
+        var result = ItemCatalog.Build(Spec("items:\n  - id: jq\n    kind: package\n    backend: brew\n    profiles: [standard, minimal-dev]\n"),
             [minimal, standard], "standard");
 
         result.Items.Should().ContainSingle("the item stands for jq in both files").Which.Native!.File.Should().Be("Brewfile.standard");
@@ -168,7 +190,7 @@ public sealed class ItemCatalogTests
         var standard = BrewfileParser.Parse("brew \"jq\"\nbrew \"gh\"\n", "Brewfile.standard").ForProfile("standard");
         var minimal = BrewfileParser.Parse("brew \"gh\"\n", "Brewfile.minimal-dev").ForProfile("minimal-dev");
 
-        var items = ItemCatalog.Build(new MachineSpec([]), [shared, standard, minimal], "minimal-dev").Items;
+        var items = ItemCatalog.Build(Spec("items: []"), [shared, standard, minimal], "minimal-dev").Items;
 
         items.Select(i => (i.Id, string.Join(",", i.Item.Profiles), i.Native!.File)).Should().Equal(
             ("git", "", null),
@@ -182,7 +204,7 @@ public sealed class ItemCatalogTests
         var standard = BrewfileParser.Parse("brew \"jq\"\n", "Brewfile.standard").ForProfile("standard");
         var minimal = BrewfileParser.Parse("brew \"jq\"\n", "Brewfile.minimal-dev").ForProfile("minimal-dev");
 
-        var result = ItemCatalog.Build(new MachineSpec([new("jq", ItemKind.Package) { Backend = PackageBackend.Brew, Profiles = ["minimal-dev"] }]), [standard, minimal]);
+        var result = ItemCatalog.Build(Spec("items:\n  - id: jq\n    kind: package\n    backend: brew\n    profiles: [minimal-dev]\n"), [standard, minimal]);
 
         result.Items.Should().ContainSingle().Which.Native!.File.Should().Be("Brewfile.minimal-dev");
         result.Diagnostics.Single().Message.Should().Be(
@@ -200,10 +222,17 @@ public sealed class ItemCatalogTests
             bat = { version = "0.25", os = ["windows"] }
             """);
 
-        var items = ItemCatalog.Build(new MachineSpec([
-            new("ripgrep", ItemKind.Package) { Backend = PackageBackend.Mise, Note = "Faster grep." },
-            new("fd", ItemKind.Package) { Backend = PackageBackend.Mise, Os = [TargetOs.MacOS] },
-        ]), [mise]).Items;
+        var items = ItemCatalog.Build(Spec("""
+            items:
+              - id: ripgrep
+                kind: package
+                backend: mise
+                note: Faster grep.
+              - id: fd
+                kind: package
+                backend: mise
+                os: [macos]
+            """), [mise]).Items;
 
         items.Single(i => i.Id == "ripgrep").Item.Os.Should().Equal([TargetOs.Linux], "a spec item without os takes the config's");
         items.Single(i => i.Id == "fd").Item.Os.Should().Equal([TargetOs.MacOS], "the spec's own os wins");

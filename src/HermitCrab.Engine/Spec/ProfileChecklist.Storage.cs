@@ -14,17 +14,6 @@ public sealed partial class ProfileChecklist
     public static async Task<ProfileChecklist> OpenAsync(ITransport transport, string source, string? profile = null,
         CancellationToken ct = default)
     {
-        if (transport is LocalTransport)
-        {
-            var yaml = await ProfileEditor.ReadSourceAsync(transport, source, SpecLoader.LocalOs, ct).ConfigureAwait(false)
-                ?? throw new IOException($"Missing {SpecLoader.FileName}.");
-            var declarations = SpecLoader.Parse(yaml, SpecLoader.FileName, os: null);
-            if (!declarations.Ok)
-            {
-                throw new InvalidDataException(string.Join(" ", declarations.Diagnostics));
-            }
-        }
-
         var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
         await CheckPathsAsync(transport, source, target, ct).ConfigureAwait(false);
         var assignment = await MachineAssignment.ReadAsync(transport, source, ct).ConfigureAwait(false);

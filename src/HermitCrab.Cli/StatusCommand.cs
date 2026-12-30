@@ -27,7 +27,7 @@ internal static class StatusCommand
             return 2;
         }
 
-        var workspace = await LoadAsync(transport, options.Source, quiet: options.Json);
+        var workspace = await LoadAsync(transport, options.Source, quiet: options.Json, allowComposition: true);
         if (workspace is null)
         {
             return 2;
@@ -50,16 +50,17 @@ internal static class StatusCommand
 
     /// <summary>Load the workspace, printing its diagnostics to stderr. Null when it can't be loaded. With
     /// <paramref name="quiet"/>, only errors are printed: JSON output carries the warnings itself.</summary>
-    public static async Task<Workspace?> LoadAsync(ITransport transport, string? source, bool quiet = false)
+    public static async Task<Workspace?> LoadAsync(ITransport transport, string? source, bool quiet = false,
+        bool allowComposition = false)
     {
-        var load = await Workspace.LoadAsync(transport, source);
+        var load = await Workspace.LoadAsync(transport, source, allowComposition: allowComposition);
         // On Windows, a window opened before WinGet installed chezmoi has the PATH it had then: read it again, as a new
         // window would, and load again.
         if (load.ChezmoiNotFound && OperatingSystem.IsWindows()
             && await Prerequisites.PathAsync(transport, await transport.DescribeAsync(), Environment.GetEnvironmentVariable("PATH"), CancellationToken.None) is { } path)
         {
             Environment.SetEnvironmentVariable("PATH", path);
-            load = await Workspace.LoadAsync(transport, source);
+            load = await Workspace.LoadAsync(transport, source, allowComposition: allowComposition);
         }
 
         foreach (var diagnostic in load.Diagnostics)

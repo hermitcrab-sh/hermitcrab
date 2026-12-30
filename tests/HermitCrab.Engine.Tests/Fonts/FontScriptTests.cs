@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using HermitCrab.Engine.Fonts;
-using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Tests.Fonts;
@@ -12,15 +11,22 @@ namespace HermitCrab.Engine.Tests.Fonts;
 public sealed class FontScriptTests
 {
     private const string Spec = """
-        groups:
-          base: {fonts: [fonts/Noted.ttf, fonts/Mono]}
-          extra: {fonts: [fonts/Work.otf]}
-          windows: {fonts: [fonts/Segoe]}
-        profiles:
-          personal: {includes: [base]}
-          work: {includes: [base, extra]}
-          pc: {includes: [base, windows]}
-          empty: {includes: []}
+        items:
+          - id: noted
+            kind: font
+            path: fonts/Noted.ttf
+            note: An entry with neither os nor profiles keeps nothing off
+          - id: windows-only
+            kind: font
+            path: fonts/Segoe
+            os: windows
+          - id: work
+            kind: font
+            path: fonts/Work.otf
+            os: [macos, windows]
+            profiles: work
+          - id: signin
+            kind: manual
         """;
 
     private string _dir = "";
@@ -44,29 +50,29 @@ public sealed class FontScriptTests
     [TestMethod]
     public void The_mac_script_installs_this_machines_fonts_and_only_them()
     {
-        Render(TargetOs.Linux, "personal").Trim().Should().BeEmpty("off macOS the script renders empty, which chezmoi skips");
+        Render(TargetOs.MacOS, "darwin", "linux").Trim().Should().BeEmpty("off macOS the script renders empty, which chezmoi skips");
         var home = Path.Combine(_dir, "home");
         var installed = Path.Combine(home, "Library", "Fonts");
         string[] Installed() => [.. Directory.EnumerateFiles(installed).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal)];
 
-        var script = Render(TargetOs.MacOS, "personal");
+        var script = Render(TargetOs.MacOS, "darwin", "darwin");
         Sh(script, home).Should().Contain("Installed Noted.ttf");
         Installed().Should().Equal("It's [wght].TTF", "Noted.ttf");
         Sh(script, home).Should().BeEmpty("they're all there already");
 
         File.WriteAllText(Path.Combine(installed, "Noted.ttf"), "an older one");
-        Sh(Render(TargetOs.MacOS, "work"), home).Should().Contain("Installed Noted.ttf").And.Contain("Installed Work.otf");
+        Sh(Render(TargetOs.MacOS, "darwin", "darwin", "profile = \"work\"\n"), home).Should().Contain("Installed Noted.ttf").And.Contain("Installed Work.otf");
         File.ReadAllText(Path.Combine(installed, "Noted.ttf")).Should().Be("noted\0");
         Installed().Should().Equal("It's [wght].TTF", "Noted.ttf", "Work.otf");
 
         Write("fonts/Noted.ttf", "a new version\0");
-        Render(TargetOs.MacOS, "personal").Should().NotBe(script, "a changed font has to make chezmoi run it again");
+        Render(TargetOs.MacOS, "darwin", "darwin").Should().NotBe(script, "a changed font has to make chezmoi run it again");
     }
 
     [TestMethod]
     public void The_windows_script_is_powershell_and_names_this_machines_fonts()
     {
-        var script = Render(TargetOs.Windows, "pc");
+        var script = Render(TargetOs.Windows, "windows", "windows");
 
         script.Split('\n').Where(l => l.StartsWith("Install-HermitCrabFont (Text '", StringComparison.Ordinal))
             .Select(l => System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(l.Split('\'')[1])))
@@ -74,7 +80,7 @@ public sealed class FontScriptTests
         Parse(script);
 
         Directory.Delete(Path.Combine(_dir, "fonts"), recursive: true);
-        Render(TargetOs.Windows, "empty").Trim().Should().BeEmpty("with no fonts there's nothing to run");
+        Render(TargetOs.Windows, "windows", "windows").Trim().Should().BeEmpty("with no fonts there's nothing to run");
     }
 
     private void Write(string name, string text)
@@ -84,7 +90,8 @@ public sealed class FontScriptTests
         File.WriteAllText(path, text);
     }
 
-    private string Render(TargetOs os, string profile)
+    // The script as chezmoi renders it on `on`: the OS test is the only thing that differs from one OS to another.
+    private string Render(TargetOs os, string chezmoiOs, string on, string data = "")
     {
         var chezmoi = new[] { "/opt/homebrew/bin/chezmoi", "/usr/local/bin/chezmoi", "/home/linuxbrew/.linuxbrew/bin/chezmoi" }.FirstOrDefault(File.Exists);
         if (chezmoi is null || OperatingSystem.IsWindows())
@@ -92,17 +99,11 @@ public sealed class FontScriptTests
             Assert.Inconclusive("chezmoi isn't installed here, so the script isn't rendered.");
         }
 
-        var plan = ProfileGeneration.Plan(_dir, Spec, profile, os);
-        plan.HasErrors.Should().BeFalse(string.Join("\n", plan.Diagnostics));
-        var template = plan.Files.SingleOrDefault(f => f.Path == $"{plan.OutputDirectory}/scripts/{Path.GetFileName(RepoFonts.SourcePath(os))}")?.Content;
-        if (template is null)
-        {
-            return "";
-        }
-        template.Should().Contain("fonts.json").And.NotContain("hermitcrab.yaml");
-        ProfileGeneration.Write(plan);
+        var test = $"{{{{ if eq .chezmoi.os \"{chezmoiOs}\" -}}}}";
+        RepoFonts.Script(os).Should().StartWith(test);
+        var template = RepoFonts.Script(os).Replace(test, $"{{{{ if eq \"{on}\" \"{chezmoiOs}\" -}}}}", StringComparison.Ordinal);
         var config = Path.Combine(_dir, "chezmoi.toml");
-        File.WriteAllText(config, $"[data]\nprofile = \"{profile}\"\n");
+        File.WriteAllText(config, $"[data]\n{data}");
         return Run(new ProcessStartInfo(chezmoi, ["--source", _dir, "--config", config,
             "--persistent-state", Path.Combine(_dir, "state.boltdb"), "--no-tty", "execute-template"]), template);
     }

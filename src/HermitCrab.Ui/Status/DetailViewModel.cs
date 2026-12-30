@@ -46,7 +46,8 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
     private IReadOnlyList<FixAction>? _fixActions;
 
     /// <summary>A package's or toolchain's page (its package manager's, or the runtime's download page) and its own
-    /// homepage, as far as they're known. Other items use <see cref="ItemPages.None"/>.</summary>
+    /// homepage, as far as they're known; <see cref="ItemPages.None"/> for anything else. <c>o</c> opens its site
+    /// (<see cref="ItemPages.Site"/>), <c>i</c> its package page (<see cref="ItemPages.PackagePage"/>).</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Facts), nameof(Plan))]
     private ItemPages _pages = ItemPages.None;
@@ -62,8 +63,8 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
     /// <summary>The check's own output for a setting ("got"), else null.</summary>
     public string? CheckOutput => Item is { Kind: ItemKind.Setting } item ? Got(item.Result?.Detail, item.Item.Item.Check) : null;
 
-    /// <summary>An optional lookup for a newer library version of an item's pin. It adds a fact without
-    /// changing the item's state or the counts.</summary>
+    /// <summary>The newer version the library has of what an item pins (<see cref="RepoActions.NewerFor"/>): the host
+    /// sets it. Null shows none. It adds a line to the facts and nothing else: the item's state and the counts stay.</summary>
     public Func<CatalogItem, Engine.Library.LibraryRef?>? NewerFor { get; set; }
 
     /// <summary>Key/value facts, in the design's order: state, kind, os, source, then installed, newest and as of for an
@@ -319,17 +320,27 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
         return facts;
     }
 
-    // The recipe a package names, and a newer version of it or of a setting from the library.
+    // The recipe a package names, and a newer version of it or of a setting from the library, with how to review it.
     private (string, string)? PinFact(ItemViewModel item)
     {
         var spec = item.Item.Item;
-        var newer = NewerFor?.Invoke(item.Item) is { } next ? $"version {next.Version} is in the library" : null;
+        var newer = NewerFor?.Invoke(item.Item) is { } next ? $"version {next.Version} is in the library · ↵ v reviews it" : null;
         return spec switch
         {
             { Kind: ItemKind.Package, Recipe: { } recipe } => ("recipe", newer is null ? recipe.ToString() : $"{recipe} · {newer}"),
             { Kind: ItemKind.Setting } when newer is not null => ("library", newer),
             _ => null,
         };
+    }
+
+    // Why there's nothing to do, and for another OS's package what the Enter menu can do about it: find this OS's, or
+    // look again for one marked as having none. A marked one isn't something wrong, so it says only that.
+    private string NothingHere(ItemViewModel item)
+    {
+        var os = workspace.Context.Target.Os;
+        return Counterparts.Of(item.Item, os) is null ? item.Summary
+            : Counterparts.IsMarked(item.Item, os) ? $"marked as having no {Counterparts.OsName(os)} version, so it isn't looked for · ↵ n looks again"
+            : $"{item.Summary.TrimEnd('.')} · ↵ e finds its {Counterparts.OsName(os)} package";
     }
 
     // source · installed · wanted · newest, then the fix: what it does, and the commands it runs, as a person would type them.
@@ -383,7 +394,7 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
 
         if (!item.IsFixable)
         {
-            plan.Add(("fix", item.Group == DisplayGroup.Ok ? "nothing to do: it's in place" : $"nothing to do here: {item.Summary}"));
+            plan.Add(("fix", item.Group == DisplayGroup.Ok ? "nothing to do: it's in place" : $"nothing to do here: {NothingHere(item)}"));
             return plan;
         }
 

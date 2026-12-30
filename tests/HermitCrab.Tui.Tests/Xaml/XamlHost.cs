@@ -1,18 +1,14 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Input;
-using Avalonia.Interactivity;
-using Avalonia.Media;
 using Avalonia.Rendering.Composition;
 using Avalonia.Rendering.Composition.Transport;
 using Avalonia.Threading;
 using Consolonia;
 using Consolonia.Core.Drawing.PixelBufferImplementation;
-using HermitCrab.Engine.Transport;
 using HermitCrab.Tui.Host;
 using HermitCrab.Tui.Styles;
-using HermitCrab.Tui.Views.Pty;
 using HermitCrab.Tui.Views.Shell;
+using HermitCrab.Ui.Shell;
 
 namespace HermitCrab.Tui.Tests.Xaml;
 
@@ -55,48 +51,18 @@ internal static class XamlHost
         return Dispatcher.UIThread.InvokeAsync(action).GetTask();
     }
 
-    internal static Task<Dictionary<string, Color>> Colors() => Ui(() =>
-        Tokens.All.ToDictionary(t => t, t => ((ISolidColorBrush)Theme.Brush(t)).Color));
-
-    internal static (int X, int Y) At(Screen screen, string text) =>
-        screen.Find(text) ?? throw new AssertFailedException($"{text} isn't on screen:\n{screen.Dump()}");
-
-    internal static ShellWindow Preview(ITransport transport, string source = "/repo") =>
-        new(transport, source, () => throw new InvalidOperationException("Preview must not initialize preferences."));
-
-    public static Task<OpenWindow> OpenTerminal(ushort columns = 100, ushort rows = 24) =>
+    /// <summary>Open a <see cref="ShellWindow"/> on <paramref name="shell"/>, at the terminal size given.</summary>
+    public static Task<OpenWindow> Open(ShellViewModel shell, ushort columns = Columns, ushort rows = Rows) =>
         OpenWith(() =>
         {
-            var pane = new TerminalPane { IsVisible = false };
-            var window = new Window
-            {
-                Background = Theme.Brush(Tokens.Bg),
-                Foreground = Theme.Brush(Tokens.Text),
-                Content = new Border { Padding = new Thickness(0, 1, 0, 2), Child = pane },
-            };
-            window.AddHandler(InputElement.KeyDownEvent, (_, e) =>
-            {
-                if (pane.WantsKeys)
-                {
-                    pane.Key(e.Key, e.KeyModifiers, e.KeySymbol);
-                    e.Handled = true;
-                }
-            }, RoutingStrategies.Tunnel);
-            window.AddHandler(InputElement.TextInputEvent, (_, e) =>
-            {
-                if (pane.WantsKeys && e.Text is { Length: > 1 } text)
-                {
-                    pane.Paste(text);
-                    e.Handled = true;
-                }
-            }, RoutingStrategies.Tunnel);
-            window.Closed += (_, _) => pane.Close();
-            window.Show();
-            return window;
+            var w = new ShellWindow();
+            w.Show();
+            w.Present(shell);
+            return w;
         }, columns, rows);
 
-    internal static TerminalPane Pane(OpenWindow window) => (TerminalPane)((Border)window.Window.Content!).Child!;
-
+    /// <summary>Open the window <paramref name="create"/> makes without presenting a shell: one that loads its own,
+    /// for the startup screens.</summary>
     public static Task<OpenWindow> Open(Func<ShellWindow> create, ushort columns = Columns, ushort rows = Rows) =>
         OpenWith(() =>
         {

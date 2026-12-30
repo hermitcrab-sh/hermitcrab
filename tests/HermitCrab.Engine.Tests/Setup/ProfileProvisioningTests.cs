@@ -51,47 +51,23 @@ public sealed class ProfileProvisioningTests
         var plan = await MachineAssignment.PlanAsync(_machine, _source, "office", overrides: overrides);
         var review = await ProfileProvisioning.ReviewAsync(_machine, plan);
         await review.SaveAsync(review.Review);
-        var loaded = await Workspace.LoadAsync(_machine, _source);
+        var loaded = await Workspace.LoadAsync(_machine, _source, allowComposition: true);
         loaded.Workspace.Should().NotBeNull(string.Join("\n", loaded.Diagnostics));
         return loaded.Workspace!;
     }
 
     [TestMethod]
-    public async Task Loading_an_assigned_profile_does_not_execute_checks()
+    public async Task Legacy_automatic_workspace_load_never_checks_an_assigned_composition()
     {
         Put(".hermitcrab/settings/check.sh", "echo check");
         Put(".hermitcrab/settings/change.sh", "echo reviewed");
         await Assign(Settings);
         var before = _machine.Files;
         var implicitLoad = await Workspace.LoadAsync(_machine, _source);
-        implicitLoad.Workspace!.Profile.Should().Be("office");
+        implicitLoad.Workspace.Should().BeNull();
+        implicitLoad.Diagnostics.Should().Contain(d => d.Message.Contains("--source"));
         _machine.Files.Should().BeEquivalentTo(before);
         _machine.Calls.Should().BeEmpty();
-    }
-
-    [TestMethod]
-    public async Task Implicit_source_load_uses_only_the_assigned_profile_and_fails_closed_on_corrupt_fleet()
-    {
-        const string yaml = """
-            groups:
-              base: { cli: [{id: git, note: Version control.}] }
-              other: { cli: [jq] }
-            profiles:
-              office: {includes: [base]}
-              home: {includes: [other]}
-            """;
-        await Assign(yaml);
-        _machine.Expect(c => c.Arguments.Contains("source-path"), Results.Ok(_source + "\n"));
-        _machine.WithFile(_source + "/Brewfile", "brew \"unselected\"");
-        var loaded = await Workspace.LoadAsync(_machine);
-        loaded.Workspace!.RepoProfiles.Should().Equal("office", "home");
-        loaded.Workspace!.Items.Single().Item.Note.Should().Be("Version control.");
-        _machine.Calls.Should().ContainSingle().Which.Arguments.Should().Contain("source-path");
-
-        _machine.WithFile(FleetFile.PathFor(_source, _machine.Target), "manual: [\n");
-        var before = _machine.Files;
-        (await Workspace.LoadAsync(_machine, _source)).Workspace.Should().BeNull();
-        _machine.Files.Should().BeEquivalentTo(before);
     }
 
     [TestMethod]

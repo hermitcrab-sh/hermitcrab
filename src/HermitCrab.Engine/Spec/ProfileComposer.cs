@@ -130,14 +130,6 @@ public static class ProfileComposer
         [.. requests.Select(r => new ProfileEntry(r.Key, r.Kind, r.Choice.Display, [group], null)
             { Locations = [r.Location], Choice = r.Choice })];
 
-    internal static void ValidateProfiles(ProfileParser spec, TargetOs os)
-    {
-        foreach (var (name, profile) in spec.Profiles)
-        {
-            Resolve(spec, name, profile, os, [], []);
-        }
-    }
-
     private static IReadOnlyList<ProfileEntry> Resolve(ProfileParser spec, string name, Definition profile, TargetOs os,
         IReadOnlyList<string> excludes, List<Request> local)
     {

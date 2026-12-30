@@ -10,13 +10,12 @@ using static HermitCrab.Engine.Tests.Backends.BackendTestKit;
 
 namespace HermitCrab.Engine.Tests.Library;
 
+/// <summary><c>recipe: tailscale@1</c> on a package: the library supplies its setup check and launch command.</summary>
 [TestClass]
 public sealed class RecipeTests
 {
-    private static readonly SpecItem MacTailscale = new("tailscale-app", ItemKind.Package)
-        { Backend = PackageBackend.Brew, Recipe = new LibraryRef("tailscale", 1) };
-    private static readonly SpecItem WindowsTailscale = new("Tailscale.Tailscale", ItemKind.Package)
-        { Backend = PackageBackend.Winget, Recipe = new LibraryRef("tailscale", 1) };
+    private const string MacTailscale = "items:\n  - {id: tailscale-app, kind: package, backend: brew, os: macos, recipe: tailscale@1}\n";
+    private const string WindowsTailscale = "items:\n  - {id: Tailscale.Tailscale, kind: package, backend: winget, os: windows, recipe: tailscale@1}\n";
 
     private static readonly Recipe Tailscale = RecipeCatalog.Find(new LibraryRef("tailscale", 1))!;
 
@@ -30,19 +29,21 @@ public sealed class RecipeTests
             Task.FromResult<IReadOnlyList<ItemResult>>([.. items.Select(i => new ItemResult(i, ItemState.Ok, "Installed."))]);
     }
 
-    private static CatalogItem Catalog(SpecItem package, TargetOs os, LibraryFile? library = null) =>
-        ItemCatalog.Build(new([package]), [], null, os, library).Items.Single();
+    private static IReadOnlyList<CatalogItem> Catalog(string yaml, TargetOs os, LibraryFile? library = null) =>
+        ItemCatalog.Build(SpecLoader.Parse(yaml).Spec ?? throw new AssertFailedException("spec didn't parse"), [], null, os, library).Items;
 
     private static async Task<ItemResult> CheckAsync(CatalogItem item, FakeTransport transport) =>
         (await new Checker([new Installed()]).CheckAllAsync([item], Context(transport))).Single();
 
     [TestMethod]
-    public void The_catalog_keeps_the_stage_and_wait_when_resolving_a_pinned_recipe()
+    public void A_package_names_a_recipe_by_id_and_pinned_version_beside_its_stage_and_wait()
     {
-        var item = Catalog(MacTailscale with { Stage = 10, SetupWait = true }, TargetOs.MacOS);
+        var loaded = SpecLoader.Parse("items:\n  - {id: tailscale-app, kind: package, backend: brew, recipe: tailscale@1, stage: 10, setup-wait: true}\n");
 
-        item.Recipe!.Recipe.Should().Be(new LibraryRef("tailscale", 1));
-        (item.Item.SetupCheck, item.Item.SetupLaunch, item.Item.Stage, item.Item.SetupWait).Should().Be((null, null, 10, true));
+        loaded.Diagnostics.Should().BeEmpty();
+        var item = loaded.Spec!.Items.Single();
+        item.Recipe.Should().Be(new LibraryRef("tailscale", 1));
+        (item.SetupCheck, item.SetupLaunch, item.Stage, item.SetupWait).Should().Be((null, null, 10, true), "the spec keeps only what it says");
     }
 
     [TestMethod]
@@ -51,97 +52,93 @@ public sealed class RecipeTests
         var mac = Tailscale.Packages.Single(p => p.Os == "macos");
         var windows = Tailscale.Packages.Single(p => p.Os == "windows");
 
-        var onMac = Catalog(MacTailscale, TargetOs.MacOS);
-        var onWindows = Catalog(WindowsTailscale, TargetOs.Windows);
+        var onMac = Catalog(MacTailscale, TargetOs.MacOS).Single();
+        var onWindows = Catalog(WindowsTailscale, TargetOs.Windows).Single();
 
         (onMac.SetupCheck, onMac.SetupLaunch, onMac.RecipeProblem).Should().Be((mac.CheckCommand, "open -a Tailscale", null));
         onMac.Recipe!.Instructions.Should().Contain("sign in");
         onWindows.SetupCheck.Should().Be(windows.CheckCommand).And.Contain("tailscale.exe");
         onWindows.SetupLaunch.Should().StartWith("Start-Process -FilePath (Join-Path $env:ProgramFiles 'Tailscale\\tailscale-ipn.exe')");
-        onMac.Item.SetupCheck.Should().BeNull("nothing is written into the spec item itself");
+        Catalog(MacTailscale, TargetOs.MacOS)[0].Item.SetupCheck.Should().BeNull("nothing is written into the spec item itself");
     }
 
     [TestMethod]
-    public void A_group_can_specify_the_same_check_and_launch_commands_explicitly()
+    public void The_recipe_ships_the_commands_of_the_written_out_tailscale_example()
     {
+        var example = BuildCatalog(Fixtures.Fixture.Read("tailscale-own-check.yaml"));
+
+        foreach (var package in Tailscale.Packages)
+        {
+            var written = example.Single(i => i.Id == package.Id).Item;
+            package.CheckCommand.Should().Be(written.SetupCheck!.TrimEnd('\n'), package.Id);
+            package.LaunchCommand.Should().Be(written.SetupLaunch, package.Id);
+        }
+    }
+
+    [TestMethod]
+    public void The_tailscale_example_names_the_recipe_in_one_line_for_each_os()
+    {
+        var example = Fixtures.Fixture.Read("tailscale.yaml");
+
         foreach (var package in Tailscale.Packages)
         {
             var os = package.Os == "macos" ? TargetOs.MacOS : TargetOs.Windows;
-            var manager = os == TargetOs.MacOS ? "cask" : "winget";
-            var yaml = $$"""
-                groups:
-                  network:
-                    apps:
-                      - id: "{{manager}}:{{package.Id}}"
-                        setup-check: |-
-                          {{package.CheckCommand.Replace("\n", "\n          ")}}
-                        setup-launch: {{package.LaunchCommand}}
-                profiles:
-                  work: {includes: [network]}
-                """;
-            var preview = ProfileComposer.Preview(yaml, "work", os);
-            preview.Diagnostics.Should().BeEmpty();
-            var choice = (ProfileComposer.PackageChoice)preview.Items.Single().Choice!;
-            (choice.SetupCheck, choice.SetupLaunch).Should().Be((package.CheckCommand, package.LaunchCommand));
+            var item = Catalog(example, os).Single(i => i.Id == package.Id);
+            (item.Item.Recipe, item.Item.SetupCheck, item.Item.SetupLaunch).Should().Be((Tailscale.Ref, null, null), package.Id);
+            (item.SetupCheck, item.SetupLaunch, item.RecipeProblem).Should().Be((package.CheckCommand, package.LaunchCommand, null), package.Id);
         }
     }
 
     [TestMethod]
     public void An_explicit_setup_check_or_launch_wins_over_the_recipes()
     {
-        var check = Catalog(MacTailscale with { SetupCheck = "my-check" }, TargetOs.MacOS);
-        var launch = Catalog(MacTailscale with { SetupLaunch = "my-launch" }, TargetOs.MacOS);
+        var check = Catalog("items:\n  - {id: tailscale-app, kind: package, backend: brew, recipe: tailscale@1, setup-check: my-check}\n", TargetOs.MacOS).Single();
+        var launch = Catalog("items:\n  - {id: tailscale-app, kind: package, backend: brew, recipe: tailscale@1, setup-launch: my-launch}\n", TargetOs.MacOS).Single();
 
         (check.SetupCheck, check.SetupLaunch).Should().Be(("my-check", "open -a Tailscale"));
         (launch.SetupCheck, launch.SetupLaunch).Should().Be((Tailscale.Packages[0].CheckCommand, "my-launch"));
     }
 
     [TestMethod]
-    [DataRow("tailscale")]
-    [DataRow("Tailscale@1")]
-    [DataRow("tailscale@latest")]
-    [DataRow("tailscale@0")]
-    public void Malformed_recipe_references_are_rejected(string value) =>
-        LibraryRef.Parse(value).Should().BeNull();
-
-    [TestMethod]
-    public void A_recipe_only_resolves_for_packages()
+    [DataRow("tailscale", 5, 13)]
+    [DataRow("Tailscale@1", 5, 13)]
+    [DataRow("tailscale@latest", 5, 13)]
+    [DataRow("tailscale@0", 5, 13)]
+    public void A_malformed_recipe_is_an_error_at_its_value(string value, int line, int column)
     {
-        var setting = new SpecItem("x", ItemKind.Setting) { Recipe = Tailscale.Ref };
-        RecipeCatalog.Resolve(setting, TargetOs.MacOS).Setup.Should().BeNull();
+        var loaded = SpecLoader.Parse($"items:\n  - id: tailscale-app\n    kind: package\n    backend: brew\n    recipe: {value}\n");
+
+        loaded.Ok.Should().BeFalse();
+        loaded.Diagnostics.Should().ContainSingle().Which.Should().Be(new SpecDiagnostic(DiagnosticSeverity.Error,
+            "Item `tailscale-app`: `recipe` is a recipe's name and the version it's pinned to, such as `tailscale@1`.", new SourceLocation(line, column)));
     }
 
     [TestMethod]
-    [DataRow("setup-check: ''")]
-    [DataRow("setup-launch: open")]
-    [DataRow("setup-wait: true")]
-    public void Package_setup_requires_a_nonempty_check(string fields)
+    public void A_recipe_is_only_for_packages_and_a_blank_setup_check_beside_one_is_an_error()
     {
-        var yaml = $$"""
-            groups:
-              network:
-                apps: [{id: 'cask:tailscale-app', {{fields}} }]
-            profiles:
-              work: {includes: [network]}
-            """;
-        ProfileComposer.Preview(yaml, "work", TargetOs.MacOS).Diagnostics.Should()
-            .Contain(d => d.Severity == DiagnosticSeverity.Error && d.Message.Contains("setup-check"));
+        SpecLoader.Parse("items:\n  - {id: x, kind: setting, check: 'true', apply: a.sh, recipe: tailscale@1}\n").Diagnostics
+            .Should().ContainSingle(d => d.Message == "Item `x`: `recipe` only applies to package items, not setting.");
+        SpecLoader.Parse("items:\n  - {id: tailscale-app, kind: package, backend: brew, recipe: [tailscale@1]}\n").Diagnostics
+            .Should().ContainSingle(d => d.Message == "Item `tailscale-app`: `recipe` must be a single value, not a list or mapping.");
+        SpecLoader.Parse("items:\n  - {id: tailscale-app, kind: package, backend: brew, recipe: tailscale@1, setup-check: ''}\n").Diagnostics
+            .Should().ContainSingle(d => d.Message.Contains("`setup-check` needs a command; leave it out to use the recipe's."));
     }
 
     [TestMethod]
-    [DataRow("nosuch@1", "tailscale-app", PackageBackend.Brew, TargetOs.MacOS, "This HermitCrab's library has no recipe called nosuch, so it can't check this app's setup.")]
-    [DataRow("tailscale@7", "tailscale-app", PackageBackend.Brew, TargetOs.MacOS, "This HermitCrab's library has the tailscale recipe up to version 1, not 7, so it can't check this app's setup.")]
-    [DataRow("tailscale@1", "tailscale", PackageBackend.Brew, TargetOs.MacOS, "On macOS the tailscale@1 recipe is for tailscale-app (Homebrew), not this package, so its setup can't be checked.")]
-    [DataRow("tailscale@1", "Tailscale.Tailscale", PackageBackend.Brew, TargetOs.MacOS, "On macOS the tailscale@1 recipe is for tailscale-app (Homebrew), not this package")]
-    [DataRow("tailscale@1", "tailscale-app", PackageBackend.Brew, TargetOs.Linux, "The tailscale@1 recipe has nothing for Linux, so this app's setup can't be checked here.")]
+    [DataRow("nosuch@1", "tailscale-app", "brew", TargetOs.MacOS, "This HermitCrab's library has no recipe called nosuch, so it can't check this app's setup.")]
+    [DataRow("tailscale@7", "tailscale-app", "brew", TargetOs.MacOS, "This HermitCrab's library has the tailscale recipe up to version 1, not 7, so it can't check this app's setup.")]
+    [DataRow("tailscale@1", "tailscale", "brew", TargetOs.MacOS, "On macOS the tailscale@1 recipe is for tailscale-app (Homebrew), not this package, so its setup can't be checked.")]
+    [DataRow("tailscale@1", "Tailscale.Tailscale", "brew", TargetOs.MacOS, "On macOS the tailscale@1 recipe is for tailscale-app (Homebrew), not this package")]
+    [DataRow("tailscale@1", "tailscale-app", "brew", TargetOs.Linux, "The tailscale@1 recipe has nothing for Linux, so this app's setup can't be checked here.")]
     public async Task A_recipe_this_library_cant_give_the_package_loads_and_reports_why_it_cant_be_checked(
-        string recipe, string id, PackageBackend backend, TargetOs os, string why)
+        string recipe, string id, string backend, TargetOs os, string why)
     {
-        var package = new SpecItem(id, ItemKind.Package) { Backend = backend, Recipe = LibraryRef.Parse(recipe), SetupWait = true };
+        var yaml = $"items:\n  - {{id: {id}, kind: package, backend: {backend}, recipe: {recipe}, setup-wait: true}}\n";
+        SpecLoader.Parse(yaml).Diagnostics.Should().BeEmpty("a recipe this HermitCrab hasn't got must not stop the spec loading");
         var transport = new FakeTransport();
         transport.Target = transport.Target with { Os = os };
 
-        var item = Catalog(package, os);
+        var item = Catalog(yaml, os).Single();
         var result = await CheckAsync(item, transport);
 
         item.SetupCheck.Should().BeNull();
@@ -160,8 +157,7 @@ public sealed class RecipeTests
             """));
         var transport = new FakeTransport().Expect(c => c.Executable == "/bin/sh" && c.Arguments[^1] == "exit 1", Results.Fail("", exitCode: 1));
 
-        var package = new SpecItem("app", ItemKind.Package) { Backend = PackageBackend.Brew, Recipe = new LibraryRef("app", 1) };
-        var item = Catalog(package, TargetOs.MacOS, library);
+        var item = Catalog("items:\n  - {id: app, kind: package, backend: brew, recipe: app@1}\n", TargetOs.MacOS, library).Single();
         var result = await CheckAsync(item, transport);
 
         (result.State, result.Summary).Should().Be((ItemState.Manual, "Installed. Sign in to App."));
@@ -189,7 +185,7 @@ public sealed class RecipeTests
             Assert.Inconclusive("The Windows recipe needs PowerShell.");
         }
 
-        var item = Catalog(os == TargetOs.MacOS ? MacTailscale : WindowsTailscale, os);
+        var item = Catalog(os == TargetOs.MacOS ? MacTailscale : WindowsTailscale, os).Single();
         await local.WithTempDirectoryAsync(async bin =>
         {
             // A stand-in tailscale, first on PATH: the real one is never run. No state is one that can't reach its app.
