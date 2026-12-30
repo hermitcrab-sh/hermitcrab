@@ -1,4 +1,6 @@
+using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Raw;
 using HermitCrab.Engine.Tests;
 using HermitCrab.Tui.Views.Shell;
 
@@ -97,6 +99,46 @@ public sealed class ProfilePreviewViewTests
         await window.WaitFor("[1] Files");
         await XamlHost.Ui(() => window.Console.Press(Key.Enter, '\r'));
         await window.WaitFor("[2] hermitcrab.yaml");
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Ctrl_shortcuts_neither_quit_nor_scroll_the_focused_preview()
+    {
+        var tasks = string.Join("\n", Enumerable.Range(1, 30).Select(i => $"      step-{i:D2}: Instruction {i:D2}"));
+        var yaml = $"groups:\n  base:\n    manual:\n{tasks}\nprofiles: {{ personal: {{ includes: [base] }} }}";
+        var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", yaml);
+        await using var window = await XamlHost.Open(() => Preview(fake), 120, 28);
+        await window.WaitFor("Instruction 01");
+        await XamlHost.Ui(() => window.Console.Type('2'));
+        await window.WaitFor(_ => XamlHost.Ui(() => window.Window.FocusManager?.GetFocusedElement()
+            is ScrollViewer { Name: "Scroller" }).Result, "focus in the preview details");
+        await XamlHost.Ui(() => window.Console.Press(Key.PageDown));
+        await window.WaitFor("Instruction 10");
+        var page = await window.Settled();
+        page.Find("Instruction 01").Should().BeNull();
+
+        foreach (var key in new[] { Key.G, Key.K, Key.Q })
+        {
+            await XamlHost.Ui(() => window.Console.Press(key, '\0', RawInputModifiers.Control));
+            var screen = await window.Settled();
+            (await XamlHost.Ui(() => window.Window.IsVisible)).Should().BeTrue();
+            screen.Rows.Should().Equal(page.Rows);
+        }
+
+        await XamlHost.Ui(() => window.Console.Press(Key.PageUp));
+        await window.WaitFor("Instruction 01");
+    }
+
+    [TestMethod]
+    public async Task Broken_composition_opens_read_only_diagnostics_without_machine_setup()
+    {
+        var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", "groups:\n  base: { cli: [git");
+        await using var window = await XamlHost.Open(() => Preview(fake), 120, 28);
+        await window.WaitFor("diagnostics");
+        ((ShellWindow)window.Window).Shell.Should().BeNull();
+        await XamlHost.Ui(() => window.Console.Type('L'));
+        await window.WaitFor("error");
         fake.Calls.Should().BeEmpty();
     }
 

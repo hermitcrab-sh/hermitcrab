@@ -91,7 +91,7 @@
             },
             "go": {
               "description": "Choose one official Go release line (1.27) or exact version (1.27.1) per profile, or use mise for multiple versions.",
-              "allOf": [{ "$ref": "#/definitions/toolchain" }],
+              "allOf": [{ "$ref": "#/definitions/toolchain" }, { "$ref": "#/definitions/officialGo" }],
               "properties": { "runtime": { "const": "go" } }
             },
             "rust": {
@@ -104,6 +104,8 @@
             "description": "A custom ID requires a runtime, version and installer.",
             "type": "object",
             "required": ["runtime"],
+            "if": { "properties": { "runtime": { "const": "go" } } },
+            "then": { "$ref": "#/definitions/officialGo" },
             "oneOf": [{ "$ref": "#/definitions/node" }, { "$ref": "#/definitions/toolchain" }]
           },
           "examples": [{
@@ -212,6 +214,14 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
       "examples": ["24", "3.14", "10"]
+    },
+    "officialGo": {
+      "if": { "properties": { "via": { "const": "official" } } },
+      "then": {
+        "properties": {
+          "version": { "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$" }
+        }
+      }
     },
     "defaultVersion": {
       "description": "For mise or fnm only. A sole version is the default. With multiple versions of the same runtime, mark exactly one true. Generated mise config lists the default first, then the rest in stable ID order.",

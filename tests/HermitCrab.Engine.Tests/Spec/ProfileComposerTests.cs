@@ -501,7 +501,13 @@ public sealed class ProfileComposerTests
     [DataRow("{'profiles': []}", true)]
     [DataRow("items: []\n# groups: {}", false)]
     [DataRow("x: { profiles: {} }", false)]
-    [DataRow("groups: [", false)]
+    [DataRow("groups: [", true)]
+    [DataRow("profiles:\n  broken: [", true)]
+    [DataRow("---\n'groups':\n  base: { cli: [git", true)]
+    [DataRow("\"profiles\": [", true)]
+    [DataRow("items:\n  - groups: [", false)]
+    [DataRow("items: [\n# profiles: {}", false)]
+    [DataRow("metadata:\n  groups: [", false)]
     [DataRow("", false)]
     public void Routing_looks_only_at_top_level_keys(string yaml, bool expected) =>
         ProfileComposer.IsComposition(yaml).Should().Be(expected);

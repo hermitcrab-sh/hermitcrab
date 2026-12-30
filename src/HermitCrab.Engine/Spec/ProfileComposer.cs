@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using HermitCrab.Engine.Fonts;
 using HermitCrab.Engine.Toolchains;
 using HermitCrab.Engine.Transport;
@@ -31,9 +32,17 @@ public sealed record ProfilePreview(
 /// <summary>Previews a composition entirely from its text, independently of machine state.</summary>
 public static class ProfileComposer
 {
-    public static bool IsComposition(string yaml) =>
-        ProfileParser.Root(yaml, []) is { } root &&
-        root.Children.Keys.Any(k => k is YamlScalarNode { Value: "groups" or "profiles" });
+    public static bool IsComposition(string yaml)
+    {
+        if (ProfileParser.Root(yaml, []) is { } root)
+        {
+            return root.Children.Keys.Any(k => k is YamlScalarNode { Value: "groups" or "profiles" });
+        }
+
+        // A broken value must not send a composition into machine setup. Only use an
+        // unindented key as a routing hint. Preview still reports the original YAML error.
+        return Regex.IsMatch(yaml, """(?m)^\uFEFF?(?:---[ \t]+|\{[ \t]*)?(?:groups|profiles|'groups'|'profiles'|"groups"|"profiles")[ \t]*:(?=[ \t\r\n]|$)""");
+    }
 
     public static ProfilePreview Preview(string yaml, string? profile, TargetOs os)
     {

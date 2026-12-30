@@ -122,20 +122,25 @@ if command -v tmux >/dev/null; then
     printf '%s\n' '#!/bin/sh' 'echo "$0" >> "$HOME/probes"' 'exit 1' > "$work/bin/$tool"
     chmod +x "$work/bin/$tool"
   done
-  tmux -S "$socket" -f /dev/null new-session -d -s hc-preview -x 150 -y 36 \
-    env HOME="$work/tui-home" HERMITCRAB_PREFS_DIR="$work/tui-home/prefs" PATH="$work/bin:$PATH" \
-    dotnet "$hc" --source "$example"
-  for ((i=0; i<100; i++)); do
-    tmux -S "$socket" capture-pane -p -t hc-preview > "$work/out" || fail "preview exited before drawing"
-    if grep -Fq 'Preview · personal' "$work/out"; then break; fi
-    [[ ! -e "$work/tui-home/probes" ]] || fail "preview probed setup tools"
-    sleep 0.1
-  done
-  grep -Fq 'Preview · personal' "$work/out" || fail "explicit source did not open preview directly"
-  [[ ! -e "$work/tui-home/probes" && ! -e "$work/tui-home/prefs" ]] || fail "setup or preferences ran"
-  tmux -S "$socket" kill-session -t hc-preview
+  check_preview_startup() {
+    local source="$1" expected="$2" i
+    tmux -S "$socket" -f /dev/null new-session -d -s hc-preview -x 150 -y 36 \
+      env HOME="$work/tui-home" HERMITCRAB_PREFS_DIR="$work/tui-home/prefs" PATH="$work/bin:$PATH" \
+      dotnet "$hc" --source "$source"
+    for ((i=0; i<100; i++)); do
+      tmux -S "$socket" capture-pane -p -t hc-preview > "$work/out" || fail "preview exited before drawing"
+      if grep -Fq "$expected" "$work/out"; then break; fi
+      [[ ! -e "$work/tui-home/probes" ]] || fail "preview probed setup tools"
+      sleep 0.1
+    done
+    grep -Fq "$expected" "$work/out" || fail "explicit source did not open preview directly"
+    [[ ! -e "$work/tui-home/probes" && ! -e "$work/tui-home/prefs" ]] || fail "setup or preferences ran"
+    tmux -S "$socket" kill-session -t hc-preview
+    echo "ok    $expected skipped setup"
+  }
+  check_preview_startup "$example" 'Preview · personal'
+  check_preview_startup "$work/broken" 'diagnostics'
   diff -ru "$work/example-before" "$example"
-  echo "ok    explicit composition skipped setup"
 else
   echo "SKIP: tmux unavailable for the interactive startup check"
 fi

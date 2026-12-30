@@ -787,7 +787,7 @@ public sealed partial class ShellWindow : Window
             {
                 Close();
             }
-            else if (!preview.HandleKey(key))
+            else if (!key.Ctrl && !preview.HandleKey(key))
             {
                 Deliver(key);
             }
