@@ -514,10 +514,21 @@ public sealed class ProfileComposerTests
     [DataRow("\"profiles\": [", true)]
     [DataRow("items:\n  - groups: [", false)]
     [DataRow("items: [\n# profiles: {}", false)]
+    [DataRow("items: [\n{\"groups\":{\"bad\":\"unfinished", false)]
     [DataRow("metadata:\n  groups: [", false)]
     [DataRow("", false)]
     public void Routing_looks_only_at_top_level_keys(string yaml, bool expected) =>
         ProfileComposer.IsComposition(yaml).Should().Be(expected);
+
+    [TestMethod]
+    [DataRow("""{"groups":{"base":{"cli":["git]}}}""")]
+    [DataRow(" notes: x\ngroups: {}\nprofiles: {}")]
+    [DataRow(" notes: x\nprofiles: {}")]
+    public void Broken_composition_still_routes_to_preview_diagnostics(string yaml)
+    {
+        ProfileComposer.IsComposition(yaml).Should().BeTrue();
+        HasError(yaml);
+    }
 
     [TestMethod]
     [DataRow("go: { version: latest, via: official }")]

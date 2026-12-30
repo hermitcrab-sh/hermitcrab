@@ -41,6 +41,16 @@ public static class ProfileComposer
             return root.Children.Keys.Any(k => k is YamlScalarNode { Value: "groups" or "profiles" });
         }
 
+        // A lexical error can hide the opening flow key, or a stray indent can
+        // end the mapping before a later block key. Only use hints for failed trees.
+        const string key = """(?:groups|profiles|'groups'|'profiles'|"groups"|"profiles")[ \t]*:""";
+        return HasCompositionKeyEvent(yaml) ||
+            Regex.IsMatch(yaml, @"\A\uFEFF?\s*(?:---\s+)?\{\s*" + key) ||
+            Regex.IsMatch(yaml, @"(?m)^\uFEFF?(?:---[ \t]+)?" + key + @"(?=[ \t\r\n]|$)");
+    }
+
+    private static bool HasCompositionKeyEvent(string yaml)
+    {
         // A broken value can prevent the tree from loading. Read root keys before
         // their values so block and flow mappings still route to preview diagnostics.
         using var reader = new StringReader(yaml);
@@ -66,8 +76,7 @@ public static class ProfileComposer
         }
         catch (Exception ex) when (ex is YamlException or InvalidOperationException)
         {
-            // A malformed earlier value can stop parsing before the next block key.
-            return Regex.IsMatch(yaml, """(?m)^\uFEFF?(?:---[ \t]+)?(?:groups|profiles|'groups'|'profiles'|"groups"|"profiles")[ \t]*:(?=[ \t\r\n]|$)""");
+            return false;
         }
 
         return false;
