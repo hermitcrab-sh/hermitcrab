@@ -142,6 +142,7 @@ public sealed partial class ShellWindow : Window
         };
         Closed += (_, _) =>
         {
+            _opening?.Cancel();
             _timer.Stop();
             Terminal?.Close();   // a command still running in the pane goes with the TUI
             _prefs?.FlushPending();
@@ -179,6 +180,7 @@ public sealed partial class ShellWindow : Window
             _shell.PropertyChanged -= OnShellChanged;
         }
 
+        _launchPending = false;
         _shell = shell;
         _failed = null;
         shell.PropertyChanged += OnShellChanged;
@@ -229,8 +231,14 @@ public sealed partial class ShellWindow : Window
         }
     }
 
-    private async Task LoadAsync()
+    private CancellationTokenSource? _opening;
+
+    private bool _launchPending = true;
+
+    private async Task LoadAsync(string? returnedReview = null, ReviewedFixResult? fixResult = null)
     {
+        var launch = _launchPending;
+        _opening?.Cancel();
         // A reload (a mark, an add, a leave-out) keeps the selection on the item it was on, when that's still there.
         var selected = _editedId ?? _shell?.Status.SelectedItem?.Id;
         var editedId = _editedId;
@@ -299,6 +307,12 @@ public sealed partial class ShellWindow : Window
             _expectSpec |= yaml is not null;
             if (composition)
             {
+                if (launch && yaml is not null && !ProfileComposer.IsFlat(yaml))
+                {
+                    var assigned = await MachineAssignment.ReadSnapshotAsync(_transport!, directory, yaml);
+                    _profile = assigned.Problem is null ? assigned.Profile : null;
+                    launch = _profile is not null;
+                }
                 if (_profile is { } profile && yaml is not null &&
                     !ProfileComposer.Preview(yaml, null, target.Os).Profiles.ContainsKey(profile))
                 {
@@ -384,6 +398,33 @@ public sealed partial class ShellWindow : Window
         if (status.IsEditingComposition)
         {
             PresentComposition(status, actions, selected, lead);
+            if ((launch || returnedReview is not null) && _prefs.LastLoadError is null)
+            {
+                using var opening = new CancellationTokenSource();
+                _opening = opening;
+                try
+                {
+                    await status.OpenCompositionAsync(prefs.CheckOnLaunch, returnedReview, opening.Token,
+                        launch ? TuiHost.FixResult : fixResult);
+                    if (lead is not null)
+                    {
+                        status.Message = lead;
+                    }
+                }
+                catch (OperationCanceledException) when (opening.IsCancellationRequested) { }
+                catch (Exception ex)
+                {
+                    status.Message = lead ?? $"Checks paused · {ToolText.Line(ex.Message)}";
+                    status.Log.Append($"Checks paused · {ToolText.Clean(ex.Message)}");
+                }
+                finally
+                {
+                    if (_opening == opening)
+                    {
+                        _opening = null;
+                    }
+                }
+            }
             return;
         }
 
@@ -909,7 +950,9 @@ public sealed partial class ShellWindow : Window
 
         TuiHost.CloneRepo = start?.CloneRepo;
 
-        await LoadAsync();
+        var result = start?.FixResult;
+        await LoadAsync(request.SetupReview ?? request.Fix?.Review,
+            result is not null && request.Fix is { Items: [var id], Review: not null } && result.Id == id ? result : null);
     }
 
     private void Dispatch(KeyPress key)

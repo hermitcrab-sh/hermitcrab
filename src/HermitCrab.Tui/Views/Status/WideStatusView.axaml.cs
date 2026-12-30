@@ -125,9 +125,9 @@ public sealed partial class WideStatusView : UserControl
         }
     }
 
-    /// <summary>The States pane: its five lines and border, and the two "not in setup" lines when that's on.</summary>
+    /// <summary>The States pane: its state lines and border, and the two "not in setup" lines when that's on.</summary>
     private void SizeStates() =>
-        Left.RowDefinitions[0].Height = new GridLength(_shell!.Status.NotInSetupGroup is null ? 7 : 9);
+        Left.RowDefinitions[0].Height = new GridLength(_shell!.Status.StateLines.Count + 2);
 
     /// <summary>The detail column: the design's 48 when there's room, narrowing to 36 so the list keeps its
     /// columns at the 120-column breakpoint (<see cref="ScreenLayout.RightWidthFor"/>).</summary>

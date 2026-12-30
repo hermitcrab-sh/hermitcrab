@@ -318,7 +318,7 @@
      "remove": "rm -rf ~/.dotnet, and take DOTNET_ROOT and ~/.dotnet out of your shell profile"
     },
     {
-     "os": ["windows"], "owner": "Microsoft's dotnet-install script",
+     "variant": "user", "os": ["windows"], "owner": "Microsoft's dotnet-install script",
      "probe": { "command": ["{localappdata}\\Microsoft\\dotnet\\dotnet.exe", "--list-sdks"], "pattern": "^(\\S+) \\[" },
      "paths": ["{localappdata}\\Microsoft\\dotnet\\"],
      "remove": "Remove-Item -Recurse \"$env:LOCALAPPDATA\\Microsoft\\dotnet\", and take it out of PATH"

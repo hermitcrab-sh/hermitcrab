@@ -140,7 +140,7 @@ public sealed partial class ProfileSetupView : UserControl
                 {
                     Key.S => "Save this machine's profile and exceptions? Nothing will be installed.",
                     Key.C => "Run the selected checks, including scripts, and record status?",
-                    _ => "Open setup in the terminal to review checks and apply?",
+                    _ => "Set up this machine? Setup asks before running commands and applying changes.",
                 };
                 Hints.Text = "y Confirm · any other key cancels";
                 break;

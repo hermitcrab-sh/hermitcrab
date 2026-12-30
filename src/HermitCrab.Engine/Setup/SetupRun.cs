@@ -571,7 +571,10 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
                 host.Say(Processes.ToolText.Clean(line));
             }
             var selection = profile.IsFlat ? "this source" : profile.Profile;
-            if (!options.Yes && !host.Confirm($"Check {selection} now, including its check commands? Apply is separate."))
+            var prompt = workspace.Items.All(profile.CanCheckWithoutReview)
+                ? $"Check {selection} for needed changes? You will be asked before applying them."
+                : $"Run check commands and templates for {selection}? You will be asked separately before applying changes.";
+            if (!options.Yes && !host.Confirm(prompt))
             {
                 host.Say("Nothing changed.");
                 return Left;

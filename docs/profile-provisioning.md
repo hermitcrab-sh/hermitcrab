@@ -4,11 +4,24 @@ Open `hermitcrab --source DIR` in a terminal. For a flat file, **Spec → K** re
 any required settings pins. You can check and set up a flat source directly without
 creating a group, generating shared files or assigning a machine.
 
-In Status, **r** reviews checks for the selected item and **R** reviews all matching checks.
-Only a complete check with one result per runtime item updates the fleet snapshot.
-Partial results stay in memory. After checking, **f** reviews a fix for an eligible missing
-or drifted item. **S** reviews setup for the entire active configuration, including
-toolchains, fonts, folders and staged items. Review commands and scripts before confirming.
+Status checks saved flat files and the assigned profile when you open HermitCrab.
+Turn off **Settings → General → Check on launch** to start with the last matching
+fleet results instead. Editing, saving and browsing other profiles do not start checks.
+
+Use **r** to check the selected item or **R** to check all matching items. Built-in
+checks run directly. Settings commands, package setup checks and dotfile checks
+that can evaluate templates wait for your approval. Unchecked items have no result.
+A failed check appears under **Can't check here** with its reason. Only a complete
+check with one result per runtime item updates the fleet snapshot. Partial results
+stay in memory and update the time in Status.
+
+Use **f** to review a fix for an eligible missing or drifted item. **S** opens
+**Set up this machine** for the active configuration, including toolchains, fonts,
+folders and staged items. Review commands and scripts before confirming. Applying
+changes requires separate approval. In the terminal pane, **Ctrl+]** offers to stop
+the command. Press Enter or Esc after it exits to return to Status. With
+`HERMITCRAB_NO_PANE=1` or if the pane cannot start, setup and fixes use the plain
+terminal and reopen HermitCrab afterward.
 
 For a named profile, follow the [editor guide](profile-editor.md) to review and save YAML
 and generated files together with **V** and **G**. Open **Spec → P** to manage profiles.
@@ -25,7 +38,7 @@ the review. **r** reloads the saved selection and discards pending exceptions.
 
 - **s** then **y** saves the selection and its exceptions locally. No installation runs.
 - **c** then **y** checks the active profile and records results in the machine’s fleet file.
-- **a** then **y** opens setup for a separate terminal review and approval.
+- **a** then **y** opens setup in the same terminal pane with separate approval.
 - Any other key cancels a confirmation. Esc returns from the panel. **L** opens the log.
 
 ## CLI example

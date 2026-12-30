@@ -14,6 +14,33 @@ namespace HermitCrab.Ui.Tests;
 public sealed class StatusViewModelTests
 {
     [TestMethod]
+    public async Task Composition_checks_exclude_repeated_keys_during_preflight_and_release_on_failure()
+    {
+        var load = await Workspace.LoadForEditingAsync(new FakeTransport(), "/repo", "apps: [vscode]", null);
+        var status = new StatusViewModel(load.Workspace!, ImmediateDispatcher.Instance, TimeProvider.System);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        status.ReviewChecks = (_, _, _) =>
+        {
+            calls++;
+            return ready.Task;
+        };
+        var first = status.CheckAsync([status.Items.Single()]);
+        status.IsChecking.Should().BeTrue();
+        var repeated = status.CheckAsync();
+        repeated.IsCompletedSuccessfully.Should().BeTrue();
+        calls.Should().Be(1);
+        status.IsChecking.Should().BeTrue();
+        ready.SetResult();
+        await first;
+        status.IsChecking.Should().BeFalse();
+
+        status.ReviewChecks = (_, _, _) => throw new InvalidOperationException();
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => status.CheckAsync());
+        status.IsChecking.Should().BeFalse();
+    }
+
+    [TestMethod]
     public async Task Reviewed_checks_require_the_same_source_text_and_profile()
     {
         var fake = new FakeTransport();

@@ -41,6 +41,28 @@ public sealed class ProfileProvisioning
         Assignment.Selection.Excludes.SequenceEqual(Assignment.Current.Excludes) &&
         Assignment.Selection.Overrides == Assignment.Current.Overrides;
 
+    public bool CanCheckWithoutReview(CatalogItem item) =>
+        item.Item.Check is null && item.SetupCheck is null && item.Kind switch
+        {
+            ItemKind.Package or ItemKind.Toolchain or ItemKind.Manual or ItemKind.Wish or ItemKind.Font or ItemKind.Folder => true,
+            ItemKind.Dotfile => !_stage.HasTemplates,
+            _ => false,
+        };
+
+    internal async Task<IReadOnlyList<ItemResult>> CheckBuiltInsAsync(Checker checker, CheckContext context,
+        IReadOnlyList<CatalogItem> items, CancellationToken ct)
+    {
+        if (items.Any(item => !CanCheckWithoutReview(item)))
+        {
+            throw new InvalidOperationException("Review check commands before running them.");
+        }
+        await RequireCurrentAsync(ct).ConfigureAwait(false);
+        var results = await _stage.ForBuiltIns().RunAsync(directory =>
+            checker.CheckAllAsync(items, context with { SourceDirectory = directory }, ct), ct).ConfigureAwait(false);
+        await RequireCurrentAsync(ct).ConfigureAwait(false);
+        return results;
+    }
+
     public static async Task<ProfileProvisioning> ReviewAsync(ITransport transport, AssignmentPlan plan, CancellationToken ct = default)
     {
         if (plan.Selection.Problem is not null || plan.Selection.Profile is not { } name || plan.Selection.Preview is not { } preview)
@@ -184,7 +206,7 @@ public sealed class ProfileProvisioning
         }
     }
 
-    internal async Task<Workspace> LoadAsync(CancellationToken ct)
+    public async Task<Workspace> LoadAsync(CancellationToken ct)
     {
         if (!Active)
         {

@@ -71,18 +71,19 @@ internal static class FixCommand
         return await FixAsync(workspace, options);
     }
 
-    private static async Task<int> FixAsync(Workspace workspace, Options options, bool handoff = false)
+    private static async Task<int> FixAsync(Workspace workspace, Options options, Action<IReadOnlyList<ItemResult>>? onChecked = null)
     {
         var checker = Checker.Default();
-        var targets = handoff ? workspace.Items.Where(i => options.Ids.Contains(i.Id)).ToList() : workspace.Items;
+        var targets = onChecked is not null ? workspace.Items.Where(i => options.Ids.Contains(i.Id)).ToList() : workspace.Items;
         var results = await checker.CheckAllAsync(targets, workspace.Context);
 
         // A single-item handoff must not replace the full fleet snapshot with one row.
         async Task RecordAsync(IReadOnlyList<ItemResult> rows)
         {
-            if (handoff)
+            if (onChecked is not null)
             {
                 await workspace.Composition!.RequireCurrentAsync();
+                onChecked(rows);
             }
             else
             {
@@ -196,6 +197,10 @@ internal static class FixCommand
         {
             if (plan.Refused.Count == 0 && unanswered.Count == 0)
             {
+                if (onChecked is not null)
+                {
+                    await RecordAsync(results);
+                }
                 Console.WriteLine("Nothing to fix.");
             }
 
@@ -269,7 +274,8 @@ internal static class FixCommand
     /// installer's password prompt reaches the person rather than the fix being refused, and check them again. The menu's
     /// <c>f</c> is the person's go-ahead, as it is in the TUI. Then wait for ↵ unless <paramref name="waitForEnter"/> is
     /// off (the pane waits itself). Returns what the status screen says first, and whether every item is now right.</summary>
-    public static async Task<(string Lead, bool Fixed)> RunForTuiAsync(ITransport transport, HandoffFix fix, bool waitForEnter = true)
+    public static async Task<(string Lead, bool Fixed)> RunForTuiAsync(ITransport transport, HandoffFix fix, bool waitForEnter,
+        Action<IReadOnlyList<ItemResult>> onChecked)
     {
         if (fix.Review is { } review)
         {
@@ -293,7 +299,7 @@ internal static class FixCommand
                 }
 
                 var options = new Options(fix.Source, false, false, false, false, false, fix.Items, null);
-                var code = await reviewed.InSourceAsync(w => FixAsync(w, options, handoff: true));
+                var code = await reviewed.InSourceAsync(w => FixAsync(w, options, onChecked));
                 if (waitForEnter)
                 {
                     Console.Write("Press ↵ to go back to HermitCrab.");

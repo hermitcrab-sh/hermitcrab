@@ -51,6 +51,16 @@ public sealed class ToolchainBackendTests
         (await new ToolchainBackend().CheckAsync([item], Context(transport))).Should().ContainSingle().Subject;
 
     [TestMethod]
+    public async Task Checking_fnm_skips_disabled_backends_when_looking_for_other_installs()
+    {
+        var machine = RecordedMac();
+        var context = Context(machine) with { DisabledBackends = new HashSet<string> { "brew", "mise" } };
+        await new ToolchainBackend().CheckAsync([Toolchain("node", ToolchainInstaller.Fnm, "24")], context);
+        machine.Calls.Should().Contain(c => c.Executable == "fnm");
+        machine.Calls.Should().NotContain(c => Path.GetFileName(c.Executable) == "brew" || Path.GetFileName(c.Executable) == "mise");
+    }
+
+    [TestMethod]
     public void Fnm_reads_the_recorded_list_without_its_shell_env()
     {
         var list = FnmList.Parse(Results.Ok(Fixture.Read("fnm/list.txt")));
@@ -298,6 +308,18 @@ public sealed class ToolchainBackendTests
     }
 
     [TestMethod]
+    public async Task With_mise_disabled_the_shared_dotnet_root_is_not_a_removal_candidate()
+    {
+        var machine = MiseDotnetInDotnetRoot();
+        var context = Context(machine) with { DisabledBackends = new HashSet<string> { "mise" } };
+        var results = await new ToolchainBackend().CheckAsync([Toolchain("dotnet", ToolchainInstaller.Official, "10")], context);
+
+        results.Single().Toolchain!.Others.Select(o => o.Owner).Should().Equal("Homebrew");
+        machine.Calls.Should().NotContain(c => Path.GetFileName(c.Executable) == "mise" || c.Executable == "/Users/tester/.dotnet/dotnet");
+        machine.Calls.Should().Contain(c => c.Executable == "/usr/local/share/dotnet/dotnet");
+    }
+
+    [TestMethod]
     public async Task With_the_pkg_chosen_mises_dotnet_in_dotnet_root_is_one_other_install_named_as_mises()
     {
         var result = await Check(Toolchain("dotnet", ToolchainInstaller.Official, "10"), MiseDotnetInDotnetRoot());
@@ -467,22 +489,47 @@ public sealed class ToolchainBackendTests
     }
 
     [TestMethod]
-    public async Task On_windows_official_is_a_winget_package_and_winget_configure_test_judges_it()
+    [DataRow(false, false, ItemState.Ok)]
+    [DataRow(true, false, ItemState.Drifted)]
+    [DataRow(true, true, ItemState.Ok)]
+    public async Task On_windows_official_is_a_winget_package_and_winget_configure_test_judges_it(
+        bool userSdk, bool disableMise, ItemState expected)
     {
+        const string home = @"C:\Users\tester\AppData\Local\Microsoft\dotnet";
+        const string exe = home + @"\dotnet.exe";
         var transport = new FakeTransport()
             .WithFile("/repo\\configuration.dsc.yaml", "properties:\n  configurationVersion: 0.2.0\n  resources:\n    - resource: Microsoft.WinGet.DSC/WinGetPackage\n      id: Microsoft.DotNet.SDK.10\n      settings:\n        id: Microsoft.DotNet.SDK.10\n        source: winget\n")
             .Expect(c => c.Arguments is ["configure", "test", ..], Results.Ok("WinGetPackage [Microsoft.DotNet.SDK.10]\n  System is in the described configuration state.\n"))
             .Expect(c => c.Arguments is ["list", ..], Results.Ok(""))
-            .Expect(c => c.Executable.EndsWith("dotnet.exe", StringComparison.Ordinal), Results.NotStarted())
+            .Expect(c => c.Executable.EndsWith("dotnet.exe", StringComparison.Ordinal),
+                c => userSdk && c.Executable == exe ? Results.Ok($@"10.0.100 [{home}\sdk]") : Results.NotStarted())
             .Expect(c => c.Arguments is ["ls", "--installed", "--json"], Results.NotStarted())
-            .Expect(c => c.Executable == "where.exe", Results.Fail("INFO: Could not find files for the given pattern(s)."));
+            .Expect(c => c.Executable == "where.exe", userSdk ? Results.Ok(exe.ToUpperInvariant()) : Results.Fail("INFO: Could not find files for the given pattern(s)."));
         transport.Target = transport.Target with { Os = TargetOs.Windows, HomeDirectory = "C:\\Users\\tester" };
         var item = Toolchain("dotnet", ToolchainInstaller.Official, "10", new NativeEntry("Microsoft.DotNet.SDK.10"));
 
-        var result = await Check(item with { Item = item.Item with { Backend = PackageBackend.Winget } }, transport);
+        var context = Context(transport);
+        if (disableMise)
+        {
+            context = context with { DisabledBackends = new HashSet<string> { "mise" } };
+        }
+        var result = (await new ToolchainBackend().CheckAsync(
+            [item with { Item = item.Item with { Backend = PackageBackend.Winget } }], context)).Single();
 
-        result.State.Should().Be(ItemState.Ok);
-        result.Summary.Should().Be("Installed as configured.");
+        result.State.Should().Be(expected);
+        if (expected == ItemState.Ok)
+        {
+            result.Summary.Should().Be("Installed as configured.");
+            result.Toolchain!.Others.Should().BeEmpty();
+        }
+        else
+        {
+            result.Toolchain!.Others.Should().ContainSingle().Which.Owner.Should().Be("Microsoft's dotnet-install script");
+        }
+        if (disableMise)
+        {
+            transport.Calls.Should().NotContain(c => c.Executable == exe || c.Arguments.Contains("--installed"));
+        }
         transport.Calls.Should().NotContain(c => c.Arguments.Contains("list") && c.Arguments.Contains("--formula"), "there's no Homebrew on Windows");
     }
 

@@ -32,6 +32,7 @@ public sealed class TerminalWorkTests
     [TestMethod]
     [DataRow("uninstall", false, TerminalPlace.Pane)]
     [DataRow("setup", false, TerminalPlace.Pane)]
+    [DataRow("setup", true, TerminalPlace.Handoff)]
     [DataRow("fix", false, TerminalPlace.Pane)]
     [DataRow("edit", false, TerminalPlace.Handoff)]
     [DataRow("1password", false, TerminalPlace.Handoff)]
@@ -45,7 +46,7 @@ public sealed class TerminalWorkTests
     private static HandoffRequest Request(string kind) => kind switch
     {
         "uninstall" => new HandoffRequest(Uninstall: Plan, ConfirmedByPerson: true),
-        "setup" => new HandoffRequest(SetupSource: "/repo"),
+        "setup" => new HandoffRequest(SetupSource: "/repo", SetupReview: "review"),
         "fix" => new HandoffRequest(Fix: new HandoffFix("/repo", ["ripgrep"])),
         "edit" => new HandoffRequest(Edit: Edit),
         "1password" => new HandoffRequest(OnePasswordSetup: true),
@@ -208,7 +209,7 @@ public sealed class TerminalWorkTests
 
         public Task<string> InstallMiseAsync(string source) => Task.FromResult("mise is installed.");
 
-        public Task<string> FixAsync(HandoffFix fix) => Task.FromResult("Fixed.");
+        public Task<(string Lead, ReviewedFixResult? Result)> FixAsync(HandoffFix fix) => Task.FromResult<(string, ReviewedFixResult?)>(("Fixed.", null));
 
 
         public Task<string> SetUpOnePasswordAsync(string? source, string? profile) => Task.FromResult("1Password CLI is ready.");

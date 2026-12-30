@@ -127,7 +127,15 @@ public sealed partial class ShellViewModel
             return;
         }
         var active = runtime.Composition!;
-        Ask(new Question("Review setup for this machine?", "Opens setup for the entire active configuration.", "continue",
+        if (runtime.Items.All(active.CanCheckWithoutReview))
+        {
+            await start(active.Review);
+            return;
+        }
+
+        Ask(new Question("Set up this machine?", RunsInPane
+            ? "Open setup in the terminal pane here for the active configuration."
+            : "Open setup in the terminal, then return here.", "continue",
             async () =>
             {
                 var current = await Status.LoadRuntimeAsync(active.Review, CancellationToken.None);
@@ -139,7 +147,7 @@ public sealed partial class ShellViewModel
         {
             Details = active.Details,
             ShowsDetails = true,
-            Footer = "Setup asks separately before applying changes.",
+            Footer = "Setup asks before running check commands and before applying changes.",
         });
     }
 
@@ -159,16 +167,22 @@ public sealed partial class ShellViewModel
             return;
         }
 
+        if (selected.Items.All(active.CanCheckWithoutReview))
+        {
+            await Status.RunChecksAsync(runtime, items, selected, all, ct);
+            return;
+        }
+
         var ids = selected.Items.Select(item => item.Id).ToList();
         var record = all && selected.CoversRuntime;
-        Ask(new Question("Run the reviewed checks?", record
+        Ask(new Question("Run check commands or templates?", record
             ? "Update the fleet snapshot only if every check returns one result."
             : "Results stay in memory. The fleet snapshot will be unchanged.", "check",
             () => Status.CheckReviewedAsync(items, ids, record, active.Review, ct))
         {
             Details = [$"Selected checks · {string.Join(", ", ids)}", "Active configuration", .. active.Details],
             ShowsDetails = true,
-            Footer = "No setup or installation.",
+            Footer = "Only approve commands and templates you trust. Setup is separate.",
         });
     }
 

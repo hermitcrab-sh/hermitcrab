@@ -36,7 +36,7 @@ public sealed class ProfileSetupViewTests
     [TestCleanup]
     public void Cleanup() => Directory.Delete(_source, true);
 
-    private ShellWindow Open() => new(_machine, _source, CompositionShellTests.Preferences());
+    private ShellWindow Open() => new(_machine, _source, CompositionShellTests.Preferences(check: false));
 
     [TestMethod]
     [DataRow(50, 22)]
@@ -70,7 +70,7 @@ public sealed class ProfileSetupViewTests
             .Expect(c => c.Arguments is ["--version"], Results.Ok("1.0"));
         var plan = await MachineAssignment.PlanAsync(_machine, _source, "personal");
         await MachineAssignment.SaveAsync(_machine, plan, plan.Review);
-        var prefs = CompositionShellTests.Preferences(Path.Combine(_source, "prefs"));
+        var prefs = CompositionShellTests.Preferences(Path.Combine(_source, "prefs"), check: false);
         await using var window = await XamlHost.Open(() => new ShellWindow(_machine, _source, prefs));
         Task Type(char key) => XamlHost.Ui(() => window.Console.Type(key));
         await window.WaitFor("cli.ripgrep");
@@ -210,9 +210,6 @@ public sealed class ProfileSetupViewTests
             status.Select(status.Find("manual.login")!);
             window.Console.Type('r');
         });
-        await window.WaitFor("Run the reviewed checks?");
-        await window.WaitFor("Results stay in memory");
-        await XamlHost.Ui(() => window.Console.Type('y'));
         await window.WaitFor("Fleet snapshot unchanged");
         _machine.Files[fleet].Should().Be(original);
         await XamlHost.Ui(() =>
@@ -222,9 +219,6 @@ public sealed class ProfileSetupViewTests
             status.Find("manual.backup")!.Result.Should().BeNull();
             window.Console.Type('R');
         });
-        await window.WaitFor("Run the reviewed checks?");
-        await window.WaitFor("Update the fleet snapshot");
-        await XamlHost.Ui(() => window.Console.Type('y'));
         await window.WaitFor("Fleet snapshot up to date");
         (await FleetFile.LoadAsync(_machine, _source)).State!.Results.Keys.Should().BeEquivalentTo("manual.login", "manual.backup");
         _machine.Calls.Should().BeEmpty();
@@ -236,12 +230,15 @@ public sealed class ProfileSetupViewTests
     [DataRow("review")]
     public async Task Changing_the_reviewed_configuration_refuses_a_check(string change)
     {
+        var scripted = Yaml.Replace("home: {manual:", "home: {cli: [{id: git, setup-check: verify-git}], manual:", StringComparison.Ordinal);
+        ProfileGeneration.Write(ProfileGeneration.PlanEdit(_source, Yaml, scripted));
+        _machine.WithFile(_source + "/" + SpecLoader.FileName, scripted);
         var plan = await MachineAssignment.PlanAsync(_machine, _source, "personal");
         await MachineAssignment.SaveAsync(_machine, plan, plan.Review);
         await using var window = await XamlHost.Open(Open);
         await window.WaitFor("manual.login");
         await XamlHost.Ui(() => window.Console.Type('R'));
-        await window.WaitFor("Run the reviewed checks?");
+        await window.WaitFor("Run check commands or templates?");
         if (change == "yaml")
         {
             _machine.WithFile(_source + "/" + SpecLoader.FileName, Yaml + "\n# edited");

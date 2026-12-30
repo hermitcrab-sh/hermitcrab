@@ -146,7 +146,7 @@ public sealed partial class ShellViewModel
 
         if (!s.IsChecking)
         {
-            actions.Add(new("r", "Check it again", () => s.CheckAsync([item])));
+            actions.Add(new("r", s.IsEditingComposition ? "Check item" : "Check it again", () => s.CheckAsync([item])));
         }
 
         // o: the project's own site; i: its package manager's page, when that's another page. A Homebrew package's

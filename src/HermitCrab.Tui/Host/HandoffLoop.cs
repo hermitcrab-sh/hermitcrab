@@ -1,4 +1,5 @@
 using HermitCrab.Engine.Setup;
+using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Tui.Host;
 
@@ -7,7 +8,8 @@ namespace HermitCrab.Tui.Host;
 /// open on Settings, whether to open the guide's save step (after signing in to GitHub from it), and the repo to put back in
 /// the welcome screen's clone field (after signing in to GitHub from there).</summary>
 public sealed record TuiStart(
-    string? Source, string? Lead = null, string? OfferRemove = null, string? ShowSpec = null, bool OpenSettings = false, bool OpenSave = false, string? CloneRepo = null);
+    string? Source, string? Lead = null, string? OfferRemove = null, string? ShowSpec = null, bool OpenSettings = false, bool OpenSave = false, string? CloneRepo = null,
+    ReviewedFixResult? FixResult = null);
 
 /// <summary>What the host runs in the plain terminal once the TUI child has exited, each returning what the TUI it starts
 /// again says first (HermitCrab.Cli's SetupCommand, UninstallCommand, UndoCommand, EditCommand and MiseCommand).</summary>
@@ -25,7 +27,7 @@ public interface IHandoffs
 
     Task<string> PrerequisitesAsync();
 
-    Task<string> FixAsync(HandoffFix fix);
+    Task<(string Lead, ReviewedFixResult? Result)> FixAsync(HandoffFix fix);
 
     /// <summary>Install the GitHub CLI if needed, and sign in with it; returns what the save step says first, or the
     /// welcome screen when <paramref name="forClone"/>.</summary>
@@ -118,7 +120,10 @@ public sealed class HandoffLoop(Func<TuiStart, string, Task<int>> runTui, IHando
                 return new TuiStart(source, await handoffs.InstallMiseAsync(mise), OpenSettings: true);
 
             case { Fix: { } fix }:
-                return new TuiStart(source, await handoffs.FixAsync(fix));
+            {
+                var (lead, result) = await handoffs.FixAsync(fix);
+                return new TuiStart(source, lead, FixResult: result);
+            }
 
             // Back to the save step it came from, which finds the account afresh.
             case { GitHubSignIn: true, CloneAfterSignIn: { } repo }:

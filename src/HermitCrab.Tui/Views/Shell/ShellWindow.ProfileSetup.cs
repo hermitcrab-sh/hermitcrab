@@ -3,7 +3,6 @@ using Avalonia.Threading;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
-using HermitCrab.Tui.Host;
 using HermitCrab.Tui.Views.Setup;
 using HermitCrab.Tui.Views.Spec;
 using HermitCrab.Ui.Setup;
@@ -95,7 +94,19 @@ public sealed partial class ShellWindow
                 host.Content = previous;
                 Dispatcher.UIThread.Post(() => focus?.Focus(), DispatcherPriority.Loaded);
             },
-            Apply = () => HandOver(new HandoffRequest(SetupSource: source, SetupReview: setup.Review)),
+            Apply = () =>
+            {
+                if (setup.Review is not { } review)
+                {
+                    return;
+                }
+                // The profile editor covers the entire shell and intercepts keys ahead of the pane.
+                _profile = profile;
+                _preview = null;
+                host.Content = null;
+                Redraw();
+                _ = RunGuardedAsync(() => RunSetupAsync(source, review));
+            },
             Report = async (message, results) =>
             {
                 await editor.RefreshMachineAsync();

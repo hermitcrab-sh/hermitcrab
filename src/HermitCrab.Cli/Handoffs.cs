@@ -2,6 +2,7 @@ using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Transport;
 using HermitCrab.Tui;
 using HermitCrab.Tui.Host;
+using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Cli;
 
@@ -67,11 +68,18 @@ internal sealed class Handoffs(ITransport transport, bool waitForEnter) : IHando
         return lead;
     }
 
-    public async Task<string> FixAsync(HandoffFix fix)
+    public async Task<(string Lead, ReviewedFixResult? Result)> FixAsync(HandoffFix fix)
     {
-        var (lead, done) = await FixCommand.RunForTuiAsync(transport, fix, waitForEnter);
+        ReviewedFixResult? result = null;
+        var (lead, done) = await FixCommand.RunForTuiAsync(transport, fix, waitForEnter, rows =>
+        {
+            if (fix.Review is { } review && fix.Items is [var id] && rows is [var row] && row.Id == id)
+            {
+                result = new(review, id, row.State, DateTimeOffset.UtcNow);
+            }
+        });
         ExitCode = done ? 0 : 1;
-        return lead;
+        return (lead, result);
     }
 
     public async Task<string> SetUpOnePasswordAsync(string? source, string? profile)

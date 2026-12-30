@@ -1,10 +1,13 @@
 using HermitCrab.Engine;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 
 namespace HermitCrab.Ui.Status;
+
+public sealed record ReviewedFixResult(string Review, string Id, ItemState State, DateTimeOffset At);
 
 public sealed partial class StatusViewModel
 {
@@ -20,17 +23,15 @@ public sealed partial class StatusViewModel
             throw new InvalidOperationException("Save or reload the configuration before checking.");
         }
 
-        var load = await Engine.Workspace.LoadAsync(context.Transport, source, ct, allowComposition: true);
-        if (load.Workspace is not { Composition: { Active: true } active } runtime)
-        {
-            throw new InvalidOperationException(load.Diagnostics.FirstOrDefault()?.Message ?? "Review the active selection first.");
-        }
-
+        // Never fall through to legacy native discovery if the source changes between reads.
+        var assignment = await MachineAssignment.PlanAsync(context.Transport, source, ct: ct);
+        var active = await ProfileProvisioning.ReviewAsync(context.Transport, assignment, ct);
+        var runtime = await active.LoadAsync(ct);
         if (!MatchesPreview(Workspace, runtime) || review is not null && active.Review != review)
         {
             throw new InvalidOperationException("The active configuration differs from this preview. Review the selection again.");
         }
-        await runtime.SetDisabledBackendsAsync(context.DisabledBackends, ct);
+        await runtime.SetDisabledBackendsAsync(Workspace.Context.DisabledBackends, ct);
         return runtime;
     }
 
@@ -72,44 +73,160 @@ public sealed partial class StatusViewModel
         return items.All(item => byItem[item].Count() == 1);
     }
 
-    internal async Task CheckReviewedAsync(IReadOnlyList<ItemViewModel> wanted, IReadOnlyList<string> ids,
-        bool record, string review, CancellationToken ct)
+    private DateTimeOffset? _checkedAt;
+
+    public async Task OpenCompositionAsync(bool check, string? returnedReview, CancellationToken ct,
+        ReviewedFixResult? fixResult = null)
     {
+        if (Workspace.CompositionIsFresh || Items.Count == 0)
+        {
+            return;
+        }
+
+        IsChecking = check;
+        try
+        {
+            var runtime = await LoadRuntimeAsync(returnedReview, ct);
+            ct.ThrowIfCancellationRequested();
+            if (!check && (IsChecking || _checkedAt is not null))
+            {
+                return; // An explicit check started while loading the last snapshot.
+            }
+            var selection = MatchingChecks(runtime, Items);
+            var fleet = runtime.Context.Fleet;
+            if (selection.CoversRuntime && fleet.CheckedAt is { } at &&
+                fleet.Results.Count == runtime.Items.Count && runtime.Items.All(i => fleet.Results.ContainsKey(i.Id)))
+            {
+                var previous = runtime.Items.Select(i =>
+                {
+                    var last = runtime.LastResult(i.Id)!.Value;
+                    return new ItemResult(i, last.State, $"Last checked {Ago(last.At)}.");
+                }).ToLookup(r => r.Item);
+                foreach (var item in Items)
+                {
+                    Apply(AggregateResults(item.Item, selection.ByKey[item.Id], previous));
+                }
+                _checkedAt = at;
+                OnPropertyChanged(nameof(CheckedAgo));
+            }
+            // Return only the reviewed row to memory. Its check may require consent to run again.
+            if (fixResult is { } fix && fix.Review == runtime.Composition!.Review && Enum.IsDefined(fix.State) &&
+                (_checkedAt is null || fix.At >= _checkedAt) &&
+                Items.FirstOrDefault(i => selection.ByKey[i.Id] is [var match] && match.Id == fix.Id &&
+                    CompleteMapping(i.Item, selection.ByKey[i.Id])) is { } fixedItem)
+            {
+                Apply(new ItemResult(fixedItem.Item, fix.State, $"Checked during fix {Ago(fix.At)}."));
+                _checkedAt = fix.At;
+                OnPropertyChanged(nameof(CheckedAgo));
+            }
+            if (!check)
+            {
+                return;
+            }
+
+            var safe = Items.Where(item => CompleteMapping(item.Item, selection.ByKey[item.Id]) &&
+                selection.ByKey[item.Id].All(runtime.Composition!.CanCheckWithoutReview)).ToList();
+            if (safe.Count != 0)
+            {
+                await RunChecksAsync(runtime, safe, MatchingChecks(runtime, safe), safe.Count == Items.Count, ct);
+            }
+            if (safe.Count < Items.Count)
+            {
+                Message = $"{safe.Count} of {Items.Count} items checked · R to check all · commands require approval";
+            }
+        }
+        finally
+        {
+            if (check)
+            {
+                IsChecking = false;
+            }
+        }
+    }
+
+    // Include source validation in the busy interval, both before and after consent.
+    private async Task WithCheckAsync(Func<Task> check)
+    {
+        if (IsChecking)
+        {
+            return;
+        }
         IsChecking = true;
         try
         {
-            var runtime = await LoadRuntimeAsync(review, ct);
-            var selection = MatchingChecks(runtime, wanted);
-            if (!selection.Items.Select(item => item.Id).SequenceEqual(ids))
-            {
-                throw new InvalidOperationException("The selected checks changed. Review them again.");
-            }
+            await check();
+        }
+        finally
+        {
+            IsChecking = false;
+        }
+    }
+
+    internal Task CheckReviewedAsync(IReadOnlyList<ItemViewModel> wanted, IReadOnlyList<string> ids,
+        bool record, string review, CancellationToken ct) => WithCheckAsync(async () =>
+    {
+        var runtime = await LoadRuntimeAsync(review, ct);
+        var selection = MatchingChecks(runtime, wanted);
+        if (!selection.Items.Select(item => item.Id).SequenceEqual(ids))
+        {
+            throw new InvalidOperationException("The selected checks changed. Review them again.");
+        }
+        await RunChecksAsync(runtime, wanted, selection, record, ct, approved: true);
+    });
+
+    internal async Task RunChecksAsync(Workspace runtime, IReadOnlyList<ItemViewModel> wanted,
+        CheckSelection selection, bool record, CancellationToken ct, bool approved = false)
+    {
+        var checking = wanted.Where(item => CompleteMapping(item.Item, selection.ByKey[item.Id])).ToList();
+        foreach (var item in checking)
+        {
+            item.IsBusy = true;
+        }
+        try
+        {
             var results = new List<ItemResult>();
-            await foreach (var result in runtime.CheckAsync(selection.Items, ct))
+            if (approved)
             {
-                results.Add(result);
+                await foreach (var result in runtime.CheckAsync(selection.Items, ct))
+                {
+                    results.Add(result);
+                }
+            }
+            else
+            {
+                results.AddRange(await runtime.CheckBuiltInsAsync(selection.Items, ct));
             }
 
+            ct.ThrowIfCancellationRequested();
+            var at = _clock.GetUtcNow();
             var complete = record && selection.CoversRuntime && CompleteResults(runtime.Items, results);
             if (complete)
             {
-                await runtime.RecordAsync(results, _clock.GetUtcNow(), ct);
+                await runtime.RecordAsync(results, at, ct);
             }
 
             var byItem = results.ToLookup(r => r.Item);
-            foreach (var item in wanted)
+            foreach (var item in checking)
             {
                 var result = AggregateResults(item.Item, selection.ByKey[item.Id], byItem);
                 Apply(result);
                 Log.Append($"{item.Id} · {result.State.Label()} · {result.Summary}");
             }
+            if (results.Count > 0)
+            {
+                _checkedAt = at;
+                OnPropertyChanged(nameof(CheckedAgo));
+            }
             Message = complete
-                ? $"{results.Count} checked · Fleet snapshot up to date · L for details"
-                : $"{results.Count} results · Memory only · Fleet snapshot unchanged · L for details";
+                ? $"{checking.Count} checked · Fleet snapshot up to date · L for details"
+                : $"{checking.Count} checked · Memory only · Fleet snapshot unchanged · L for details";
         }
         finally
         {
-            IsChecking = false;
+            foreach (var item in checking)
+            {
+                item.IsBusy = false;
+            }
         }
     }
 

@@ -12,6 +12,31 @@ internal sealed class ProfileStage(ITransport transport, TargetInfo target, stri
     private readonly Dictionary<string, string> _texts = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _assets = new(StringComparer.OrdinalIgnoreCase);
 
+    // chezmoi status can evaluate templates anywhere in its source, even with --exclude=scripts.
+    // Built-in checks get generated package lists and plain assets only.
+    internal bool HasTemplates => _assets.Keys.Any(path => path.EndsWith(".tmpl", StringComparison.OrdinalIgnoreCase));
+
+    internal ProfileStage ForBuiltIns()
+    {
+        var stage = new ProfileStage(transport, target, source);
+        foreach (var (path, text) in _texts)
+        {
+            if (path == ".chezmoiignore" || Path.GetFileName(path) is Workspace.BrewfileName or Workspace.WingetConfigurationName)
+            {
+                stage.AddText(path, text);
+            }
+        }
+        foreach (var (path, digest) in _assets)
+        {
+            if (!path.StartsWith(".hermitcrab/", StringComparison.OrdinalIgnoreCase) &&
+                !path.EndsWith(".tmpl", StringComparison.OrdinalIgnoreCase))
+            {
+                stage._assets.Add(path, digest);
+            }
+        }
+        return stage;
+    }
+
     internal void AddText(string relative, string text)
     {
         Validate(relative);
