@@ -1,9 +1,21 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using HermitCrab.Engine.Spec;
+using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Ui.Spec;
+
+/// <summary>The Files view can also run without a machine workspace, over a single configuration snapshot.</summary>
+public interface ISpecHost : System.ComponentModel.INotifyPropertyChanged
+{
+    SpecViewModel Spec { get; }
+    LayoutMode Layout { get; }
+    int Columns { get; }
+    int Rows { get; }
+    ShellView View { get; }
+    Overlay Overlay { get; }
+}
 
 /// <summary>The Spec view's two panes, numbered as their titles are: <c>[1] Files</c>, <c>[2] Brewfile</c>.</summary>
 public enum SpecPane
@@ -136,8 +148,28 @@ public sealed record SpecLine(int Number, string Text, bool IsItem, bool IsChang
 /// <para>Read again each time the view opens, so it shows the repo as it is, and on <c>r</c>. Opening it shows the file
 /// that holds the Status selection, at its lines.</para>
 /// </summary>
-public sealed partial class SpecViewModel(StatusViewModel status) : ObservableObject
+public sealed partial class SpecViewModel : ObservableObject
 {
+    private readonly StatusViewModel? _status;
+
+    public SpecViewModel(StatusViewModel status)
+    {
+        _status = status;
+        SourceDisplay = status.SourceDisplay;
+    }
+
+    internal SpecViewModel(string source, string yaml)
+    {
+        SourceDisplay = source;
+        _texts[SpecLoader.FileName] = Engine.Processes.ToolText.Printable(yaml);
+        Sync([new SpecFile(SpecFileGroup.Spec, SpecLoader.FileName, true, "configuration")]);
+        Selected = FirstFile();
+    }
+
+    public string SourceDisplay { get; }
+
+    public bool IsSnapshot => _status is null;
+
     /// <summary>A file's tag, and the filter's name, for what every machine has: one short word, so a tag leaves the
     /// wide tree's 40 columns to the file names.</summary>
     public const string Shared = "shared";
@@ -213,7 +245,7 @@ public sealed partial class SpecViewModel(StatusViewModel status) : ObservableOb
     public bool HasProfiles => Profiles.Count > 0;
 
     /// <summary>This machine's profile, which its tags and the filter mark.</summary>
-    public string? MachineProfile => status.Profile;
+    public string? MachineProfile => _status?.Profile;
 
     /// <summary>The filter in words: <c>all</c>, <c>shared</c>, <c>work</c>, <c>work (this machine)</c>.</summary>
     public string FilterLabel => Filter switch
@@ -235,7 +267,7 @@ public sealed partial class SpecViewModel(StatusViewModel status) : ObservableOb
     public string? SelectedPath => Selected?.File?.Path;
 
     /// <summary>Where the file on show is on this machine.</summary>
-    public string? SelectedFullPath => SelectedPath is { } path ? SpecFiles.FullPath(status.Workspace.Context, path) : null;
+    public string? SelectedFullPath => _status is not null && SelectedPath is { } path ? SpecFiles.FullPath(_status.Workspace.Context, path) : null;
 
     /// <summary>The file a load chooses first (the editor hands back to it); null for the Status selection's.</summary>
     public string? Prefer { get; set; }
@@ -247,6 +279,11 @@ public sealed partial class SpecViewModel(StatusViewModel status) : ObservableOb
     /// <c>hermitcrab.yaml</c>).</summary>
     public async Task LoadAsync(CancellationToken ct = default)
     {
+        if (_status is not { } status)
+        {
+            return;
+        }
+
         IsLoading = true;
         try
         {
@@ -410,6 +447,11 @@ public sealed partial class SpecViewModel(StatusViewModel status) : ObservableOb
 
     private string CaptionOf(SpecFile file)
     {
+        if (IsSnapshot)
+        {
+            return "configuration · read only";
+        }
+
         var change = ChangeOf(file.Path);
         var changed = Lines.Count(l => l.IsChanged) + Lines.Sum(l => l.RemovedBefore);
         return $"{(file.Applies ? "applies here" : "not for this machine")} · {file.For}" + change switch
@@ -466,7 +508,7 @@ public sealed partial class SpecViewModel(StatusViewModel status) : ObservableOb
                     node.Children.Move(node.Children.IndexOf(existing), j);
                 }
 
-                existing.Mark = Mark(groupFiles[j]);
+                existing.Mark = IsSnapshot ? "" : Mark(groupFiles[j]);
                 existing.Tag = group == SpecFileGroup.Machines ? "" : TagOf(groupFiles[j].Profiles);
                 existing.IsMine = IsMineOf(groupFiles[j].Profiles);
             }
@@ -488,7 +530,7 @@ public sealed partial class SpecViewModel(StatusViewModel status) : ObservableOb
     // setting's script.
     private async Task<SpecNode?> HoldingSelectionAsync(CancellationToken ct)
     {
-        if (status.SelectedItem is not { } item)
+        if (_status?.SelectedItem is not { } item)
         {
             return null;
         }
@@ -507,7 +549,7 @@ public sealed partial class SpecViewModel(StatusViewModel status) : ObservableOb
 
     private async Task<string?> TextAsync(SpecFile file, CancellationToken ct)
     {
-        if (!_texts.TryGetValue(file.Path, out var text))
+        if (!_texts.TryGetValue(file.Path, out var text) && _status is { } status)
         {
             text = await status.Workspace.Context.Transport.ReadFileAsync(SpecFiles.FullPath(status.Workspace.Context, file.Path), ct);
             if (text is null)
@@ -531,7 +573,7 @@ public sealed partial class SpecViewModel(StatusViewModel status) : ObservableOb
             Caption = "";
             FirstItemLine = null;
             MarkedItem = null;
-            About = SpecNode.GroupAbout(node.Group);
+            About = IsSnapshot ? "hermitcrab.yaml · groups and profiles" : SpecNode.GroupAbout(node.Group);
             return;
         }
 
@@ -543,7 +585,7 @@ public sealed partial class SpecViewModel(StatusViewModel status) : ObservableOb
             rows = rows[..^1];   // the newline that ends the last line
         }
 
-        var changed = change is { } how && text is not null
+        var changed = change is { } how && text is not null && _status is { } status
             ? await SpecFiles.ChangedLinesAsync(status.Workspace.Context, file.Path, how, rows.Length, ct)
             : ChangedLines.None;
         if (version != _version)
@@ -551,7 +593,7 @@ public sealed partial class SpecViewModel(StatusViewModel status) : ObservableOb
             return;   // another file was chosen meanwhile
         }
 
-        var item = status.SelectedItem;
+        var item = _status?.SelectedItem;
         var mine = item is not null && text is not null ? SpecFiles.ItemLines(file, text, item.Item).ToHashSet() : [];
         ContentTitle = $"[2] {file.Path}";
         About = text is null ? $"{file.Path} isn't there any more; r reads the repo again." : rows.Length == 0 ? "This file is empty." : null;

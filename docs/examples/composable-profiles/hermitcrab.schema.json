@@ -1,0 +1,270 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "HermitCrab composable profiles",
+  "description": "Describe reusable groups and combine them into machine profiles for a read-only preview.",
+  "type": "object",
+  "required": ["groups", "profiles"],
+  "additionalProperties": false,
+  "properties": {
+    "groups": {
+      "description": "Name each reusable group here. Profiles refer to these names in includes.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/definitions/text" },
+      "additionalProperties": { "$ref": "#/definitions/group" },
+      "examples": [{ "base": { "apps": ["vscode", "chrome"], "cli": ["git"] } }]
+    },
+    "profiles": {
+      "description": "Name at least one profile. Use includes: [] to start with an empty profile.",
+      "minProperties": 1,
+      "type": "object",
+      "propertyNames": { "$ref": "#/definitions/text" },
+      "additionalProperties": { "$ref": "#/definitions/profile" },
+      "examples": [{ "lightweight": { "includes": ["base"], "excludes": ["apps.chrome"] } }]
+    }
+  },
+  "definitions": {
+    "text": { "type": "string", "pattern": "\\S" },
+    "profile": {
+      "type": "object",
+      "required": ["includes"],
+      "additionalProperties": false,
+      "properties": {
+        "includes": {
+          "description": "List group names from groups. Order does not resolve conflicts.",
+          "type": "array",
+          "items": { "$ref": "#/definitions/text" },
+          "examples": [["base", "development"]]
+        },
+        "excludes": {
+          "description": "Leave an item unmanaged across all included groups. Use section.id or settings.os.id. Keep dots in the ID.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^(toolchains\\.(node|python|dotnet|go|rust)|(apps|cli|fonts|dotfiles|folders|manual|wishes|settings\\.(windows|macos|linux))\\.\\S.*)$",
+            "examples": ["apps.chrome", "toolchains.node", "settings.windows.advertising-id", "dotfiles..gitconfig"]
+          }
+        },
+        "overrides": {
+          "description": "Choose values for this profile only, using the same sections as a group.",
+          "allOf": [{ "$ref": "#/definitions/group" }],
+          "examples": [{ "toolchains": { "node": { "via": "fnm", "versions": ["22"] } } }]
+        }
+      }
+    },
+    "group": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "apps": {
+          "description": "Application names to include.",
+          "type": "array",
+          "items": { "$ref": "#/definitions/text" },
+          "examples": [["vscode", "chrome"]]
+        },
+        "cli": {
+          "description": "Command-line tools to include.",
+          "type": "array",
+          "items": { "$ref": "#/definitions/text" },
+          "examples": [["git", "ripgrep", "jq"]]
+        },
+        "toolchains": {
+          "description": "List each runtime once. HC merges versions across groups using one installer. A profile override replaces the whole runtime.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "node": {
+              "description": "Use fnm or mise on any target. The official installer requires macOS.",
+              "allOf": [{ "$ref": "#/definitions/toolchain" }]
+            },
+            "python": {
+              "description": "Use mise on any target. Official Python requires Windows or macOS.",
+              "allOf": [{ "$ref": "#/definitions/managedOrOfficial" }]
+            },
+            "dotnet": {
+              "description": "Use major versions for WinGet. Official .NET supports side-by-side SDKs.",
+              "allOf": [{ "$ref": "#/definitions/managedOrOfficial" }]
+            },
+            "go": {
+              "description": "HC allows one effective official Go release line or exact version. Use mise for multiple versions.",
+              "allOf": [{ "$ref": "#/definitions/managedOrOfficial" }, { "$ref": "#/definitions/officialGo" }]
+            },
+            "rust": {
+              "description": "HC allows one effective official Rust version and requires stable on Windows. Use mise for multiple versions.",
+              "allOf": [{ "$ref": "#/definitions/managedOrOfficial" }]
+            }
+          },
+          "examples": [{
+            "node": { "via": "fnm", "versions": ["22", "24"], "default": "24" },
+            "python": { "via": "mise", "versions": ["3.13", "3.14"], "default": "3.14" },
+            "dotnet": { "via": "official", "versions": ["9", "10"] }
+          }]
+        },
+        "fonts": {
+          "description": "Select a font file or family directory directly under fonts/. Hidden names and deeper paths are invalid.",
+          "type": "array",
+          "items": { "type": "string", "pattern": "^fonts/[^./\\\\][^/\\\\]*$" },
+          "examples": [["fonts/JetBrains Mono"]]
+        },
+        "dotfiles": {
+          "description": "Destination paths relative to home. For example, .gitconfig selects dot_gitconfig in chezmoi.",
+          "type": "array",
+          "items": { "$ref": "#/definitions/text" },
+          "examples": [[".gitconfig"]]
+        },
+        "settings": {
+          "description": "Group settings by target OS. Use a scalar choice or reference custom scripts.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "windows": {
+              "description": "Settings for Windows only.",
+              "type": "object",
+              "propertyNames": { "$ref": "#/definitions/text" },
+              "properties": {
+                "show-file-extensions": {
+                  "description": "Set to true to show known file extensions in File Explorer.",
+                  "allOf": [{ "$ref": "#/definitions/setting" }],
+                  "examples": [true, false]
+                },
+                "advertising-id": {
+                  "description": "Set to false to disable the Windows advertising ID.",
+                  "allOf": [{ "$ref": "#/definitions/setting" }],
+                  "examples": [false, true]
+                }
+              },
+              "additionalProperties": { "$ref": "#/definitions/setting" }
+            },
+            "macos": {
+              "description": "Settings for macOS only.",
+              "type": "object",
+              "propertyNames": { "$ref": "#/definitions/text" },
+              "properties": {
+                "show-hidden-files": {
+                  "description": "Set to true to show hidden files in Finder.",
+                  "allOf": [{ "$ref": "#/definitions/setting" }],
+                  "examples": [true, false]
+                }
+              },
+              "additionalProperties": { "$ref": "#/definitions/setting" }
+            },
+            "linux": {
+              "description": "Settings for Linux only.",
+              "type": "object",
+              "propertyNames": { "$ref": "#/definitions/text" },
+              "additionalProperties": { "$ref": "#/definitions/setting" }
+            }
+          }
+        },
+        "folders": {
+          "description": "Map Windows known folder names to absolute destination paths.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "desktop": { "$ref": "#/definitions/folder" },
+            "documents": { "$ref": "#/definitions/folder" },
+            "downloads": { "$ref": "#/definitions/folder" },
+            "music": { "$ref": "#/definitions/folder" },
+            "pictures": { "$ref": "#/definitions/folder" },
+            "videos": { "$ref": "#/definitions/folder" },
+            "dropbox": {
+              "description": "Desired Dropbox path. Relocation is manual in Dropbox.",
+              "allOf": [{ "$ref": "#/definitions/folder" }]
+            }
+          },
+          "examples": [{ "documents": "C:\\Work\\Documents" }]
+        },
+        "manual": {
+          "description": "Map stable task IDs to instructions. Keep the ID when editing the wording.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/definitions/text" },
+          "additionalProperties": { "$ref": "#/definitions/text" },
+          "examples": [{ "vpn-login": "Sign in to the company VPN" }]
+        },
+        "wishes": {
+          "description": "Map stable IDs to outcomes you would like to automate later.",
+          "type": "object",
+          "propertyNames": { "$ref": "#/definitions/text" },
+          "additionalProperties": { "$ref": "#/definitions/text" },
+          "examples": [{ "vpn-automation": "Automate VPN setup" }]
+        }
+      }
+    },
+    "folder": {
+      "description": "Absolute Windows destination. Use single quotes to preserve backslashes.",
+      "type": "string",
+      "pattern": "^(?:[A-Za-z]:[\\\\/]|\\\\\\\\[^\\\\/\"<>|?*\\x00-\\x1F]+\\\\[^\\\\/\"<>|?*\\x00-\\x1F]+)[^\"<>|?*\\x00-\\x1F]*$",
+      "examples": ["C:\\Work\\Documents"]
+    },
+    "version": {
+      "description": "Use a string such as 3.14.1. Quote numeric versions like \"24\" or \"10\".",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+      "examples": ["24", "3.14", "10"]
+    },
+    "officialGo": {
+      "if": { "properties": { "via": { "const": "official" } } },
+      "then": {
+        "properties": {
+          "versions": { "items": { "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$" } }
+        }
+      }
+    },
+    "managedOrOfficial": {
+      "allOf": [{ "$ref": "#/definitions/toolchain" }],
+      "properties": { "via": { "enum": ["mise", "official"] } }
+    },
+    "toolchain": {
+      "type": "object",
+      "required": ["via", "versions"],
+      "additionalProperties": false,
+      "properties": {
+        "via": { "enum": ["fnm", "mise", "official"] },
+        "versions": {
+          "description": "One or more distinct version strings. Quote numeric versions.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/version" }
+        },
+        "default": {
+          "description": "For fnm or mise, name a version in this list. HC requires exactly one distinct default for multiple effective versions. A sole effective version is implicit.",
+          "allOf": [{ "$ref": "#/definitions/version" }]
+        }
+      },
+      "if": { "required": ["default"] },
+      "then": { "properties": { "via": { "enum": ["fnm", "mise"] } } }
+    },
+    "setting": {
+      "description": "Choose a value or reference custom scripts. Preview never runs the scripts.",
+      "oneOf": [
+        { "type": ["boolean", "number"] },
+        { "$ref": "#/definitions/text" },
+        {
+          "type": "object",
+          "required": ["check", "apply"],
+          "additionalProperties": false,
+          "properties": {
+            "check": {
+              "description": "Path to the check script. Keep HC setting scripts under .hermitcrab/settings/.",
+              "type": "string",
+              "pattern": "\\S",
+              "examples": [".hermitcrab/settings/check-company-dock.sh"]
+            },
+            "apply": {
+              "description": "Path to the script that would make the change. Preview never runs it.",
+              "type": "string",
+              "pattern": "\\S",
+              "examples": [".hermitcrab/settings/set-company-dock.sh"]
+            },
+            "note": {
+              "description": "Explain the purpose of the setting.",
+              "type": "string",
+              "pattern": "\\S",
+              "examples": ["Keep the support tools in the Dock"]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

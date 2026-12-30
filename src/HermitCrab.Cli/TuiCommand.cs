@@ -20,7 +20,7 @@ namespace HermitCrab.Cli;
 /// </summary>
 internal static class TuiCommand
 {
-    public static async Task<int> RunAsync(ITransport transport, string? source)
+    public static async Task<int> RunAsync(ITransport transport, string? source, bool composition)
     {
         // What library updates say in this process (setting up or fixing here) goes to stderr, but never while the child
         // has the terminal, and each sentence once, however often the sink comes back.
@@ -35,8 +35,12 @@ internal static class TuiCommand
                 }
             }
         };
-        LibraryUpdater.Shared?.Report(stderr);
-        await SetupCommand.BeforeTuiAsync(transport, source);
+        if (!composition)
+        {
+            LibraryUpdater.Shared?.Report(stderr);
+            await SetupCommand.BeforeTuiAsync(transport, source);
+        }
+
         var terminal = TerminalModes.Save();
         return await new HandoffLoop((start, requestFile) => RunChildAsync(start, requestFile, terminal, stderr), new Handoffs(transport, waitForEnter: true), Console.Error)
             .RunAsync(source);

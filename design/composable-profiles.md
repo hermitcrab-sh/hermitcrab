@@ -28,8 +28,8 @@ groups:
     apps: [docker]
     cli: [ripgrep, jq]
     toolchains:
-      node: { version: "24", via: fnm }
-      python: { version: "3.14", via: mise }
+      node: { via: fnm, versions: ["24"] }
+      python: { via: mise, versions: ["3.14"] }
     fonts: ["fonts/JetBrains Mono"]
     dotfiles: [.gitconfig]
     settings:
@@ -41,7 +41,7 @@ groups:
   dotnet:
     apps: [rider]
     toolchains:
-      dotnet: { version: "10", via: official }
+      dotnet: { via: official, versions: ["10"] }
 
   privacy:
     settings:
@@ -64,7 +64,7 @@ profiles:
     includes: [base, development, dotnet, privacy, work]
     overrides:
       toolchains:
-        node: { version: "22", via: fnm }
+        node: { via: fnm, versions: ["22"] }
   lightweight:
     includes: [base]
     excludes: [apps.chrome]
@@ -77,43 +77,54 @@ the plan leaves any existing installation alone.
 
 ### Side-by-side toolchains
 
-Each key under `toolchains` is an ID. A runtime name such as `node` implies that runtime.
-For other IDs, supply `runtime`. For example, a group can install two versions of Node together.
+Give each runtime one entry per group. Choose its installer with `via` and list the versions
+to install in `versions`. Use a list even for one version. Quote numeric versions so YAML keeps
+`"3.10"` distinct from `"3.1"`. Each list must contain at least one version and no duplicates.
 
 ```yaml
 toolchains:
-  node-22: { runtime: node, version: "22", via: fnm }
-  node-24: { runtime: node, version: "24", via: fnm, default: true }
+  node:
+    via: fnm
+    versions: ["22", "24"]
+    default: "24"
+  python:
+    via: mise
+    versions: ["3.13", "3.14"]
+    default: "3.14"
+  dotnet:
+    via: official
+    versions: ["9", "10"]
 ```
 
-Merge by ID across groups. Identical declarations share one entry and retain both origins.
-Different declarations for one ID conflict unless the profile excludes the ID or replaces its
-whole entry under `overrides.toolchains`.
+With **fnm** and **mise**, `default` names a version in the same list. A single effective
+version becomes the default automatically. For several versions, choose one explicitly.
+The order of versions never chooses the default.
 
-After OS filtering, exclusions and overrides, group the remaining IDs by runtime. Require one
-installer per runtime. For example, Node 22 via fnm and Node 24 via mise conflict even under
-different IDs. Show both IDs and their groups, and block generation until the user excludes
-one entry or changes the entries to use the same installer. A default cannot resolve this conflict.
-Reject duplicate versions under different IDs and combinations the installer cannot install together.
+**Combining groups.** Merge version lists for the same runtime and installer. Count a shared
+version once and keep every contributing group and source location. For example, one group
+can request Node 22 and another Node 24 with `default: "24"`. Together they install both
+and select 24. The implicit default for a single version applies only after combining groups.
+Groups may name the same default. If installers disagree, defaults disagree or a required
+default is missing, show the groups and their choices so the user can resolve the conflict.
 
-For Rust with `via: official`, allow at most one version per effective profile. The macOS and Linux
-installer sets the rustup default on each install, so accepting two versions would let install order
-decide which toolchain runs `cargo` and `rustc`. If two remain, report both IDs and their origins
-and block generation until the user selects one. On Windows, the official installer supports only
-`stable`.
+**Profile exceptions.** Use `excludes: [toolchains.node]` to leave all Node versions unmanaged.
+To keep just Node 22, use the **office** override above. An entry under `overrides.toolchains`
+replaces the entire inherited runtime, including its installer, versions and default.
+Apply these exceptions before checking the combined selection. Preview shows the original
+requests alongside the replacement.
 
-For fnm and mise, a sole version of a runtime is implicitly its default. With several versions of
-that runtime, require exactly one `default: true` across the effective entries. Missing or competing
-defaults block generation. Other installers reject the `default` field.
+**Installer rules**
 
-- **fnm** installs all selected versions, then sets the default once. Excluding
-  `toolchains.node-24` above makes Node 22 the default.
-- **mise** writes the default first in that runtime's global `[tools]` array, then the remaining
-  versions in stable ID order. For example, choosing Python 3.14 over 3.13 produces
-  `python = ["3.14", "3.13"]`. [mise uses the first version for the unversioned command](https://mise.jdx.dev/dev-tools/versions.html#multiple-versions-of-a-tool).
-
-For official .NET on Windows, specify the SDK major as a string. The sample's `"10"` selects
-`Microsoft.DotNet.SDK.10` in WinGet.
+- **fnm** installs the requested Node versions and sets the default once.
+- **mise** writes the default first in the runtime's global `[tools]` array, followed by the
+  other versions in deterministic order. The example produces `python = ["3.14", "3.13"]`.
+  [mise uses the first version for the unversioned command](https://mise.jdx.dev/dev-tools/versions.html#multiple-versions-of-a-tool).
+- **Official installers** reject `default`. Official Go accepts one release line such as
+  `"1.27"` or one exact version such as `"1.27.1"`. Official Rust accepts one version because
+  the macOS and Linux installers each set the rustup default. Windows supports only `stable`
+  for official Rust. Use mise for multiple Go or Rust versions.
+- For official .NET on Windows, list SDK majors as strings. The sample's `"10"` selects
+  `Microsoft.DotNet.SDK.10` in WinGet.
 
 ### Editor support
 
@@ -128,7 +139,7 @@ HC checks references to user-defined groups, conflicting choices and target-spec
 | In the editor | What the user chooses | What HC does |
 | --- | --- | --- |
 | Apps and CLI | A familiar name, or an explicit package manager and ID | Resolve the OS-specific package. For example, `vscode` maps to the Homebrew cask `visual-studio-code` or WinGet's `Microsoft.VisualStudioCode`. Preserve stages and setup instructions. |
-| Toolchains | Runtime, version, installer and default | Include the prerequisites and use the existing checks and installation order before numbered stages. |
+| Toolchains | Runtime, installer, versions and optional default | Include the prerequisites and use the existing checks and installation order before numbered stages. |
 | Settings | A library choice or a custom check and apply script | Resolve the choice to a pinned definition. Keep the existing drift checks, administrator approval and session restrictions. |
 | Dotfiles | A destination and its chezmoi source | Use the normal chezmoi mapping by default, so `.gitconfig` selects `dot_gitconfig`. Preview the rendered diff where possible. |
 | Fonts | A file or family directory under `fonts/` | Check the referenced files and install only selected fonts on supported systems. |
@@ -185,7 +196,7 @@ An administrator-only action still requires its own approval, even when the grou
    Report unknown names and missing assets at their source.
 2. Filter by OS, then expand aliases. Keep every contributing group and source location. Merge
    identical requests by what they control, such as a package ID, setting slot, destination path
-   or task ID. Merge toolchains by ID.
+   or task ID. Combine toolchain versions by runtime.
 3. Apply profile exclusions and overrides, then machine exceptions last. An exclusion stops managing
    the item even if several groups supply it. Reject an exclusion and an override of the same item
    at the same level. Keep machine exceptions local and visible in the preview.
@@ -240,6 +251,10 @@ beside each item. Reuse package search, the toolchain editor, the settings libra
 the existing item forms. Add and Edit target a group or an explicit exception. HC picks the output
 file. On narrow terminals, open the selected group in place of the group list and return with Esc.
 
+In **Toolchains**, show one row per runtime with its installer, versions and default. The editor
+offers a default picker populated from the selected versions for fnm and mise. Hide the picker
+for official installers. Preview shows which groups contributed to the runtime.
+
 ### Spec → Files
 
 Keep the file tree, line selection, syntax highlighting and change markers. Label configuration,
@@ -292,14 +307,14 @@ can explain every item. Ship group exchange separately.
 - Resolve the example on Windows and macOS and compare it with the outcomes above. Reorder groups
   and verify identical results and generated files.
 - Add a conflicting setting, choose a profile override, then confirm only the selected profile changes.
-- Combine Node 22 and 24 from separate groups. Check the sole default, missing and competing
-  defaults, and the result after excluding one version. Verify the Windows SDK ID from the sample.
+- Combine Node 22 and 24 from separate groups. Check repeated versions across groups, a shared
+  default, missing and competing defaults, and a default outside its list. Override Node with
+  just 22 and verify the implicit default. Exclude `toolchains.node` and verify both versions disappear.
 - Select Node through both fnm and mise. Verify the conflict names both origins and disappears
-  after excluding one entry. Select two Python versions through mise and verify that reversing
-  group order keeps the chosen default first. Reject zero or two explicit defaults for that pair.
-- Combine official Rust `stable` and `"1.80"` from separate groups on macOS and Linux. Expect
-  the same conflict in either group order. Exclude one ID and verify the remaining version is
-  the sole rustup default.
+  after a profile override. Reverse the order of groups and Python versions and verify mise still
+  selects the explicit default. Verify the Windows SDK ID from the sample.
+- Combine two official Go or Rust versions across groups. Expect the same conflict in either
+  group order. Override the runtime with one supported version and verify the conflict clears.
 - Change the local settings library and regenerate from the same YAML and lock on another machine.
   Expect identical checks and scripts. Remove a pin and verify generation waits for review.
 - Manage `scripts/backup.sh` in two profiles and select the Dock setting in just one. Both receive

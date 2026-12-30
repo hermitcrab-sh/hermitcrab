@@ -1,0 +1,62 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:sp="clr-namespace:HermitCrab.Ui.Spec;assembly=HermitCrab.Ui"
+             xmlns:v="clr-namespace:HermitCrab.Tui.Views.Spec"
+             xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
+             x:Class="HermitCrab.Tui.Views.Spec.ProfilePreviewView"
+             x:DataType="sp:ProfilePreviewViewModel">
+  <UserControl.Styles>
+    <Style Selector="TextBlock.heading">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.Accent200}" />
+    </Style>
+    <Style Selector="TextBlock.diagnostic">
+      <Setter Property="Foreground" Value="{DynamicResource Hc.DriftedFg}" />
+    </Style>
+  </UserControl.Styles>
+  <Grid RowDefinitions="1,1,1,*,1,1">
+    <DockPanel>
+      <TabStrip Name="Views" DockPanel.Dock="Right">
+        <TabStripItem Content=" Status " />
+        <TabStripItem Content=" Spec " />
+        <TabStripItem Content=" Log " />
+        <TabStripItem Content=" Settings " />
+      </TabStrip>
+      <TextBlock Classes="muted" TextTrimming="CharacterEllipsis" Text="{Binding Machine, StringFormat=' Active · {0}'}" />
+    </DockPanel>
+    <TextBlock Name="Summary" Grid.Row="1" Margin="1,0" Classes="heading" TextTrimming="CharacterEllipsis" />
+    <TabStrip Name="Sections" Grid.Row="2">
+      <TabStripItem Content=" p Profiles " />
+      <TabStripItem Content=" g Groups " />
+      <TabStripItem Content=" f Files " />
+    </TabStrip>
+    <Grid Name="Body" Grid.Row="3" ColumnDefinitions="*,0,*">
+      <hc:Pane Name="Membership">
+        <DockPanel>
+          <TextBlock Name="Header" DockPanel.Dock="Top" Margin="1,0" Classes="heading" />
+          <ListBox Name="Groups">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="x:String">
+                <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" />
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </DockPanel>
+      </hc:Pane>
+      <hc:Pane Name="Details" Grid.Column="2">
+        <ScrollViewer Name="Scroller" Classes="pane" Theme="{DynamicResource HcPaneScroller}">
+          <ItemsControl Name="Lines" Margin="1,0">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="sp:PreviewLine">
+                <TextBlock Classes.heading="{Binding Heading}" Classes.diagnostic="{Binding Diagnostic}"
+                           Text="{Binding Text}" TextWrapping="Wrap" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </hc:Pane>
+    </Grid>
+    <v:SpecView Name="Files" Grid.Row="3" IsVisible="False" />
+    <TextBlock Name="Hints" Grid.Row="4" Classes="muted" Margin="1,0" TextTrimming="CharacterEllipsis" />
+    <TextBlock Grid.Row="5" Margin="1,0" Text="Read only · [ ] tabs · L diagnostics · q quit" TextTrimming="CharacterEllipsis" />
+  </Grid>
+</UserControl>

@@ -22,7 +22,7 @@ public sealed partial class SpecView : UserControl
     /// <summary>The wide layout's files column: room for the longest script names HermitCrab writes, less a few.</summary>
     public const int FilesWidth = 40;
 
-    private ShellViewModel? _shell;
+    private ISpecHost? _shell;
 
     public SpecView()
     {
@@ -44,7 +44,7 @@ public sealed partial class SpecView : UserControl
             Watch(_shell.Spec.Nodes, false);
         }
 
-        _shell = DataContext as ShellViewModel;
+        _shell = DataContext as ISpecHost;
         if (_shell is not null)
         {
             _shell.PropertyChanged += OnShellChanged;
@@ -129,7 +129,7 @@ public sealed partial class SpecView : UserControl
         var layout = shell.Layout;
         var files = shell.Spec.Focus == SpecPane.Files;
         FitCaption();
-        Legend.IsVisible = layout == LayoutMode.Wide;
+        Legend.IsVisible = layout == LayoutMode.Wide && !shell.Spec.IsSnapshot;
         FilesPane.IsVisible = layout != LayoutMode.Compact || files;
         FilePane.IsVisible = layout != LayoutMode.Compact || !files;
 
