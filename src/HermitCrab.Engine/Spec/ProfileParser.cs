@@ -162,7 +162,7 @@ internal sealed class ProfileParser
         return new Definition(includes, excludes, replacements);
     }
 
-    private List<Request> Entries(YamlNode node, string path)
+    internal List<Request> Entries(YamlNode node, string path)
     {
         var entries = new List<Request>();
         foreach (var (section, content, location) in Pairs(node, path))
@@ -170,6 +170,22 @@ internal sealed class ProfileParser
             if (!Sections.TryGetValue(section, out var kind))
             {
                 Error($"Unknown key `{section}` in `{path}`.", location);
+                continue;
+            }
+
+            if (kind == ItemKind.Package && content is YamlSequenceNode packages)
+            {
+                foreach (var package in packages)
+                {
+                    if (package is YamlMappingNode map)
+                    {
+                        Package(entries, section, map);
+                    }
+                    else if (Text(package, section) is { } name)
+                    {
+                        entries.Add(new($"{section}.{name}", kind, new TextChoice(name), At(package.Start)));
+                    }
+                }
                 continue;
             }
 
@@ -183,7 +199,7 @@ internal sealed class ProfileParser
                         continue;
                     }
 
-                    entries.Add(new($"{section}.{id}", kind, new(id), at));
+                    entries.Add(new($"{section}.{id}", kind, new TextChoice(id), at));
                 }
 
                 continue;
@@ -213,17 +229,66 @@ internal sealed class ProfileParser
                             continue;
                         }
 
-                        entries.Add(new(key, kind, new(text), at, TargetOs.Windows));
+                        entries.Add(new(key, kind, new TextChoice(text), at, TargetOs.Windows));
                     }
                     else
                     {
-                        entries.Add(new(key, kind, new(text), at));
+                        entries.Add(new(key, kind, new TextChoice(text), at));
                     }
                 }
             }
         }
 
         return entries;
+    }
+
+    private void Package(List<Request> entries, string section, YamlMappingNode map)
+    {
+        var fields = Fields(map, section, "id", "stage", "note", "os", "setup-check", "setup-launch", "setup-wait");
+        if (Required(fields, map, "id") is not { } node || Text(node, "id") is not { } id)
+        {
+            return;
+        }
+
+        string? Optional(string key) => fields.TryGetValue(key, out var value) ? Text(value, key) : null;
+        int? stage = null;
+        if (fields.TryGetValue("stage", out var number))
+        {
+            if (number is not YamlScalarNode scalar || !int.TryParse(scalar.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var value) || value < 1)
+            {
+                Error("Package stage must be a positive integer.", At(number.Start));
+                return;
+            }
+            stage = value;
+        }
+
+        TargetOs? platform = null;
+        if (Optional("os") is { } os)
+        {
+            if (!Platforms.TryGetValue(os, out var target))
+            {
+                Error($"Unknown package OS {os}.", At(fields["os"].Start));
+                return;
+            }
+            platform = target;
+        }
+
+        var wait = false;
+        if (fields.TryGetValue("setup-wait", out var flag) &&
+            (flag is not YamlScalarNode boolean || !bool.TryParse(boolean.Value, out wait)))
+        {
+            Error("setup-wait must be true or false.", At(flag.Start));
+            return;
+        }
+        var check = Optional("setup-check");
+        var launch = Optional("setup-launch");
+        if (check is null && (wait || launch is not null))
+        {
+            Error("setup-launch and setup-wait require setup-check.", At(map.Start));
+        }
+
+        entries.Add(new($"{section}.{id}", ItemKind.Package,
+            new PackageChoice(id, stage, Optional("note"), check, launch, wait), At(map.Start), platform));
     }
 
     private ToolchainChoice? Toolchain(string id, YamlNode node, SourceLocation location)

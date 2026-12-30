@@ -17,6 +17,7 @@ public sealed record ProfileEntry(
 {
     /// <summary>Group declarations in contributor order, followed by the profile override if present.</summary>
     public IReadOnlyList<SourceLocation> Locations { get; init; } = [];
+    public ProfileComposer.Choice? Choice { get; init; }
 }
 
 public sealed record ProfilePreview(
@@ -29,6 +30,7 @@ public sealed record ProfilePreview(
     /// <summary>Original declarations, before profile selection, OS filtering, exclusions or overrides.</summary>
     public IReadOnlyDictionary<string, IReadOnlyList<ProfileEntry>> GroupItems { get; init; } =
         new Dictionary<string, IReadOnlyList<ProfileEntry>>();
+    public IReadOnlyList<string> MachineExcludes { get; init; } = [];
 }
 
 /// <summary>Previews a composition entirely from its text, independently of machine state.</summary>
@@ -83,7 +85,15 @@ public static class ProfileComposer
         return false;
     }
 
-    public static ProfilePreview Preview(string yaml, string? profile, TargetOs os)
+    public static ProfilePreview Preview(string yaml, string? profile, TargetOs os) =>
+        Compose(yaml, profile, os, [], "");
+
+    public static ProfilePreview PreviewForMachine(string yaml, string profile, TargetOs os,
+        IReadOnlyList<string> excludes, string overrides) =>
+        Compose(yaml, profile, os, excludes, overrides);
+
+    private static ProfilePreview Compose(string yaml, string? profile, TargetOs os,
+        IReadOnlyList<string> excludes, string overrides)
     {
         var spec = new ProfileParser();
         spec.Parse(yaml);
@@ -94,7 +104,13 @@ public static class ProfileComposer
         {
             if (spec.Profiles.TryGetValue(selected, out var definition))
             {
-                items = Resolve(spec, selected, definition, os);
+                var local = new List<Request>();
+                if (!string.IsNullOrWhiteSpace(overrides) && ProfileParser.Root(overrides, spec.Diagnostics) is { } mapping)
+                {
+                    local = spec.Entries(mapping, "machine.overrides");
+                }
+
+                items = Resolve(spec, selected, definition, os, excludes, local);
             }
             else
             {
@@ -106,13 +122,16 @@ public static class ProfileComposer
         return new ProfilePreview(selected, profiles, [.. spec.Groups.Keys], items, spec.Diagnostics)
         {
             GroupItems = spec.Groups.ToDictionary(g => g.Key, g => Declarations(g.Key, g.Value), StringComparer.Ordinal),
+            MachineExcludes = [.. excludes],
         };
     }
 
     private static IReadOnlyList<ProfileEntry> Declarations(string group, List<Request> requests) =>
-        [.. requests.Select(r => new ProfileEntry(r.Key, r.Kind, r.Choice.Display, [group], null) { Locations = [r.Location] })];
+        [.. requests.Select(r => new ProfileEntry(r.Key, r.Kind, r.Choice.Display, [group], null)
+            { Locations = [r.Location], Choice = r.Choice })];
 
-    private static IReadOnlyList<ProfileEntry> Resolve(ProfileParser spec, string name, Definition profile, TargetOs os)
+    private static IReadOnlyList<ProfileEntry> Resolve(ProfileParser spec, string name, Definition profile, TargetOs os,
+        IReadOnlyList<string> excludes, List<Request> local)
     {
         var requests = profile.Includes.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
             .Where(spec.Groups.ContainsKey)
@@ -120,23 +139,47 @@ public static class ProfileComposer
             .Where(x => x.Item.AppliesTo(os))
             .ToLookup(x => x.Item.Key, StringComparer.Ordinal);
         var overrides = profile.Overrides.Where(r => r.AppliesTo(os)).ToLookup(r => r.Key, StringComparer.Ordinal);
-        var items = new List<ProfileEntry>();
-        foreach (var key in requests.Select(g => g.Key).Union(overrides.Select(g => g.Key)).Order(StringComparer.Ordinal))
+        var machine = local.Where(r => r.AppliesTo(os)).ToLookup(r => r.Key, StringComparer.Ordinal);
+        var known = requests.Select(g => g.Key).Union(overrides.Select(g => g.Key)).Order(StringComparer.Ordinal).ToList();
+        foreach (var key in excludes.Concat(local.Select(r => r.Key)).Distinct(StringComparer.Ordinal))
         {
-            var replacement = overrides[key].FirstOrDefault();
-            if (profile.Excludes.Contains(key))
+            if (!known.Contains(key, StringComparer.Ordinal))
             {
-                if (replacement is not null)
-                {
-                    spec.Error($"Profile `{name}` both excludes and overrides `{key}`.", replacement.Location);
-                }
+                spec.Diagnostics.Add(new(DiagnosticSeverity.Error, $"Unknown machine exception `{key}` for {name} on {os}.", null));
+            }
+        }
 
+        var items = new List<ProfileEntry>();
+        foreach (var key in known)
+        {
+            var inheritedOverride = overrides[key].FirstOrDefault();
+            var machineOverride = machine[key].FirstOrDefault();
+            if (profile.Excludes.Contains(key) && inheritedOverride is not null)
+            {
+                spec.Error($"Profile `{name}` both excludes and overrides `{key}`.", inheritedOverride.Location);
                 continue;
             }
 
-            var sources = requests[key].DistinctBy(x => x.Group, StringComparer.Ordinal).ToList();
+            if (excludes.Contains(key, StringComparer.Ordinal))
+            {
+                if (machineOverride is not null)
+                {
+                    spec.Error($"Machine both excludes and overrides `{key}`.", machineOverride.Location);
+                }
+                spec.Diagnostics.Add(new(DiagnosticSeverity.Warning, $"Only on this machine: excluded {key}.", null));
+                continue;
+            }
+
+            if (profile.Excludes.Contains(key) && machineOverride is null)
+            {
+                continue;
+            }
+
+            var replacement = machineOverride ?? inheritedOverride;
+            var sources = requests[key].DistinctBy(x => (x.Group, x.Item.Choice)).ToList();
             var effective = replacement ?? sources[0].Item;
-            var display = effective.Choice.Display;
+            var choice = effective.Choice;
+            var display = choice.Display;
             if (effective.Kind == ItemKind.Toolchain)
             {
                 if (ResolveToolchain(spec, name, key, sources, replacement, os) is not { } resolved)
@@ -144,7 +187,11 @@ public static class ProfileComposer
                     continue;
                 }
 
-                display = resolved;
+                var implicitDefault = resolved.Via != ToolchainInstaller.Official && resolved.Default is null;
+                display = implicitDefault ? $"{resolved.Display} (implicit default {resolved.Versions[0]})" : resolved.Display;
+                choice = implicitDefault
+                    ? new ToolchainChoice(resolved.Runtime, resolved.Via, resolved.Versions, resolved.Versions[0])
+                    : resolved;
             }
             else if (replacement is null && sources.Select(x => x.Item.Choice).Distinct().Skip(1).Any())
             {
@@ -157,19 +204,25 @@ public static class ProfileComposer
             string? explanation = null;
             if (replacement is not null)
             {
-                locations.Add(replacement.Location);
                 var inherited = string.Join(", ", sources.Select(x => $"{x.Group} = {x.Item.Choice.Display}"));
-                explanation = $"{name} sets {replacement.Choice.Display}" + (sources.Count == 0 ? "" : $" instead of {inherited}");
+                if (machineOverride is not null && inheritedOverride is not null)
+                {
+                    locations.Add(inheritedOverride.Location);
+                    inherited = $"{name} = {inheritedOverride.Choice.Display} ({inherited})";
+                }
+                locations.Add(replacement.Location);
+                var owner = machineOverride is null ? name : "Only on this machine";
+                explanation = $"{owner} sets {replacement.Choice.Display}" + (inherited.Length == 0 ? "" : $" instead of {inherited}");
             }
 
             items.Add(new ProfileEntry(key, effective.Kind, display,
-                [.. sources.Select(x => x.Group)], explanation) { Locations = locations });
+                [.. sources.Select(x => x.Group)], explanation) { Locations = locations, Choice = choice });
         }
 
         return items;
     }
 
-    private static string? ResolveToolchain(ProfileParser spec, string profile, string key,
+    private static ToolchainChoice? ResolveToolchain(ProfileParser spec, string profile, string key,
         List<(string Group, Request Item)> sources, Request? replacement, TargetOs os)
     {
         // Overrides replace the entire runtime, even when the inherited installers disagree.
@@ -179,7 +232,7 @@ public static class ProfileComposer
         var via = first.Via;
         var runtime = first.Runtime;
 
-        string? Conflict(string reason)
+        ToolchainChoice? Conflict(string reason)
         {
             var origins = string.Join(", ", effective.Select(x => $"{x.Group} ({x.Item.Location}) = {x.Item.Choice.Display}"));
             spec.Error($"{reason} for `{key}`: {origins}.", effective[0].Item.Location);
@@ -209,10 +262,7 @@ public static class ProfileComposer
             return Conflict($"Multiple versions via {RuntimeCatalog.ViaName(via)} require exactly one distinct `default`");
         }
 
-        var merged = new ToolchainChoice(runtime, via, versions, defaults.SingleOrDefault());
-        return via != ToolchainInstaller.Official && merged.Default is null
-            ? $"{merged.Display} (implicit default {versions[0]})"
-            : merged.Display;
+        return new(runtime, via, versions, defaults.SingleOrDefault());
     }
 
     internal sealed record Definition(IReadOnlyList<string> Includes, HashSet<string> Excludes, List<Request> Overrides);
@@ -222,17 +272,22 @@ public static class ProfileComposer
         public bool AppliesTo(TargetOs os) => (Os is null || Os == os) && (Kind != ItemKind.Font || RepoFonts.Oses.Contains(os));
     }
 
-    internal enum ScalarType { String, Boolean, Number, Null }
+    public enum ScalarType { String, Boolean, Number, Null }
 
     // Keep typed choices for equality. Arbitrary script names can contain the display separators.
-    internal record Choice(string Display);
+    public record Choice(string Display);
 
-    internal sealed record ToolchainChoice(Runtime Runtime, ToolchainInstaller Via, IReadOnlyList<string> Versions, string? Default)
+    public sealed record TextChoice(string Text) : Choice(Text);
+
+    public sealed record PackageChoice(string Id, int? Stage, string? Note, string? SetupCheck,
+        string? SetupLaunch, bool SetupWait) : Choice(Id + (Stage is null ? "" : $" (stage {Stage})"));
+
+    public sealed record ToolchainChoice(Runtime Runtime, ToolchainInstaller Via, IReadOnlyList<string> Versions, string? Default)
         : Choice($"{string.Join(", ", Versions)} via {RuntimeCatalog.ViaName(Via)}" + (Default is null ? "" : $" (default {Default})"));
 
-    internal sealed record CustomSetting(string Check, string Apply, string? Note)
+    public sealed record CustomSetting(string Check, string Apply, string? Note)
         : Choice($"check: {Check}, apply: {Apply}" + (Note is null ? "" : $", note: {Note}"));
 
-    internal sealed record SettingChoice(string Value, ScalarType Type)
+    public sealed record SettingChoice(string Value, ScalarType Type)
         : Choice(Type == ScalarType.String && ProfileParser.ScalarTypeOf(Value) != ScalarType.String ? $"\"{Value}\"" : Value);
 }
