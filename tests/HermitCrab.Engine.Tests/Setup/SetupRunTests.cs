@@ -519,6 +519,45 @@ public sealed class SetupRunTests
     }
 
     [TestMethod]
+    [DataRow(null, @"D:\custom", true)]
+    [DataRow(null, @"\\host\share\repo", true)]
+    [DataRow(@"\\host\share\repo", "//HOST/share/repo/", true)]
+    [DataRow("C:/Users/tester/src", @"c:\users\tester\src\", true)]
+    [DataRow(@"C:\first", @"D:\changed", false)]
+    [DataRow(@"\\host\share\first", @"\\host\share\changed", false)]
+    public async Task Setup_accepts_a_revealed_source_but_never_switches_between_confirmed_sources(
+        string? initial, string reported, bool accepted)
+    {
+        var first = initial is null ? CliRunner.LaunchFailure(new System.ComponentModel.Win32Exception(2), null) : Results.Ok(initial);
+        var lookups = 0;
+        var fake = WingetConfigureOff()
+            .WithFile(reported.TrimEnd('/', '\\').Replace('/', '\\') + @"\dot_gitconfig", "keep")
+            .Expect(c => c.Arguments.Contains("source-path"), _ => ++lookups == 1 ? first : Results.Ok(reported));
+        var host = new Host(mayAsk: false);
+        (await new SetupRun(fake, host).RunAsync(new SetupOptions(Yes: true))).Should().Be(SetupRun.NoRepo);
+        lookups.Should().Be(2);
+        host.Said.Should().Contain(line => line.StartsWith(accepted ? "There's no spec repo at" : "The chezmoi source changed", StringComparison.Ordinal));
+        fake.Calls.Should().NotContain(c => c.Arguments.Contains("apply") || c.Arguments.Contains("init"));
+        fake.Files.Values.Should().Equal("keep");
+    }
+
+    [TestMethod]
+    public async Task Setup_rechecks_a_newly_discovered_unc_composition_before_cloning_or_signing_in()
+    {
+        const string source = @"\\host\share\repo";
+        var lookups = 0;
+        var fake = WingetConfigureOff().WithFile(source + @"\hermitcrab.yaml", "apps: [vscode]")
+            .Expect(c => c.Arguments.Contains("source-path"), _ => ++lookups == 1
+                ? CliRunner.LaunchFailure(new System.ComponentModel.Win32Exception(2), null) : Results.Ok(source));
+        var host = new Host(mayAsk: false);
+        (await new SetupRun(fake, host).RunAsync(new SetupOptions(Repo: "octo/private", Yes: true))).Should().Be(SetupRun.NoRepo);
+        lookups.Should().Be(2);
+        host.Said.Should().Contain(line => line.Contains("Choose an absolute source directory", StringComparison.Ordinal));
+        fake.Calls.Should().NotContain(c => c.Arguments.Contains("init") || c.Arguments.Contains("apply") || c.Executable == "gh");
+        fake.Files.Values.Should().Equal("apps: [vscode]");
+    }
+
+    [TestMethod]
     public async Task Implicit_setup_lookup_failure_stops_before_clone_install_or_sign_in()
     {
         var fake = new FakeTransport().Expect(c => c.Arguments.Contains("source-path"), Results.Fail("unavailable"));

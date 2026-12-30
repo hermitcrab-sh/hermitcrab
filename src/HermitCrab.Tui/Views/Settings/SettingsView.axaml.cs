@@ -131,7 +131,9 @@ public sealed partial class SettingsView : UserControl
         Help.IsVisible = wide || helpHeight >= 3;
 
         var formWidth = wide ? shell.Columns - ScreenLayout.LeftWidth - 2 - right : shell.Columns;
-        Writes.Text = $"writes {Words.Fit(Words.Home(settings.Path), Math.Max(10, formWidth - 30))}";
+        Writes.Text = settings.SavesChanges
+            ? $"writes {Words.Fit(Words.Home(settings.Path), Math.Max(10, formWidth - 30))}"
+            : "changes won't be saved";
     }
 
     /// <summary>A blank line above the first row of a section after another, and above the text field (its label

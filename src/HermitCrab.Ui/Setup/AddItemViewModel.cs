@@ -405,7 +405,9 @@ public sealed partial class AddItemViewModel : ObservableObject
     private bool IsDropbox => ChosenFolder == WindowsFolders.Dropbox;
 
     /// <summary>What f does about the chosen folder: Windows' own it moves; Dropbox's only Dropbox does.</summary>
-    public string FolderHelp => IsDropbox
+    public string FolderHelp => IsComposition
+        ? IsDropbox ? "Only Dropbox can move its folder." : "S reviews this Windows folder location during setup."
+        : IsDropbox
         ? "Only Dropbox moves its folder: f says how, in the Dropbox app."
         : $"f moves {WindowsFolders.Display(ChosenFolder)} there; what's in the old folder stays where it is.";
 
@@ -1142,7 +1144,7 @@ public sealed partial class AddItemViewModel : ObservableObject
                 : IsPackage ? await AddPackageAsync(stage)
                 : IsToolchain && ChosenInstall is { } install
                 ? await _actions.AddToolchainAsync((string)Runtime.Value, Via(install), Version, Id, Note, install.Variant, IsFnm && FnmDefault)
-                : IsFolder ? await _actions.AddFolderAsync(ChosenFolder, FolderPath, ShowsId ? Id : "", ShowsNote ? Note : "")
+                : IsFolder ? await _actions.AddFolderAsync(ChosenFolder, FolderPath, IsComposition ? ChosenFolder : Id, ShowsNote ? Note : "")
                 : IsFont ? await _actions.AddFontAsync(FontPath, ShowsNote ? Note : "")
                 : IsComposition && !IsSetting ? await _actions.AddItemAsync(Kind.Kind, Id, Note, null)
                 : IsComposition && _tweak is { } choice

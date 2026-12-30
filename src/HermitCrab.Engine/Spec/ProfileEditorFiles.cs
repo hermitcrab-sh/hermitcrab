@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using HermitCrab.Engine.Folders;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Toolchains;
 using HermitCrab.Engine.Transport;
@@ -22,6 +23,19 @@ public sealed partial class ProfileEditor
         return await ReadYamlFileAsync(transport, folder + separator + SpecLoader.FileName, ct);
     }
 
+    // Accept ordinary UNC repositories for reading. Device namespaces and ambiguous path
+    // segments must never be treated as repositories, even when they contain legacy files.
+    internal static bool IsWindowsSourcePath(string path)
+    {
+        if (!WindowsFolders.IsValidPath(path))
+        {
+            return false;
+        }
+        var tail = path[(path.StartsWith(@"\\", StringComparison.Ordinal) ? 2 : 3)..].TrimEnd('\\');
+        return tail.Length == 0 || tail.Split('\\').All(part =>
+            part.Length > 0 && !part.Contains(':') && !part.EndsWith('.') && !part.EndsWith(' ') && !Reserved(part));
+    }
+
     // Legacy sources may live behind a linked directory or on a UNC share. Only a composition
     // or an empty editor destination needs the stricter directory checks before opening.
     public static async Task<(string? Yaml, bool Fresh)> InspectStartupAsync(ITransport transport, string source, TargetOs os,
@@ -35,9 +49,20 @@ public sealed partial class ProfileEditor
         }
 
         var path = folder + separator + SpecLoader.FileName;
-        if (openEditor && await transport.GetPathKindAsync(path, ct) != PathKind.File)
+        if (openEditor && await transport.GetPathKindAsync(path, ct) == PathKind.None)
         {
-            folder = await SafeFolderAsync(transport, source, separator, ct, allowMissing: true);
+            // A populated legacy repo can contain only a Brewfile or dotfiles. A missing, empty or
+            // git-only destination must pass the editor's stricter checks before its first read.
+            if (os == TargetOs.Windows ? !IsWindowsSourcePath(folder)
+                : !folder.StartsWith('/') || folder.Any(char.IsControl) || folder.Split('/').Any(part => part is "." or ".."))
+            {
+                throw new InvalidOperationException("Choose an absolute source directory without traversal.");
+            }
+            var entries = await transport.ListDirectoryAsync(folder, ct);
+            if (entries is null || entries.All(name => name == ".git"))
+            {
+                return (null, await IsFreshAsync(transport, source, ct));
+            }
         }
 
         var yaml = await ReadYamlFileAsync(transport, path, ct);
@@ -45,9 +70,10 @@ public sealed partial class ProfileEditor
         {
             await SafeFolderAsync(transport, folder, separator, ct);
         }
-        if (openEditor && yaml is null)
+        if (openEditor && yaml is null && await EmptyOrMissingAsync(transport, folder, ct))
         {
-            return (null, await IsFreshAsync(transport, source, ct));
+            await SafeFolderAsync(transport, source, separator, ct, allowMissing: true);
+            return (null, true);
         }
         return (yaml, false);
     }

@@ -365,7 +365,7 @@ public sealed partial class ShellWindow : Window
         ShellViewModel? created = null;
         var shell = created = new ShellViewModel(status, Close)
         {
-            Settings = new SettingsViewModel(_prefs.Current, _prefs.PreferencesPath, status,
+            Settings = new SettingsViewModel(_prefs, status,
                 ct => BackendProbe.ProbeAsync(transport, workspace.Context.Target, ct))
             {
                 // What's installed only: no op command that asks 1Password for access runs until ↵ on its row.
@@ -434,7 +434,7 @@ public sealed partial class ShellWindow : Window
         shell.Settings.MoveShared = shell.AskMoveSharedAsync;
         if (_prefs.LastLoadError is { } error)
         {
-            status.Message = $"Settings didn't load ({error.Message}); using the defaults.";
+            status.Message = $"Settings changes won't be saved. Using defaults ({error.Message}).";
         }
 
         Present(shell);

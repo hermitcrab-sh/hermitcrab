@@ -34,7 +34,10 @@ public sealed partial class Workspace
     }
 
     /// <summary>Fall back only if chezmoi is missing. An error cannot choose a new write destination.</summary>
-    public static async Task<string> DiscoverSourceAsync(ITransport transport, CancellationToken ct = default)
+    public static async Task<string> DiscoverSourceAsync(ITransport transport, CancellationToken ct = default) =>
+        (await LocateSourceAsync(transport, ct).ConfigureAwait(false)).Directory;
+
+    internal static async Task<(string Directory, bool Fallback)> LocateSourceAsync(ITransport transport, CancellationToken ct)
     {
         var target = await DescribeForEditingAsync(transport, ct).ConfigureAwait(false);
         var found = await RepoSetup.FindSourceAsync(transport, target, ct, requireMissing: true).ConfigureAwait(false);
@@ -45,15 +48,17 @@ public sealed partial class Workspace
             throw new IOException($"{BackendResults.FirstLine(found.Message("Cannot determine the chezmoi source."))} Pass --source DIR.");
         }
 
-        var root = missing ? target.HomeDirectory : found.Stdout.Trim();
-        var absolute = target.Os == TargetOs.Windows
-            ? root.Length >= 3 && char.IsAsciiLetter(root[0]) && root[1] == ':' && root[2] is '\\' or '/'
-            : root.StartsWith('/');
+        var root = missing ? target.HomeDirectory : found.Stdout.TrimEnd('\r', '\n');
+        if (target.Os == TargetOs.Windows)
+        {
+            root = root.Replace('/', '\\');
+        }
+        var absolute = target.Os == TargetOs.Windows ? ProfileEditor.IsWindowsSourcePath(root) : root.StartsWith('/');
         if (!absolute || root.Any(char.IsControl) || root.Replace('\\', '/').Split('/').Any(part => part is "." or ".."))
         {
             throw new IOException("Cannot determine a safe source directory. Pass --source DIR.");
         }
-        return missing ? BackendResults.Combine(root, ".local/share/chezmoi", target) : root;
+        return (missing ? BackendResults.Combine(root, ".local/share/chezmoi", target) : root, missing);
     }
 
     /// <summary>Project the supplied snapshot only. A null snapshot means the caller verified a fresh destination.</summary>

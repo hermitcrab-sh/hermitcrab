@@ -1,5 +1,6 @@
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Fix;
+using HermitCrab.Engine.Folders;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Transport;
@@ -106,10 +107,12 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
         }
 
         string inspected;
+        bool fallback;
         bool composition;
         try
         {
-            inspected = options.Source ?? await Workspace.DiscoverSourceAsync(transport, ct).ConfigureAwait(false);
+            (inspected, fallback) = options.Source is { } requested
+                ? (requested, false) : await Workspace.LocateSourceAsync(transport, ct).ConfigureAwait(false);
             composition = await IsComposedAsync(inspected, ct).ConfigureAwait(false);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException
@@ -125,20 +128,49 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
         }
 
         if (!await PrerequisitesAsync(options.Yes, ct).ConfigureAwait(false)
-            || options.OnePassword && !await SetUpOnePasswordAsync(ct).ConfigureAwait(false))
+            || !fallback && options.OnePassword && !await SetUpOnePasswordAsync(ct).ConfigureAwait(false))
         {
             return Left;
         }
 
         var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
+        var source = inspected;
+        if (options.Source is null)
+        {
+            try
+            {
+                var located = await Workspace.LocateSourceAsync(transport, ct).ConfigureAwait(false);
+                var same = target.Os == TargetOs.Windows
+                    ? WindowsFolders.SamePath(inspected, located.Directory)
+                    : inspected.TrimEnd('/') == located.Directory.TrimEnd('/');
+                if (located.Fallback || !fallback && !same)
+                {
+                    host.Say("The chezmoi source changed or is unavailable. Pass --source DIR.");
+                    return NoRepo;
+                }
+
+                // A newly installed chezmoi can reveal a configured source other than the guessed default.
+                source = located.Directory;
+                composition = await IsComposedAsync(source, ct).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException
+                or ArgumentException or NotSupportedException)
+            {
+                host.Say(Processes.ToolText.Line($"Cannot open the setup source: {e.Message}"));
+                return NoRepo;
+            }
+            if (composition)
+            {
+                return await LoadMachineAsync(source, options, ct).ConfigureAwait(false);
+            }
+            if (fallback && options.OnePassword && !await SetUpOnePasswordAsync(ct).ConfigureAwait(false))
+            {
+                return Left;
+            }
+        }
+
         host.Say("");
         host.Say("== The spec repo");
-        var source = options.Source ?? await RepoSetup.SourceDirectoryAsync(transport, target, ct).ConfigureAwait(false);
-        if (source != inspected)
-        {
-            host.Say("The chezmoi source changed or is unavailable. Pass --source DIR.");
-            return NoRepo;
-        }
 
         if (options.Repo is { } repo)
         {

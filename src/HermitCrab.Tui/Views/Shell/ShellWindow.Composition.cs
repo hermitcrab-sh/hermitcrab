@@ -20,7 +20,7 @@ public sealed partial class ShellWindow
         _profile = status.Profile;
         var shell = new ShellViewModel(status, Close)
         {
-            Settings = new SettingsViewModel(_prefs!.Current, _prefs.PreferencesPath, status,
+            Settings = new SettingsViewModel(_prefs!, status,
                 _ => Task.FromResult<IReadOnlyList<BackendStatus>>([])),
             OpenProfiles = () => OpenProfilesAsync(workspace),
             OpenTasks = status.Items.Any(i => i.Kind is ItemKind.Manual or ItemKind.Wish)
@@ -59,7 +59,7 @@ public sealed partial class ShellWindow
         });
         shell.EditItem = item => shell.ChooseDestination(item, group =>
             EditAsync(new RepoActions(workspace) { EditGroup = group }, item));
-        status.Message = lead ?? (_prefs.LastLoadError is { } error ? $"Settings unavailable ({error.Message})."
+        status.Message = lead ?? (_prefs!.LastLoadError is { } error ? $"Settings changes won't be saved. Using defaults ({error.Message})."
             : status.Message ?? "Preview only · a add · ] Spec · R review checks");
         Present(shell);
         if (selected is not null && status.Find(selected) is { } same)

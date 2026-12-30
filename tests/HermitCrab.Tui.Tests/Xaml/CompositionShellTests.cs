@@ -137,6 +137,39 @@ public sealed class CompositionShellTests
     }
 
     [TestMethod]
+    public async Task Explicit_source_keeps_broken_preferences_and_never_claims_a_save()
+    {
+        var folder = Directory.CreateTempSubdirectory("hc-broken-prefs-");
+        try
+        {
+            var path = Path.Combine(folder.FullName, "preferences.json");
+            File.WriteAllText(path, "{");
+            var fake = new FakeTransport().WithFile(Spec, "apps: []");
+            await using (var window = await XamlHost.Open(() => new ShellWindow(fake, "/repo", Preferences(folder.FullName))))
+            {
+                await WaitForShell(window, s => s.Status.IsFlat, "flat status");
+                await Type(",");
+                await window.WaitFor("changes won't be saved");
+                var count = await XamlHost.Ui(() => ((ShellWindow)window.Window).Shell!.Settings!.Rows
+                    .TakeWhile(row => row.Label != "Spec repo").Count());
+                await Type(new string('j', count));
+                await window.WaitFor("┌─ Spec repo ─");
+                await Enter();
+                await XamlHost.Ui(() => window.Console.Paste("/another"));
+                await Enter();
+                await WaitForShell(window, s => s.Status.Message?.StartsWith("Spec repo not saved", StringComparison.Ordinal) == true,
+                    "unsaved source warning");
+            }
+            File.ReadAllText(path).Should().Be("{");
+            fake.Calls.Should().BeEmpty();
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [TestMethod]
     public async Task Ordinary_welcome_starts_empty_without_creating_a_directory_or_looping_back()
     {
         var fake = new FakeTransport().Expect(c => c.Arguments.Contains("source-path"), Results.Ok("/repo"));

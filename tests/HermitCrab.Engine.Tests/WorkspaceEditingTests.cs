@@ -115,6 +115,43 @@ public sealed class WorkspaceEditingTests
     }
 
     [TestMethod]
+    [DataRow(@"\\host\share\repo")]
+    [DataRow("//host/share/repo")]
+    public async Task Discovered_unc_paths_allow_populated_legacy_sources_only_in_the_editor(string reported)
+    {
+        const string source = @"\\host\share\repo";
+        var fake = new FakeTransport().WithFile(source + @"\Brewfile", "brew 'git'")
+            .Expect(c => c.Arguments.Contains("source-path"), Results.Ok(reported + "\r\n"));
+        fake.Target = fake.Target with { Os = TargetOs.Windows };
+        var directory = await Workspace.DiscoverSourceAsync(fake);
+        directory.Should().Be(source);
+        var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(fake, directory, TargetOs.Windows, true);
+        yaml.Should().BeNull();
+        fresh.Should().BeFalse();
+        fake.WithFile(source + @"\hermitcrab.yaml", "apps: [vscode]");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ProfileEditor.InspectStartupAsync(fake, directory, TargetOs.Windows, true));
+        fake.Calls.Should().ContainSingle();
+    }
+
+    [TestMethod]
+    [DataRow(@"\\host")]
+    [DataRow(@"\\host\share\..\other")]
+    [DataRow(@"\\host\share\\repo")]
+    [DataRow(@"\\host\share\NUL")]
+    [DataRow(@"\\?\UNC\host\share")]
+    [DataRow(@"\\.\pipe\name")]
+    [DataRow(@"\\host\share\file:stream")]
+    [DataRow("//host/share\n//other/share")]
+    public async Task Discovery_rejects_ambiguous_and_device_paths_on_windows(string path)
+    {
+        var fake = new FakeTransport().Expect(c => c.Arguments.Contains("source-path"), Results.Ok(path));
+        fake.Target = fake.Target with { Os = TargetOs.Windows };
+        await Assert.ThrowsAsync<IOException>(() => Workspace.DiscoverSourceAsync(fake));
+        fake.Calls.Should().ContainSingle();
+        fake.Files.Should().BeEmpty();
+    }
+
+    [TestMethod]
     public void Picker_round_trips_typed_values_and_refuses_ambiguous_matches()
     {
         const TargetOs os = TargetOs.Windows;

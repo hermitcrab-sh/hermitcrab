@@ -268,6 +268,30 @@ public sealed class AddItemCompositionTests
     }
 
     [TestMethod]
+    [DataRow("- vscode\n", null, null)]
+    [DataRow("profiles: {work: {apps: [vscode]}}\n", "work", null)]
+    [DataRow("groups: {dev: {apps: [vscode]}}\nprofiles: {work: {includes: [dev]}}\n", "work", "dev")]
+    public async Task Folder_form_submits_the_selected_name_without_an_id_field(string yaml, string? profile, string? group)
+    {
+        var transport = new FakeTransport().WithFile(File, yaml);
+        var added = new List<string?>();
+        var form = Add(await Load(transport, profile), ItemKind.Folder, added.Add, group);
+        form.ShowsId.Should().BeFalse();
+        form.Id.Should().BeEmpty();
+        form.Folder = form.Folders.Single(f => (string)f.Value == "documents");
+        form.FolderPath = @"C:\Data\Documents";
+        await form.AddAsync();
+        form.Problem.Should().BeNull();
+        added.Should().ContainSingle();
+        var editor = new ProfileEditor(transport.Files[File]);
+        var fields = profile is not null && group is null ? editor.DirectFields(profile) : editor.Fields(group ?? ProfileComposer.FlatGroup);
+        fields.Single(f => f.Key == "folders.documents").Value.Should().Be(form.FolderPath);
+        fields.Should().Contain(f => f.Key == "apps.vscode");
+        transport.Calls.Should().BeEmpty();
+        transport.Files.Should().ContainSingle();
+    }
+
+    [TestMethod]
     public async Task Composition_offers_repository_paths_and_library_choices_without_running_checks()
     {
         var transport = new FakeTransport().WithFile(File, "apps: []\n");

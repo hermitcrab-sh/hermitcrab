@@ -248,6 +248,25 @@ public sealed class ProfileEditorTests
     }
 
     [TestMethod]
+    [DataRow("/linked/repo", TargetOs.MacOS, "dot_zshrc")]
+    [DataRow(@"C:\linked\repo", TargetOs.Windows, "Brewfile")]
+    [DataRow(@"\\host\share\repo", TargetOs.Windows, "dot_gitconfig")]
+    public async Task Populated_legacy_sources_need_no_yaml_for_linked_parents_or_shares(string source, TargetOs os, string name)
+    {
+        var fake = new FakeTransport().WithFile(source + (os == TargetOs.Windows ? "\\" : "/") + name, "keep");
+        fake.Target = fake.Target with { Os = os };
+        if (!source.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            fake.WithLink(os == TargetOs.Windows ? @"C:\linked" : "/linked");
+        }
+        var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(fake, source, os, true);
+        yaml.Should().BeNull();
+        fresh.Should().BeFalse();
+        fake.Files.Values.Should().Equal("keep");
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
     [DataRow(TargetOs.MacOS, false)]
     [DataRow(TargetOs.MacOS, true)]
     [DataRow(TargetOs.Windows, false)]

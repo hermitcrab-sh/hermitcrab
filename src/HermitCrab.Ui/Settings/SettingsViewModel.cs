@@ -193,6 +193,14 @@ public sealed partial class SettingsViewModel : ObservableObject
     private readonly Func<CancellationToken, Task<IReadOnlyList<BackendStatus>>> _probe;
     private readonly ObservableCollection<SettingRow> _rows;
     private bool _probed;
+    private readonly PreferencesService<HermitCrabPreferences>? _service;
+
+    public SettingsViewModel(PreferencesService<HermitCrabPreferences> service, StatusViewModel status,
+        Func<CancellationToken, Task<IReadOnlyList<BackendStatus>>> probe)
+        : this(service.Current, service.PreferencesPath, status, probe) => _service = service;
+
+    // An external reload also detaches the model this form was bound to.
+    public bool SavesChanges => _service is null || _service.LastLoadError is null && ReferenceEquals(_prefs, _service.Current);
 
     /// <param name="prefs">The preferences being edited (the service's <c>Current</c>).</param>
     /// <param name="path">Where they're saved, for the screen's hint.</param>
@@ -353,7 +361,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             set(text);
             if (row.SavedMessage is { } saved)
             {
-                _status.Message = saved;
+                _status.Message = SavesChanges ? saved : "Spec repo not saved. Repair preferences and reopen HermitCrab.";
             }
         }
 
@@ -396,7 +404,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _status.Message = $"Saved, but the items couldn't be checked again: {ex.Message}";
+            _status.Message = SavesChanges
+                ? $"Saved, but the items couldn't be checked again: {ex.Message}"
+                : $"Preferences not saved. Couldn't check the items again: {ex.Message}";
         }
     }
 
