@@ -51,6 +51,7 @@ public sealed partial class ShellWindow : Window
 {
     private readonly ITransport? _transport;
     private string? _source;
+    private SourceDiscovery? _discovery;
     private bool _expectSpec;
     private bool? _composition;
     private string? _profile;
@@ -155,11 +156,13 @@ public sealed partial class ShellWindow : Window
         _prefs = prefs;
     }
 
-    internal ShellWindow(ITransport transport, string? source, Func<PreferencesService<HermitCrabPreferences>> loadPreferences, string? lead = null)
+    internal ShellWindow(ITransport transport, string? source, Func<PreferencesService<HermitCrabPreferences>> loadPreferences, string? lead = null,
+        SourceDiscovery? discovery = null)
         : this()
     {
         _transport = transport;
         _source = source;
+        _discovery = discovery;
         _loadPreferences = loadPreferences;
         _afterLoad = lead;
     }
@@ -209,8 +212,24 @@ public sealed partial class ShellWindow : Window
         {
             _prefs ??= _loadPreferences!();
             var target = await Workspace.DescribeForEditingAsync(_transport!);
-            var requested = _source ?? _prefs.Current.Status.SpecRepo;
-            var directory = requested ?? await Workspace.DiscoverSourceAsync(_transport!);
+            var initial = _discovery;
+            _discovery = null;
+            var (directory, discovery) = await SourceDiscovery.ResolveAsync(_transport!, _source, () =>
+            {
+                if (_prefs.LastLoadError is not null)
+                {
+                    _prefs.Load();
+                    if (_prefs.LastLoadError is { } problem)
+                    {
+                        throw new IOException($"Cannot read the saved source. Repair or restore {_prefs.PreferencesPath} before retrying. {problem.Message}", problem);
+                    }
+                }
+                return _prefs.Current.Status.SpecRepo;
+            }, initial);
+            if (directory is null)
+            {
+                throw new IOException(discovery?.Error ?? "Cannot determine the source.");
+            }
             var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(_transport!, directory, target.Os, openEditor: true);
             var composition = fresh || yaml is not null && ProfileComposer.IsComposition(yaml);
             if (_composition is { } previous && previous != composition)
@@ -232,7 +251,7 @@ public sealed partial class ShellWindow : Window
                     _afterLoad = $"Profile {Profiles.Printable(profile)} is no longer available. Showing the current preview.";
                 }
                 load = await Workspace.LoadForEditingAsync(_transport!, directory, yaml, _profile);
-                if (requested is not null || !fresh)
+                if (discovery is null || !fresh)
                 {
                     _source = directory;
                 }

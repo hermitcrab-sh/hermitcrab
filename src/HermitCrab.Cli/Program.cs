@@ -41,6 +41,8 @@ var sourceIndex = Array.IndexOf(args, "--source");
 var openEditor = args is [] or ["--source", _];
 var implicitEditor = args.Length == 0 && ((!Console.IsInputRedirected && !Console.IsOutputRedirected)
     || !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TuiHost.RequestVariable)));
+var discovery = implicitEditor && Environment.GetEnvironmentVariable(TuiHost.RequestVariable) is { Length: > 0 }
+    ? TuiHost.TakeDiscovery() : null;
 var implicitSetup = sourceIndex < 0 && args is ["setup", ..];
 if (sourceIndex >= 0 || implicitEditor || implicitSetup)
 {
@@ -53,31 +55,44 @@ if (sourceIndex >= 0 || implicitEditor || implicitSetup)
     }
     try
     {
-        if (directory is null)
-        {
-            directory = implicitSetup ? await Workspace.DiscoverSourceAsync(transport) : await TuiCommand.StartupSourceAsync(transport);
-        }
-        else
+        if (directory is not null)
         {
             directory = Path.GetFullPath(directory);
             args[sourceIndex + 1] = directory;
         }
-        var spec = Path.Combine(directory, SpecLoader.FileName);
-        var os = OperatingSystem.IsWindows() ? TargetOs.Windows : OperatingSystem.IsMacOS() ? TargetOs.MacOS : TargetOs.Linux;
-        var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(transport, directory, os, openEditor);
-        skipStartup = fresh || yaml is not null && ProfileComposer.IsComposition(yaml);
-        if (!skipStartup && yaml is not null && SpecLoader.Parse(yaml, spec) is { Spec: null } invalid)
+        else if (implicitSetup)
         {
-            // Keep the terminal's retry screen without running prerequisites on an invalid source.
+            directory = await Workspace.DiscoverSourceAsync(transport);
+        }
+        else
+        {
+            (directory, discovery) = await SourceDiscovery.ResolveAsync(transport, null, TuiCommand.SavedSource, discovery);
+        }
+
+        if (directory is null)
+        {
+            // Only the editor can retry failed default discovery. Setup must stop before prerequisites.
             skipStartup = true;
-            if (!openEditor || (Console.IsInputRedirected || Console.IsOutputRedirected) &&
-                string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TuiHost.RequestVariable)))
+        }
+        else
+        {
+            var spec = Path.Combine(directory, SpecLoader.FileName);
+            var os = OperatingSystem.IsWindows() ? TargetOs.Windows : OperatingSystem.IsMacOS() ? TargetOs.MacOS : TargetOs.Linux;
+            var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(transport, directory, os, openEditor);
+            skipStartup = fresh || yaml is not null && ProfileComposer.IsComposition(yaml);
+            if (!skipStartup && yaml is not null && SpecLoader.Parse(yaml, spec) is { Spec: null } invalid)
             {
-                foreach (var diagnostic in invalid.Diagnostics)
+                // Keep the terminal's retry screen without running prerequisites on an invalid source.
+                skipStartup = true;
+                if (!openEditor || (Console.IsInputRedirected || Console.IsOutputRedirected) &&
+                    string.IsNullOrEmpty(Environment.GetEnvironmentVariable(TuiHost.RequestVariable)))
                 {
-                    Console.Error.WriteLine(ToolText.Detail($"{spec}:{diagnostic}"));
+                    foreach (var diagnostic in invalid.Diagnostics)
+                    {
+                        Console.Error.WriteLine(ToolText.Detail($"{spec}:{diagnostic}"));
+                    }
+                    return 2;
                 }
-                return 2;
             }
         }
     }
@@ -126,11 +141,11 @@ async Task<int> DispatchAsync()
         // The TUI child this program starts for itself (TuiCommand): it runs the TUI and nothing else, and writes what it
         // closed for to the file the host named.
         case [] or ["--source", _] when Environment.GetEnvironmentVariable(TuiHost.RequestVariable) is { Length: > 0 } requestFile:
-            return TuiHost.RunChild(args is [_, var childSource] ? childSource : null, requestFile);
+            return TuiHost.RunChild(args is [_, var childSource] ? childSource : null, requestFile, discovery);
 
         // No command opens the TUI, but only in a terminal: piped or scripted, a full-screen app would sit waiting.
         case [] or ["--source", _] when !Console.IsInputRedirected && !Console.IsOutputRedirected:
-            return await TuiCommand.RunAsync(transport, args is [_, var source] ? source : null, skipStartup);
+            return await TuiCommand.RunAsync(transport, args is [_, var source] ? source : null, skipStartup, discovery);
 
         // What the TUI runs in its terminal pane: one handoff request, run as the host would run it (PaneCommand). Not for
         // people, so not in the usage.

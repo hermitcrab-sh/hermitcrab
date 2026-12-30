@@ -6,6 +6,7 @@ using System.Reflection;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
+using HermitCrab.Tui;
 using HermitCrab.Tui.Host;
 
 var fake = Assembly.Load("HermitCrab.Engine.Tests").GetType("HermitCrab.Engine.Tests.FakeTransport", true)!;
@@ -21,7 +22,32 @@ var prefs = Environment.GetEnvironmentVariable("HERMITCRAB_PREFS_DIR");
 var source = Directory.CreateTempSubdirectory("hc-handoffs-").FullName;
 try
 {
-    Environment.SetEnvironmentVariable("HERMITCRAB_PREFS_DIR", Path.Combine(source, "prefs"));
+    var folder = Directory.CreateDirectory(Path.Combine(source, "prefs")).FullName;
+    Environment.SetEnvironmentVariable("HERMITCRAB_PREFS_DIR", folder);
+    var savedSource = cli.GetType("HermitCrab.Cli.TuiCommand", true)!
+        .GetMethod("SavedSource", BindingFlags.Static | BindingFlags.NonPublic)!.CreateDelegate<Func<string?>>();
+    var path = Path.Combine(folder, "preferences.json");
+    File.WriteAllText(path, "{");
+    try
+    {
+        await SourceDiscovery.ResolveAsync(transport, null, savedSource, null);
+        throw new Exception("Malformed preferences must stop implicit startup before discovery.");
+    }
+    catch (IOException ex) when (ex.Message.Contains(path) && ex.Message.Contains("--source"))
+    {
+    }
+    var requested = await SourceDiscovery.ResolveAsync(transport, source, savedSource, null);
+    if (requested.Directory != source || File.ReadAllText(path) != "{")
+    {
+        throw new Exception("An explicit source must bypass unreadable preferences without rewriting them.");
+    }
+    File.WriteAllText(path, """{"status":{"specRepo":"/saved"}}""");
+    var saved = await SourceDiscovery.ResolveAsync(transport, null, savedSource, new SourceDiscovery("/other", null));
+    if (saved.Directory != "/saved" || saved.Discovery is not null)
+    {
+        throw new Exception("The repaired source preference must win over default discovery.");
+    }
+    Console.WriteLine("CLI source preference failure, explicit precedence and repair passed.");
     const string yaml = """
         groups: {tools: {cli: [git]}}
         profiles: {personal: {includes: [tools]}}

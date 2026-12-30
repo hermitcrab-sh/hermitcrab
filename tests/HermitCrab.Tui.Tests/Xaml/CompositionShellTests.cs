@@ -90,6 +90,53 @@ public sealed class CompositionShellTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Implicit_discovery_is_consumed_once_and_failure_waits_for_retry(bool failed)
+    {
+        var fake = new FakeTransport().Expect(c => c.Arguments.Contains("source-path"), Results.Ok("/repo"));
+        var result = failed ? new SourceDiscovery(null, "Lookup failed") : new SourceDiscovery("/repo", null);
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, null, () => Preferences(), discovery: result));
+        if (failed)
+        {
+            await window.WaitFor("Lookup failed");
+            fake.Calls.Should().BeEmpty();
+            fake.Files.Should().BeEmpty();
+            await Type("r");
+        }
+        await window.WaitFor("Start empty");
+        fake.Calls.Should().HaveCount(failed ? 1 : 0);
+        fake.Files.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Preferences_that_break_after_preflight_cannot_redirect_shell_retry_to_another_repository()
+    {
+        var folder = Directory.CreateTempSubdirectory("hc-pref-retry-");
+        try
+        {
+            var path = Path.Combine(folder.FullName, "preferences.json");
+            File.WriteAllText(path, "{");
+            var fake = new FakeTransport().WithFile(Spec, "apps: [vscode]\n");
+            await using var window = await XamlHost.Open(() => new ShellWindow(fake, null,
+                () => Preferences(folder.FullName), discovery: new SourceDiscovery("/other", null)));
+            await window.WaitFor("Cannot read the saved source");
+            File.Delete(path);
+            await Type("r");
+            (await window.Settled()).Find("Repair or restore").Should().NotBeNull();
+            File.WriteAllText(path, """{"status":{"specRepo":"/repo"}}""");
+            await Type("r");
+            await WaitForShell(window, s => s.Status.Find("apps.vscode") is not null, "saved source after repair");
+            fake.Calls.Should().BeEmpty();
+            fake.Files.Should().ContainSingle();
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [TestMethod]
     public async Task Ordinary_welcome_starts_empty_without_creating_a_directory_or_looping_back()
     {
         var fake = new FakeTransport().Expect(c => c.Arguments.Contains("source-path"), Results.Ok("/repo"));

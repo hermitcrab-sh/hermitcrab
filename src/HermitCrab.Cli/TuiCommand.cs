@@ -1,8 +1,6 @@
 using System.Diagnostics;
-using HermitCrab.Engine;
 using HermitCrab.Engine.Library.Updates;
 using HermitCrab.Engine.Processes;
-using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Transport;
 using HermitCrab.Tui;
 using HermitCrab.Tui.Host;
@@ -22,15 +20,21 @@ namespace HermitCrab.Cli;
 /// </summary>
 internal static class TuiCommand
 {
-    internal static async Task<string> StartupSourceAsync(ITransport transport)
+    internal static string? SavedSource()
     {
         var folder = PreferencesLocation.Resolve([], HermitCrabPreferences.AppFolder, HermitCrabPreferences.DirectoryVariable);
         using var service = new PreferencesService<HermitCrabPreferences>(folder, HermitCrabPreferences.JsonResolver, watch: false);
-        var saved = service.Peek()?.Status?.SpecRepo;
-        return string.IsNullOrWhiteSpace(saved) ? await Workspace.DiscoverSourceAsync(transport) : saved;
+        try
+        {
+            return service.Peek()?.Status?.SpecRepo;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            throw new IOException($"Cannot read the saved source. Repair or restore {service.PreferencesPath} or pass --source DIR. {ex.Message}", ex);
+        }
     }
 
-    public static async Task<int> RunAsync(ITransport transport, string? source, bool skipStartup)
+    public static async Task<int> RunAsync(ITransport transport, string? source, bool skipStartup, SourceDiscovery? discovery)
     {
         // What library updates say in this process (setting up or fixing here) goes to stderr, but never while the child
         // has the terminal, and each sentence once, however often the sink comes back.
@@ -52,13 +56,17 @@ internal static class TuiCommand
         }
 
         var terminal = TerminalModes.Save();
-        return await new HandoffLoop((start, requestFile) => RunChildAsync(start, requestFile, terminal, stderr), new Handoffs(transport, waitForEnter: true), Console.Error)
-            .RunAsync(source);
+        return await new HandoffLoop((start, requestFile) =>
+        {
+            var initial = discovery;
+            discovery = null;
+            return RunChildAsync(start, requestFile, terminal, stderr, initial);
+        }, new Handoffs(transport, waitForEnter: true), Console.Error).RunAsync(source);
     }
 
     /// <summary>This program again, as the TUI child, with the terminal. Run as <c>dotnet hermitcrab.dll</c>, the process
     /// is dotnet, which needs the assembly named again. However it ends, the terminal gets back the modes it had.</summary>
-    private static async Task<int> RunChildAsync(TuiStart start, string requestFile, TerminalModes terminal, Action<string> stderr)
+    private static async Task<int> RunChildAsync(TuiStart start, string requestFile, TerminalModes terminal, Action<string> stderr, SourceDiscovery? discovery)
     {
         var self = Environment.ProcessPath ?? "hermitcrab";
         string[] prefix = Path.GetFileNameWithoutExtension(self) == "dotnet" ? [Path.Combine(AppContext.BaseDirectory, "hermitcrab.dll")] : [];
@@ -67,7 +75,7 @@ internal static class TuiCommand
         try
         {
             var run = await CliRunner.RunInteractiveAsync(self, null, [.. prefix, .. source], timeout: Timeout.InfiniteTimeSpan,
-                env: TuiHost.ChildEnvironment(start, requestFile));
+                env: TuiHost.ChildEnvironment(start, requestFile, discovery));
             var code = run.ExitCode ?? 1;
             terminal.Restore(crashed: code != 0);
             return code;

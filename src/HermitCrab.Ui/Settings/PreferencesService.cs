@@ -335,6 +335,12 @@ public sealed class PreferencesService<T> : IDisposable
             {
                 SaveNow(next);
             }
+            else if (LastLoadError is not null)
+            {
+                // A deletion after a failed read is not evidence that no source was saved.
+                // Retain the failure through both watcher notifications and manual retries.
+                return;
+            }
 
             LastLoadError = error;
             _pending = null;

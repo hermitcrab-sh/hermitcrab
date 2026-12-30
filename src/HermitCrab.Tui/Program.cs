@@ -5,12 +5,42 @@ using Consolonia;
 using Consolonia.Themes;
 using HermitCrab.Tui.Host;
 using HermitCrab.Tui.Theming;
+using HermitCrab.Engine;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Transport;
 using HermitCrab.Ui.Settings;
 
 namespace HermitCrab.Tui;
+
+/// <summary>One implicit source lookup shared by the CLI and the first shell load.</summary>
+public sealed record SourceDiscovery(string? Directory, string? Error)
+{
+    public static async Task<(string? Directory, SourceDiscovery? Discovery)> ResolveAsync(
+        ITransport transport, string? source, Func<string?> savedSource, SourceDiscovery? initial)
+    {
+        // A preference read failure must never be mistaken for an absent preference.
+        var requested = source ?? savedSource();
+        if (!string.IsNullOrWhiteSpace(requested))
+        {
+            return (requested, null);
+        }
+        if (initial is not null)
+        {
+            return (initial.Directory, initial);
+        }
+
+        try
+        {
+            var directory = await Workspace.DiscoverSourceAsync(transport);
+            return (directory, new(directory, null));
+        }
+        catch (IOException ex)
+        {
+            return (null, new(null, ToolText.Line(ex.Message)));
+        }
+    }
+}
 
 /// <summary>Opens the TUI. <c>hermitcrab</c> with no command calls this.</summary>
 public static class TuiHost
@@ -92,12 +122,28 @@ public static class TuiHost
     /// Set, this process runs the TUI and nothing else (<see cref="RunChild"/>).</summary>
     public const string RequestVariable = "HERMITCRAB_TUI_REQUEST";
 
+    private const string DirectoryVariable = "HERMITCRAB_DISCOVERED_SOURCE";
+    private const string ErrorVariable = "HERMITCRAB_DISCOVERY_ERROR";
+    internal static SourceDiscovery? Discovery { get; private set; }
+
+    public static SourceDiscovery? TakeDiscovery() => TakeDiscovery(Take);
+
+    internal static SourceDiscovery? TakeDiscovery(Func<string, string?> take)
+    {
+        var directory = take(DirectoryVariable);
+        var error = take(ErrorVariable);
+        return !string.IsNullOrEmpty(error) ? new(null, error)
+            : !string.IsNullOrEmpty(directory) ? new(directory, null) : null;
+    }
+
     /// <summary>What the host adds to its own environment to start the TUI child with: how to start it, and where to write
     /// what it closed for.</summary>
-    public static Dictionary<string, string> ChildEnvironment(TuiStart start, string requestFile) =>
+    public static Dictionary<string, string> ChildEnvironment(TuiStart start, string requestFile, SourceDiscovery? discovery = null) =>
         new()
         {
             [RequestVariable] = requestFile,
+            [DirectoryVariable] = discovery?.Directory ?? "",
+            [ErrorVariable] = discovery?.Error ?? "",
             [LeadVariable] = start.Lead ?? "",
             [OfferRemoveVariable] = start.OfferRemove ?? "",
             [ShowSpecVariable] = start.ShowSpec ?? "",
@@ -110,8 +156,9 @@ public static class TuiHost
     /// <see cref="OfferRemoveVariable"/>, <see cref="ShowSpecVariable"/>, <see cref="OpenSettingsVariable"/>), then write
     /// what it closed for, if anything, to <paramref name="requestFile"/> and exit, taking Consolonia's threads with it.
     /// Returns the exit code.</summary>
-    public static int RunChild(string? source, string requestFile)
+    public static int RunChild(string? source, string requestFile, SourceDiscovery? discovery = null)
     {
+        Discovery = discovery;
         // Read once and taken out of the environment, so nothing the TUI starts sees them.
         var lead = Take(LeadVariable);
         var offerRemove = Take(OfferRemoveVariable);
@@ -126,13 +173,13 @@ public static class TuiHost
         }
 
         return code;
+    }
 
-        static string? Take(string name)
-        {
-            var value = Environment.GetEnvironmentVariable(name);
-            Environment.SetEnvironmentVariable(name, null);
-            return string.IsNullOrEmpty(value) ? null : value;
-        }
+    private static string? Take(string name)
+    {
+        var value = Environment.GetEnvironmentVariable(name);
+        Environment.SetEnvironmentVariable(name, null);
+        return string.IsNullOrEmpty(value) ? null : value;
     }
 
     /// <summary>Run the TUI in this terminal until the user quits. Returns the exit code. Only ever in the TUI child
@@ -196,7 +243,7 @@ internal sealed class TuiApp : Application
         ApplyLook(this);
         // Avalloy's place for an app's settings: the platform's config folder, unless HERMITCRAB_PREFS_DIR names
         // another (the test scripts use it, since that folder doesn't follow a throwaway HOME).
-        lifetime.MainWindow = new Views.Shell.ShellWindow(new LocalTransport(), TuiHost.Source, LoadPreferences, TuiHost.Lead);
+        lifetime.MainWindow = new Views.Shell.ShellWindow(new LocalTransport(), TuiHost.Source, LoadPreferences, TuiHost.Lead, TuiHost.Discovery);
         base.OnFrameworkInitializationCompleted();
 
         static PreferencesService<HermitCrabPreferences> LoadPreferences()
