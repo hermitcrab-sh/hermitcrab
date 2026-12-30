@@ -1252,6 +1252,29 @@ public sealed class SetupRunTests
     }
 
     [TestMethod]
+    public async Task A_newly_available_chezmoi_source_is_confirmed_before_the_requested_vault_check_and_clone()
+    {
+        var host = new Host(mayAsk: false);
+        var transport = NoRepoYet(host, signedIn: true, onePassword: true)
+            .Expect("/bin/sh", ["-c"], Results.Fail("app missing"))
+            .Expect("op", ["vault", "list"], Results.Ok());
+        var missing = CliRunner.LaunchFailure(new System.ComponentModel.Win32Exception(2), null);
+        // All candidates are missing during preflight. The prerequisite probe then finds chezmoi.
+        transport.Hold(c => c.Arguments.Contains("source-path"), _ => Task.FromResult(
+            transport.Calls.Any(c => c.Arguments is ["--version"]) ? Results.Ok("/configured") : missing));
+
+        await new SetupRun(transport, host).RunAsync(new SetupOptions(Repo: "octo/private", OnePassword: true));
+
+        var calls = transport.Calls.ToList();
+        var confirmed = calls.FindLastIndex(c => c.Arguments.Contains("source-path"));
+        confirmed.Should().BeGreaterThan(0);
+        var check = calls.Single(c => c.Executable == "op" && c.Arguments is ["vault", "list"]);
+        var clone = calls.Single(c => c.Arguments.Contains("init"));
+        clone.Arguments.Should().Contain("/configured");
+        calls.IndexOf(check).Should().BeGreaterThan(confirmed).And.BeLessThan(calls.IndexOf(clone));
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task An_explicit_check_accepts_working_access_without_login_or_installation(bool optedIn)

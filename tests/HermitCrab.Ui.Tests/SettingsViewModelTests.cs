@@ -150,6 +150,46 @@ public sealed class SettingsViewModelTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void Spec_repo_only_suggests_repair_when_the_reloaded_preferences_are_unreadable(bool broken)
+    {
+        var folder = Directory.CreateTempSubdirectory("hc-settings-reload-");
+        try
+        {
+            using var service = new PreferencesService<HermitCrabPreferences>(folder.FullName, HermitCrabPreferences.JsonResolver, watch: false);
+            service.OpenExisting();
+            var status = StatusRig.Build().Status;
+            var settings = new SettingsViewModel(service, status, _ => Task.FromResult(Found));
+            settings.Selected = settings.Rows.Single(r => r.Label == "Spec repo");
+            settings.Activate();
+            settings.Editing = "/draft";
+
+            var external = broken ? "{" : """{"status":{"specRepo":"/external"}}""";
+            File.WriteAllText(service.PreferencesPath, external);
+            service.Load();
+            settings.Commit();
+            service.FlushPending();
+
+            status.Message.Should().StartWith("Spec repo not saved.").And.ContainEquivalentOf("reopen");
+            if (broken)
+            {
+                status.Message.Should().Contain("Repair preferences");
+            }
+            else
+            {
+                status.Message.Should().Contain("Preferences changed on disk").And.NotContainEquivalentOf("repair");
+                service.Current.Status.SpecRepo.Should().Be("/external");
+            }
+            File.ReadAllText(service.PreferencesPath).Should().Be(external);
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [TestMethod]
     public void Preferences_round_trip_through_avalloys_preferences_json()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"hermitcrab-prefs-{Guid.NewGuid():N}");

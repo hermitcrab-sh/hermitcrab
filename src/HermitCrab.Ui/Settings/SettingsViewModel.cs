@@ -361,7 +361,9 @@ public sealed partial class SettingsViewModel : ObservableObject
             set(text);
             if (row.SavedMessage is { } saved)
             {
-                _status.Message = SavesChanges ? saved : "Spec repo not saved. Repair preferences and reopen HermitCrab.";
+                _status.Message = SavesChanges ? saved
+                    : _service?.LastLoadError is not null ? "Spec repo not saved. Repair preferences and reopen HermitCrab."
+                    : "Spec repo not saved. Preferences changed on disk. Reopen HermitCrab to load them.";
             }
         }
 
