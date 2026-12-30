@@ -43,9 +43,8 @@ done
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 home="$("$repo/tests/e2e/tui-fixture.sh")" || { echo "FAIL: fixture"; exit 1; }
-fixture_tmux() { tmux -S "$home/hc.sock" -f /dev/null "$@"; }
 session="hermitcrab-tui-screenshot-$$"
-trap 'fixture_tmux kill-session -t "$session" 2> /dev/null; rm -rf "$(dirname "$home")"' EXIT
+trap 'tmux kill-session -t "$session" 2> /dev/null; rm -rf "$(dirname "$home")"' EXIT
 
 if [ -n "${HERMITCRAB:-}" ]; then
   tui="'$HERMITCRAB'"
@@ -55,21 +54,23 @@ else
   tui="dotnet '$repo/src/HermitCrab.Cli/bin/Debug/net10.0/hermitcrab.dll'"
 fi
 
-fixture_tmux new-session -d -s "$session" -x "$cols" -y "$rows" \
-  "HOME='$home' HERMITCRAB_PREFS_DIR='$home/prefs' TERM=xterm-256color COLORTERM=truecolor $tui --source '$home/.local/share/chezmoi' 2> '$out/$name.stderr'; sleep 30"
+tmux new-session -d -s "$session" -x "$cols" -y "$rows" \
+  "HOME='$home' HERMITCRAB_PREFS_DIR='$home/prefs' TERM=xterm-256color COLORTERM=truecolor $tui 2> '$out/$name.stderr'; sleep 30"
+# Once loaded, the wide layout titles the Items pane with its count, and the narrow ones show the list's group
+# headers; then give the checks a moment to stream in.
 loaded=false
-for _ in $(seq 1 80); do fixture_tmux capture-pane -p -t "$session" | grep -qF "Preview · personal" && { loaded=true; break; }; sleep 0.25; done
+for _ in $(seq 1 80); do tmux capture-pane -p -t "$session" | grep -qE "\[3\] Items · |^ ▾ " && { loaded=true; break; }; sleep 0.25; done
 $loaded && sleep 4
 if $loaded && [ -n "${KEYS:-}" ]; then
   # shellcheck disable=SC2086 # one tmux key per word
-  fixture_tmux send-keys -t "$session" $KEYS
+  tmux send-keys -t "$session" $KEYS
   sleep 1
 fi
-fixture_tmux capture-pane -e -p -t "$session" > "$out/$name.ansi"
-fixture_tmux capture-pane -p -t "$session" > "$out/$name.txt"
-fixture_tmux send-keys -t "$session" q
+tmux capture-pane -e -p -t "$session" > "$out/$name.ansi"
+tmux capture-pane -p -t "$session" > "$out/$name.txt"
+tmux send-keys -t "$session" q
 sleep 1
-fixture_tmux kill-session -t "$session" 2> /dev/null
+tmux kill-session -t "$session" 2> /dev/null
 
 python3 -I "$repo/tests/e2e/ansi2html.py" "$out/$name.ansi" "$out/$name.html" "hermitcrab $name"
 # 13px/20px cells are about 7.8 wide, plus 8px padding each side.
@@ -79,7 +80,7 @@ rm -f "$out/$name.png"   # so a failed render can't pass on an earlier run's scr
   --screenshot="$out/$name.png" "file://$out/$name.html" > /dev/null 2>&1
 [ -s "$out/$name.stderr" ] || rm -f "$out/$name.stderr"
 if ! $loaded; then
-  echo "FAIL  $name: the profile never appeared $( [ -f "$out/$name.stderr" ] && echo "(see $out/$name.stderr)")"
+  echo "FAIL  $name: the Items pane never appeared $( [ -f "$out/$name.stderr" ] && echo "(see $out/$name.stderr)")"
   exit 1
 elif [ -f "$out/$name.png" ]; then
   echo "ok    $name → $out/$name.png"

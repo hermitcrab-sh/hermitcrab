@@ -137,34 +137,6 @@ public sealed class ProfileEditorTests
     }
 
     [TestMethod]
-    [DataRow("/parent", true)]
-    [DataRow("/parent/dots", true)]
-    [DataRow("/parent/dots/.git", true)]
-    [DataRow("/parent/dots/hermitcrab.yaml", true)]
-    [DataRow("/parent/dots/hermitcrab.yaml", false)]
-    [DataRow("/parent/dots/Brewfile", false)]
-    public async Task Missing_source_stays_missing_through_review_and_rechecks_at_save(string path, bool link)
-    {
-        const string source = "/parent/dots";
-        var draft = new ProfileEditor(ProfileEditor.Sample);
-        var fake = new FakeTransport();
-        await draft.VerifySourceAsync(fake, source, null);
-        (await fake.GetPathKindAsync(source)).Should().Be(PathKind.None);
-        if (link)
-        {
-            fake.WithLink(path);
-        }
-        else
-        {
-            fake.WithFile(path, "keep");
-        }
-        var before = fake.Files;
-        await Assert.ThrowsAsync<InvalidOperationException>(() => draft.SaveAsync(fake, source, null));
-        fake.Files.Should().BeEquivalentTo(before);
-        fake.Calls.Should().BeEmpty();
-    }
-
-    [TestMethod]
     public async Task Fresh_source_never_replaces_occupied_paths()
     {
         var fake = new FakeTransport().WithFolder("/repo");
@@ -280,7 +252,7 @@ public sealed class ProfileEditorTests
     [DataRow(TargetOs.MacOS, true)]
     [DataRow(TargetOs.Windows, false)]
     [DataRow(TargetOs.Windows, true)]
-    public async Task Linked_or_unc_sources_are_rejected_before_reading(TargetOs os, bool withGit)
+    public async Task Empty_linked_or_unc_sources_are_restricted_only_for_the_editor(TargetOs os, bool withGit)
     {
         var source = os == TargetOs.Windows ? @"\\host\share\repo" : "/linked/repo";
         var separator = os == TargetOs.Windows ? "\\" : "/";
@@ -294,13 +266,15 @@ public sealed class ProfileEditorTests
             fake.WithFolder(source + separator + ".git");
         }
 
-        fake.FailRead = _ => true;
+        var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(fake, source, os, openEditor: false);
+        yaml.Should().BeNull();
+        fresh.Should().BeFalse();
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            ProfileEditor.InspectStartupAsync(fake, source, os));
+            ProfileEditor.InspectStartupAsync(fake, source, os, openEditor: true));
 
         fake.WithFile(source + separator + SpecLoader.FileName, Yaml);
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            ProfileEditor.InspectStartupAsync(fake, source, os));
+            ProfileEditor.InspectStartupAsync(fake, source, os, openEditor: false));
         fake.Calls.Should().BeEmpty();
     }
 

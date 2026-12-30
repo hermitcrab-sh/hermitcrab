@@ -8,8 +8,8 @@ namespace HermitCrab.Engine.Tests.Catalog;
 [TestClass]
 public sealed class ToolchainCatalogTests
 {
-    private static ItemCatalogResult Build(SpecItem item, TargetOs os, params NativeSource[] sources) =>
-        ItemCatalog.Build(new MachineSpec([item]), sources, null, os);
+    private static ItemCatalogResult Build(string item, TargetOs os, params NativeSource[] sources) =>
+        ItemCatalog.Build(SpecLoader.Parse("items:\n" + item).Spec!, sources, null, os);
 
     private static readonly NativeSource Winget = new WingetConfiguration(
         [new("Microsoft.DotNet.SDK.10", "Microsoft.DotNet.SDK.10", null, new(4, 5)), new("Git.Git", "Git.Git", null, new(9, 5))], []).ToNativeSource();
@@ -17,7 +17,7 @@ public sealed class ToolchainCatalogTests
     [TestMethod]
     public void Through_mise_a_toolchain_stands_for_its_tools_entry_so_mise_checks_it_and_it_isnt_listed_twice()
     {
-        var result = Build(new SpecItem("node", ItemKind.Toolchain) { Runtime = "node", Via = ToolchainInstaller.Mise, Version = "24" },
+        var result = Build("  - id: node\n    kind: toolchain\n    runtime: node\n    via: mise\n    version: \"24\"\n",
             TargetOs.MacOS, MiseConfigParser.Parse("[tools]\nnode = \"24\"\npython = \"3.14\"\n"));
 
         result.Diagnostics.Should().BeEmpty();
@@ -30,7 +30,7 @@ public sealed class ToolchainCatalogTests
     [TestMethod]
     public void A_version_mises_config_doesnt_ask_for_is_warned_about_because_mise_installs_what_its_config_says()
     {
-        var result = Build(new SpecItem("node", ItemKind.Toolchain) { Runtime = "node", Via = ToolchainInstaller.Mise, Version = "24" },
+        var result = Build("  - id: node\n    kind: toolchain\n    runtime: node\n    via: mise\n    version: \"24\"\n",
             TargetOs.MacOS, MiseConfigParser.Parse("[tools]\nnode = \"22\"\n"));
 
         result.Diagnostics.Should().ContainSingle().Which.Message.Should().Be(
@@ -40,7 +40,7 @@ public sealed class ToolchainCatalogTests
     [TestMethod]
     public void Through_mise_with_no_entry_nothing_installs_it_and_that_is_said()
     {
-        var result = Build(new SpecItem("py", ItemKind.Toolchain) { Runtime = "python", Via = ToolchainInstaller.Mise, Version = "3.14" },
+        var result = Build("  - id: py\n    kind: toolchain\n    runtime: python\n    via: mise\n    version: \"3.14\"\n",
             TargetOs.MacOS, MiseConfigParser.Parse("[tools]\n"));
 
         result.Diagnostics.Should().ContainSingle().Which.Message.Should().Be(
@@ -51,14 +51,14 @@ public sealed class ToolchainCatalogTests
     [TestMethod]
     public void Official_on_windows_is_the_winget_resource_which_a_mac_doesnt_list_as_a_package_of_its_own()
     {
-        var item = new SpecItem("dotnet", ItemKind.Toolchain) { Runtime = "dotnet", Via = ToolchainInstaller.Official, Version = "10" };
+        const string Item = "  - id: dotnet\n    kind: toolchain\n    runtime: dotnet\n    via: official\n    version: \"10\"\n";
 
-        var windows = Build(item, TargetOs.Windows, Winget);
+        var windows = Build(Item, TargetOs.Windows, Winget);
         windows.Items.Select(i => i.Id).Should().Equal("dotnet", "Git.Git");
         windows.Items[0].Native!.Id.Should().Be("Microsoft.DotNet.SDK.10");
         windows.Items[0].Item.Backend.Should().Be(PackageBackend.Winget);
 
-        var mac = Build(item, TargetOs.MacOS, Winget);
+        var mac = Build(Item, TargetOs.MacOS, Winget);
         mac.Items.Select(i => i.Id).Should().Equal("dotnet", "Git.Git");
         mac.Items[0].Native.Should().BeNull("on a Mac official is Microsoft's script, not this resource");
         mac.Items[0].Item.Backend.Should().BeNull();
@@ -67,7 +67,7 @@ public sealed class ToolchainCatalogTests
     [TestMethod]
     public void Through_fnm_a_toolchain_lives_in_the_spec_alone()
     {
-        var result = Build(new SpecItem("node", ItemKind.Toolchain) { Runtime = "node", Via = ToolchainInstaller.Fnm, Version = "24" },
+        var result = Build("  - id: node\n    kind: toolchain\n    runtime: node\n    via: fnm\n    version: \"24\"\n",
             TargetOs.MacOS, MiseConfigParser.Parse("[tools]\nnode = \"22\"\n"));
 
         result.Items.Select(i => (i.Id, i.Kind)).Should().Equal(("node", ItemKind.Toolchain), ("node", ItemKind.Package));
@@ -77,10 +77,9 @@ public sealed class ToolchainCatalogTests
     [TestMethod]
     public void A_machines_only_fnm_toolchain_is_fnms_default_and_of_two_only_the_marked_one_is()
     {
-        var spec = new MachineSpec([
-            new("node", ItemKind.Toolchain) { Runtime = "node", Via = ToolchainInstaller.Fnm, Version = "24" },
-            new("node-work", ItemKind.Toolchain) { Runtime = "node", Via = ToolchainInstaller.Fnm, Version = "22", Profiles = ["work"], Default = true },
-        ]);
+        const string Two = "  - id: node\n    kind: toolchain\n    runtime: node\n    via: fnm\n    version: \"24\"\n" +
+            "  - id: node-work\n    kind: toolchain\n    runtime: node\n    via: fnm\n    version: \"22\"\n    profiles: [work]\n    default: true\n";
+        var spec = SpecLoader.Parse("items:\n" + Two).Spec!;
 
         ItemCatalog.Build(spec, [], null, TargetOs.MacOS).Items.Select(i => (i.Id, i.Item.Default)).Should().Equal(("node", true), ("node-work", true));
         ItemCatalog.Build(spec, [], "work", TargetOs.MacOS).Items.Select(i => (i.Id, i.Item.Default)).Should().Equal(("node", false), ("node-work", true));

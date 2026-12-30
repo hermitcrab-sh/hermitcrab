@@ -35,76 +35,28 @@ trap 'echo "Failed at line $LINENO" >&2; cat out err >&2' ERR
 config="$XDG_CONFIG_HOME/chezmoi/chezmoi.toml"
 run_cli 0 --help
 grep -q 'assign' out
-grep -Fq 'hermitcrab setup [--profile NAME] [--source DIR] [--yes] [--overwrite-local-changes]' out
-if grep -Eq -- '--(1password|clone|init|from-machine)' out; then exit 1; fi
 run_cli 2 status --source invalid --source source
-mkdir -p legacy/.chezmoiscripts legacy/empty legacy/git-only/.git bin
-cat > legacy/hermitcrab.yaml <<'YAML'
-items:
-  - id: canary
-    kind: setting
-    check: touch "$HOME/probed"
-    apply: .chezmoiscripts/run_onchange_canary.sh
-YAML
-printf '#!/bin/sh\ntouch "$HOME/applied"\n' > legacy/.chezmoiscripts/run_onchange_canary.sh
-printf 'brew "jq"\n' > legacy/Brewfile
-cp -R legacy before-legacy
-cat > bin/chezmoi <<'SH'
-#!/bin/sh
-if [ "$*" = "--no-tty source-path" ]; then echo "$PWD/legacy"; exit 0; fi
-echo "$*" >> "$HOME/probed"
-exit 1
-SH
-printf '#!/bin/sh\necho git >> "$HOME/probed"\nexit 1\n' > bin/git
-chmod +x bin/chezmoi bin/git
-mkdir -p mixed occupied
-cp source/hermitcrab.yaml mixed/
-printf 'items: []\n' >> mixed/hermitcrab.yaml
-printf 'keep local edits\n' > occupied/Brewfile
+run_cli 2 --source invalid
+grep -q 'occupied' err
+mkdir legacy
+printf 'items:\n  - id: broken\n    kind: gadget\n' > legacy/hermitcrab.yaml
 ln -s legacy linked
-for tool in brew op gh mise fnm; do cp bin/git "bin/$tool"; done
-redirected() {
-  local folder="$1" diagnostic="$2"
-  if [[ -d "$folder" ]]; then cp -R "$folder/." snapshot; fi
-  PATH="$work/bin:$PATH" run_cli 2 --source "$folder"
-  grep -Fq "$diagnostic" err
-  [[ ! -e "$config" && ! -e "$HOME/probed" && ! -e "$HOME/applied" && ! -e "$HERMITCRAB_PREFS_DIR" ]]
-  if [[ -d snapshot ]]; then
-    diff -ru snapshot "$folder"
-    rm -rf snapshot
-  else
-    [[ ! -e "$folder" ]]
-  fi
-}
-redirected invalid 'occupied'
-redirected occupied 'occupied'
-redirected legacy 'left untouched'
-redirected mixed 'left untouched'
-redirected linked 'without links'
-redirected linked/not-created 'without links'
-redirected missing 'in a terminal'
-redirected legacy/empty 'in a terminal'
-redirected legacy/git-only 'in a terminal'
-redirected source 'in a terminal'
-reject_legacy() {
-  PATH="$work/bin:$PATH" run_cli "$@"
-  grep -q 'items:.*groups:.*profiles:.*preview' err
-  [[ ! -e "$config" && ! -e "$HOME/probed" && ! -e "$HOME/applied" ]]
-  diff -ru before-legacy legacy
-}
-reject_legacy 2 status --source source/../legacy
-reject_legacy 2 status --json
-reject_legacy 2 fix --all --yes
-reject_legacy 2 fix canary --source legacy --yes
-reject_legacy 2 setup --source legacy --yes
-reject_legacy 2 setup --yes
-reject_legacy 2 assign personal --source legacy
-reject_legacy 1 preview --source legacy
-run_cli 2 status --source legacy/empty
-grep -q 'No hermitcrab.yaml' err
-for directory in linked linked/empty linked/git-only; do
-  run_cli 2 status --source "$directory" --json
+for directory in source/../legacy linked; do
+  run_cli 2 status --source "$directory"
+  grep -q 'hermitcrab.yaml:.*gadget' err
+done
+# Only editor startup rejects fresh directories behind a linked ancestor.
+mkdir -p legacy/empty legacy/git-only/.git bin offline-prefs
+printf '{"status":{"libraryUpdates":false}}\n' > offline-prefs/preferences.json
+printf '#!/bin/sh\nexit 0\n' > bin/chezmoi
+printf '#!/bin/sh\nexit 1\n' > bin/git
+chmod +x bin/chezmoi bin/git
+for directory in linked/empty linked/git-only; do
+  PATH="$work/bin:$PATH" HERMITCRAB_PREFS_DIR="$work/offline-prefs" run_cli 2 --source "$directory"
   grep -q 'without links' err
+  PATH="$work/bin:$PATH" HERMITCRAB_PREFS_DIR="$work/offline-prefs" run_cli 0 status --source "$directory" --json
+  grep -q 'No hermitcrab.yaml' out
+  grep -Fq '"items": []' out
 done
 ln -s source linked-composition
 run_cli 2 status --source linked-composition

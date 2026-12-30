@@ -13,9 +13,7 @@ internal sealed record Options(string? Source, bool Json, bool Verbose, bool All
         {
             switch (args[i])
             {
-                case "--source" when source is not null:
-                    return Fail("Specify --source only once.");
-                case "--source" when i + 1 < args.Count && !args[i + 1].StartsWith('-') && !string.IsNullOrWhiteSpace(args[i + 1]):
+                case "--source" when i + 1 < args.Count:
                     source = args[++i];
                     break;
                 case "--source":

@@ -18,7 +18,7 @@ public sealed class OnePasswordTests
     private const string NoOp = "chezmoi: template: dot_npmrc.tmpl:1:3: executing \"dot_npmrc.tmpl\" at <onepasswordRead \"op://Work/npm/token\">: exec: \"op\": executable file not found in $PATH";
 
     private static readonly IReadOnlyList<CatalogItem> Dotfiles =
-        BuildCatalog([], ChezmoiManagedParser.Parse(Fixture.Read("chezmoi/managed.txt")));
+        BuildCatalog("items: []", ChezmoiManagedParser.Parse(Fixture.Read("chezmoi/managed.txt")));
 
     private static FakeTransport Installed(bool app = true, OpOnPath op = OpOnPath.Two) =>
         new FakeTransport()

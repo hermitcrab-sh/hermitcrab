@@ -21,7 +21,8 @@ In a terminal on your Mac:
 
 The script downloads the archive for your Mac from the latest release and checks it against the release's
 `{{ site.checksums.name }}`. It puts the `hermitcrab` binary in `~/.local/bin`, adding that folder to your `PATH` if it
-isn't there already. Then it offers to open [HermitCrab](/docs/using/). Running the same command again upgrades in place.
+isn't there already. Then it offers to set the Mac up: on a new machine HermitCrab installs what it needs first (see
+[Setting up a clean machine](/docs/setup/)). Running the same command again upgrades in place.
 
 It's an ordinary shell script, so you can read it before running it:
 
@@ -40,7 +41,8 @@ In PowerShell (Windows PowerShell or PowerShell 7, no administrator needed):
 The script downloads the archive for your PC from the latest release, x64 or Arm64, and checks it against the
 release's `{{ site.checksums.name }}`. It puts `hermitcrab.exe`, and the ConPTY files its terminal pane uses, in
 `%LOCALAPPDATA%\Programs\HermitCrab`, adding that folder to your user `PATH` if it isn't there already. Then it offers
-to open [HermitCrab](/docs/using/). Running the same command again upgrades in place, even while HermitCrab
+to set the PC up: on a new machine HermitCrab installs what it needs first (see
+[Setting up a clean machine](/docs/setup/)). Running the same command again upgrades in place, even while HermitCrab
 is running.
 
 To read the script before running it:
@@ -209,6 +211,6 @@ files that go with it.
 
 ## After installing
 
-Run `hermitcrab` in a terminal. On a fresh launch choose **Blank** or **Sample**.
-[Using HermitCrab](/docs/using/) walks through editing and saving your first profile.
-[Setup](/docs/setup/) is a separate step after you review the files and assign a profile.
+Run `hermitcrab` in a terminal. On a new machine it installs its own prerequisites (Homebrew, git and chezmoi on a
+Mac; git and chezmoi through WinGet on Windows) after showing you the plan, then asks for your spec repo. [Setting up a clean machine](/docs/setup/) has the details, and
+[Using HermitCrab](/docs/using/) covers the status screen and the CLI.

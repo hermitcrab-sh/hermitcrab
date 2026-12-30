@@ -1,4 +1,6 @@
+using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Fleet;
 using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
@@ -6,6 +8,8 @@ using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Tests.Library;
 
+/// <summary>Settings from the library have versions: <c>tweak: id@2</c> pins one, and a bare id, as specs written before
+/// versions have it, is version 1. A setting keeps its link to the version it came from, and its Undo, when there's a newer one.</summary>
 [TestClass]
 public sealed class SettingVersionTests
 {
@@ -15,27 +19,45 @@ public sealed class SettingVersionTests
     private static readonly Tweak Second = First with { Version = 2, Check = First.Check.Replace("grep -qxF", "grep -qx", StringComparison.Ordinal), Title = "All icons: hidden" };
     private static readonly LibraryFile WithSecond = LibraryLoader.BuiltIn with { Settings = [.. LibraryLoader.BuiltIn.Settings, Second] };
 
-    private static SpecItem Setting(int version, string check) => new(First.Id, ItemKind.Setting)
-    {
-        Os = [TargetOs.MacOS], Check = check, Apply = "a.sh", Tweak = First.Id, TweakVersion = version,
-    };
+    private static SpecItem Load(string tweak, string check) =>
+        SpecLoader.Parse($"items:\n  - id: desktop\n    kind: setting\n    os: macos\n    check: '{check}'\n    apply: a.sh\n    tweak: {tweak}\n").Spec!.Items.Single();
 
     [TestMethod]
-    public void The_catalog_offers_the_newest_version_and_every_version_keeps_its_link()
+    public void A_bare_tweak_is_version_1_and_a_version_pins_another()
     {
-        TweakCatalog.For(TargetOs.MacOS, WithSecond).Where(t => t.Id == First.Id).Should().ContainSingle().Which.Should().BeSameAs(Second);
-
-        TweakCatalog.ForSetting(Setting(1, First.Check), TargetOs.MacOS, WithSecond).Should().BeSameAs(First);
-        TweakCatalog.ForSetting(Setting(2, Second.Check), TargetOs.MacOS, WithSecond).Should().BeSameAs(Second);
-        TweakCatalog.ForSetting(Setting(2, First.Check), TargetOs.MacOS, WithSecond).Should().BeNull("version 2's check isn't this one");
-        TweakCatalog.ForSetting(Setting(1, Second.Check), TargetOs.MacOS, WithSecond).Should().BeNull("version 1's check isn't this one");
-        TweakCatalog.ForSetting(Setting(3, First.Check), TargetOs.MacOS, WithSecond).Should().BeNull("there's no version 3");
+        Load("desktop-createdesktop", First.Check).Should().Match<SpecItem>(i => i.Tweak == "desktop-createdesktop" && i.TweakVersion == 1);
+        Load("desktop-createdesktop@2", First.Check).Should().Match<SpecItem>(i => i.Tweak == "desktop-createdesktop" && i.TweakVersion == 2);
     }
 
     [TestMethod]
-    public async Task A_pinned_setting_keeps_its_undo_once_there_is_a_newer_version()
+    [DataRow("desktop-createdesktop@")]
+    [DataRow("desktop-createdesktop@two")]
+    [DataRow("Desktop")]
+    public void A_malformed_tweak_is_an_error_at_its_value(string tweak)
     {
-        var item = new CatalogItem(Setting(1, First.Check), null) { InSpec = true };
+        var loaded = SpecLoader.Parse($"items:\n  - id: desktop\n    kind: setting\n    check: 'true'\n    apply: a.sh\n    tweak: {tweak}\n");
+
+        loaded.Diagnostics.Should().ContainSingle().Which.Should().Be(new SpecDiagnostic(DiagnosticSeverity.Error,
+            "Item `desktop`: `tweak` is a settings-library id, optionally with its version, such as `dock-autohide@2`.", new SourceLocation(6, 12)));
+    }
+
+    [TestMethod]
+    public void The_add_screen_offers_the_newest_version_and_every_version_keeps_its_link()
+    {
+        TweakCatalog.For(TargetOs.MacOS, WithSecond).Where(t => t.Id == First.Id).Should().ContainSingle().Which.Should().BeSameAs(Second);
+
+        TweakCatalog.ForSetting(Load("desktop-createdesktop", First.Check), TargetOs.MacOS, WithSecond).Should().BeSameAs(First);
+        TweakCatalog.ForSetting(Load("desktop-createdesktop@1", First.Check), TargetOs.MacOS, WithSecond).Should().BeSameAs(First);
+        TweakCatalog.ForSetting(Load("desktop-createdesktop@2", Second.Check), TargetOs.MacOS, WithSecond).Should().BeSameAs(Second);
+        TweakCatalog.ForSetting(Load("desktop-createdesktop@2", First.Check), TargetOs.MacOS, WithSecond).Should().BeNull("version 2's check isn't this one");
+        TweakCatalog.ForSetting(Load("desktop-createdesktop", Second.Check), TargetOs.MacOS, WithSecond).Should().BeNull("version 1's check isn't this one");
+        TweakCatalog.ForSetting(Load("desktop-createdesktop@3", First.Check), TargetOs.MacOS, WithSecond).Should().BeNull("there's no version 3");
+    }
+
+    [TestMethod]
+    public async Task A_setting_added_before_versions_keeps_its_undo_once_there_is_a_newer_version()
+    {
+        var item = new CatalogItem(Load("desktop-createdesktop", First.Check), null) { InSpec = true };
         var transport = new FakeTransport();
 
         var before = await SettingUndo.PlanAsync(transport, transport.Target, item, LibraryLoader.BuiltIn);
@@ -48,21 +70,15 @@ public sealed class SettingVersionTests
     }
 
     [TestMethod]
-    public async Task Only_a_newer_version_is_offered_for_a_pinned_setting()
+    public async Task Adding_a_setting_from_the_library_records_the_version_it_came_from()
     {
-        var pinned = await ProfileSettingFixture.ResolveAsync(First);
-        var item = new CatalogItem(pinned.Items.Single(), null) { InSpec = true };
-        RepoActions.NewerFor(item, LibraryLoader.BuiltIn).Should().BeNull();
-        RepoActions.NewerFor(item, WithSecond).Should().Be(Second.Ref);
-        RepoActions.NewerFor(item with { InSpec = false }, WithSecond).Should().BeNull();
-        RepoActions.NewerFor(item with { Item = Setting(2, Second.Check) }, WithSecond).Should().BeNull();
-    }
+        var transport = new FakeTransport().WithFile("/repo/hermitcrab.yaml", "items: []\n");
+        var actions = new RepoActions(new Workspace(new CheckContext(transport, transport.Target, "/repo", new FleetState("t")), [], []));
 
-    [TestMethod]
-    public async Task A_profile_setting_keeps_its_reviewed_library_version()
-    {
-        var result = await ProfileSettingFixture.ResolveAsync(First);
-        var added = result.Items.Single();
+        await actions.AddItemAsync(ItemKind.Setting, First.Id, null, First.Check, First.Set, tweak: First.Id);
+
+        var added = SpecLoader.Parse(transport.Files["/repo/hermitcrab.yaml"]).Spec!.Items.Single();
+        transport.Files["/repo/hermitcrab.yaml"].Should().Contain("tweak: \"desktop-createdesktop@1\"");
         (added.Tweak, added.TweakVersion).Should().Be((First.Id, 1));
         TweakCatalog.ForSetting(added, TargetOs.MacOS).Should().BeSameAs(First);
     }

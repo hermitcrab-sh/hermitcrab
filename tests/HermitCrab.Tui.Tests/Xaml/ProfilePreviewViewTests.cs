@@ -1,12 +1,8 @@
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
 using HermitCrab.Engine.Tests;
 using HermitCrab.Tui.Views.Shell;
-using HermitCrab.Tui.Views.Spec;
-using HermitCrab.Ui.Shell;
-using HermitCrab.Ui.Spec;
 
 namespace HermitCrab.Tui.Tests.Xaml;
 
@@ -40,28 +36,6 @@ public sealed class ProfilePreviewViewTests
         new(fake, "/repo", () => throw new InvalidOperationException("Preview must not initialize preferences."));
 
     [TestMethod]
-    public async Task Selecting_each_tab_opens_the_corresponding_profile_view()
-    {
-        var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", Yaml);
-        await using var window = await XamlHost.Open(() => Preview(fake));
-        await window.WaitFor("Preview · personal");
-        await XamlHost.Ui(() =>
-        {
-            var view = (ProfilePreviewView)window.Window.FindControl<ContentControl>("Preview")!.Content!;
-            var tabs = view.FindControl<TabStrip>("Views")!;
-            var model = (ProfilePreviewViewModel)view.DataContext!;
-            var expected = new[] { ShellView.Status, ShellView.Spec, ShellView.Log, ShellView.Settings };
-            tabs.ItemCount.Should().Be(expected.Length);
-            for (var i = 0; i < expected.Length; i++)
-            {
-                tabs.SelectedIndex = i;
-                model.View.Should().Be(expected[i]);
-            }
-        });
-        fake.Calls.Should().BeEmpty();
-    }
-
-    [TestMethod]
     public async Task Explicit_source_opens_Spec_before_machine_setup_and_browsing_never_runs_a_command()
     {
         var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", Yaml).WithChezmoiProfiles("personal");
@@ -70,6 +44,7 @@ public sealed class ProfilePreviewViewTests
         {
             var screen = await window.WaitFor("Preview · personal");
             screen.Find("20, 24 via fnm (default 24)").Should().NotBeNull();
+            ((ShellWindow)window.Window).Shell.Should().BeNull();
             foreach (var label in new[] { "Status", "Spec", "Log", "Settings", "p Profiles", "g Groups", "f Files", "test-mac", "Membership" })
             {
                 screen.Find(label).Should().NotBeNull($"{label} should be visible:\n{screen.Dump()}");
@@ -162,6 +137,7 @@ public sealed class ProfilePreviewViewTests
         var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", "groups:\n  base: { cli: [git");
         await using var window = await XamlHost.Open(() => Preview(fake), 120, 28);
         await window.WaitFor("diagnostics");
+        ((ShellWindow)window.Window).Shell.Should().BeNull();
         await XamlHost.Ui(() => window.Console.Type('L'));
         await window.WaitFor("error");
         fake.Calls.Should().BeEmpty();

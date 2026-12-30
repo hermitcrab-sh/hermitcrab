@@ -112,7 +112,7 @@ public sealed class SpecFilesTests
     }
 
     private static Workspace FleetRepo(FakeTransport transport) =>
-        new(new CheckContext(transport.WithFile("/repo/hermitcrab.yaml", ProfileEditor.Blank), transport.Target, "/repo", new HermitCrab.Engine.Fleet.FleetState("test-mac")), [], []);
+        new(new CheckContext(transport.WithFile("/repo/hermitcrab.yaml", "items: []\n"), transport.Target, "/repo", new HermitCrab.Engine.Fleet.FleetState("test-mac")), [], []);
 
     [TestMethod]
     public async Task Every_machines_fleet_file_is_listed_last_this_ones_first_and_applying_here()
@@ -201,46 +201,22 @@ public sealed class SpecFilesTests
     }
 
     [TestMethod]
-    public void Profile_lines_follow_group_includes_exclusions_and_overrides()
+    public void A_spec_items_profiles_mark_its_entrys_lines()
     {
-        const string source = """
-            groups:
-              tools:
-                manual:
-                  login: Sign in
-                  vpn: Connect
-            profiles:
-              work:
-                includes: [tools]
-              home:
-                includes: [tools]
-                excludes: [manual.vpn]
-                overrides:
-                  manual:
-                    login: Home account
-            """;
-        var file = new SpecFile(SpecFileGroup.Spec, SpecLoader.FileName, true, "every machine");
-        var lines = SpecFiles.ProfileLines(file, source);
-        lines.Keys.Should().BeEquivalentTo([4, 5, 14]);
-        lines[4].Should().Equal("work");
-        lines[5].Should().Equal("work");
-        lines[14].Should().Equal("home");
-        var item = new CatalogItem(new SpecItem("manual.login", ItemKind.Manual) { Location = new(4, 7) }, null) { InSpec = true };
-        SpecFiles.ItemLines(file, source, item).Should().Equal(4);
-        SpecFiles.ProfileLines(file, "items: []").Should().BeEmpty();
-    }
+        var lines = SpecFiles.ProfileLines(new SpecFile(SpecFileGroup.Spec, "hermitcrab.yaml", true, "every machine"), """
+            items:
+              - id: ripgrep
+                kind: package
+                backend: brew
 
-    [TestMethod]
-    public async Task Only_generated_profile_package_files_are_listed()
-    {
-        var transport = new FakeTransport().WithFile("/repo/Brewfile", "brew 'ignored'")
-            .WithFile("/repo/.hermitcrab/generated/work/macos/Brewfile", "brew 'git'")
-            .WithFile("/repo/.hermitcrab/generated/home/windows/configuration.dsc.yaml", "properties: {}");
-        var workspace = new Workspace(FleetRepo(transport).Context with { Profile = "work" }, [], []) { RepoProfiles = ["work", "home"] };
-        var packages = (await SpecFiles.ListAsync(workspace)).Where(f => f.Group == SpecFileGroup.Packages).ToList();
-        packages.Should().HaveCount(2);
-        packages.Single(p => p.Applies).Path.Should().Be(".hermitcrab/generated/work/macos/Brewfile");
-        transport.Calls.Should().OnlyContain(c => c.Executable == "git");
+              - id: docker
+                kind: package
+                backend: brew
+                profiles: [work, home]
+            """);
+
+        lines.Keys.Should().BeEquivalentTo([6, 7, 8, 9]);
+        lines[6].Should().Equal("work", "home");
     }
 
     [TestMethod]

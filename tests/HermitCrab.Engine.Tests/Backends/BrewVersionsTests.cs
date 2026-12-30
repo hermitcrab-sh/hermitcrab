@@ -23,7 +23,7 @@ public sealed class BrewVersionsTests
         mas "Xcode", id: 497799835
         """;
 
-    private static readonly IReadOnlyList<CatalogItem> Items = BuildCatalog([], BrewfileParser.Parse(Brewfile));
+    private static readonly IReadOnlyList<CatalogItem> Items = BuildCatalog("items: []", BrewfileParser.Parse(Brewfile));
 
     private static readonly BrewInfo Info = BrewInfo.Parse(Fixture.Read("brew/info-installed.json"))!;
 

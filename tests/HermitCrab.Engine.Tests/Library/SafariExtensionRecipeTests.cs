@@ -27,25 +27,21 @@ public sealed class SafariExtensionRecipeTests
 
         """;
 
-    private static CatalogItem Extension(string app)
-    {
-        var package = new SpecItem(app, ItemKind.Package) { Backend = PackageBackend.Brew, Os = [TargetOs.MacOS] };
-        var recipe = RecipeMatch.For(Item(package))!;
-        return ItemCatalog.Build(new([package with { Recipe = recipe.Ref }]), [], null, TargetOs.MacOS).Items.Single();
-    }
+    private static IReadOnlyList<CatalogItem> Example() =>
+        ItemCatalog.Build(SpecLoader.Parse(Fixtures.Fixture.Read("safari-extensions.yaml")).Spec!, [], null, TargetOs.MacOS, null).Items;
 
     [TestMethod]
     [DataRow("1Password for Safari", 1569813296L, "1password-safari")]
     [DataRow("Kagi for Safari", 1622835804L, "kagi-safari")]
     [DataRow("Save to Raindrop.io", 1549370672L, "raindrop-safari")]
     [DataRow("Simplify for Gmail", 1544668450L, "simplify-gmail-safari")]
-    public void The_store_app_matches_its_recipe_and_resolves_the_launcher(string app, long number, string recipe)
+    public void Adding_the_app_offers_its_recipe_and_the_example_names_it(string app, long number, string recipe)
     {
         var package = new PackageRef(PackageSourceKind.MasApp, app) { AppStoreId = number };
 
         package.IsWritable.Should().BeTrue();
         RecipeMatch.For(package)!.Ref.Should().Be(new LibraryRef(recipe, 1));
-        var item = Extension(app);
+        var item = Example().Single(i => i.Id == app);
         (item.Item.Recipe, item.RecipeProblem, item.SetupLaunch).Should().Be((new LibraryRef(recipe, 1), null, $"open -a \"{app}\""));
     }
 
@@ -97,7 +93,7 @@ public sealed class SafariExtensionRecipeTests
             Assert.Inconclusive("The check runs in /bin/sh.");
         }
 
-        var item = Extension(app);
+        var item = Example().Single(i => i.Id == app);
         var local = new LocalTransport();
         return await local.WithTempDirectoryAsync(async home =>
         {

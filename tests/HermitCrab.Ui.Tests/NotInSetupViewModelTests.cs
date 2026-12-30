@@ -4,6 +4,8 @@ using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Tests;
+using HermitCrab.Ui.Setup;
+using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Ui.Tests;
@@ -16,6 +18,9 @@ namespace HermitCrab.Ui.Tests;
 [TestClass]
 public sealed class NotInSetupViewModelTests
 {
+    private static readonly KeyPress Enter = KeyPress.Named(KeyName.Enter);
+    private static readonly KeyPress Delete = KeyPress.Named(KeyName.Delete);
+
     private static InstalledPackage Formula(string id, string? homepage = null) =>
         new(new PackageRef(PackageSourceKind.BrewFormula, id)) { Version = "1.0", Homepage = homepage };
 
@@ -34,15 +39,22 @@ public sealed class NotInSetupViewModelTests
         {
             Status = StatusRig.Build();
             Answer = answer ?? Installed();
+            Shell = new ShellViewModel(Status.Status, () => { }) { Uninstall = Uninstalled.Add, AddInstalled = Added.Add };
         }
 
         public StatusRig.Rig Status { get; }
 
         public StatusViewModel S => Status.Status;
 
+        public ShellViewModel Shell { get; }
+
         public InstalledScanResult Answer { get; set; }
 
         public int Scans { get; private set; }
+
+        public List<UninstallPlan> Uninstalled { get; } = [];
+
+        public List<InstalledPackage> Added { get; } = [];
 
         public void Enable(InstalledScanResult? earlier = null) =>
             S.EnableNotInSetup(_ =>
@@ -66,6 +78,14 @@ public sealed class NotInSetupViewModelTests
         }
 
         public NotInSetupItemViewModel Row(string id) => Group.Rows.OfType<NotInSetupItemViewModel>().Single(r => r.Id == id);
+
+        public async Task Press(params KeyPress[] keys)
+        {
+            foreach (var key in keys)
+            {
+                await Shell.HandleKeyAsync(key);
+            }
+        }
     }
 
     [TestMethod]
@@ -266,18 +286,30 @@ public sealed class NotInSetupViewModelTests
     }
 
     [TestMethod]
-    public async Task Fix_selected_on_an_unlisted_package_runs_nothing()
+    public async Task F_and_c_on_one_fix_and_edit_nothing_and_say_so_plainly()
     {
         var rig = new Rig();
+        var edits = new List<CatalogItem>();
+        rig.Shell.EditItem = item =>
+        {
+            edits.Add(item);
+            return Task.CompletedTask;
+        };
         rig.Enable();
         await rig.CheckAsync();
         rig.Open();
         rig.S.Selected = rig.Row("ripgrep");
         var calls = rig.Status.Transport.Calls.Count;
 
-        await rig.S.FixSelectedAsync();
+        await rig.Press(KeyPress.Of('f'));
+        rig.S.Message.Should().Be("Nothing to fix there: only drifted and missing items can be fixed.");
+        await rig.Press(KeyPress.Of('c'));
+        rig.S.Message.Should().Be("Select an item in the repo to edit first.");
+
+        edits.Should().BeEmpty("no edit form opens");
         rig.S.IsChecking.Should().BeFalse();
         rig.S.PendingFix.Should().BeNull("no fix asks to start");
+        rig.Shell.Question.Should().BeNull();
         rig.Status.Transport.Calls.Should().HaveCount(calls, "no fix ran a command");
         rig.S.Selected.Should().BeSameAs(rig.Row("ripgrep"));
     }
@@ -331,5 +363,108 @@ public sealed class NotInSetupViewModelTests
             new NotInSetupFact("homepage", "https://github.com/BurntSushi/ripgrep"),
             new NotInSetupFact("setup", "not in it"));
         rig.Row("firefox").Facts.Should().NotContain(f => f.Key == "homepage", "nothing is looked up for it");
+    }
+
+    [TestMethod]
+    public async Task Enter_offers_add_leave_out_homepage_and_uninstall_and_nothing_that_acts_on_spec_items()
+    {
+        var rig = new Rig();
+        rig.Enable();
+        await rig.CheckAsync();
+        rig.Open();
+        rig.S.Selected = rig.Row("ripgrep");
+
+        await rig.Press(Enter);
+
+        rig.Shell.Overlay.Should().Be(Overlay.Menu);
+        rig.Shell.Menu!.Actions.Select(a => (a.Key, a.Label)).Should().Equal(
+            ("a", "Add to the setup…"),
+            ("x", "Leave it out on this machine"),
+            ("o", "Open its homepage · https://github.com/BurntSushi/ripgrep"),
+            ("u", "Uninstall…"));
+        rig.Shell.Menu.Title.Should().Be("ripgrep");
+        rig.Shell.ActionsForNotInSetup(rig.Row("firefox")).Select(a => a.Key).Should().Equal(["a", "x", "u"], "no homepage was named");
+    }
+
+    [TestMethod]
+    public async Task Add_opens_the_add_screen_on_the_package()
+    {
+        var rig = new Rig();
+        rig.Enable();
+        await rig.CheckAsync();
+
+        await rig.Shell.ActionsForNotInSetup(rig.Row("ripgrep")).Single(a => a.Key == "a").Run();
+
+        rig.Added.Select(p => p.Ref).Should().Equal(new PackageRef(PackageSourceKind.BrewFormula, "ripgrep"));
+    }
+
+    [TestMethod]
+    public async Task Uninstall_asks_first_shows_the_command_and_says_nothing_installs_it_again()
+    {
+        var rig = new Rig();
+        rig.Enable();
+        await rig.CheckAsync();
+
+        await rig.Shell.ActionsForNotInSetup(rig.Row("ripgrep")).Single(a => a.Key == "u").Run();
+
+        rig.Uninstalled.Should().BeEmpty("only after a yes");
+        var question = rig.Shell.Question!;
+        question.Title.Should().Be("Uninstall ripgrep?");
+        question.Commands.Should().ContainSingle().Which.Should().Contain("brew uninstall").And.Contain("ripgrep");
+        question.Details.Should().StartWith("It isn't in the setup, so nothing installs it again.");
+    }
+
+    [TestMethod]
+    public async Task Delete_on_one_removes_nothing_from_the_spec()
+    {
+        var rig = new Rig();
+        List<string> removed = [];
+        rig.Shell.RemoveItem = i =>
+        {
+            removed.Add(i.Id);
+            return Task.CompletedTask;
+        };
+        rig.Enable();
+        await rig.CheckAsync();
+        rig.Open();
+        rig.S.Selected = rig.Row("ripgrep");
+
+        await rig.Press(Delete);
+
+        removed.Should().BeEmpty();
+        rig.Shell.Question.Should().BeNull();
+    }
+
+    [TestMethod]
+    public async Task Enter_on_the_header_opens_and_closes_the_group()
+    {
+        var rig = new Rig();
+        rig.Enable();
+        await rig.CheckAsync();
+        rig.S.Selected = rig.Group;
+
+        await rig.Press(Enter);
+        rig.Group.IsExpanded.Should().BeTrue();
+        await rig.Press(Enter);
+        rig.Group.IsExpanded.Should().BeFalse();
+    }
+
+    [TestMethod]
+    public async Task Adding_from_the_list_writes_the_package_line_uncommitted()
+    {
+        var status = StatusRig.Build();
+        status.Transport.WithFile("/repo/hermitcrab.yaml", "items: []\n").WithFile("/repo/Brewfile", "brew \"git\"\n");
+        List<string?> finished = [];
+        var form = new AddItemViewModel(new RepoActions(status.Workspace), finished.Add,
+            () => new PackageSearch([], status.Workspace.Items)) { SearchDelay = TimeSpan.Zero };
+
+        await form.AddInstalledAsync(Formula("ripgrep"));
+
+        form.Package!.Ref.Should().Be(new PackageRef(PackageSourceKind.BrewFormula, "ripgrep"));
+        form.PackageWrites.Should().StartWith("Writes brew \"ripgrep\" to Brewfile");
+        await form.AddAsync();
+        form.Problem.Should().BeNull();
+        status.Transport.Files["/repo/Brewfile"].Should().EndWith("brew \"ripgrep\"\n");
+        status.Transport.Calls.Should().NotContain(c => c.Arguments.Contains("commit"));
     }
 }

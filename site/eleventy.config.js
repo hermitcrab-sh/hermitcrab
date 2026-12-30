@@ -20,7 +20,7 @@ const installScripts = {
   "preview.ps1": "../install/preview.ps1",
 };
 
-// Render and serve the same examples as the repository guides.
+// The spec examples the recipes show: the repo's own files, which its tests check, so a page never has its own copy.
 const examplesFolder = "../docs/examples/";
 
 // Words that mean a script still installs from the old private feed. A published installer must not carry them:
@@ -53,12 +53,6 @@ export default function (eleventyConfig) {
   for (const [served, script] of Object.entries(installScripts)) {
     eleventyConfig.addPassthroughCopy({ [script]: served });
     eleventyConfig.addWatchTarget(script);
-  }
-  for (const file of [
-    "cloud-macos.yaml", "cloud-windows.yaml",
-    "composable-profiles/hermitcrab.yaml", "composable-profiles/hermitcrab.schema.json",
-  ]) {
-    eleventyConfig.addPassthroughCopy({ [examplesFolder + file]: "examples/" + file });
   }
   eleventyConfig.addWatchTarget(examplesFolder);
   eleventyConfig.on("eleventy.before", checkInstallScripts);

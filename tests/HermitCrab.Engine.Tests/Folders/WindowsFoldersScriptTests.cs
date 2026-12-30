@@ -1,7 +1,5 @@
 using System.Diagnostics;
 using HermitCrab.Engine.Folders;
-using HermitCrab.Engine.Spec;
-using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Tests.Folders;
 
@@ -12,17 +10,26 @@ namespace HermitCrab.Engine.Tests.Folders;
 public sealed class WindowsFoldersScriptTests
 {
     private const string Spec = """
-        groups:
-          base:
-            folders:
-              documents: C:\Data\Documents
-              downloads: C:\Data\John's Downloads
-          office: {folders: {pictures: 'D:\Pictures'}}
-          cloud: {folders: {dropbox: 'C:\Data\Dropbox'}}
-        profiles:
-          home: {includes: [base, cloud]}
-          work: {includes: [base, cloud, office]}
-          sync: {includes: [cloud]}
+        items:
+          - id: documents
+            kind: folder
+            folder: documents
+            path: C:\Data\Documents
+          - id: downloads
+            kind: folder
+            folder: downloads
+            path: C:\Data\John's Downloads
+          - id: work-pictures
+            kind: folder
+            folder: pictures
+            path: D:\Pictures
+            profiles: work
+          - id: dropbox
+            kind: folder
+            folder: dropbox
+            path: C:\Data\Dropbox
+          - id: signin
+            kind: manual
         """;
 
     [TestMethod]
@@ -50,24 +57,10 @@ public sealed class WindowsFoldersScriptTests
         try
         {
             File.WriteAllText(Path.Combine(dir.FullName, "hermitcrab.yaml"), Spec);
-            string Render(string profile, bool windows = true)
+            string Render(string data, string template)
             {
-                var plan = ProfileGeneration.Plan(dir.FullName, Spec, profile, TargetOs.Windows);
-                plan.HasErrors.Should().BeFalse(string.Join("\n", plan.Diagnostics));
-                var template = plan.Files.SingleOrDefault(f =>
-                    f.Path == $"{plan.OutputDirectory}/scripts/{Path.GetFileName(WindowsFolders.SourcePath)}")?.Content;
-                if (template is null)
-                {
-                    return "";
-                }
-                template.Should().Contain("items.json").And.NotContain("include \"hermitcrab.yaml\"");
-                ProfileGeneration.Write(plan);
-                if (windows)
-                {
-                    template = template.Replace("{{ if eq .chezmoi.os \"windows\" -}}", "{{ if true -}}", StringComparison.Ordinal);
-                }
                 var config = Path.Combine(dir.FullName, "chezmoi.toml");
-                File.WriteAllText(config, $"[data]\nprofile = \"{profile}\"\n");
+                File.WriteAllText(config, $"[data]\n{data}");
                 var start = new ProcessStartInfo(chezmoi, ["--source", dir.FullName, "--config", config,
                     "--persistent-state", Path.Combine(dir.FullName, "state.boltdb"), "--no-tty", "execute-template"])
                 {
@@ -83,23 +76,27 @@ public sealed class WindowsFoldersScriptTests
                 return output;
             }
 
-            Render("home", windows: false).Trim().Should().BeEmpty("off Windows the script renders empty");
+            Render("", WindowsFolders.Script()).Trim().Should().BeEmpty("off Windows the script renders empty, which chezmoi skips");
 
+            // As Windows would render it: the OS test is the only thing that differs there.
+            var onWindows = WindowsFolders.Script().Replace("{{ if eq .chezmoi.os \"windows\" -}}", "{{ if true -}}", StringComparison.Ordinal);
+            onWindows.Should().NotBe(WindowsFolders.Script());
             static string[] Moves(string output) => [.. output.Split('\n').Where(l => l.StartsWith("Set-HermitCrabFolder ", StringComparison.Ordinal))];
 
-            Moves(Render("home")).Should().Equal(
+            Moves(Render("", onWindows)).Should().Equal(
                 @"Set-HermitCrabFolder 'documents' 'C:\Data\Documents'",
                 @"Set-HermitCrabFolder 'downloads' 'C:\Data\John''s Downloads'");
-            Moves(Render("work")).Should().Equal(
+            Moves(Render("profile = \"work\"\n", onWindows)).Should().Equal(
                 @"Set-HermitCrabFolder 'documents' 'C:\Data\Documents'",
                 @"Set-HermitCrabFolder 'downloads' 'C:\Data\John''s Downloads'",
                 @"Set-HermitCrabFolder 'pictures' 'D:\Pictures'");
 
-            var rendered = Render("work");
+            var rendered = Render("profile = \"work\"\n", onWindows);
             rendered.Should().StartWith("# Windows' folders where hermitcrab.yaml puts them on this machine.");
             Parse(rendered);
 
-            Render("sync").Trim().Should().BeEmpty("Dropbox alone gives the script nothing to do");
+            File.WriteAllText(Path.Combine(dir.FullName, "hermitcrab.yaml"), "items:\n  - id: d\n    kind: folder\n    folder: dropbox\n    path: C:\\Data\\Dropbox\n");
+            Render("", onWindows).Trim().Should().BeEmpty("Dropbox alone gives the script nothing to do");
         }
         finally
         {

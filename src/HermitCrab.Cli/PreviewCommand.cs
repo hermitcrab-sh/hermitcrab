@@ -80,7 +80,8 @@ internal static class PreviewCommand
             return 2;
         }
 
-        var target = os ?? LocalTransport.Os;
+        var target = os ?? (OperatingSystem.IsWindows() ? TargetOs.Windows
+            : OperatingSystem.IsMacOS() ? TargetOs.MacOS : TargetOs.Linux);
         var preview = ProfileComposer.Preview(yaml, profile, target);
         foreach (var diagnostic in preview.Diagnostics)
         {

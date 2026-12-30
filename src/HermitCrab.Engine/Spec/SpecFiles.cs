@@ -33,7 +33,7 @@ public enum SpecFileGroup
 
 /// <summary>One file of the spec repo that HermitCrab reads or wrote.</summary>
 /// <param name="Group">What it's for.</param>
-/// <param name="Path">Relative to the repo, with forward slashes: <c>.hermitcrab/generated/work/macos/Brewfile</c>, <c>.chezmoiscripts/…</c>.</param>
+/// <param name="Path">Relative to the repo, with forward slashes: <c>Brewfile.work</c>, <c>.chezmoiscripts/…</c>.</param>
 /// <param name="Applies">Whether it applies to this machine, its OS and profile.</param>
 /// <param name="For">Which machines it's for, in words: <c>work profile · macOS and Linux</c>.</param>
 public sealed record SpecFile(SpecFileGroup Group, string Path, bool Applies, string For)
@@ -89,21 +89,25 @@ public static partial class SpecFiles
         var os = context.Target.Os;
         var profile = workspace.Profile;
         var sameFile = os == TargetOs.Linux ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
-        var candidates = new List<SpecFile> { new(SpecFileGroup.Spec, SpecLoader.FileName, true, Everywhere) };
-        foreach (var name in workspace.RepoProfiles.Where(Profiles.IsValidName))
+        var candidates = new List<SpecFile>
         {
-            var mine = name == profile;
-            candidates.Add(new(SpecFileGroup.Packages, WindowsCleanupConfig.FileName(name), mine && os == TargetOs.Windows,
-                $"{name} profile · Windows") { Profiles = [name] });
-            foreach (var platform in Enum.GetValues<TargetOs>())
-            {
-                var folder = $".hermitcrab/generated/{name}/{RuntimeCatalog.OsName(platform)}";
-                var applies = mine && platform == os;
-                var label = $"{name} profile · {RuntimeCatalog.DisplayOs(platform)}";
-                var packages = platform == TargetOs.Windows ? Workspace.WingetConfigurationName : Workspace.BrewfileName;
-                candidates.Add(new(SpecFileGroup.Packages, $"{folder}/{packages}", applies, label) { Profiles = [name] });
-                candidates.Add(new(SpecFileGroup.Mise, $"{folder}/config.toml", applies, label) { Profiles = [name] });
-            }
+            new(SpecFileGroup.Spec, SpecLoader.FileName, true, Everywhere),
+            new(SpecFileGroup.Packages, Workspace.BrewfileName, os != TargetOs.Windows, BrewOses),
+        };
+
+        var profiles = Workspace.ProfileFileProfiles(profile, workspace.RepoProfiles,
+            workspace.AllItems.SelectMany(i => i.Item.Profiles).Concat(workspace.AllItems.Select(i => i.Native?.Profile).OfType<string>()), os).ToList();
+        bool Mine(string p) => profile is not null && sameFile.Equals(p, profile);
+        candidates.AddRange(profiles.Select(p => new SpecFile(SpecFileGroup.Packages, Profiles.BrewfileName(p), os != TargetOs.Windows && Mine(p), $"{p} profile · {BrewOses}") { Profiles = [p] }));
+        candidates.Add(new SpecFile(SpecFileGroup.Packages, Workspace.WingetConfigurationName, os == TargetOs.Windows, "Windows"));
+        candidates.AddRange(profiles.Select(p => new SpecFile(SpecFileGroup.Packages, Profiles.WingetConfigurationName(p), os == TargetOs.Windows && Mine(p), $"{p} profile · Windows") { Profiles = [p] }));
+
+        candidates.Add(new SpecFile(SpecFileGroup.Packages, WindowsCleanupConfig.FileName(null), os == TargetOs.Windows && !workspace.HasProfiles, "Windows without profiles"));
+        candidates.AddRange(profiles.Select(p => new SpecFile(SpecFileGroup.Packages, WindowsCleanupConfig.FileName(p), os == TargetOs.Windows && Mine(p), $"{p} profile · Windows") { Profiles = [p] }));
+
+        if (await new RepoActions(workspace).MiseConfigSourceAsync(ct).ConfigureAwait(false) is { } mise && Relative(context.SourceDirectory, mise) is { } miseSource)
+        {
+            candidates.Add(new SpecFile(SpecFileGroup.Mise, miseSource, true, Everywhere));
         }
 
         // The scripts HermitCrab writes, each for the shell of the OSes it runs on: the package and mise scripts on every
@@ -160,7 +164,7 @@ public static partial class SpecFiles
             }
         }
 
-        // hermitcrab.yaml first, then files in group order.
+        // hermitcrab.yaml first, then the groups in order; within a group the shared file before the profiles'.
         return [.. found.OrderBy(f => f.Group)];
     }
 
@@ -273,8 +277,7 @@ public static partial class SpecFiles
         {
             case SpecFileGroup.Spec when item.InSpec:
             {
-                var at = item.Item.Location;
-                return at.Line > 0 && at.Line <= lines.Length && Declarations(text).Any(d => d.At == at)
+                return SpecLoader.Parse(text).Spec?.Items.FirstOrDefault(i => i.Id == item.Id)?.Location is { } at
                     ? Block(lines, at)
                     : [];
             }
@@ -284,16 +287,16 @@ public static partial class SpecFiles
             {
                 if (backend == PackageBackend.Brew)
                 {
-                    return BrewfileParser.Parse(text, file.Path).Entries.FirstOrDefault(e => Same(e.Id, native.Id))?.Location is { } brew ? [brew.Line] : [];
+                    return BrewfileParser.Parse(text, file.Path).Entries.FirstOrDefault(e => Same(e.Id, item.Id))?.Location is { } brew ? [brew.Line] : [];
                 }
 
-                return WingetConfigurationParser.Parse(text).Packages.FirstOrDefault(p => Same(p.PackageId, native.Id)) is { } package
+                return WingetConfigurationParser.Parse(text).Packages.FirstOrDefault(p => Same(p.PackageId, item.Id)) is { } package
                     ? Block(lines, package.Location)
                     : [];
             }
 
             case SpecFileGroup.Mise when item.Item.Backend == PackageBackend.Mise:
-                return MiseConfigParser.ReadTools(text).FirstOrDefault(t => Same(t.Entry.Id, item.Native?.Id ?? item.Id)) is { Entry: not null } tool
+                return MiseConfigParser.ReadTools(text).FirstOrDefault(t => Same(t.Entry.Id, item.Id)) is { Entry: not null } tool
                     ? [.. Enumerable.Range(tool.FirstLine + 1, tool.EndLine - tool.FirstLine)]
                     : [];
 
@@ -309,7 +312,7 @@ public static partial class SpecFiles
 
     /// <summary>
     /// The lines of <paramref name="file"/> (whose text is <paramref name="text"/>) that are for some profiles only, by
-    /// 1-based line, beyond what the whole file is for: in <c>hermitcrab.yaml</c> each group's entries and each profile's overrides, their
+    /// 1-based line, beyond what the whole file is for: in <c>hermitcrab.yaml</c> each entry with <c>profiles:</c>, its
     /// lines; in mise's config, read as the source has it (a template, unrendered), the lines inside
     /// <c>{{ if eq .profile "work" }}…{{ end }}</c>. Lines not listed are for whatever the file is for.
     /// </summary>
@@ -320,12 +323,14 @@ public static partial class SpecFiles
         switch (file.Group)
         {
             case SpecFileGroup.Spec:
-                foreach (var (at, profiles) in Declarations(text))
+                foreach (var item in SpecLoader.Parse(text).Spec?.Items ?? [])
                 {
-                    foreach (var line in Block(lines, at))
+                    if (item is { Profiles.Count: > 0, Location: { } at })
                     {
-                        found[line] = found.TryGetValue(line, out var previous)
-                            ? [.. previous.Union(profiles, StringComparer.Ordinal)] : profiles;
+                        foreach (var line in Block(lines, at))
+                        {
+                            found[line] = item.Profiles;
+                        }
                     }
                 }
 
@@ -337,34 +342,6 @@ public static partial class SpecFiles
         }
 
         return found;
-    }
-
-    private static IEnumerable<(SourceLocation At, IReadOnlyList<string> Profiles)> Declarations(string text)
-    {
-        var spec = new ProfileParser();
-        spec.Parse(text);
-        if (spec.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error))
-        {
-            yield break;
-        }
-
-        foreach (var (group, declarations) in spec.Groups)
-        {
-            foreach (var entry in declarations)
-            {
-                var profiles = spec.Profiles.Where(p => p.Value.Includes.Contains(group) && !p.Value.Excludes.Contains(entry.Key)
-                    && !p.Value.Overrides.Any(o => o.Key == entry.Key)).Select(p => p.Key).ToList();
-                yield return (entry.Location, profiles);
-            }
-        }
-
-        foreach (var (name, profile) in spec.Profiles)
-        {
-            foreach (var entry in profile.Overrides)
-            {
-                yield return (entry.Location, [name]);
-            }
-        }
     }
 
     // A chezmoi template's lines inside an `if` that tests only .profile (eq .profile "a", or'd together): those
@@ -434,8 +411,7 @@ public static partial class SpecFiles
                 continue;
             }
 
-            var spaces = text.Length - text.TrimStart().Length;
-            if (spaces < indent || spaces == indent && !lines[at.Line - 1].TrimStart().StartsWith('-'))
+            if (text.Length - text.TrimStart().Length < indent)
             {
                 break;
             }
@@ -470,6 +446,14 @@ public static partial class SpecFiles
     {
         var oses = item.Os.Count == 0 ? "every OS" : string.Join(" and ", item.Os.Select(RuntimeCatalog.DisplayOs));
         return item.Profiles.Count == 0 ? oses : $"{string.Join(", ", item.Profiles)} profile · {oses}";
+    }
+
+    private static string? Relative(string directory, string path)
+    {
+        var root = directory.TrimEnd('/', '\\');
+        return path.StartsWith(root, StringComparison.Ordinal) && path.Length > root.Length + 1
+            ? path[(root.Length + 1)..].Replace('\\', '/')
+            : null;
     }
 
     private static Task<CliResult> GitAsync(CheckContext context, IReadOnlyList<string> arguments, CancellationToken ct) =>

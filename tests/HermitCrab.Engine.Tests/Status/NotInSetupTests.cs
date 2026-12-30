@@ -6,7 +6,6 @@ using HermitCrab.Engine.Search;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
-using HermitCrab.Engine.Tests.Backends;
 using HermitCrab.Engine.Tests.Fixtures;
 using HermitCrab.Engine.Transport;
 
@@ -39,30 +38,27 @@ public sealed class NotInSetupTests
         [.. MiseList.Parse(Results.Ok(Fixture.Read("mise/recorded-ls-global.json"))).Tools.Keys.Order()
             .Select(t => new InstalledPackage(new PackageRef(PackageSourceKind.Mise, t)))];
 
-    private static Workspace Repo(Dictionary<string, string> files, string? mise = null, string? profile = null,
-        IReadOnlyList<SpecItem>? items = null)
+    /// <summary>A repo with these files, for a machine on <paramref name="profile"/> when the repo has profiles.</summary>
+    private static async Task<Workspace> Repo(Dictionary<string, string> files, string? mise = null, string? profile = null)
     {
-        var sources = new List<NativeSource>();
+        var transport = new FakeTransport()
+            .Expect(c => c.Arguments.Contains("source-path"), Results.Ok("/repo\n"))
+            .Expect(c => c.Arguments.Contains("managed"), Results.Ok(mise is null ? ".zshrc\n" : ".zshrc\n.config/mise/config.toml\n"))
+            .Expect(c => c.Arguments.Contains("cat"), Results.Ok(mise ?? ""))
+            .Expect(c => c.Arguments.Contains("data"), Results.Ok(profile is null ? "{}" : $$"""{"profile":"{{profile}}"}"""));
         foreach (var (path, text) in files)
         {
-            if (path == Workspace.WingetConfigurationName)
-            {
-                sources.Add(WingetConfigurationParser.Parse(text).ToNativeSource());
-                continue;
-            }
-
-            var brew = BrewfileParser.Parse(text, path);
-            sources.Add(path == Workspace.BrewfileName ? brew : brew.ForProfile(path["Brewfile.".Length..]));
+            transport.WithFile($"/repo/{path}", text);
         }
 
-        if (mise is not null)
+        if (profile is not null)
         {
-            sources.Add(MiseConfigParser.Parse(mise));
+            transport.WithFile("/repo/.chezmoi.toml.tmpl", Profiles.Template(["home", "work"]));
         }
 
-        var context = BackendTestKit.Context(new FakeTransport()) with { Profile = profile };
-        var catalog = ItemCatalog.Build(new MachineSpec(items ?? []), sources, profile, context.Target.Os);
-        return new Workspace(context, catalog.Items, catalog.Diagnostics);
+        var load = await Workspace.LoadAsync(transport, "/repo");
+        load.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Should().BeEmpty();
+        return load.Workspace!;
     }
 
     private static NotInSetupResult Compare(Workspace repo, InstalledScanResult scan, TargetOs os = TargetOs.MacOS, IReadOnlySet<string>? leftOut = null) =>
@@ -187,9 +183,9 @@ public sealed class NotInSetupTests
     // --- What keeps a package off the list ---
 
     [TestMethod]
-    public void What_nothing_in_the_repo_has_is_listed_with_the_tool_that_installed_it()
+    public async Task What_nothing_in_the_repo_has_is_listed_with_the_tool_that_installed_it()
     {
-        var repo = Repo(new() { ["Brewfile"] = "" });
+        var repo = await Repo(new() { ["Brewfile"] = "" });
 
         var result = Compare(repo, Mac());
 
@@ -201,9 +197,9 @@ public sealed class NotInSetupTests
     }
 
     [TestMethod]
-    public void A_package_the_repo_lists_is_left_off_by_any_of_its_names_as_the_add_search_matches_them()
+    public async Task A_package_the_repo_lists_is_left_off_by_any_of_its_names_as_the_add_search_matches_them()
     {
-        var repo = Repo(new()
+        var repo = await Repo(new()
         {
             // gh as itself, the tap's formula by its short name, a cask by its token; shfmt in mise's config.
             ["Brewfile"] = "brew \"gh\"\nbrew \"depot\"\ncask \"claude-code\"\n",
@@ -216,17 +212,17 @@ public sealed class NotInSetupTests
     }
 
     [TestMethod]
-    public void A_name_listed_as_another_kind_is_not_the_same_package()
+    public async Task A_name_listed_as_another_kind_is_not_the_same_package()
     {
-        var repo = Repo(new() { ["Brewfile"] = "cask \"gh\"\n" });
+        var repo = await Repo(new() { ["Brewfile"] = "cask \"gh\"\n" });
 
         Ids(Compare(repo, Mac()).Unlisted).Should().Contain("gh", "the Brewfile has a cask called gh, not the formula");
     }
 
     [TestMethod]
-    public void Either_half_of_a_linked_pair_is_in_the_setup()
+    public async Task Either_half_of_a_linked_pair_is_in_the_setup()
     {
-        var repo = Repo(new() { ["Brewfile"] = "brew \"awscli\" # winget: Amazon.AWSCLI\n" });
+        var repo = await Repo(new() { ["Brewfile"] = "brew \"awscli\" # winget: Amazon.AWSCLI\n" });
         var scan = new InstalledScanResult(
         [
             new InstalledToolScan(InstalledScan.WinGet,
@@ -237,9 +233,9 @@ public sealed class NotInSetupTests
     }
 
     [TestMethod]
-    public void A_winget_package_in_the_configuration_is_in_the_setup_and_windows_own_parts_are_never_listed()
+    public async Task A_winget_package_in_the_configuration_is_in_the_setup_and_windows_own_parts_are_never_listed()
     {
-        var repo = Repo(new() { ["configuration.dsc.yaml"] = Fixture.Read("winget/configuration.dsc.yaml") });
+        var repo = await Repo(new() { ["configuration.dsc.yaml"] = Fixture.Read("winget/configuration.dsc.yaml") });
 
         var result = Compare(repo, Windows());
 
@@ -250,7 +246,7 @@ public sealed class NotInSetupTests
     }
 
     [TestMethod]
-    public void What_a_toolchain_brings_is_in_the_setup_its_installer_its_mise_tool_and_homebrews_copies_of_its_runtime()
+    public async Task What_a_toolchain_brings_is_in_the_setup_its_installer_its_mise_tool_and_homebrews_copies_of_its_runtime()
     {
         var scan = new InstalledScanResult(
         [
@@ -263,11 +259,22 @@ public sealed class NotInSetupTests
             ]),
             new InstalledToolScan(InstalledScan.Mise, MiseFixture()),
         ]);
-        var repo = Repo(new(), mise: "[tools]\npython = \"3.12\"\n", items:
-        [
-            new("node", ItemKind.Toolchain) { Runtime = "node", Via = ToolchainInstaller.Fnm, Version = "22" },
-            new("python", ItemKind.Toolchain) { Runtime = "python", Via = ToolchainInstaller.Mise, Version = "3.12" },
-        ]);
+        var repo = await Repo(new()
+        {
+            ["hermitcrab.yaml"] = """
+                items:
+                  - id: node
+                    kind: toolchain
+                    runtime: node
+                    via: fnm
+                    version: "22"
+                  - id: python
+                    kind: toolchain
+                    runtime: python
+                    via: mise
+                    version: "3.12"
+                """,
+        }, mise: "[tools]\npython = \"3.12\"\n");
 
         var result = Compare(repo, scan);
 
@@ -276,7 +283,7 @@ public sealed class NotInSetupTests
     }
 
     [TestMethod]
-    public void On_windows_a_toolchains_winget_package_and_mises_own_are_in_the_setup()
+    public async Task On_windows_a_toolchains_winget_package_and_mises_own_are_in_the_setup()
     {
         var scan = new InstalledScanResult(
         [
@@ -287,18 +294,18 @@ public sealed class NotInSetupTests
                 new InstalledPackage(new PackageRef(PackageSourceKind.Winget, "Tailscale.Tailscale")),
             ]),
         ]);
-        var repo = Repo(new(), mise: "[tools]\nshfmt = \"latest\"\n", items:
-        [
-            new("rust", ItemKind.Toolchain) { Runtime = "rust", Via = ToolchainInstaller.Official, Version = "stable" },
-        ]);
+        var repo = await Repo(new()
+        {
+            ["hermitcrab.yaml"] = "items:\n  - id: rust\n    kind: toolchain\n    runtime: rust\n    via: official\n    version: stable\n",
+        }, mise: "[tools]\nshfmt = \"latest\"\n");
 
         Ids(Compare(repo, scan, TargetOs.Windows).Unlisted).Should().Equal("Tailscale.Tailscale");
-        var noMise = Repo(new());
+        var noMise = await Repo(new() { ["hermitcrab.yaml"] = "items: []\n" });
         Ids(Compare(noMise, scan, TargetOs.Windows).Unlisted).Should().Contain("jdx.mise", "with no mise tools, mise's package is like any other");
     }
 
     [TestMethod]
-    public void HermitCrabs_prerequisites_are_listed_like_any_package_but_hermitcrab_itself_never_is()
+    public async Task HermitCrabs_prerequisites_are_listed_like_any_package_but_hermitcrab_itself_never_is()
     {
         var scan = new InstalledScanResult(
         [
@@ -309,16 +316,17 @@ public sealed class NotInSetupTests
                 new InstalledPackage(new PackageRef(PackageSourceKind.BrewFormula, "acme/tap/hermitcrab")),
             ]),
         ]);
-        var repo = Repo(new() { ["Brewfile"] = "" });
+        var repo = await Repo(new() { ["Brewfile"] = "" });
 
         Ids(Compare(repo, scan).Unlisted).Should().Equal("chezmoi", "git");
     }
 
     [TestMethod]
-    public void What_the_repo_has_only_for_another_profile_says_so_rather_than_being_listed()
+    public async Task What_the_repo_has_only_for_another_profile_says_so_rather_than_being_listed()
     {
-        var repo = Repo(new()
+        var repo = await Repo(new()
         {
+            ["hermitcrab.yaml"] = "items: []\n",
             ["Brewfile"] = "",
             ["Brewfile.work"] = "cask \"claude-code\"\n",
             ["Brewfile.home"] = "brew \"gh\"\n",
@@ -332,10 +340,11 @@ public sealed class NotInSetupTests
     }
 
     [TestMethod]
-    public void A_package_also_in_a_file_this_machine_uses_isnt_called_another_profiles()
+    public async Task A_package_also_in_a_file_this_machine_uses_isnt_called_another_profiles()
     {
-        var repo = Repo(new()
+        var repo = await Repo(new()
         {
+            ["hermitcrab.yaml"] = "items: []\n",
             ["Brewfile"] = "cask \"claude-code\"\n",
             ["Brewfile.work"] = "cask \"claude-code\"\n",
             ["Brewfile.home"] = "",
@@ -348,9 +357,9 @@ public sealed class NotInSetupTests
     }
 
     [TestMethod]
-    public void What_a_person_left_out_here_is_apart_and_a_tool_that_failed_is_a_problem_beside_the_others()
+    public async Task What_a_person_left_out_here_is_apart_and_a_tool_that_failed_is_a_problem_beside_the_others()
     {
-        var repo = Repo(new() { ["Brewfile"] = "" });
+        var repo = await Repo(new() { ["Brewfile"] = "" });
         var scan = Mac() with
         {
             Tools = [.. Mac().Tools.Take(1), new InstalledToolScan(InstalledScan.Mise, [], "mise couldn't list its tools: it timed out.")],

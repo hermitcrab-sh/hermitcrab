@@ -99,32 +99,14 @@ public sealed partial class ProfileEditor
             : $"groups [{string.Join(", ", definition.Includes)}], excludes [{string.Join(", ", definition.Excludes)}]";
     }
 
-    public static async Task<bool> IsFreshAsync(ITransport transport, string source, CancellationToken ct = default,
-        bool allowMissing = false)
+    public static async Task<bool> IsFreshAsync(ITransport transport, string source, CancellationToken ct = default)
     {
         var directory = source.TrimEnd('/', '\\');
-        if (directory.Length == 0 || directory.EndsWith(':'))
-        {
-            return false;
-        }
-
-        if (allowMissing && await transport.GetPathKindAsync(directory, ct) == PathKind.None)
-        {
-            return true;
-        }
-
-        var names = await transport.ListDirectoryAsync(directory, ct);
-        if (names is [".git"])
-        {
-            var separator = (await transport.DescribeForPreviewAsync(ct)).Os == TargetOs.Windows ? '\\' : '/';
-            return await transport.GetPathKindAsync(directory + separator + ".git", ct) is PathKind.Directory or PathKind.File;
-        }
-
-        return names is [];
+        return directory.Length > 0 && !directory.EndsWith(':') &&
+            await transport.ListDirectoryAsync(directory, ct) is { } names && names.All(n => n == ".git");
     }
 
-    private static async Task<string> SafeFolderAsync(ITransport transport, string source, char separator, CancellationToken ct,
-        bool allowMissing = false)
+    private static async Task<string> SafeFolderAsync(ITransport transport, string source, char separator, CancellationToken ct)
     {
         var folder = source.TrimEnd('/', '\\');
         if (separator == '\\')
@@ -132,8 +114,7 @@ public sealed partial class ProfileEditor
             folder = folder.Replace('/', '\\');
         }
 
-        if (string.IsNullOrWhiteSpace(folder) || folder.Any(char.IsControl) || folder.Split(separator).Any(part =>
-            part is "." or ".." || part.Equals(".git", StringComparison.OrdinalIgnoreCase)) ||
+        if (string.IsNullOrWhiteSpace(folder) || folder.Any(char.IsControl) || folder.Split(separator).Contains("..") ||
             separator == '\\' && (folder.StartsWith('\\') || folder.EndsWith(':')))
         {
             throw new InvalidOperationException("Choose a source directory without traversal.");
@@ -141,8 +122,7 @@ public sealed partial class ProfileEditor
 
         for (var parent = folder; parent.Length > 0;)
         {
-            var kind = await transport.GetPathKindAsync(parent, ct);
-            if (kind != PathKind.Directory && !(allowMissing && kind == PathKind.None))
+            if (await transport.GetPathKindAsync(parent, ct) != PathKind.Directory)
             {
                 throw new InvalidOperationException($"Expected a directory without links: {parent}.");
             }
@@ -161,8 +141,8 @@ public sealed partial class ProfileEditor
 
     public async Task VerifySourceAsync(ITransport transport, string source, string? original, CancellationToken ct = default)
     {
-        var separator = (await transport.DescribeForPreviewAsync(ct)).Os == TargetOs.Windows ? '\\' : '/';
-        var folder = await SafeFolderAsync(transport, source, separator, ct, allowMissing: original is null);
+        var separator = (await transport.DescribeAsync(ct)).Os == TargetOs.Windows ? '\\' : '/';
+        var folder = await SafeFolderAsync(transport, source, separator, ct);
         var fields = _parsed.Groups.Keys.SelectMany(name => Fields(name))
             .Concat(_parsed.Profiles.Keys.SelectMany(name => Fields(name, true)));
         foreach (var field in fields)
@@ -186,7 +166,7 @@ public sealed partial class ProfileEditor
         var kind = await transport.GetPathKindAsync(path, ct);
         if (original is null)
         {
-            if (kind != PathKind.None || !await IsFreshAsync(transport, folder, ct, allowMissing: true))
+            if (kind != PathKind.None || !await IsFreshAsync(transport, source, ct))
             {
                 throw new InvalidOperationException($"{path} or its directory is occupied. Choose an empty --source directory.");
             }
@@ -207,7 +187,7 @@ public sealed partial class ProfileEditor
         await Writer.WaitAsync(ct);
         try
         {
-            var separator = (await transport.DescribeForPreviewAsync(ct)).Os == TargetOs.Windows ? '\\' : '/';
+            var separator = (await transport.DescribeAsync(ct)).Os == TargetOs.Windows ? '\\' : '/';
             var path = source.TrimEnd('/', '\\') + separator + SpecLoader.FileName;
             await VerifySourceAsync(transport, source, original, ct);
             if (original is null)
@@ -217,7 +197,6 @@ public sealed partial class ProfileEditor
                 {
                     var temp = folder + separator + SpecLoader.FileName;
                     await transport.WriteFileAsync(temp, Yaml, ct);
-                    await VerifySourceAsync(transport, source, original, ct);
                     await transport.CopyFileAsync(temp, path, ct);
                     return true;
                 });

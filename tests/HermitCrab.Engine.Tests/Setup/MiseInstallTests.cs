@@ -2,16 +2,21 @@ using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Fleet;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
+using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Tests.Setup;
 
-/// <summary>Install mise from native scripts in the terminal and probe it again afterwards.</summary>
+/// <summary>Install mise from Settings: mise goes into the spec as a mise toolchain puts it there, then the fix of its one
+/// item runs in the terminal, and mise is found again afterwards.</summary>
 [TestClass]
 public sealed class MiseInstallTests
 {
     private const string Brewfile = "/repo/Brewfile";
     private const string PackageScript = "/repo/" + RepoSetup.PackageScriptName + ".sh.tmpl";
+
+    private static RepoActions Build(FakeTransport transport, TargetOs os = TargetOs.MacOS) =>
+        new(new Workspace(Context(transport, os), [], []));
 
     private static CheckContext Context(FakeTransport transport, TargetOs os = TargetOs.MacOS)
     {
@@ -27,8 +32,9 @@ public sealed class MiseInstallTests
     private static bool Chezmoi(CommandRequest c, params string[] verb) =>
         c.Arguments.Count >= 3 + verb.Length && c.Arguments.Skip(3).Take(verb.Length).SequenceEqual(verb);
 
-    /// <summary>A Mac repo with a Brewfile and ignore rules. chezmoi knows no scripts yet.</summary>
+    /// <summary>A repo drafted on a Mac: a spec, a Brewfile, and what chezmoi ignores. chezmoi knows no scripts yet.</summary>
     private static FakeTransport Repo() => new FakeTransport()
+        .WithFile("/repo/hermitcrab.yaml", "items: []\n")
         .WithFile(Brewfile, "brew \"git\"\n")
         .WithFile("/repo/.chezmoiignore", "hermitcrab.yaml\nBrewfile\n")
         .Expect(c => c.Arguments.Contains("source-path"), Results.Fail("not managed"));
@@ -38,6 +44,130 @@ public sealed class MiseInstallTests
         .WithFile(PackageScript, RepoSetup.BrewScript)
         .Expect(c => Chezmoi(c, "managed"), Results.Ok(RepoSetup.PackageScriptName + ".sh.tmpl\n"))
         .Expect(c => Chezmoi(c, "state", "dump"), Results.Ok("{\"entryState\":{\"/Users/t/.chezmoiscripts/install-packages.sh\":{}}}"));
+
+    [TestMethod]
+    public async Task On_a_mac_mise_goes_into_the_brewfile_exactly_as_adding_a_mise_toolchain_puts_it_there()
+    {
+        var viaToolchain = Repo();
+        (await Build(viaToolchain).AddToolchainAsync("node", ToolchainInstaller.Mise, "24")).Problem.Should().BeNull();
+        var transport = Repo();
+
+        var result = await Build(transport).AddMiseAsync();
+
+        result.Problem.Should().BeNull();
+        transport.Files[Brewfile].Should().Be("brew \"git\"\nbrew \"mise\"\n").And.Be(viaToolchain.Files[Brewfile]);
+        transport.Files.Keys.Should().NotContain(k => k.Contains("mise-tools") || k.Contains("dot_config"), "a Mac needs only the Brewfile line");
+        result.Summary.Should().Be("Added mise to the spec: Brewfile.");
+    }
+
+    [TestMethod]
+    public async Task Mise_already_in_the_brewfile_isnt_added_again_and_the_offer_is_only_the_install()
+    {
+        var transport = WithBrewScript(Repo().WithFile(Brewfile, "brew \"git\"\nbrew \"mise\"\n"));
+        var before = transport.Files;
+
+        var offer = await Build(transport).OfferMiseAsync();
+        var result = await Build(transport).AddMiseAsync();
+
+        offer.InSpec.Should().BeTrue();
+        offer.Problem.Should().BeNull();
+        result.Summary.Should().Be("mise is in the spec already.");
+        transport.Files.Should().BeEquivalentTo(before);
+    }
+
+    [TestMethod]
+    public async Task The_offer_names_the_file_the_line_and_the_commands_and_writes_nothing()
+    {
+        var transport = WithBrewScript(Repo());
+        var before = transport.Files;
+
+        var offer = await Build(transport).OfferMiseAsync();
+
+        offer.Problem.Should().BeNull();
+        offer.Additions.Should().Equal(new MiseAddition("Brewfile", "brew \"mise\""));
+        offer.Commands.Should().Equal(
+            "chezmoi --source /repo --no-tty state delete --bucket=entryState --key=/Users/t/.chezmoiscripts/install-packages.sh",
+            "chezmoi --source /repo --no-tty apply --force /Users/t/.chezmoiscripts/install-packages.sh");
+        transport.Files.Should().BeEquivalentTo(before);
+    }
+
+    /// <summary>A repo with no Brewfile gets one, with its install script, which chezmoi has never run: applying it is all.</summary>
+    [TestMethod]
+    public async Task With_no_brewfile_the_offer_adds_one_and_its_script_and_applies_that_script()
+    {
+        var transport = new FakeTransport()
+            .WithFile("/repo/hermitcrab.yaml", "items: []\n")
+            .Expect(c => c.Arguments.Contains("source-path"), Results.Fail("not managed"));
+
+        var offer = await Build(transport).OfferMiseAsync();
+
+        offer.Additions.Should().Equal(
+            new MiseAddition("Brewfile", "brew \"mise\""),
+            new MiseAddition(RepoSetup.PackageScriptName + ".sh.tmpl", "a new chezmoi script that installs it"),
+            new MiseAddition(".chezmoiignore", "Brewfile"));
+        offer.Commands.Should().Equal("chezmoi --source /repo --no-tty apply --force /Users/t/.chezmoiscripts/install-packages.sh");
+    }
+
+    /// <summary>jdx.mise's VC++ dependency fails inside winget configure, so on Windows mise's own script installs it, and
+    /// that script renders only beside a mise config.</summary>
+    [TestMethod]
+    public async Task On_windows_mise_comes_from_its_own_script_with_a_config_to_render_beside_and_not_the_winget_configuration()
+    {
+        var configuration = RepoSetup.WingetConfiguration([("Git.Git", "winget")]);
+        var transport = new FakeTransport()
+            .WithFile("/repo\\hermitcrab.yaml", "items: []\n")
+            .WithFile("/repo\\configuration.dsc.yaml", configuration)
+            .Expect(c => c.Arguments.Contains("source-path"), Results.Fail("not managed"));
+
+        var result = await Build(transport, TargetOs.Windows).AddMiseAsync();
+
+        result.Problem.Should().BeNull();
+        transport.Files["/repo\\configuration.dsc.yaml"].Should().Be(configuration);
+        transport.Files["/repo\\dot_config\\mise\\config.toml"].Should().Be("[tools]\n");
+        transport.Files[$"/repo\\{RepoSetup.MiseScriptName.Replace('/', '\\')}.ps1.tmpl"]
+            .Should().Contain("winget install --id jdx.mise -e --source winget");
+
+        var again = await Build(transport, TargetOs.Windows).AddMiseAsync();
+        again.Summary.Should().Be("mise is in the spec already.");
+    }
+
+    [TestMethod]
+    public async Task On_windows_a_mise_config_on_the_machine_but_not_in_the_repo_is_refused()
+    {
+        var transport = new FakeTransport()
+            .WithFile("/repo\\hermitcrab.yaml", "items: []\n")
+            .WithFile("/Users/t\\.config\\mise\\config.toml", "[tools]\nnode = \"22\"\n")
+            .Expect(c => c.Arguments.Contains("source-path"), Results.Fail("not managed"));
+        var before = transport.Files;
+
+        (await Build(transport, TargetOs.Windows).OfferMiseAsync()).Problem.Should().StartWith("~/.config/mise/config.toml is on this machine but not in the spec repo.");
+        transport.Files.Should().BeEquivalentTo(before);
+    }
+
+    /// <summary>A new Windows machine has no ~/.config/mise, and chezmoi doesn't create a missing parent of a target it's
+    /// named: the apply failed with "open C:/Users/…/.config/mise/config.toml: The system cannot find the path
+    /// specified". The offer shows the folders being made, as the fix it runs makes them; with the folder there, it's the
+    /// plain apply.</summary>
+    [TestMethod]
+    [DataRow(false, "apply --force --recursive=false /Users/t\\.config /Users/t\\.config\\mise /Users/t\\.config\\mise\\config.toml")]
+    [DataRow(true, "apply --force /Users/t\\.config\\mise\\config.toml")]
+    public async Task On_windows_the_offer_makes_mises_config_folder_when_the_home_folder_lacks_it(bool there, string config)
+    {
+        var transport = new FakeTransport()
+            .WithFile("/repo\\hermitcrab.yaml", "items: []\n")
+            .Expect(c => c.Arguments.Contains("source-path"), Results.Fail("not managed"));
+        if (there)
+        {
+            transport.WithFolder("/Users/t\\.config\\mise");
+        }
+
+        var offer = await Build(transport, TargetOs.Windows).OfferMiseAsync();
+
+        offer.Problem.Should().BeNull();
+        offer.Commands.Should().Equal(
+            $"chezmoi --source /repo --no-tty {config}",
+            "chezmoi --source /repo --no-tty apply --force /Users/t\\.chezmoiscripts\\install-mise-tools.ps1");
+    }
 
     [TestMethod]
     public async Task On_windows_installing_mise_makes_its_configs_folder_and_shows_the_command_that_does()
@@ -142,6 +272,7 @@ public sealed class MiseInstallTests
     public async Task On_windows_mise_is_found_on_the_path_read_again_from_the_registry()
     {
         var transport = new FakeTransport()
+            .WithFile("/repo\\hermitcrab.yaml", "items: []\n")
             .WithFile($"/repo\\{RepoSetup.MiseScriptName.Replace('/', '\\')}.ps1.tmpl", RepoSetup.MiseWindowsScript)
             .Expect(c => Chezmoi(c, "managed"), Results.Ok(RepoSetup.MiseScriptName + ".ps1.tmpl\n"))
             .Expect(c => Chezmoi(c, "state", "dump"), Results.Ok("{}"))
@@ -156,6 +287,39 @@ public sealed class MiseInstallTests
         outcome.Ok.Should().BeTrue();
         outcome.Mise.Should().Be(new BackendStatus("mise", true, "2026.12.0", "C:\\Tools\\mise\\mise.exe"));
         transport.Calls.Should().Contain(c => c.Executable == "/Users/t\\AppData\\Local\\Microsoft\\WinGet\\Links\\mise.exe", "WinGet's Links folder is looked in first");
+    }
+
+    [TestMethod]
+    public async Task On_windows_an_encrypted_mise_config_is_refused_so_the_script_is_never_a_silent_no_op()
+    {
+        var transport = new FakeTransport()
+            .WithFile("/repo\\hermitcrab.yaml", "items: []\n")
+            .Expect(c => c.Arguments.Contains("source-path"), Results.Ok("/repo\\dot_config\\mise\\encrypted_config.toml.age\n"));
+        var before = transport.Files;
+
+        var offer = await Build(transport, TargetOs.Windows).OfferMiseAsync();
+        var added = await Build(transport, TargetOs.Windows).AddMiseAsync();
+
+        offer.Problem.Should().StartWith("mise's config is encrypted in the spec repo");
+        added.Problem.Should().Be(offer.Problem);
+        transport.Files.Should().BeEquivalentTo(before, "no script that would render empty is written");
+    }
+
+    /// <summary>A Brewfile no script runs would list mise and install nothing: it gets the script a new Brewfile gets.</summary>
+    [TestMethod]
+    public async Task A_brewfile_no_script_runs_gets_the_brewfile_script_and_the_command_applies_it()
+    {
+        var transport = Repo()
+            .Expect(c => Chezmoi(c, "managed"), Results.Ok(""))
+            .Expect(c => Chezmoi(c, "state", "dump"), Results.Ok("{}"));
+
+        var offer = await Build(transport).OfferMiseAsync();
+
+        offer.Problem.Should().BeNull();
+        offer.Additions.Should().Equal(
+            new MiseAddition("Brewfile", "brew \"mise\""),
+            new MiseAddition(RepoSetup.PackageScriptName + ".sh.tmpl", "a new chezmoi script that installs it"));
+        offer.Commands.Should().Equal("chezmoi --source /repo --no-tty apply --force /Users/t/.chezmoiscripts/install-packages.sh");
     }
 
     /// <summary>zsh's lines don't work in fish, so a shell HermitCrab has no lines for gets where mise is and mise's docs.</summary>
@@ -179,6 +343,7 @@ public sealed class MiseInstallTests
     /// <summary>A Windows repo with mise in it: its config, and its install scripts, the Windows one as
     /// <paramref name="script"/>, which chezmoi knows and has never run.</summary>
     private static FakeTransport WindowsRepo(string script) => new FakeTransport()
+        .WithFile("/repo\\hermitcrab.yaml", "items: []\n")
         .WithFile("/repo\\dot_config\\mise\\config.toml", "[tools]\n")
         .WithFile("/repo\\.chezmoiscripts\\run_onchange_after_install-mise-tools.sh.tmpl", RepoSetup.MiseScript)
         .WithFile(WindowsScript, script)
@@ -186,11 +351,53 @@ public sealed class MiseInstallTests
         .Expect(c => Chezmoi(c, "managed"), Results.Ok(RepoSetup.MiseScriptName + ".ps1.tmpl\n"))
         .Expect(c => Chezmoi(c, "state", "dump"), Results.Ok("{}"));
 
+    /// <summary>An earlier HermitCrab's script, exactly, is HermitCrab's: installing mise replaces it with the current one,
+    /// left uncommitted, and says so. A Windows checkout's CRLF doesn't make it someone else's.</summary>
+    [TestMethod]
+    [DataRow(nameof(OlderMiseScripts.LinksOnly), false)]
+    [DataRow(nameof(OlderMiseScripts.LinksOnly), true)]
+    [DataRow(nameof(OlderMiseScripts.BeforeWingetInstall), false)]
+    public async Task On_windows_an_earlier_hermitcrabs_mise_script_is_replaced_with_the_current_one(string older, bool crlf)
+    {
+        var text = (string)typeof(OlderMiseScripts).GetField(older)!.GetValue(null)!;
+        var transport = WindowsRepo(crlf ? text.Replace("\n", "\r\n") : text);
+
+        var offer = await Build(transport, TargetOs.Windows).OfferMiseAsync();
+        transport.Files[WindowsScript].Should().NotBe(RepoSetup.Lf(RepoSetup.MiseWindowsScript), "the offer writes nothing");
+        var added = await Build(transport, TargetOs.Windows).AddMiseAsync();
+
+        offer.Problem.Should().BeNull();
+        offer.InSpec.Should().BeFalse("Settings › mise › i writes the script before it runs it");
+        offer.Additions.Should().Equal(new MiseAddition(RepoSetup.MiseScriptName + ".ps1.tmpl",
+            "an earlier HermitCrab's script; the current one also finds mise where WinGet puts it without an administrator", Replaces: true));
+        transport.Files[WindowsScript].Should().Be(RepoSetup.Lf(RepoSetup.MiseWindowsScript));
+        added.Summary.Should().Be($"Replaced {RepoSetup.MiseScriptName}.ps1.tmpl, an earlier HermitCrab's script; the current one also finds mise " +
+            "where WinGet puts it without an administrator. It isn't committed: save the repo to keep it.");
+        transport.Calls.Should().NotContain(c => c.Executable == "git", "nothing is committed");
+        (await Build(transport, TargetOs.Windows).AddMiseAsync()).Summary.Should().Be("mise is in the spec already.");
+    }
+
+    /// <summary>A script a person changed is theirs, however little: it's left as it is, and nothing is offered for it.</summary>
+    [TestMethod]
+    public async Task On_windows_a_mise_script_a_person_changed_is_left_as_it_is()
+    {
+        var changed = OlderMiseScripts.LinksOnly.Replace("mise install\n", "mise install --yes\n", StringComparison.Ordinal);
+        var transport = WindowsRepo(changed);
+
+        var offer = await Build(transport, TargetOs.Windows).OfferMiseAsync();
+        var added = await Build(transport, TargetOs.Windows).AddMiseAsync();
+
+        offer.InSpec.Should().BeTrue();
+        added.Summary.Should().Be("mise is in the spec already.");
+        transport.Files[WindowsScript].Should().Be(changed);
+        RepoSetup.IsEarlierMiseWindowsScript(RepoSetup.MiseWindowsScript).Should().BeFalse("the current script is no earlier one");
+    }
+
     /// <summary>Windows where WinGet put mise in its package's folder and that folder on the registry's PATH. The apply's
     /// script, with only chezmoi's PATH, couldn't find it (an earlier script, or one a person changed); a new shell's PATH
     /// finds it at <c>C:\Tools\mise</c>. <paramref name="retry"/> answers the script's apply that has that PATH; mise's
     /// config, applied first in a run of its own, is written each time.</summary>
-    private static FakeTransport MiseInPackageFolder(CliResult retry) => WindowsRepo(RepoSetup.MiseWindowsScript + "# mine\n")
+    private static FakeTransport MiseInPackageFolder(CliResult retry) => WindowsRepo(OlderMiseScripts.LinksOnly + "# mine\n")
         .Expect(c => MiseScriptApply(c) && c.Environment is { } env
             && env.TryGetValue("PATH", out var path) && path == "C:\\Windows;C:\\Tools\\mise", retry)
         .Expect(MiseScriptApply, Results.Fail("", 1))

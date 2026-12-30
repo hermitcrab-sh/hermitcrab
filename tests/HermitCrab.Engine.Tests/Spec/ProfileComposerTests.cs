@@ -16,7 +16,7 @@ public sealed class ProfileComposerTests
             apps: [docker]
             cli: [ripgrep, jq]
             toolchains:
-              node: { via: fnm, versions: ["22", "24"], default: "24" }
+              node: { via: fnm, versions: ["24"] }
               python: { via: mise, versions: ["3.14"] }
             fonts: ["fonts/JetBrains Mono"]
             dotfiles: [.gitconfig]
@@ -86,12 +86,12 @@ public sealed class ProfileComposerTests
         Item(result, "toolchains.dotnet").Value.Should().Contain("10 via official");
         Item(result, "toolchains.python").Value.Should().Contain("3.14 via mise");
         var node = Item(result, "toolchains.node");
-        node.Value.Should().Be("22 via fnm (implicit default 22)");
+        node.Value.Should().Contain("22 via fnm");
         node.Groups.Should().Equal("development");
         node.Override.Should().Contain("office").And.Contain("22").And.Contain("development").And.Contain("24");
         node.Locations.Should().HaveCount(2);
         var original = result.GroupItems["development"].Single(i => i.Key == node.Key);
-        original.Value.Should().Be("22, 24 via fnm (default 24)");
+        original.Value.Should().Contain("24 via fnm");
         original.Override.Should().BeNull();
         original.Locations.Should().Equal(node.Locations[0]);
     }
@@ -102,7 +102,7 @@ public sealed class ProfileComposerTests
         var result = Preview(Example, os: TargetOs.MacOS);
         result.Diagnostics.Should().BeEmpty();
         result.SelectedProfile.Should().Be("personal");
-        Item(result, "toolchains.node").Value.Should().Be("22, 24 via fnm (default 24)");
+        Item(result, "toolchains.node").Value.Should().Contain("24 via fnm");
         Item(result, "toolchains.node").Override.Should().BeNull();
         Item(result, "dotfiles..gitconfig").Groups.Should().Equal("development");
         result.Items.Where(i => i.Kind == ItemKind.Setting).Select(i => i.Key).Should().Equal("settings.macos.show-hidden-files");

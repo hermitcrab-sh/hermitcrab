@@ -68,28 +68,12 @@ public static partial class MachineAssignment
         try
         {
             ct.ThrowIfCancellationRequested();
-            var isLocal = transport is LocalTransport;
-            if (isLocal)
+            var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
+            if (transport is LocalTransport)
             {
                 source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(source));
             }
 
-            // Validate even without an assignment, before reading the local config or probing the machine.
-            var remote = isLocal ? null : await transport.DescribeAsync(ct).ConfigureAwait(false);
-            var spec = remote is null ? Path.Combine(source, SpecLoader.FileName) : BackendResults.Combine(source, SpecLoader.FileName, remote);
-            var yaml = snapshot ?? (remote is null
-                ? await ProfileEditor.ReadSourceAsync(transport, source, SpecLoader.LocalOs, ct).ConfigureAwait(false)
-                : await transport.ReadFileAsync(spec, ct).ConfigureAwait(false))
-                ?? throw new InvalidDataException($"No {SpecLoader.FileName} at {source}. Choose a source with groups and profiles.");
-            var parsed = SpecLoader.Parse(yaml, spec, os: null);
-            if (!parsed.Ok)
-            {
-                throw new InvalidDataException(string.Join("\n", parsed.Diagnostics.Select(d => $"{spec}:{d}")));
-            }
-
-            var target = remote ?? await (snapshot is null
-                ? transport.DescribeAsync(ct)
-                : transport.DescribeForPreviewAsync(ct)).ConfigureAwait(false);
             string At(string root, string name) => BackendResults.Combine(root, name, target);
             var home = target.HomeDirectory;
             var config = At(home, ".config");
@@ -101,6 +85,7 @@ public static partial class MachineAssignment
 
             var directory = At(config, "chezmoi");
             var path = At(directory, "chezmoi.toml");
+            var spec = At(source, SpecLoader.FileName);
             if (string.IsNullOrWhiteSpace(home) || string.IsNullOrWhiteSpace(source) || source.Any(char.IsControl)
                 || source.Replace('\\', '/').Split('/').Contains("..")
                 || path.StartsWith(source.TrimEnd('/', '\\') + (target.Os == TargetOs.Windows ? "\\" : "/"), StringComparison.OrdinalIgnoreCase))
@@ -132,6 +117,10 @@ public static partial class MachineAssignment
                 }
             }
 
+            var yaml = snapshot ?? (transport is LocalTransport
+                ? await ProfileEditor.ReadSourceAsync(transport, source, target.Os, ct).ConfigureAwait(false)
+                : await transport.ReadFileAsync(spec, ct).ConfigureAwait(false))
+                ?? throw new InvalidDataException($"No {SpecLoader.FileName} at {source}.");
             var before = await transport.GetPathKindAsync(path, ct).ConfigureAwait(false) == PathKind.None
                 ? null : await transport.ReadFileAsync(path, ct).ConfigureAwait(false);
             var data = new Config(before ?? "");

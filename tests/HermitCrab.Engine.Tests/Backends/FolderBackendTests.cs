@@ -117,7 +117,7 @@ public sealed class FolderBackendTests
     public async Task The_checker_sends_folders_here_and_reports_them_cant_check_on_a_mac()
     {
         var transport = new FakeTransport();
-        var items = BuildCatalog([Folder("documents", @"C:\Data\Documents")]);
+        var items = BuildCatalog("items:\n  - id: documents\n    kind: folder\n    folder: documents\n    path: C:\\Data\\Documents\n");
 
         var result = (await Checker.Default().CheckAllAsync(items, Context(transport))).Single();
 

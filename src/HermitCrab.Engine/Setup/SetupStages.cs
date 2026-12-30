@@ -6,10 +6,11 @@ namespace HermitCrab.Engine.Setup;
 /// <param name="InUse">The ids the repo has in it already.</param>
 public sealed record SetupStage(int? Number, string? Purpose, IReadOnlyList<string> InUse);
 
-/// <summary>Suggested package stages. Only the numbers mean anything to setup: the purposes are advice, and any
+/// <summary>The stages the add screen suggests. Only the numbers mean anything to setup: the purposes are advice, and any
 /// positive number works.</summary>
 public static class SetupStages
 {
+    // docs/examples/cloud-*.yaml and the Adding packages page use these numbers too.
     private static readonly (int Number, string Purpose)[] Suggested =
     [
         (10, "Install essential tools"),

@@ -1,16 +1,15 @@
 # Assign and set up a machine
 
-Run `hermitcrab` and choose **Blank** or **Sample** on a fresh launch. Follow the
-[editor guide](profile-editor.md) to review and save your groups and profiles.
-Run `hermitcrab` again to reopen the saved folder. If you launched with `--source DIR`,
-repeat that flag. Before assignment, review and
-[generate native files](profile-generation.md) for the selected profile and OS.
-Saving YAML alone leaves assignment and installation for later.
+Open `hermitcrab --source DIR` in a terminal. In an empty directory (or one with only
+`.git`), choose **b** for a blank profile or **s** for a sample. Follow the
+[editor guide](profile-editor.md) to review and save YAML and generated files together
+with **V** and **G**. An existing groups-and-profiles file opens in preview.
+Legacy repositories retain their existing workflow.
 
 ## Review a selection
 
 Use ←/→ in Spec to browse profiles. Status shows the active machine separately from the
-preview, even when you preview another OS. In Status press **a** to review
+preview, even when you preview another OS. In Status or Settings press **a** to review
 the selected profile on this machine’s OS. Scroll through group counts, additions,
 changed values, items that would stop being checked and commands. Use **x** to edit
 comma-separated exclusion keys and **o** to edit a YAML override mapping. Enter updates
@@ -19,7 +18,7 @@ the review. **r** reloads the saved selection and discards pending exceptions.
 - **s** then **y** saves the selection and its exceptions locally. No installation runs.
 - **c** then **y** checks the active profile and records results in the machine’s fleet file.
 - **a** then **y** opens setup for a separate terminal review and approval.
-- Any other key cancels a confirmation. Esc returns from the panel.
+- Any other key cancels a confirmation. Esc returns from the panel. **L** opens the log.
 
 ## CLI example
 
@@ -42,7 +41,7 @@ Shared files never receive local exceptions.
 Assignment supports one ordinary `~/.config/chezmoi/chezmoi.toml` file with simple
 single-line fields. It preserves unrelated fields and stores the profile and a
 source-specific assignment in `[data]`. The active assignment replaces the previous one.
-A `profile` value alone cannot activate an assignment. Changing it outside
+A legacy `profile` value alone does not activate a composition. Changing it outside
 HermitCrab deactivates the previous assignment. Review `assign NAME` again to replace
 that assignment without inheriting its exceptions. An alternate config
 format, ambiguous TOML, a link or an `XDG_CONFIG_HOME` pointing anywhere other than

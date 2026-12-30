@@ -266,17 +266,9 @@ public sealed class PreferencesService<T> : IDisposable
     /// </summary>
     public T? Peek()
     {
-        // File.Exists also returns false for access failures, which must not redirect source discovery.
-        try
-        {
-            var text = _io.File.ReadAllText(_prefsPath);
-            return string.IsNullOrWhiteSpace(text) ? new T() : JsonSerializer.Deserialize(text, _readTypeInfo)
-                ?? throw new JsonException("Expected a settings object.");
-        }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-        {
-            return default;
-        }
+        if (!_io.File.Exists(_prefsPath)) return default;
+        var text = _io.File.ReadAllText(_prefsPath);
+        return string.IsNullOrWhiteSpace(text) ? new T() : JsonSerializer.Deserialize(text, _readTypeInfo) ?? new T();
     }
 
     /// <param name="onlyIfChanged">When true (an external-change notification),

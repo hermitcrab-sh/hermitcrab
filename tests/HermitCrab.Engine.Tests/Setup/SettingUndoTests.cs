@@ -1,4 +1,5 @@
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Fleet;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
@@ -38,39 +39,53 @@ public sealed class SettingUndoTests
     }
 
     [TestMethod]
-    public async Task A_profile_setting_saves_the_old_value_before_setting_it()
+    public async Task Adding_a_library_setting_writes_a_script_that_saves_the_old_value_just_before_it_sets_it()
     {
-        var result = await ProfileSettingFixture.ResolveAsync(Desktop);
-        var script = result.Files.Single().Value;
+        var (actions, transport) = Repo();
+
+        await actions.AddItemAsync(ItemKind.Setting, Desktop.Id, null, Desktop.Check, Desktop.Set, tweak: Desktop.Id);
+
+        transport.Files["/repo/hermitcrab.yaml"].Should().Contain("tweak: \"desktop-createdesktop@1\"", "where it came from, and which version, is recorded");
+        var script = transport.Files["/repo/.chezmoiscripts/run_onchange_desktop-createdesktop.sh.tmpl"];
         var save = script.IndexOf("defaults read-type com.apple.finder \"CreateDesktop\"", StringComparison.Ordinal);
         save.Should().BePositive();
         script.IndexOf(Desktop.Set, StringComparison.Ordinal).Should().BeGreaterThan(save, "the value is saved before it's set");
         script.Should().Contain("saved=\"$HOME/Library/Application Support/HermitCrab/undo/com.apple.finder.CreateDesktop\"")
             .And.Contain("if [ ! -e \"$saved\" ]", "only the first set saves, so setting again keeps what was there before HermitCrab")
             .And.Contain("echo absent > \"$saved\"");
-        result.Files.Keys.Should().NotContain(k => k.Contains("undo", StringComparison.Ordinal));
+        transport.Files.Keys.Should().NotContain(k => k.Contains("undo", StringComparison.Ordinal) && k.StartsWith("/repo", StringComparison.Ordinal), "nothing saved goes in the spec repo");
     }
 
     [TestMethod]
-    public async Task A_custom_setting_reusing_a_library_check_has_no_pin_or_undo()
+    public async Task A_hand_written_setting_reusing_a_library_check_records_nothing_and_saves_nothing()
     {
-        const string yaml = """
-            groups:
-              tools:
-                settings:
-                  macos:
-                    mine: { check: .hermitcrab/settings/check.sh, apply: .hermitcrab/settings/set.sh }
-            profiles: { office: { includes: [tools] } }
-            """;
-        var repo = new FakeTransport()
-            .WithFile(Path.Combine("repo", ".hermitcrab", "settings", "check.sh"), Desktop.Check)
-            .WithFile(Path.Combine("repo", ".hermitcrab", "settings", "set.sh"), Desktop.Set);
-        var preview = ProfileComposer.Preview(yaml, "office", TargetOs.MacOS);
-        var result = await ProfileSettings.ResolveAsync(repo, "repo", yaml, preview, TargetOs.MacOS);
+        var (actions, transport) = Repo();
 
-        result.Diagnostics.Should().BeEmpty();
-        result.Items.Single().Tweak.Should().BeNull();
-        result.Files.Single().Value.Should().Contain(Desktop.Set).And.NotContain("HermitCrab/undo");
+        await actions.AddItemAsync(ItemKind.Setting, "mine", null, Desktop.Check, "defaults write com.apple.finder CreateDesktop -bool false");
+
+        transport.Files["/repo/hermitcrab.yaml"].Should().NotContain("tweak:");
+        transport.Files["/repo/.chezmoiscripts/run_onchange_mine.sh.tmpl"].Should().NotContain("HermitCrab/undo");
+    }
+
+    [TestMethod]
+    public async Task A_library_setting_whose_check_was_changed_before_adding_records_nothing()
+    {
+        var (actions, transport) = Repo();
+
+        await actions.AddItemAsync(ItemKind.Setting, Desktop.Id, null, Desktop.Check + " && true", Desktop.Set, tweak: Desktop.Id);
+
+        transport.Files["/repo/hermitcrab.yaml"].Should().NotContain("tweak:");
+        transport.Files["/repo/.chezmoiscripts/run_onchange_desktop-createdesktop.sh.tmpl"].Should().NotContain("HermitCrab/undo");
+    }
+
+    [TestMethod]
+    public async Task A_hand_written_setting_saves_nothing()
+    {
+        var (actions, transport) = Repo();
+
+        await actions.AddItemAsync(ItemKind.Setting, "dock", null, "true", "defaults write x y");
+
+        transport.Files["/repo/.chezmoiscripts/run_onchange_dock.sh.tmpl"].Should().NotContain("HermitCrab/undo");
     }
 
     [TestMethod]
@@ -296,5 +311,11 @@ public sealed class SettingUndoTests
         outcome.Summary.Should().StartWith("desktop-createdesktop wasn't undone: defaults write");
         transport.Calls.Should().ContainSingle();
         transport.Files.Should().ContainKey(MacSaved);
+    }
+
+    private static (RepoActions Actions, FakeTransport Transport) Repo()
+    {
+        var transport = new FakeTransport().WithFile("/repo/hermitcrab.yaml", "items: []\n");
+        return (new RepoActions(new Workspace(new HermitCrab.Engine.Backends.CheckContext(transport, transport.Target, "/repo", new FleetState("t")), [], [])), transport);
     }
 }
