@@ -29,6 +29,11 @@ public sealed partial class RepoActions
     /// <summary>What adding mise to the spec and installing it would do, without doing any of it.</summary>
     public async Task<MiseOffer> OfferMiseAsync(CancellationToken ct = default)
     {
+        if (IsComposition)
+        {
+            return new MiseOffer([], [], LegacyOperation);
+        }
+
         var (writes, problem, replaced) = await MiseWritesAsync(ct).ConfigureAwait(false);
         if (problem is not null)
         {
@@ -62,6 +67,11 @@ public sealed partial class RepoActions
     /// from. Nothing already there is changed; with mise in the spec already, nothing is written.</summary>
     public async Task<SetupResult> AddMiseAsync(CancellationToken ct = default)
     {
+        if (IsComposition)
+        {
+            return LegacyOnly();
+        }
+
         var (writes, problem, replaced) = await MiseWritesAsync(ct).ConfigureAwait(false);
         if (problem is not null)
         {

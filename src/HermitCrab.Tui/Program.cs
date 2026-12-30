@@ -204,7 +204,7 @@ internal sealed class TuiApp : Application
             var prefs = new PreferencesService<HermitCrabPreferences>(
                 PreferencesLocation.Resolve([], HermitCrabPreferences.AppFolder, HermitCrabPreferences.DirectoryVariable),
                 HermitCrabPreferences.JsonResolver);
-            prefs.Initialize();
+            prefs.OpenExisting();
             return prefs;
         }
     }

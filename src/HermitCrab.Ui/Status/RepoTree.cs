@@ -22,6 +22,20 @@ public static class RepoTree
     public static List<RepoFile> Files(StatusViewModel status)
     {
         var selected = status.SelectedItem;
+        if (status.Preview is { } preview)
+        {
+            List<RepoFile> files = [new(SpecLoader.FileName, SpecLoader.FileName, status.Items, false, Worst(status.Items), selected is not null, false)];
+            if (!status.IsFlat && status.Profile is { } profile && preview.Profiles.TryGetValue(profile, out var groups))
+            {
+                foreach (var group in groups)
+                {
+                    var members = status.Items.Where(i => i.Declaration?.Groups.Contains(group) == true).ToList();
+                    files.Add(new("group/" + group, group, members, true, Worst(members), selected is not null && members.Contains(selected), false));
+                }
+            }
+            return files;
+        }
+
         var entries = new List<(string Key, string Name, IReadOnlyList<ItemViewModel> Items, bool Child)>
         {
             // A Homebrew or WinGet package no file lists is only in the spec, so it's under the spec.

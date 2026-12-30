@@ -19,7 +19,7 @@ namespace HermitCrab.Engine;
 /// a manual tick) updates <see cref="Context"/>, and writes happen one at a time, so a tick and a check finishing
 /// together can't overwrite each other's change to the fleet file.</para>
 /// </summary>
-public sealed class Workspace
+public sealed partial class Workspace
 {
     private readonly SemaphoreSlim _fleetGate = new(1, 1);
     private readonly SemaphoreSlim _fixGate = new(1, 1);
@@ -71,8 +71,14 @@ public sealed class Workspace
     public ProfileProvisioning? Composition { get; init; }
     internal bool IsStaged { get; init; }
 
-    public Task<T> InSourceAsync<T>(Func<Workspace, Task<T>> action, CancellationToken ct = default) =>
-        Composition is not null && !IsStaged ? Composition.InSourceAsync(this, action, ct) : action(this);
+    public Task<T> InSourceAsync<T>(Func<Workspace, Task<T>> action, CancellationToken ct = default)
+    {
+        if (IsEditing)
+        {
+            throw new InvalidOperationException("Review the saved source before running machine actions.");
+        }
+        return Composition is not null && !IsStaged ? Composition.InSourceAsync(this, action, ct) : action(this);
+    }
 
     /// <summary>The profiles the repo's chezmoi config template offers; empty when it has none.</summary>
     public IReadOnlyList<string> RepoProfiles { get; init; } = [];
@@ -94,8 +100,7 @@ public sealed class Workspace
 
         if (sourceDirectory is null)
         {
-            var found = await ToolLocator.RunAsync(transport, ToolLocator.Chezmoi(target),
-                exe => new CommandRequest(exe, ["--no-tty", "source-path"]) { Timeout = TimeSpan.FromSeconds(30) }, ct).ConfigureAwait(false);
+            var found = await RepoSetup.FindSourceAsync(transport, target, ct).ConfigureAwait(false);
             if (!found.Ok || found.Stdout.Trim() is not { Length: > 0 } path)
             {
                 return Failed($"Couldn't find the spec repo: {(found.Failure == CliFailure.NotStarted ? "chezmoi isn't installed." : BackendResults.FirstLine(found.Message("chezmoi source-path gave no answer.")))} Pass --source to name it.")
@@ -120,6 +125,10 @@ public sealed class Workspace
                 try
                 {
                     var assignment = await MachineAssignment.PlanAsync(transport, sourceDirectory, ct: ct).ConfigureAwait(false);
+                    if (assignment.Selection.Problem is null && assignment.Yaml != yaml)
+                    {
+                        return Failed("The source changed while loading. Review it again.");
+                    }
                     var reviewed = await ProfileProvisioning.ReviewAsync(transport, assignment, ct).ConfigureAwait(false);
                     var active = await reviewed.LoadAsync(ct).ConfigureAwait(false);
                     return new WorkspaceLoad(active, active.Diagnostics, specPath);
@@ -342,6 +351,10 @@ public sealed class Workspace
     /// staged. Never pushes. A failure is reported rather than thrown, because the file is saved either way.</summary>
     public async Task<FleetCommit> CommitFleetAsync(string message, CancellationToken ct = default)
     {
+        if (IsEditing)
+        {
+            return new(false, "The editor has no machine results to commit.");
+        }
         var file = FleetFile.RepoPath(FleetFile.NormalizeHost(Context.Target.Hostname));
         await _fleetGate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -377,12 +390,18 @@ public sealed class Workspace
     /// streaming results as they arrive. "As it is now" matters: a manual step ticked a moment ago rechecks as
     /// ok, because the check reads the current fleet state, not the one loaded at startup.</summary>
     public IAsyncEnumerable<ItemResult> CheckAsync(IEnumerable<CatalogItem>? items = null, CancellationToken ct = default) =>
-        Composition is not null && !IsStaged ? CheckProfileAsync(items, ct) : _checker.CheckAsync(items?.ToList() ?? Items, Context, ct);
+        IsEditing ? AsyncEnumerable.Empty<ItemResult>() :
+        Composition is not null ? CheckProfileAsync(items, ct) : _checker.CheckAsync(items?.ToList() ?? Items, Context, ct);
 
     private async IAsyncEnumerable<ItemResult> CheckProfileAsync(IEnumerable<CatalogItem>? items,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
-        var checkedItems = await InSourceAsync(w => _checker.CheckAllAsync(items?.ToList() ?? Items, w.Context, ct), ct).ConfigureAwait(false);
+        var selected = items?.ToList() ?? Items;
+        if (selected.Any(item => !Items.Contains(item, ReferenceEqualityComparer.Instance)))
+        {
+            throw new InvalidOperationException("Check only items from the reviewed source.");
+        }
+        var checkedItems = await InSourceAsync(w => _checker.CheckAllAsync(selected, w.Context, ct), ct).ConfigureAwait(false);
         await Composition!.RequireCurrentAsync(ct).ConfigureAwait(false);
         foreach (var item in checkedItems)
         {
@@ -397,9 +416,9 @@ public sealed class Workspace
     /// </summary>
     public async Task<FixOutcome> ApplyFixAsync(FixPlan plan, Action<string>? onOutputLine = null, CancellationToken ct = default)
     {
-        if (Composition is not null)
+        if (IsEditing || Composition is not null)
         {
-            return new FixOutcome(false, "Review and apply fixes from the active profile setup.", "");
+            return new FixOutcome(false, "Review the saved source in setup before applying fixes.", "");
         }
 
         await _fixGate.WaitAsync(ct).ConfigureAwait(false);
@@ -420,6 +439,10 @@ public sealed class Workspace
     // Read, change and write the fleet file as one step, and keep Context in step with what's on disk.
     private async Task<bool> UpdateFleetAsync(Func<FleetState, FleetState> change, CancellationToken ct)
     {
+        if (IsEditing)
+        {
+            return false;
+        }
         await _fleetGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {

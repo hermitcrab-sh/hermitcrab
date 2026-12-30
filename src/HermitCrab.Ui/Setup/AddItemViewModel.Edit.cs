@@ -30,6 +30,11 @@ public sealed partial class AddItemViewModel
     /// opened and didn't refuse. <paramref name="edited"/> gets what was saved, or null when it was cancelled.</summary>
     public static AddItemViewModel ForEdit(RepoActions actions, ItemEditor editor, Action<ItemEdited?> edited)
     {
+        if (actions.IsComposition && editor.Item.Kind == ItemKind.Toolchain)
+        {
+            return ForProfileToolchain(actions, editor.Item, edited);
+        }
+
         if (editor.Refusal is not null)
         {
             throw new InvalidOperationException(editor.Refusal);
@@ -41,7 +46,7 @@ public sealed partial class AddItemViewModel
     }
 
     /// <summary>The form is editing an item rather than adding one.</summary>
-    public bool IsEditing => _editor is not null;
+    public bool IsEditing => _editor is not null || _profileItem is not null;
 
     /// <summary>How long the form waits after a change before working out what saving would write. Tests set it to zero.</summary>
     public TimeSpan PlanDelay { get; set; } = TimeSpan.FromMilliseconds(150);
@@ -74,9 +79,10 @@ public sealed partial class AddItemViewModel
 
     /// <summary><c>Package · brew "awscli" · in hermitcrab.yaml, Brewfile and configuration.dsc.yaml</c>: what's being
     /// edited, and the files saving may write.</summary>
-    public string? EditWhat => _editor is { } editor ? $"{editor.Item.Kind} · {Entry(editor)} · in {Names(editor.Files)}" : null;
+    public string? EditWhat => _profileItem is { } item ? $"Toolchain · {item.Item.Runtime} · in {CompositionDestination}"
+        : _editor is { } editor ? $"{editor.Item.Kind} · {Entry(editor)} · in {Names(editor.Files)}" : null;
 
-    public bool ShowsOsChoice => IsEditing && _editor!.ChoosesOs && OsOptions.Count > 1;
+    public bool ShowsOsChoice => _editor is { ChoosesOs: true } && OsOptions.Count > 1;
 
     /// <summary>Why a package's OSes, its file or a setting's check stay as they are, for the form to say.</summary>
     public string? EditNote => _editor is not { } editor ? null
@@ -90,32 +96,32 @@ public sealed partial class AddItemViewModel
 
     private string? FontNote => IsFont ? "Its files stay as they are: to replace them, remove it and add it again." : null;
 
-    public bool ShowsLink => _editor is { CanLink: true };
+    public bool ShowsLink => !IsComposition && _editor is { CanLink: true };
 
     public string LinkLabel => $"Linked to: the other OS's package, its {_editor?.LinkWhat ?? "WinGet id"}; empty for none";
 
-    public bool ShowsNoneHere => _editor is { CanMarkNone: true };
+    public bool ShowsNoneHere => !IsComposition && _editor is { CanMarkNone: true };
 
     public string NoneHereLabel => $"No {ThisOs} version: stop looking for one here";
 
     /// <summary>The Installed by row: a toolchain's installer is chosen on the OS it's for.</summary>
-    public bool ShowsInstallers => !IsEditing || _editor!.ChoosesInstaller;
+    public bool ShowsInstallers => _profileItem is not null ? _originalToolchain is not null : _editor is null || _editor.ChoosesInstaller;
 
     /// <summary>The Kind row and the runtime and folder rows, which an edit doesn't change.</summary>
     public bool ShowsKinds => !IsEditing;
 
     /// <summary>The Check box, which an edit of a library setting doesn't offer.</summary>
-    public bool ShowsCheck => ShowsEditableSetting && (!IsEditing || _editor!.CanEditCheck);
+    public bool ShowsCheck => ShowsEditableSetting && (_editor is null || _editor.CanEditCheck);
 
     /// <summary>"Write your own", beside the library's path.</summary>
     public bool ShowsWriteYourOwn => ShowsEditableSetting && !IsEditing;
 
-    private string EditTitle => $"Edit {_editor!.Item.Id}";
+    private string EditTitle => _profileItem is not null ? $"Edit {_profileItem.Id}" : $"Edit {_editor!.Item.Id}";
 
     private string EditHint => Focus switch
     {
         AddItemField.Stage => "/ pick a stage · tab move · ↵ save · esc cancel",
-        AddItemField.Destination or AddItemField.Os or AddItemField.Installer => "←→ choose · tab move · ↵ save · esc cancel",
+        AddItemField.Destination or AddItemField.Os or AddItemField.Installer or AddItemField.DefaultVersion => "←→ choose · tab move · ↵ save · esc cancel",
         AddItemField.NoneHere or AddItemField.FnmDefault => "space or ←→ tick · tab move · ↵ save · esc cancel",
         AddItemField.Recipe => RecipeHint("save"),
         _ => "tab move · ↵ save · esc cancel",
@@ -128,7 +134,7 @@ public sealed partial class AddItemViewModel
         _ => VersionLabelFor(IsPackage),
     };
 
-    private bool EditShowsVersion => _editor!.Version != EditVersion.None;
+    private bool EditShowsVersion => _originalToolchain is not null || _editor is { Version: not EditVersion.None };
 
     // The fields ↑↓ and tab move through: only what this item can change.
     private AddItemField[] EditFields()
@@ -265,7 +271,7 @@ public sealed partial class AddItemViewModel
         Link = current.Link;
         NoneHere = current.NoneHere;
         Version = current.Version;
-        Recipe = editor.Recipe;
+        Recipe = IsComposition ? null : editor.Recipe;
         RecipeOn = current.Recipe is not null;
 
         void AddOs(string label, IReadOnlyList<TargetOs> value) =>

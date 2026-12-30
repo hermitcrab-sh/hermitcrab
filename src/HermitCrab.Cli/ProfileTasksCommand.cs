@@ -12,7 +12,7 @@ internal static class ProfileTasksCommand
 
         List manual steps and wishes for this machine. Defaults to the current directory
         and active profile, or previews the first profile if unassigned.
-        Only the active profile can record progress. No commands or checks are run.
+        Flat sources and active profiles can record progress. No commands or checks are run.
         """;
 
     public static async Task<int> RunAsync(ITransport transport, string[] args)
@@ -77,8 +77,8 @@ internal static class ProfileTasksCommand
                 list = await list.SetAsync(words[1], words[0] == "tick");
             }
 
-            Print($"{list.Target.Hostname} · {list.Target.Os} · Active {list.ActiveProfile ?? "none"}");
-            Print($"{(list.CanEdit ? "Tasks" : "Read only")} · {list.Preview.SelectedProfile ?? "none"} · {list.Completed}/{list.Items.Count} done");
+            Print(list.MachineLabel);
+            Print($"{list.TasksLabel} · {list.Completed}/{list.Items.Count} done");
             foreach (var group in list.Groups)
             {
                 Print($"{group.Name} · {group.Completed}/{group.Items.Count}");

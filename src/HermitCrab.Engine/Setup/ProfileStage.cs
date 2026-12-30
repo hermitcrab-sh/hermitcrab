@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Fleet;
 using HermitCrab.Engine.Transport;
@@ -60,6 +62,60 @@ internal sealed class ProfileStage(ITransport transport, TargetInfo target, stri
         }
     }
 
+    // A check can change the temporary tree, including adding new chezmoi hooks. Walk only known
+    // directories, refuse links before descending and compare exact file bytes, including the BOM.
+    internal async Task VerifyAsync(string directory, CancellationToken ct)
+    {
+        var files = _texts.ToDictionary(p => p.Key, p => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(p.Value))),
+            StringComparer.Ordinal);
+        foreach (var asset in _assets)
+        {
+            files.Add(asset.Key, asset.Value);
+        }
+
+        var folders = new HashSet<string>(StringComparer.Ordinal) { "" };
+        foreach (var path in files.Keys)
+        {
+            for (var slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/', slash + 1))
+            {
+                folders.Add(path[..slash]);
+            }
+        }
+
+        await VerifyFolderAsync(directory, "").ConfigureAwait(false);
+        if (files.Count != 0 || folders.Count != 0)
+        {
+            throw Changed();
+        }
+
+        async Task VerifyFolderAsync(string folder, string relative)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!folders.Remove(relative) || await transport.GetPathKindAsync(folder, ct).ConfigureAwait(false) != PathKind.Directory)
+            {
+                throw Changed();
+            }
+            var children = await transport.ListDirectoryAsync(folder, ct).ConfigureAwait(false) ?? throw Changed();
+            foreach (var name in children)
+            {
+                var key = relative.Length == 0 ? name : relative + "/" + name;
+                var path = BackendResults.Combine(folder, name, target);
+                if (folders.Contains(key))
+                {
+                    await VerifyFolderAsync(path, key).ConfigureAwait(false);
+                }
+                else if (!files.Remove(key, out var digest) ||
+                    await transport.GetPathKindAsync(path, ct).ConfigureAwait(false) != PathKind.File ||
+                    await transport.HashFileAsync(path, ct).ConfigureAwait(false) != digest)
+                {
+                    throw Changed();
+                }
+            }
+        }
+
+        static InvalidDataException Changed() => new("The staged source changed. Review it again before applying.");
+    }
+
     internal Task<T> RunAsync<T>(Func<string, Task<T>> run, CancellationToken ct) =>
         transport.WithTempDirectoryAsync(async directory =>
         {
@@ -82,6 +138,7 @@ internal sealed class ProfileStage(ITransport transport, TargetInfo target, stri
             }
 
             ct.ThrowIfCancellationRequested();
+            await VerifyAsync(directory, ct).ConfigureAwait(false);
             return await run(directory).ConfigureAwait(false);
         });
 

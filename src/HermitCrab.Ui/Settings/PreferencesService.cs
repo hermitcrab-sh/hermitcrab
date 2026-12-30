@@ -40,6 +40,7 @@ public sealed class PreferencesService<T> : IDisposable
     private readonly object _ioGate = new();
     private IFileChangeWatcher? _watcher;
     private Timer? _saveTimer;
+    private T? _pending;
     private PropertyChangedEventHandler? _sectionHandler;
     /// <summary>
     /// The exact text the file is believed to hold, as last written or last read by this service.
@@ -252,6 +253,19 @@ public sealed class PreferencesService<T> : IDisposable
         Load();
     }
 
+    /// <summary>Opening the shell should not create a config directory or seed a preferences file.</summary>
+    public void OpenExisting()
+    {
+        if (_io.File.Exists(_prefsPath))
+        {
+            StartWatching();
+        }
+        _seed = false;
+        Load();
+    }
+
+    private bool _seed = true;
+
     /// <summary>
     /// Reload from disk, replacing <see cref="Current"/>. Forgiving — if the
     /// file is missing, empty, malformed, or has an invalid enum value,
@@ -317,15 +331,16 @@ public sealed class PreferencesService<T> : IDisposable
                 }
                 _syncedContent = text;
             }
-            else
+            else if (_seed)
             {
                 SaveNow(next);
             }
 
             LastLoadError = error;
+            _pending = null;
             UnwireMutationTracking(Current);
             Current = next;
-            WireMutationTracking(Current);
+            if (_seed || error is null) WireMutationTracking(Current);
         }
         PreferencesReloaded?.Invoke(this, EventArgs.Empty);
     }
@@ -355,7 +370,19 @@ public sealed class PreferencesService<T> : IDisposable
         {
             _saveTimer?.Dispose();
             var model = Current;
+            _pending = model;
             _saveTimer = new Timer(_ => SaveIfStillCurrent(model), null, _saveDebounce, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    public void FlushPending()
+    {
+        lock (_ioGate)
+        {
+            if (ReferenceEquals(_pending, Current))
+            {
+                SaveNow(Current);
+            }
         }
     }
 
@@ -388,6 +415,10 @@ public sealed class PreferencesService<T> : IDisposable
             // files on crash.
             var temp = _prefsPath + ".tmp";
             var exists = _io.File.Exists(_prefsPath);
+            if (!exists && _io.Path.GetDirectoryName(_prefsPath) is { Length: > 0 } parent)
+            {
+                _io.Directory.CreateDirectory(parent);
+            }
 
             // The temp file becomes the file, so it must carry the file's permissions. Created
             // fresh it gets the umask's (typically 0644): a preferences file an app had restricted
@@ -404,6 +435,7 @@ public sealed class PreferencesService<T> : IDisposable
             if (exists) _io.File.Replace(temp, _prefsPath, null);
             else _io.File.Move(temp, _prefsPath);
             _syncedContent = json;
+            _pending = null;
         }
     }
 

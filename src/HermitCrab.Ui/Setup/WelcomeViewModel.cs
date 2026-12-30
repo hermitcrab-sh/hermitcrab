@@ -9,6 +9,7 @@ namespace HermitCrab.Ui.Setup;
 /// <summary>What the welcome screen can do.</summary>
 public enum WelcomeAction
 {
+    Empty,
     Clone,
     Draft,
     UseFolder,
@@ -44,10 +45,15 @@ public sealed record WelcomeChoice(WelcomeAction Action, string Label, string He
 /// <param name="setUpOnePassword">Return to the host for optional setup before cloning.</param>
 /// <param name="resumeInit">Finish a clone locally after checking 1Password, keeping the selected profile.</param>
 /// <param name="lead">The host's result to show when returning to Welcome.</param>
+/// <param name="startEmpty">Open a new, unsaved configuration in the shell.</param>
 public sealed partial class WelcomeViewModel(
     ITransport transport, TargetInfo target, string sourceDirectory, IUiDispatcher ui, Action<string> useFolder, Func<string?, bool, Task> reload,
-    Action<string>? signIn = null, Action? setUpOnePassword = null, string? lead = null, Action<string, string?>? resumeInit = null) : ObservableObject
+    Action<string>? signIn = null, Action? setUpOnePassword = null, string? lead = null, Action<string, string?>? resumeInit = null,
+    Func<Task>? startEmpty = null) : ObservableObject
 {
+    private static readonly WelcomeChoice Empty = new(WelcomeAction.Empty, "Start empty",
+        "Choose apps, tools and settings yourself. Nothing is written until you save your first item.", null);
+
     private static readonly IReadOnlyList<WelcomeChoice> AllChoices =
     [
         new(WelcomeAction.Clone, "Clone my dotfiles repo",
@@ -78,10 +84,24 @@ public sealed partial class WelcomeViewModel(
     public const string NewProfilePlaceholder = "Name for the new profile, such as work-laptop";
 
     public IReadOnlyList<WelcomeChoice> Choices { get; } =
-        setUpOnePassword is not null && OnePassword.Supported(target)
-            ? [.. AllChoices, new(WelcomeAction.OnePassword, "Set up 1Password",
-                "Optional. If your dotfiles use 1Password, do this before cloning. Install the app and CLI if needed, sign in and check access.", null)]
-            : AllChoices;
+        BuildChoices(startEmpty is not null, setUpOnePassword is not null &&
+            (OnePassword.Supported(target) || startEmpty is not null && transport is LocalTransport &&
+                target.Os is TargetOs.MacOS or TargetOs.Windows));
+
+    private static List<WelcomeChoice> BuildChoices(bool empty, bool password)
+    {
+        List<WelcomeChoice> choices = [.. AllChoices];
+        if (empty)
+        {
+            choices.Insert(0, Empty);
+        }
+        if (password)
+        {
+            choices.Add(new(WelcomeAction.OnePassword, "Set up 1Password",
+                "Optional. If your dotfiles use 1Password, do this before cloning. Install the app and CLI if needed, sign in and check access.", null));
+        }
+        return choices;
+    }
 
     /// <summary>The cloned repo's profiles, while this machine's is being chosen; empty otherwise.</summary>
     [ObservableProperty]
@@ -121,7 +141,7 @@ public sealed partial class WelcomeViewModel(
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowsField), nameof(HelpText), nameof(Placeholder))]
-    private WelcomeChoice? _selected = AllChoices[0];
+    private WelcomeChoice? _selected = startEmpty is null ? AllChoices[0] : Empty;
 
     /// <summary>The text field, while <see cref="IsEditing"/>.</summary>
     [ObservableProperty]
@@ -280,7 +300,16 @@ public sealed partial class WelcomeViewModel(
         {
             switch (action)
             {
+                case WelcomeAction.Empty when startEmpty is not null:
+                    await startEmpty();
+                    break;
                 case WelcomeAction.OnePassword:
+                    Step = "Checking desktop session…";
+                    if (OnePassword.Unsupported(await transport.DescribeAsync()) is { } unsupported)
+                    {
+                        Problem = unsupported;
+                        break;
+                    }
                     setUpOnePassword?.Invoke();
                     break;
                 case WelcomeAction.UseFolder:
@@ -351,7 +380,13 @@ public sealed partial class WelcomeViewModel(
 
     private async Task<bool> PrepareOnePasswordAsync(string source)
     {
-        if (setUpOnePassword is null || !OnePassword.Supported(target) || !await OnePassword.UsedAsync(transport, source))
+        if (setUpOnePassword is null || !OnePassword.Supported(target))
+        {
+            return false;
+        }
+
+        var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(transport, source, target.Os, openEditor: true);
+        if (fresh || yaml is not null && ProfileComposer.IsComposition(yaml) || !await OnePassword.UsedAsync(transport, source))
         {
             return false;
         }

@@ -10,8 +10,12 @@ public sealed record ProfileSettingsResult(IReadOnlyList<SpecItem> Items, IReadO
 /// <summary>Translate only settings selected by the composer. No writes or command execution.</summary>
 public static partial class ProfileSettings
 {
-    public static async Task<ProfileSettingsResult> ResolveAsync(ITransport transport, string root, string yaml,
-        ProfilePreview preview, TargetOs os, CancellationToken ct = default)
+    public static Task<ProfileSettingsResult> ResolveAsync(ITransport transport, string root, string yaml,
+        ProfilePreview preview, TargetOs os, CancellationToken ct = default) =>
+        ResolveForGenerationAsync(transport, root, yaml, preview, os, false, ct);
+
+    internal static async Task<ProfileSettingsResult> ResolveForGenerationAsync(ITransport transport, string root, string yaml,
+        ProfilePreview preview, TargetOs os, bool flatStage, CancellationToken ct = default)
     {
         var diagnostics = new List<SpecDiagnostic>();
         var items = new List<SpecItem>();
@@ -41,7 +45,7 @@ public static partial class ProfileSettings
                 var choice = entry.Choice;
                 var extension = os == TargetOs.Windows ? "ps1" : "sh";
                 var path = $".chezmoiscripts/run_onchange_{profile.Length}-{profile}-{OsName(os)}-{id}.{extension}.tmpl";
-                var item = new SpecItem(id, ItemKind.Setting) { Os = [os], Profiles = [profile], Location = at.Value };
+                var item = new SpecItem(id, ItemKind.Setting) { Os = [os], Profiles = flatStage ? [] : [profile], Location = at.Value };
                 string? command = null;
                 string slot = id;
                 if (choice is SettingChoice scalar)
@@ -98,7 +102,8 @@ public static partial class ProfileSettings
 
                 if (command is not null)
                 {
-                    var wrapper = "{{ if and (index . \"profile\") (eq (index . \"profile\") " + Quote(profile) + ") -}}\n"
+                    var wrapper = flatStage ? RepoActions.SetScript(command, os)
+                        : "{{ if and (index . \"profile\") (eq (index . \"profile\") " + Quote(profile) + ") -}}\n"
                         + RepoActions.SetScript(command, os) + "{{ end -}}\n";
                     files.Add(path, wrapper);
                     item = item with { Apply = path };

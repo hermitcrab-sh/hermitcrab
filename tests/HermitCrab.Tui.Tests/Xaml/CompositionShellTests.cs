@@ -1,0 +1,439 @@
+using Avalonia.Controls;
+using Avalonia.Input;
+using HermitCrab.Engine.Search;
+using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Tests;
+using HermitCrab.Engine.Transport;
+using HermitCrab.Tui.Views.Shell;
+using HermitCrab.Ui.Settings;
+using HermitCrab.Ui.Shell;
+
+namespace HermitCrab.Tui.Tests.Xaml;
+
+[TestClass]
+public sealed class CompositionShellTests
+{
+    private const string Spec = "/repo/hermitcrab.yaml";
+
+    internal static PreferencesService<HermitCrabPreferences> Preferences(string? folder = null)
+    {
+        var prefs = new PreferencesService<HermitCrabPreferences>(
+            folder ?? Path.Combine(Path.GetTempPath(), $"hc-unused-{Guid.NewGuid():N}"),
+            HermitCrabPreferences.JsonResolver, watch: false);
+        prefs.OpenExisting();
+        return prefs;
+    }
+
+    private static ShellWindow Window(FakeTransport fake) => new(fake, "/repo", Preferences())
+    {
+        PackageSearchFactory = () => new PackageSearch([new Packages()], []),
+    };
+
+    private sealed class Packages : IPackageSource
+    {
+        public string Name => "Homebrew";
+        public TimeSpan Timeout => TimeSpan.FromSeconds(10);
+        public Task WarmAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public Task<SourceResult> SearchAsync(string query, CancellationToken ct = default) =>
+            Task.FromResult(new SourceResult(Name, SearchOutcome.Answered,
+                [new PackageHit(new PackageRef(PackageSourceKind.BrewFormula, "ripgrep"), "ripgrep")]));
+    }
+
+    private static Task Type(string keys) => XamlHost.Ui(() =>
+    {
+        foreach (var key in keys)
+        {
+            XamlHost.Console.Type(key);
+        }
+    });
+
+    private static Task Enter() => XamlHost.Ui(() => XamlHost.Console.Press(Key.Enter, '\r'));
+    private static Task Escape() => XamlHost.Ui(() => XamlHost.Console.Press(Key.Escape, '\u001b'));
+
+    private static Task WaitForShell(XamlHost.OpenWindow window, Func<ShellViewModel, bool> matches, string what) =>
+        window.WaitFor(_ => XamlHost.Ui(() => ((ShellWindow)window.Window).Shell is { } shell && matches(shell)).Result, what);
+
+    internal static async Task<XamlHost.OpenWindow> OpenAdvanced(Func<ShellWindow> create,
+        ushort columns = XamlHost.Columns, ushort rows = XamlHost.Rows)
+    {
+        var window = await XamlHost.Open(create, columns, rows);
+        try
+        {
+            bool Advanced() => window.Window.FindControl<ContentControl>("Preview")!.IsVisible;
+            await window.WaitFor(_ => XamlHost.Ui(() => ((ShellWindow)window.Window).Shell is not null || Advanced()).Result,
+                "the shell or composition diagnostics");
+            if (!await XamlHost.Ui(Advanced))
+            {
+                await Type("]P");
+                await window.WaitFor(_ => XamlHost.Ui(Advanced).Result, "profile editor in Spec");
+            }
+            return window;
+        }
+        catch
+        {
+            await window.DisposeAsync();
+            throw;
+        }
+    }
+
+    private static async Task AddManual(XamlHost.OpenWindow window, string id)
+    {
+        await window.WaitFor("Add a package");
+        await Type("lllll");
+        await window.WaitFor("(•) Manual");
+        await XamlHost.Ui(() => window.Console.Press(Key.Tab));
+        await window.WaitFor(_ => XamlHost.Ui(() =>
+            TopLevel.GetTopLevel(window.Window)?.FocusManager?.GetFocusedElement() is TextBox).Result, "manual id field");
+        await Type(id);
+        await Enter();
+        await WaitForShell(window, shell => shell.Status.Find("manual." + id) is not null, "manual step after reload");
+    }
+
+    [TestMethod]
+    public async Task Ordinary_welcome_starts_empty_without_creating_a_directory_or_looping_back()
+    {
+        var fake = new FakeTransport().Expect(c => c.Arguments.Contains("source-path"), Results.Ok("/repo"));
+        var prefs = Preferences();
+        await using (var window = await XamlHost.Open(() => new ShellWindow(fake, null, prefs)))
+        {
+            await window.WaitFor("Start empty");
+            await Enter();
+            await WaitForShell(window, s => s.Status.IsFlat && s.Status.Items.Count == 0, "empty status");
+            fake.Files.Should().BeEmpty();
+            await Type("a");
+            await AddManual(window, "vpn");
+            fake.Files[Spec].Should().NotContain("groups:").And.NotContain("profiles:");
+        }
+        File.Exists(prefs.PreferencesPath).Should().BeFalse();
+        fake.Files.Should().ContainSingle();
+        fake.Calls.Should().ContainSingle(c => c.Arguments.Contains("source-path"));
+        fake.Calls.Should().ContainSingle();
+    }
+
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("apps: []\n")]
+    [DataRow("profiles: {personal: {apps: []}}\n")]
+    public async Task Explicit_empty_source_and_saved_source_skip_welcome_and_keep_settings_functional(string? yaml)
+    {
+        var folder = Directory.CreateTempSubdirectory("hc-pref-");
+        try
+        {
+            var fake = new FakeTransport();
+            if (yaml is not null)
+            {
+                fake.WithFile(Spec, yaml);
+            }
+            var prefs = Preferences(folder.FullName);
+            await using (var window = await XamlHost.Open(() => new ShellWindow(fake, "/repo", prefs)))
+            {
+                await WaitForShell(window, s => s.Status.Items.Count == 0, "empty status");
+                await Type(",");
+                var screen = await window.WaitFor("Group status by");
+                screen.Find("Run all checks on launch").Should().BeNull();
+                await WaitForShell(window, s => s.Settings!.Rows.Any(r => r.Label == "Spec repo"), "Spec repo setting");
+                var count = await XamlHost.Ui(() => ((ShellWindow)window.Window).Shell!.Settings!.Rows
+                    .TakeWhile(row => row.Label != "Spec repo").Count());
+                await Type(new string('j', count));
+                await window.WaitFor("┌─ Spec repo ─");
+                await Enter();
+                await XamlHost.Ui(() => window.Console.Paste("/repo"));
+                await Enter();
+                await window.WaitFor(_ => prefs.Current.Status.SpecRepo == "/repo", "saved source");
+            }
+
+            var original = File.ReadAllText(prefs.PreferencesPath);
+            await using (var window = await XamlHost.Open(() => new ShellWindow(fake, null, Preferences(folder.FullName))))
+            {
+                await WaitForShell(window, s => s.Status.IsEditingComposition && s.Status.Items.Count == 0, "reopened status");
+            }
+            File.ReadAllText(prefs.PreferencesPath).Should().Be(original);
+            fake.Calls.Should().BeEmpty();
+            fake.Files.GetValueOrDefault(Spec).Should().Be(yaml);
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [TestMethod]
+    [DataRow("- vscode # keep\n")]
+    [DataRow("apps: [vscode] # keep\n")]
+    public async Task Flat_list_can_cancel_then_create_a_profile_without_groups_reopen_and_edit(string yaml)
+    {
+        var fake = new FakeTransport().WithFile(Spec, yaml);
+        await using (var window = await XamlHost.Open(() => Window(fake)))
+        {
+            var list = await window.WaitFor("apps.vscode");
+            list.Find("from default").Should().BeNull();
+            await Type("v");
+            await WaitForShell(window, shell => shell.Board, "the board");
+            (await window.Settled()).Find("from default").Should().BeNull();
+            await Type("v]");
+            await window.WaitFor("[2] hermitcrab.yaml");
+            foreach (var cancel in new[] { true, false })
+            {
+                await Type("P");
+                await window.WaitFor("New profile name");
+                await Enter();
+                await window.WaitFor("Group name");
+                await Enter();
+                var review = await window.WaitFor("s Save YAML only");
+                review.Find("Create profile personal · profile only").Should().NotBeNull();
+                review.Find("Before · hermitcrab.yaml").Should().NotBeNull();
+                review.Find("After · hermitcrab.yaml").Should().NotBeNull();
+                review.Find("apps.vscode").Should().NotBeNull();
+                fake.Files[Spec].Should().Be(yaml);
+                if (cancel)
+                {
+                    await Escape();
+                    await window.WaitFor("[2] hermitcrab.yaml");
+                }
+            }
+            await Type("s");
+            await window.WaitFor("Saved YAML only");
+            await WaitForShell(window, s => s.Status.Profile == "personal", "new profile selected");
+        }
+
+        await using (var reopened = await XamlHost.Open(() => Window(fake)))
+        {
+            await reopened.WaitFor("apps.vscode");
+            await Type("a");
+            await AddManual(reopened, "vpn");
+            await Type("]");
+            await reopened.WaitFor("[2] hermitcrab.yaml");
+            await Type("]");
+            await WaitForShell(reopened, shell => shell.View == ShellView.Log, "Log");
+        }
+        var saved = fake.Files[Spec];
+        saved.Should().Contain("# keep").And.NotContain("groups:").And.NotContain("includes:").And.NotContain("overrides:");
+        new ProfileEditor(saved).DirectFields("personal").Select(f => f.Key).Should().BeEquivalentTo("apps.vscode", "manual.vpn");
+        fake.Files.Should().ContainSingle();
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Named_profiles_edit_independently_and_a_removed_preview_falls_back_without_assigning()
+    {
+        const string yaml = "profiles: {personal: {apps: [vscode]}, work: {cli: [git]}}\n";
+        var fake = new FakeTransport().WithFile(Spec, yaml);
+        await using (var window = await XamlHost.Open(() => Window(fake)))
+        {
+            await window.WaitFor("apps.vscode");
+            await Type("P");
+            await window.WaitFor("Preview profile");
+            await Type("2");
+            await window.WaitFor("cli.git");
+            fake.Files[Spec].Should().Be(yaml);
+            await Type("a");
+            await AddManual(window, "login");
+            await Type("P1");
+            await window.WaitFor("apps.vscode");
+            await Type("a");
+            await AddManual(window, "vpn");
+        }
+
+        var editor = new ProfileEditor(fake.Files[Spec]);
+        editor.DirectFields("personal").Select(f => f.Key).Should().BeEquivalentTo("apps.vscode", "manual.vpn");
+        editor.DirectFields("work").Select(f => f.Key).Should().BeEquivalentTo("cli.git", "manual.login");
+        await using var reopened = await XamlHost.Open(() => Window(fake));
+        await reopened.WaitFor("manual.vpn");
+        await Type("P2");
+        await reopened.WaitFor("manual.login");
+        fake.WithFile(Spec, "profiles: {personal: {apps: [vscode]}}\n");
+        await Type("]r");
+        await reopened.WaitFor("[2] hermitcrab.yaml");
+        await WaitForShell(reopened, s => s.Status.Profile == "personal", "remaining profile");
+        fake.Files.Should().ContainSingle();
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Group_destination_names_consumers_and_preserves_exclusions_overrides_and_unrelated_profiles()
+    {
+        const string yaml = """
+            groups:
+              shared: {manual: {vpn: Connect, login: Sign in}} # keep
+              home: {apps: [vscode]}
+            profiles:
+              personal: {includes: [shared, home]}
+              work:
+                includes: [shared]
+                excludes: [manual.vpn]
+                overrides: {manual: {login: Office}}
+              other: {includes: [home]}
+            """;
+        var fake = new FakeTransport().WithFile(Spec, yaml);
+        await using var window = await XamlHost.Open(() => Window(fake));
+        await window.WaitFor("manual.vpn");
+        await Type("a");
+        await window.WaitFor("Add to group");
+        await window.WaitFor("shared · used by personal, work");
+        await Escape();
+        await window.WaitFor("manual.vpn");
+        fake.Files[Spec].Should().Be(yaml);
+        await Type("a1");
+        await AddManual(window, "backup");
+        var saved = fake.Files[Spec];
+        saved.Should().Contain("# keep");
+        ProfilePreview Preview(string name) => ProfileComposer.Preview(saved, name, TargetOs.MacOS);
+        Preview("personal").Items.Should().Contain(e => e.Key == "manual.backup");
+        Preview("work").Items.Should().Contain(e => e.Key == "manual.backup").And.NotContain(e => e.Key == "manual.vpn");
+        Preview("work").Items.Single(e => e.Key == "manual.login").Value.Should().Be("Office");
+        Preview("other").Items.Should().NotContain(e => e.Key == "manual.backup");
+        await XamlHost.Ui(() =>
+        {
+            var status = ((ShellWindow)window.Window).Shell!.Status;
+            status.Select(status.Find("manual.backup")!);
+        });
+        await Type("c");
+        await window.WaitFor("shared · used by personal, work");
+        await Escape();
+        await window.WaitFor("manual.backup");
+        await XamlHost.Ui(() => window.Console.Press(Key.Delete));
+        await window.WaitFor("Choose group");
+        await Enter();
+        await window.WaitFor("Remove manual.backup from shared?");
+        await window.WaitFor("used by personal, work");
+        await Type("y");
+        await WaitForShell(window, s => s.Status.Find("manual.backup") is null, "removal reloaded");
+        fake.Files.Should().ContainSingle();
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Flat_tasks_toggle_consecutively_and_reopen_without_an_assignment_or_synthetic_names()
+    {
+        const string yaml = "manual: {login: Sign in}\nwishes: {vpn: Automate VPN}\n";
+        var fake = new FakeTransport().WithFile(Spec, yaml);
+        await using var window = await XamlHost.Open(() => Window(fake));
+        await window.WaitFor("manual.login");
+        await Type("t");
+        var screen = await window.WaitFor("0/2 done");
+        screen.Find("default").Should().BeNull();
+        screen.Find("Profile overrides").Should().BeNull();
+        fake.Files.Should().ContainSingle();
+        await Enter();
+        await window.WaitFor("1/2 done");
+        await Type("j");
+        await Enter();
+        await window.WaitFor("2/2 done");
+        await Escape();
+        await window.WaitFor("manual.login");
+        await Type("t");
+        await window.WaitFor("2/2 done");
+        await Enter();
+        await window.WaitFor("1/2 done");
+        fake.Files[Spec].Should().Be(yaml);
+        fake.Files["/repo/fleet/test-mac.yaml"].Should().Contain("wishes.vpn").And.NotContain("manual.login");
+        fake.Files.Should().HaveCount(2);
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Package_search_and_settings_library_save_through_the_same_flat_shell()
+    {
+        const string yaml = "apps: [] # keep\n";
+        var fake = new FakeTransport().WithFile(Spec, yaml);
+        await using var window = await XamlHost.Open(() => Window(fake));
+        await WaitForShell(window, s => s.Status.IsFlat, "flat status");
+        await Type("a");
+        await window.WaitFor("Add a package");
+        await Type("/");
+        await window.WaitFor("Find a package");
+        await Type("rip");
+        await window.WaitFor("ripgrep · Homebrew formula");
+        await Enter();
+        await window.WaitFor("Add a package");
+        fake.Files[Spec].Should().Be(yaml);
+        await Enter();
+        await WaitForShell(window, s => s.Status.Find("cli.brew:ripgrep") is not null, "package reloaded");
+
+        await Type("a");
+        await window.WaitFor("Add a package");
+        await Type("ll/");
+        await window.WaitFor("Settings library");
+        await window.WaitFor(_ => XamlHost.Ui(() => window.Window.FocusManager?.GetFocusedElement() is TextBox).Result,
+            "settings search field");
+        await Type("autohide");
+        await window.WaitFor("Autohide: true");
+        await Enter();
+        await window.WaitFor("Save this choice in hermitcrab.yaml.");
+        await Enter();
+        await WaitForShell(window, s => s.Status.Items.Any(i => i.Kind == ItemKind.Setting), "setting reloaded");
+        fake.Files[Spec].Should().Contain("# keep").And.NotContain("profiles:").And.NotContain("groups:")
+            .And.NotContain("defaults write").And.NotContain("defaults read");
+        var choice = ProfileComposer.Preview(fake.Files[Spec], null, fake.Target.Os).Items.Single(i => i.Kind == ItemKind.Setting);
+        ProfileSettings.FindTweak(choice, fake.Target.Os)!.Id.Should().StartWith("dock-autohide");
+        fake.Files.Should().ContainSingle();
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Library_choice_can_return_to_empty_custom_script_fields()
+    {
+        const string yaml = "apps: []\n";
+        var fake = new FakeTransport().WithFile(Spec, yaml);
+        await using var window = await XamlHost.Open(() => Window(fake));
+        await WaitForShell(window, s => s.Status.IsFlat, "flat status");
+        await Type("a");
+        await window.WaitFor("Add a package");
+        await Type("ll/");
+        await window.WaitFor("Settings library");
+        await Enter();
+        await window.WaitFor("w write your own");
+        await Type("w");
+        await window.WaitFor(".hermitcrab/settings/check.sh");
+        await window.WaitFor(".hermitcrab/settings/apply.sh");
+        fake.Files[Spec].Should().Be(yaml);
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Flat_settings_can_review_cancel_and_accept_pins_without_conversion_or_execution()
+    {
+        const string yaml = "settings: {macos: {show-hidden-files: true}}\n";
+        var fake = new FakeTransport().WithFile(Spec, yaml);
+        await using var window = await XamlHost.Open(() => Window(fake));
+        await window.WaitFor("show-hidden-files");
+        await Type("]K");
+        await window.WaitFor("Review settings pins");
+        await WaitForShell(window, s => s.Question!.Details.Any(d => d.Contains("finder-appleshowallfiles", StringComparison.Ordinal)),
+            "pin details");
+        await Escape();
+        await window.WaitFor("[2] hermitcrab.yaml");
+        fake.Files.Should().ContainSingle();
+        await Type("K");
+        await window.WaitFor("Review settings pins");
+        await Type("y");
+        await WaitForShell(window, s => s.Status.Message?.Contains("Saved settings pins", StringComparison.Ordinal) == true, "pins saved");
+        fake.Files[Spec].Should().Be(yaml);
+        fake.Files["/repo/hermitcrab.lock.json"].Should().Contain("finder-appleshowallfiles");
+        fake.Files["/repo/.chezmoiignore"].Should().Contain("hermitcrab.lock.json");
+        fake.Files.Should().HaveCount(3);
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("items: [{id: login, kind: manual}]\n")]
+    public async Task Losing_the_open_flat_file_or_replacing_it_with_legacy_never_enters_automatic_checks(string? replacement)
+    {
+        var fake = new FakeTransport().WithFile(Spec, "apps: []\n");
+        await using var window = await XamlHost.Open(() => Window(fake));
+        await WaitForShell(window, s => s.Status.IsFlat, "saved empty source");
+        if (replacement is null)
+        {
+            await fake.DeleteFileAsync(Spec);
+        }
+        else
+        {
+            fake.WithFile(Spec, replacement);
+        }
+        await Type("]r");
+        await window.WaitFor(replacement is null ? "hermitcrab.yaml disappeared" : "configuration format changed");
+        fake.Calls.Should().BeEmpty();
+        fake.Files.GetValueOrDefault(Spec).Should().Be(replacement);
+    }
+}

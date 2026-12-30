@@ -99,15 +99,29 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
     /// <summary>Every step, in order. Returns one of the exit codes.</summary>
     public async Task<int> RunAsync(SetupOptions options, CancellationToken ct = default)
     {
-        if (options.Source is { } explicitSource && await IsComposedAsync(explicitSource, ct).ConfigureAwait(false))
-        {
-            return await LoadMachineAsync(explicitSource, options, ct).ConfigureAwait(false);
-        }
-
         if (options.OnePassword && options.Yes)
         {
             host.Say("1Password needs your approval. Run setup with --1password without --yes.");
             return Left;
+        }
+
+        string inspected;
+        bool composition;
+        try
+        {
+            inspected = options.Source ?? await Workspace.DiscoverSourceAsync(transport, ct).ConfigureAwait(false);
+            composition = await IsComposedAsync(inspected, ct).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException
+            or ArgumentException or NotSupportedException)
+        {
+            host.Say(Processes.ToolText.Line($"Cannot open the setup source: {e.Message}"));
+            return NoRepo;
+        }
+
+        if (composition)
+        {
+            return await LoadMachineAsync(inspected, options, ct).ConfigureAwait(false);
         }
 
         if (!await PrerequisitesAsync(options.Yes, ct).ConfigureAwait(false)
@@ -120,9 +134,9 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
         host.Say("");
         host.Say("== The spec repo");
         var source = options.Source ?? await RepoSetup.SourceDirectoryAsync(transport, target, ct).ConfigureAwait(false);
-        if (source is null)
+        if (source != inspected)
         {
-            host.Say("chezmoi couldn't say where its source directory is. Pass --source DIR.");
+            host.Say("The chezmoi source changed or is unavailable. Pass --source DIR.");
             return NoRepo;
         }
 
@@ -433,10 +447,30 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
 
     /// <summary>Steps 3 and 4, then the status: put the package scripts first, add the shell's lines, check, show the
     /// plan, ask once, apply everything with the terminal, and check again. Returns one of the exit codes.</summary>
-    public async Task<int> MachineAsync(string source, SetupOptions options, CancellationToken ct = default)
+    public Task<int> MachineAsync(string source, SetupOptions options, CancellationToken ct = default) =>
+        MachineAsync(source, options, true, ct);
+
+    public async Task<int> MachineFromHandoffAsync(string source, string? review, CancellationToken ct = default)
+    {
+        var options = new SetupOptions(Source: source);
+        if (review is null)
+        {
+            return await MachineAsync(source, options, false, ct).ConfigureAwait(false);
+        }
+
+        var workspace = await ProfileProvisioning.OpenReviewedAsync(transport, source, review, ct: ct).ConfigureAwait(false);
+        return await MachineAsync(workspace, options, ct).ConfigureAwait(false);
+    }
+
+    private async Task<int> MachineAsync(string source, SetupOptions options, bool allowComposition, CancellationToken ct)
     {
         if (await IsComposedAsync(source, ct).ConfigureAwait(false))
         {
+            if (!allowComposition)
+            {
+                host.Say("Review the current source before running setup.");
+                return NoRepo;
+            }
             return await LoadMachineAsync(source, options, ct).ConfigureAwait(false);
         }
 
@@ -447,19 +481,19 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
             return Left;
         }
 
-        return await LoadMachineAsync(source, options, ct).ConfigureAwait(false);
+        return await LoadMachineAsync(source, options, ct, allowComposition).ConfigureAwait(false);
     }
 
     private async Task<bool> IsComposedAsync(string source, CancellationToken ct)
     {
-        var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
-        var path = BackendResults.Combine(source, SpecLoader.FileName, target);
-        return await transport.ReadFileAsync(path, ct).ConfigureAwait(false) is { } yaml && ProfileComposer.IsComposition(yaml);
+        var target = await Workspace.DescribeForEditingAsync(transport, ct).ConfigureAwait(false);
+        var (yaml, _) = await ProfileEditor.InspectStartupAsync(transport, source, target.Os, openEditor: false, ct).ConfigureAwait(false);
+        return yaml is not null && ProfileComposer.IsComposition(yaml);
     }
 
-    private async Task<int> LoadMachineAsync(string source, SetupOptions options, CancellationToken ct)
+    private async Task<int> LoadMachineAsync(string source, SetupOptions options, CancellationToken ct, bool allowComposition = true)
     {
-        var load = await Workspace.LoadAsync(transport, source, ct, allowComposition: true).ConfigureAwait(false);
+        var load = await Workspace.LoadAsync(transport, source, ct, allowComposition).ConfigureAwait(false);
         foreach (var diagnostic in load.Diagnostics)
         {
             host.Say(diagnostic.Location is null ? diagnostic.ToString() : $"{load.Source}:{diagnostic}");
@@ -474,8 +508,20 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
         var target = workspace.Context.Target;
         var source = workspace.Context.SourceDirectory;
 
+        if (workspace.IsEditing)
+        {
+            host.Say("Review the saved source before running setup.");
+            return NoRepo;
+        }
+
         if (workspace.Composition is { } profile)
         {
+            if (profile.IsFlat && (!host.HasTerminal || options.Yes || options.OverwriteLocalChanges || options.Profile is not null ||
+                options.Repo is not null || options.ManageShellProfile || options.OnePassword))
+            {
+                host.Say("A flat source needs interactive review. Run setup with just --source DIR.");
+                return Left;
+            }
             if (options.Profile is { } requested && profile.Profile != requested || options.Repo is not null ||
                 options.ManageShellProfile || options.OnePassword)
             {
@@ -483,12 +529,13 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
                 return NoRepo;
             }
 
-            AppliedProfile = profile.Profile;
+            AppliedProfile = workspace.Profile;
             foreach (var line in profile.Details)
             {
                 host.Say(Processes.ToolText.Clean(line));
             }
-            if (!options.Yes && !host.Confirm($"Check {profile.Profile} now, including its check commands? Apply is separate."))
+            var selection = profile.IsFlat ? "this source" : profile.Profile;
+            if (!options.Yes && !host.Confirm($"Check {selection} now, including its check commands? Apply is separate."))
             {
                 host.Say("Nothing changed.");
                 return Left;
@@ -545,7 +592,7 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
     {
 
         host.Say("");
-        host.Say(workspace.IsStaged ? $"== Setting up profile {workspace.Profile}" : "== Setting up this machine");
+        host.Say(workspace.IsStaged && workspace.Profile is not null ? $"== Setting up profile {workspace.Profile}" : "== Setting up this machine");
         var plan = await MachineSetup.PlanAsync(workspace, ct).ConfigureAwait(false);
         if (workspace.Composition is { } current)
         {
@@ -685,7 +732,8 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
 
         if (workspace.IsStaged)
         {
-            host.Say($"Profile {workspace.Profile}: {(code == Done ? "finished" : "incomplete")}");
+            var subject = workspace.Profile is { } name ? $"Profile {name}" : "Setup";
+            host.Say($"{subject}: {(code == Done ? "finished" : "incomplete")}");
             return code;
         }
 
@@ -698,8 +746,20 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
     }
 
     /// <summary>Review Windows apps independently, even if this account normally applies an approved list.</summary>
-    public Task<int> ReviewWindowsAppsAsync(Workspace workspace, CancellationToken ct = default) =>
-        CleanupAsync(workspace, unattended: false, edit: true, ct);
+    public async Task<int> ReviewWindowsAppsAsync(Workspace workspace, CancellationToken ct = default)
+    {
+        if (workspace.IsEditing || !WindowsAppCleanup.Supported(workspace) || !host.HasTerminal)
+        {
+            host.Say("Open debloat in an interactive Windows desktop terminal with a saved source.");
+            return Left;
+        }
+        if (workspace.Composition is { } reviewed)
+        {
+            await reviewed.RequireCurrentAsync(ct).ConfigureAwait(false);
+        }
+
+        return await CleanupAsync(workspace, unattended: false, edit: true, ct).ConfigureAwait(false);
+    }
 
     private async Task<int> CleanupAsync(Workspace workspace, bool unattended, bool edit, CancellationToken ct)
     {

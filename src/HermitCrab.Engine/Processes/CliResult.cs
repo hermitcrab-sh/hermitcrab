@@ -47,6 +47,9 @@ public readonly record struct CliResult(bool Ok, string Stdout, string Stderr, C
     /// number (and, since records compare by value, won't equal the runner's output either).</para></summary>
     public int? ExitCode { get; init; }
 
+    /// <summary>Launch failed specifically with file/path not found. Other launch failures are ambiguous.</summary>
+    public bool ExecutableMissing { get; init; }
+
     /// <summary>It was killed for outliving its timeout.</summary>
     public bool TimedOut => Failure == CliFailure.TimedOut;
 

@@ -238,7 +238,7 @@ internal static class LocalTargetProbe
     /// <summary>macOS: the LocalHostName (the Bonjour name in Sharing settings). <c>gethostname</c> there
     /// follows whatever the current network's DHCP hands out, which would scatter one Mac across several fleet
     /// files. Elsewhere the machine name is already stable.</summary>
-    private static async Task<string> DetectHostnameAsync(CancellationToken ct)
+    internal static async Task<string> DetectHostnameAsync(CancellationToken ct)
     {
         if (OperatingSystem.IsMacOS()
             && await RunForOutputAsync("/usr/sbin/scutil", ["--get", "LocalHostName"], ct).ConfigureAwait(false)

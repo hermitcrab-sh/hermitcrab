@@ -204,6 +204,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _prefs = prefs;
         _status = status;
         _probe = probe;
+        _probed = status.IsEditingComposition;
         Path = path;
         _rows = new ObservableCollection<SettingRow>(GeneralRows());
         foreach (var row in _rows)
@@ -416,15 +417,18 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         var status = _prefs.Status;
         yield return GroupByRow();
-        yield return new SettingRow(SettingKind.Toggle, "General", "Run all checks on launch",
-            "Check every item when HermitCrab opens. Off, the screen shows the last results from the fleet file until you press R.")
-        { Get = () => status.CheckOnLaunch, Set = v => status.CheckOnLaunch = v };
-        yield return new SettingRow(SettingKind.Toggle, "General", "Confirm before Fix all",
-            "⇧A shows what chezmoi apply will do, and the dry-run diff, and waits for a yes. Off, it fixes at once.")
-        { Get = () => status.ConfirmFixAll, Set = v => status.ConfirmFixAll = v };
-        yield return new SettingRow(SettingKind.Toggle, "General", "Commit manual ticks to fleet/<host>.yaml",
-            "␣ on a manual step also commits this machine's fleet file to the spec repo. Only that file, and it never pushes. Off, the tick is saved and committing it is up to you.")
-        { Get = () => status.CommitTicks, Set = v => status.CommitTicks = v };
+        if (!_status.IsEditingComposition)
+        {
+            yield return new SettingRow(SettingKind.Toggle, "General", "Run all checks on launch",
+                "Check every item when HermitCrab opens. Off, the screen shows the last results from the fleet file until you press R.")
+            { Get = () => status.CheckOnLaunch, Set = v => status.CheckOnLaunch = v };
+            yield return new SettingRow(SettingKind.Toggle, "General", "Confirm before Fix all",
+                "⇧A shows what chezmoi apply will do, and the dry-run diff, and waits for a yes. Off, it fixes at once.")
+            { Get = () => status.ConfirmFixAll, Set = v => status.ConfirmFixAll = v };
+            yield return new SettingRow(SettingKind.Toggle, "General", "Commit manual ticks to fleet/<host>.yaml",
+                "␣ on a manual step also commits this machine's fleet file to the spec repo. Only that file, and it never pushes. Off, the tick is saved and committing it is up to you.")
+            { Get = () => status.CommitTicks, Set = v => status.CommitTicks = v };
+        }
         yield return new SettingRow(SettingKind.Toggle, "General", "Show ok items expanded",
             "Open the Ok group when the screen starts. It's usually the longest group and the least interesting. Only when grouped by state.")
         { Get = () => status.ShowOkExpanded, Set = v => status.ShowOkExpanded = v };
@@ -439,6 +443,18 @@ public sealed partial class SettingsViewModel : ObservableObject
             Placeholder = "where `chezmoi source-path` says",
             SavedMessage = "Saved. The spec repo takes effect the next time HermitCrab starts.",
         };
+        if (_status.IsEditingComposition)
+        {
+            if (_status.Profile is { } preview)
+            {
+                yield return new SettingRow(SettingKind.Text, "General", "Preview profile",
+                    "P in Status changes the preview. P in Spec opens profiles, groups and machine assignment.")
+                {
+                    GetText = () => Profiles.Printable(preview),
+                };
+            }
+            yield break;
+        }
         if (_status.HasProfiles)
         {
             var profile = _status.Profile is { } p ? Profiles.Printable(p) : "none yet";

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using HermitCrab.Engine;
 using HermitCrab.Engine.Library.Updates;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
@@ -6,6 +7,7 @@ using HermitCrab.Engine.Transport;
 using HermitCrab.Tui;
 using HermitCrab.Tui.Host;
 using HermitCrab.Tui.Plain;
+using HermitCrab.Ui.Settings;
 
 namespace HermitCrab.Cli;
 
@@ -20,7 +22,15 @@ namespace HermitCrab.Cli;
 /// </summary>
 internal static class TuiCommand
 {
-    public static async Task<int> RunAsync(ITransport transport, string? source, bool composition)
+    internal static async Task<string> StartupSourceAsync(ITransport transport)
+    {
+        var folder = PreferencesLocation.Resolve([], HermitCrabPreferences.AppFolder, HermitCrabPreferences.DirectoryVariable);
+        using var service = new PreferencesService<HermitCrabPreferences>(folder, HermitCrabPreferences.JsonResolver, watch: false);
+        var saved = service.Peek()?.Status?.SpecRepo;
+        return string.IsNullOrWhiteSpace(saved) ? await Workspace.DiscoverSourceAsync(transport) : saved;
+    }
+
+    public static async Task<int> RunAsync(ITransport transport, string? source, bool skipStartup)
     {
         // What library updates say in this process (setting up or fixing here) goes to stderr, but never while the child
         // has the terminal, and each sentence once, however often the sink comes back.
@@ -35,7 +45,7 @@ internal static class TuiCommand
                 }
             }
         };
-        if (!composition)
+        if (!skipStartup)
         {
             LibraryUpdater.Shared?.Report(stderr);
             await SetupCommand.BeforeTuiAsync(transport, source);

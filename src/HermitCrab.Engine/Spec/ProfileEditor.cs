@@ -7,6 +7,7 @@ namespace HermitCrab.Engine.Spec;
 public sealed record ProfileField(string Section, string Id, string Value = "", string? Platform = null,
     string? Via = null, string? Default = null, string? Check = null, string? Apply = null, string? Note = null)
 {
+    public int? Stage { get; init; }
     public string Key => Platform is null ? $"{Section}.{Id}" : $"{Section}.{Platform}.{Id}";
     public bool IsList => Section is "apps" or "cli" or "fonts" or "dotfiles";
     public string[] Versions => Value.Split(',', StringSplitOptions.TrimEntries);
@@ -82,9 +83,40 @@ public sealed partial class ProfileEditor
 
     public string Yaml { get; }
 
+    public ProfileEditor GroupAs(string? group, string profile)
+    {
+        if (!_source.IsFlat)
+        {
+            throw new InvalidOperationException("Choose a flat source to create its first named profile.");
+        }
+
+        if (group is not null)
+        {
+            CheckName(group, false, FlatGroup);
+        }
+        CheckName(profile, true, FlatProfile);
+        var source = _source.Bare ? new ProfileEditorSource(_source.WithAppsKey()) : _source;
+        var grouped = new ProfileEditor(source.GroupAs(group, profile));
+        var entries = group is null ? grouped.DirectFields(profile) : grouped.Fields(group);
+        if (!Fields(FlatGroup).SequenceEqual(entries))
+        {
+            throw new InvalidOperationException("Grouping would change the original entries. Check the YAML indentation.");
+        }
+        return grouped;
+    }
+
+    private void RequireGroups()
+    {
+        if (_source.IsFlat)
+        {
+            throw new InvalidOperationException("Create a named profile before editing groups or overrides.");
+        }
+    }
+
     public static string AddGroup(string yaml, string name, string groupYaml = "{}")
     {
         var draft = new ProfileEditor(yaml);
+        draft.RequireGroups();
         draft.CheckName(name, false);
         var group = new ProfileEditorSource(groupYaml).AsFlow();
         var result = new ProfileEditor(draft._source.Put(["groups", name], group));
@@ -108,12 +140,15 @@ public sealed partial class ProfileEditor
 
     public ProfileEditor Create(string name, bool profile)
     {
+        RequireGroups();
         CheckName(name, profile);
-        return profile ? new(_source.Put(["profiles", name], "{includes: []}")) : new(_source.Put(["groups", name], "{}"));
+        return profile ? new(_source.Put(["profiles", name], _parsed.Groups.Count == 0 ? "{}" : "{includes: []}"))
+            : new(_source.Put(["groups", name], "{}"));
     }
 
     public ProfileEditor Rename(string from, string? to, bool profile)
     {
+        RequireGroups();
         if (to is not null)
         {
             CheckName(to, profile, from);
@@ -154,6 +189,7 @@ public sealed partial class ProfileEditor
 
     private ProfileEditor ToggleList(string profile, string list, string item, int count)
     {
+        RequireGroups();
         string[] path = ["profiles", profile, list];
         if (count == 0)
         {
@@ -171,31 +207,65 @@ public sealed partial class ProfileEditor
 
     public IReadOnlyList<ProfileField> Fields(string owner, bool overrides = false)
     {
-        var items = overrides ? _parsed.Profiles[owner].Overrides : _parsed.Groups[owner];
-        return [.. items.Select(item =>
+        var items = overrides ? _parsed.Profiles.GetValueOrDefault(owner)?.ExplicitOverrides : _parsed.Groups.GetValueOrDefault(owner);
+        if (items is null)
+        {
+            throw new InvalidOperationException($"Unknown {(overrides ? "profile" : "group")} {owner}.");
+        }
+        return ToFields(items);
+    }
+
+    public IReadOnlyList<ProfileField> DirectFields(string profile) =>
+        ToFields(_parsed.Profiles.GetValueOrDefault(profile)?.Direct ??
+            throw new InvalidOperationException($"Unknown profile {profile}."));
+
+    private IEnumerable<ProfileField> AllFields() =>
+        _parsed.Groups.Keys.SelectMany(name => Fields(name))
+            .Concat(_parsed.Profiles.Keys.SelectMany(name => Fields(name, true).Concat(DirectFields(name))));
+
+    private static IReadOnlyList<ProfileField> ToFields(List<Request> items) =>
+        [.. items.Select(item =>
         {
             var parts = item.Key.Split('.', item.Kind == ItemKind.Setting ? 3 : 2);
             var field = new ProfileField(parts[0], parts[^1], item.Choice.Display, parts.Length == 3 ? parts[1] : null);
             return item.Choice switch
             {
+                PackageChoice package => field with { Note = package.Note, Stage = package.Stage },
                 ToolchainChoice tool => field with { Via = RuntimeCatalog.ViaName(tool.Via),
                     Value = string.Join(", ", tool.Versions), Default = tool.Default },
                 CustomSetting setting => field with { Check = setting.Check, Apply = setting.Apply, Note = setting.Note },
                 _ => field,
             };
         })];
-    }
 
-    public ProfileEditor Change(string owner, bool overrides, ProfileField? before, ProfileField? after)
+    public ProfileEditor ChangeDirect(string profile, ProfileField? before, ProfileField? after) =>
+        ChangeField(profile, false, before, after, direct: true);
+
+    public ProfileEditor Change(string owner, bool overrides, ProfileField? before, ProfileField? after) =>
+        ChangeField(owner, overrides, before, after, direct: false);
+
+    private ProfileEditor ChangeField(string owner, bool overrides, ProfileField? before, ProfileField? after, bool direct)
     {
-        var current = Fields(owner, overrides);
+        if (overrides || direct)
+        {
+            RequireGroups();
+        }
+        var current = direct ? DirectFields(owner) : Fields(owner, overrides);
         if (before is not null && !current.Contains(before))
         {
             throw new InvalidOperationException("The entry has changed. Select it again.");
         }
+        if (before is not null && current.Count(f => f.Key == before.Key) > 1)
+        {
+            throw new InvalidOperationException($"Multiple declarations of {before.Key}. Choose a unique entry before editing.");
+        }
 
         if (after is not null)
         {
+            if (!ProfileParser.SectionNames.Contains(after.Section) || (after.Section == "settings") != (after.Platform is not null))
+            {
+                throw new InvalidOperationException("Choose a supported section and a platform for settings only.");
+            }
             CheckPath(after);
             if (after.Key != before?.Key && current.Any(f => f.Key == after.Key))
             {
@@ -203,20 +273,69 @@ public sealed partial class ProfileEditor
             }
         }
 
-        string[] root = overrides ? ["profiles", owner, "overrides"] : ["groups", owner];
+        string[] root = _source.IsFlat ? [] : direct ? ["profiles", owner] :
+            overrides ? ["profiles", owner, "overrides"] : ["groups", owner];
+        if (_source.Bare && after is { Section: not "apps" })
+        {
+            return new ProfileEditor(_source.WithAppsKey()).Change(owner, overrides, before, after);
+        }
         if (before is not null && after is not null && (before.Section != after.Section || before.Platform != after.Platform))
         {
-            return Change(owner, overrides, before, null).Change(owner, overrides, null, after);
+            if (before.Section is "apps" or "cli")
+            {
+                if (after.Section is not ("apps" or "cli"))
+                {
+                    throw new InvalidOperationException("A package can be moved only between apps and cli.");
+                }
+                return new(_source.MovePackage([.. root, before.Section], [.. root, after.Section], before, after));
+            }
+            return ChangeField(owner, overrides, before, null, direct).ChangeField(owner, overrides, null, after, direct);
         }
 
         var field = before ?? after ?? throw new InvalidOperationException("Select an entry.");
-        string[] path = field.Platform is null ? [.. root, field.Section] : [.. root, field.Section, field.Platform];
+        string[] path = _source.Bare ? [] :
+            field.Platform is null ? [.. root, field.Section] : [.. root, field.Section, field.Platform];
+        if (field.Section is "apps" or "cli")
+        {
+            return new(_source.Package(path, before, after));
+        }
+
         if (field.IsList)
         {
             return new(_source.ListItem(path, before?.Id, after?.Id));
         }
 
         var source = _source;
+        if (before is { Section: "settings", Check: not null } && after is { Check: not null } && before.Id == after.Id)
+        {
+            string[] custom = [.. path, before.Id];
+            if (before.Check != after.Check)
+            {
+                source = new(source.Put([.. custom, "check"], Quote(after.Check)));
+            }
+            if (before.Apply != after.Apply)
+            {
+                source = new(source.Put([.. custom, "apply"], Quote(after.Apply ?? "")));
+            }
+            return new(before.Note == after.Note ? source.Text :
+                source.Put([.. custom, "note"], string.IsNullOrEmpty(after.Note) ? null : Quote(after.Note)));
+        }
+
+        if (before is not null && after is not null && before.Id == after.Id && before.Section == "toolchains")
+        {
+            string[] tool = [.. path, before.Id];
+            if (before.Via != after.Via)
+            {
+                source = new(source.Put([.. tool, "via"], Quote(after.Via ?? "")));
+            }
+            if (!before.Versions.SequenceEqual(after.Versions))
+            {
+                source = new(source.Put([.. tool, "versions"], $"[{string.Join(", ", after.Versions.Select(Quote))}]"));
+            }
+            return new(before.Default == after.Default ? source.Text :
+                source.Put([.. tool, "default"], string.IsNullOrEmpty(after.Default) ? null : Quote(after.Default)));
+        }
+
         if (before is not null && before.Id != after?.Id)
         {
             var removed = source.Put([.. path, before.Id], null);

@@ -23,6 +23,7 @@ public enum AddItemField
     Installer,
     Version,
     FnmDefault,
+    DefaultVersion,
 
     /// <summary>A package's row: the one picked, or where ↵ starts the search.</summary>
     Package,
@@ -147,7 +148,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     private IReadOnlySet<string>? _currentChoices;
 
     // The library tweak the form was last filled from; the add records it only while the check is still that tweak's.
-    private string? _tweak;
+    private Tweak? _tweak;
     private readonly Func<PackageSearch> _newSearch;
     private readonly Func<PackageSearch, IPackagePairs?> _newPairs;
     private readonly IReadOnlySet<string> _taken;
@@ -185,14 +186,19 @@ public sealed partial class AddItemViewModel : ObservableObject
         // What a new user most often comes here for first: John's order.
         Kinds =
         [
-            new(this, ItemKind.Package, "Found by searching, then written to the repo's package list; f installs it."),
-            new(this, ItemKind.Toolchain, "A runtime and who installs it. The rest of the repo is written to match; f installs it."),
-            new(this, ItemKind.Setting, OnWindows && actions.SettingsProfileProblem is { } problem ? problem
+            new(this, ItemKind.Package, IsComposition ? $"Search for a package to add to {CompositionDestination}."
+                : "Found by searching, then written to the repo's package list; f installs it."),
+            new(this, ItemKind.Toolchain, IsComposition ? $"Save the runtime, installer and versions in {CompositionDestination}."
+                : "A runtime and who installs it. The rest of the repo is written to match; f installs it."),
+            new(this, ItemKind.Setting, IsComposition ? $"Pick a setting or reference {OsName} scripts in {CompositionDestination}."
+                : OnWindows && actions.SettingsProfileProblem is { } problem ? problem
                 : OnWindows && actions.SettingsProfile is not null ? "Single form saves to all profiles. Use the checklist for this profile only."
                 : OnWindows ? "Windows only. f sets it; an administrator choice asks Windows for approval first."
                 : $"{OsName} only. Set becomes a chezmoi script: f runs it, and so does chezmoi apply."),
-            new(this, ItemKind.Folder, "Windows only: Documents, Downloads and the rest somewhere else; f moves them."),
-            new(this, ItemKind.Font, "Copied into the repo's fonts/, and installed on every Mac and Windows PC; f installs it."),
+            new(this, ItemKind.Folder, IsComposition ? "Choose a Windows folder location. S reviews setup for this machine."
+                : "Windows only: Documents, Downloads and the rest somewhere else; f moves them."),
+            new(this, ItemKind.Font, IsComposition ? $"Reference a font already in the repo in {CompositionDestination}."
+                : "Copied into the repo's fonts/, and installed on every Mac and Windows PC; f installs it."),
             new(this, ItemKind.Manual, "A step only you can do, ticked off per machine."),
             new(this, ItemKind.Wish, "Something you'd like set up some day."),
         ];
@@ -231,7 +237,7 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSetting), nameof(ShowsMachineSetting), nameof(ShowsEditableSetting), nameof(ShowsCheck), nameof(ShowsWriteYourOwn), nameof(ShowsLibrary), nameof(IsToolchain), nameof(IsPackage), nameof(IsFolder), nameof(ShowsFontPath), nameof(ShowsId), nameof(ShowsVersion),
-        nameof(ShowsStage), nameof(ShowsSet), nameof(ShowsLaunch), nameof(CheckLabel), nameof(SetLabel),
+        nameof(ShowsStage), nameof(ShowsSet), nameof(ShowsLaunch), nameof(CheckLabel), nameof(SetLabel), nameof(ShowsNote), nameof(ShowsVersionPicker), nameof(NoteLabel),
         nameof(ShowsDestinations), nameof(VersionLabel), nameof(Title), nameof(IdPlaceholder), nameof(Hint))]
     private AddItemKind _kind;
 
@@ -249,7 +255,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     private string _fontPath = "";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(InstallerHelp), nameof(InstallerFacts), nameof(VersionLabel), nameof(IsFnm))]
+    [NotifyPropertyChangedFor(nameof(InstallerHelp), nameof(InstallerFacts), nameof(VersionLabel), nameof(IsFnm), nameof(ShowsFnmDefault), nameof(ShowsVersionPicker))]
     private AddItemOption? _installer;
 
     /// <summary>Through fnm: this toolchain is the one fnm defaults to, where a machine has several.</summary>
@@ -258,6 +264,9 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     [ObservableProperty]
     private string _version = "";
+
+    // Packages and toolchains share the version box. Keep a draft when moving past the other kinds.
+    private string? _toolchainVersions;
 
     /// <summary>The picker is showing in place of the form.</summary>
     [ObservableProperty]
@@ -340,7 +349,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     public bool IsSetting => Kind.Kind == ItemKind.Setting;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowsMachineSetting), nameof(ShowsEditableSetting), nameof(ShowsCheck), nameof(ShowsWriteYourOwn), nameof(ShowsSet), nameof(ShowsStage))]
+    [NotifyPropertyChangedFor(nameof(ShowsMachineSetting), nameof(ShowsEditableSetting), nameof(ShowsCheck), nameof(ShowsWriteYourOwn), nameof(ShowsSet), nameof(ShowsStage), nameof(ShowsId), nameof(ShowsNote), nameof(Hint))]
     private string? _machineTitle;
 
     /// <summary>What adding a library setting with no script does (<see cref="MachineTitle"/>).</summary>
@@ -364,7 +373,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     public string LibraryPlaceholder => OnWindows ? "Search Windows settings, e.g. taskbar or mouse" : "search the settings library: dock, finder, screenshots…";
 
     /// <summary>What setup can run in numbered stages: a setting it waits for, or a package brew or WinGet installs.</summary>
-    public bool ShowsStage => IsEditing ? _editor!.HasStage : ShowsEditableSetting || IsPackage && Package is { Ref.Backend: not PackageBackend.Mise };
+    public bool ShowsStage => _editor?.HasStage ?? (ShowsEditableSetting && !IsComposition || IsPackage && Package is { Ref.Backend: not PackageBackend.Mise });
 
     private bool HasStage => ShowsStage && Stage.Trim().Length > 0;
 
@@ -386,7 +395,10 @@ public sealed partial class AddItemViewModel : ObservableObject
     /// <summary>The path a font is copied from, which an edit doesn't change.</summary>
     public bool ShowsFontPath => IsFont && !IsEditing;
 
-    public string FontPathPlaceholder => OnWindows ? @"~\Downloads\JetBrainsMono, or a font file" : "~/Library/Fonts/JetBrainsMono*, or a folder or font file";
+    public string FontPathLabel => IsComposition ? "Font file or family under fonts/" : "Font: a font file, a folder of them, or a name ending in *";
+
+    public string FontPathPlaceholder => IsComposition ? "fonts/JetBrainsMono"
+        : OnWindows ? @"~\Downloads\JetBrainsMono, or a font file" : "~/Library/Fonts/JetBrainsMono*, or a folder or font file";
 
     private string ChosenFolder => (string)Folder.Value;
 
@@ -404,7 +416,19 @@ public sealed partial class AddItemViewModel : ObservableObject
     public string FolderPathPlaceholder => $"C:\\Data\\{WindowsFolders.Display(ChosenFolder)}";
 
     /// <summary>A package's id is its name in its file, and a font's its path in the repo, so there's none to type.</summary>
-    public bool ShowsId => IsEditing ? IsToolchain : !IsPackage && !IsFont;
+    public bool ShowsId => IsComposition ? !IsEditing && (ShowsEditableSetting || Kind.Kind is ItemKind.Manual or ItemKind.Wish)
+        : IsEditing ? IsToolchain : !IsPackage && !IsFont;
+
+    public bool ShowsNote => !IsComposition || ShowsEditableSetting || Kind.Kind is ItemKind.Manual or ItemKind.Wish
+        || IsPackage && Package?.Ref.Backend != PackageBackend.Mise;
+
+    public string NoteLabel => !IsComposition ? "Note: optional, shown in the detail pane"
+        : Kind.Kind switch
+        {
+            ItemKind.Manual => "Instructions",
+            ItemKind.Wish => "Desired outcome",
+            _ => "Note (optional)",
+        };
 
     /// <summary>Why to choose the highlighted installer, or not.</summary>
     public string? InstallerHelp => ChosenInstall?.Why;
@@ -422,7 +446,9 @@ public sealed partial class AddItemViewModel : ObservableObject
         ]
         : [];
 
-    public string VersionLabel => IsEditing ? EditVersionLabel : VersionLabelFor(IsPackage);
+    public string VersionLabel => ProfileToolchain ? $"Versions separated by commas, e.g. {string.Join(", ", Versions.Take(2))}"
+        : IsComposition && IsPackage ? "Version for this mise runtime"
+        : IsEditing ? EditVersionLabel : VersionLabelFor(IsPackage);
 
     private string VersionLabelFor(bool package) => package
         ? "Version: latest, or one mise takes (22, lts, prefix:1.2)"
@@ -448,7 +474,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     /// <summary>No picker is showing in its place.</summary>
     public bool ShowsForm => !IsBrowsing && !IsSearchingPackages && !IsPickingStage && !IsShowingRecipe && List is null;
 
-    public bool IsTyping => Focus is not (AddItemField.Kind or AddItemField.Runtime or AddItemField.Installer or AddItemField.FnmDefault
+    public bool IsTyping => Focus is not (AddItemField.Kind or AddItemField.Runtime or AddItemField.Installer or AddItemField.FnmDefault or AddItemField.DefaultVersion
         or AddItemField.Package or AddItemField.Destination or AddItemField.Pair or AddItemField.Recipe or AddItemField.Library or AddItemField.Folder or AddItemField.Os or AddItemField.NoneHere);
 
     public bool HasCatalog => _tweaks.Count > 0;
@@ -511,10 +537,12 @@ public sealed partial class AddItemViewModel : ObservableObject
         AddItemField.Pair => $"space or ←→ {(PairOn ? "leave it out" : "add it too")} · tab move · ↵ add · esc cancel",
         AddItemField.Recipe => RecipeHint("add"),
         _ when IsPackage => PackageHint,
-        _ when IsFont => "tab move · ←→ kind · ↵ copy into the repo · esc cancel",
+        _ when IsFont && !IsComposition => "tab move · ←→ kind · ↵ copy into the repo · esc cancel",
+        AddItemField.Kind when IsComposition && ShowsMachineSetting => "/ library · w write your own · ←→ kind · ↵ add · esc cancel",
+        AddItemField.Library when IsComposition && ShowsMachineSetting => "↵ or / library · w write your own · tab move · esc cancel",
         AddItemField.Library => "↵ or / open the settings library · tab move · esc cancel",
         AddItemField.Kind when ShowsLibrary => "/ settings library · tab move · ←→ kind · ↵ add · esc cancel",
-        AddItemField.Runtime or AddItemField.Installer or AddItemField.Folder => "←→ choose · tab move · ↵ add to hermitcrab.yaml · esc cancel",
+        AddItemField.Runtime or AddItemField.Installer or AddItemField.Folder or AddItemField.DefaultVersion => "←→ choose · tab move · ↵ add to hermitcrab.yaml · esc cancel",
         AddItemField.FnmDefault => "space or ←→ tick · tab move · ↵ add to hermitcrab.yaml · esc cancel",
         _ => "tab move · ←→ kind · ↵ add to hermitcrab.yaml · esc cancel",
     };
@@ -538,7 +566,8 @@ public sealed partial class AddItemViewModel : ObservableObject
     }
 
     // The file ↵ writes the package to, and its pair's when that's on.
-    private string? AddsTo => (Destination?.Value as PackageDestination)?.File is { } file && AddsPair && Pair?.Destination is { } pair ? $"{file} and {pair.File}"
+    private string? AddsTo => IsComposition ? CompositionDestination
+        : (Destination?.Value as PackageDestination)?.File is { } file && AddsPair && Pair?.Destination is { } pair ? $"{file} and {pair.File}"
         : (Destination?.Value as PackageDestination)?.File;
 
     private bool OnWindows => _actions.TargetOs == TargetOs.Windows;
@@ -552,11 +581,13 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     private string Shell => OnWindows ? "PowerShell" : "sh";
 
-    public string CheckLabel => IsCheckpoint
+    public string CheckLabel => IsComposition ? "Check script in the repo"
+        : IsCheckpoint
         ? $"Check: a {Shell} command that exits 0 when it's done, 1 until then"
         : $"Check: a {Shell} command that exits 0 when it's set";
 
-    public string SetLabel => IsCheckpoint
+    public string SetLabel => IsComposition ? "Apply script in the repo"
+        : IsCheckpoint
         ? "Set: clear this, as setup only waits for a setting with a stage"
         : $"Set: optional, the {Shell} command that sets it";
 
@@ -569,16 +600,23 @@ public sealed partial class AddItemViewModel : ObservableObject
         _ => "xdg-open https://example.com",
     };
 
-    public string CheckPlaceholder => OnWindows
+    public string CheckPlaceholder => IsComposition ? OnWindows ? ".hermitcrab/settings/check.ps1" : ".hermitcrab/settings/check.sh"
+        : OnWindows
         ? "exit [int]((Get-ItemProperty 'HKCU:\\Control Panel\\Desktop').AutoColorization -ne 1)"
         : "defaults read com.apple.dock autohide | grep -q 1";
 
-    public string SetPlaceholder => OnWindows
+    public string SetPlaceholder => IsComposition ? OnWindows ? ".hermitcrab/settings/apply.ps1" : ".hermitcrab/settings/apply.sh"
+        : OnWindows
         ? "Set-ItemProperty 'HKCU:\\Control Panel\\Desktop' AutoColorization 1"
         : "defaults write com.apple.dock autohide -bool true";
 
     partial void OnKindChanged(AddItemKind value)
     {
+        if (!IsSetting && IsComposition && _tweak is not null)
+        {
+            WriteYourOwn();
+        }
+
         foreach (var kind in Kinds)
         {
             kind.Refresh();
@@ -586,18 +624,23 @@ public sealed partial class AddItemViewModel : ObservableObject
 
         if (Focus is AddItemField.Check or AddItemField.Set or AddItemField.Launch or AddItemField.Library && !IsSetting
             || Focus == AddItemField.Stage && !ShowsStage
-            || Focus is AddItemField.Runtime or AddItemField.Installer or AddItemField.FnmDefault && !IsToolchain
+            || Focus is AddItemField.Runtime or AddItemField.Installer or AddItemField.FnmDefault or AddItemField.DefaultVersion && !IsToolchain
             || Focus == AddItemField.Version && !ShowsVersion
             || Focus is AddItemField.Package or AddItemField.Destination or AddItemField.Pair or AddItemField.Recipe && !IsPackage
             || Focus is AddItemField.Folder or AddItemField.FolderPath && !IsFolder
             || Focus == AddItemField.FontPath && !IsFont
-            || Focus == AddItemField.Id && !ShowsId)
+            || Focus == AddItemField.Id && !ShowsId || Focus == AddItemField.Note && !ShowsNote)
         {
-            Focus = AddItemField.Note;
+            Focus = ShowsNote ? AddItemField.Note : AddItemField.Kind;
         }
 
         // The version box is the toolchain's and a mise package's; each starts it from its own.
-        if (IsToolchain && Version.Length == 0)
+        if (ProfileToolchain)
+        {
+            Version = _toolchainVersions ?? Versions.FirstOrDefault() ?? "";
+            RefreshDefaultOptions();
+        }
+        else if (IsToolchain && Version.Length == 0)
         {
             Version = Versions.FirstOrDefault() ?? "";
         }
@@ -611,7 +654,7 @@ public sealed partial class AddItemViewModel : ObservableObject
             SuggestPath();
         }
 
-        if (IsToolchain || IsFolder)
+        if ((IsToolchain || IsFolder) && !IsComposition)
         {
             Suggest();
         }
@@ -632,13 +675,25 @@ public sealed partial class AddItemViewModel : ObservableObject
         }
 
         Offer();
+        if (ProfileToolchain)
+        {
+            PreferredVersion = null;
+            Version = Versions.FirstOrDefault() ?? "";
+        }
+
         Suggest();
         OnPropertyChanged(nameof(IdPlaceholder));
     }
 
     partial void OnVersionChanged(string? oldValue, string newValue)
     {
-        if (IsToolchain)
+        if (ProfileToolchain)
+        {
+            _toolchainVersions = newValue;
+            RefreshDefaultOptions();
+            UpdateToolchainChanges();
+        }
+        else if (IsToolchain)
         {
             Suggest();
         }
@@ -678,7 +733,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     /// the last suggestion.</summary>
     private void Suggest()
     {
-        if (Id.Length > 0 && Id != _suggestedId)
+        if (IsComposition || Id.Length > 0 && Id != _suggestedId)
         {
             return;   // the user's own
         }
@@ -697,7 +752,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     // A new installer: its first version, unless the one typed is one it takes.
     partial void OnInstallerChanged(AddItemOption? value)
     {
-        if (Focus == AddItemField.FnmDefault && !IsFnm)
+        if (Focus == AddItemField.FnmDefault && !IsFnm || Focus == AddItemField.DefaultVersion && !ShowsVersionPicker)
         {
             Focus = AddItemField.Installer;
         }
@@ -705,6 +760,13 @@ public sealed partial class AddItemViewModel : ObservableObject
         foreach (var installer in Installers)
         {
             installer.Refresh();
+        }
+
+        if (IsComposition)
+        {
+            RefreshDefaultOptions();
+            UpdateToolchainChanges();
+            return;
         }
 
         // An edit keeps the version it has while the new installer takes it (.NET 11, which the list doesn't name yet).
@@ -725,6 +787,11 @@ public sealed partial class AddItemViewModel : ObservableObject
         foreach (var install in ChosenRuntime.Choices(os))
         {
             var isDefault = ReferenceEquals(install, ChosenRuntime.Installer(Via(install), os));
+            if (IsComposition && !isDefault)
+            {
+                continue;   // a declaration names only the installer, never an OS-specific variant
+            }
+
             Installers.Add(new AddItemOption(o => ReferenceEquals(o, Installer), o => Installer = o,
                 isDefault ? install.Via! : $"{install.Via} · {install.Variant}", install, install.Why)
             {
@@ -746,6 +813,19 @@ public sealed partial class AddItemViewModel : ObservableObject
 
     public void MoveStage(int delta) =>
         SelectedStage = Stages[Math.Clamp(Stages.ToList().IndexOf(SelectedStage!) + delta, 0, Stages.Count - 1)];
+
+    public void WriteYourOwn()
+    {
+        if (!IsComposition || _tweak is null)
+        {
+            return;
+        }
+
+        _tweak = null;
+        MachineTitle = MachineText = null;
+        Problem = null;
+        Focus = IsSetting ? AddItemField.Id : AddItemField.Kind;
+    }
 
     /// <summary>↵ on the picker: the highlighted stage goes in the box, which the final apply empties.</summary>
     public void UseStage()
@@ -787,7 +867,14 @@ public sealed partial class AddItemViewModel : ObservableObject
 
             Filter();
             IsBrowsing = true;
-            _ = ReadSettingsAsync();
+            if (IsComposition)
+            {
+                WindowsPicker?.Read(null);
+            }
+            else
+            {
+                _ = ReadSettingsAsync();
+            }
         }
     }
 
@@ -851,7 +938,18 @@ public sealed partial class AddItemViewModel : ObservableObject
         }
 
         Kind = Kinds.Single(k => k.Kind == ItemKind.Setting);
-        _tweak = tweak.Id;
+        _tweak = tweak;
+        if (IsComposition)
+        {
+            MachineTitle = tweak.Title;
+            MachineText = $"Save this choice in {CompositionDestination}.";
+            // Keep the library commands separate from the user's custom script paths.
+            Problem = null;
+            CloseBrowser();
+            Focus = AddItemField.Kind;
+            return;
+        }
+
         MachineText = tweak.ByHand is { } byHand
             ? $"Windows lets only you change this. Adding it records a check only: until it's set, the item says what to choose, and its Enter menu opens Settings. {byHand.Instructions}"
             : "This affects all users. Adding it records a check only. Press f on the saved item to set it with administrator approval; its Enter menu has undo.";
@@ -886,10 +984,17 @@ public sealed partial class AddItemViewModel : ObservableObject
     /// <summary>Tab and ↑↓: to the next part of the form, wrapping round.</summary>
     public void Move(int delta)
     {
-        AddItemField[] fields = IsEditing ? EditFields()
+        AddItemField[] fields = ProfileToolchain ? [
+                .. IsEditing ? Array.Empty<AddItemField>() : [AddItemField.Kind, AddItemField.Runtime],
+                AddItemField.Installer, AddItemField.Version,
+                .. ShowsVersionPicker ? [AddItemField.DefaultVersion] : Array.Empty<AddItemField>()]
+            : IsEditing ? EditFields()
+            : IsComposition && ShowsMachineSetting ? [AddItemField.Kind, AddItemField.Library]
+            : IsComposition && IsFolder ? [AddItemField.Kind, AddItemField.Folder, AddItemField.FolderPath]
+            : IsComposition && IsFont ? [AddItemField.Kind, AddItemField.FontPath]
             : ShowsMachineSetting ? [AddItemField.Kind, AddItemField.Library, AddItemField.Id, AddItemField.Note]
             : IsSetting ? [AddItemField.Kind, .. ShowsLibrary ? [AddItemField.Library] : Array.Empty<AddItemField>(),
-                AddItemField.Id, AddItemField.Note, AddItemField.Stage, AddItemField.Check, ShowsLaunch ? AddItemField.Launch : AddItemField.Set]
+                AddItemField.Id, AddItemField.Note, .. ShowsStage ? [AddItemField.Stage] : Array.Empty<AddItemField>(), AddItemField.Check, ShowsLaunch ? AddItemField.Launch : AddItemField.Set]
             : IsToolchain && IsFnm ? [AddItemField.Kind, AddItemField.Runtime, AddItemField.Installer, AddItemField.FnmDefault, AddItemField.Version, AddItemField.Id, AddItemField.Note]
             : IsToolchain ? [AddItemField.Kind, AddItemField.Runtime, AddItemField.Installer, AddItemField.Version, AddItemField.Id, AddItemField.Note]
             : IsFolder ? [AddItemField.Kind, AddItemField.Folder, AddItemField.FolderPath, AddItemField.Id, AddItemField.Note]
@@ -897,7 +1002,7 @@ public sealed partial class AddItemViewModel : ObservableObject
             : IsPackage ? [AddItemField.Kind, AddItemField.Package, .. ShowsDestinations ? [AddItemField.Destination] : Array.Empty<AddItemField>(),
                 .. ShowsPair && !PairBlocked ? [AddItemField.Pair] : Array.Empty<AddItemField>(),
                 .. ShowsRecipe ? [AddItemField.Recipe] : Array.Empty<AddItemField>(),
-                .. ShowsVersion ? [AddItemField.Version] : Array.Empty<AddItemField>(), AddItemField.Note,
+                .. ShowsVersion ? [AddItemField.Version] : Array.Empty<AddItemField>(), .. ShowsNote ? [AddItemField.Note] : Array.Empty<AddItemField>(),
                 .. ShowsStage ? [AddItemField.Stage] : Array.Empty<AddItemField>()]
             : [AddItemField.Kind, AddItemField.Id, AddItemField.Note];
         Focus = fields[(Array.IndexOf(fields, Focus) + delta + fields.Length) % fields.Length];
@@ -927,6 +1032,9 @@ public sealed partial class AddItemViewModel : ObservableObject
                 break;
             case AddItemField.FnmDefault:
                 FnmDefault = !FnmDefault;
+                break;
+            case AddItemField.DefaultVersion when DefaultOptions.Count > 0:
+                MoveDefault(delta);
                 break;
             case AddItemField.Pair:
                 TogglePair();
@@ -994,7 +1102,7 @@ public sealed partial class AddItemViewModel : ObservableObject
             return;
         }
 
-        if (IsSetting && OnWindows)
+        if (IsSetting && OnWindows && !IsComposition)
         {
             if (_actions.SettingsProfileProblem is { } problem)
             {
@@ -1002,7 +1110,7 @@ public sealed partial class AddItemViewModel : ObservableObject
                 return;
             }
 
-            if (!IsEditing && _tweaks.FirstOrDefault(t => t.Id == _tweak) is { } selected)
+            if (!IsEditing && _tweaks.FirstOrDefault(t => t.Id == _tweak?.Id) is { } selected)
             {
                 var choices = _tweaks.Where(t => t.Slot == selected.Slot).ToList();
                 if (_actions.WindowsSettings.Any(item => RepoActions.OccupiesSlot(item, choices)))
@@ -1029,13 +1137,17 @@ public sealed partial class AddItemViewModel : ObservableObject
         IsBusy = true;
         try
         {
-            var result = IsEditing ? await SaveEditAsync()
+            var result = ProfileToolchain ? await SaveToolchainDeclarationAsync()
+                : IsEditing ? await SaveEditAsync()
                 : IsPackage ? await AddPackageAsync(stage)
                 : IsToolchain && ChosenInstall is { } install
                 ? await _actions.AddToolchainAsync((string)Runtime.Value, Via(install), Version, Id, Note, install.Variant, IsFnm && FnmDefault)
-                : IsFolder ? await _actions.AddFolderAsync(ChosenFolder, FolderPath, Id, Note)
-                : IsFont ? await _actions.AddFontAsync(FontPath, Note)
-                : await _actions.AddItemAsync(Kind.Kind, Id, Note, Check, Set, _tweak, stage, Launch);
+                : IsFolder ? await _actions.AddFolderAsync(ChosenFolder, FolderPath, ShowsId ? Id : "", ShowsNote ? Note : "")
+                : IsFont ? await _actions.AddFontAsync(FontPath, ShowsNote ? Note : "")
+                : IsComposition && !IsSetting ? await _actions.AddItemAsync(Kind.Kind, Id, Note, null)
+                : IsComposition && _tweak is { } choice
+                    ? await _actions.AddItemAsync(ItemKind.Setting, choice.Id, null, choice.Check, choice.Set, choice.Id)
+                : await _actions.AddItemAsync(Kind.Kind, Id, Note, Check, Set, _tweak?.Id, stage, Launch);
             if (result is null)
             {
                 return;   // nothing picked yet: the search opened instead

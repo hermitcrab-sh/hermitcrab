@@ -39,8 +39,16 @@ public static partial class ProfileGeneration
         "{{- $hc = printf \".hermitcrab/generated/%s/%s\" .profile (.chezmoi.os | replace \"darwin\" \"macos\") -}}\n" +
         "{{- end -}}\n";
 
-    private static void Selector(ProfileGenerationPlan plan, string path, string name, bool template)
+    private static void Selector(ProfileGenerationPlan plan, string directory, string path, string name, bool template)
     {
+        if (plan.Input.FlatStage)
+        {
+            // Only the selected OS payload enters the temporary source. No chezmoi profile is assigned.
+            var payload = $"{directory}/{name}";
+            plan.Add(path, template ? plan.Outputs[payload] : "{{ include \"" + payload + "\" }}");
+            return;
+        }
+
         var profiles = plan.Preview.Profiles.Keys.Order(StringComparer.Ordinal).ToArray();
         var include = template ? "includeTemplate $payload ." : "include $payload";
         plan.Add(path, Choose(profiles)
@@ -108,7 +116,7 @@ public static partial class ProfileGeneration
                         ? text.Replace("\"hermitcrab.yaml\"", $"\"{data}\"", StringComparison.Ordinal)
                         : text;
                     plan.Add($"{Directory}/{name}", body);
-                    Selector(plan, path, name, true);
+                    Selector(plan, Directory, path, name, true);
                 }
             }
             plan.Add($"{Directory}/active.json", JsonStrings(active.Order(StringComparer.Ordinal)));
@@ -165,8 +173,8 @@ public static partial class ProfileGeneration
             }
             Read(plan, ProfileSettings.FileName);
             var input = plan.Input;
-            var settings = Task.Run(() => ProfileSettings.ResolveAsync(new LocalTransport(), input.Root,
-                input.Yaml, preview, os)).GetAwaiter().GetResult();
+            var settings = Task.Run(() => ProfileSettings.ResolveForGenerationAsync(new LocalTransport(), input.Root,
+                input.Yaml, preview, os, input.FlatStage)).GetAwaiter().GetResult();
             plan.Problems.AddRange(settings.Diagnostics);
             Items.AddRange(settings.Items);
             foreach (var (path, content) in settings.Scripts)

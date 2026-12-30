@@ -36,11 +36,13 @@ public sealed record HandoffRequest(
     string? CloneAfterSignIn = null,
     bool OnePasswordSetup = false,
     string? ResumeInitSource = null,
-    string? ResumeProfile = null)
+    string? ResumeProfile = null,
+    string? SetupReview = null)
 {
     /// <summary>One thing asked for, as the TUI only ever writes.</summary>
     [JsonIgnore]
-    internal bool IsOne => (ResumeInitSource is null || OnePasswordSetup) && (ResumeProfile is null || ResumeInitSource is not null)
+    internal bool IsOne => (SetupReview is null || SetupSource is not null)
+        && (ResumeInitSource is null || OnePasswordSetup) && (ResumeProfile is null || ResumeInitSource is not null)
         && (SetupSource is not null ? 1 : 0) + (Uninstall is not null ? 1 : 0) + (Undo is not null ? 1 : 0) + (Edit is not null ? 1 : 0)
         + (MiseInstallSource is not null ? 1 : 0) + (Fix is not null ? 1 : 0) + (GitHubSignIn ? 1 : 0) + (OnePasswordSetup ? 1 : 0) == 1;
 
@@ -57,7 +59,7 @@ public sealed record HandoffRequest(
 
 /// <summary>Install or fix these items of the spec repo at <paramref name="Source"/> with a terminal: the Enter menu's
 /// install or fix. With a terminal, an installer that needs a password is run rather than refused.</summary>
-public sealed record HandoffFix(string Source, IReadOnlyList<string> Items);
+public sealed record HandoffFix(string Source, IReadOnlyList<string> Items, string? Review = null);
 
 /// <summary>Strict: a field the request types don't have, a missing one, or a null where none belongs fails the read
 /// rather than being guessed at.</summary>

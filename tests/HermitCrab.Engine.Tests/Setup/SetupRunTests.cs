@@ -491,6 +491,45 @@ public sealed class SetupRunTests
     }
 
     [TestMethod]
+    [DataRow("apps: [vscode]", true)]
+    [DataRow("- vscode", false)]
+    [DataRow("profiles: {office: {cli: [git]}}", true)]
+    [DataRow("groups: {base: {cli: [git]}}\nprofiles: {office: {includes: [base]}}", false)]
+    public async Task Implicit_setup_inspects_compositions_before_any_bootstrap_or_sign_in(string yaml, bool yes)
+    {
+        var root = Directory.CreateTempSubdirectory("hc-implicit-");
+        try
+        {
+            var source = root.FullName;
+            var file = Path.Combine(source, SpecLoader.FileName);
+            File.WriteAllText(file, yaml);
+            var fake = new FakeTransport().WithFile(file, yaml)
+                .Expect(c => c.Arguments.Contains("source-path"), Results.Ok(source));
+            var host = new Host(answer: false, mayAsk: !yes);
+            var code = await new SetupRun(fake, host).RunAsync(new SetupOptions(Yes: yes));
+            code.Should().NotBe(SetupRun.Done);
+            fake.Calls.Should().ContainSingle().Which.Arguments.Should().Contain("source-path");
+            fake.Files.Should().ContainSingle();
+            fake.Files[file].Should().Be(yaml);
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    [TestMethod]
+    public async Task Implicit_setup_lookup_failure_stops_before_clone_install_or_sign_in()
+    {
+        var fake = new FakeTransport().Expect(c => c.Arguments.Contains("source-path"), Results.Fail("unavailable"));
+        var host = new Host(mayAsk: false);
+        var code = await new SetupRun(fake, host).RunAsync(new SetupOptions(Repo: "octo/private", Yes: true));
+        code.Should().Be(SetupRun.NoRepo);
+        fake.Calls.Should().ContainSingle().Which.Arguments.Should().Contain("source-path");
+        fake.Files.Should().BeEmpty();
+    }
+
+    [TestMethod]
     public async Task An_empty_source_and_no_repo_named_is_no_repo_rather_than_set_up()
     {
         var transport = new FakeTransport()
@@ -1191,7 +1230,9 @@ public sealed class SetupRunTests
         if (optedIn)
         {
             var check = calls.Single(c => c.Arguments is ["vault", "list"]);
-            calls.IndexOf(check).Should().BeLessThan(source);
+            source.Should().Be(0, "inspect the source before any sign-in");
+            calls.IndexOf(check).Should().BeGreaterThan(source);
+            calls.IndexOf(check).Should().BeLessThan(calls.FindLastIndex(c => c.Arguments.Contains("source-path")));
             check.Interactive.Should().BeFalse();
             check.OnOutputLine.Should().BeNull();
             host.Said.Should().NotContain(s => s.Contains("private vault name"));
@@ -1279,7 +1320,8 @@ public sealed class SetupRunTests
         var code = await new SetupRun(transport, host).RunAsync(new SetupOptions(Repo: "octo/private", OnePassword: true));
 
         code.Should().Be(SetupRun.Left);
-        transport.Calls.Should().NotContain(c => c.Arguments.Contains("source-path") || c.Arguments.Contains("init"));
+        transport.Calls.Count(c => c.Arguments.Contains("source-path")).Should().Be(1, "only preflight may inspect the repo");
+        transport.Calls.Should().NotContain(c => c.Arguments.Contains("init"));
         host.Said.Should().NotContain(s => s.Contains("private diagnostics"));
         host.Asked.Last().Should().EndWith("Try again?");
     }

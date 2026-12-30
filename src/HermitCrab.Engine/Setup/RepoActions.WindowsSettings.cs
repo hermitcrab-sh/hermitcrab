@@ -12,16 +12,16 @@ public sealed partial class RepoActions
 {
     public string? SettingsProfile => workspace.Profile;
 
-    public string? SettingsProfileProblem => workspace.HasProfiles
+    public string? SettingsProfileProblem => !IsComposition && workspace.HasProfiles
         && (SettingsProfile is not { } profile || !Profiles.IsValidName(profile)
             || workspace.RepoProfiles.Count > 0 && !workspace.RepoProfiles.Contains(profile, StringComparer.Ordinal))
         ? "Choose this machine's profile in Settings before saving Windows settings."
         : null;
 
-    public bool SharedSetting(SpecItem item) => workspace.HasProfiles
+    public bool SharedSetting(SpecItem item) => !IsComposition && workspace.HasProfiles
         && (item.Profiles.Count != 1 || item.Profiles[0] != SettingsProfile);
 
-    public IReadOnlyList<SpecItem> WindowsSettings =>
+    public IReadOnlyList<SpecItem> WindowsSettings => IsComposition ? CompositionWindowsSettings() :
         [.. workspace.AllItems.Where(i => i.InSpec).Select(i => i.Item).Where(IsWindowsSetting)];
 
     private static bool IsWindowsSetting(SpecItem item) => item.Kind == ItemKind.Setting && item.AppliesTo(TargetOs.Windows);
@@ -33,7 +33,7 @@ public sealed partial class RepoActions
             : choices.Any(t => item.Tweak == t.Id || item.Check?.Trim() == t.Check
                 || item.Id.Equals(t.Id, StringComparison.OrdinalIgnoreCase) || item.Id.Equals(t.Slot, StringComparison.OrdinalIgnoreCase));
 
-    public bool CanChangeSetting(SpecItem item, Tweak pin) =>
+    public bool CanChangeSetting(SpecItem item, Tweak pin) => IsComposition ? CanChangeCompositionSetting(item, pin) :
         !SharedSetting(item) &&
         item is { Stage: null, SetupWait: false, SetupLaunch: null, Expected: null, Os: [TargetOs.Windows] }
         && item.Profiles.All(Profiles.IsValidName)
@@ -55,6 +55,11 @@ public sealed partial class RepoActions
         if (TargetOs != TargetOs.Windows || choices.Count == 0)
         {
             return new SetupResult("Choose Windows settings for a valid profile first.");
+        }
+
+        if (IsComposition)
+        {
+            return await SaveCompositionSettingsAsync(choices, ct).ConfigureAwait(false);
         }
 
         var path = RepoPath(SpecLoader.FileName);

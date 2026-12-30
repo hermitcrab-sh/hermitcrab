@@ -27,6 +27,13 @@ public sealed partial class RepoActions
     /// </summary>
     public async Task<SetupResult> AddFontAsync(string path, string? note = null, CancellationToken ct = default)
     {
+        if (IsComposition)
+        {
+            return !string.IsNullOrWhiteSpace(note)
+                ? new SetupResult("A font entry stores only its path under fonts/.")
+                : await SaveAssetsAsync("fonts", [path.Trim()], ct).ConfigureAwait(false);
+        }
+
         var transport = Context.Transport;
         var from = PastedPath(path);
         if (from.Length == 0)

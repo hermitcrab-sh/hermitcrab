@@ -16,6 +16,7 @@ public sealed class ProfileProvisioning
     private readonly ProfileStage _stage;
     private readonly TargetInfo _target;
     private readonly ItemCatalogResult _catalog;
+    private string? StagedDirectory { get; init; }
 
     private ProfileProvisioning(ITransport transport, TargetInfo target, AssignmentPlan plan, ProfileStage stage,
         ItemCatalogResult catalog, IReadOnlyList<string> details)
@@ -33,6 +34,7 @@ public sealed class ProfileProvisioning
     public AssignmentPlan Assignment { get; }
     public IReadOnlyList<string> Details { get; }
     public string Review { get; }
+    public bool IsFlat => Assignment.IsFlat;
     public string Source => Assignment.Source;
     public string Profile => Assignment.Selection.Profile!;
     public bool Active => Assignment.Selection.Profile == Assignment.Current.Profile &&
@@ -47,7 +49,7 @@ public sealed class ProfileProvisioning
         }
 
         var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
-        var shared = ProfileGeneration.Plan(plan.Source, plan.Yaml, name, target.Os);
+        var shared = plan.IsFlat ? null : ProfileGeneration.Plan(plan.Source, plan.Yaml, name, target.Os);
         var local = ProfileGeneration.PlanLocal(plan.Source, plan.Yaml, preview, target.Os);
         if (local.HasErrors)
         {
@@ -56,9 +58,9 @@ public sealed class ProfileProvisioning
 
         // A machine exception can make an otherwise conflicting selection valid. In that case
         // there is no publishable shared plan. Never use a shared payload as a fallback.
-        var localOnly = shared.Preview.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error)
+        var localOnly = shared is not null && shared.Preview.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error)
             && shared.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).All(shared.Preview.Diagnostics.Contains);
-        if (!shared.IsCurrent && !localOnly)
+        if (shared is { IsCurrent: false } && !localOnly)
         {
             var changed = shared.Files.Where(f => f.Changed).Select(f => (f.Remove ? "Retire " : "Update ") + f.Path);
             throw new InvalidDataException($"Review generate {name} for {target.Os} and save current outputs before assignment or setup.\n" +
@@ -67,14 +69,14 @@ public sealed class ProfileProvisioning
 
         var stage = new ProfileStage(transport, target, plan.Source);
         await stage.CheckFleetAsync(ct).ConfigureAwait(false);
-        var catalog = ItemCatalog.Build(local.Spec, local.Sources, name, target.Os);
+        var catalog = ItemCatalog.Build(local.Spec, local.Sources, plan.IsFlat ? null : name, target.Os);
         var details = plan.Describe().ToList();
         if (localOnly)
         {
             details.Add("Using only the local selection. Shared conflicts remain unresolved.");
         }
         details.AddRange(local.Diagnostics.Concat(catalog.Diagnostics).Select(d => d.ToString()));
-        details.Add($"Generation · {name} · {target.Os} · {catalog.Items.Count} resolved items");
+        details.Add($"{(plan.IsFlat ? "Flat source" : $"Generation · {name}")} · {target.Os} · {catalog.Items.Count} resolved items");
         foreach (var item in catalog.Items.OrderBy(i => i.Kind == ItemKind.Toolchain ? 0 : i.Item.Stage ?? int.MaxValue))
         {
             var s = item.Item;
@@ -131,6 +133,33 @@ public sealed class ProfileProvisioning
         return new(transport, target, plan, stage, catalog, details);
     }
 
+    /// <summary>Reopen only the reviewed composition. Never fall through to legacy native discovery.</summary>
+    public static async Task<Workspace> OpenReviewedAsync(ITransport transport, string source, string review,
+        IReadOnlyList<string>? ids = null, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(review))
+        {
+            throw new InvalidDataException("Review the source first.");
+        }
+
+        var assignment = await MachineAssignment.PlanAsync(transport, source, ct: ct).ConfigureAwait(false);
+        var current = await ReviewAsync(transport, assignment, ct).ConfigureAwait(false);
+        if (!current.Active || current.Review != review)
+        {
+            throw new InvalidDataException("The source or machine selection changed. Review it again.");
+        }
+        var workspace = await current.LoadAsync(ct).ConfigureAwait(false);
+        if (ids is not null)
+        {
+            var editor = await Workspace.LoadForEditingAsync(transport, source, assignment.Yaml, workspace.Profile, ct).ConfigureAwait(false);
+            if (editor.Workspace is not { } snapshot || !snapshot.CoversFix(workspace.Items, ids))
+            {
+                throw new InvalidDataException("Select complete, unambiguous items from the reviewed source.");
+            }
+        }
+        return workspace;
+    }
+
     public async Task SaveAsync(string review, CancellationToken ct = default)
     {
         if (Review != review)
@@ -149,6 +178,10 @@ public sealed class ProfileProvisioning
         {
             throw new InvalidDataException("Machine selection or reviewed inputs changed. Refresh the profile and check again.");
         }
+        if (StagedDirectory is { } directory)
+        {
+            await _stage.VerifyAsync(directory, ct).ConfigureAwait(false);
+        }
     }
 
     internal async Task<Workspace> LoadAsync(CancellationToken ct)
@@ -164,10 +197,11 @@ public sealed class ProfileProvisioning
             throw new InvalidDataException($"{fleet.Source}: {string.Join(" ", fleet.Diagnostics)}");
         }
 
-        var context = new CheckContext(_transport, _target, Source, fleet.State) { Profile = Profile };
+        var context = new CheckContext(_transport, _target, Source, fleet.State) { Profile = IsFlat ? null : Profile };
         return new Workspace(context, _catalog.Items, _catalog.Diagnostics)
         {
-            Composition = this, RepoProfiles = [.. Assignment.Selection.Preview!.Profiles.Keys],
+            Composition = this, CompositionYaml = Assignment.Yaml,
+            RepoProfiles = IsFlat ? [] : [.. Assignment.Selection.Preview!.Profiles.Keys],
         };
     }
 
@@ -176,9 +210,11 @@ public sealed class ProfileProvisioning
         await RequireCurrentAsync(ct).ConfigureAwait(false);
         return await _stage.RunAsync(directory =>
         {
+            // Each concurrent check owns a different private stage. Bind verification to this one only.
+            var bound = new ProfileProvisioning(_transport, _target, Assignment, _stage, _catalog, Details) { StagedDirectory = directory };
             var staged = new Workspace(workspace.Context with { SourceDirectory = directory }, workspace.Items, workspace.Diagnostics)
             {
-                Composition = this, RepoProfiles = workspace.RepoProfiles, IsStaged = true,
+                Composition = bound, CompositionYaml = Assignment.Yaml, RepoProfiles = workspace.RepoProfiles, IsStaged = true,
             };
             return run(staged);
         }, ct).ConfigureAwait(false);

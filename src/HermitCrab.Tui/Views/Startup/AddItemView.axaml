@@ -387,7 +387,7 @@
         </Grid>
         <TextBlock Foreground="{DynamicResource Hc.Accent100}" TextTrimming="CharacterEllipsis" Text="{Binding InstallerHelp}" />
         </StackPanel>
-        <StackPanel Orientation="Horizontal" IsVisible="{Binding IsFnm}">
+        <StackPanel Orientation="Horizontal" IsVisible="{Binding ShowsFnmDefault}">
           <TextBlock Name="FnmDefaultLabel" Classes="label" Width="11" Text="Default" />
           <CheckBox Classes="kind" Focusable="False" IsChecked="{Binding FnmDefault, Mode=TwoWay}">
             <TextBlock Text="fnm's default Node, where a machine has several" />
@@ -424,7 +424,7 @@
 
       <!-- A font: the file or folder to copy into the repo. -->
       <StackPanel IsVisible="{Binding ShowsFontPath}">
-        <TextBlock Name="FontPathLabel" Classes="label" Text="Font: a font file, a folder of them, or a name ending in *" />
+        <TextBlock Name="FontPathLabel" Classes="label" Text="{Binding FontPathLabel}" />
         <Border Name="FontPathFrame" Classes="field" BorderThickness="1">
           <TextBox Name="FontPathBox" Classes="field" Margin="1,0" Text="{Binding FontPath, Mode=TwoWay}" PlaceholderText="{Binding FontPathPlaceholder}" />
         </Border>
@@ -519,6 +519,25 @@
         <Border Name="VersionFrame" Classes="field" BorderThickness="1">
           <TextBox Name="VersionBox" Classes="field" Margin="1,0" Text="{Binding Version, Mode=TwoWay}" />
         </Border>
+        <Grid ColumnDefinitions="11,*" IsVisible="{Binding ShowsVersionPicker}">
+          <TextBlock Name="DefaultVersionLabel" Classes="label" Text="Default" />
+          <ItemsControl Grid.Column="1" ItemsSource="{Binding DefaultOptions}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <WrapPanel />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="su:AddItemOption">
+                <RadioButton Classes="kind" Focusable="False" IsChecked="{Binding IsSelected, Mode=TwoWay}">
+                  <TextBlock Text="{Binding Label}" />
+                </RadioButton>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </Grid>
+        <TextBlock Classes="wrap dim" IsVisible="{Binding ShowsDefaultHint}"
+                   Text="Choose one default unless another group supplies it." />
       </StackPanel>
 
       <!-- A setting's two paths: one picked from this OS's settings library, or one written here. -->
@@ -543,8 +562,8 @@
 
       <!-- The stage beside the note, not under it: a setting's fields fill the box already. -->
       <Grid ColumnDefinitions="*,Auto">
-        <StackPanel>
-          <TextBlock Name="NoteLabel" Classes="label" TextTrimming="CharacterEllipsis" Text="Note: optional, shown in the detail pane" />
+        <StackPanel IsVisible="{Binding ShowsNote}">
+          <TextBlock Name="NoteLabel" Classes="label" TextTrimming="CharacterEllipsis" Text="{Binding NoteLabel}" />
           <Border Name="NoteFrame" Classes="field" BorderThickness="1">
             <TextBox Name="NoteBox" Classes="field" Margin="1,0" Text="{Binding Note, Mode=TwoWay}" PlaceholderText="Sign in and turn on the SSH agent" />
           </Border>

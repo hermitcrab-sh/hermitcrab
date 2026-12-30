@@ -71,7 +71,9 @@ public sealed partial class ItemViewModel(CatalogItem item) : ObservableObject, 
     /// <summary>The stage column where the list is too narrow for <see cref="StageLabel"/>: <c>s10</c>.</summary>
     public string? ShortStageLabel => Stage is { } stage ? $"s{stage}" : null;
 
-    public bool IsTickable => Item.Kind is ItemKind.Manual or ItemKind.Wish;
+    internal ProfileEntry? Declaration { get; init; }
+    internal bool IsPreview { get; init; }
+    public bool IsTickable => !IsPreview && Item.Kind is ItemKind.Manual or ItemKind.Wish;
 
     /// <summary>The latest result, or null before the first check.</summary>
     [ObservableProperty]
@@ -97,15 +99,16 @@ public sealed partial class ItemViewModel(CatalogItem item) : ObservableObject, 
     [ObservableProperty]
     private bool _isSelected;
 
-    /// <summary>Null until the item has a result.</summary>
-    public DisplayGroup? Group => Result is null ? null : DisplayGroups.For(Result.State);
+    // The board's unchecked column holds declarations until an explicit check reports their state.
+    public DisplayGroup? Group => Result is not null ? DisplayGroups.For(Result.State)
+        : !IsPreview ? null : Kind is ItemKind.Manual or ItemKind.Wish ? DisplayGroup.Manual : DisplayGroup.CantCheck;
 
     /// <summary>A ticked manual step or wish reads ☑ (it moves to Ok); everything else uses its group's glyph.</summary>
-    public string Glyph => IsTickable && Result?.State == ItemState.Ok ? "☑" : Group?.Glyph() ?? "·";
+    public string Glyph => Result is null ? "·" : IsTickable && Result?.State == ItemState.Ok ? "☑" : Group?.Glyph() ?? "·";
 
-    public string Summary => Result?.Summary ?? "Not checked yet.";
+    public string Summary => Result?.Summary ?? (Declaration is { } entry ? ToolText.Line(entry.Value) : "Not checked yet.");
 
-    public bool IsFixable => Result?.State.IsFixable() == true;
+    public bool IsFixable => !IsPreview && Result?.State.IsFixable() == true;
 
     /// <summary>The package manager has a newer version of this package: a mark beside the item's state, never a
     /// state of its own, since the Brewfile and the WinGet configuration don't pin versions.</summary>
@@ -127,8 +130,9 @@ public sealed partial class ItemViewModel(CatalogItem item) : ObservableObject, 
 /// (<see cref="GroupBy"/>), its items sorted worst state first.</summary>
 public sealed partial class GroupViewModel : ObservableObject, IStatusRow
 {
-    public GroupViewModel(DisplayGroup group, bool isExpanded)
-        : this(group.Title(), group.Label(), isExpanded) => Group = group;
+    public GroupViewModel(DisplayGroup group, bool isExpanded, bool preview = false)
+        : this(preview && group == DisplayGroup.CantCheck ? "Unchecked" : group.Title(),
+            preview && group == DisplayGroup.CantCheck ? "unchecked" : group.Label(), isExpanded) => Group = group;
 
     public GroupViewModel(string title, string label, bool isExpanded)
     {

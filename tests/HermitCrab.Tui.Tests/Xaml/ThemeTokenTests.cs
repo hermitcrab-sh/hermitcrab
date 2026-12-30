@@ -48,7 +48,7 @@ public sealed class ThemeTokenTests
             screens.Add(("the load error", await failed.WaitFor("q quit")));
         }
 
-        await using (var welcome = await XamlHost.Open(() => new ShellWindow(new FakeTransport(), "/empty", StartupViewTests.Prefs())))
+        await using (var welcome = await XamlHost.Open(() => StartupViewTests.Welcome(new FakeTransport())))
         {
             screens.Add(("the welcome", await welcome.WaitFor(s => s.Find("Welcome to HermitCrab") is not null && s.Find("q quit") is not null, "the welcome")));
         }

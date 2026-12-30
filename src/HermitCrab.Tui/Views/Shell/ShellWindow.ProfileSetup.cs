@@ -87,14 +87,15 @@ public sealed partial class ShellWindow
 
         var focus = FocusManager?.GetFocusedElement();
         opened = true;
-        host.Content = new ProfileSetupView(new ProfileSetupViewModel(transport, source, profile))
+        var setup = new ProfileSetupViewModel(transport, source, profile);
+        host.Content = new ProfileSetupView(setup)
         {
             ClosePanel = () =>
             {
                 host.Content = previous;
                 Dispatcher.UIThread.Post(() => focus?.Focus(), DispatcherPriority.Loaded);
             },
-            Apply = () => HandOver(new HandoffRequest(SetupSource: source)),
+            Apply = () => HandOver(new HandoffRequest(SetupSource: source, SetupReview: setup.Review)),
             Report = async (message, results) =>
             {
                 await editor.RefreshMachineAsync();

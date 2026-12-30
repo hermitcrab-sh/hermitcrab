@@ -34,13 +34,22 @@ public sealed partial class ProfileEditor
             folder = folder.Replace('/', '\\');
         }
 
-        var yaml = await ReadYamlFileAsync(transport, folder + separator + SpecLoader.FileName, ct);
-        var fresh = openEditor && yaml is null && await IsFreshAsync(transport, folder, ct);
-        if (fresh || yaml is not null && ProfileComposer.IsComposition(yaml))
+        var path = folder + separator + SpecLoader.FileName;
+        if (openEditor && await transport.GetPathKindAsync(path, ct) != PathKind.File)
+        {
+            folder = await SafeFolderAsync(transport, source, separator, ct, allowMissing: true);
+        }
+
+        var yaml = await ReadYamlFileAsync(transport, path, ct);
+        if (yaml is not null && ProfileComposer.IsComposition(yaml))
         {
             await SafeFolderAsync(transport, folder, separator, ct);
         }
-        return (yaml, fresh);
+        if (openEditor && yaml is null)
+        {
+            return (null, await IsFreshAsync(transport, source, ct));
+        }
+        return (yaml, false);
     }
 
     private static async Task<string?> ReadYamlFileAsync(ITransport transport, string path, CancellationToken ct)
@@ -74,9 +83,7 @@ public sealed partial class ProfileEditor
 
     private IEnumerable<(string Path, string Key)> Assets()
     {
-        var declarations = _parsed.Groups.Keys.SelectMany(name => Fields(name))
-            .Concat(_parsed.Profiles.Keys.SelectMany(name => Fields(name, true)));
-        foreach (var field in declarations)
+        foreach (var field in AllFields())
         {
             if (field.Section == "dotfiles")
             {
@@ -144,7 +151,7 @@ public sealed partial class ProfileEditor
     public async Task<IReadOnlyList<ProfileEditorFile>> ReadFilesAsync(ITransport transport, string source, string profile,
         TargetOs os, CancellationToken ct = default)
     {
-        var separator = (await transport.DescribeAsync(ct)).Os == TargetOs.Windows ? '\\' : '/';
+        var separator = (await Workspace.DescribeForEditingAsync(transport, ct)).Os == TargetOs.Windows ? '\\' : '/';
         var folder = await SafeFolderAsync(transport, source, separator, ct);
         var files = new List<ProfileEditorFile>();
         foreach (var (path, key) in Assets().DistinctBy(a => a.Path))
@@ -204,7 +211,7 @@ public sealed partial class ProfileEditor
         try
         {
             await VerifySourceAsync(transport, source, Yaml, ct);
-            var separator = (await transport.DescribeAsync(ct)).Os == TargetOs.Windows ? '\\' : '/';
+            var separator = (await Workspace.DescribeForEditingAsync(transport, ct)).Os == TargetOs.Windows ? '\\' : '/';
             var folder = await SafeFolderAsync(transport, source, separator, ct);
             if (await ResolveAsync(transport, folder, separator, asset.Path, PathKind.File, ct) is not { } full ||
                 await ReadTextAsync(transport, full, ct) != asset.Content)

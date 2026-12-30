@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using HermitCrab.Engine;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
@@ -32,10 +33,14 @@ public sealed partial class ProfilePreviewViewModel : ObservableObject, ISpecHos
 
     public static async Task<ProfilePreviewViewModel?> TryOpenAsync(ITransport transport, string source, CancellationToken ct = default)
     {
-        var target = await transport.DescribeAsync(ct);
+        var target = await Workspace.DescribeForEditingAsync(transport, ct);
         var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(transport, source, target.Os, openEditor: true, ct);
         if (fresh)
         {
+            if (await transport.GetPathKindAsync(source, ct) == PathKind.None)
+            {
+                return null;
+            }
             return new(source, ProfileEditor.Blank, target) { _transport = transport, Fresh = true };
         }
 
@@ -47,6 +52,28 @@ public sealed partial class ProfilePreviewViewModel : ObservableObject, ISpecHos
         var model = new ProfilePreviewViewModel(source, yaml, target) { _transport = transport };
         await model.RefreshMachineAsync(ct);
         return model;
+    }
+
+    public static async Task<ProfilePreviewViewModel> OpenForShellAsync(Workspace workspace)
+    {
+        var context = workspace.Context;
+        var yaml = workspace.CompositionYaml!;
+        var fresh = workspace.CompositionIsFresh;
+        var editor = new ProfilePreviewViewModel(context.SourceDirectory, yaml, context.Target)
+        {
+            _transport = context.Transport,
+            Fresh = fresh,
+        };
+        if (fresh || ProfileComposer.IsFlat(yaml))
+        {
+            editor.StartConversion(yaml);
+        }
+        else
+        {
+            editor.Compose(workspace.Profile, context.Target.Os);
+            await editor.RefreshMachineAsync();
+        }
+        return editor;
     }
 
     public SpecViewModel Spec { get; private set; }
@@ -211,7 +238,8 @@ public sealed partial class ProfilePreviewViewModel : ObservableObject, ISpecHos
 
             if (entry.Override is { } explanation)
             {
-                yield return new($"Override · {Preview.SelectedProfile} · {SpecLoader.FileName}:{entry.Locations[^1]}");
+                var origin = entry.IsDirect ? "Profile" : "Override";
+                yield return new($"{origin} · {Preview.SelectedProfile} · {SpecLoader.FileName}:{entry.Locations[^1]}");
                 yield return new(explanation);
             }
         }

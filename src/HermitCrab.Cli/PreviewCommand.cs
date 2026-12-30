@@ -10,13 +10,62 @@ internal static class PreviewCommand
     private const string Usage = """
         usage: hermitcrab preview [--source DIR] [--profile NAME] [--os windows|macos|linux]
 
-        Read only DIR/hermitcrab.yaml and show what the profile includes.
+        Read only DIR/hermitcrab.yaml and show the flat source or the selected profile.
         Defaults to the current directory, the first declared profile and the current OS.
         No machine checks, script execution, installs or changes to the active profile.
 
         Example: hermitcrab preview --source . --profile office --os windows
         Exit codes: 0 success (warnings allowed), 1 profile or YAML errors, 2 usage or file errors.
         """;
+
+    public static async Task<int> ValidateAsync(ITransport transport, string path)
+    {
+        try
+        {
+            var yaml = await transport.ReadFileAsync(path);
+            if (yaml is null)
+            {
+                Console.Error.WriteLine(ToolText.Line($"No spec file at {path}."));
+                return 1;
+            }
+
+            if (!ProfileComposer.IsComposition(yaml))
+            {
+                var spec = SpecLoader.Parse(yaml, path);
+                return Report(spec.Diagnostics, $"{spec.Spec?.Items.Count} items");
+            }
+
+            var first = ProfileComposer.Preview(yaml, null, TargetOs.MacOS);
+            var diagnostics = new HashSet<SpecDiagnostic>(first.Diagnostics);
+            foreach (var name in first.Profiles.Keys)
+            {
+                foreach (var os in Enum.GetValues<TargetOs>())
+                {
+                    diagnostics.UnionWith(ProfileComposer.Preview(yaml, name, os).Diagnostics);
+                }
+            }
+            return Report(diagnostics, ProfileComposer.IsFlat(yaml) ? "flat source" : $"{first.Profiles.Count} profiles");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            Console.Error.WriteLine(ToolText.Line($"Cannot read {path}: {ex.Message}"));
+            return 2;
+        }
+
+        int Report(IEnumerable<SpecDiagnostic> diagnostics, string summary)
+        {
+            foreach (var diagnostic in diagnostics)
+            {
+                Console.Error.WriteLine(ToolText.Detail($"{path}:{diagnostic}"));
+            }
+            if (diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error))
+            {
+                return 1;
+            }
+            Console.WriteLine(ToolText.Line($"{path}: {summary}, no errors."));
+            return 0;
+        }
+    }
 
     public static int Run(string[] args)
     {
@@ -90,13 +139,17 @@ internal static class PreviewCommand
 
         if (preview.SelectedProfile is { } name && preview.Profiles.TryGetValue(name, out var groups))
         {
-            Output($"Profile: {name} ({RuntimeCatalog.OsName(target)})");
-            Output($"Included groups: {Names(groups)}");
+            var flat = ProfileComposer.IsFlat(yaml);
+            Output(flat ? $"Source ({RuntimeCatalog.OsName(target)})" : $"Profile: {name} ({RuntimeCatalog.OsName(target)})");
+            if (!flat && groups.Count > 0)
+            {
+                Output($"Included groups: {Names(groups)}");
+            }
             Output($"Effective items ({preview.Items.Count}):");
             foreach (var item in preview.Items)
             {
                 Output($"  {item.Key} ({item.Kind}): {item.Value}");
-                if (item.Groups.Count > 0)
+                if (!flat && item.Groups.Count > 0)
                 {
                     var declarations = item.Override is null ? item.Locations : item.Locations.SkipLast(1);
                     Output($"    From: {Names(item.Groups)} ({string.Join(", ", declarations.Select(At))})");

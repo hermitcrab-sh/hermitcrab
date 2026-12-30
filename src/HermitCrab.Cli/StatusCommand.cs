@@ -33,19 +33,22 @@ internal static class StatusCommand
             return 2;
         }
 
-        var results = await workspace.InSourceAsync(w => Checker.Default().CheckAllAsync(w.Items, w.Context));
-        await workspace.RecordAsync(results, DateTimeOffset.UtcNow);
-
-        if (options.Json)
+        return await workspace.InSourceAsync(async staged =>
         {
-            await WriteJsonAsync(workspace, results, options.Verbose);
-        }
-        else
-        {
-            WriteText(workspace, results);
-        }
+            var results = await Checker.Default().CheckAllAsync(staged.Items, staged.Context);
+            await staged.RecordAsync(results, DateTimeOffset.UtcNow);
 
-        return results.Any(r => r.State.IsProblem()) ? 1 : 0;
+            if (options.Json)
+            {
+                await WriteJsonAsync(staged, results, options.Verbose, workspace.Context.SourceDirectory);
+            }
+            else
+            {
+                WriteText(workspace, results);
+            }
+
+            return results.Any(r => r.State.IsProblem()) ? 1 : 0;
+        });
     }
 
     /// <summary>Load the workspace, printing its diagnostics to stderr. Null when it can't be loaded. With
@@ -108,13 +111,13 @@ internal static class StatusCommand
         }
     }
 
-    private static async Task WriteJsonAsync(Workspace workspace, IReadOnlyList<ItemResult> results, bool verbose)
+    private static async Task WriteJsonAsync(Workspace workspace, IReadOnlyList<ItemResult> results, bool verbose, string source)
     {
         using var stdout = Console.OpenStandardOutput();
         using var json = new Utf8JsonWriter(stdout, new JsonWriterOptions { Indented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
         json.WriteStartObject();
         json.WriteString("host", workspace.Context.Target.Hostname);
-        json.WriteString("source", workspace.Context.SourceDirectory);
+        json.WriteString("source", source);
         if (workspace.HasProfiles)
         {
             json.WriteString("profile", workspace.Profile);

@@ -61,6 +61,30 @@ public static partial class ProfileSettings
     private static string Approval(Tweak t) =>
         t.MachineSlot is not null ? "administrator" : t.ByHand is not null ? "manual" : "none";
 
+    /// <summary>Resolve picker metadata without creating, accepting or changing a pin.</summary>
+    public static Tweak? FindTweak(ProfileEntry entry, TargetOs os, LibraryFile? library = null)
+    {
+        var prefix = $"settings.{OsName(os)}.";
+        if (entry.Choice is not SettingChoice scalar || !entry.Key.StartsWith(prefix, StringComparison.Ordinal)
+            || !SafeName(entry.Key[prefix.Length..]))
+        {
+            return null;
+        }
+
+        var key = Key(entry.Key, os, scalar);
+        var matches = TweakCatalog.LibraryFor(os, library ?? LibraryLoader.Current).Where(t => Matches(key, t)).Take(2).ToArray();
+        return matches is [var tweak] ? tweak : null;
+    }
+
+    public static ProfileField Field(Tweak tweak) => tweak.Id switch
+    {
+        "windows-file-extensions-shown" => new("settings", "show-file-extensions", "true", "windows"),
+        "windows-file-extensions-hidden" => new("settings", "show-file-extensions", "false", "windows"),
+        "windows-advertising-id-off" => new("settings", "advertising-id", "false", "windows"),
+        "finder-appleshowallfiles" => new("settings", "show-hidden-files", "true", "macos"),
+        _ => new("settings", tweak.Id, "true", tweak.Os),
+    };
+
     // Map stable IDs and typed choices, never the translated title or the preview's display text.
     private static bool Matches(ChoiceKey key, Tweak tweak)
     {

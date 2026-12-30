@@ -58,10 +58,22 @@ public sealed class AddItemPairTests
 
         public TimeSpan Timeout => TimeSpan.FromSeconds(10);
 
-        public Task WarmAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public int Warmed { get; private set; }
 
-        public Task<SourceResult> SearchAsync(string query, CancellationToken ct = default) =>
-            Task.FromResult(new SourceResult(name, SearchOutcome.Answered, hits.GetValueOrDefault(query.ToLowerInvariant()) ?? []));
+        public int Queries => _queries;
+        private int _queries;
+
+        public Task WarmAsync(CancellationToken ct = default)
+        {
+            Warmed++;
+            return Task.CompletedTask;
+        }
+
+        public Task<SourceResult> SearchAsync(string query, CancellationToken ct = default)
+        {
+            Interlocked.Increment(ref _queries);
+            return Task.FromResult(new SourceResult(name, SearchOutcome.Answered, hits.GetValueOrDefault(query.ToLowerInvariant()) ?? []));
+        }
     }
 
     private static PackageHit Cask(string id, string name) => new(new PackageRef(PackageSourceKind.BrewCask, id), name);
@@ -173,6 +185,72 @@ public sealed class AddItemPairTests
         }
 
         public PackageListRow Row(string name) => List.Rows.Single(r => r.Name == name);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Only_legacy_search_warms_sources_and_pairs_on_open(bool composition)
+    {
+        var rig = StatusRig.Build(items: []);
+        const string yaml = "apps: []\n";
+        rig.Transport.WithFile("/repo/hermitcrab.yaml", composition ? yaml : "items: []\n");
+        var workspace = composition ? (await Workspace.LoadForEditingAsync(rig.Transport, "/repo", yaml)).Workspace! : rig.Workspace;
+        var source = new Source("Homebrew", Brew);
+        var pairs = new Pairs(Table());
+        var form = new AddItemViewModel(new RepoActions(workspace), _ => { },
+            () => new PackageSearch([source], workspace.Items), _ => pairs) { SearchDelay = TimeSpan.Zero };
+
+        form.SearchPackages();
+        form.SearchSources.Should().Be("Homebrew");
+        form.CloseSearch();
+        form.SearchPackages();
+        await form.SearchAsync("");
+        await form.SearchAsync(" f ");
+        form.CloseSearch();
+        source.Queries.Should().Be(0);
+        source.Warmed.Should().Be(composition ? 0 : 1);
+        pairs.Warmed.Should().Be(composition ? 0 : 1);
+        pairs.Asked.Should().BeEmpty();
+        rig.Transport.Calls.Should().BeEmpty();
+
+        form.SearchPackages();
+        await form.SearchAsync("firefox");
+        source.Warmed.Should().Be(1);
+        source.Queries.Should().Be(1);
+        pairs.Warmed.Should().Be(1);
+        await form.UseResultAsync();
+        await form.Pairing;
+        form.Package!.Id.Should().Be("firefox");
+        form.ShowsPair.Should().BeTrue();
+        form.TogglePair();
+        if (composition)
+        {
+            form.PackageWrites.Should().Contain("Mozilla.Firefox").And.Contain("hermitcrab.yaml").And.NotContain("Links");
+        }
+    }
+
+    [TestMethod]
+    public async Task A_composition_list_waits_for_find_and_still_offers_pairs()
+    {
+        const string yaml = "apps: []\n";
+        var transport = new FakeTransport().WithFile("/repo/hermitcrab.yaml", yaml);
+        var workspace = (await Workspace.LoadForEditingAsync(transport, "/repo", yaml)).Workspace!;
+        var source = new Source("Homebrew", Brew);
+        var pairs = new Pairs(Table());
+        var form = new AddItemViewModel(new RepoActions(workspace), _ => { },
+            () => new PackageSearch([source], workspace.Items), _ => pairs);
+        form.OpenList("firefox, jq");
+        source.Warmed.Should().Be(0);
+        source.Queries.Should().Be(0);
+        pairs.Warmed.Should().Be(0);
+        pairs.Asked.Should().BeEmpty();
+        var list = form.List!;
+        await list.FindAsync();
+        await list.PairsFound;
+        list.Rows.Should().HaveCount(2);
+        list.Rows.Should().OnlyContain(r => r.OffersPair);
+        transport.Files["/repo/hermitcrab.yaml"].Should().Be(yaml);
     }
 
     [TestMethod]

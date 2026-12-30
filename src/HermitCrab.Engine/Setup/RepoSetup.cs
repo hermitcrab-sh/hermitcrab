@@ -140,9 +140,25 @@ public static class RepoSetup
     /// there yet; null when chezmoi can't say.</summary>
     public static async Task<string?> SourceDirectoryAsync(ITransport transport, TargetInfo target, CancellationToken ct = default)
     {
-        var found = await ToolLocator.RunAsync(transport, ToolLocator.Chezmoi(target),
-            exe => new CommandRequest(exe, ["--no-tty", "source-path"]) { Timeout = TimeSpan.FromSeconds(30) }, ct).ConfigureAwait(false);
+        var found = await FindSourceAsync(transport, target, ct).ConfigureAwait(false);
         return found.Ok && found.Stdout.Trim() is { Length: > 0 } path ? path : null;
+    }
+
+    internal static async Task<CliResult> FindSourceAsync(ITransport transport, TargetInfo target, CancellationToken ct,
+        bool requireMissing = false)
+    {
+        // An ambiguous launch failure must not be hidden by a missing fallback candidate when choosing a new folder.
+        CliResult result = default;
+        foreach (var exe in ToolLocator.Chezmoi(target))
+        {
+            var request = new CommandRequest(exe, ["--no-tty", "source-path"]) { Timeout = TimeSpan.FromSeconds(30) };
+            result = await transport.RunAsync(request, ct).ConfigureAwait(false);
+            if (result.Failure != CliFailure.NotStarted || requireMissing && !result.ExecutableMissing)
+            {
+                break;
+            }
+        }
+        return result;
     }
 
     /// <summary>Whether <paramref name="sourceDirectory"/> is already a git repo, so there's nothing to clone into it.</summary>

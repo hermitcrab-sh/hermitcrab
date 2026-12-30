@@ -9,18 +9,21 @@ namespace HermitCrab.Engine.Spec;
 internal sealed class ProfileEditorSource
 {
     private readonly string _text;
-    private readonly YamlMappingNode _root;
+    private readonly YamlNode _root;
+    private readonly List<int> _dashes = [];
     private readonly Dictionary<int, int> _ends = [];
     private readonly List<Comment> _comments = [];
     private readonly List<int> _commas = [];
     private readonly string _newline;
+    private readonly int _documentEnd;
 
     public ProfileEditorSource(string text)
     {
         _text = text;
+        _documentEnd = text.Length;
         _newline = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
         var diagnostics = new List<SpecDiagnostic>();
-        _root = ProfileParser.Root(text, diagnostics) ?? throw new InvalidOperationException(diagnostics.First().ToString());
+        _root = ProfileParser.Document(text, diagnostics) ?? throw new InvalidOperationException(diagnostics.First().ToString());
         using var reader = new StringReader(text);
         var scanner = new Scanner(reader, skipComments: false);
         var open = new Stack<int>();
@@ -39,6 +42,12 @@ internal sealed class ProfileEditorSource
                     break;
                 case FlowEntry comma:
                     _commas.Add((int)comma.Start.Index);
+                    break;
+                case BlockEntry dash:
+                    _dashes.Add((int)dash.Start.Index);
+                    break;
+                case DocumentEnd marker:
+                    _documentEnd = (int)marker.Start.Index;
                     break;
                 case Comment comment:
                     _comments.Add(comment);
@@ -65,6 +74,40 @@ internal sealed class ProfileEditorSource
     };
 
     public string AsFlow() => Flow(_root);
+
+    public bool IsFlat => ProfileParser.IsFlatDocument(_root);
+    public bool Bare => _root is YamlSequenceNode;
+    public string Text => _text;
+
+    public string GroupAs(string? group, string profile)
+    {
+        var start = Start(_root);
+        var line = _text.LastIndexOf('\n', start) + 1;
+        var prefix = _text[line..start].TrimStart('\uFEFF');
+        var header = prefix.Trim() == "---" ? _newline : "";
+        start -= prefix.Trim() == "---" ? 0 : prefix.Length;
+        var wrapper = group is null ? $"profiles:{_newline}  {KeyText(profile)}:" :
+            $"profiles:{_newline}  {KeyText(profile)}: {{includes: [{KeyText(group)}]}}{_newline}groups:{_newline}  {KeyText(group)}:";
+
+        // Indent the original lines together, including block scalar content. Keep document
+        // markers outside the mapping and preserve the final line break exactly.
+        var body = _text[start.._documentEnd];
+        var indented = "    " + body.Replace("\n", "\n    ", StringComparison.Ordinal);
+        if (body.EndsWith('\n'))
+        {
+            indented = indented[..^4];
+        }
+        return _text[..start] + header + wrapper + _newline + indented + _text[_documentEnd..];
+    }
+
+    public string WithAppsKey()
+    {
+        // YAML permits an indentless block sequence. Leave every dash and comment in place.
+        var start = Start(_root);
+        var prefix = _text[(_text.LastIndexOf('\n', start) + 1)..start].TrimStart('\uFEFF');
+        var header = prefix.Trim() == "---" ? _newline : "";
+        return _text.Insert(start, header + "apps:" + (_ends.ContainsKey(start) ? " " : _newline + prefix));
+    }
 
     private static string Name(YamlNode node) => node is YamlScalarNode { Value: { } value }
         ? value : throw new InvalidOperationException("Expected a scalar key or value.");
@@ -140,8 +183,13 @@ internal sealed class ProfileEditorSource
             return value is null ? _text : Put(parent, "{" + KeyText(path[^1]) + ": " + value + "}");
         }
 
+        return Put(map, path[^1], value);
+    }
+
+    private string Put(YamlMappingNode map, string key, string? value)
+    {
         var keys = map.Children.Keys.ToList();
-        var index = keys.FindIndex(k => Name(k) == path[^1]);
+        var index = keys.FindIndex(k => Name(k) == key);
         if (index >= 0)
         {
             var old = map.Children[keys[index]];
@@ -150,30 +198,79 @@ internal sealed class ProfileEditorSource
                 : Replace(Start(old), End(old), value);
         }
 
-        return value is null ? _text : Append(map, keys, $"{KeyText(path[^1])}: {value}");
+        return value is null ? _text : Append(map, keys, $"{KeyText(key)}: {value}");
     }
 
     private static YamlNode ListId(YamlNode item) =>
         item is YamlMappingNode map && map.Children.TryGetValue("id", out var id) ? id : item;
 
-    public string ListItem(string[] path, string? from, string? to)
+    public string MovePackage(string[] from, string[] to, ProfileField before, ProfileField after)
+    {
+        // The destination can be a flow list even when the source used a block mapping.
+        // Only render the moved entry. Removal keeps the source comments in place.
+        var edited = new ProfileEditorSource(Package(from, before, after));
+        var list = (YamlSequenceNode)edited.Find(from)!;
+        var item = list.Children.Single(node => Name(ListId(node)) == after.Id);
+        var removed = new ProfileEditorSource(ListItem(from, before.Id, null));
+        return removed.ListItem(to, null, after.Id, Flow(item));
+    }
+
+    public string Package(string[] path, ProfileField? before, ProfileField? after)
+    {
+        if (after is null)
+        {
+            return ListItem(path, before!.Id, null);
+        }
+
+        if (before == after)
+        {
+            return _text;
+        }
+
+        var stage = after.Stage?.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var note = string.IsNullOrEmpty(after.Note) ? null : Quote(after.Note);
+        var id = before is null ? Quote(after.Id) : KeyText(after.Id);
+        if (before is null || FindPackage(this) is not YamlMappingNode)
+        {
+            var item = stage is null && note is null ? id :
+                "{id: " + id + (stage is null ? "" : ", stage: " + stage) + (note is null ? "" : ", note: " + note) + "}";
+            return ListItem(path, before?.Id, after.Id, item);
+        }
+
+        // Re-read marks after each patch. The OS and setup fields belong to the original mapping.
+        var source = this;
+        if (before.Stage != after.Stage)
+        {
+            source = new(source.Put((YamlMappingNode)FindPackage(source), "stage", stage));
+        }
+        if (before.Note != after.Note)
+        {
+            source = new(source.Put((YamlMappingNode)FindPackage(source), "note", note));
+        }
+        return before.Id == after.Id ? source._text : source.ListItem(path, before.Id, after.Id);
+
+        YamlNode FindPackage(ProfileEditorSource draft) =>
+            ((YamlSequenceNode)draft.Find(path)!).Children.Single(i => Name(ListId(i)) == before!.Id);
+    }
+
+    public string ListItem(string[] path, string? from, string? to, string? value = null)
     {
         if (Find(path) is not YamlSequenceNode list)
         {
-            return from is null && to is not null ? Put(path, $"[{Quote(to)}]")
+            return from is null && to is not null ? Put(path, $"[{value ?? Quote(to)}]")
                 : throw new InvalidOperationException("Missing list.");
         }
 
         var items = list.Children.ToList();
         if (to is not null && to != from && items.Any(i => Name(ListId(i)) == to) &&
-            !(from is not null && path[^1] == "includes"))
+            !(from is not null && path.LastOrDefault() == "includes"))
         {
             throw new InvalidOperationException($"Already present: {to}.");
         }
 
         if (from is null)
         {
-            return Append(list, items, Quote(to!));
+            return Append(list, items, value ?? Quote(to!));
         }
 
         var index = items.FindIndex(i => Name(ListId(i)) == from);
@@ -184,7 +281,7 @@ internal sealed class ProfileEditorSource
 
         var id = ListId(items[index]);
         return to is null ? Remove(list, items, index, End(items[index]), "[]")
-            : Replace(Start(id), End(id), KeyText(to));
+            : Replace(Start(id), End(id), value ?? KeyText(to));
     }
 
     public int Count(string[] path, string item) =>
@@ -214,13 +311,7 @@ internal sealed class ProfileEditorSource
         var start = Start(key);
         if (owner is YamlSequenceNode && !_ends.ContainsKey(Start(owner)))
         {
-            var dash = _text.LastIndexOf('-', start - 1);
-            if (dash < 0 || !string.IsNullOrWhiteSpace(_text[(dash + 1)..start]))
-            {
-                throw new InvalidOperationException("Move the list value beside its dash before editing.");
-            }
-
-            return dash;
+            return _dashes.Last(dash => dash < start);
         }
 
         return start;
@@ -234,7 +325,7 @@ internal sealed class ProfileEditorSource
             if (owner is YamlSequenceNode && !_ends.ContainsKey(Start(owner)))
             {
                 // An indentless sequence can line up with the key above it. Its replacement cannot.
-                return Replace(start, end, "  []");
+                return Replace(start, end, Bare ? "[]" : "  []");
             }
 
             return Replace(Start(owner), End(owner), empty);

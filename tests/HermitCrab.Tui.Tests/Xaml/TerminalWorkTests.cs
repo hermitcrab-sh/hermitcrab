@@ -196,7 +196,7 @@ public sealed class TerminalWorkTests
     /// <summary>The host's answers to a handoff, for reading the lead the TUI comes back with.</summary>
     private sealed class Leads : IHandoffs
     {
-        public Task<string> SetUpAsync(string source) => Task.FromResult("Set up.");
+        public Task<string> SetUpAsync(string source, string? review) => Task.FromResult("Set up.");
 
         public Task<(string Lead, bool Uninstalled)> UninstallAsync(UninstallPlan plan) => Task.FromResult(($"Uninstalled {plan.ItemId}.", true));
 

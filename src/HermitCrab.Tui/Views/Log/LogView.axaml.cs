@@ -18,12 +18,14 @@ namespace HermitCrab.Tui.Views.Log;
 /// </summary>
 public sealed partial class LogView : UserControl
 {
+    private readonly LogLines _formatted = [];
     private ShellViewModel? _shell;
     private bool _following = true;
 
     public LogView()
     {
         InitializeComponent();
+        Lines.ItemsSource = _formatted;
         Scroller.ScrollChanged += OnScrollChanged;
         Scroller.AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Bubble);
         Scroller.AddHandler(KeyDownEvent, OnUserInput, RoutingStrategies.Tunnel, handledEventsToo: true);
@@ -40,12 +42,15 @@ public sealed partial class LogView : UserControl
         if (_shell is not null)
         {
             _shell.PropertyChanged -= OnShellChanged;
+            _shell.Status.Log.Lines.CollectionChanged -= _formatted.OnChanged;
         }
 
         _shell = DataContext as ShellViewModel;
         if (_shell is not null)
         {
             _shell.PropertyChanged += OnShellChanged;
+            _formatted.Reset(_shell.Status.Log.Lines);
+            _shell.Status.Log.Lines.CollectionChanged += _formatted.OnChanged;
         }
     }
 

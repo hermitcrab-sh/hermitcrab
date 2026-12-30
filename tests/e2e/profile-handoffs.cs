@@ -15,9 +15,13 @@ var mise = cli.GetType("HermitCrab.Cli.MiseCommand", true)!.GetMethod("RunForTui
     .CreateDelegate<Func<ITransport, string, bool, Task<(string, bool)>>>();
 var fix = cli.GetType("HermitCrab.Cli.FixCommand", true)!.GetMethod("RunForTuiAsync")!
     .CreateDelegate<Func<ITransport, HandoffFix, bool, Task<(string, bool)>>>();
+var setup = cli.GetType("HermitCrab.Cli.SetupCommand", true)!.GetMethod("SetUpForTuiAsync")!
+    .CreateDelegate<Func<ITransport, string, bool, string?, Task<(string, bool)>>>();
+var prefs = Environment.GetEnvironmentVariable("HERMITCRAB_PREFS_DIR");
 var source = Directory.CreateTempSubdirectory("hc-handoffs-").FullName;
 try
 {
+    Environment.SetEnvironmentVariable("HERMITCRAB_PREFS_DIR", Path.Combine(source, "prefs"));
     const string yaml = """
         groups: {tools: {cli: [git]}}
         profiles: {personal: {includes: [tools]}}
@@ -36,7 +40,15 @@ try
 
     var (installMessage, installed) = await mise(transport, source, false);
     var (fixMessage, fixedItems) = await fix(transport, new HandoffFix(source, ["git"]), false);
-    if (installed || fixedItems || !installMessage.Contains("loaded") || !fixMessage.Contains("loaded") ||
+    var stale = reviewed.Review;
+    if (active.Workspace.Composition!.Review == stale)
+    {
+        throw new Exception("Expected a new review after assignment.");
+    }
+    var (_, staleFix) = await fix(transport, new HandoffFix(source, ["git"], stale), false);
+    var (_, missingSetup) = await setup(transport, source, false, null);
+    var (_, staleSetup) = await setup(transport, source, false, stale);
+    if (staleFix || missingSetup || staleSetup || installed || fixedItems || !installMessage.Contains("loaded") || !fixMessage.Contains("loaded") ||
         ((System.Collections.IEnumerable)fake.GetProperty("Calls")!.GetValue(transport)!).Cast<object>().Any())
     {
         throw new Exception($"Unexpected handoff: {installMessage} / {fixMessage}");
@@ -45,5 +57,6 @@ try
 }
 finally
 {
+    Environment.SetEnvironmentVariable("HERMITCRAB_PREFS_DIR", prefs);
     Directory.Delete(source, true);
 }

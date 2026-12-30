@@ -54,7 +54,8 @@ public sealed partial class AddItemViewModel
     /// <summary><c>Beside cask "firefox" in Brewfile, and linked to it</c>: the title says which OS's it is. Without the
     /// link for a package that can't have one, an App Store app or a mise tool.</summary>
     public string? CounterpartFor => Original is { } original
-        ? $"Beside {original.Entry} in {original.Where.File}{(Package is { } hit && !RepoActions.CanLink(hit.Ref, original.Package) ? "" : ", and linked to it")}"
+        ? IsComposition ? $"Alongside {original.PlainName} in {CompositionDestination}"
+        : $"Beside {original.Entry} in {original.Where.File}{(Package is { } hit && !RepoActions.CanLink(hit.Ref, original.Package) ? "" : ", and linked to it")}"
         : null;
 
     /// <summary>Who publishes the match and its homepage; null for one picked from the search, and when pairing has
@@ -65,7 +66,7 @@ public sealed partial class AddItemViewModel
     public string? CounterpartWhy => Counterpart is { } pair && Package?.Ref == pair.Package ? pair.Why : Package is null ? null : "picked from the search";
 
     /// <summary><c>^n</c> marks <see cref="Original"/> as having no version for this OS: not when it's marked already.</summary>
-    public bool CanMarkNone => Original is { } original && !Counterparts.IsMarked(original.Item, _actions.TargetOs);
+    public bool CanMarkNone => !IsComposition && Original is { } original && !Counterparts.IsMarked(original.Item, _actions.TargetOs);
 
     /// <summary>
     /// Open for <paramref name="original"/>, another OS's package: look for this OS's (<see cref="IPackagePairs.LookUpAsync"/>)
@@ -151,6 +152,12 @@ public sealed partial class AddItemViewModel
     /// </summary>
     public Task FindAllCounterpartsAsync()
     {
+        if (IsComposition)
+        {
+            Problem = "Search for a package to add its other OS version. Bulk linking requires a legacy package file.";
+            return Task.CompletedTask;
+        }
+
         StartSearch();
         Kind = Kinds.Single(k => k.Kind == ItemKind.Package);
         _searching?.Cancel();

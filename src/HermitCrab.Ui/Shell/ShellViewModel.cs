@@ -98,8 +98,12 @@ public sealed partial class ShellViewModel : ObservableObject, ISpecHost
         Status = status;
         _quit = quit;
         CommandLine = new CommandLineViewModel(status);
-        Spec = new SpecViewModel(status);
+        Spec = status.Workspace.CompositionYaml is { } yaml ? new SpecViewModel(status.SourceDisplay, yaml) : new SpecViewModel(status);
         Commands = BuildCommands();
+        if (status.IsEditingComposition)
+        {
+            status.ReviewChecks = ReviewChecksAsync;
+        }
         Status.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(StatusViewModel.PendingFix))
@@ -608,7 +612,7 @@ public sealed partial class ShellViewModel : ObservableObject, ISpecHost
         return
         [
             new("fix.selected", () => $"Fix selected · {s.SelectedItem?.Id}", "f",
-                () => s.SelectedItem is { IsFixable: true }, FixSelectedAsync) { Hint = "fix" },
+                () => s.SelectedItem is { IsFixable: true } || CanReviewFix(s.SelectedItem), FixSelectedAsync) { Hint = "fix" },
             new("fix.group", () => $"Fix all {Bulk()?.Label} · {Items(Fixable(Bulk()?.Items ?? []))}", "F",
                 () => Fixable(Bulk()?.Items ?? []) > 0, () => s.FixGroupAsync(Bulk())) { Hint = "fix all" },
             new("fix.all", () => $"Fix all · {Items(Fixable(s.Items))}, confirms first", "⇧A",
@@ -632,6 +636,10 @@ public sealed partial class ShellViewModel : ObservableObject, ISpecHost
             new("view.cleanup", () => "Windows app cleanup · debloat", "", () => HasCleanup, () => ShowViewAsync(ShellView.Cleanup)),
             new("view.next", () => $"Next view · {NextView(1)}", "]", () => true, () => CycleView(1)) { Hint = "views" },
             new("view.prev", () => $"Previous view · {NextView(-1)}", "[", () => true, () => CycleView(-1)),
+            new("profile.tasks", () => "Open manual steps and wishes", "t",
+                () => OpenTasks is not null, () => OpenTasks!()),
+            new("preview.profile", () => "Preview a profile without assigning it", "P",
+                () => PreviewProfile is not null && s.RepoProfiles.Count > 0, ChoosePreview),
             new("view.board", () => Board ? "List view" : "Board view", "v",
                 () => Layout != LayoutMode.Compact, () => Do(ToggleBoard)) { Hint = "board" },
             new("guide", () => "Get started · dotfiles", "g",
@@ -650,8 +658,8 @@ public sealed partial class ShellViewModel : ObservableObject, ISpecHost
                 () => SetUpOnePassword is not null && !s.Items.Any(i => i.IsBusy), () => Do(SetUpOnePassword!)),
             new("find-counterparts", () => $"Find {Counterparts.OsName(s.Os)} packages · for {CounterpartsToFind} of another OS's packages", "E",
                 () => FindAllCounterparts is not null && CounterpartsToFind > 0, () => Do(FindAllCounterparts!)),
-            new("setup.machine", () => $"Set up this machine · chezmoi apply for everything, {(RunsInPane ? "in a terminal pane here" : "in the terminal, then back here")}", "S",
-                () => SetUpMachine is not null && !s.Items.Any(i => i.IsBusy), () => Do(SetUpMachine!)),
+            new("setup.machine", () => s.IsEditingComposition ? "Review setup for the active configuration" : $"Set up this machine · chezmoi apply for everything, {(RunsInPane ? "in a terminal pane here" : "in the terminal, then back here")}", "S",
+                () => (SetUpMachine is not null || StartReviewedSetup is not null) && !s.IsChecking && !s.Items.Any(i => i.IsBusy), ReviewSetupAsync),
             new("view.settings", () => View == ShellView.Settings ? "Back to Status" : "Settings", ",",
                 () => Settings is not null, OpenSettings) { Hint = "settings" },
             new("filter", () => Status.Filter.IsEmpty ? "Filter the list" : "Change the filter", "/",
@@ -689,6 +697,17 @@ public sealed partial class ShellViewModel : ObservableObject, ISpecHost
                 Status.Message = $"No item called `{id}`.";
                 return;
             }
+        }
+
+        if (verb == "tick" && OpenTasks is not null)
+        {
+            Status.Message = "Press t in Status to review tasks and record progress.";
+            return;
+        }
+        if (Status.IsEditingComposition && verb is "fix" or "dry-run" or "tick")
+        {
+            Status.Message = "Use R to review checks or S to review setup for the active configuration.";
+            return;
         }
 
         switch (verb)
@@ -818,6 +837,14 @@ public sealed partial class ShellViewModel : ObservableObject, ISpecHost
 
         if (View == ShellView.Spec)
         {
+            if (OpenProfiles is not null)
+            {
+                yield return ("P", Status.IsFlat ? "create profile" : "profiles & groups");
+                if (!Status.Workspace.CompositionIsFresh)
+                {
+                    yield return ("K", "review pins");
+                }
+            }
             yield return ("j/k", "move");
             yield return ("⇥", "pane");
             if (Spec.HasProfiles)
@@ -825,7 +852,7 @@ public sealed partial class ShellViewModel : ObservableObject, ISpecHost
                 yield return ("p", "profile");
             }
 
-            if (!Spec.SelectedIsHermitCrabs)
+            if (!Spec.SelectedIsHermitCrabs && !Status.IsEditingComposition)
             {
                 yield return ("e", "edit");
             }
@@ -837,6 +864,30 @@ public sealed partial class ShellViewModel : ObservableObject, ISpecHost
             }
 
             yield return ("esc", "back");
+            yield break;
+        }
+
+        if (Status.IsEditingComposition)
+        {
+            yield return ("a", "add");
+            yield return ("c", "edit");
+            if (OpenTasks is not null)
+            {
+                yield return ("t", "tasks");
+            }
+            if (Status.HasProfiles)
+            {
+                yield return ("P", "preview");
+            }
+            yield return ("[ ]", "views");
+            yield return ("v", Board ? "list" : "board");
+            if (CanReviewFix(Status.SelectedItem))
+            {
+                yield return ("f", "review fix");
+            }
+            yield return ("R", "review checks");
+            yield return ("S", "review setup");
+            yield return ("?", "keys");
             yield break;
         }
 
@@ -1223,6 +1274,19 @@ public sealed partial class ShellViewModel : ObservableObject, ISpecHost
             return Task.CompletedTask;
         }
 
+        if (Status.IsEditingComposition && command.Id.StartsWith("fix.", StringComparison.Ordinal))
+        {
+            if (command.Id == "fix.selected")
+            {
+                if (Status.SelectedItem is { Stage: not null } or { Kind: ItemKind.Toolchain or ItemKind.Font or ItemKind.Folder })
+                {
+                    return Say("This item requires setup. Press S to review setup for the entire active configuration.");
+                }
+                return CanReviewFix(Status.SelectedItem) ? Guard(command.Run) : Say("Check the selected item first. Only drifted or missing items can be fixed.");
+            }
+            return Say("Select one item and press f to review its fix.");
+        }
+
         // f on an item a fix can't help says why on the item itself, not only here.
         if (command.Id == "fix.selected" && Status.SelectedItem is not null)
         {
@@ -1234,6 +1298,7 @@ public sealed partial class ShellViewModel : ObservableObject, ISpecHost
             Status.Message = command.Id switch
             {
                 "fix.selected" or "fix.group" or "fix.dry-run" => "Nothing to fix there: only drifted and missing items can be fixed.",
+                "tick" when OpenTasks is not null => "Press t to review tasks and record progress.",
                 "tick" => "Only manual steps and wishes can be ticked.",
                 "open.page" when Status.Detail.Pages.PackagePage is not null => "HermitCrab doesn't know its homepage yet; i opens its package page.",
                 "open.page" => "HermitCrab doesn't know a page for that.",

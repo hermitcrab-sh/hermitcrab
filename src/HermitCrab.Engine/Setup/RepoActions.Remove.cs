@@ -63,6 +63,11 @@ public sealed partial class RepoActions
 
     private async Task<SetupResult> RemoveAsync(CatalogItem item, bool withLinked, SettingScriptFate? asked, CancellationToken ct)
     {
+        if (IsComposition)
+        {
+            return await ChangeCompositionAsync(d => d.Remove(item), ct).ConfigureAwait(false);
+        }
+
         if (!item.InSpec && item.Native is null)
         {
             return new SetupResult($"{item.Id} isn't in the spec repo.");
@@ -236,6 +241,11 @@ public sealed partial class RepoActions
     /// shows, and hands back to <see cref="RemoveAsync(CatalogItem, SettingScriptFate?, CancellationToken)"/> on a yes.</summary>
     public static Task<SettingScriptFate?> ScriptOnRemoveAsync(Workspace workspace, CatalogItem item, CancellationToken ct = default)
     {
+        if (workspace.CompositionYaml is not null)
+        {
+            return Task.FromResult<SettingScriptFate?>(null);
+        }
+
         var context = workspace.Context;
         return ReadScriptOnRemoveAsync(item.Item, workspace.AllItems.Where(i => i.InSpec && !ReferenceEquals(i, item)).Select(i => i.Item),
             path => context.Transport.ReadFileAsync(BackendResults.Combine(context.SourceDirectory, path, context.Target), ct), LibraryLoader.Current);

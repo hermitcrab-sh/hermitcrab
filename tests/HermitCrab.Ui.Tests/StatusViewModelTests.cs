@@ -13,6 +13,45 @@ namespace HermitCrab.Ui.Tests;
 [TestClass]
 public sealed class StatusViewModelTests
 {
+    [TestMethod]
+    public async Task Reviewed_checks_require_the_same_source_text_and_profile()
+    {
+        var fake = new FakeTransport();
+        const string yaml = "profiles: {one: {manual: {login: Sign in}}, two: {manual: {login: Sign in}}}";
+        static async Task<Workspace> Load(FakeTransport transport, string root, string text, string profile) =>
+            (await Workspace.LoadForEditingAsync(transport, root, text, profile)).Workspace!;
+        var original = await Load(fake, "/repo", yaml, "one");
+        StatusViewModel.MatchesPreview(original, await Load(fake, "/repo", yaml, "one")).Should().BeTrue();
+        StatusViewModel.MatchesPreview(original, await Load(fake, "/elsewhere", yaml, "one")).Should().BeFalse();
+        StatusViewModel.MatchesPreview(original, await Load(fake, "/repo", yaml + " # edited", "one")).Should().BeFalse();
+        StatusViewModel.MatchesPreview(original, await Load(fake, "/repo", yaml, "two")).Should().BeFalse();
+        fake.Files.Should().BeEmpty();
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public void Multiple_versions_require_one_result_each_and_never_mask_a_failed_or_unchecked_version()
+    {
+        var declaration = new CatalogItem(new SpecItem("toolchains.node", ItemKind.Toolchain) { Runtime = "node" },
+            new NativeEntry("node") { Requested = ["22", "24"] });
+        CatalogItem Version(string version) => new(declaration.Item with { Id = $"toolchains.node.{version}", Version = version }, null);
+        CatalogItem[] versions = [Version("22"), Version("24")];
+        var first = new ItemResult(versions[0], ItemState.Ok, "first");
+        var second = new ItemResult(versions[1], ItemState.Ok, "second");
+        ItemState Combined(params ItemResult[] results) =>
+            StatusViewModel.AggregateResults(declaration, versions, results.ToLookup(row => row.Item)).State;
+
+        StatusViewModel.CompleteResults(versions, [first, second]).Should().BeTrue();
+        StatusViewModel.CompleteResults(versions, [first, first]).Should().BeFalse();
+        StatusViewModel.CompleteResults([.. versions, StatusRig.Git], [first, second]).Should().BeFalse();
+        StatusViewModel.CompleteMapping(declaration, [versions[0]]).Should().BeFalse();
+        Combined(first, second).Should().Be(ItemState.Ok);
+        Combined(first).Should().Be(ItemState.CheckFailed);
+        Combined(first, first, second).Should().Be(ItemState.CheckFailed);
+        Combined(first, second with { State = ItemState.CheckFailed }).Should().Be(ItemState.CheckFailed);
+        Combined(first, second with { State = ItemState.CantCheckHere }).Should().Be(ItemState.CantCheckHere);
+    }
+
     private static readonly DateTimeOffset Noon = StatusRig.Noon;
     private static readonly CatalogItem Dock = StatusRig.Dock;
     private static readonly CatalogItem Ghostty = StatusRig.Ghostty;

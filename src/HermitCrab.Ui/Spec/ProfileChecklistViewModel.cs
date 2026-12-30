@@ -12,7 +12,7 @@ public sealed class ProfileChecklistViewModel : ObservableObject
     private ProfileChecklist? _list;
     private string _message = "";
 
-    public static async Task<ProfileChecklistViewModel> OpenAsync(ITransport transport, string source, string profile)
+    public static async Task<ProfileChecklistViewModel> OpenAsync(ITransport transport, string source, string? profile)
     {
         try
         {
@@ -39,11 +39,11 @@ public sealed class ProfileChecklistViewModel : ObservableObject
     public bool Busy { get; private set; }
 
     public string Machine => _list is { } list
-        ? ToolText.Line($"{list.Target.Hostname} · {list.Target.Os} · Active {list.ActiveProfile ?? "none"}")
+        ? ToolText.Line(list.MachineLabel)
         : "Could not open tasks";
 
     public string Summary => _list is { } list
-        ? ToolText.Line($"{list.Completed}/{list.Items.Count} done · {(list.CanEdit ? "Tasks" : "Read only")} · {list.Preview.SelectedProfile ?? "none"}")
+        ? ToolText.Line($"{list.Completed}/{list.Items.Count} done · {list.TasksLabel}")
         : "Read only";
 
     public string Hints => _list?.CanEdit == true
@@ -98,7 +98,7 @@ public sealed class ProfileChecklistViewModel : ObservableObject
 
         if (list.Groups.Count == 0)
         {
-            rows.Add(new("No tasks in this profile."));
+            rows.Add(new(list.IsFlat ? "No tasks in this file." : "No tasks in this profile."));
         }
 
         foreach (var group in list.Groups)

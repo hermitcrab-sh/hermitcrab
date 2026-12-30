@@ -12,7 +12,7 @@ public sealed partial class RepoActions
 {
     /// <summary>The repo's packages for another OS's package manager, which can't install here, in the order the
     /// status list has its items.</summary>
-    public IReadOnlyList<ForeignPackage> ForeignPackages => [.. workspace.Items.Select(i => Counterparts.Of(i, TargetOs)).OfType<ForeignPackage>()];
+    public IReadOnlyList<ForeignPackage> ForeignPackages => IsComposition ? [] : [.. workspace.Items.Select(i => Counterparts.Of(i, TargetOs)).OfType<ForeignPackage>()];
 
     /// <summary>What remembers the counterparts found here (<see cref="CounterpartCache"/>).</summary>
     public CounterpartCache CounterpartCache => new(Context.Transport, Context.Target);
@@ -79,6 +79,11 @@ public sealed partial class RepoActions
     /// </summary>
     public async Task<SetupResult> MarkNoCounterpartAsync(IReadOnlyList<ForeignPackage> packages, CancellationToken ct = default)
     {
+        if (IsComposition)
+        {
+            return LegacyOnly();
+        }
+
         if (packages.Count == 0)
         {
             return new SetupResult("There's nothing to mark.");
@@ -100,6 +105,11 @@ public sealed partial class RepoActions
     /// beside its id, kind and backend. Where the mark wrote the entry, the file is as it was before, byte for byte.</summary>
     public async Task<SetupResult> UnmarkAsync(ForeignPackage package, CancellationToken ct = default)
     {
+        if (IsComposition)
+        {
+            return LegacyOnly();
+        }
+
         var (path, yaml) = await SpecTextAsync(ct).ConfigureAwait(false);
         var (text, problem) = WithoutMark(yaml, package, TargetOs);
         if (problem is not null)

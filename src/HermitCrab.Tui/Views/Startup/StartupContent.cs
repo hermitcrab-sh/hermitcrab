@@ -27,7 +27,8 @@ public static class StartupContent
     /// nothing in it yet.
     /// </summary>
     public static bool IsFirstRun(WorkspaceLoad load) =>
-        (load.Workspace is { Items.Count: 0 } && load.Diagnostics.Any(d => d.Message.StartsWith($"No {SpecLoader.FileName} in", StringComparison.Ordinal)))
+        load.Workspace is { CompositionIsFresh: true }
+        || (load.Workspace is { Items.Count: 0 } && load.Diagnostics.Any(d => d.Message.StartsWith($"No {SpecLoader.FileName} in", StringComparison.Ordinal)))
         || load.Diagnostics.Any(d => d.Message.StartsWith("Couldn't find the spec repo", StringComparison.Ordinal));
 
     /// <summary>The load-failed screen for a load that threw (an I/O or permissions error reading the target), so

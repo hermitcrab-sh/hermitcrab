@@ -106,8 +106,14 @@ public static partial class ProfileExchange
                 throw new InvalidDataException($"Invalid profile YAML at {error.Location}: {error.Message}");
             }
 
-            _root = ProfileParser.Root(yaml, [])!;
-            _groups = (YamlMappingNode)_root["groups"];
+            if (ProfileParser.Root(yaml, []) is not { } root ||
+                !root.Children.TryGetValue("groups", out var groups) || groups is not YamlMappingNode mapping)
+            {
+                throw new InvalidDataException("Group sharing requires named groups. Choose a source with groups and profiles.");
+            }
+
+            _root = root;
+            _groups = mapping;
         }
 
         public JsonObject Group(string name)

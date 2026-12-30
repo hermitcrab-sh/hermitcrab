@@ -33,7 +33,7 @@ public sealed partial class RepoActions
     private LibraryFile InUse => Library ?? LibraryLoader.Current;
 
     /// <summary><see cref="NewerFor(CatalogItem, LibraryFile?)"/> against <see cref="Library"/>.</summary>
-    public LibraryRef? Newer(CatalogItem item) => NewerFor(item, Library);
+    public LibraryRef? Newer(CatalogItem item) => IsComposition ? null : NewerFor(item, Library);
 
     /// <summary>The newer version the library in use has of what <paramref name="item"/> pins: its recipe's
     /// (<see cref="RecipeMatch.Newer"/>) or its setting's (<see cref="TweakCatalog.Newer"/>). Null for none.</summary>
@@ -48,6 +48,11 @@ public sealed partial class RepoActions
     /// newer version. Reads the repo, writes nothing.</summary>
     public async Task<LibraryReview?> ReviewNewerAsync(CatalogItem item, CancellationToken ct = default)
     {
+        if (IsComposition)
+        {
+            return null;
+        }
+
         if (item is { InSpec: true, Kind: ItemKind.Package, Item.Recipe: { } pinned } && RecipeMatch.Newer(item, Library) is { } to && RecipeCatalog.Find(pinned, Library) is { } from)
         {
             return RecipeReview(from, to);
@@ -69,7 +74,7 @@ public sealed partial class RepoActions
     /// review showed. A recipe moves on every package item pinned to the same version that the new one fits; the others
     /// stay. A setting moves its check, its pin and its script together, every file or none.
     /// </summary>
-    public Task<SetupResult> AcceptNewerAsync(CatalogItem item, LibraryRef to, CancellationToken ct = default) => item.Kind switch
+    public Task<SetupResult> AcceptNewerAsync(CatalogItem item, LibraryRef to, CancellationToken ct = default) => IsComposition ? Task.FromResult(LegacyOnly()) : item.Kind switch
     {
         ItemKind.Package => MoveRecipeAsync(item, to, ct),
         ItemKind.Setting => MoveSettingAsync(item, to, ct),

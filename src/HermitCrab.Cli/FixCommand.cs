@@ -53,15 +53,42 @@ internal static class FixCommand
                 return 0;
             }
 
+            if (profile.IsFlat)
+            {
+                if (options.Yes || Console.IsInputRedirected)
+                {
+                    Console.Error.WriteLine("Review flat source fixes in a terminal without --yes.");
+                    return 1;
+                }
+                Console.Write("Run the checks above? Apply is separate. [y/N] ");
+                if (Console.ReadLine()?.Trim() is not ("y" or "Y" or "yes"))
+                {
+                    return 1;
+                }
+            }
             return await workspace.InSourceAsync(w => FixAsync(w, options));
         }
         return await FixAsync(workspace, options);
     }
 
-    private static async Task<int> FixAsync(Workspace workspace, Options options)
+    private static async Task<int> FixAsync(Workspace workspace, Options options, bool handoff = false)
     {
         var checker = Checker.Default();
-        var results = await checker.CheckAllAsync(workspace.Items, workspace.Context);
+        var targets = handoff ? workspace.Items.Where(i => options.Ids.Contains(i.Id)).ToList() : workspace.Items;
+        var results = await checker.CheckAllAsync(targets, workspace.Context);
+
+        // A single-item handoff must not replace the full fleet snapshot with one row.
+        async Task RecordAsync(IReadOnlyList<ItemResult> rows)
+        {
+            if (handoff)
+            {
+                await workspace.Composition!.RequireCurrentAsync();
+            }
+            else
+            {
+                await workspace.RecordAsync(rows, DateTimeOffset.UtcNow);
+            }
+        }
 
         if (workspace.Composition is { } checkedProfile)
         {
@@ -96,8 +123,8 @@ internal static class FixCommand
                 await profile.RequireCurrentAsync();
                 var applied = await approval.Execute();
                 Console.WriteLine(applied.Problem ?? applied.Summary);
-                var afterApproval = await checker.CheckAllAsync(workspace.Items, workspace.Context);
-                await workspace.RecordAsync(afterApproval, DateTimeOffset.UtcNow);
+                var afterApproval = await checker.CheckAllAsync(targets, workspace.Context);
+                await RecordAsync(afterApproval);
                 return applied.Ok && afterApproval.Single(r => r.Id == admin.Id).State == ItemState.Ok ? 0 : 1;
             }
 
@@ -115,15 +142,15 @@ internal static class FixCommand
                     return 1;
                 }
 
-                Console.WriteLine($"Install missing packages from {profile.Profile}: {string.Join(", ", options.Ids)}");
+                Console.WriteLine($"Install missing packages from {workspace.Profile ?? "this source"}: {string.Join(", ", options.Ids)}");
                 if (!options.Yes && !Confirm())
                 {
                     return 1;
                 }
                 var installed = await profile.InstallPackagesAsync(workspace, selected, !Console.IsInputRedirected);
                 Console.WriteLine(installed.Summary);
-                var rechecked = await checker.CheckAllAsync(workspace.Items, workspace.Context);
-                await workspace.RecordAsync(rechecked, DateTimeOffset.UtcNow);
+                var rechecked = await checker.CheckAllAsync(targets, workspace.Context);
+                await RecordAsync(rechecked);
                 return installed.Ok && !rechecked.Any(r => options.Ids.Contains(r.Id) && r.State.IsProblem()) ? 0 : 1;
             }
         }
@@ -232,7 +259,7 @@ internal static class FixCommand
         }
 
         var recheckedIds = after.Select(r => r.Id).ToHashSet();
-        await workspace.RecordAsync([.. results.Where(r => !recheckedIds.Contains(r.Id)), .. after], DateTimeOffset.UtcNow);
+        await RecordAsync([.. results.Where(r => !recheckedIds.Contains(r.Id)), .. after]);
 
         return Finish(outcome.Ok && after.All(r => r.State == ItemState.Ok), spaced: true, remind: true);
     }
@@ -244,6 +271,42 @@ internal static class FixCommand
     /// off (the pane waits itself). Returns what the status screen says first, and whether every item is now right.</summary>
     public static async Task<(string Lead, bool Fixed)> RunForTuiAsync(ITransport transport, HandoffFix fix, bool waitForEnter = true)
     {
+        if (fix.Review is { } review)
+        {
+            try
+            {
+                var reviewed = await ProfileProvisioning.OpenReviewedAsync(transport, fix.Source, review, fix.Items);
+                foreach (var line in reviewed.Composition!.Details)
+                {
+                    Console.WriteLine(ToolText.Clean(line));
+                }
+
+                var selection = ToolText.Line(string.Join(", ", fix.Items));
+                if (Console.IsInputRedirected || Console.IsOutputRedirected)
+                {
+                    return ("Review and confirm this fix in a terminal.", false);
+                }
+                Console.Write($"Check only {selection}? Apply is separate. [y/N] ");
+                if (Console.ReadLine()?.Trim() is not ("y" or "Y" or "yes"))
+                {
+                    return ("Nothing changed.", false);
+                }
+
+                var options = new Options(fix.Source, false, false, false, false, false, fix.Items, null);
+                var code = await reviewed.InSourceAsync(w => FixAsync(w, options, handoff: true));
+                if (waitForEnter)
+                {
+                    Console.Write("Press ↵ to go back to HermitCrab.");
+                    Console.ReadLine();
+                }
+                return (code == 0 ? $"Checked {selection}." : $"Fix incomplete for {selection}.", code == 0);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+            {
+                return (ToolText.Line($"Fix stopped: {ex.Message}"), false);
+            }
+        }
+
         var workspace = await StatusCommand.LoadAsync(transport, fix.Source, quiet: true);
         if (workspace is null)
         {

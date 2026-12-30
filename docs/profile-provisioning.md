@@ -1,16 +1,24 @@
 # Assign and set up a machine
 
-Open `hermitcrab --source DIR` in a terminal. In an empty directory (or one with only
-`.git`), choose **b** for a blank profile or **s** for a sample. Follow the
-[editor guide](profile-editor.md) to review and save YAML and generated files together
-with **V** and **G**. An existing groups-and-profiles file opens in preview.
-Legacy repositories retain their existing workflow.
+Open `hermitcrab --source DIR` in a terminal. For a flat file, **Spec → K** reviews
+any required settings pins. You can check and set up a flat source directly without
+creating a group, generating shared files or assigning a machine.
+
+In Status, **r** reviews checks for the selected item and **R** reviews all matching checks.
+Only a complete check with one result per runtime item updates the fleet snapshot.
+Partial results stay in memory. After checking, **f** reviews a fix for an eligible missing
+or drifted item. **S** reviews setup for the entire active configuration, including
+toolchains, fonts, folders and staged items. Review commands and scripts before confirming.
+
+For a named profile, follow the [editor guide](profile-editor.md) to review and save YAML
+and generated files together with **V** and **G**. Open **Spec → P** to manage profiles.
 
 ## Review a selection
 
-Use ←/→ in Spec to browse profiles. Status shows the active machine separately from the
-preview, even when you preview another OS. In Status or Settings press **a** to review
-the selected profile on this machine’s OS. Scroll through group counts, additions,
+Open **Spec → P** and use ←/→ on the advanced Profiles page to browse profiles.
+Press **a** there to review the selected profile on this machine’s OS. The full path
+is **Spec → P → a**. In ordinary Status, **a** adds an item.
+Scroll through group counts, additions,
 changed values, items that would stop being checked and commands. Use **x** to edit
 comma-separated exclusion keys and **o** to edit a YAML override mapping. Enter updates
 the review. **r** reloads the saved selection and discards pending exceptions.

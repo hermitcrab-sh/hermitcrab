@@ -1,11 +1,54 @@
-# Editing profiles in Spec
+# Editing your configuration
 
-Open `hermitcrab --source DIR` in a terminal. For a new configuration use an empty directory
-(a `.git` entry is fine). Choose **b** for an empty personal profile or **s** for an editable sample.
-The sample's schema hint refers to a local copy of `docs/examples/composable-profiles/hermitcrab.schema.json`.
-The editor doesn't copy the schema or migrate existing files.
+With no saved source and an empty default directory, choose **Start empty** on Welcome.
+You can also open a directory with `hermitcrab --source DIR`. That path takes precedence
+over **Spec repo** in Settings, which takes precedence over chezmoi's source directory.
+A missing or empty destination stays untouched until you save. Existing `items:` files
+continue to use the original workflow.
 
-An existing composition opens read-only. Select **p** Profiles, **g** Groups or **f** Files.
+## Status and Spec
+
+Use **a** to add an item, **c** to edit the selection and Delete to review removal.
+In the package form **/** opens package search. In the setting form **/** searches the
+settings library. Saving rereads the source and returns to Status. **v** switches between
+the list and board where space permits. **]** cycles through Spec, Log and Settings.
+In Spec, **r** rereads the file and **K** reviews settings pins and the ignore rule.
+Accepting pins saves those files separately, without running a setting's scripts.
+
+A bare app list such as `- vscode` works on its own. For more kinds of items, use
+sections at the top level.
+
+```yaml
+apps: [vscode]
+cli: [git]
+settings:
+  macos: {show-hidden-files: true}
+toolchains:
+  node: {via: fnm, versions: ["22", "24"], default: "24"}
+```
+
+To give a list a name, open **Spec → P**, enter a profile name and leave the group
+name blank. Review the original and proposed YAML. **Esc** cancels and **s** saves.
+Enter a group name too if you want a reusable group. This also works before the first
+save. Ordinary item edits keep the current format.
+
+Profiles can contain these same sections directly. Neither groups nor includes are required.
+
+```yaml
+profiles:
+  personal: {apps: [vscode]}
+  work: {cli: [git]}
+```
+
+Use **P** in Status to switch previews. This leaves the machine's assignment alone.
+Adding to a profile without includes saves directly in that profile. With included groups,
+choose a destination before adding. Check the names of other profiles using the group
+before changing or removing shared entries. Their exclusions and overrides still apply.
+
+## Profiles and groups
+
+With a named profile, open **Spec → P** for the advanced editor. Esc from its Profiles
+page returns to Spec. Select **p** Profiles, **g** Groups or **f** Files.
 Use ←/→ to preview another profile, **o** to cycle target OS and Tab to read item origins,
 overrides and diagnostics. A narrow terminal shows one profile's checklist. Browsing doesn't
 assign a profile, run checks or start setup. Press **e** in Profiles or Groups to start a draft.

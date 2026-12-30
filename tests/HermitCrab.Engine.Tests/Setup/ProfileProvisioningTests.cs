@@ -23,13 +23,13 @@ public sealed class ProfileProvisioningTests
         profiles: { office: { includes: [tools] } }
         """;
 
-    private sealed class Host(bool answer) : ISetupHost
+    private sealed class Host(bool answer, bool terminal = false) : ISetupHost
     {
         public List<string> Lines { get; } = [];
         public void Say(string text) => Lines.Add(text);
         public bool Confirm(string question) => answer;
         public string? Choose(string question, IReadOnlyList<string> choices) => null;
-        public bool HasTerminal => false;
+        public bool HasTerminal => terminal;
         public string? Path { get; set; }
     }
 
@@ -54,6 +54,265 @@ public sealed class ProfileProvisioningTests
         var loaded = await Workspace.LoadAsync(_machine, _source, allowComposition: true);
         loaded.Workspace.Should().NotBeNull(string.Join("\n", loaded.Diagnostics));
         return loaded.Workspace!;
+    }
+
+    [TestMethod]
+    public async Task Flat_source_stages_without_shared_outputs_or_assignment_and_maps_runtime_ids()
+    {
+        const string yaml = """
+            apps: [vscode]
+            cli: [git]
+            toolchains: {python: {via: mise, versions: ["3.13", "3.14"], default: "3.14"}}
+            """;
+        Put(SpecLoader.FileName, yaml);
+        Put(".chezmoiscripts/run_unrelated.sh", "not selected");
+        _machine.WithFile("/Users/tester/.config/chezmoi/chezmoi.toml", "unrelated");
+        var before = _machine.Files;
+        var editor = (await Workspace.LoadForEditingAsync(_machine, _source, yaml)).Workspace!;
+        (await Workspace.LoadAsync(_machine, _source)).Workspace.Should().BeNull();
+        var load = await Workspace.LoadAsync(_machine, _source, allowComposition: true);
+        load.Workspace.Should().NotBeNull(string.Join("\n", load.Diagnostics));
+        var runtime = load.Workspace!;
+        runtime.HasProfiles.Should().BeFalse();
+        runtime.CompositionYaml.Should().Be(yaml);
+        var review = runtime.Composition!;
+        review.IsFlat.Should().BeTrue();
+        await Assert.ThrowsAsync<InvalidDataException>(() => review.SaveAsync(review.Review));
+        var app = runtime.Items.Single(i => i.Id == "visual-studio-code");
+        editor.EditingKeyFor(app).Should().Be("apps.vscode");
+        editor.EditingKeyFor(runtime.Items.Single(i => i.Id == "mise")).Should().BeNull();
+        var versions = runtime.Items.Where(i => i.Kind == ItemKind.Toolchain).ToList();
+        versions.Select(i => i.Id).Should().BeEquivalentTo("toolchains.python.3.13", "toolchains.python.3.14");
+        versions.Select(editor.EditingKeyFor).Should().Equal("toolchains.python", "toolchains.python");
+        var row = versions.First();
+        editor.EditingKeyFor(row with { Item = row.Item with { Version = "3" } }).Should().BeNull();
+        editor.EditingKeyFor(row with { Item = row.Item with { Os = [TargetOs.Windows] } }).Should().BeNull();
+        var ambiguous = await Workspace.LoadForEditingAsync(_machine, _source, "apps: [vscode, 'cask:visual-studio-code']");
+        ambiguous.Workspace!.EditingKeyFor(app).Should().BeNull();
+        await runtime.InSourceAsync(w =>
+        {
+            var root = w.Context.SourceDirectory;
+            _machine.Files[root + "/" + app.Native!.File].Should().Contain("cask \"visual-studio-code\"");
+            var selector = _machine.Files[root + "/dot_config/mise/config.toml.tmpl"];
+            selector.Should().NotContain(".profile").And.Contain("config.toml");
+            _machine.Files[root + "/.hermitcrab/generated/default/macos/config.toml"].Should().Contain("[\"3.14\", \"3.13\"]");
+            _machine.Files.Should().NotContainKey(root + "/.chezmoiscripts/run_unrelated.sh");
+            return Task.FromResult(0);
+        });
+        _machine.Files.Should().BeEquivalentTo(before);
+        Directory.Exists(Path.Combine(_source, ".hermitcrab/generated")).Should().BeFalse();
+        Put("dot_config/mise/config.toml", "[tools]");
+        await Assert.ThrowsAsync<InvalidDataException>(() => review.RequireCurrentAsync());
+        _machine.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Fix_handoff_accepts_exactly_one_complete_declaration_from_the_reviewed_source()
+    {
+        const string yaml = """
+            apps: [vscode]
+            cli: [git]
+            toolchains: {python: {via: mise, versions: ["3.13", "3.14"], default: "3.14"}}
+            """;
+        Put(SpecLoader.FileName, yaml);
+        var runtime = (await Workspace.LoadAsync(_machine, _source, allowComposition: true)).Workspace!;
+        var review = runtime.Composition!.Review;
+        Task<Workspace> Open(params string[] ids) => ProfileProvisioning.OpenReviewedAsync(_machine, _source, review, ids);
+        const string older = "toolchains.python.3.13", newer = "toolchains.python.3.14";
+        await Open("git");
+        await Open("visual-studio-code");
+        await Open(newer, older);
+        await Assert.ThrowsAsync<InvalidDataException>(() => Open());
+        await Assert.ThrowsAsync<InvalidDataException>(() => Open("git", "visual-studio-code"));
+        await Assert.ThrowsAsync<InvalidDataException>(() => Open("git", "unknown"));
+        await Assert.ThrowsAsync<InvalidDataException>(() => Open("mise"));
+        await Assert.ThrowsAsync<InvalidDataException>(() => Open(newer));
+        await Assert.ThrowsAsync<InvalidDataException>(() => Open(newer, older, older));
+        await Assert.ThrowsAsync<InvalidDataException>(() => Open(newer, older, "git"));
+
+        var editor = (await Workspace.LoadForEditingAsync(_machine, _source, yaml)).Workspace!;
+        var row = runtime.Items.Single(i => i.Id == older);
+        editor.CoversFix([.. runtime.Items, row], [newer, older]).Should().BeFalse();
+        editor.CoversFix([.. runtime.Items, row with { Item = row.Item with { Id = "extra" } }], [newer, older]).Should().BeFalse();
+        editor.EditingKeyFor(row with { Native = row.Native! with { Requested = ["3.14"] } }).Should().BeNull();
+        editor.EditingKeyFor(row with { Native = row.Native! with { Id = "node" } }).Should().BeNull();
+        Put(SpecLoader.FileName, "apps: [vscode, 'cask:visual-studio-code']");
+        var other = (await Workspace.LoadAsync(_machine, _source, allowComposition: true)).Workspace!;
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            ProfileProvisioning.OpenReviewedAsync(_machine, _source, other.Composition!.Review, ["visual-studio-code"]));
+        _machine.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Setup_and_fix_handoffs_reject_missing_swapped_or_stale_reviews_before_commands()
+    {
+        const string yaml = "cli: [git]";
+        Put(SpecLoader.FileName, yaml);
+        Put("other/" + SpecLoader.FileName, yaml);
+        var other = Path.Combine(_source, "other");
+        var review = (await Workspace.LoadAsync(_machine, _source, allowComposition: true)).Workspace!.Composition!.Review;
+        var swapped = (await Workspace.LoadAsync(_machine, other, allowComposition: true)).Workspace!.Composition!.Review;
+        var setup = new SetupRun(_machine, new Host(false, terminal: true));
+        (await setup.MachineFromHandoffAsync(_source, null)).Should().Be(SetupRun.NoRepo);
+        (await setup.MachineFromHandoffAsync(_source, review)).Should().Be(SetupRun.Left);
+        async Task Refuse(string token)
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(() => setup.MachineFromHandoffAsync(_source, token));
+            await Assert.ThrowsAsync<InvalidDataException>(() => ProfileProvisioning.OpenReviewedAsync(_machine, _source, token, ["git"]));
+        }
+        await Refuse("");
+        await Refuse(swapped);
+        Put(SpecLoader.FileName, "cli: [git]\n# edited");
+        await Refuse(review);
+        Put(SpecLoader.FileName, "items: []");
+        await Refuse(review);
+
+        var assigned = await Assign("groups: {tools: {cli: [git]}}\nprofiles: {office: {includes: [tools]}}");
+        var changed = await MachineAssignment.PlanAsync(_machine, _source, "office", ["cli.git"]);
+        await MachineAssignment.SaveAsync(_machine, changed, changed.Review);
+        await Refuse(assigned.Composition!.Review);
+        _machine.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    [DataRow("changed")]
+    [DataRow("asset")]
+    [DataRow("missing")]
+    [DataRow("extra")]
+    [DataRow("link")]
+    [DataRow("directory-link")]
+    public async Task A_custom_check_cannot_change_the_reviewed_stage_before_apply(string mutation)
+    {
+        Put(".hermitcrab/settings/check.sh", "echo check");
+        Put(".hermitcrab/settings/change.sh", "echo reviewed");
+        var workspace = await Assign(Settings);
+        _machine.Expect(c => c.Arguments.Any(a => a.Contains("check.sh")), c =>
+        {
+            var root = c.WorkingDirectory!;
+            var file = root + "/.chezmoiignore";
+            switch (mutation)
+            {
+                case "changed": _machine.WithFile(file, "changed"); break;
+                case "asset": _machine.WithFile(root + "/.hermitcrab/settings/check.sh", "changed"); break;
+                case "missing": _machine.RemoveTree(file); break;
+                case "extra": _machine.WithFile(root + "/.chezmoiscripts/run_extra.sh", "extra"); break;
+                case "link": _machine.WithLink(file); break;
+                case "directory-link": _machine.WithLink(root + "/.hermitcrab"); break;
+            }
+            return Results.Fail("drift");
+        }).Expect(c => c.Arguments.Contains("status"), Results.Ok());
+        var host = new Host(true, terminal: true);
+        var setup = new SetupRun(_machine, host);
+        (await setup.MachineFromHandoffAsync(_source, workspace.Composition!.Review)).Should().Be(SetupRun.Left);
+        host.Lines.Should().Contain(s => s.Contains("staged source changed"));
+        _machine.Calls.Should().NotContain(c => c.Arguments.Contains("apply") || c.Arguments.Contains("delete"));
+    }
+
+    [TestMethod]
+    public async Task Stale_damaged_or_linked_flat_source_never_enters_staging()
+    {
+        const string yaml = "- vscode\n";
+        Put(SpecLoader.FileName, yaml);
+        var load = await Workspace.LoadAsync(_machine, _source, allowComposition: true);
+        var runtime = load.Workspace!;
+        var path = Path.Combine(_source, SpecLoader.FileName);
+        Task Run() => runtime.InSourceAsync<bool>(_ => throw new InvalidOperationException("Staged a changed source."));
+        File.WriteAllText(path, "apps: [git]\n");
+        await Assert.ThrowsAsync<InvalidDataException>(Run);
+        File.WriteAllBytes(path, [0xff, 0xfe, 0xff]);
+        await Assert.ThrowsAsync<InvalidDataException>(Run);
+        Put(SpecLoader.FileName, "apps: [");
+        await Assert.ThrowsAsync<InvalidDataException>(Run);
+        Put(SpecLoader.FileName, yaml);
+        _machine.WithLink(_source + "/" + SpecLoader.FileName);
+        await Assert.ThrowsAsync<InvalidDataException>(Run);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.Move(path, path + ".safe");
+            File.CreateSymbolicLink(path, path + ".safe");
+            ProfileGeneration.PlanLocal(_source, yaml, ProfileComposer.Preview(yaml, null, TargetOs.MacOS), TargetOs.MacOS)
+                .Diagnostics.Should().Contain(d => d.Message.Contains("link"));
+        }
+        _machine.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Flat_settings_need_pins_and_only_the_isolated_stage_drops_the_assignment_guard()
+    {
+        const string yaml = "settings: {macos: {show-hidden-files: true}}";
+        Put(SpecLoader.FileName, yaml);
+        var missing = await Workspace.LoadAsync(_machine, _source, allowComposition: true);
+        missing.Workspace.Should().BeNull();
+        missing.Diagnostics.Should().Contain(d => d.Message.Contains("pin"));
+        var local = new LocalTransport();
+        var pins = await ProfileSettings.PlanAsync(local, _source);
+        await ProfileSettings.AcceptAsync(local, _source, pins.ReviewHash!);
+        var preview = ProfileComposer.Preview(yaml, null, TargetOs.MacOS);
+        var shared = await ProfileSettings.ResolveAsync(local, _source, yaml, preview, TargetOs.MacOS);
+        shared.Files.Single().Value.Should().Contain("profile");
+        var runtime = (await Workspace.LoadAsync(_machine, _source, allowComposition: true)).Workspace!;
+        var item = runtime.Items.Single();
+        item.Item.Profiles.Should().BeEmpty();
+        await runtime.InSourceAsync(w =>
+        {
+            _machine.Files[w.Context.SourceDirectory + "/" + item.Item.Apply].Should()
+                .Contain("darwin").And.Contain("AppleShowAllFiles").And.NotContain("index . \"profile\"");
+            return Task.FromResult(0);
+        });
+
+        var host = new Host(false, terminal: true);
+        var setup = new SetupRun(_machine, host);
+        (await setup.MachineAsync(runtime, new SetupOptions(Yes: true))).Should().Be(SetupRun.Left);
+        (await setup.MachineAsync(runtime, new SetupOptions())).Should().Be(SetupRun.Left);
+        host.Lines.Should().Contain(line => line.Contains("Check:"));
+        _machine.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task A_direct_profile_requires_assignment_and_pins_only_its_selected_settings()
+    {
+        const string yaml = """
+            profiles:
+              office:
+                settings: {macos: {show-hidden-files: true}}
+                toolchains: {node: {via: fnm, versions: ["24"]}}
+              personal: {apps: [vscode]}
+            """;
+        Put(SpecLoader.FileName, yaml);
+        var local = new LocalTransport();
+        var pins = await ProfileSettings.PlanAsync(local, _source);
+        pins.Changes.Single().Profiles.Should().Equal("office");
+        await ProfileSettings.AcceptAsync(local, _source, pins.ReviewHash!);
+        (await Workspace.LoadAsync(_machine, _source, allowComposition: true)).Workspace.Should().BeNull();
+        var workspace = await Assign(yaml);
+        workspace.Items.Should().Contain(i => i.Item.Runtime == "node");
+        workspace.Items.Should().NotContain(i => i.Id == "visual-studio-code");
+        var script = workspace.Items.Single(i => i.Kind == ItemKind.Setting).Item.Apply!;
+        await workspace.InSourceAsync(w =>
+        {
+            _machine.Files[w.Context.SourceDirectory + "/" + script].Should().Contain("profile").And.Contain("office");
+            return Task.FromResult(0);
+        });
+        _machine.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Explicit_cleanup_on_an_implicit_composed_source_never_auto_applies()
+    {
+        _machine.Target = _machine.Target with { Os = TargetOs.Windows, HomeDirectory = @"C:\Users\tester" };
+        Put(SpecLoader.FileName, "apps: [vscode]");
+        Put("windows-cleanup.txt", "mode=automatic\nMicrosoft.BingWeather_8wekyb3d8bbwe\n");
+        _machine.Expect(c => c.Arguments.Contains("source-path"), Results.Ok(_source))
+            .Expect(c => c.Executable == "powershell.exe", Results.Ok("Microsoft.BingWeather_8wekyb3d8bbwe\n"));
+        var workspace = (await Workspace.LoadAsync(_machine, allowComposition: true)).Workspace!;
+        var before = _machine.Files;
+        (await new SetupRun(_machine, new Host(true)).ReviewWindowsAppsAsync(workspace)).Should().Be(SetupRun.Left);
+        _machine.Calls.Should().ContainSingle();
+        var review = new Host(false, terminal: true);
+        (await new SetupRun(_machine, review).ReviewWindowsAppsAsync(workspace)).Should().Be(SetupRun.Done);
+        review.Lines.Should().Contain(s => s.Contains("cleanup canceled"));
+        _machine.Calls.Should().NotContain(c => c.ToString().Contains("Remove-AppxPackage") || c.Arguments.Contains("apply"));
+        _machine.Files.Should().BeEquivalentTo(before);
     }
 
     [TestMethod]

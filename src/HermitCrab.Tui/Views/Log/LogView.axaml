@@ -19,7 +19,7 @@
       <TextBlock Margin="1,0" Classes="dim" Text="Nothing yet. Fixes and dry runs print here."
                  IsVisible="{Binding Status.Log.Lines.Count, Converter={x:Static hs:ValueConverters.IsZero}}" />
       <ScrollViewer Name="Scroller" Classes="pane" Theme="{DynamicResource HcPaneScroller}">
-        <ItemsControl Name="Lines" Margin="1,0" ItemsSource="{Binding Status.Log.Lines}">
+        <ItemsControl Name="Lines" Margin="1,0">
           <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate>
               <VirtualizingStackPanel />
@@ -30,10 +30,10 @@
                  full (the diff pane keeps a diff to one row a line). Diff lines in the diff pane's colours, added and
                  removed ones shaded the full width of every row; rules dim, errors and warnings in the drifted colour,
                  the rest neutral-300 (LogLines). -->
-            <DataTemplate x:DataType="x:String">
-              <Border Background="{Binding Converter={x:Static vl:LogLines.Background}}">
-                <TextBlock Text="{Binding Converter={x:Static vl:LogLines.Text}}"
-                           Foreground="{Binding Converter={x:Static vl:LogLines.Foreground}}"
+            <DataTemplate x:DataType="hs:DiffLine">
+              <Border Background="{Binding Background}">
+                <TextBlock Text="{Binding Text}"
+                           Foreground="{Binding Foreground}"
                            TextWrapping="Wrap" />
               </Border>
             </DataTemplate>

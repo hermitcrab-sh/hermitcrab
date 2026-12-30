@@ -62,6 +62,24 @@ public sealed class WelcomeViewModelTests
     }
 
     [TestMethod]
+    [DataRow(SessionKind.Ssh)]
+    [DataRow(SessionKind.Headless)]
+    public async Task The_optional_onepassword_action_verifies_a_desktop_when_activated(SessionKind actual)
+    {
+        var rig = new Rig();
+        var starts = 0;
+        var welcome = rig.Build(() => starts++);
+        welcome.Move(3);
+        welcome.Selected!.Action.Should().Be(WelcomeAction.OnePassword);
+        rig.Transport.Target = rig.Transport.Target with { Session = actual };
+        await welcome.ActivateAsync();
+        starts.Should().Be(0);
+        welcome.Problem.Should().Contain("desktop");
+        rig.Transport.Calls.Should().BeEmpty();
+        rig.Transport.Files.Should().BeEmpty();
+    }
+
+    [TestMethod]
     public async Task A_template_error_resumes_the_local_clone_without_offering_github_or_displaying_a_reference()
     {
         var rig = new Rig();
@@ -82,7 +100,8 @@ public sealed class WelcomeViewModelTests
     public async Task A_clone_with_onepassword_templates_checks_access_before_loading_the_repo()
     {
         var rig = new Rig();
-        rig.Transport.Expect(c => c.Arguments.Contains("init"), Results.Ok())
+        rig.Transport.WithFile("/source/dot_zshrc.tmpl", "{{ onepasswordRead \"op://example\" }}")
+            .Expect(c => c.Arguments.Contains("init"), Results.Ok())
             .Expect("git", ["-C", "/source", "grep"], Results.Ok());
         var runs = 0;
         var welcome = rig.Build(() => runs++);
