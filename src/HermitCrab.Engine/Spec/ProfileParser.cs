@@ -254,7 +254,8 @@ internal sealed class ProfileParser
         int? stage = null;
         if (fields.TryGetValue("stage", out var number))
         {
-            if (number is not YamlScalarNode scalar || !int.TryParse(scalar.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var value) || value < 1)
+            if (number is not YamlScalarNode scalar || !IsPlain(number) ||
+                !int.TryParse(scalar.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var value) || value < 1)
             {
                 Error("Package stage must be a positive integer.", At(number.Start));
                 return;
@@ -275,7 +276,8 @@ internal sealed class ProfileParser
 
         var wait = false;
         if (fields.TryGetValue("setup-wait", out var flag) &&
-            (flag is not YamlScalarNode boolean || !bool.TryParse(boolean.Value, out wait)))
+            (flag is not YamlScalarNode { Value: { } valueText } || !IsPlain(flag) ||
+                ScalarTypeOf(valueText) != ScalarType.Boolean || !bool.TryParse(valueText, out wait)))
         {
             Error("setup-wait must be true or false.", At(flag.Start));
             return;
@@ -287,8 +289,10 @@ internal sealed class ProfileParser
             Error("setup-launch and setup-wait require setup-check.", At(map.Start));
         }
 
-        entries.Add(new($"{section}.{id}", ItemKind.Package,
-            new PackageChoice(id, stage, Optional("note"), check, launch, wait), At(map.Start), platform));
+        var note = Optional("note");
+        Choice choice = stage is null && note is null && check is null
+            ? new TextChoice(id) : new PackageChoice(id, stage, note, check, launch, wait);
+        entries.Add(new($"{section}.{id}", ItemKind.Package, choice, At(map.Start), platform));
     }
 
     private ToolchainChoice? Toolchain(string id, YamlNode node, SourceLocation location)

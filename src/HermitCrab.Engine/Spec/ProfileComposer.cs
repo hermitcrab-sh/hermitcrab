@@ -152,6 +152,10 @@ public static class ProfileComposer
         var items = new List<ProfileEntry>();
         foreach (var key in known)
         {
+            if (Ambiguous(overrides[key], name) || Ambiguous(machine[key], "machine"))
+            {
+                continue;
+            }
             var inheritedOverride = overrides[key].FirstOrDefault();
             var machineOverride = machine[key].FirstOrDefault();
             if (profile.Excludes.Contains(key) && inheritedOverride is not null)
@@ -220,6 +224,19 @@ public static class ProfileComposer
         }
 
         return items;
+
+        bool Ambiguous(IEnumerable<Request> candidates, string owner)
+        {
+            var different = candidates.DistinctBy(r => r.Choice).ToArray();
+            if (different.Length < 2)
+            {
+                return false;
+            }
+
+            var choices = string.Join(", ", different.Select(r => $"{r.Choice.Display} at {r.Location}"));
+            spec.Error($"Conflicting overrides in {owner} for {different[0].Key}: {choices}.", different[1].Location);
+            return true;
+        }
     }
 
     private static ToolchainChoice? ResolveToolchain(ProfileParser spec, string profile, string key,

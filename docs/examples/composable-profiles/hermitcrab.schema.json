@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "HermitCrab composable profiles",
-  "description": "Describe reusable groups and combine them into machine profiles for a read-only preview.",
+  "description": "Describe reusable groups and combine them into machine profiles for preview and generation.",
   "type": "object",
   "required": ["groups", "profiles"],
   "additionalProperties": false,
@@ -51,6 +51,33 @@
         }
       }
     },
+    "package": {
+      "description": "Choose an alias or a native ID such as brew:git, cask:ghostty or winget:Git.Git.",
+      "oneOf": [
+        { "$ref": "#/definitions/text" },
+        {
+          "type": "object",
+          "required": ["id"],
+          "additionalProperties": false,
+          "properties": {
+            "id": { "$ref": "#/definitions/text" },
+            "note": { "$ref": "#/definitions/text" },
+            "os": { "enum": ["windows", "macos", "linux"] },
+            "stage": {
+              "description": "Run after toolchains and before the final apply, in ascending order.",
+              "type": "integer", "minimum": 1, "maximum": 2147483647
+            },
+            "setup-check": { "$ref": "#/definitions/text" },
+            "setup-launch": { "$ref": "#/definitions/text" },
+            "setup-wait": { "type": "boolean" }
+          },
+          "dependencies": { "setup-launch": ["setup-check"] },
+          "if": { "required": ["setup-wait"], "properties": { "setup-wait": { "const": true } } },
+          "then": { "required": ["setup-check"] }
+        }
+      ],
+      "examples": ["vscode", { "id": "jq", "stage": 10 }, { "id": "cask:ghostty", "os": "macos" }]
+    },
     "group": {
       "type": "object",
       "additionalProperties": false,
@@ -58,13 +85,13 @@
         "apps": {
           "description": "Application names to include.",
           "type": "array",
-          "items": { "$ref": "#/definitions/text" },
+          "items": { "$ref": "#/definitions/package" },
           "examples": [["vscode", "chrome"]]
         },
         "cli": {
           "description": "Command-line tools to include.",
           "type": "array",
-          "items": { "$ref": "#/definitions/text" },
+          "items": { "$ref": "#/definitions/package" },
           "examples": [["git", "ripgrep", "jq"]]
         },
         "toolchains": {

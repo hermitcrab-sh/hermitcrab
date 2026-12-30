@@ -46,3 +46,29 @@ Assert-Toolchain node @{ via = 'fnm'; versions = '24' } $false
 Assert-Toolchain node @{ via = 'fnm'; versions = @('22', 24) } $false
 Assert-Toolchain node @{ via = 'fnm' } $false
 Assert-Toolchain node @{ versions = @('24') } $false
+
+function Assert-ProfilePackage($entry, $expected) {
+    foreach ($kind in 'apps', 'cli') {
+        $json = @{
+            groups = @{ base = @{ $kind = @($entry) } }
+            profiles = @{ demo = @{ includes = @('base') } }
+        } | ConvertTo-Json -Depth 8
+        if ((Test-Json -Json $json -Schema $schema -ErrorAction SilentlyContinue) -ne $expected) {
+            throw "Expected schema validation to return $expected for $json"
+        }
+        "ok    schema $kind $($entry | ConvertTo-Json -Compress) valid=$expected"
+    }
+}
+
+Assert-ProfilePackage 'git' $true
+Assert-ProfilePackage @{ id = 'winget:Git.Git'; os = 'windows'; stage = 1 } $true
+Assert-ProfilePackage @{ id = 'slack'; 'setup-check' = 'check'; 'setup-wait' = $true } $true
+Assert-ProfilePackage @{ id = 'git'; 'setup-wait' = $false } $true
+Assert-ProfilePackage @{ id = 'jq'; os = 'win' } $false
+Assert-ProfilePackage @{ stage = 1 } $false
+foreach ($stage in 0, -1, 1.5, '1', 2147483648) {
+    Assert-ProfilePackage @{ id = 'jq'; stage = $stage } $false
+}
+Assert-ProfilePackage @{ id = 'slack'; 'setup-check' = 'check'; 'setup-wait' = 'false' } $false
+Assert-ProfilePackage @{ id = 'slack'; 'setup-wait' = $true } $false
+Assert-ProfilePackage @{ id = 'slack'; 'setup-launch' = 'launch' } $false

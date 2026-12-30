@@ -21,6 +21,10 @@ switch (args)
 {
     case ["assign", .. var rest]:
         return await AssignCommand.RunAsync(transport, rest);
+    case ["generate", .. var rest]:
+        return await GenerateCommand.RunAsync(transport, rest);
+    case ["groups", .. var rest]:
+        return await GroupExchangeCommand.RunAsync(transport, rest);
     case ["tasks", .. var rest]:
         return await ProfileTasksCommand.RunAsync(transport, rest);
     case ["profile-lock", .. var rest]:
@@ -166,6 +170,10 @@ switch (args)
                    hermitcrab status [--source DIR] [--json [--verbose]]
                    hermitcrab preview [--source DIR] [--profile NAME] [--os windows|macos|linux]
                    hermitcrab assign [NAME] [--source DIR] [--clear] [--exclude KEY]... [--overrides YAML] [--save HASH]
+                   hermitcrab generate NAME [--source DIR] [--os macos|windows|linux] [--write]
+                   hermitcrab groups export NAME BUNDLE [--source DIR]
+                   hermitcrab groups import|update BUNDLE [--source DIR] [--as NAME] [--confirm HASH]
+                                    [--replace-assets (update only)]
                    hermitcrab tasks [list] [--source DIR] [--profile NAME]
                    hermitcrab tasks tick|untick manual.ID|wishes.ID [--source DIR]
                    hermitcrab profile-lock [--source DIR] [--update] [--accept HASH]
