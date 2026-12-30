@@ -89,7 +89,7 @@ public static partial class ProfileGeneration
                 {
                     var name = "scripts/" + Path.GetFileName(path);
                     active.Add(name);
-                    var body = path.StartsWith(ToolchainScripts.Prefix, StringComparison.Ordinal)
+                    var body = path == Folders.WindowsFolders.SourcePath || path.StartsWith(ToolchainScripts.Prefix, StringComparison.Ordinal)
                         ? text.Replace("\"hermitcrab.yaml\"", $"\"{data}\"", StringComparison.Ordinal)
                         : text;
                     plan.Add($"{Directory}/{name}", body);
