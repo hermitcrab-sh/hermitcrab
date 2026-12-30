@@ -248,6 +248,37 @@ public sealed class ProfileEditorTests
     }
 
     [TestMethod]
+    [DataRow(TargetOs.MacOS, false)]
+    [DataRow(TargetOs.MacOS, true)]
+    [DataRow(TargetOs.Windows, false)]
+    [DataRow(TargetOs.Windows, true)]
+    public async Task Empty_linked_or_unc_sources_are_restricted_only_for_the_editor(TargetOs os, bool withGit)
+    {
+        var source = os == TargetOs.Windows ? @"\\host\share\repo" : "/linked/repo";
+        var separator = os == TargetOs.Windows ? "\\" : "/";
+        var fake = new FakeTransport().WithFolder(source);
+        if (os == TargetOs.MacOS)
+        {
+            fake.WithLink("/linked");
+        }
+        if (withGit)
+        {
+            fake.WithFolder(source + separator + ".git");
+        }
+
+        var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(fake, source, os, openEditor: false);
+        yaml.Should().BeNull();
+        fresh.Should().BeFalse();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ProfileEditor.InspectStartupAsync(fake, source, os, openEditor: true));
+
+        fake.WithFile(source + separator + SpecLoader.FileName, Yaml);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            ProfileEditor.InspectStartupAsync(fake, source, os, openEditor: false));
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
     public async Task Linked_roots_configuration_and_generated_folders_are_never_read()
     {
         foreach (var link in new[] { "/root", "/root/repo/hermitcrab.yaml", "/root/repo/.hermitcrab" })

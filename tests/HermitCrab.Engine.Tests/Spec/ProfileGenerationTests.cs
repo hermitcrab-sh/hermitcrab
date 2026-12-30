@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
@@ -67,6 +68,39 @@ public sealed class ProfileGenerationTests
         Plan(os: TargetOs.Windows).Diagnostics.Should().Contain(d => d.Message.Contains("Edited generated file"));
         var retired = Plan(Yaml.Replace("includes: [base, tools]", "includes: []"), os: TargetOs.Windows);
         retired.Diagnostics.Should().Contain(d => d.Message.Contains("cannot be retired"));
+    }
+
+    [TestMethod]
+    public void Legacy_whole_ignore_file_hash_upgrades_after_a_crlf_checkout()
+    {
+        const string ignore = ".chezmoiignore";
+        const string manifest = ".hermitcrab/generated/manifest.tsv";
+        Put(ignore, "my-rule\n");
+        var plan = Plan(os: TargetOs.Windows);
+        ProfileGeneration.Write(plan);
+        var path = Path.Combine(root, ignore);
+        var legacyHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
+        foreach (var file in plan.Files)
+        {
+            var content = file.Content;
+            if (file.Path == manifest)
+            {
+                var lines = content.Split('\n');
+                var index = Array.FindIndex(lines, line => line.EndsWith("\t" + ignore, StringComparison.Ordinal));
+                index.Should().BeGreaterThan(0);
+                lines[index] = legacyHash + "\t" + ignore;
+                content = string.Join('\n', lines);
+            }
+            Put(file.Path, content.ReplaceLineEndings("\r\n"));
+        }
+
+        var upgrade = Plan(os: TargetOs.Windows);
+        upgrade.CanWrite.Should().BeTrue(string.Join("\n", upgrade.Diagnostics));
+        upgrade.Files.Where(f => f.Changed).Select(f => f.Path).Should().Equal(manifest);
+        ProfileGeneration.Write(upgrade);
+        File.ReadAllText(path).Should().StartWith("my-rule\r\n");
+        File.AppendAllText(path, "another-rule\r\n");
+        Plan(os: TargetOs.Windows).IsCurrent.Should().BeTrue();
     }
 
     [TestMethod]

@@ -25,7 +25,7 @@ public sealed partial class ProfileEditor
     // Legacy sources may live behind a linked directory or on a UNC share. Only a composition
     // or an empty editor destination needs the stricter directory checks before opening.
     public static async Task<(string? Yaml, bool Fresh)> InspectStartupAsync(ITransport transport, string source, TargetOs os,
-        CancellationToken ct = default)
+        bool openEditor, CancellationToken ct = default)
     {
         var separator = os == TargetOs.Windows ? '\\' : '/';
         var folder = source.TrimEnd('/', '\\');
@@ -35,7 +35,7 @@ public sealed partial class ProfileEditor
         }
 
         var yaml = await ReadYamlFileAsync(transport, folder + separator + SpecLoader.FileName, ct);
-        var fresh = yaml is null && await IsFreshAsync(transport, folder, ct);
+        var fresh = openEditor && yaml is null && await IsFreshAsync(transport, folder, ct);
         if (fresh || yaml is not null && ProfileComposer.IsComposition(yaml))
         {
             await SafeFolderAsync(transport, folder, separator, ct);

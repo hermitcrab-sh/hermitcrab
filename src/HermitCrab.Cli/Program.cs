@@ -49,8 +49,8 @@ if (sourceIndex >= 0 && sourceIndex + 1 < args.Length)
         args[sourceIndex + 1] = directory;
         var spec = Path.Combine(directory, SpecLoader.FileName);
         var os = OperatingSystem.IsWindows() ? TargetOs.Windows : OperatingSystem.IsMacOS() ? TargetOs.MacOS : TargetOs.Linux;
-        var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(transport, directory, os);
-        skipStartup = yaml is not null ? ProfileComposer.IsComposition(yaml) : args is ["--source", _] && fresh;
+        var (yaml, fresh) = await ProfileEditor.InspectStartupAsync(transport, directory, os, openEditor: args is ["--source", _]);
+        skipStartup = fresh || yaml is not null && ProfileComposer.IsComposition(yaml);
         if (!skipStartup && yaml is not null && SpecLoader.Parse(yaml, spec) is { Spec: null } invalid)
         {
             // Keep the terminal's retry screen without running prerequisites on an invalid source.
