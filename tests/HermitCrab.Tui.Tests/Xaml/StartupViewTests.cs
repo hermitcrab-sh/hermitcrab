@@ -324,6 +324,43 @@ public sealed class StartupViewTests
     }
 
     [TestMethod]
+    [DataRow("/first")]
+    [DataRow("/first/")]
+    public async Task Retrying_an_explicit_source_does_not_turn_it_into_a_remembered_choice(string source)
+    {
+        var fake = new FakeTransport().WithFile("/first/Brewfile", "temporary occupant");
+        await using var window = await Open(() => Launch(fake, source));
+        await window.WaitFor("Folder occupied");
+        await fake.DeleteFileAsync("/first/Brewfile");
+        await Type('r');
+        await SaveSample(window);
+        fake.Files["/first/hermitcrab.yaml"].Should().Be(ProfileEditor.Sample);
+        Directory.Exists(_settings).Should().BeFalse();
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    [DataRow("relative", "absolute folder")]
+    [DataRow("/occupied", "Folder occupied")]
+    public async Task Bad_folder_choice_keeps_the_previous_profile_for_escape(string folder, string problem)
+    {
+        var fake = new FakeTransport().WithFile("/original/hermitcrab.yaml", GoodSpec)
+            .WithFile("/occupied/Brewfile", "local edits");
+        await using var window = await Open(() => Launch(fake, "/original"));
+        await window.WaitFor("Preview · personal");
+        await Type('w');
+        await ChooseFolder(window, folder);
+        await window.WaitFor(problem);
+        await Escape();
+        await window.WaitFor("Preview · personal");
+        await window.WaitFor("22, 24 via fnm (default 24)");
+        fake.Files["/occupied/Brewfile"].Should().Be("local edits");
+        fake.Files["/original/hermitcrab.yaml"].Should().Be(GoodSpec);
+        fake.Calls.Should().BeEmpty();
+        Directory.Exists(_settings).Should().BeFalse();
+    }
+
+    [TestMethod]
     public async Task Clone_from_Welcome_waits_for_confirmation_then_previews_without_init()
     {
         var fake = new FakeTransport();

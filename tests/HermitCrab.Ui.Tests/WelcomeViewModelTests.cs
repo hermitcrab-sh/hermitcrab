@@ -95,13 +95,14 @@ public sealed class WelcomeViewModelTests
     [DataRow("https://user:token@example.org/profiles")]
     [DataRow("https://example.org/profiles?key=token")]
     [DataRow("ssh://user:token@example.org/profiles")]
+    [DataRow("git@example.org:token/repo.git")]
     [DataRow("file:///token")]
     [DataRow("--config=token")]
     public async Task Credentials_and_unsupported_URLs_are_rejected_without_echoing_the_field(string url)
     {
         var welcome = await CloneField(url);
         await welcome.ActivateAsync();
-        welcome.Problem.Should().NotBeNull().And.NotContain("token");
+        welcome.Problem.Should().Contain("ssh://user@host/path").And.NotContain("token");
         welcome.Field.Should().BeEmpty();
         _transport.Calls.Should().BeEmpty();
         _opened.Should().BeEmpty();

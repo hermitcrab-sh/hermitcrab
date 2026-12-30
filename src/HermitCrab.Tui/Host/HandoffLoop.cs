@@ -2,15 +2,13 @@ using HermitCrab.Engine.Setup;
 
 namespace HermitCrab.Tui.Host;
 
-/// <summary>How the TUI child starts: the spec repo named by <c>--source</c>, what its status screen says first, the item
-/// just uninstalled or undone to offer removing from the spec, the spec repo file to open the Spec view at, whether to
-/// open on Settings, whether to open the guide's save step (after signing in to GitHub from it), and the repo to put back in
-/// the welcome screen's clone field (after signing in to GitHub from there).</summary>
+/// <summary>Source and result for the returning editor. The remaining fields preserve the wire format of
+/// older terminal requests and results. The profile editor ignores them.</summary>
 public sealed record TuiStart(
     string? Source, string? Lead = null, string? OfferRemove = null, string? ShowSpec = null, bool OpenSettings = false, bool OpenSave = false, string? CloneRepo = null);
 
-/// <summary>What the host runs in the plain terminal once the TUI child has exited, each returning what the TUI it starts
-/// again says first (HermitCrab.Cli's SetupCommand, UninstallCommand, UndoCommand, EditCommand and MiseCommand).</summary>
+/// <summary>Only explicit profile setup runs in the terminal. The CLI refuses the other request types
+/// from older clients so a stale request cannot trigger a machine action.</summary>
 public interface IHandoffs
 {
     Task<string> SetUpAsync(string source);
@@ -25,8 +23,6 @@ public interface IHandoffs
 
     Task<string> FixAsync(HandoffFix fix);
 
-    /// <summary>Install the GitHub CLI if needed, and sign in with it; returns what the save step says first, or the
-    /// welcome screen when <paramref name="forClone"/>.</summary>
     Task<string> SignInToGitHubAsync(bool forClone = false);
 
     Task<string> SetUpOnePasswordAsync(string? source, string? profile);
@@ -78,9 +74,7 @@ public sealed class HandoffLoop(Func<TuiStart, string, Task<int>> runTui, IHando
         }
     }
 
-    /// <summary>Run what <paramref name="request"/> asks for. An uninstall or undo runs only when a person confirmed it in
-    /// the TUI: nothing else ever asks for one, and a request without that is refused with nothing run. The host runs it
-    /// here after the TUI child exits; <c>hermitcrab --run-in-pane</c> runs it in the TUI's terminal pane.</summary>
+    /// <summary>Dispatch one decoded request. The CLI returns a refusal for retired operations.</summary>
     public async Task<TuiStart> HandOverAsync(string? source, HandoffRequest request) =>
         Noted(request, await RunAsync(source, request));
 

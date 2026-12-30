@@ -92,7 +92,7 @@ public sealed partial class WelcomeViewModel(
                 uri.Host.Length == 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0 ||
                 uri.UserInfo.Length > 0 && (uri.Scheme == "https" || uri.UserInfo.Contains(':') || uri.UserInfo.Contains('%')))
             {
-                Problem = "Use an HTTPS or SSH URL without credentials.";
+                Problem = "Use https://host/path or ssh://user@host/path. No credentials.";
                 return;
             }
 

@@ -28,7 +28,9 @@ public sealed partial class ShellWindow : Window
     private readonly LeakedEscapeFilter _escapes = new();
     private bool _delivering;
     private string? _source;
-    private bool _rememberOnSave;
+    private string? _displayFolder;
+    private string? _retrySelection;
+    private bool _loading;
     private string? _afterLoad;
     private ProfilePreviewViewModel? _preview;
     private WelcomeViewModel? _welcome;
@@ -127,22 +129,23 @@ public sealed partial class ShellWindow : Window
 
         _prefs.Current.Status.SpecRepo = folder;
         _prefs.SaveNow();
-        _rememberOnSave = false;
     }
 
-    private async Task LoadAsync()
+    private async Task LoadAsync(string? selection = null)
     {
-        _welcome = null;
-        _preview = null;
-        _problem = null;
+        var folder = selection ?? _source;
+        _loading = true;
+        _displayFolder = folder;
+        // Only a folder chosen in Welcome should retain that intent across retries.
+        _retrySelection = selection;
         Redraw();
         try
         {
             var target = await _transport.DescribeForPreviewAsync();
-            var folder = _source ?? SavedSource();
+            folder ??= SavedSource();
+            var remember = selection is not null || string.IsNullOrWhiteSpace(folder);
             if (string.IsNullOrWhiteSpace(folder))
             {
-                _rememberOnSave = true;
                 folder = await RepoSetup.SourceDirectoryAsync(_transport, target) ?? "~/.local/share/chezmoi";
             }
 
@@ -164,46 +167,54 @@ public sealed partial class ShellWindow : Window
                 throw new InvalidOperationException("Choose an absolute folder path below the filesystem root.");
             }
 
-            _source = folder.TrimEnd('/', '\\');
-            var preview = await ProfilePreviewViewModel.TryOpenAsync(_transport, _source);
+            folder = folder.TrimEnd('/', '\\');
+            var preview = await ProfilePreviewViewModel.TryOpenAsync(_transport, folder);
             if (preview is null)
             {
-                ShowWelcome("Folder occupied. Files left untouched. Choose a fresh folder.");
+                ShowWelcome("Folder occupied. Files left untouched. Choose a fresh folder.", folder);
                 return;
             }
 
-            if (_rememberOnSave)
+            if (remember)
             {
                 preview.Saved = () => RememberSource(preview.Source);
             }
             ConfigureProfileEditor(preview);
             this.FindControl<ContentControl>("Preview")!.Content = new ProfilePreviewView { DataContext = preview };
+            _source = folder;
             _preview = preview;
-            Redraw();
+            _welcome = null;
+            _displayFolder = null;
+            _retrySelection = null;
         }
         catch (Exception ex)
         {
-            ShowWelcome($"Could not open. {ToolText.Line(ex.Message)}");
+            ShowWelcome($"Could not open. {ToolText.Line(ex.Message)}", folder);
+        }
+        finally
+        {
+            _loading = false;
+            Redraw();
         }
     }
 
-    private void ShowWelcome(string? problem = null)
+    private void ShowWelcome(string? problem = null, string? displayFolder = null)
     {
         _problem = problem;
-        _welcome = new WelcomeViewModel(_transport, _source ?? "", _preview?.Fresh == true, folder =>
+        _displayFolder = displayFolder;
+        _welcome = new WelcomeViewModel(_transport, _source ?? "", problem is null && _preview?.Fresh == true,
+            folder => LoadAsync(folder));
+        if (!_loading)
         {
-            _source = folder;
-            _rememberOnSave = true;
-            return LoadAsync();
-        });
-        Redraw();
+            Redraw();
+        }
     }
 
     private void Retry()
     {
-        if (_welcome is { IsIdle: true })
+        if (!_loading && _welcome is { IsIdle: true })
         {
-            _ = LoadAsync();
+            _ = LoadAsync(_retrySelection);
         }
     }
 
@@ -220,6 +231,12 @@ public sealed partial class ShellWindow : Window
 
     private void OnKey(object? sender, KeyEventArgs e)
     {
+        if (_loading)
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (_delivering)
         {
             return;   // a key Deliver is handing to the focused control
@@ -247,6 +264,11 @@ public sealed partial class ShellWindow : Window
 
     private void Dispatch(KeyPress key)
     {
+        if (_loading)
+        {
+            return;
+        }
+
         if (_welcome is { } welcome)
         {
             WelcomeKey(welcome, key);
@@ -330,6 +352,8 @@ public sealed partial class ShellWindow : Window
             else if (_preview is not null)
             {
                 _welcome = null;
+                _displayFolder = null;
+                _retrySelection = null;
                 Redraw();
             }
         }
@@ -422,11 +446,15 @@ public sealed partial class ShellWindow : Window
     {
         var startup = this.FindControl<StartupView>("Startup")!;
         var host = this.FindControl<ContentControl>("Preview")!;
-        host.IsVisible = _preview is not null && _welcome is null;
+        host.IsVisible = !_loading && _preview is not null && _welcome is null;
         startup.IsVisible = !host.IsVisible;
-        if (_welcome is not null)
+        if (_loading)
         {
-            startup.ShowWelcome(_source, _problem, _welcome);
+            startup.ShowLoading(_displayFolder ?? _source);
+        }
+        else if (_welcome is not null)
+        {
+            startup.ShowWelcome(_displayFolder ?? _source, _problem, _welcome);
         }
         else if (_preview is { } preview)
         {
