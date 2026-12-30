@@ -57,7 +57,8 @@ public sealed partial class StatusViewModel : ObservableObject
             IsFlat = ProfileComposer.IsFlat(yaml);
         }
 
-        Groups = [.. DisplayGroups.Order.Select(g => new GroupViewModel(g, g != DisplayGroup.Ok || _options.ShowOkExpanded, IsEditingComposition))];
+        Groups = [.. DisplayGroups.Order.Select(g => new GroupViewModel(g, g != DisplayGroup.Ok || _options.ShowOkExpanded)),
+            .. IsEditingComposition ? new[] { new GroupViewModel(DisplayGroup.Unchecked, true) } : []];
         Rows = new ReadOnlyObservableCollection<IStatusRow>(_rows);
         var entries = Preview?.Items.ToLookup(e => e.Key);
         Items = [.. workspace.Items.Select(i => new ItemViewModel(i)
@@ -294,7 +295,7 @@ public sealed partial class StatusViewModel : ObservableObject
     public string? Revision => _workspace.Revision?.ToString();
 
     /// <summary><c>checked 12s ago</c>. The view calls <see cref="RefreshClock"/> every second or so.</summary>
-    public string CheckedAgo => _workspace.Context.Fleet.CheckedAt is null ? "never checked" : $"checked {Ago(_workspace.Context.Fleet.CheckedAt)}";
+    public string CheckedAgo => (_checkedAt ?? _workspace.Context.Fleet.CheckedAt) is { } at ? $"checked {Ago(at)}" : "never checked";
 
     /// <summary>Brings the times up to date: <see cref="CheckedAgo"/>, and how long each running fix has run.</summary>
     public void RefreshClock()
@@ -399,7 +400,8 @@ public sealed partial class StatusViewModel : ObservableObject
         Filter.IsEmpty ? group.Items : [.. group.Items.Where(Filter.Matches)];
 
     /// <summary>Nothing needs fixing: no check is running, and nothing is drifted or missing.</summary>
-    public bool IsAllClear => !IsChecking && CountOf(DisplayGroup.Drifted) == 0 && CountOf(DisplayGroup.Missing) == 0;
+    public bool IsAllClear => !IsChecking && CountOf(DisplayGroup.Drifted) == 0 && CountOf(DisplayGroup.Missing) == 0 &&
+        (!IsEditingComposition || CountOf(DisplayGroup.Unchecked) == 0 && CountOf(DisplayGroup.CantCheck) == 0);
 
     /// <summary>The <c>/</c> filter; <see cref="ItemFilter.None"/> shows everything.</summary>
     public ItemFilter Filter
@@ -563,7 +565,7 @@ public sealed partial class StatusViewModel : ObservableObject
     {
         if (IsEditingComposition)
         {
-            if (ReviewChecks is { } review)
+            if (!IsChecking && ReviewChecks is { } review)
             {
                 await review(which ?? Items, which is null, ct);
             }
@@ -744,7 +746,7 @@ public sealed partial class StatusViewModel : ObservableObject
         await _workspace.SetDisabledBackendsAsync(names, ct).ConfigureAwait(false);
         if (IsEditingComposition)
         {
-            return;   // Checks in the editor require a separate review.
+            return;   // Editing switches must not start checks.
         }
         var after = _workspace.Context.DisabledBackends;
         var changed = Items.Where(i => BackendSwitches.NameFor(i.Item) is { } name && before.Contains(name) != after.Contains(name)).ToList();

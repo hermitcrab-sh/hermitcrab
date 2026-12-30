@@ -393,6 +393,15 @@ public sealed partial class Workspace
         IsEditing ? AsyncEnumerable.Empty<ItemResult>() :
         Composition is not null ? CheckProfileAsync(items, ct) : _checker.CheckAsync(items?.ToList() ?? Items, Context, ct);
 
+    public Task<IReadOnlyList<ItemResult>> CheckBuiltInsAsync(IReadOnlyList<CatalogItem> items, CancellationToken ct)
+    {
+        if (Composition is null || items.Any(item => !Items.Contains(item, ReferenceEqualityComparer.Instance)))
+        {
+            throw new InvalidOperationException("Check only items from the active configuration.");
+        }
+        return Composition.CheckBuiltInsAsync(_checker, Context, items, ct);
+    }
+
     private async IAsyncEnumerable<ItemResult> CheckProfileAsync(IEnumerable<CatalogItem>? items,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {

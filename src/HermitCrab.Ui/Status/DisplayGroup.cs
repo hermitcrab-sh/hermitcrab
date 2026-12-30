@@ -7,6 +7,7 @@ namespace HermitCrab.Ui.Status;
 /// <summary>
 /// The groups the status screen shows, in the design's fixed order. The engine has six states; the screen has
 /// five groups, because "check failed" is shown as ⊘ "can't check here" with its reason (decided 2026-10-29).
+/// A saved configuration also has an Unchecked group for declarations with no result yet.
 /// The CLI and <c>--json</c> keep the engine's six.
 /// </summary>
 public enum DisplayGroup
@@ -16,6 +17,7 @@ public enum DisplayGroup
     CantCheck,
     Manual,
     Ok,
+    Unchecked,
 }
 
 /// <summary>What the Items pane groups by (Settings, "Group status by"). Only that list: the States pane and the
@@ -54,6 +56,7 @@ public static class DisplayGroups
         DisplayGroup.Missing => "Missing",
         DisplayGroup.CantCheck => "Can't check here",
         DisplayGroup.Manual => "Manual",
+        DisplayGroup.Unchecked => "Unchecked",
         _ => "Ok",
     };
 
@@ -64,6 +67,7 @@ public static class DisplayGroups
         DisplayGroup.Missing => "missing",
         DisplayGroup.CantCheck => "can't check",
         DisplayGroup.Manual => "manual",
+        DisplayGroup.Unchecked => "unchecked",
         _ => "ok",
     };
 
@@ -74,6 +78,7 @@ public static class DisplayGroups
         DisplayGroup.Missing => "✗",
         DisplayGroup.CantCheck => "⊘",
         DisplayGroup.Manual => "☐",
+        DisplayGroup.Unchecked => "·",
         _ => "✓",
     };
 }

@@ -204,7 +204,7 @@ public sealed class MultiConverters : OneWayMultiConverter
         return group.Group switch
         {
             DisplayGroup.Drifted or DisplayGroup.Missing or null when fixable > 0 => $"F fixes all {fixable} with chezmoi apply.",
-            _ when group.Items.Any(i => i.Result is null) => "Preview only. Press R for an explicit check.",
+            _ when group.Items.Any(i => i.Result is null) => "Press R to check all items.",
             DisplayGroup.Manual => "Steps only a person can do. ␣ ticks one off on this machine.",
             DisplayGroup.CantCheck => "These can't be checked from here; each says why.",
             DisplayGroup.Ok => "These match the spec.",
@@ -220,7 +220,7 @@ public sealed class MultiConverters : OneWayMultiConverter
     /// <summary>(drifted, missing, can't check, manual, ok counts) → the tab's green ✓: nothing to fix, and
     /// something has been checked.</summary>
     public static MultiConverters AllClean { get; } = new(v =>
-        v.Count == 5 && v.All(x => x is int) && (int)v[0]! == 0 && (int)v[1]! == 0 && v.Sum(x => (int)x!) > 0);
+        v.Count == 6 && v[5] is true && v.Take(5).All(x => x is int) && v.Take(5).Sum(x => (int)x!) > 0);
 
     /// <summary>(status, row count) → the list has no row of the spec's: none at all, or only "not in setup"'s, which
     /// follow the spec's groups. The count isn't read; it re-runs this as rows come and go.</summary>

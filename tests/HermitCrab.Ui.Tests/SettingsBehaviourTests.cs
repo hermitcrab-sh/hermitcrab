@@ -67,7 +67,7 @@ public sealed class SettingsBehaviourTests
         var folder = Directory.CreateTempSubdirectory("hc-switches-");
         try
         {
-            const string yaml = "cli: [ripgrep]\n";
+            const string yaml = "cli: [{id: ripgrep, setup-check: verify-ripgrep}]\n";
             var path = Path.Combine(folder.FullName, SpecLoader.FileName);
             File.WriteAllText(path, yaml);
             var fake = new FakeTransport().WithFile(path, yaml)

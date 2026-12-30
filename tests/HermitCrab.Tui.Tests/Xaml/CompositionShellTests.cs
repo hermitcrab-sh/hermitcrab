@@ -16,16 +16,20 @@ public sealed class CompositionShellTests
 {
     private const string Spec = "/repo/hermitcrab.yaml";
 
-    internal static PreferencesService<HermitCrabPreferences> Preferences(string? folder = null)
+    internal static PreferencesService<HermitCrabPreferences> Preferences(string? folder = null, bool? check = null)
     {
         var prefs = new PreferencesService<HermitCrabPreferences>(
             folder ?? Path.Combine(Path.GetTempPath(), $"hc-unused-{Guid.NewGuid():N}"),
             HermitCrabPreferences.JsonResolver, watch: false);
         prefs.OpenExisting();
+        if (check.HasValue)
+        {
+            prefs.Current.Status.CheckOnLaunch = check.Value;
+        }
         return prefs;
     }
 
-    private static ShellWindow Window(FakeTransport fake) => new(fake, "/repo", Preferences())
+    private static ShellWindow Window(FakeTransport fake, bool check = true) => new(fake, "/repo", Preferences(check: check))
     {
         PackageSearchFactory = () => new PackageSearch([new Packages()], []),
     };
@@ -282,7 +286,7 @@ public sealed class CompositionShellTests
         try
         {
             var fake = Backends().WithFile(Spec, yaml);
-            var prefs = Preferences(folder.FullName);
+            var prefs = Preferences(folder.FullName, check: false);
             await using (var window = await XamlHost.Open(() => new ShellWindow(fake, "/repo", prefs)))
             {
                 await window.WaitFor("apps.vscode");
@@ -402,13 +406,13 @@ public sealed class CompositionShellTests
         await WaitForShell(window, s => s.Status.IsFlat, "flat status");
         await Type(",");
         await window.WaitFor("Group status by");
-        await Type("jjj");
+        await Type("jjjj");
         var general = await window.WaitFor("┌─ Spec repo ─");
         general.Find("[x]mise").Should().BeNull();
         general.Find("NAME").Should().BeNull();
         general.Find("VERSION").Should().BeNull();
         general.Find("PATH").Should().BeNull();
-        await Type("kkkkkkk");
+        await Type("kkkkkkkk");
         var top = await window.WaitFor("[x]chezmoi");
         top.Find("NAME").Should().NotBeNull();
         top.Find("┌─ chezmoi ─").Should().NotBeNull();
@@ -457,7 +461,7 @@ public sealed class CompositionShellTests
                 await WaitForShell(window, s => s.Status.Items.Count == 0, "empty status");
                 await Type(",");
                 var screen = await window.WaitFor("Group status by");
-                screen.Find("Run all checks on launch").Should().BeNull();
+                screen.Find("Check on launch").Should().NotBeNull();
                 await SelectSpecRepo(window);
                 await Enter();
                 await XamlHost.Ui(() => window.Console.Paste("/repo"));
@@ -488,7 +492,7 @@ public sealed class CompositionShellTests
     public async Task Flat_list_can_cancel_then_create_a_profile_without_groups_reopen_and_edit(string yaml)
     {
         var fake = new FakeTransport().WithFile(Spec, yaml);
-        await using (var window = await XamlHost.Open(() => Window(fake)))
+        await using (var window = await XamlHost.Open(() => Window(fake, check: false)))
         {
             var list = await window.WaitFor("apps.vscode");
             list.Find("from default").Should().BeNull();
@@ -632,7 +636,7 @@ public sealed class CompositionShellTests
     {
         const string yaml = "manual: {login: Sign in}\nwishes: {vpn: Automate VPN}\n";
         var fake = new FakeTransport().WithFile(Spec, yaml);
-        await using var window = await XamlHost.Open(() => Window(fake));
+        await using var window = await XamlHost.Open(() => Window(fake, check: false));
         await window.WaitFor("manual.login");
         await Type("t");
         var screen = await window.WaitFor("0/2 done");

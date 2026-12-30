@@ -57,6 +57,21 @@ public sealed class ProfileProvisioningTests
     }
 
     [TestMethod]
+    public async Task Built_in_checks_use_the_workspace_checker_and_refuse_commands_even_in_a_mixed_selection()
+    {
+        var runtime = await Assign("profiles: {office: {cli: [git, {id: ripgrep, setup-check: verify-ripgrep}]}}");
+        var workspace = new Workspace(runtime.Context, runtime.Items, runtime.Diagnostics, checker: new Checker([]))
+        {
+            Composition = runtime.Composition,
+        };
+        var git = runtime.Items.Single(i => i.Id == "git");
+        var results = await workspace.CheckBuiltInsAsync([git], CancellationToken.None);
+        results.Single().Summary.Should().Be("HermitCrab can't check package items yet.");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => workspace.CheckBuiltInsAsync(runtime.Items, CancellationToken.None));
+        _machine.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
     public async Task Flat_source_stages_without_shared_outputs_or_assignment_and_maps_runtime_ids()
     {
         const string yaml = """

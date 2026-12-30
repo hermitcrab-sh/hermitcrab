@@ -627,9 +627,9 @@ public sealed partial class ShellViewModel : ObservableObject, ISpecHost
             new("open.package-page", () => $"Open its package page · {s.Detail.Pages.PackagePage}", "i",
                 () => s.SelectedItem is not null && s.Detail.Item == s.SelectedItem && s.Detail.Pages.PackagePage is not null,
                 () => s.OpenPageAsync(s.Detail.Pages.PackagePage)) { Hint = "package page" },
-            new("check.selected", () => $"Check again · {s.SelectedItem?.Id}", "r",
+            new("check.selected", () => $"Check item · {s.SelectedItem?.Id}", "r",
                 () => s.SelectedItem is not null && !s.IsChecking, s.RecheckSelectedAsync),
-            new("check.all", () => "Check everything again", "R",
+            new("check.all", () => "Check all items", "R",
                 () => !s.IsChecking, () => s.CheckAsync()),
             new("view.log", () => View == ShellView.Log ? "Back to Status" : "Show the Log", "L",
                 () => true, () => Toggle(ShellView.Log)) { Hint = "log" },
@@ -658,7 +658,7 @@ public sealed partial class ShellViewModel : ObservableObject, ISpecHost
                 () => SetUpOnePassword is not null && !s.Items.Any(i => i.IsBusy), () => Do(SetUpOnePassword!)),
             new("find-counterparts", () => $"Find {Counterparts.OsName(s.Os)} packages · for {CounterpartsToFind} of another OS's packages", "E",
                 () => FindAllCounterparts is not null && CounterpartsToFind > 0, () => Do(FindAllCounterparts!)),
-            new("setup.machine", () => s.IsEditingComposition ? "Review setup for the active configuration" : $"Set up this machine · chezmoi apply for everything, {(RunsInPane ? "in a terminal pane here" : "in the terminal, then back here")}", "S",
+            new("setup.machine", () => s.IsEditingComposition ? "Set up this machine · active configuration" : $"Set up this machine · chezmoi apply for everything, {(RunsInPane ? "in a terminal pane here" : "in the terminal, then back here")}", "S",
                 () => (SetUpMachine is not null || StartReviewedSetup is not null) && !s.IsChecking && !s.Items.Any(i => i.IsBusy), ReviewSetupAsync),
             new("view.settings", () => View == ShellView.Settings ? "Back to Status" : "Settings", ",",
                 () => Settings is not null, OpenSettings) { Hint = "settings" },
@@ -706,7 +706,7 @@ public sealed partial class ShellViewModel : ObservableObject, ISpecHost
         }
         if (Status.IsEditingComposition && verb is "fix" or "dry-run" or "tick")
         {
-            Status.Message = "Use R to review checks or S to review setup for the active configuration.";
+            Status.Message = "Use r to check one item, R to check all or S to set up this machine.";
             return;
         }
 
@@ -882,6 +882,9 @@ public sealed partial class ShellViewModel : ObservableObject, ISpecHost
         {
             yield return ("a", "add");
             yield return ("c", "edit");
+            yield return ("r", "check item");
+            yield return ("R", "check all");
+            yield return ("S", "set up machine");
             if (OpenTasks is not null)
             {
                 yield return ("t", "tasks");
@@ -896,8 +899,6 @@ public sealed partial class ShellViewModel : ObservableObject, ISpecHost
             {
                 yield return ("f", "review fix");
             }
-            yield return ("R", "review checks");
-            yield return ("S", "review setup");
             yield return ("?", "keys");
             yield break;
         }
@@ -1033,11 +1034,15 @@ public sealed partial class ShellViewModel : ObservableObject, ISpecHost
     private bool _board;
 
     /// <summary>The column holding the selection: the selected item's or group's state, else the first.</summary>
-    public int BoardColumn => Status.SelectedGroup is { Group: { } g } && BoardColumns.Contains(g) ? IndexOf(g) : 0;
+    private DisplayGroup? SelectedColumn => Status.SelectedGroup?.Group is DisplayGroup.Unchecked
+        ? DisplayGroup.CantCheck : Status.SelectedGroup?.Group;
+
+    public int BoardColumn => SelectedColumn is { } g && BoardColumns.Contains(g) ? IndexOf(g) : 0;
 
     /// <summary>A column's cards: its group's items that pass the filter.</summary>
     public IReadOnlyList<ItemViewModel> Cards(DisplayGroup column) =>
-        Status.Visible(Status.Groups.First(g => g.Group == column));
+        [.. Status.Groups.Where(g => g.Group == column || column == DisplayGroup.CantCheck && g.Group == DisplayGroup.Unchecked)
+            .SelectMany(Status.Visible)];
 
     private static int IndexOf(DisplayGroup column)
     {
@@ -1055,7 +1060,7 @@ public sealed partial class ShellViewModel : ObservableObject, ISpecHost
     private void ToggleBoard()
     {
         Board = !Board;
-        if (Board && !(Status.SelectedGroup is { Group: { } g } && BoardColumns.Contains(g)))
+        if (Board && !(SelectedColumn is { } g && BoardColumns.Contains(g)))
         {
             // Ok isn't on the board: start on the first card there is.
             SelectCard(BoardColumns.FirstOrDefault(c => Cards(c).Count > 0, BoardColumns[0]), 0);
@@ -1294,7 +1299,7 @@ public sealed partial class ShellViewModel : ObservableObject, ISpecHost
             {
                 if (Status.SelectedItem is { Stage: not null } or { Kind: ItemKind.Toolchain or ItemKind.Font or ItemKind.Folder })
                 {
-                    return Say("This item requires setup. Press S to review setup for the entire active configuration.");
+                    return Say("This item requires setup. Press S to set up this machine using the active configuration.");
                 }
                 return CanReviewFix(Status.SelectedItem) ? Guard(command.Run) : Say("Check the selected item first. Only drifted or missing items can be fixed.");
             }
@@ -1323,7 +1328,7 @@ public sealed partial class ShellViewModel : ObservableObject, ISpecHost
                 "check.selected" or "check.all" when Status.IsChecking => "A check is already running.",
                 "view.board" => "The board needs at least 60 columns; widen the terminal.",
                 "setup.1password" when SetUpOnePassword is not null => "Wait for the check or fix that's running, then set up 1Password.",
-                "setup.machine" when SetUpMachine is not null => "Wait for the check or fix that's running, then set up.",
+                "setup.machine" when SetUpMachine is not null || StartReviewedSetup is not null => "Wait for the check or fix that's running, then set up.",
                 _ => $"{command.Label()} isn't available right now.",
             };
             return Task.CompletedTask;

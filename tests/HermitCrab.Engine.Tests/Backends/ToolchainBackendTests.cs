@@ -51,6 +51,16 @@ public sealed class ToolchainBackendTests
         (await new ToolchainBackend().CheckAsync([item], Context(transport))).Should().ContainSingle().Subject;
 
     [TestMethod]
+    public async Task Checking_fnm_skips_disabled_backends_when_looking_for_other_installs()
+    {
+        var machine = RecordedMac();
+        var context = Context(machine) with { DisabledBackends = new HashSet<string> { "brew", "mise" } };
+        await new ToolchainBackend().CheckAsync([Toolchain("node", ToolchainInstaller.Fnm, "24")], context);
+        machine.Calls.Should().Contain(c => c.Executable == "fnm");
+        machine.Calls.Should().NotContain(c => Path.GetFileName(c.Executable) == "brew" || Path.GetFileName(c.Executable) == "mise");
+    }
+
+    [TestMethod]
     public void Fnm_reads_the_recorded_list_without_its_shell_env()
     {
         var list = FnmList.Parse(Results.Ok(Fixture.Read("fnm/list.txt")));

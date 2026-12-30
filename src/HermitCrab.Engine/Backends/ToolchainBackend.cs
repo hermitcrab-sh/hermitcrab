@@ -209,7 +209,7 @@ public sealed class ToolchainBackend : IBackend
         var found = new List<Found>();
         var notes = new List<string>();
 
-        if (target.Os != TargetOs.Windows && (runtime.Brew.Count > 0 || runtime.Casks.Count > 0))
+        if (!machine.Context.DisabledBackends.Contains("brew") && target.Os != TargetOs.Windows && (runtime.Brew.Count > 0 || runtime.Casks.Count > 0))
         {
             var homebrew = RuntimeCatalog.Tools["homebrew"];
             foreach (var (casks, patterns) in new[] { (false, runtime.Brew), (true, runtime.Casks) }.Where(p => p.Item2.Count > 0))
@@ -232,7 +232,7 @@ public sealed class ToolchainBackend : IBackend
         // Where mise's copies really are: its .NET's install_path is a link into the one root every SDK shares, which is
         // DOTNET_ROOT when that's set, so ~/.dotnet can be mise's. Whatever lives there is mise's, not another install.
         IReadOnlyList<string> miseRoots = [];
-        if (runtime.MiseTool is { } tool)
+        if (!machine.Context.DisabledBackends.Contains("mise") && runtime.MiseTool is { } tool)
         {
             var (mise, absent) = await machine.MiseAsync().ConfigureAwait(false);
             if (!absent && mise.Failure is { } failure)

@@ -93,7 +93,7 @@ public static class Tokens
     {
         DisplayGroup.Drifted => DriftedFg,
         DisplayGroup.Missing => MissingFg,
-        DisplayGroup.CantCheck => CantCheckFg,
+        DisplayGroup.CantCheck or DisplayGroup.Unchecked => CantCheckFg,
         DisplayGroup.Manual => ManualFg,
         DisplayGroup.Ok => OkFg,
         _ => Neutral500,

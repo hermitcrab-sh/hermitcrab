@@ -39,7 +39,9 @@ between profiles. Existing `items:` files keep their original workflow.
 
 The [editor guide](docs/profile-editor.md) covers adding a profile to a list, choosing where
 to save an item, and reviewing settings pins. Opening or saving these configurations never
-assigns a profile or runs setup.
+assigns a profile or runs setup. By default, [Status](docs/profile-provisioning.md)
+checks saved, active items on launch. Checks that can run source commands or templates
+wait for approval. Use **r** to check one item, **R** to check all or **S** to set up the machine.
 
 ## How it works
 

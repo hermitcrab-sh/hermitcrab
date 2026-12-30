@@ -32,6 +32,7 @@ public sealed class TerminalWorkTests
     [TestMethod]
     [DataRow("uninstall", false, TerminalPlace.Pane)]
     [DataRow("setup", false, TerminalPlace.Pane)]
+    [DataRow("setup", true, TerminalPlace.Handoff)]
     [DataRow("fix", false, TerminalPlace.Pane)]
     [DataRow("edit", false, TerminalPlace.Handoff)]
     [DataRow("1password", false, TerminalPlace.Handoff)]
@@ -45,7 +46,7 @@ public sealed class TerminalWorkTests
     private static HandoffRequest Request(string kind) => kind switch
     {
         "uninstall" => new HandoffRequest(Uninstall: Plan, ConfirmedByPerson: true),
-        "setup" => new HandoffRequest(SetupSource: "/repo"),
+        "setup" => new HandoffRequest(SetupSource: "/repo", SetupReview: "review"),
         "fix" => new HandoffRequest(Fix: new HandoffFix("/repo", ["ripgrep"])),
         "edit" => new HandoffRequest(Edit: Edit),
         "1password" => new HandoffRequest(OnePasswordSetup: true),

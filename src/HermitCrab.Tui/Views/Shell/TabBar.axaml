@@ -46,6 +46,7 @@
               <Binding Path="Status.Groups[2].Count" />
               <Binding Path="Status.Groups[3].Count" />
               <Binding Path="Status.Groups[4].Count" />
+              <Binding Path="Status.IsAllClear" />
             </MultiBinding>
           </TextBlock.IsVisible>
         </TextBlock>

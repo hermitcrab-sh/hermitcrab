@@ -436,11 +436,13 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         var status = _prefs.Status;
         yield return GroupByRow();
+        yield return new SettingRow(SettingKind.Toggle, "General", _status.IsEditingComposition ? "Check on launch" : "Run all checks on launch",
+            _status.IsEditingComposition
+                ? "Check saved, active items when HermitCrab opens. Commands and templates wait for your approval. Off, press R to check all."
+                : "Check every item when HermitCrab opens. Off, the screen shows the last results from the fleet file until you press R.")
+        { Get = () => status.CheckOnLaunch, Set = v => status.CheckOnLaunch = v };
         if (!_status.IsEditingComposition)
         {
-            yield return new SettingRow(SettingKind.Toggle, "General", "Run all checks on launch",
-                "Check every item when HermitCrab opens. Off, the screen shows the last results from the fleet file until you press R.")
-            { Get = () => status.CheckOnLaunch, Set = v => status.CheckOnLaunch = v };
             yield return new SettingRow(SettingKind.Toggle, "General", "Confirm before Fix all",
                 "⇧A shows what chezmoi apply will do, and the dry-run diff, and waits for a yes. Off, it fixes at once.")
             { Get = () => status.ConfirmFixAll, Set = v => status.ConfirmFixAll = v };
@@ -641,7 +643,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                 : backend.Name switch
                 {
                     "winget" => "Install or update App Installer from the Microsoft Store to get WinGet.",
-                    "mise" => "mise wasn't found. Add a toolchain using mise to your configuration and review setup from Status.",
+                    "mise" => "mise wasn't found. Add a toolchain using mise to your configuration and press S in Status to set up this machine.",
                     "brew" => "Install Homebrew to check Homebrew packages.",
                     _ => $"Install {backend.Name} to check its items.",
                 };

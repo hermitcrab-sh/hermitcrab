@@ -99,9 +99,8 @@ public sealed partial class ItemViewModel(CatalogItem item) : ObservableObject, 
     [ObservableProperty]
     private bool _isSelected;
 
-    // The board's unchecked column holds declarations until an explicit check reports their state.
     public DisplayGroup? Group => Result is not null ? DisplayGroups.For(Result.State)
-        : !IsPreview ? null : Kind is ItemKind.Manual or ItemKind.Wish ? DisplayGroup.Manual : DisplayGroup.CantCheck;
+        : IsPreview ? DisplayGroup.Unchecked : null;
 
     /// <summary>A ticked manual step or wish reads ☑ (it moves to Ok); everything else uses its group's glyph.</summary>
     public string Glyph => Result is null ? "·" : IsTickable && Result?.State == ItemState.Ok ? "☑" : Group?.Glyph() ?? "·";
@@ -130,9 +129,8 @@ public sealed partial class ItemViewModel(CatalogItem item) : ObservableObject, 
 /// (<see cref="GroupBy"/>), its items sorted worst state first.</summary>
 public sealed partial class GroupViewModel : ObservableObject, IStatusRow
 {
-    public GroupViewModel(DisplayGroup group, bool isExpanded, bool preview = false)
-        : this(preview && group == DisplayGroup.CantCheck ? "Unchecked" : group.Title(),
-            preview && group == DisplayGroup.CantCheck ? "unchecked" : group.Label(), isExpanded) => Group = group;
+    public GroupViewModel(DisplayGroup group, bool isExpanded)
+        : this(group.Title(), group.Label(), isExpanded) => Group = group;
 
     public GroupViewModel(string title, string label, bool isExpanded)
     {

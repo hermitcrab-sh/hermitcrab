@@ -111,8 +111,10 @@ public sealed partial class BoardColumnView : UserControl
             _syncing = false;
         }
 
-        Frame.Title = shell.Status.IsEditingComposition && Group == DisplayGroup.CantCheck
-            ? $"· Unchecked {cards.Count}" : $"{Group.Glyph()} {Group.Title()} {cards.Count}";
+        var uncheckedCount = cards.Count(i => i.Group == DisplayGroup.Unchecked);
+        Frame.Title = uncheckedCount == 0 ? $"{Group.Glyph()} {Group.Title()} {cards.Count}"
+            : uncheckedCount == cards.Count ? $"· Unchecked {uncheckedCount}"
+            : $"⊘ {cards.Count - uncheckedCount} · Unchecked {uncheckedCount}";
         Frame.IsActive = ShellViewModel.BoardColumns[shell.BoardColumn] == Group;
 
         // The column's bulk action, on its last row.

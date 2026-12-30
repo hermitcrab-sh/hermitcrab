@@ -30,16 +30,10 @@ public sealed partial class ShellWindow
             OpenProfiles = () => OpenProfilesAsync(workspace),
             OpenTasks = status.Items.Any(i => i.Kind is ItemKind.Manual or ItemKind.Wish)
                 ? () => OpenTasksAsync(workspace) : null,
-            StartReviewedSetup = review =>
-            {
-                HandOver(new HandoffRequest(SetupSource: workspace.Context.SourceDirectory, SetupReview: review));
-                return Task.CompletedTask;
-            },
-            StartReviewedFix = (ids, review) =>
-            {
-                HandOver(new HandoffRequest(Fix: new HandoffFix(workspace.Context.SourceDirectory, ids, Review: review)));
-                return Task.CompletedTask;
-            },
+            StartReviewedSetup = review => RunSetupAsync(workspace.Context.SourceDirectory, review),
+            StartReviewedFix = (ids, review) => Work.RunAsync(
+                new HandoffRequest(Fix: new HandoffFix(workspace.Context.SourceDirectory, ids, Review: review)),
+                $"Fix {string.Join(", ", ids)}", "Checking the selected item"),
             ReloadSpec = async () =>
             {
                 await LoadAsync();
@@ -65,7 +59,8 @@ public sealed partial class ShellWindow
         shell.EditItem = item => shell.ChooseDestination(item, group =>
             EditAsync(new RepoActions(workspace) { EditGroup = group }, item));
         status.Message = lead ?? (_prefs!.LastLoadError is { } error ? $"Settings changes won't be saved. Using defaults ({error.Message})."
-            : status.Message ?? "Preview only · a add · ] Spec · R review checks");
+            : status.Message ?? (workspace.CompositionIsFresh ? "Add an item to save your configuration."
+                : "r check item · R check all · S set up machine"));
         Present(shell);
         ReopenSettings(shell);
         if (selected is not null && status.Find(selected) is { } same)
@@ -73,6 +68,10 @@ public sealed partial class ShellWindow
             status.Select(same);
         }
     }
+
+    private Task RunSetupAsync(string source, string review) =>
+        Work.RunAsync(new HandoffRequest(SetupSource: source, SetupReview: review),
+            "Set up this machine", "Preparing setup");
 
     private async Task OpenTasksAsync(Workspace workspace)
     {
