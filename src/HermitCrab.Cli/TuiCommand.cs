@@ -118,7 +118,7 @@ internal static class TuiCommand
         }
     }
 
-    public static async Task<int> RunAsync(ITransport transport, string? source, bool skipStartup, SourceDiscovery? discovery, bool freshDefault)
+    public static Task<int> RunAsync(ITransport transport, string? source, bool skipStartup, SourceDiscovery? discovery, bool freshDefault)
     {
         // What library updates say in this process (setting up or fixing here) goes to stderr, but never while the child
         // has the terminal, and each sentence once, however often the sink comes back.
@@ -133,26 +133,35 @@ internal static class TuiCommand
                 }
             }
         };
-        if (freshDefault)
-        {
-            await SetupCommand.BeforeTuiAsync(transport, prerequisitesOnly: true);
-            // Newly installed chezmoi may point somewhere other than the fallback. The child
-            // resolves and inspects it again, still implicitly so an empty source gets Welcome.
-            discovery = null;
-        }
-        else if (!skipStartup)
+        if (!skipStartup)
         {
             LibraryUpdater.Shared?.Report(stderr);
-            await SetupCommand.BeforeTuiAsync(transport, source);
+        }
+        return RunHostAsync(skipStartup, discovery, freshDefault,
+            prerequisitesOnly => SetupCommand.BeforeTuiAsync(transport, source, prerequisitesOnly),
+            initial =>
+            {
+                var terminal = TerminalModes.Save();
+                return new HandoffLoop((start, requestFile) =>
+                {
+                    var first = initial;
+                    initial = null;
+                    return RunChildAsync(start, requestFile, terminal, stderr, first);
+                }, new Handoffs(transport, waitForEnter: true), Console.Error).RunAsync(source);
+            });
+    }
+
+    internal static async Task<int> RunHostAsync(bool skipStartup, SourceDiscovery? discovery, bool freshDefault,
+        Func<bool, Task> prepare, Func<SourceDiscovery?, Task<int>> open)
+    {
+        if (freshDefault || !skipStartup)
+        {
+            await prepare(freshDefault);
         }
 
-        var terminal = TerminalModes.Save();
-        return await new HandoffLoop((start, requestFile) =>
-        {
-            var initial = discovery;
-            discovery = null;
-            return RunChildAsync(start, requestFile, terminal, stderr, initial);
-        }, new Handoffs(transport, waitForEnter: true), Console.Error).RunAsync(source);
+        // Newly installed chezmoi may point somewhere other than the fallback. The child
+        // resolves and inspects it again, still implicitly so an empty source gets Welcome.
+        return await open(freshDefault ? null : discovery);
     }
 
     /// <summary>This program again, as the TUI child, with the terminal. Run as <c>dotnet hermitcrab.dll</c>, the process

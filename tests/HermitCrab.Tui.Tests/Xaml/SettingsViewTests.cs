@@ -225,6 +225,10 @@ public sealed class SettingsViewTests
         var name = At(screen, "chezmoi    2.73.3");
         screen.Bg(name.X, name.Y).Should().Be(colors[Tokens.Accent900]);
         screen.Fg(name.X, name.Y).Should().Be(colors[Tokens.Accent100]);
+        var heading = At(screen, "NAME");
+        heading.X.Should().Be(name.X);
+        screen.Bg(heading.X, heading.Y).Should().Be(colors[Tokens.Bg], "only the backend row is selected");
+        screen.Bg(At(screen, "┌─ Backends ─").X + 1, heading.Y).Should().Be(colors[Tokens.Bg], "the padding stays unselected too");
 
         await XamlHost.Ui(() => window.Console.Type('j'));
         await window.WaitFor(_ => rig.Shell.Settings!.SelectedIndex == 1, "j to brew");

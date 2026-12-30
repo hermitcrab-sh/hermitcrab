@@ -31,6 +31,9 @@ try
     var inspect = cli.GetType("HermitCrab.Cli.TuiCommand", true)!
         .GetMethod("InspectAsync", BindingFlags.Static | BindingFlags.NonPublic)!
         .CreateDelegate<Func<ITransport, string[], bool, Task<(bool SkipStartup, bool ImplicitEditor, SourceDiscovery? Discovery, int? ExitCode, bool FreshDefault)>>>();
+    var runHost = cli.GetType("HermitCrab.Cli.TuiCommand", true)!
+        .GetMethod("RunHostAsync", BindingFlags.Static | BindingFlags.NonPublic)!
+        .CreateDelegate<Func<bool, SourceDiscovery?, bool, Func<bool, Task>, Func<SourceDiscovery?, Task<int>>, Task<int>>>();
     var prepare = cli.GetType("HermitCrab.Cli.SetupCommand", true)!
         .GetMethod("PrepareTuiAsync", BindingFlags.Static | BindingFlags.NonPublic)!
         .CreateDelegate<Func<ITransport, ISetupHost, string?, bool, Task<bool>>>();
@@ -87,27 +90,45 @@ try
         {
             throw new Exception("The empty implicit default must offer prerequisites without starting library updates.");
         }
-        var ready = await prepare(machine, host, null, start.FreshDefault);
-        if (ready != accept || host.Questions.Count != 1 || !host.Questions.Single().StartsWith("Install Homebrew and chezmoi now?")
+        async Task<int> OpenChild(SourceDiscovery? initial)
+        {
+            if (initial is not null || installed != accept || host.Questions.Count != 1)
+            {
+                throw new Exception("Host must finish the offer and invalidate stale discovery before opening the editor.");
+            }
+            var childEnv = TuiHost.ChildEnvironment(new TuiStart(null), Path.Combine(source, "child"), initial);
+            var savedEnv = childEnv.Keys.ToDictionary(key => key, Environment.GetEnvironmentVariable);
+            try
+            {
+                foreach (var (key, value) in childEnv)
+                {
+                    Environment.SetEnvironmentVariable(key, value);
+                }
+                var child = await inspect(machine, [], true);
+                if (child.FreshDefault || !child.SkipStartup || child.ExitCode is not null ||
+                    child.Discovery?.Directory != (installed ? configured : fallback))
+                {
+                    throw new Exception("The child must revalidate the actual source without repeating the offer.");
+                }
+                return 0;
+            }
+            finally
+            {
+                foreach (var (key, value) in savedEnv)
+                {
+                    Environment.SetEnvironmentVariable(key, value);
+                }
+            }
+        }
+        var code = await runHost(start.SkipStartup, start.Discovery, start.FreshDefault,
+            prerequisitesOnly => prepare(machine, host, null, prerequisitesOnly), OpenChild);
+        if (code != 0 || host.Questions.Count != 1 || !host.Questions.Single().StartsWith("Install Homebrew and chezmoi now?")
             || installers.Count != (accept ? 3 : 0) || await machine.GetPathKindAsync(fallback) != PathKind.None)
         {
             throw new Exception("Expected a single interactive offer, installers only on yes and no source creation.");
         }
 
         var actual = installed ? configured : fallback;
-        Environment.SetEnvironmentVariable(TuiHost.RequestVariable, Path.Combine(source, "child"));
-        try
-        {
-            var child = await inspect(machine, [], true);
-            if (child.FreshDefault || !child.SkipStartup || child.ExitCode is not null || child.Discovery?.Directory != actual)
-            {
-                throw new Exception("The child must revalidate the actual source without repeating the offer.");
-            }
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable(TuiHost.RequestVariable, null);
-        }
         if ((await inspect(machine, [], false)).FreshDefault || (await inspect(machine, ["--source", actual], true)).FreshDefault)
         {
             throw new Exception("No prompt in a pipe or for an explicitly chosen empty editor.");
@@ -236,6 +257,8 @@ sealed class Prompt(bool answer) : ISetupHost
     public bool HasTerminal => true;
     public string? Path { get; set; } = "/usr/bin:/bin";
     public List<string> Questions { get; } = [];
+    public bool WasAsked(string question) => question == SetupRun.AskedGitHub
+        ? throw new Exception("Fresh startup must skip GitHub onboarding.") : false;
     public void Say(string text) { }
     public string? Choose(string question, IReadOnlyList<string> choices) => throw new Exception(question);
     public bool Confirm(string question)
