@@ -196,12 +196,17 @@ internal sealed class TuiApp : Application
         ApplyLook(this);
         // Avalloy's place for an app's settings: the platform's config folder, unless HERMITCRAB_PREFS_DIR names
         // another (the test scripts use it, since that folder doesn't follow a throwaway HOME).
-        var prefs = new PreferencesService<HermitCrabPreferences>(
-            PreferencesLocation.Resolve([], HermitCrabPreferences.AppFolder, HermitCrabPreferences.DirectoryVariable),
-            HermitCrabPreferences.JsonResolver);
-        prefs.Initialize();
-        lifetime.MainWindow = new Views.Shell.ShellWindow(new LocalTransport(), TuiHost.Source, prefs, TuiHost.Lead);
+        lifetime.MainWindow = new Views.Shell.ShellWindow(new LocalTransport(), TuiHost.Source, LoadPreferences, TuiHost.Lead);
         base.OnFrameworkInitializationCompleted();
+
+        static PreferencesService<HermitCrabPreferences> LoadPreferences()
+        {
+            var prefs = new PreferencesService<HermitCrabPreferences>(
+                PreferencesLocation.Resolve([], HermitCrabPreferences.AppFolder, HermitCrabPreferences.DirectoryVariable),
+                HermitCrabPreferences.JsonResolver);
+            prefs.Initialize();
+            return prefs;
+        }
     }
 
     /// <summary>Consolonia's theme, HermitCrab's shared styles (Styles/HermitCrab.axaml) and the theme preset.</summary>

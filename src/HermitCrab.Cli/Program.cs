@@ -8,9 +8,16 @@ using HermitCrab.Ui.Settings;
 
 // On Windows, the console on UTF-8 before anything is written, and back as it was when this process ends.
 using var codePage = ConsoleCodePage.UseUtf8();
+
+// Preview reads only the requested file, even for help or invalid input. Skip normal machine startup.
+if (args is ["preview", .. var previewArgs])
+{
+    return PreviewCommand.Run(previewArgs);
+}
+
 var transport = new LocalTransport();
 
-// Library updates, before anything reads the library: for every command, and the TUI. A command says what they say on
+// Library updates, before anything reads the library: for the remaining commands and the TUI. A command reports on
 // stderr, out of the way of output a script reads. With no command, the TUI child writes it in its Log, and the TUI's
 // host only while its child isn't running (TuiCommand): a line from a check finishing late would land on top of a TUI.
 var (libraryUpdatesOn, libraryUpdatesNote) = HermitCrabPreferences.PeekLibraryUpdates();
@@ -113,6 +120,7 @@ switch (args)
                    hermitcrab debloat [--source DIR]         (review Windows apps and automatic cleanup)
                    hermitcrab 1password                       (check access or sign in without applying a repo)
                    hermitcrab status [--source DIR] [--json [--verbose]]
+                   hermitcrab preview [--source DIR] [--profile NAME] [--os windows|macos|linux]
                    hermitcrab prompt [--verbose]                (prints an audit prompt for an agent)
                    hermitcrab fix (ID... | --all) [--source DIR] [--dry-run] [--yes]
                    hermitcrab exclude (check | add | remove) FOLDER... [--backup | --search]   (macOS; Windows: --search only)
@@ -122,6 +130,7 @@ switch (args)
                    hermitcrab --version
                    hermitcrab validate [path/to/hermitcrab.yaml]
 
+            preview shows a profile from hermitcrab.yaml without changing this machine. See preview --help.
             --1password guides interactive 1Password setup before loading the repo (macOS and Windows, without --yes).
             Verbose JSON can include sensitive file diffs, check commands and output.
             status exits 0 when nothing needs fixing, 1 when something is drifted, missing or couldn't be

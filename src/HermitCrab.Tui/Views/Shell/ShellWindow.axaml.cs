@@ -27,6 +27,7 @@ using HermitCrab.Tui.Views.Status;
 using HermitCrab.Ui.Settings;
 using HermitCrab.Ui.Setup;
 using HermitCrab.Ui.Shell;
+using HermitCrab.Ui.Spec;
 using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Tui.Views.Shell;
@@ -49,7 +50,9 @@ public sealed partial class ShellWindow : Window
 {
     private readonly ITransport? _transport;
     private string? _source;
-    private readonly PreferencesService<HermitCrabPreferences>? _prefs;
+    private readonly Func<PreferencesService<HermitCrabPreferences>>? _loadPreferences;
+    private PreferencesService<HermitCrabPreferences>? _prefs;
+    private ProfilePreviewViewModel? _preview;
     private readonly DispatcherTimer _timer;
     private readonly LeakedEscapeFilter _escapes = new();
     private bool _delivering;
@@ -135,7 +138,10 @@ public sealed partial class ShellWindow : Window
         {
             _timer.Stop();
             Terminal?.Close();   // a command still running in the pane goes with the TUI
-            _prefs?.SaveNow();   // a change made in the last moment would otherwise wait on the debounce
+            if (_preview is null)
+            {
+                _prefs?.SaveNow();   // a change made in the last moment would otherwise wait on the debounce
+            }
             _prefs?.Dispose();
         };
     }
@@ -143,11 +149,17 @@ public sealed partial class ShellWindow : Window
     /// <param name="lead">What the status screen says first: how setting the machine up went, when the host started the
     /// TUI again afterwards.</param>
     public ShellWindow(ITransport transport, string? source, PreferencesService<HermitCrabPreferences> prefs, string? lead = null)
+        : this(transport, source, () => prefs, lead)
+    {
+        _prefs = prefs;
+    }
+
+    internal ShellWindow(ITransport transport, string? source, Func<PreferencesService<HermitCrabPreferences>> loadPreferences, string? lead = null)
         : this()
     {
         _transport = transport;
         _source = source;
-        _prefs = prefs;
+        _loadPreferences = loadPreferences;
         _afterLoad = lead;
     }
 
@@ -185,19 +197,32 @@ public sealed partial class ShellWindow : Window
         CloseGuide();
         CloseAddItem();
         Redraw();
-        var prefs = _prefs!.Current.Status;
         WorkspaceLoad load;
         try
         {
-            load = await Workspace.LoadAsync(_transport!, _source ?? prefs.SpecRepo);
+            // Preview never creates preferences, loads a workspace or wires up machine actions.
+            if (_source is not null && await ProfilePreviewViewModel.TryOpenAsync(_transport!, _source) is { } preview)
+            {
+                this.FindControl<ContentControl>("Preview")!.Content = new ProfilePreviewView { DataContext = preview };
+                _preview = preview;
+                Redraw();
+                return;
+            }
+
+            _prefs ??= _loadPreferences!();
+            load = await Workspace.LoadAsync(_transport!, _source ?? _prefs.Current.Status.SpecRepo);
         }
         catch (Exception ex)
         {
             // An I/O or permissions error reading the target. This runs unobserved (Opened, Retry), so without
             // this the loading screen would spin for good and r would have nothing to retry.
-            load = StartupContent.Unreadable(_source ?? prefs.SpecRepo, ex);
+            load = StartupContent.Unreadable(_source ?? _prefs?.Current.Status.SpecRepo, ex);
+            _failed = load;
+            Redraw();
+            return;
         }
 
+        var prefs = _prefs.Current.Status;
         if (load.Workspace is not { } workspace || StartupContent.IsFirstRun(load))
         {
             _failed = load;
@@ -756,6 +781,20 @@ public sealed partial class ShellWindow : Window
 
     private void Dispatch(KeyPress key)
     {
+        if (_preview is { } preview)
+        {
+            if (key.Char == 'q' || key is { Ctrl: true, Char: 'c' })
+            {
+                Close();
+            }
+            else if (!preview.HandleKey(key))
+            {
+                Deliver(key);
+            }
+
+            return;
+        }
+
         if (Terminal is { WantsKeys: true })
         {
             return;   // a key the escape filter held back before the pane opened: the pane takes its keys raw
@@ -1500,6 +1539,15 @@ public sealed partial class ShellWindow : Window
         var width = Math.Max(20, (int)ClientSize.Width);
         var height = Math.Max(8, (int)ClientSize.Height);
         var screen = this.FindControl<Grid>("Screen")!;
+        this.FindControl<ContentControl>("Preview")!.IsVisible = _preview is not null;
+        if (_preview is { } preview)
+        {
+            screen.IsVisible = false;
+            this.FindControl<StartupView>("Startup")!.IsVisible = false;
+            preview.Resize(width, height);
+            return;
+        }
+
         this.FindControl<GuideView>("Guide")!.IsVisible = _guide is not null;
         this.FindControl<AddItemView>("AddItem")!.IsVisible = _addItem is not null;
         if (_shell is { } shell)

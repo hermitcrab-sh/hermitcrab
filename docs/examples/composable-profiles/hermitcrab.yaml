@@ -1,0 +1,50 @@
+# yaml-language-server: $schema=./hermitcrab.schema.json
+groups:
+  base:
+    apps: [vscode, chrome]
+    cli: [git]
+
+  development:
+    apps: [docker]
+    cli: [ripgrep, jq]
+    toolchains:
+      node: { version: "24", via: fnm }
+      python: { version: "3.14", via: mise }
+    fonts: ["fonts/JetBrains Mono"]
+    dotfiles: [.gitconfig]
+    settings:
+      windows:
+        show-file-extensions: true
+      macos:
+        show-hidden-files: true
+
+  dotnet:
+    apps: [rider]
+    toolchains:
+      dotnet: { version: "10", via: official }
+
+  privacy:
+    settings:
+      windows:
+        advertising-id: false
+
+  work:
+    apps: [teams, slack]
+    folders:
+      documents: 'C:\Work\Documents'
+    manual:
+      vpn-login: Sign in to the company VPN
+    wishes:
+      vpn-automation: Automate VPN setup
+
+profiles:
+  personal:
+    includes: [base, development, dotnet, privacy]
+  office:
+    includes: [base, development, dotnet, privacy, work]
+    overrides:
+      toolchains:
+        node: { version: "22", via: fnm }
+  lightweight:
+    includes: [base]
+    excludes: [apps.chrome]

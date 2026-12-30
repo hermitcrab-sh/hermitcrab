@@ -84,7 +84,7 @@ public enum Overlay
 /// <para>Keys arrive on the UI thread, and the work they start resumes there (no <c>ConfigureAwait(false)</c>
 /// here), so the messages it sets afterwards are set on the UI thread too.</para>
 /// </summary>
-public sealed partial class ShellViewModel : ObservableObject
+public sealed partial class ShellViewModel : ObservableObject, ISpecHost
 {
     public const int WideColumns = 120;
     public const int NarrowColumns = 60;

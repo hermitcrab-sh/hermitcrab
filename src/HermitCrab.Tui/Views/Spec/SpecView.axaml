@@ -10,12 +10,11 @@
      it. Without profiles there are no tags and no caption: the view is as it was. -->
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:sh="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
              xmlns:sp="clr-namespace:HermitCrab.Ui.Spec;assembly=HermitCrab.Ui"
              xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
              xmlns:hs="clr-namespace:HermitCrab.Tui.Styles"
              x:Class="HermitCrab.Tui.Views.Spec.SpecView"
-             x:DataType="sh:ShellViewModel">
+             x:DataType="sp:ISpecHost">
   <UserControl.Styles>
     <!-- A group's name, above its files. -->
     <Style Selector="TextBlock.group">
@@ -77,7 +76,7 @@
       </hc:Pane.Caption>
       <DockPanel>
         <TextBlock DockPanel.Dock="Top" Margin="1,0" Classes="muted" TextTrimming="CharacterEllipsis"
-                   Text="{Binding Status.SourceDisplay}" />
+                   Text="{Binding Spec.SourceDisplay}" />
         <TextBlock Name="Legend" DockPanel.Dock="Bottom" Margin="1,0" Classes="dim" TextTrimming="CharacterEllipsis"
                    Text="✓ applies here · + new · ~ changed" />
         <TreeView Name="Tree" ItemsSource="{Binding Spec.Nodes}" SelectedItem="{Binding Spec.Selected, Mode=TwoWay}">

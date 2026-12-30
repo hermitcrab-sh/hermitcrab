@@ -37,6 +37,7 @@
     </Grid>
     <!-- Loading, the first-run welcome and the load error: before there's a shell. -->
     <vst:StartupView Name="Startup" IsVisible="False" />
+    <ContentControl Name="Preview" IsVisible="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
     <!-- What to do once there's a repo: over the status screen until it's done. -->
     <vst:GuideView Name="Guide" IsVisible="False" />
     <vst:AddItemView Name="AddItem" IsVisible="False" />
