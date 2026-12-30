@@ -87,7 +87,7 @@ public sealed partial class ShellWindow
 
         var focus = FocusManager?.GetFocusedElement();
         opened = true;
-        var setup = new ProfileSetupViewModel(transport, source, profile);
+        var setup = new ProfileSetupViewModel(transport, source, profile, () => _prefs!.Current.Status.DisabledBackends);
         host.Content = new ProfileSetupView(setup)
         {
             ClosePanel = () =>

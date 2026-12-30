@@ -1,4 +1,3 @@
-using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
@@ -20,18 +19,13 @@ public sealed partial class ShellViewModel
         item is { Stage: null, Kind: ItemKind.Package or ItemKind.Setting or ItemKind.Dotfile,
             Result.State: Engine.Status.ItemState.Missing or Engine.Status.ItemState.Drifted };
 
-    // The host reloads the source in a separate process. Don't hand it an operation
-    // that would use a disabled tool, even if the last check still says Missing.
     private bool CanApply(IEnumerable<CatalogItem> items)
     {
-        var disabled = Status.Workspace.Context.DisabledBackends;
-        var blocked = disabled.Contains(BackendSwitches.Chezmoi) ? BackendSwitches.Chezmoi
-            : items.Select(BackendSwitches.NameFor).FirstOrDefault(name => name is not null && disabled.Contains(name));
-        if (blocked is null)
+        if (StatusViewModel.ApplyBlockReason(Status.Workspace.Context.DisabledBackends, items) is not { } reason)
         {
             return true;
         }
-        Status.Message = $"Turn on {blocked} in Settings › Backends before applying changes.";
+        Status.Message = reason;
         return false;
     }
 

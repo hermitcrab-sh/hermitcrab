@@ -7,6 +7,7 @@ using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Tests;
 using HermitCrab.Engine.Transport;
 using HermitCrab.Tui.Views.Shell;
+using HermitCrab.Ui.Setup;
 
 namespace HermitCrab.Tui.Tests.Xaml;
 
@@ -57,6 +58,71 @@ public sealed class ProfileSetupViewTests
         await XamlHost.Ui(() => window.Console.Press(Key.Escape, '\u001b'));
         await window.WaitFor("Active profile unchanged · personal");
         _machine.Files.Should().BeEquivalentTo(before);
+        _machine.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Profile_panel_skips_disabled_brew_checks_and_refuses_setup_after_confirmation()
+    {
+        var yaml = Yaml.Replace("manual: {login: Personal account}", "cli: [ripgrep]", StringComparison.Ordinal);
+        ProfileGeneration.Write(ProfileGeneration.PlanEdit(_source, Yaml, yaml));
+        _machine.WithFile(_source + "/" + SpecLoader.FileName, yaml)
+            .Expect(c => c.Arguments is ["--version"], Results.Ok("1.0"));
+        var plan = await MachineAssignment.PlanAsync(_machine, _source, "personal");
+        await MachineAssignment.SaveAsync(_machine, plan, plan.Review);
+        var prefs = CompositionShellTests.Preferences(Path.Combine(_source, "prefs"));
+        await using var window = await XamlHost.Open(() => new ShellWindow(_machine, _source, prefs));
+        Task Type(char key) => XamlHost.Ui(() => window.Console.Type(key));
+        await window.WaitFor("cli.ripgrep");
+        await Type(',');
+        await window.WaitFor("[x]brew");
+        await Type('k');
+        await Type('k');
+        await Type('k');
+        await window.WaitFor("┌─ brew ─");
+        await XamlHost.Ui(() => window.Console.Press(Key.Space, ' '));
+        await window.WaitFor("[ ]brew");
+        await ((ShellWindow)window.Window).Shell!.Settings!.BackendsApplied;
+        var calls = _machine.Calls.Count;
+        await XamlHost.Ui(() => window.Console.Press(Key.Escape, '\u001b'));
+        await window.WaitFor("cli.ripgrep");
+        await Type(']');
+        await Type('P');
+        await window.WaitFor("Preview · personal");
+        await Type('a');
+        await window.WaitFor("c Check");
+        await Type('c');
+        await window.WaitFor("y Confirm");
+        await Type('y');
+        await window.WaitFor("brew is turned off");
+        var previous = await XamlHost.Ui(() => TuiHost.Requested);
+        await Type('a');
+        await window.WaitFor("y Confirm");
+        await Type('y');
+        await window.WaitFor("Turn on brew in Settings");
+        (await XamlHost.Ui(() => TuiHost.Requested)).Should().Be(previous);
+        _machine.Calls.Should().HaveCount(calls, "the disabled backend never runs");
+    }
+
+    [TestMethod]
+    public async Task Profile_setup_checks_current_switches_and_selection_before_handoff()
+    {
+        var plan = await MachineAssignment.PlanAsync(_machine, _source, "personal");
+        await MachineAssignment.SaveAsync(_machine, plan, plan.Review);
+        string[] disabled = ["brew"];
+        var model = new ProfileSetupViewModel(_machine, _source, "personal", () => disabled);
+        await model.ReviewAsync();
+        (await model.ReadyAsync()).Should().BeTrue("this profile has no brew items");
+        disabled = ["chezmoi"];
+        (await model.ReadyAsync()).Should().BeFalse();
+        model.Message.Should().Contain("Turn on chezmoi");
+        disabled = [];
+        (await model.ReadyAsync()).Should().BeTrue();
+
+        var other = await MachineAssignment.PlanAsync(_machine, _source, "office");
+        await MachineAssignment.SaveAsync(_machine, other, other.Review);
+        await Assert.ThrowsAsync<InvalidDataException>(() => model.ReadyAsync());
+        await Assert.ThrowsAsync<InvalidDataException>(() => model.CheckAsync());
         _machine.Calls.Should().BeEmpty();
     }
 
