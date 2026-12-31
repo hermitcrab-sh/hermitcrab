@@ -1,6 +1,7 @@
 using Avalonia.Input;
 using HermitCrab.Cli;
 using HermitCrab.Engine;
+using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
@@ -8,6 +9,7 @@ using HermitCrab.Engine.Tests;
 using HermitCrab.Engine.Transport;
 using HermitCrab.Tui.Host;
 using HermitCrab.Tui.Views.Shell;
+using HermitCrab.Ui.Settings;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
 
@@ -137,7 +139,7 @@ public sealed partial class CompositionStatusTests
         var profile = await ProfileProvisioning.ReviewAsync(_machine, await MachineAssignment.PlanAsync(_machine, _source));
         var runtime = await ProfileProvisioning.OpenReviewedAsync(_machine, _source, profile.Review, ["dock-autohide"]);
         var item = runtime.Items.Single(i => i.Id == "dock-autohide");
-        ExpectScript(item.Item.Apply!, () => applied = true);
+        ExpectScript(item.Item.Apply!, () => applied = true, Results.Ok("Log out to finish.\nRestart the app."));
         var calls = _machine.Calls.Count;
         using var input = new StringReader(answers);
         using var output = new StringWriter();
@@ -154,6 +156,10 @@ public sealed partial class CompositionStatusTests
             text.Should().Contain("<U+202E>").And.Contain("change-end").And.Contain("repeat the check");
         }
         applied.Should().Be(answers == "y\ny\n");
+        if (applied)
+        {
+            text.Should().Contain("Log out to finish.\nRestart the app.");
+        }
         result.Fixed.Should().Be(applied);
         declined.Should().Be(!applied);
         _machine.Calls.Should().NotContain(c => c.Executable == "/usr/bin/defaults");
@@ -223,7 +229,7 @@ public sealed partial class CompositionStatusTests
         }
     }
 
-    private void ExpectScript(string path, Action applied)
+    private void ExpectScript(string path, Action applied, CliResult? result = null)
     {
         _machine.Expect(c => c.Arguments.Contains("managed"), Results.Ok(path + "\n"))
             .Expect(c => c.Arguments.Contains("dump"), Results.Ok("""{"entryState":{},"scriptState":{}}"""))
@@ -235,8 +241,74 @@ public sealed partial class CompositionStatusTests
                     .Should().Equal(root + "/" + path);
                 c.Arguments.Last().Should().Contain("dock");
                 applied();
-                return Results.Ok();
+                return result ?? Results.Ok();
             });
+    }
+
+    [TestMethod]
+    public async Task Reviewed_cask_keeps_its_install_prompt_and_cancels_before_checking()
+    {
+        Save(SavedApps);
+        var profile = await ProfileProvisioning.ReviewAsync(_machine, await MachineAssignment.PlanAsync(_machine, _source));
+        var fix = new HandoffFix(_source, ["firefox"], profile.Review);
+        using var input = new StringReader("\n");
+        using var output = new StringWriter();
+        var declined = false;
+        var result = await FixCommand.RunForTuiAsync(_machine, fix, false, _ => Assert.Fail("No check was approved."),
+            () => declined = true, new(input, output, () => null));
+        declined.Should().BeTrue();
+        result.Fixed.Should().BeFalse();
+        output.ToString().Should().Contain("Install Firefox using Homebrew?").And.NotContain("dropbox");
+        _machine.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    [DataRow("source")]
+    [DataRow("disabled")]
+    [DataRow("failed")]
+    public async Task Setting_handoff_reports_apply_output_and_pauses_when_verification_is_blocked(string scenario)
+    {
+        await PrepareSettingsAsync(FourRows, FourRows);
+        var profile = await ProfileProvisioning.ReviewAsync(_machine, await MachineAssignment.PlanAsync(_machine, _source));
+        var runtime = await profile.LoadAsync(CancellationToken.None);
+        var item = runtime.Items.Single(i => i.Id == "dock-autohide");
+        var fix = new HandoffFix(_source, [item.Id], profile.Review);
+        var preferences = new StatusPreferences();
+        var applied = false;
+        var reported = false;
+        using var input = new StringReader("y\n\n");
+        using var output = new StringWriter();
+        const string diagnostics = "first line\n\u001b[31msecond line\u001b[0m\ntoken=private";
+        ExpectScript(item.Item.Apply!, () =>
+        {
+            applied = true;
+            if (scenario == "source")
+            {
+                Save(FourRows + "# edited during apply");
+            }
+            else
+            {
+                preferences.DisabledBackends = ["chezmoi"];
+            }
+        }, scenario == "failed" ? Results.Fail(diagnostics) : Results.Ok(diagnostics));
+
+        StatusPreferences ReadStatus()
+        {
+            if (applied)
+            {
+                output.ToString().Should().Contain("first line\nsecond line").And.NotContain("\u001b").And.NotContain("private");
+            }
+            return preferences;
+        }
+        var result = await FixCommand.RunForTuiAsync(_machine, fix, true, _ => reported = true,
+            () => Assert.Fail("The change was confirmed."), new(input, output, ReadStatus));
+        applied.Should().BeTrue();
+        reported.Should().BeFalse();
+        result.Fixed.Should().BeFalse();
+        result.Lead.Should().Contain(scenario == "failed" ? "failed and could not be verified" : "ran but could not be verified")
+            .And.Contain(scenario == "source" ? "changed" : "Turn on chezmoi");
+        output.ToString().Should().Contain(result.Lead).And.Contain("Press ↵ to go back");
+        input.ReadToEnd().Should().BeEmpty();
     }
 
     [TestMethod]
@@ -244,6 +316,7 @@ public sealed partial class CompositionStatusTests
     [DataRow("default")]
     [DataRow("no")]
     [DataRow("stale")]
+    [DataRow("off-at-start")]
     [DataRow("disabled")]
     [DataRow("drift")]
     [DataRow("already")]
@@ -293,29 +366,31 @@ public sealed partial class CompositionStatusTests
         using var output = new StringWriter();
         ReviewedFixResult? verified = null;
         var declined = false;
-        void RequireEnabled()
+        StatusPreferences SavedStatus() => new()
         {
-            if (scenario == "disabled" && answered)
-            {
-                throw new InvalidDataException("Backend turned off");
-            }
-        }
-        Task<(string Lead, bool Fixed)> Run() => SettingFixCommand.RunAsync(runtime, setting, input, output,
-            RequireEnabled, rows => verified = new(sent.Review!, rows.Single().Id, rows.Single().State, DateTimeOffset.UtcNow),
-            () => declined = true);
-        if (scenario is "stale" or "disabled")
+            DisabledBackends = scenario == "off-at-start" || scenario == "disabled" && answered ? ["chezmoi"] : [],
+        };
+        var result = await FixCommand.RunForTuiAsync(_machine, sent, false,
+            rows => verified = new(sent.Review!, rows.Single().Id, rows.Single().State, DateTimeOffset.UtcNow),
+            () => declined = true, new(input, output, SavedStatus));
+        if (scenario is "stale" or "disabled" or "off-at-start")
         {
-            await Assert.ThrowsAsync<InvalidDataException>(Run);
+            result.Fixed.Should().BeFalse();
+            result.Lead.Should().Contain(scenario == "stale" ? "changed" : "Turn on chezmoi");
             verified.Should().BeNull();
             applied.Should().BeFalse();
-            _machine.Calls.Should().NotContain(c => c.Arguments.Contains("delete"));
+            answered.Should().Be(scenario != "off-at-start");
+            _machine.Calls.Skip(calls).Should().NotContain(c => c.Arguments.Contains("delete") || c.Arguments.Contains("apply"));
+            if (scenario == "off-at-start")
+            {
+                _machine.Calls.Should().HaveCount(calls);
+            }
             return;
         }
-        var result = await Run();
         var log = output.ToString();
         if (Environment.GetEnvironmentVariable("HERMITCRAB_CAPTURE_DIR") is { Length: > 0 } dir)
         {
-            File.WriteAllText(Path.Combine(dir, $"terminal-{scenario}.txt"), log + result.Lead);
+            File.WriteAllText(Path.Combine(dir, $"terminal-{scenario}.txt"), log);
         }
         if (scenario != "already")
         {

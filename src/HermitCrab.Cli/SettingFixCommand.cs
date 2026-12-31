@@ -130,7 +130,22 @@ internal static class SettingFixCommand
             await active.RequireCurrentAsync();
             requireBackends();
             var outcome = await apply();
-            var after = await CheckAsync();
+            if (outcome.Output.Length > 0)
+            {
+                output.WriteLine(ToolText.Clean(outcome.Output));
+            }
+
+            ItemResult after;
+            try
+            {
+                after = await CheckAsync();
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+            {
+                var message = outcome.Ok ? "The setting change ran but could not be verified."
+                    : $"The setting change failed and could not be verified. {outcome.Summary}";
+                return (ToolText.Line($"{message} {ex.Message}"), false);
+            }
             onChecked([after]);
             if (!outcome.Ok)
             {

@@ -7,6 +7,7 @@ using HermitCrab.Engine.Fix;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Transport;
 using HermitCrab.Tui.Host;
+using HermitCrab.Ui.Settings;
 using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Cli;
@@ -295,13 +296,23 @@ internal static class FixCommand
         return Finish(outcome.Ok && after.All(r => r.State == ItemState.Ok), spaced: true, remind: true);
     }
 
-    /// <summary>The Enter menu's install or fix for <paramref name="fix"/>'s items, with a terminal (the TUI's terminal pane,
-    /// or the plain terminal it handed over): check them, show what chezmoi will do, apply it with the terminal, so an
-    /// installer's password prompt reaches the person rather than the fix being refused, and check them again. The menu's
-    /// <c>f</c> opens review for compositions. This process asks before applying. Wait for ↵ unless <paramref name="waitForEnter"/> is
-    /// off (the pane waits itself). Returns what the status screen says first, and whether every item is now right.</summary>
+    internal sealed record ReviewTerminal(TextReader Input, TextWriter Output, Func<StatusPreferences?> SavedStatus)
+    {
+        public void RequireBackends(Workspace workspace, string id)
+        {
+            var disabled = (SavedStatus()?.DisabledBackends ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (StatusViewModel.ApplyBlockReason(disabled, workspace.Items.Where(i => i.Id == id)) is { } reason)
+            {
+                throw new InvalidDataException(reason);
+            }
+        }
+    }
+
+    /// <summary>Check the Enter menu's selection, apply with a terminal and check again. For reviewed
+    /// compositions, this process asks before applying. For other fixes, the menu's <c>f</c> is the
+    /// go-ahead. Wait for ↵ unless the terminal pane handles the wait.</summary>
     public static async Task<(string Lead, bool Fixed)> RunForTuiAsync(ITransport transport, HandoffFix fix, bool waitForEnter,
-        Action<IReadOnlyList<ItemResult>> onChecked, Action onDeclined)
+        Action<IReadOnlyList<ItemResult>> onChecked, Action onDeclined, ReviewTerminal? terminal = null)
     {
         if (fix.Review is { } review)
         {
@@ -312,19 +323,23 @@ internal static class FixCommand
                 var setting = fix.Items is [var id] ? reviewed.Items.SingleOrDefault(i => i.Id == id && i.Kind == ItemKind.Setting) : null;
                 if (name is not null || setting is not null)
                 {
-                    if (Console.IsInputRedirected || Console.IsOutputRedirected)
+                    if (terminal is null && !Console.IsInputRedirected && !Console.IsOutputRedirected)
+                    {
+                        terminal = new(Console.In, Console.Out, TuiCommand.SavedStatus);
+                    }
+                    if (terminal is null)
                     {
                         return (name is null ? "Review and confirm this fix in a terminal." : "Review and confirm this install in a terminal.", false);
                     }
                     var result = name is not null
-                        ? await InstallCaskAsync(transport, reviewed, fix.Items.Single(), name, onChecked, onDeclined)
-                        : await SettingFixCommand.RunAsync(reviewed, setting!, Console.In, Console.Out,
-                            () => RequireBackends(reviewed, setting!.Id), onChecked, onDeclined);
-                    Console.WriteLine(result.Lead);
+                        ? await InstallCaskAsync(transport, reviewed, fix.Items.Single(), name, terminal, onChecked, onDeclined)
+                        : await SettingFixCommand.RunAsync(reviewed, setting!, terminal.Input, terminal.Output,
+                            () => terminal.RequireBackends(reviewed, setting!.Id), onChecked, onDeclined);
+                    terminal.Output.WriteLine(result.Lead);
                     if (waitForEnter)
                     {
-                        Console.Write("Press ↵ to go back to HermitCrab.");
-                        Console.ReadLine();
+                        terminal.Output.Write("Press ↵ to go back to HermitCrab.");
+                        terminal.Input.ReadLine();
                     }
                     return result;
                 }
@@ -435,23 +450,14 @@ internal static class FixCommand
         return (lead, ok);
     }
 
-    private static void RequireBackends(Workspace workspace, string id)
-    {
-        var disabled = (TuiCommand.SavedStatus()?.DisabledBackends ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (StatusViewModel.ApplyBlockReason(disabled, workspace.Items.Where(i => i.Id == id)) is { } reason)
-        {
-            throw new InvalidDataException(reason);
-        }
-    }
-
     private static async Task<(string Lead, bool Fixed)> InstallCaskAsync(ITransport transport, Workspace reviewed,
-        string id, string name, Action<IReadOnlyList<ItemResult>> onChecked, Action onDeclined)
+        string id, string name, ReviewTerminal terminal, Action<IReadOnlyList<ItemResult>> onChecked, Action onDeclined)
     {
-        RequireBackends(reviewed, id);
-        Console.WriteLine($"Install {name} using Homebrew?");
-        Console.WriteLine($"Only {name} will be checked, installed if missing, and verified.");
-        Console.Write("y Install / Enter Cancel [y/N] ");
-        if (Console.ReadLine()?.Trim() is not ("y" or "Y" or "yes"))
+        terminal.RequireBackends(reviewed, id);
+        terminal.Output.WriteLine($"Install {name} using Homebrew?");
+        terminal.Output.WriteLine($"Only {name} will be checked, installed if missing, and verified.");
+        terminal.Output.Write("y Install / Enter Cancel [y/N] ");
+        if (terminal.Input.ReadLine()?.Trim() is not ("y" or "Y" or "yes"))
         {
             onDeclined();
             return ("Cancelled. Nothing changed.", false);
@@ -464,8 +470,8 @@ internal static class FixCommand
             throw new InvalidDataException("The selected app changed. Review it again.");
         }
         var item = current.Items.Single(i => i.Id == id);
-        RequireBackends(current, id);
-        Console.WriteLine($"Checking {name}…");
+        terminal.RequireBackends(current, id);
+        terminal.Output.WriteLine($"Checking {name}…");
         var before = (await current.CheckBuiltInsAsync([item], CancellationToken.None)).Single();
         if (before.State != ItemState.Missing || before.NeedsPerson is not null)
         {
@@ -476,14 +482,14 @@ internal static class FixCommand
 
         var installed = await current.InSourceAsync(w =>
         {
-            RequireBackends(w, id);
-            Console.WriteLine($"Installing {name}…");
+            terminal.RequireBackends(w, id);
+            terminal.Output.WriteLine($"Installing {name}…");
             return w.Composition!.InstallPackagesAsync(w, [before], terminal: true);
         });
         ItemResult after;
         try
         {
-            RequireBackends(current, id);
+            terminal.RequireBackends(current, id);
             after = (await current.CheckBuiltInsAsync([item], CancellationToken.None)).Single();
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
