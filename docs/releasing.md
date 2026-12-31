@@ -142,7 +142,7 @@ release would.
 
 ## Preview builds
 
-A preview build is HermitCrab as it stands, before a release, built by the same workflow from any branch and
+A preview build is HermitCrab as it stands, before a release, built from any branch and
 published so it can be installed on a real Mac or Windows PC:
 
 ```bash
@@ -210,8 +210,8 @@ with `platforms=all` once first.
   `build-windows` succeeded and `build` succeeded or was skipped for platforms=windows: a failed or cancelled job stops
   it. It runs the asset check a release runs (`.github/scripts/check-release-assets.sh`), then
   `.github/scripts/publish-preview.sh`:
-  1. deletes any draft a failed run left (tag `preview-staging-<run>`);
-  2. stops if the preview there now comes from a later run, so a slow older run never replaces a newer one;
+  1. checks for a newer preview or recovery draft before changing anything;
+  2. deletes stale staging drafts;
   3. creates the new preview as a draft under the tag `preview-staging-<run>`, with all five assets and notes naming the
      version, branch and commit and saying it's an untested preview, and checks GitHub holds every asset, whole;
   4. points the `preview` tag at the commit built (creating it the first time);
@@ -221,8 +221,8 @@ with `platforms=all` once first.
   Until step 5 the old preview serves in full. Between 5 and 6, two API calls apart, a download is a 404, which the
   installers report as "no preview build". An install that straddles the swap gets one file of each and fails its
   checksum check, installing nothing.
-- Previews publish one at a time (the `preview` job's concurrency group, `release-preview`), whatever branch they come
-  from. A third waiting preview replaces the second, so the newest wins. That group is separate from a release's, so a
+- Previews publish one at a time (both workflows' publish group, `release-preview`), whatever branch they come
+  from. GitHub can replace a pending job with a newly queued one. That group is separate from a release's, so a
   preview never waits on a release or cancels it, and the other way round.
 
 `tests/e2e/preview-release.sh` runs the version, asset-check and publish scripts against a stub `gh` (a first preview,
@@ -245,18 +245,25 @@ A `preview` tag can't start a release: the workflow's tag trigger is `v*`, the `
 ## Apple Silicon preview
 
 In Actions, choose **Apple Silicon preview** → **Run workflow**, select the branch and run it.
-Only a manual dispatch starts this build. It smoke-tests the Apple Silicon binary on GitHub’s
-`macos-latest` runner and publishes a separate prerelease for the selected commit. Each dispatch
-gets its own `macos-arm64-preview-<run_id>` tag and version (for example, `0.2.2-preview.macos-arm64.123`).
-It leaves both `latest` and the rolling `preview` alone. If publication fails after creating the tag,
-start a new dispatch to get a fresh tag.
+Only a manual dispatch starts this build. GitHub’s `macos-latest` runner builds and smoke-tests
+only `osx-arm64`. The version still ends in `-preview.macos-arm64.<run_id>`. The publish job
+refreshes `hermitcrab-osx-arm64.tar.gz` and its SHA-256 in the rolling `preview`. The existing
+`curl -fsSL https://hermitcrab.sh/preview.sh | sh`, `--preview` and site downloads pick it up.
+The run summary links to the rolling prerelease. Previous standalone tags and stable releases stay intact.
 
-Follow the prerelease link in the run summary. Download `hermitcrab-osx-arm64.tar.gz` and `SHA256SUMS`
-into the same empty folder. In that folder, verify the archive before extracting it:
+Under the same `release-preview` lock as **Release**, it verifies and carries forward the Intel Mac
+and both Windows archives and their checksum lines unchanged. Notes retain each original builder
+across partial updates. Missing or invalid inputs stop publication. Use a full preview to seed or
+repair the set. The same checked draft swap applies, with `preview-staging-macos-arm64-<run number>`
+for recovery. Re-run the failed job if the swap was interrupted.
 
-```bash
-shasum -a 256 -c SHA256SUMS && tar -xzf hermitcrab-osx-arm64.tar.gz
-```
+Run numbers order previews only within their own workflow. Across workflows the publisher compares
+the original GitHub run creation times recorded in the notes, looking up the earlier run on the
+first transition from a legacy preview. A tie within one second stops the incoming publication.
+Dispatch again to publish a newer build. The run ID in the binary version never orders releases.
+
+On Apple Silicon, `TEST_MACOS_ARM64_PREVIEW=1 tests/e2e/preview-release.sh` also builds the real
+archive and installs it from the simulated rolling release through both Mac preview commands.
 
 ## Library updates
 

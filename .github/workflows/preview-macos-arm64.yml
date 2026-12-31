@@ -6,14 +6,12 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: macos-arm64-preview-${{ github.run_id }}
-  cancel-in-progress: false
-
 jobs:
   build:
     runs-on: macos-latest
     timeout-minutes: 30
+    outputs:
+      version: ${{ steps.build.outputs.version }}
     env:
       DOTNET_NOLOGO: 'true'
       DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
@@ -34,11 +32,13 @@ jobs:
           global-json-file: global.json
 
       - name: Build and smoke-test Native AOT
+        id: build
         shell: bash
         run: |
           base="$(dotnet msbuild "$CLI_PROJECT" -getProperty:Version)"
           version="$(.github/scripts/preview-version.sh "$base" "$GITHUB_RUN_ID")"
           version="${version%.*}.macos-arm64.$GITHUB_RUN_ID"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           dotnet publish "$CLI_PROJECT" --configuration Release --runtime osx-arm64 \
             -p:ContinuousIntegrationBuild=true "-p:Version=$version"
 
@@ -64,7 +64,7 @@ jobs:
           COPYFILE_DISABLE=1 tar -czf dist/hermitcrab-osx-arm64.tar.gz hermitcrab LICENSE
           cd dist
           [ "$(tar -tzf hermitcrab-osx-arm64.tar.gz)" = $'hermitcrab\nLICENSE' ]
-          shasum -a 256 hermitcrab-osx-arm64.tar.gz > SHA256SUMS
+          shasum -a 256 hermitcrab-osx-arm64.tar.gz > SHA256SUMS.macos
 
       - uses: actions/upload-artifact@v7
         with:
@@ -75,27 +75,46 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       contents: write
+      actions: read
+    concurrency:
+      group: release-preview
+      cancel-in-progress: false
+    env:
+      REPO: ${{ github.repository }}
+      RUN_NUMBER: ${{ github.run_number }}
+      PREVIEW_BUILD: macos-arm64
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
       - uses: actions/download-artifact@v8
         with:
           name: apple-silicon-preview
           path: dist
 
-      - name: Verify checksum and publish prerelease
-        shell: bash
+      - name: Carry Intel Mac and Windows archives over
+        id: carry
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          cd dist
-          shasum -a 256 hermitcrab-osx-arm64.tar.gz | cmp - SHA256SUMS
-          tag="macos-arm64-preview-$GITHUB_RUN_ID"
-          # Create only. An existing tag must never redirect a release to a different commit.
-          gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA"
-          url="$(gh release create "$tag" hermitcrab-osx-arm64.tar.gz SHA256SUMS \
-            --verify-tag --prerelease --latest=false --title "Apple Silicon preview $GITHUB_RUN_ID" \
-            --notes "HermitCrab for Apple Silicon only, built from $GITHUB_SHA.")"
-          echo "[Apple Silicon preview]($url)" >> "$GITHUB_STEP_SUMMARY"
+        run: .github/scripts/carry-macos-assets.sh dist
+
+      - name: Check the assets
+        run: .github/scripts/check-release-assets.sh dist
+
+      - name: Publish the preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+          REF_NAME: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CARRIED_FROM: ${{ steps.carry.outputs.from }}
+          INTEL_FROM: ${{ steps.carry.outputs.intel }}
+        run: .github/scripts/publish-preview.sh dist
+
+      - name: Link the rolling preview
+        run: echo "[Apple Silicon preview]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/preview)" >> "$GITHUB_STEP_SUMMARY"
