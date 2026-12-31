@@ -315,12 +315,16 @@ public sealed partial class ProfileProvisioning
         return SettingEntries([item]).Single();
     }
 
+    private static bool IsOverride(ProfileEntry entry) => entry.Override is not null && !entry.IsDirect;
+
+    private bool CanReadSettingDirectly(CatalogItem item, ProfileEntry entry) =>
+        !IsOverride(entry) && CanCheckOnLaunch(item);
+
     public async Task<SettingFixReview> ReviewSettingFixAsync(CatalogItem item, CancellationToken ct = default)
     {
         var entry = SettingEntry(item);
         var spec = item.Item;
-        var overridden = entry.Override is not null && !entry.IsDirect;
-        var direct = !overridden && CanCheckOnLaunch(item);
+        var direct = CanReadSettingDirectly(item, entry);
         var read = direct ? spec.PreferenceRead : null;
         var check = read is not null
             ? $"/usr/bin/defaults read {read.Domain} {read.Key}"
@@ -331,7 +335,7 @@ public sealed partial class ProfileProvisioning
             check += $"\n{sources[custom.Check]}";
         }
         var change = spec.Apply is { } apply ? $"{apply}\n{_stage.Script(apply)}" : null;
-        var known = overridden || spec.Stage.HasValue ? null : spec.BuiltInSetting;
+        var known = IsOverride(entry) || spec.Stage.HasValue ? null : spec.BuiltInSetting;
         return new(known, direct, check, change, MachineSetting.Matches(spec, _target.Os), read?.Expected);
     }
 

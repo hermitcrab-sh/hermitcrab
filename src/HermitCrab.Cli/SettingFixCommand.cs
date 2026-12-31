@@ -1,5 +1,4 @@
 using HermitCrab.Engine;
-using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Fix;
 using HermitCrab.Engine.Processes;
@@ -52,17 +51,10 @@ internal static class SettingFixCommand
         {
             var context = staged.Context;
             var active = staged.Composition!;
-            async Task<ItemResult> CheckAsync()
+            Task<ItemResult> CheckAsync()
             {
                 requireBackends();
-                if (fix.Direct)
-                {
-                    return (await staged.CheckBuiltInsAsync([item], CancellationToken.None)).Single();
-                }
-                await active.RequireCurrentAsync();
-                var results = await Checker.Default().CheckAllAsync([item], context);
-                await active.RequireCurrentAsync();
-                return results.Single();
+                return active.CheckSettingAsync(staged, item);
             }
 
             var before = await CheckAsync();
@@ -98,15 +90,10 @@ internal static class SettingFixCommand
             }
             else
             {
-                if (before.NeedsPerson is not null || item.Item.Stage.HasValue || fix.Change is null)
+                var (plan, refusal) = await active.PlanSettingFixAsync(staged, before);
+                if (plan is null)
                 {
-                    return ("Review this setting in setup.", false);
-                }
-                var fixer = new Fixer();
-                var plan = await fixer.PlanAsync([before], context);
-                if (plan.Refused.Count > 0 || plan.Actions is not [{ Items: [var target] }] || target != item)
-                {
-                    return (ToolText.Line(plan.Refused.FirstOrDefault()?.Summary ?? "Cannot isolate this setting."), false);
+                    return (refusal!, false);
                 }
                 if (fix.BuiltIn is { } known)
                 {
@@ -116,10 +103,10 @@ internal static class SettingFixCommand
                 else
                 {
                     output.WriteLine("Custom change with chezmoi");
-                    output.WriteLine(ReviewText(fix.Change));
+                    output.WriteLine(ReviewText(fix.Change!));
                     question = "Apply this script and repeat the check?";
                 }
-                apply = () => fixer.ApplyAsync(plan, context);
+                apply = () => new Fixer().ApplyAsync(plan, context);
             }
             if (!Confirm(question))
             {
