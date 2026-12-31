@@ -23,6 +23,10 @@
 #      e. any other gh error is reported as itself, not as "no preview";
 #      f. with no preview to carry from, it fails and says so.
 #
+#   5. Manual Apple Silicon refresh: invalid inputs, cross-workflow ordering, distinct
+#      recovery drafts and subsequent Windows-only and full previews. Set TEST_MACOS_ARM64_PREVIEW=1
+#      on Apple Silicon to build Native AOT and install from the simulated publication.
+#
 # Needs: bash, awk, sha256sum or shasum. Runs in a temporary folder; changes nothing else.
 # Usage: tests/e2e/preview-release.sh   (exit 0 pass, 1 fail)
 set -uo pipefail

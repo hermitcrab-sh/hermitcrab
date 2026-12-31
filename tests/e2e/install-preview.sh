@@ -3,10 +3,11 @@
 # Tests which release install/install.sh downloads for each option and HERMITCRAB_VERSION, the preview build above
 # all, without GitHub: a fake curl first on PATH serves https://github.com/hermitcrab-sh/hermitcrab/releases/... from a
 # local folder (a 404 for what isn't there, as GitHub answers) and records each URL and the protocols it was allowed.
+# It also serves the checkout's install.sh at https://hermitcrab.sh/install.sh for install/preview.sh.
 # Everything after the download (the checksum check, unpacking, installing, --version) is the installer's own. Into a
 # throwaway HOME and install folder; it changes nothing else.
 #
-#   1. HERMITCRAB_VERSION=preview: downloads from releases/download/preview, over https only, installs that build and
+#   1. install/preview.sh and HERMITCRAB_VERSION=preview: downloads from releases/download/preview, over https only, installs that build and
 #      says it's a preview and how to go back.
 #   2. No preview there: exit 1, says there's no preview build and how to install the release; nothing installed.
 #   3. A preview whose archive doesn't match SHA256SUMS (as one being replaced can): exit 1, nothing installed.
