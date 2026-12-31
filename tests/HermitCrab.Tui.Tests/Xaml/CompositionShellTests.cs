@@ -727,20 +727,24 @@ public sealed class CompositionShellTests
         await using var window = await XamlHost.Open(() => Window(fake));
         await window.WaitFor("show-hidden-files");
         await Type("]K");
-        await window.WaitFor("Review settings pins");
-        await WaitForShell(window, s => s.Question!.Details.Any(d => d.Contains("finder-appleshowallfiles", StringComparison.Ordinal)),
-            "pin details");
+        await window.WaitFor("Save setting instructions?");
+        await window.WaitFor("return to Status and press r");
+        await Type("i");
+        await window.WaitFor("finder-appleshowallfiles");
         await Escape();
         await window.WaitFor("[2] hermitcrab.yaml");
         fake.Files.Should().ContainSingle();
         await Type("K");
-        await window.WaitFor("Review settings pins");
+        await window.WaitFor("Save setting instructions?");
         await Type("y");
         await WaitForShell(window, s => s.Status.Message?.Contains("Saved settings pins", StringComparison.Ordinal) == true, "pins saved");
         fake.Files[Spec].Should().Be(yaml);
         fake.Files["/repo/hermitcrab.lock.json"].Should().Contain("finder-appleshowallfiles");
         fake.Files["/repo/.chezmoiignore"].Should().Contain("hermitcrab.lock.json");
         fake.Files.Should().HaveCount(3);
+        await Type("K");
+        await window.WaitFor("No changes needed.");
+        await WaitForShell(window, s => s.Question is { Yes: null, OnYes: null }, "nothing to accept");
         fake.Calls.Should().BeEmpty();
     }
 

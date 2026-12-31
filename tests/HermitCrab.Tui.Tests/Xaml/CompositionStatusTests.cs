@@ -91,6 +91,70 @@ public sealed class CompositionStatusTests
         await window.WaitFor(_ => XamlHost.Ui(() => shell.Status.SelectedItem?.Id == id).Result, $"selected {id}");
     }
 
+    private static string Dialog(Screen screen, string title, string name)
+    {
+        var (x, top) = screen.Find($"┌─ {title} ─")!.Value;
+        var right = screen.FindIn(top, "┐", x)!.Value;
+        var bottom = Enumerable.Range(top + 1, screen.Height - top - 1).First(y => screen.FindIn(y, "└", x) == x);
+        var box = string.Join('\n', Enumerable.Range(top, bottom - top + 1).Select(y => screen.Row(y)[x..(right + 1)]));
+        if (Environment.GetEnvironmentVariable("HERMITCRAB_CAPTURE_DIR") is { Length: > 0 } dir)
+        {
+            File.WriteAllText(Path.Combine(dir, $"settings-{name}-{screen.Width}.txt"), box + "\n");
+        }
+        return box;
+    }
+
+    [TestMethod]
+    [DataRow((ushort)160, (ushort)38)]
+    [DataRow((ushort)100, (ushort)14)]
+    public async Task Save_reviews_both_instructions_then_only_the_selected_keyboard_command(ushort columns, ushort rows)
+    {
+        const string save = "Save setting instructions?";
+        const string check = "Check keyboard repeat delay?";
+        const string yaml = SavedApps + "settings: {macos: {dock-autohide: true, keyboard-repeat-delay-standard: true}}\n";
+        const string command = "defaults read NSGlobalDomain \"InitialKeyRepeat\" 2>/dev/null | grep -qxF \"25\"";
+        await PrepareSettingsAsync(yaml, null);
+        await using var window = await XamlHost.Open(() => Open(false), columns, rows);
+        await window.WaitFor(_ => XamlHost.Ui(() => ((ShellWindow)window.Window).Shell?.Status.Find(Delay) != null).Result,
+            "settings loaded");
+        await SelectFromItemsAsync(window, Delay);
+        await KeyPress('r');
+        var first = Dialog(await window.WaitFor(save), save, "save");
+        first.Should().Contain("Dock auto-hide · On").And.Contain("Keyboard repeat delay · 1 step from Short (417 ms)")
+            .And.Contain("no commands").And.Contain("no system preferences").And.Contain("the selected check")
+            .And.Contain("y save").And.Contain("n no (default)").And.Contain("i more")
+            .And.NotContain("hermitcrab.lock.json").And.NotContain("defaults").And.NotContain(".chezmoiignore");
+        await KeyPress('i');
+        var more = Dialog(await window.WaitFor("i less"), save, "details");
+        more.Should().Contain("hermitcrab.lock.json").And.Contain(".chezmoiignore");
+        await KeyPress('i');
+        await window.WaitFor("i more");
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter));
+        await window.WaitFor(_ => XamlHost.Ui(() => ((ShellWindow)window.Window).Shell!.Overlay == Overlay.None).Result, "declined");
+        _machine.Files.Should().ContainSingle();
+        _machine.Calls.Should().BeEmpty();
+
+        await KeyPress('r');
+        await window.WaitFor(save);
+        await KeyPress('y');
+        var second = Dialog(await window.WaitFor(check), check, "check");
+        second.Should().Contain("1 step from Short (417 ms)").And.NotContain("Standard ·")
+            .And.Contain(command).And.Contain("trust").And.Contain("this session")
+            .And.Contain("y check").And.Contain("n no (default)").And.NotContain("fleet").And.NotContain("Apply")
+            .And.NotContain("defaults write").And.NotContain("dock").And.NotContain("dropbox").And.NotContain("firefox");
+        _machine.Files.Should().ContainKey(Path.Combine(_source, ProfileSettings.FileName));
+        _machine.Calls.Should().BeEmpty();
+        await XamlHost.Ui(() => window.Console.Press(Key.Escape));
+        await window.WaitFor(_ => XamlHost.Ui(() => ((ShellWindow)window.Window).Shell!.Overlay == Overlay.None).Result, "skipped");
+        _machine.Calls.Should().BeEmpty();
+        await KeyPress('R');
+        const string all = "Check all 4 items?";
+        var full = Dialog(await window.WaitFor(all), all, "all");
+        full.Should().Contain("Results are saved only if every item returns one result.");
+        full.Should().Contain("com.apple.dock").And.Contain(command).And.Contain("dropbox").And.Contain("firefox");
+        await KeyPress('n');
+    }
+
     [TestMethod]
     [DataRow(Keyboard, null, Delay)]
     [DataRow(Keyboard, Keyboard, Delay)]
@@ -118,17 +182,19 @@ public sealed class CompositionStatusTests
         await KeyPress('r');
         if (settings != pinned)
         {
-            await window.WaitFor("Review settings pins");
+            await window.WaitFor("Save setting instructions?");
             await KeyPress('n');
             await window.WaitFor("Nothing changed.");
             await KeyPress('r');
-            await window.WaitFor("Review settings pins");
+            await window.WaitFor("Save setting instructions?");
             await KeyPress('y');
         }
-        await window.WaitFor("Run check commands or templates?");
+        await window.WaitFor(id == Delay ? "Check keyboard repeat delay?" : "Check “Show hidden files”?");
         await XamlHost.Ui(() =>
         {
-            shell.Question!.Details.First().Should().Be($"Selected checks · {id.Split('.').Last()}");
+            var review = string.Join('\n', shell.Question!.Review);
+            review.Should().Contain(id == Delay ? "InitialKeyRepeat" : "AppleShowAllFiles")
+                .And.NotContain(id == Delay ? "AppleShowAllFiles" : "InitialKeyRepeat");
             status.SelectedItem!.Id.Should().Be(id);
             status.IsChecking.Should().BeFalse();
         });
@@ -140,7 +206,7 @@ public sealed class CompositionStatusTests
             await window.WaitFor(pinned is null ? "Settings pins saved. Setting checks skipped." : "Nothing changed.");
             _machine.Calls.Should().Equal(calls);
             await KeyPress('r');
-            await window.WaitFor("Run check commands or templates?");
+            await window.WaitFor("Check keyboard repeat delay?");
         }
         await KeyPress('y');
         await window.WaitFor("1 checked · Memory only");
@@ -167,9 +233,9 @@ public sealed class CompositionStatusTests
         await window.WaitFor("Unchecked (3)");
         await SelectFromItemsAsync(window, Delay);
         await KeyPress(scope);
-        await window.WaitFor("Review settings pins");
+        await window.WaitFor("Save setting instructions?");
         await KeyPress('y');
-        await window.WaitFor("Run check commands or templates?");
+        await window.WaitFor(scope == 'R' ? "Check all 3 items?" : "Check keyboard repeat delay?");
         await XamlHost.Ui(() => window.Console.Press(decline));
         await window.WaitFor("Settings pins saved. Setting checks skipped.");
 
@@ -205,10 +271,10 @@ public sealed class CompositionStatusTests
         await KeyPress('R');
         if (pinned != Both)
         {
-            await window.WaitFor("Review settings pins");
+            await window.WaitFor("Save setting instructions?");
             await KeyPress('y');
         }
-        await window.WaitFor("Run check commands or templates?");
+        await window.WaitFor("Results are saved only if every item returns one result.");
         _machine.Calls.Should().NotContain(c => c.Executable != "brew" && !c.Arguments.Contains("brew"));
         _machine.Files.Should().NotContainKey(Fleet);
         var check = new TaskCompletionSource<CliResult>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -267,7 +333,7 @@ public sealed class CompositionStatusTests
         var shell = new ShellViewModel(status, () => { });
         status.Select(status.Find(Delay)!);
         await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('r'));
-        shell.Question!.Title.Should().Be("Review settings pins");
+        shell.Question!.Title.Should().Be("Save setting instructions?");
         await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('y'));
 
         shell.Overlay.Should().Be(Overlay.None);
@@ -279,7 +345,7 @@ public sealed class CompositionStatusTests
         _machine.Files.Should().NotContainKey(Fleet);
         await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('r'));
         shell.Overlay.Should().Be(Overlay.Question);
-        shell.Question!.Title.Should().Be("Review settings pins");
+        shell.Question!.Title.Should().Be("Save setting instructions?");
     }
 
     [TestMethod]
@@ -292,11 +358,11 @@ public sealed class CompositionStatusTests
         await window.WaitFor("Press r on a setting");
         await SelectFromItemsAsync(window, Finder);
         await KeyPress('r');
-        await window.WaitFor("Review settings pins");
+        await window.WaitFor("Save setting instructions?");
         if (afterPins)
         {
             await KeyPress('y');
-            await window.WaitFor("Run check commands or templates?");
+            await window.WaitFor("Check “Show hidden files”?");
         }
         Save(Keyboard);
         await KeyPress('y');
@@ -391,16 +457,16 @@ public sealed class CompositionStatusTests
             });
         }
         await KeyPress('R');
-        await window.WaitFor("Review settings pins");
+        await window.WaitFor("Save setting instructions?");
         await KeyPress('n');
         await window.WaitFor("Missing (1)");
         _machine.Files.Should().NotContainKey(Path.Combine(_source, ProfileSettings.FileName));
         _machine.Files.GetValueOrDefault(Fleet).Should().Be(fleet);
         await SelectFromItemsAsync(window, Delay);
         await KeyPress('r');
-        await window.WaitFor("Review settings pins");
+        await window.WaitFor("Save setting instructions?");
         await KeyPress('y');
-        await window.WaitFor("Run check commands or templates?");
+        await window.WaitFor("Check keyboard repeat delay?");
         await KeyPress('n');
 
         // The old fleet snapshot no longer covers the setting. Returning from the
@@ -928,7 +994,9 @@ public sealed class CompositionStatusTests
         await XamlHost.Ui(() => shell.Shell!.Status.Select(shell.Shell.Status.Find(setting)!));
         await window.WaitFor("r to review the check command");
         await KeyPress('r');
-        await window.WaitFor("Run check commands or templates?");
+        var review = Dialog(await window.WaitFor("Check dock?"), "Check dock?", "custom");
+        review.Should().Contain("/bin/sh '.hermitcrab/settings/check.sh'").And.Contain("echo original")
+            .And.NotContain("change.sh").And.NotContain("echo apply");
         await KeyPress('y');
         await window.WaitFor("Ok (3)");
         var calls = _machine.Calls.Count;
@@ -946,7 +1014,7 @@ public sealed class CompositionStatusTests
             shell.Shell.Status.Select(item);
         });
         await KeyPress('r');
-        await window.WaitFor("Run check commands or templates?");
+        await window.WaitFor("Check dock?");
         await KeyPress('n');
         _machine.Calls.Should().HaveCount(calls);
         _machine.Files[Fleet].Should().Be(snapshot);
@@ -1111,6 +1179,94 @@ public sealed class CompositionStatusTests
     }
 
     [TestMethod]
+    public async Task Consent_shows_controls_and_following_script_lines_in_save_details_and_check_review()
+    {
+        const string yaml = """
+            settings:
+              macos:
+                dock-autohide: true
+                custom: {check: .hermitcrab/settings/check.sh, apply: .hermitcrab/settings/change.sh}
+            """;
+        Put(".hermitcrab/settings/check.sh", "#\u001b]\r\n\techo visible-after-control\r\n#\u202eend\rtail");
+        Put(".hermitcrab/settings/change.sh", "echo separate-apply");
+        await PrepareSettingsAsync(yaml, null);
+        await using var window = await XamlHost.Open(() => Open(false));
+        await window.WaitFor("Unchecked (2)");
+        await SelectFromItemsAsync(window, "settings.macos.custom");
+        await KeyPress('r');
+        await window.WaitFor("Save setting instructions?");
+        await KeyPress('i');
+        var details = Dialog(await window.WaitFor("i less"), "Save setting instructions?", "controls-save");
+        details.Should().Contain("echo separate-apply");
+        await KeyPress('y');
+        var check = Dialog(await window.WaitFor("Check custom?"), "Check custom?", "controls-check");
+        check.Should().NotContain("echo separate-apply");
+        foreach (var dialog in new[] { details, check })
+        {
+            dialog.Should().Contain("#<U+001B>]").And.Contain("    echo visible-after-control")
+                .And.Contain("#<U+202E>end<U+000D>tail").And.NotContain("<U+0009>");
+            dialog.Split("<U+000D>").Should().HaveCount(2, "only the lone carriage return needs a marker");
+        }
+        await KeyPress('n');
+        _machine.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Single_custom_check_wraps_and_scrolls_without_other_scripts_or_templates()
+    {
+        Save("""
+            settings:
+              macos:
+                dock: {check: .hermitcrab/settings/check.sh, apply: .hermitcrab/settings/change.sh}
+            dotfiles: [~/.zshrc]
+            """);
+        Put("dot_zshrc.tmpl", "unrelated template");
+        Put(".hermitcrab/settings/check.sh", "echo " + new string('x', 120) + " wrapped-end\n" +
+            string.Concat(Enumerable.Repeat("echo line\n", 6)) + "echo last-command");
+        Put(".hermitcrab/settings/change.sh", "echo unwanted");
+        await using var window = await XamlHost.Open(() => Open(false), 100, 14);
+        await window.WaitFor(_ => XamlHost.Ui(() => ((ShellWindow)window.Window).Shell?.Status.Find("settings.macos.dock") != null).Result,
+            "custom setting loaded");
+        await SelectFromItemsAsync(window, "settings.macos.dock");
+        await KeyPress('r');
+        var review = Dialog(await window.WaitFor("Check dock?"), "Check dock?", "long");
+        review.Should().Contain("wrapped-end").And.NotContain("last-command");
+        await XamlHost.Ui(() =>
+        {
+            var lines = ((ShellWindow)window.Window).Shell!.Question!.Review;
+            string.Join('\n', lines).Should().NotContain("unrelated template").And.NotContain("unwanted");
+            window.Console.Press(Key.PageDown);
+        });
+        await window.WaitFor("last-command");
+        await KeyPress('n');
+        _machine.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Checking_one_plain_dotfile_reviews_other_templates_but_no_setting_scripts()
+    {
+        const string yaml = """
+            dotfiles: [~/.gitconfig, ~/.zshrc]
+            settings: {macos: {dock: {check: .hermitcrab/settings/check.sh, apply: .hermitcrab/settings/change.sh}}}
+            """;
+        Save(yaml);
+        Put("dot_gitconfig", "plain");
+        Put("dot_zshrc.tmpl", "template body");
+        Put(".hermitcrab/settings/check.sh", "echo unrelated");
+        Put(".hermitcrab/settings/change.sh", "echo apply");
+        var status = await StatusForAsync(yaml);
+        var shell = new ShellViewModel(status, () => { });
+        await status.CheckAsync([status.Items.Single(i => i.Item.Item.Path == "~/.gitconfig")]);
+        shell.Question!.Title.Should().Be("Check ~/.gitconfig?");
+        string.Join('\n', shell.Question.Review).Should().Contain("dot_zshrc.tmpl").And.Contain("template body")
+            .And.Contain("Templates can run commands").And.NotContain("echo unrelated").And.NotContain("echo apply");
+        Put("dot_zshrc.tmpl", "changed");
+        await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('y'));
+        status.Message.Should().Contain("Review the selection again");
+        _machine.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
     public async Task Safe_checks_in_a_mixed_source_never_stage_or_run_commands_or_templates()
     {
         Save("""
@@ -1138,12 +1294,15 @@ public sealed class CompositionStatusTests
         _machine.Files.Should().NotContainKey(Fleet);
         await window.WaitFor("Unchecked (3)");
         await KeyPress('R');
-        await window.WaitFor("Run check commands or templates?");
+        var review = Dialog(await window.WaitFor("Check all 4 items?"), "Check all 4 items?", "mixed");
+        review.Should().Contain("Templates can run commands").And.Contain("dot_zshrc.tmpl")
+            .And.Contain("verify-browser").And.Contain("check.sh").And.Contain("echo sentinel")
+            .And.NotContain("start-browser").And.NotContain("change.sh");
         await KeyPress('n');
         _machine.Calls.Should().OnlyContain(c => c.Executable == "brew" || c.Executable == "/bin/sh" && c.Arguments.Contains("brew"));
         _machine.Calls.Should().ContainSingle(c => c.Arguments.Contains("bundle"));
         await KeyPress('R');
-        await window.WaitFor("Run check commands or templates?");
+        await window.WaitFor("Check all 4 items?");
         await KeyPress('y');
         await window.WaitFor("Fleet snapshot up to date");
         _machine.Calls.Should().Contain(c => c.Arguments.Any(a => a.Contains("verify-browser")));

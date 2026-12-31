@@ -1,5 +1,7 @@
+using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Tests;
+using HermitCrab.Engine.Transport;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
 
@@ -38,6 +40,30 @@ public sealed class ShellViewModelTests
     private static readonly KeyPress Enter = KeyPress.Named(KeyName.Enter);
     private static readonly KeyPress Escape = KeyPress.Named(KeyName.Escape);
     private static readonly KeyPress Tab = KeyPress.Named(KeyName.Tab);
+
+    [TestMethod]
+    public async Task Manual_setting_reviews_show_the_pinned_title_and_value_instead_of_setup_instructions()
+    {
+        const string yaml = "profiles: {work: {settings: {windows: {windows-copilot-key: Context menu, long-paths: true}}}}";
+        var repo = new FakeTransport().WithFile(Path.Combine("repo", SpecLoader.FileName), yaml);
+        var plan = await ProfileSettings.PlanAsync(repo, "repo");
+        await ProfileSettings.AcceptAsync(repo, "repo", plan.ReviewHash!);
+        var preview = ProfileComposer.Preview(yaml, "work", TargetOs.Windows);
+        var settings = await ProfileSettings.ResolveAsync(repo, "repo", yaml, preview, TargetOs.Windows);
+        var items = settings.Items.Select(item => StatusRig.Catalog(item)).ToList();
+        var manual = items.Single(item => item.Item.SetupWait);
+        var sources = new Dictionary<string, string>();
+
+        var single = ShellViewModel.CheckQuestion([manual], sources, null, false, null, () => Task.CompletedTask);
+        single.Title.Should().Be("Check “Copilot key”?");
+        single.What.Should().Be("Expected · Copilot key · Context menu");
+        string.Join('\n', single.Review).Should().Contain("BrandedKeyChoiceType").And.NotContain("In Settings");
+
+        var all = ShellViewModel.CheckQuestion(items, sources, "work", true, null, () => Task.CompletedTask);
+        all.Title.Should().Be("Check all 2 items?");
+        string.Join('\n', all.Review).Should().Contain("Copilot key · Context menu").And.NotContain("In Settings");
+        repo.Calls.Should().BeEmpty();
+    }
 
     [TestMethod]
     [DataRow(156, LayoutMode.Wide)]

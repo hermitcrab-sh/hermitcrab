@@ -238,7 +238,8 @@ public sealed class ProfileSetupViewTests
         await using var window = await XamlHost.Open(Open);
         await window.WaitFor("manual.login");
         await XamlHost.Ui(() => window.Console.Type('R'));
-        await window.WaitFor("Run check commands or templates?");
+        var review = await window.WaitFor("Profile personal · Results are saved only if every item returns one result.");
+        review.Find("verify-git").Should().NotBeNull();
         if (change == "yaml")
         {
             _machine.WithFile(_source + "/" + SpecLoader.FileName, Yaml + "\n# edited");

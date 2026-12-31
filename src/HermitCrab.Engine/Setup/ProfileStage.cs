@@ -20,6 +20,29 @@ internal sealed class ProfileStage(ITransport transport, TargetInfo target, stri
     // Built-in checks get generated package lists and plain assets only.
     internal bool HasTemplates => _assets.Keys.Any(path => path.EndsWith(".tmpl", StringComparison.OrdinalIgnoreCase));
 
+    // Only read executable assets for a requested review. Bind the displayed text to the
+    // same bytes that staging and the existing revalidation will require.
+    internal async Task<IReadOnlyDictionary<string, string>> CheckSourcesAsync(IEnumerable<string> scripts,
+        bool dotfiles, CancellationToken ct)
+    {
+        var sources = new Dictionary<string, string>(StringComparer.Ordinal);
+        var templates = _assets.Keys.Where(path => path.EndsWith(".tmpl", StringComparison.OrdinalIgnoreCase));
+        foreach (var relative in scripts.Concat(dotfiles ? templates : []).Distinct(StringComparer.Ordinal))
+        {
+            var path = await CheckedPathAsync(source, relative, ct).ConfigureAwait(false);
+            var text = await transport.ReadFileAsync(path, ct).ConfigureAwait(false);
+            if (text is null || !_assets.TryGetValue(relative, out var digest) ||
+                Digest(text) != digest && Digest("\uFEFF" + text) != digest)
+            {
+                throw new InvalidDataException($"Cannot verify {relative} as UTF-8. Review the source again.");
+            }
+            sources.Add(relative, text);
+        }
+        return sources;
+
+        static string Digest(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+    }
+
     internal ProfileStage ForBuiltIns()
     {
         var stage = new ProfileStage(transport, target, source);

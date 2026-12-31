@@ -1,10 +1,43 @@
+using System.Text;
 using HermitCrab.Engine.Setup;
+using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Tests.Setup;
 
 [TestClass]
 public sealed class ProfileStageTests
 {
+    [TestMethod]
+    public async Task Review_refuses_a_script_changed_after_its_digest_was_captured()
+    {
+        const string script = ".hermitcrab/settings/check.sh";
+        var transport = new FakeTransport().WithFile("/repo/" + script, "echo reviewed");
+        var stage = new ProfileStage(transport, transport.Target, "/repo");
+        await stage.AddAssetAsync(script, script, default);
+
+        transport.WithFile("/repo/" + script, "echo changed");
+        await Assert.ThrowsAsync<InvalidDataException>(() => stage.CheckSourcesAsync([script], false, default));
+    }
+
+    [TestMethod]
+    public async Task Review_accepts_a_UTF8_script_when_the_text_reader_consumes_the_BOM()
+    {
+        const string script = ".hermitcrab/settings/check.sh";
+        const string body = "echo café\n";
+        var transport = new LocalTransport();
+        await transport.WithTempDirectoryAsync(async root =>
+        {
+            var path = Path.Combine(root, script);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, body, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+            var stage = new ProfileStage(transport, new FakeTransport().Target, root);
+            await stage.AddAssetAsync(script, script, default);
+            var sources = await stage.CheckSourcesAsync([script], false, default);
+            sources[script].Should().Be(body);
+            return true;
+        });
+    }
+
     [TestMethod]
     public async Task Only_selected_assets_and_reviewed_scripts_enter_the_disposable_source()
     {

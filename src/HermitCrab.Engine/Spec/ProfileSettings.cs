@@ -62,7 +62,7 @@ public static partial class ProfileSettings
                     item = item with
                     {
                         Tweak = t.Id, TweakVersion = t.Version, Check = t.Check,
-                        Note = t.ByHand?.Instructions ?? t.Title,
+                        Note = t.ByHand?.Instructions ?? t.Title, Expected = t.Title,
                         SetupWait = t.ByHand is not null,
                         SetupCheck = t.ByHand is null ? null : t.Check,
                         SetupLaunch = t.ByHand is null ? null : Processes.SettingsPage.Command(t.ByHand.Page),

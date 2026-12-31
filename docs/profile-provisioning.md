@@ -12,8 +12,17 @@ Use **r** to check the selected item or **R** to check all matching items. Built
 checks run directly. Settings commands, package setup checks and dotfile checks
 that can evaluate templates wait for your approval. Unchecked items have no result.
 If a flat file has any missing settings pins, **r** on a setting or **R** opens
-the pin review first. Saving the pins opens a separate review of the check commands.
-Declining either review leaves any built-in results in place. Neither review runs setup.
+a review of all missing setting instructions, even when you selected just one.
+Press **i** to inspect definitions, scripts and the proposed changes to
+`hermitcrab.lock.json` and, if needed, `.chezmoiignore`. Saving runs no commands
+and leaves system preferences alone. **Spec → K** stops after saving.
+
+If you started with **r** or **R** in Status, pressing **y** in the save prompt
+opens a separate review of the selected checks.
+Review the commands before pressing **y** again. A dotfile check can evaluate
+templates for other files too. Only approve code you trust. Enter or Esc declines
+either prompt. Declining the check keeps saved instructions and any built-in
+results. Neither review starts setup.
 A failed check appears under **Can't check here** with its reason. Only a complete
 check with one result per runtime item updates the fleet snapshot. Partial results
 stay in memory and update the time in Status.

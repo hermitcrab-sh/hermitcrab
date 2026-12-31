@@ -47,6 +47,11 @@ public sealed record Question(string Title, string What, string? Yes, Func<Task>
 {
     public string? DeclineMessage { get; init; }
 
+    /// <summary>Consent information that must wrap in full and stay visible even with details closed.</summary>
+    public IReadOnlyList<string> Review { get; init; } = [];
+
+    public bool HasReview => Review.Count > 0;
+
     /// <summary>The exact commands a yes runs, as they'll be typed; drawn one line each, in full behind i.</summary>
     public IReadOnlyList<string> Commands { get; init; } = [];
 
