@@ -2,6 +2,13 @@
 # Fill a partial preview under the release-preview lock. Windows builds need both Macs.
 # Apple Silicon builds need Intel and both Windows archives. Keep the original builders
 # in the notes, even across alternating partial publications and draft recovery.
+#
+# Usage: carry-macos-assets.sh <dist folder>
+# Environment: REPO (owner/name), RUN_NUMBER, GH_TOKEN for gh. PREVIEW_BUILD=macos-arm64
+# selects the Apple Silicon build. Unset means Windows-only. GITHUB_OUTPUT receives
+# intel (Intel Mac origin) and from (Windows origin for Apple builds, Apple Silicon
+# origin for Windows builds). If the swap left no preview, retry from this run's own
+# preview-staging-macos-arm64-<run> or preview-staging-<run> draft, respectively.
 set -euo pipefail
 
 dist=${1:?usage: carry-macos-assets.sh <dist folder>}
@@ -13,12 +20,13 @@ windows=(hermitcrab-win-x64.zip hermitcrab-win-arm64.zip)
 if [ "${PREVIEW_BUILD:-}" = macos-arm64 ]; then
     staging="preview-staging-macos-arm64-$RUN_NUMBER"
     carry=("$intel" "${windows[@]}")
-    (cd "$dist" && sha256sum "$arm" | cmp - SHA256SUMS.macos)
-    [ ! -e "$dist/SHA256SUMS.windows" ]
+    (cd "$dist" && sha256sum "$arm" | cmp - SHA256SUMS.macos) || {
+        echo "::error::missing Apple Silicon archive or invalid SHA256SUMS.macos"; exit 1; }
+    [ ! -e "$dist/SHA256SUMS.windows" ] || { echo "::error::unexpected $dist/SHA256SUMS.windows"; exit 1; }
 else
     staging="preview-staging-$RUN_NUMBER"
     carry=("$arm" "$intel")
-    [ ! -e "$dist/SHA256SUMS.macos" ]
+    [ ! -e "$dist/SHA256SUMS.macos" ] || { echo "::error::unexpected $dist/SHA256SUMS.macos"; exit 1; }
 fi
 patterns=()
 for archive in "${carry[@]}"; do
