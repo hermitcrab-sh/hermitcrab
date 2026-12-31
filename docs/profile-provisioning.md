@@ -17,7 +17,8 @@ Press **i** to inspect definitions, scripts and the proposed changes to
 `hermitcrab.lock.json` and, if needed, `.chezmoiignore`. Saving runs no commands
 and leaves system preferences alone. **Spec → K** stops after saving.
 
-From Status, **y** to save opens a separate review of the selected checks.
+If you started with **r** or **R** in Status, pressing **y** in the save prompt
+opens a separate review of the selected checks.
 Review the commands before pressing **y** again. A dotfile check can evaluate
 templates for other files too. Only approve code you trust. Enter or Esc declines
 either prompt. Declining the check keeps saved instructions and any built-in
