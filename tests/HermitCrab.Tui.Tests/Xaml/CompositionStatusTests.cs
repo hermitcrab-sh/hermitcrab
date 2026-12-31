@@ -1187,7 +1187,7 @@ public sealed class CompositionStatusTests
                 dock-autohide: true
                 custom: {check: .hermitcrab/settings/check.sh, apply: .hermitcrab/settings/change.sh}
             """;
-        Put(".hermitcrab/settings/check.sh", "#\u001b]\necho visible-after-control\n#\u202eend");
+        Put(".hermitcrab/settings/check.sh", "#\u001b]\r\n\techo visible-after-control\r\n#\u202eend\rtail");
         Put(".hermitcrab/settings/change.sh", "echo separate-apply");
         await PrepareSettingsAsync(yaml, null);
         await using var window = await XamlHost.Open(() => Open(false));
@@ -1197,12 +1197,16 @@ public sealed class CompositionStatusTests
         await window.WaitFor("Save setting instructions?");
         await KeyPress('i');
         var details = Dialog(await window.WaitFor("i less"), "Save setting instructions?", "controls-save");
-        details.Should().Contain("#<U+001B>]").And.Contain("echo visible-after-control").And.Contain("#<U+202E>end")
-            .And.Contain("echo separate-apply");
+        details.Should().Contain("echo separate-apply");
         await KeyPress('y');
         var check = Dialog(await window.WaitFor("Check custom?"), "Check custom?", "controls-check");
-        check.Should().Contain("#<U+001B>]").And.Contain("echo visible-after-control").And.Contain("#<U+202E>end")
-            .And.NotContain("echo separate-apply");
+        check.Should().NotContain("echo separate-apply");
+        foreach (var dialog in new[] { details, check })
+        {
+            dialog.Should().Contain("#<U+001B>]").And.Contain("    echo visible-after-control")
+                .And.Contain("#<U+202E>end<U+000D>tail").And.NotContain("<U+0009>");
+            dialog.Split("<U+000D>").Should().HaveCount(2, "only the lone carriage return needs a marker");
+        }
         await KeyPress('n');
         _machine.Calls.Should().BeEmpty();
     }

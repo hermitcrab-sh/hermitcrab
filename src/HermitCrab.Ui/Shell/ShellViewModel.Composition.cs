@@ -185,9 +185,10 @@ public sealed partial class ShellViewModel
     private static string[] ReviewLines(IEnumerable<string> lines) =>
         [.. lines.SelectMany(line => ReviewText(line).Split('\n'))];
 
-    // Stripping an escape sequence can swallow later lines of a script. Show each control in place.
+    // Normalize ordinary whitespace only. Stripping an escape sequence can swallow later lines of a script.
     private static string ReviewText(string text)
     {
+        text = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\t", "    ", StringComparison.Ordinal);
         var visible = new StringBuilder(text.Length);
         foreach (var rune in text.EnumerateRunes())
         {
