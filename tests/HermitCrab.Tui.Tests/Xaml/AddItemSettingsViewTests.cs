@@ -50,6 +50,99 @@ public sealed class AddItemSettingsViewTests
     }
 
     [TestMethod]
+    [DataRow("save")]
+    [DataRow("cancel")]
+    [DataRow("switch")]
+    [DataRow("browse only")]
+    [DataRow("blank")]
+    public async Task Node_after_a_keyboard_setting_uses_its_own_id_and_note(string action)
+    {
+        const string keyboard = "keyboard-repeat-delay-standard";
+        const string delay = "Delay until repeat · 1 step from Short (417 ms)";
+        var fake = new FakeTransport().WithFile(Spec, StartupViewTests.GoodSpec);
+        await using var window = await XamlHost.Open(() => new ShellWindow(fake, "/repo", StartupViewTests.Prefs()), 120, 36);
+        var shell = (ShellWindow)window.Window;
+        Task KeyPress(Key key) => XamlHost.Ui(() => window.Console.Press(key));
+        async Task OpenNode()
+        {
+            await XamlHost.Ui(() => window.Console.Type('a'));
+            await window.WaitFor("(•) Package");
+            await KeyPress(Key.Right);
+            await window.WaitFor("(•) Node.js");
+        }
+
+        await window.WaitFor("Press R to check");
+        await OpenNode();
+        await KeyPress(Key.Right);
+        await window.WaitFor("/ settings library");
+        if (action != "blank")
+        {
+            await Search(window, "repeat 417 ms", delay);
+            if (action == "browse only")
+            {
+                await KeyPress(Key.Escape);
+                await window.WaitFor("/ settings library");
+            }
+            else
+            {
+                await KeyPress(Key.Enter);
+                await window.WaitFor(keyboard);
+                fake.Files[Spec].Should().Be(StartupViewTests.GoodSpec);
+            }
+        }
+
+        if (action is "save" or "cancel")
+        {
+            await KeyPress(action == "save" ? Key.Enter : Key.Escape);
+            await window.WaitFor(action == "save" ? $"Added {keyboard}" : "Press R to check");
+            await OpenNode();
+        }
+        else
+        {
+            if (action == "switch")
+            {
+                await KeyPress(Key.Up); // Id to Browse
+                await KeyPress(Key.Up); // Browse to Kind
+            }
+
+            await KeyPress(Key.Left);
+            await window.WaitFor("(•) Node.js");
+        }
+
+        var screen = await window.WaitFor("(•) fnm (recommended)");
+        screen.Find("node-24").Should().NotBeNull(screen.Dump());
+        screen.Find(delay).Should().BeNull();
+        var before = fake.Files[Spec];
+        if (action != "save")
+        {
+            before.Should().Be(StartupViewTests.GoodSpec);
+        }
+
+        await KeyPress(Key.Enter);
+        await window.WaitFor("Added node-24 to hermitcrab.yaml: Node.js 24 through fnm.");
+        var yaml = fake.Files[Spec];
+        var items = SpecLoader.Parse(yaml).Spec!.Items;
+        var node = items.Single(i => i.Kind == ItemKind.Toolchain);
+        (node.Id, node.Note, node.Runtime, node.Via, node.Version).Should().Be(("node-24", null, "node", ToolchainInstaller.Fnm, "24"), yaml);
+        var status = await XamlHost.Ui(() => shell.Shell!.Status);
+        status.Find("node-24")!.Kind.Should().Be(ItemKind.Toolchain);
+        status.Find("node-24")!.Note.Should().BeNull();
+        status.Find("git").Should().NotBeNull();
+        if (action == "save")
+        {
+            yaml.Should().StartWith(before.TrimEnd());
+            var setting = items.Single(i => i.Kind == ItemKind.Setting);
+            (setting.Id, setting.Tweak, setting.Note).Should().Be((keyboard, keyboard, delay));
+            status.Find(keyboard)!.Note.Should().Be(delay);
+        }
+        else
+        {
+            status.Find(keyboard).Should().BeNull();
+            items.Should().HaveCount(2);
+        }
+    }
+
+    [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
     public async Task External_disks_explains_the_only_choice_and_cancel_or_save_uses_the_confirmed_entry(bool save)

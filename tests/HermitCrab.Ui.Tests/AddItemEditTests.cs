@@ -260,6 +260,29 @@ public sealed class AddItemEditTests
     }
 
     [TestMethod]
+    public async Task Editing_a_version_preserves_even_a_custom_id_that_matches_a_library_setting()
+    {
+        const string id = "keyboard-repeat-delay-standard";
+        const string spec = """
+            items:
+              - id: keyboard-repeat-delay-standard
+                kind: toolchain
+                runtime: node
+                via: fnm
+                version: "24"
+                note: "My Node"
+            """;
+        var edit = await Open(id, spec, []);
+        (edit.Form.Id, edit.Form.Note).Should().Be((id, "My Node"));
+        edit.Form.Version = "22";
+        await edit.Form.Planning;
+        await edit.Form.AddAsync();
+
+        var item = SpecLoader.Parse(edit.File("hermitcrab.yaml")).Spec!.Items.Single();
+        (item.Id, item.Note, item.Version).Should().Be((id, "My Node", "22"));
+    }
+
+    [TestMethod]
     public async Task A_settings_check_and_note_are_its_fields_and_the_rest_of_adds_are_hidden()
     {
         var edit = await Open("dock", "items:\n  - id: dock\n    kind: setting\n    check: \"defaults read com.apple.dock autohide\"\n    apply: \".chezmoiscripts/run_onchange_dock.sh.tmpl\"\n", []);
