@@ -68,18 +68,19 @@ internal sealed class Handoffs(ITransport transport, bool waitForEnter) : IHando
         return lead;
     }
 
-    public async Task<(string Lead, ReviewedFixResult? Result)> FixAsync(HandoffFix fix)
+    public async Task<(string Lead, ReviewedFixResult? Result, bool Declined)> FixAsync(HandoffFix fix)
     {
         ReviewedFixResult? result = null;
+        var declined = false;
         var (lead, done) = await FixCommand.RunForTuiAsync(transport, fix, waitForEnter, rows =>
         {
             if (fix.Review is { } review && fix.Items is [var id] && rows is [var row] && row.Id == id)
             {
                 result = new(review, id, row.State, DateTimeOffset.UtcNow);
             }
-        });
+        }, () => declined = true);
         ExitCode = done ? 0 : 1;
-        return (lead, result);
+        return (lead, result, declined);
     }
 
     public async Task<string> SetUpOnePasswordAsync(string? source, string? profile)

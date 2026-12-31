@@ -125,6 +125,8 @@ public static class TuiHost
     public const string RequestVariable = "HERMITCRAB_TUI_REQUEST";
 
     private const string FixVariable = "HERMITCRAB_REVIEWED_FIX";
+    private const string UnverifiedVariable = "HERMITCRAB_UNVERIFIED_ITEMS";
+    internal static string[]? UnverifiedItems { get; private set; }
     private const string ChecksVariable = "HERMITCRAB_PREVIOUS_CHECKS";
     internal static ReviewedChecks? PreviousChecks { get; private set; }
 
@@ -134,6 +136,9 @@ public static class TuiHost
 
     internal static ReviewedFixResult? TakeFixResult(Func<string, string?> take) =>
         TakeJson(take(FixVariable), HandoffJsonContext.Default.ReviewedFixResult);
+
+    internal static string[]? TakeUnverifiedItems(Func<string, string?> take) =>
+        TakeJson(take(UnverifiedVariable), HandoffJsonContext.Default.StringArray);
 
     internal static ReviewedChecks? TakePreviousChecks(Func<string, string?> take) =>
         TakeJson(take(ChecksVariable), HandoffJsonContext.Default.ReviewedChecks);
@@ -174,7 +179,10 @@ public static class TuiHost
             [ErrorVariable] = discovery?.Error ?? "",
             [LeadVariable] = start.Lead ?? "",
             [FixReviewVariable] = start.FixReview ?? "",
-            [ChecksVariable] = start.PreviousChecks is { } checks ? JsonSerializer.Serialize(checks, HandoffJsonContext.Default.ReviewedChecks) : "",
+            [UnverifiedVariable] = start.UnverifiedItems is { } items ? JsonSerializer.Serialize(items, HandoffJsonContext.Default.StringArray) : "",
+            // An individual environment variable has a tighter limit than the private request file.
+            [ChecksVariable] = start.PreviousChecks is { } checks
+                ? JsonSerializer.Serialize(HandoffFile.LimitChecks(checks, 24 * 1024), HandoffJsonContext.Default.ReviewedChecks) : "",
             [FixVariable] = start.FixResult is { } result ? JsonSerializer.Serialize(result, HandoffJsonContext.Default.ReviewedFixResult) : "",
             [OfferRemoveVariable] = start.OfferRemove ?? "",
             [ShowSpecVariable] = start.ShowSpec ?? "",
@@ -206,6 +214,7 @@ public static class TuiHost
         Lead = take(LeadVariable);
         FixReview = take(FixReviewVariable);
         PreviousChecks = TakePreviousChecks(take);
+        UnverifiedItems = TakeUnverifiedItems(take);
         FixResult = TakeFixResult(take);
         var offerRemove = take(OfferRemoveVariable);
         OfferRemove = string.IsNullOrWhiteSpace(offerRemove) ? null : offerRemove;

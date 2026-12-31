@@ -35,12 +35,15 @@ public sealed class ProfileProvisioning
     public AssignmentPlan Assignment { get; }
     public IReadOnlyList<string> Details { get; }
     public string Review { get; }
+    public IReadOnlyList<string> MissingPins { get; private init; } = [];
     public bool IsFlat => Assignment.IsFlat;
     public string Source => Assignment.Source;
     public string Profile => Assignment.Selection.Profile!;
     public bool Active => Assignment.Selection.Profile == Assignment.Current.Profile &&
         Assignment.Selection.Excludes.SequenceEqual(Assignment.Current.Excludes) &&
         Assignment.Selection.Overrides == Assignment.Current.Overrides;
+
+    public IEnumerable<string> CheckFiles(ProfileEntry entry, CatalogItem item) => _stage.CheckFiles(entry, item);
 
     public bool CanCheckWithoutReview(CatalogItem item) =>
         item.Item.Check is null && item.SetupCheck is null && item.Kind switch
@@ -53,7 +56,8 @@ public sealed class ProfileProvisioning
     // The pane derives the same offer again from the reopened source. A handoff never carries consent.
     public string? SimpleCaskName(IReadOnlyList<string> ids)
     {
-        if (!IsFlat || _target.Os != TargetOs.MacOS || ids is not [var id] || string.IsNullOrEmpty(id) || id.Contains('/') ||
+        if (!IsFlat || MissingPins.Count > 0 || _target.Os != TargetOs.MacOS ||
+            ids is not [var id] || string.IsNullOrEmpty(id) || id.Contains('/') ||
             _catalog.Items.Where(i => i.Id == id).ToArray() is not [var item] || item is not
             {
                 Kind: ItemKind.Package, Native: { Subtype: "cask" } native,
@@ -82,7 +86,15 @@ public sealed class ProfileProvisioning
         return results;
     }
 
-    public static async Task<ProfileProvisioning> ReviewAsync(ITransport transport, AssignmentPlan plan, CancellationToken ct = default)
+    public static Task<ProfileProvisioning> ReviewAsync(ITransport transport, AssignmentPlan plan, CancellationToken ct = default) =>
+        ReviewAsync(transport, plan, allowPendingPins: false, ct);
+
+    /// <summary>Only built-in status checks may use a flat selection with unpinned settings omitted.</summary>
+    public static Task<ProfileProvisioning> ReviewForChecksAsync(ITransport transport, AssignmentPlan plan, CancellationToken ct) =>
+        ReviewAsync(transport, plan, allowPendingPins: true, ct);
+
+    private static async Task<ProfileProvisioning> ReviewAsync(ITransport transport, AssignmentPlan plan,
+        bool allowPendingPins, CancellationToken ct)
     {
         if (plan.Selection.Problem is not null || plan.Selection.Profile is not { } name || plan.Selection.Preview is not { } preview)
         {
@@ -90,6 +102,13 @@ public sealed class ProfileProvisioning
         }
 
         var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
+        IReadOnlyList<string> missing = allowPendingPins && plan.IsFlat
+            ? await ProfileSettings.MissingPinsAsync(transport, plan.Source, preview, target.Os, ct).ConfigureAwait(false)
+            : [];
+        if (missing.Count > 0)
+        {
+            preview = preview with { Items = [.. preview.Items.Where(i => !missing.Contains(i.Key))] };
+        }
         var shared = plan.IsFlat ? null : ProfileGeneration.Plan(plan.Source, plan.Yaml, name, target.Os);
         var local = ProfileGeneration.PlanLocal(plan.Source, plan.Yaml, preview, target.Os);
         if (local.HasErrors)
@@ -112,6 +131,10 @@ public sealed class ProfileProvisioning
         await stage.CheckFleetAsync(ct).ConfigureAwait(false);
         var catalog = ItemCatalog.Build(local.Spec, local.Sources, plan.IsFlat ? null : name, target.Os);
         var details = plan.Describe().ToList();
+        if (missing.Count > 0)
+        {
+            details.Add($"Built-in checks only · missing pins for {string.Join(", ", missing)}");
+        }
         if (localOnly)
         {
             details.Add("Using only the local selection. Shared conflicts remain unresolved.");
@@ -171,7 +194,7 @@ public sealed class ProfileProvisioning
         }
 
         stage.AddText(".chezmoiignore", "fonts\nfonts/**\nfleet/**\nhermitcrab.yaml\nhermitcrab.lock.json\n.hermitcrab\n.hermitcrab/**\n");
-        return new(transport, target, plan, stage, catalog, details);
+        return new(transport, target, plan, stage, catalog, details) { MissingPins = missing };
     }
 
     /// <summary>Reopen only the reviewed composition. Never fall through to legacy native discovery.</summary>
@@ -215,7 +238,8 @@ public sealed class ProfileProvisioning
     {
         var selection = Assignment.Selection;
         var latest = await MachineAssignment.PlanAsync(_transport, Source, Profile, selection.Excludes, selection.Overrides, ct).ConfigureAwait(false);
-        if (latest.Review != Assignment.Review || (await ReviewAsync(_transport, latest, ct).ConfigureAwait(false)).Review != Review)
+        if (latest.Review != Assignment.Review ||
+            (await ReviewAsync(_transport, latest, MissingPins.Count > 0, ct).ConfigureAwait(false)).Review != Review)
         {
             throw new InvalidDataException("Machine selection or reviewed inputs changed. Refresh the profile and check again.");
         }
@@ -248,6 +272,7 @@ public sealed class ProfileProvisioning
 
     internal async Task<T> InSourceAsync<T>(Workspace workspace, Func<Workspace, Task<T>> run, CancellationToken ct)
     {
+        RequireAllPins();
         await RequireCurrentAsync(ct).ConfigureAwait(false);
         return await _stage.RunAsync(directory =>
         {
@@ -276,6 +301,7 @@ public sealed class ProfileProvisioning
 
     internal async Task SaveFleetAsync(FleetState previous, FleetState updated, CancellationToken ct)
     {
+        RequireAllPins();
         await RequireCurrentAsync(ct).ConfigureAwait(false);
         await _stage.CheckFleetAsync(ct).ConfigureAwait(false);
         var disk = await FleetFile.LoadAsync(_transport, Source, ct).ConfigureAwait(false);
@@ -284,6 +310,14 @@ public sealed class ProfileProvisioning
             throw new IOException($"Concurrent change or invalid state in {disk.Source}. Refresh before saving.");
         }
         await FleetFile.SaveAsync(_transport, Source, updated, ct).ConfigureAwait(false);
+    }
+
+    private void RequireAllPins()
+    {
+        if (MissingPins.Count > 0)
+        {
+            throw new InvalidOperationException("Review settings pins first.");
+        }
     }
 
     // Neither can be run by the generated scripts. Keep them visible as separate work.

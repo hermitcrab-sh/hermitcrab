@@ -69,6 +69,29 @@ public sealed class HandoffTests
     }
 
     [TestMethod]
+    public void Oversized_history_preserves_the_fix_and_context_within_both_handoff_limits()
+    {
+        var checks = new ReviewedChecks("review", DateTimeOffset.UtcNow, new ItemState?[30_000])
+        {
+            Context = "target",
+            Failures = Enumerable.Range(0, 30_000).ToDictionary(i => i, _ => CheckFailureReason.Cancelled),
+        };
+        var request = new HandoffRequest(Fix: new("/src", ["firefox"], "review"), PreviousChecks: checks);
+        HandoffFile.Write(RequestFile, request);
+        new FileInfo(RequestFile).Length.Should().BeLessThanOrEqualTo(HandoffFile.MaxBytes);
+        var read = HandoffFile.Take(RequestFile).Request!;
+        read.Fix.Should().BeEquivalentTo(request.Fix);
+        read.PreviousChecks!.Failures.Should().BeNull();
+        read.PreviousChecks.States.Should().HaveCount(checks.States.Length);
+
+        var env = TuiHost.ChildEnvironment(new TuiStart("/src", PreviousChecks: read.PreviousChecks), RequestFile);
+        var carried = TuiHost.TakePreviousChecks(key => env[key])!;
+        carried.States.Should().BeEmpty();
+        carried.Context.Should().Be(checks.Context);
+        carried.Review.Should().Be(checks.Review);
+    }
+
+    [TestMethod]
     public void The_request_and_its_folder_are_this_user_s_alone()
     {
         if (OperatingSystem.IsWindows())
@@ -206,7 +229,7 @@ public sealed class HandoffTests
         }
     }
 
-    private sealed class RecordingHandoffs : IHandoffs
+    private sealed class RecordingHandoffs(string fixLead = "Fixed.", bool declined = false) : IHandoffs
     {
         public List<string> Ran { get; } = [];
 
@@ -246,10 +269,10 @@ public sealed class HandoffTests
             return Task.FromResult("mise is installed.");
         }
 
-        public Task<(string Lead, ReviewedFixResult? Result)> FixAsync(HandoffFix fix)
+        public Task<(string Lead, ReviewedFixResult? Result, bool Declined)> FixAsync(HandoffFix fix)
         {
             Ran.Add($"fix {string.Join(",", fix.Items)} from {fix.Source}" + (fix.Review is null ? "" : $" {fix.Review}"));
-            return Task.FromResult<(string, ReviewedFixResult?)>(("Fixed.", null));
+            return Task.FromResult<(string, ReviewedFixResult?, bool)>((fixLead, null, declined));
         }
 
         public Task<string> SetUpOnePasswordAsync(string? source, string? profile)
@@ -340,9 +363,25 @@ public sealed class HandoffTests
         error.Should().BeEmpty();
         var env = TuiHost.ChildEnvironment(tui.Starts.Last(), RequestFile);
         string? Take(string key) => env.Remove(key, out var value) ? value : null;
+        TuiHost.TakeUnverifiedItems(Take).Should().Equal("firefox");
+        TuiHost.TakeUnverifiedItems(Take).Should().BeNull();
         TuiHost.TakePreviousChecks(Take).Should().BeEquivalentTo(checks);
         TuiHost.TakePreviousChecks(Take).Should().BeNull();
         (request with { Fix = new("/src", ["firefox"], "different") }).IsOne.Should().BeFalse();
+    }
+
+    [TestMethod]
+    [DataRow("Cancelled. Nothing changed.")]
+    [DataRow("Nothing changed.")]
+    [DataRow("Fix incomplete for git.")]
+    public async Task Confirmed_cancellation_keeps_checks_even_when_the_pane_could_not_start(string lead)
+    {
+        var request = new HandoffRequest(Fix: new("/src", ["firefox"], "review"), PaneDidntStart: true);
+        var loop = new HandoffLoop((_, _) => Task.FromResult(0), new RecordingHandoffs(lead, declined: true), TextWriter.Null);
+        var start = await loop.HandOverAsync("/src", request);
+        start.Lead.Should().StartWith(HandoffLoop.PaneDidntStartNote);
+        start.FixDeclined.Should().BeTrue();
+        start.UnverifiedItems.Should().BeNull();
     }
 
     [TestMethod]

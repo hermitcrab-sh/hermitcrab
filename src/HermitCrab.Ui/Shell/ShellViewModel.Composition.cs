@@ -13,7 +13,7 @@ public sealed partial class ShellViewModel
     public Func<string, Task>? PreviewProfile { get; init; }
 
     public Func<string, Task>? StartReviewedSetup { get; init; }
-    public Func<IReadOnlyList<string>, string, string?, Task>? StartReviewedFix { get; init; }
+    public Func<IReadOnlyList<string>, ReviewedChecks, string?, Task>? StartReviewedFix { get; init; }
 
     private bool CanReviewFix(ItemViewModel? item) => StartReviewedFix is not null && !Status.IsChecking &&
         item is { Stage: null, Kind: ItemKind.Package or ItemKind.Setting or ItemKind.Dotfile,
@@ -48,7 +48,7 @@ public sealed partial class ShellViewModel
         var ids = matches.Select(entry => entry.Id).ToList();
         if (item.Result?.State == Engine.Status.ItemState.Missing && active.SimpleCaskName(ids) is { } name)
         {
-            await StartReviewedFix!(ids, active.Review, name);
+            await StartReviewedFix!(ids, Status.CaptureChecks(runtime), name);
             return;
         }
 
@@ -62,7 +62,7 @@ public sealed partial class ShellViewModel
             }
             if (CanApply(latest))
             {
-                await StartReviewedFix!(ids, active.Review, null);
+                await StartReviewedFix!(ids, Status.CaptureChecks(current), null);
             }
         })
         {
@@ -111,7 +111,17 @@ public sealed partial class ShellViewModel
             hash is null ? null : "save", hash is null ? null : async () =>
             {
                 await ProfileSettings.AcceptAsync(transport, source, hash);
-                Status.Message = "Saved settings pins. No checks or setup ran.";
+                Status.SetCheckHints([]);
+                try
+                {
+                    await Status.ResumeChecksAsync(CancellationToken.None);
+                    Status.Message = "Saved settings pins. No checks or setup ran. Return to Status and press r to review the check.";
+                }
+                catch (Exception ex)
+                {
+                    Status.Log.Append($"Checks paused · {ToolText.Clean(ex.Message)}");
+                    Status.Message = $"Saved settings pins. Checks paused · {ToolText.Line(ex.Message)}";
+                }
             })
         {
             ShowsDetails = true,
@@ -164,9 +174,16 @@ public sealed partial class ShellViewModel
             Status.Message = "Add an item before checking.";
             return;
         }
-        var runtime = await Status.LoadRuntimeAsync(null, ct);
+        var runtime = await Status.LoadRuntimeAsync(null, ct, forChecks: true);
         var active = runtime.Composition!;
+        Status.SetCheckHints(active.MissingPins);
+        Status.RestoreRows(runtime);
         var selected = Status.MatchingChecks(runtime, items);
+        if (active.MissingPins.Count > 0)
+        {
+            await Status.CheckSafeAsync(runtime, items, selected, false, ct);
+            return;
+        }
         if (selected.Items.Count == 0)
         {
             Status.Message = "No complete matching checks for this selection.";

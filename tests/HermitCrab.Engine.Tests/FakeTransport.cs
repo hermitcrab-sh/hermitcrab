@@ -149,6 +149,8 @@ internal sealed class FakeTransport : ITransport
     /// <summary>A write to a path this matches throws, as a full disk or a read-only file would.</summary>
     public Func<string, bool>? FailWrite { get; set; }
 
+    public Action<string, string>? FileWritten { get; set; }
+
     public async Task WriteFileAsync(string path, string contents, CancellationToken ct = default)
     {
         if (FailWrite?.Invoke(path) == true)
@@ -162,6 +164,7 @@ internal sealed class FakeTransport : ITransport
         }
 
         lock (_gate) { _files[path] = contents; }
+        FileWritten?.Invoke(path, contents);
     }
 
     public Task<string?> HashFileAsync(string path, CancellationToken ct = default)

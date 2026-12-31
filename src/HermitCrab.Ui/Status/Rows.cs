@@ -105,7 +105,11 @@ public sealed partial class ItemViewModel(CatalogItem item) : ObservableObject, 
     /// <summary>A ticked manual step or wish reads ☑ (it moves to Ok); everything else uses its group's glyph.</summary>
     public string Glyph => Result is null ? "·" : IsTickable && Result?.State == ItemState.Ok ? "☑" : Group?.Glyph() ?? "·";
 
-    public string Summary => Result?.Summary ?? (Declaration is { } entry ? ToolText.Line(entry.Value) : "Not checked yet.");
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Summary))]
+    private string? _checkHint;
+
+    public string Summary => Result?.Summary ?? CheckHint ?? (Declaration is { } entry ? ToolText.Line(entry.Value) : "Not checked yet.");
 
     public bool IsFixable => !IsPreview && Result?.State.IsFixable() == true;
 

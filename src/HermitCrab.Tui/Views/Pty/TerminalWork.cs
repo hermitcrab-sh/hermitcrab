@@ -74,7 +74,8 @@ internal sealed class TerminalWork(TerminalPane pane, Action<HandoffRequest> han
         var folder = HandoffFile.CreateFolder();
         var requestFile = Path.Combine(folder, HandoffFile.Name);
         var resultFile = Path.Combine(folder, PaneResultFile.Name);
-        HandoffFile.Write(requestFile, request);
+        // The pane returns to the live view. Only the plain-terminal fallback needs a snapshot.
+        HandoffFile.Write(requestFile, request with { PreviousChecks = null });
         var (app, args) = Command(requestFile, resultFile);
         var started = await pane.RunAsync(title, app, args, code =>
         {

@@ -61,6 +61,18 @@ public static partial class ProfileSettings
     private static string Approval(Tweak t) =>
         t.MachineSlot is not null ? "administrator" : t.ByHand is not null ? "manual" : "none";
 
+    public static async Task<IReadOnlyList<string>> MissingPinsAsync(ITransport transport, string root,
+        ProfilePreview preview, TargetOs os, CancellationToken ct)
+    {
+        var choices = preview.Items.Where(e => e.Choice is SettingChoice).ToList();
+        if (choices.Count == 0)
+        {
+            return [];
+        }
+        var pins = Read(await ReadAsync(transport, root, FileName, ct).ConfigureAwait(false));
+        return [.. choices.Where(e => !pins.ContainsKey(Key(e.Key, os, (SettingChoice)e.Choice!))).Select(e => e.Key)];
+    }
+
     /// <summary>Resolve picker metadata without creating, accepting or changing a pin.</summary>
     public static Tweak? FindTweak(ProfileEntry entry, TargetOs os, LibraryFile? library = null)
     {

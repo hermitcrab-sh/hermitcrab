@@ -278,6 +278,10 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
 
         if (item.Declaration is { } entry)
         {
+            if (item.Result is null)
+            {
+                AddIf(facts, "next", item.CheckHint);
+            }
             facts.Add(("requested", ToolText.Line(entry.Value)));
             if (workspace.Profile is not null && entry.Groups.Count > 0 && !ProfileComposer.IsFlat(workspace.CompositionYaml!))
             {
