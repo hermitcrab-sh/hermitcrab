@@ -275,6 +275,51 @@ public sealed class HandoffTests
     }
 
     [TestMethod]
+    [DataRow(true, true)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DoNotParallelize]
+    public void Child_applies_the_handoff_before_opening_the_terminal(bool openSettings, bool openSave)
+    {
+        var at = DateTimeOffset.UtcNow;
+        var start = new TuiStart("/repo", Lead: "Installed git.", OfferRemove: "ripgrep", ShowSpec: "apps.yaml",
+            OpenSettings: openSettings, OpenSave: openSave, CloneRepo: "owner/dotfiles",
+            FixResult: new("review", "git", ItemState.Ok, at), FixReview: "review",
+            PreviousChecks: new("review", at.AddSeconds(-1), [ItemState.Missing, null]));
+        var discovery = new SourceDiscovery("/discovered", null);
+        var env = TuiHost.ChildEnvironment(start, RequestFile, discovery);
+        string? Take(string key)
+        {
+            env.Remove(key, out var value).Should().BeTrue($"{key} should be read exactly once");
+            return string.IsNullOrEmpty(value) ? null : value;
+        }
+
+        try
+        {
+            TuiHost.RunChild(start.Source, TuiHost.TakeDiscovery(Take), Take, () =>
+            {
+                env.Should().BeEmpty();
+                TuiHost.Source.Should().Be(start.Source);
+                TuiHost.Discovery.Should().Be(discovery);
+                TuiHost.Lead.Should().Be(start.Lead);
+                TuiHost.OfferRemove.Should().Be(start.OfferRemove);
+                TuiHost.ShowSpec.Should().Be(start.ShowSpec);
+                TuiHost.OpenSettings.Should().Be(start.OpenSettings);
+                TuiHost.OpenSave.Should().Be(start.OpenSave);
+                TuiHost.CloneRepo.Should().Be(start.CloneRepo);
+                TuiHost.FixResult.Should().Be(start.FixResult);
+                TuiHost.FixReview.Should().Be(start.FixReview);
+                TuiHost.PreviousChecks.Should().BeEquivalentTo(start.PreviousChecks);
+                return 42;
+            }).Should().Be(42);
+        }
+        finally
+        {
+            TuiHost.RunChild(null, null, _ => null, () => 0);
+        }
+    }
+
+    [TestMethod]
     public void A_reviewed_result_survives_the_plain_terminal_restart_once()
     {
         var result = new ReviewedFixResult("review", "git", ItemState.Ok, DateTimeOffset.UtcNow);
