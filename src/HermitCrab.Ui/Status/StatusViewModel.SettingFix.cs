@@ -18,29 +18,39 @@ public sealed partial class StatusViewModel
                 throw new InvalidOperationException("The setting changed. Review the fix again.");
             }
 
-            void RequireSelection()
+            // Staging and process calls can resume on worker threads. Check the live UI before proceeding.
+            Task ValidateAsync(bool requireSelection)
             {
-                if (SelectedItem != row || Find(row.Id) != row || row.Result?.State.IsFixable() != true)
+                var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                _ui.Post(() =>
                 {
-                    throw new InvalidOperationException("The selection changed. Review the fix again.");
-                }
-            }
-
-            void RequireBackends()
-            {
-                var blocked = ApplyBlockReason(Workspace.Context.DisabledBackends, matches)
-                    ?? (savedDisabledBackends is null ? null : ApplyBlockReason(savedDisabledBackends(), matches));
-                if (blocked is { } reason)
-                {
-                    throw new InvalidOperationException(reason);
-                }
+                    try
+                    {
+                        if (requireSelection && (SelectedItem != row || Find(row.Id) != row || row.Result?.State.IsFixable() != true))
+                        {
+                            throw new InvalidOperationException("The selection changed. Review the fix again.");
+                        }
+                        var blocked = ApplyBlockReason(Workspace.Context.DisabledBackends, matches)
+                            ?? (savedDisabledBackends is null ? null : ApplyBlockReason(savedDisabledBackends(), matches));
+                        if (blocked is not null)
+                        {
+                            throw new InvalidOperationException(blocked);
+                        }
+                        done.SetResult();
+                    }
+                    catch (Exception ex)
+                    {
+                        done.SetException(ex);
+                    }
+                });
+                return done.Task;
             }
 
             row.IsBusy = true;
             try
             {
                 var (result, outcome) = await active.FixBuiltInSettingAsync(runtime, item, approved,
-                    RequireSelection, RequireBackends);
+                    () => ValidateAsync(requireSelection: true), () => ValidateAsync(requireSelection: false));
                 if (outcome is { Output.Length: > 0 })
                 {
                     Log.Append(ToolText.Clean(outcome.Output));

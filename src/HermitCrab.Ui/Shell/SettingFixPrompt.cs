@@ -53,7 +53,8 @@ public static class SettingFixPrompt
         }
         var check = new SettingSection("Review in the terminal", step);
         var effect = new SettingSection("Only if you confirm", Effect(known, "\n"));
-        var after = new SettingSection("After the change", "HermitCrab checks again. Undo restores the first saved value.");
+        var after = new SettingSection("After the change", "HermitCrab checks again." +
+            (known.Undo is not null || fix.Administrator ? " Undo restores the first saved value." : ""));
         return new Question(SettingDescription(known.Title, " → "), effect.Text, "review", next)
         {
             Setting = new([check, effect], [check, effect, after], TechnicalReview(fix)),

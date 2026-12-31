@@ -84,9 +84,18 @@ public sealed partial class CompositionStatusTests
     public async Task Repeated_keys_cannot_start_another_fix_and_backend_changes_stop_the_write(bool disabled)
     {
         await PrepareSettingsAsync(FourRows, FourRows);
-        var status = await StatusForAsync(FourRows);
+        var editor = await Workspace.LoadForEditingAsync(_machine, _source, FourRows, null);
+        var dispatcher = await XamlHost.Ui(() => new AvaloniaDispatcher());
+        var status = new StatusViewModel(editor.Workspace!, dispatcher, TimeProvider.System);
         var saved = new HashSet<string>();
-        var shell = new ShellViewModel(status, () => { }) { SavedDisabledBackends = () => saved };
+        var shell = new ShellViewModel(status, () => { })
+        {
+            SavedDisabledBackends = () =>
+            {
+                Avalonia.Threading.Dispatcher.UIThread.VerifyAccess();
+                return saved;
+            },
+        };
         await status.OpenCompositionAsync(true, null, CancellationToken.None);
         status.Select(status.Find(Dock)!);
         var read = new TaskCompletionSource<CliResult>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -443,7 +452,8 @@ public sealed partial class CompositionStatusTests
         review.Automatic.Should().BeTrue();
         review.Direct.Should().BeFalse();
         var calls = _machine.Calls.Count;
-        var (result, outcome) = await profile.FixBuiltInSettingAsync(runtime, item, review, () => { }, () => { });
+        var (result, outcome) = await profile.FixBuiltInSettingAsync(runtime, item, review,
+            () => Task.CompletedTask, () => Task.CompletedTask);
         outcome!.Ok.Should().BeTrue(outcome.Summary);
         result.State.Should().Be(ItemState.Ok);
         writes.Should().Be(1);
