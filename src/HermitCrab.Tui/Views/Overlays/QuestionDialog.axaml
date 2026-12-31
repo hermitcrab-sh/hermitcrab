@@ -18,7 +18,7 @@
   <Popup Name="Popup" Placement="AnchorAndGravity" PlacementAnchor="TopLeft" PlacementGravity="BottomRight"
          IsLightDismissEnabled="False">
     <hc:Pane IsActive="True" Title="{Binding Question.Title}" Background="{DynamicResource Hc.Surface}">
-      <Grid Margin="1,0" RowDefinitions="*,1">
+      <Grid Margin="1,0" RowDefinitions="*,Auto">
         <ScrollViewer Name="Body" Grid.Row="0" Classes="pane" Theme="{DynamicResource HcPaneScroller}">
           <StackPanel>
             <ItemsControl ItemsSource="{Binding Sections}" IsVisible="{Binding IsSetting}">
@@ -57,7 +57,7 @@
             </ItemsControl>
           </StackPanel>
         </ScrollViewer>
-        <StackPanel Grid.Row="1" Orientation="Horizontal">
+        <WrapPanel Grid.Row="1" Height="{Binding AnswerHeight}">
           <Button Name="Yes" Classes="answer" Command="{Binding Yes}"
                   IsVisible="{Binding Question.Yes, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
             <StackPanel Orientation="Horizontal">
@@ -90,7 +90,7 @@
               <TextBlock Classes="hint-label" Text="{Binding CommandsLabel}" />
             </StackPanel>
           </Button>
-        </StackPanel>
+        </WrapPanel>
       </Grid>
     </hc:Pane>
   </Popup>

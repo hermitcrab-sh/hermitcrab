@@ -28,6 +28,7 @@ public sealed record QuestionContent(Question Question, string What, IReadOnlyLi
         : Question.ShowsDetails ? " less" : " more";
 
     public ICommand? ToggleCommands { get; init; }
+    public double AnswerHeight => IsSetting ? double.NaN : 1;
     public string CommandsLabel => Question.ShowsCommands ? " back" : " commands";
     public bool ShowMore => Question.HasDetails && !Question.ShowsCommands;
     public bool IsSetting => Question.Setting is not null;
@@ -138,11 +139,26 @@ public static class OverlayContentBuilder
                 shell.AnswerNoCommand, shell.ToggleQuestionDetailsCommand) { ToggleCommands = shell.ToggleSettingCommandsCommand };
             var text = setting.Sections.SelectMany(section => section.Text.Split('\n').Prepend(section.Heading)).ToArray();
             // Reserve the longer footer even on the commands page, and leave room for the scrollbar.
-            var buttons = $"y {question.Yes}    n{setting.NoLabel}    i{setting.MoreLabel}    s commands    ";
-            var longest = Math.Max(Words.Width(question.Title) + 4, Math.Max(Words.Width(buttons), text.Max(Words.Width)));
+            int ButtonWidth(string label) => Words.Width(label) + 4; // Padding and trailing margin.
+            var yesWidth = ButtonWidth($"y {question.Yes}");
+            var noWidth = ButtonWidth($"n{setting.NoLabel}");
+            var moreWidth = ButtonWidth($"i{setting.MoreLabel}");
+            var buttons = yesWidth + noWidth + moreWidth + ButtonWidth("s commands");
+            var longest = Math.Max(Words.Width(question.Title) + 4, Math.Max(buttons, text.Max(Words.Width)));
             var columns = Math.Min(Math.Min(question.ShowsCommands ? 96 : QuestionWidth, width - 4), longest + 6);
             var rows = text.Sum(line => Words.Wrap(line, columns - 6).Count) + setting.Sections.Count - 1;
-            var size = Math.Min(rows + 3, height - 2);
+            var answerRows = 1;
+            var used = 0;
+            foreach (var cells in new[] { yesWidth, noWidth, setting.ShowMore ? moreWidth : 0, ButtonWidth($"s{setting.CommandsLabel}") })
+            {
+                if (used > 0 && used + cells > columns - 4)
+                {
+                    answerRows++;
+                    used = 0;
+                }
+                used += cells;
+            }
+            var size = Math.Min(rows + 2 + answerRows, height - 2);
             return (new Cells((width - columns) / 2, (height - size) / 2, columns, size), setting);
         }
         // The answers' row: each button is its label padded by a cell each side, with two cells after it.

@@ -89,6 +89,9 @@ public sealed partial class CompositionStatusTests
         });
         var end = await window.WaitFor("killall Dock");
         Dialog(end, DockTarget, "fix-end").Should().Contain("{{ end -}}").And.Contain("s back");
+        var before = await XamlHost.Ui(() => host.Shell!.Question);
+        await KeyPress('i');
+        await XamlHost.Ui(() => host.Shell!.Question.Should().BeSameAs(before));
         var back = end.Find("s back")!.Value;
         await XamlHost.Ui(() => window.Console.Click(back.X + 2, back.Y));
         Dialog(await window.WaitFor("i summary"), DockTarget, "fix-back").Should().Be(expanded);
@@ -120,6 +123,32 @@ public sealed partial class CompositionStatusTests
         await KeyPress('y');
         await window.WaitFor("Save or reload");
         _machine.Calls.Should().HaveCount(calls);
+    }
+
+    [TestMethod]
+    [DataRow((ushort)60)]
+    [DataRow((ushort)48)]
+    public async Task Dock_fix_keeps_inspection_buttons_clickable_after_narrowing(ushort width)
+    {
+        await PrepareSettingsAsync(FourRows, FourRows);
+        await using var window = await XamlHost.Open(() => Open(), 100, 20);
+        var host = (ShellWindow)window.Window;
+        await window.WaitFor(_ => XamlHost.Ui(() => host.Shell?.Status.Find(Dock)?.Result?.State == ItemState.Drifted &&
+            !host.Shell.Status.IsChecking).Result, "Dock drift");
+        await SelectFromItemsAsync(window, Dock);
+        await KeyPress('f');
+        await window.WaitFor(DockTarget);
+        await window.Resize(width, 20);
+        foreach (var label in new[] { "i details", "s commands", "s back" })
+        {
+            var screen = await window.WaitFor(label);
+            Dialog(screen, DockTarget, label).Should().Contain("y check now").And.Contain("n cancel (default)").And.Contain(label);
+            var button = screen.Find(label)!.Value;
+            await XamlHost.Ui(() => window.Console.Click(button.X + 2, button.Y));
+        }
+        await window.WaitFor("i summary");
+        await KeyPress('n');
+        await window.WaitFor("Nothing changed.");
     }
 
     [TestMethod]
