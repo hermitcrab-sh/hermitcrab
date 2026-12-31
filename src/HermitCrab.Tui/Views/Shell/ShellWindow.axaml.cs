@@ -234,12 +234,19 @@ public sealed partial class ShellWindow : Window
     private CancellationTokenSource? _opening;
 
     private bool _launchPending = true;
+    private (StatusViewModel.CompositionHistory? History, IReadOnlyList<string>? AttemptedFix) _retry;
 
     private async Task LoadAsync(string? setupReview = null, string? fixReview = null,
         ReviewedFixResult? fixResult = null, bool added = false, IReadOnlyList<string>? attemptedFix = null)
     {
         var launch = _launchPending;
         var previousStatus = _shell?.Status;
+        // Keep only check records and the IDs to invalidate if the editor itself fails to open.
+        if (previousStatus is not null)
+        {
+            _retry = setupReview is null ? (previousStatus.CaptureHistory(), attemptedFix) : default;
+        }
+        var (history, attempted) = _retry;
         _opening?.Cancel();
         // A reload (a mark, an add, a leave-out) keeps the selection on the item it was on, when that's still there.
         var selected = _editedId ?? _shell?.Status.SelectedItem?.Id;
@@ -365,6 +372,7 @@ public sealed partial class ShellWindow : Window
             return;
         }
 
+        _retry = default;
         _composition = workspace.CompositionYaml is not null;
         await workspace.SetDisabledBackendsAsync(prefs.DisabledBackends);
         var status = new StatusViewModel(workspace, new AvaloniaDispatcher(), TimeProvider.System,
@@ -399,15 +407,15 @@ public sealed partial class ShellWindow : Window
         var actions = new RepoActions(workspace);
         if (status.IsEditingComposition)
         {
-            if (!launch && setupReview is null && fixReview is null && previousStatus is not null && _prefs.LastLoadError is null)
+            if (!launch && setupReview is null && fixReview is null && history is not null && _prefs.LastLoadError is null)
             {
-                if (added && status.Items.Where(i => previousStatus.Find(i.Id) is null).Take(2).ToArray() is [var newItem])
+                if (added && previousStatus is not null && status.Items.Where(i => previousStatus.Find(i.Id) is null).Take(2).ToArray() is [var newItem])
                 {
                     selected = newItem.Id;
                 }
                 try
                 {
-                    await status.RestoreCompositionAsync(previousStatus, CancellationToken.None);
+                    await status.RestoreCompositionAsync(history, CancellationToken.None, attempted);
                     if (selected is not null && status.Find(selected) is { Result: null, CheckHint: { } hint })
                     {
                         lead = $"{lead} {hint}".TrimStart();
@@ -434,7 +442,7 @@ public sealed partial class ShellWindow : Window
                 try
                 {
                     await status.OpenCompositionAsync(prefs.CheckOnLaunch, setupReview, opening.Token,
-                        fixResult, fixReview, launch ? TuiHost.PreviousChecks : null, previousStatus, attemptedFix);
+                        fixResult, fixReview, launch ? TuiHost.PreviousChecks : null, history, attemptedFix);
                     if (lead is not null)
                     {
                         status.Message = lead;

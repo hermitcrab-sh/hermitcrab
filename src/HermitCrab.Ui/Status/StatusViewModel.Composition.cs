@@ -162,7 +162,7 @@ public sealed partial class StatusViewModel
     private static CheckFailureReason? FailureReason(ItemResult result) => result switch
     {
         { NeedsOnePassword: true } => CheckFailureReason.OnePassword,
-        { Summary: "The check was cancelled." } => CheckFailureReason.Cancelled,
+        _ when result.Summary.StartsWith("The check was cancelled.", StringComparison.Ordinal) => CheckFailureReason.Cancelled,
         { Summary: "No complete set of matching checks for this entry." } => CheckFailureReason.Incomplete,
         _ when result.Summary.Contains("couldn't start it", StringComparison.Ordinal) => CheckFailureReason.NotStarted,
         _ when result.Summary.Contains("didn't answer in time", StringComparison.Ordinal) => CheckFailureReason.TimedOut,
@@ -216,47 +216,62 @@ public sealed partial class StatusViewModel
             ? a.Runtime.Id == b.Runtime.Id && a.Via == b.Via && a.Default == b.Default && a.Versions.SequenceEqual(b.Versions)
             : before == after;
 
-    private bool SameSource(StatusViewModel previous)
+    // The editor itself may fail to open. Keep only check data for retry, never the
+    // discarded shell, its action callbacks or a review token.
+    public sealed class CompositionHistory
     {
-        var context = Workspace.Context;
-        var before = previous.Workspace.Context;
-        return previous.IsEditingComposition && context.Transport == before.Transport &&
-            context.SourceDirectory == before.SourceDirectory && context.Target == before.Target &&
-            Profile == previous.Profile && IsFlat == previous.IsFlat;
-    }
+        private readonly (ITransport Transport, string Source, TargetInfo Target, string? Profile, bool Flat) _source;
+        private readonly Dictionary<string, (ProfileComposer.Choice? Declaration, CheckedRow Inputs, ItemResult Result)> _rows = new(StringComparer.Ordinal);
 
-    // Keep only data across a paused reload. These rows aren't visible or eligible
-    // for a handoff until a fresh runtime validates their effective inputs.
-    private readonly Dictionary<string, (CheckedRow Inputs, ItemResult Result)> _paused = new(StringComparer.Ordinal);
-
-    private void RememberRows(StatusViewModel previous)
-    {
-        foreach (var item in Items)
+        internal CompositionHistory(StatusViewModel previous)
         {
-            if (previous.Find(item.Id) is not { } prior || !SameChoice(prior.Declaration?.Choice, item.Declaration?.Choice))
+            var context = previous.Workspace.Context;
+            _source = (context.Transport, context.SourceDirectory, context.Target, previous.Profile, previous.IsFlat);
+            foreach (var item in previous.Items)
             {
-                continue;
+                var row = item.Result is { } result && previous._checkedRows.TryGetValue(item.Id, out var inputs)
+                    ? (Inputs: inputs, Result: result) : previous._paused.GetValueOrDefault(item.Id);
+                if (row.Inputs is not null)
+                {
+                    _rows[item.Id] = (item.Declaration?.Choice, row.Inputs, row.Result);
+                }
             }
-            if (prior.Result is { } result && previous._checkedRows.TryGetValue(item.Id, out var inputs))
+        }
+
+        internal bool RememberRows(StatusViewModel next, IReadOnlyList<string>? attemptedFix)
+        {
+            var context = next.Workspace.Context;
+            if (context.Transport != _source.Transport || context.SourceDirectory != _source.Source ||
+                context.Target != _source.Target || next.Profile != _source.Profile || next.IsFlat != _source.Flat)
             {
-                _paused[item.Id] = (inputs, result);
+                return false;
             }
-            else if (previous._paused.TryGetValue(item.Id, out var paused))
+            foreach (var item in next.Items)
             {
-                _paused[item.Id] = paused;
+                if (_rows.TryGetValue(item.Id, out var row) && SameChoice(row.Declaration, item.Declaration?.Choice) &&
+                    (attemptedFix is null || !row.Inputs.Items.Any(i => attemptedFix.Contains(i.Id))))
+                {
+                    next._paused[item.Id] = (row.Inputs, row.Result);
+                }
             }
+            return true;
         }
     }
 
-    public async Task RestoreCompositionAsync(StatusViewModel previous, CancellationToken ct)
+    public CompositionHistory? CaptureHistory() => IsEditingComposition ? new(this) : null;
+
+    // These rows aren't visible or eligible for handoff until a fresh runtime validates them.
+    private readonly Dictionary<string, (CheckedRow Inputs, ItemResult Result)> _paused = new(StringComparer.Ordinal);
+
+    public async Task RestoreCompositionAsync(CompositionHistory? history, CancellationToken ct,
+        IReadOnlyList<string>? attemptedFix = null)
     {
         var context = Workspace.Context;
-        if (Workspace.CompositionIsFresh || Items.Count == 0 || !SameSource(previous))
+        if (Workspace.CompositionIsFresh || Items.Count == 0 || history?.RememberRows(this, attemptedFix) != true)
         {
             return;
         }
 
-        RememberRows(previous);
         if ((!IsFlat || _paused.Count == 0) && Items.Any(i => i.Kind == ItemKind.Setting))
         {
             SetCheckHints(await ProfileSettings.MissingPinsAsync(context.Transport, context.SourceDirectory,
@@ -293,7 +308,7 @@ public sealed partial class StatusViewModel
             current.Files.SequenceEqual(old.Files) && current.Ticked == old.Ticked;
     }
 
-    internal void RestoreRows(Workspace runtime, CheckSelection? selection = null, IReadOnlyList<string>? attemptedFix = null)
+    internal void RestoreRows(Workspace runtime, CheckSelection? selection = null)
     {
         if (_paused.Count == 0)
         {
@@ -304,7 +319,6 @@ public sealed partial class StatusViewModel
         {
             var matches = selection.ByKey[item.Id];
             if (item.Result is null && _paused.TryGetValue(item.Id, out var paused) &&
-                (attemptedFix is null || !matches.Any(m => attemptedFix.Contains(m.Id))) &&
                 MatchesInputs(runtime, item, matches, paused.Inputs))
             {
                 _checkedRows[item.Id] = paused.Inputs;
@@ -330,9 +344,15 @@ public sealed partial class StatusViewModel
 
     public async Task OpenCompositionAsync(bool check, string? setupReview, CancellationToken ct,
         ReviewedFixResult? fixResult = null, string? fixReview = null, ReviewedChecks? previousChecks = null,
-        StatusViewModel? previousStatus = null, IReadOnlyList<string>? attemptedFix = null)
+        CompositionHistory? history = null, IReadOnlyList<string>? attemptedFix = null)
     {
         if (Workspace.CompositionIsFresh || Items.Count == 0)
+        {
+            return;
+        }
+
+        var beforeFix = fixReview is null ? null : history;
+        if (beforeFix is not null && !beforeFix.RememberRows(this, attemptedFix))
         {
             return;
         }
@@ -351,15 +371,9 @@ public sealed partial class StatusViewModel
             var selection = MatchingChecks(runtime, Items);
             SetCheckHints(runtime.Composition!.MissingPins);
             var fleet = runtime.Context.Fleet;
-            var beforeFix = fixReview is null ? null : previousStatus;
             if (beforeFix is not null)
             {
-                if (!SameSource(beforeFix))
-                {
-                    return;
-                }
-                RememberRows(beforeFix);
-                RestoreRows(runtime, selection, attemptedFix);
+                RestoreRows(runtime, selection);
             }
 
             // A partial check can be newer than the saved snapshot. On a pane return
@@ -522,8 +536,16 @@ public sealed partial class StatusViewModel
             var byItem = results.ToLookup(r => r.Item);
             foreach (var item in checking)
             {
-                var result = AggregateResults(item.Item, selection.ByKey[item.Id], byItem);
-                ShowResult(runtime, selection.ByKey[item.Id], result, at);
+                var matches = selection.ByKey[item.Id];
+                var result = AggregateResults(item.Item, matches, byItem);
+                ShowResult(runtime, matches, result, at);
+                if (result.State == ItemState.CheckFailed && matches.Count > 1)
+                {
+                    // The aggregate summary lists versions and states, not the backend's reason.
+                    var reason = matches.SelectMany(m => byItem[m]).Where(r => r.State == ItemState.CheckFailed)
+                        .Select(FailureReason).FirstOrDefault(r => r is not null);
+                    _checkedRows[item.Id] = _checkedRows[item.Id] with { Failure = reason };
+                }
                 Log.Append($"{item.Id} · {result.State.Label()} · {result.Summary}");
             }
             if (results.Count > 0)
