@@ -506,6 +506,7 @@ public sealed partial class StatusViewModel
         var checking = wanted.Where(item => CompleteMapping(item.Item, selection.ByKey[item.Id])).ToList();
         foreach (var item in checking)
         {
+            item.Fix = null;
             item.IsBusy = true;
         }
         try

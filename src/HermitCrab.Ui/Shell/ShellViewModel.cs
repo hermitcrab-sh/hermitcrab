@@ -1301,6 +1301,10 @@ public sealed partial class ShellViewModel : ObservableObject, ISpecHost
                 {
                     return Say("This item requires setup. Press S to set up this machine using the active configuration.");
                 }
+                if (Status.IsChecking)
+                {
+                    return Say("A check or fix is already running.");
+                }
                 return CanReviewFix(Status.SelectedItem) ? Guard(command.Run) : Say("Check the selected item first. Only drifted or missing items can be fixed.");
             }
             return Say("Select one item and press f to review its fix.");

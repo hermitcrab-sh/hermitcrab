@@ -2,4 +2,4 @@
 "HermitCrab": patch
 ---
 
-Fix in Status now shows a short review of the selected setting. For built-in settings, press i for details or s to inspect the commands. HermitCrab asks in the terminal before applying the change and checks the result afterward.
+On Status, press `f` on an automatic built-in setting and confirm once with `y`. HermitCrab checks the value, changes it only if needed and refreshes that row. Press `i` for details or `s` to inspect commands before deciding. Custom and modified settings still require terminal review.

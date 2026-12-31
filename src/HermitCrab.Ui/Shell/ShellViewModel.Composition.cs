@@ -17,7 +17,10 @@ public sealed partial class ShellViewModel
     public Func<string, Task>? StartReviewedSetup { get; init; }
     public Func<IReadOnlyList<string>, ReviewedChecks, (string Title, string Doing), Task>? StartReviewedFix { get; init; }
 
-    private bool CanReviewFix(ItemViewModel? item) => StartReviewedFix is not null && !Status.IsChecking &&
+    public Func<IReadOnlySet<string>>? SavedDisabledBackends { get; init; }
+
+    private bool CanReviewFix(ItemViewModel? item) =>
+        (StartReviewedFix is not null || Status.IsEditingComposition && item?.Kind == ItemKind.Setting) && !Status.IsChecking &&
         item is { Stage: null, Kind: ItemKind.Package or ItemKind.Setting or ItemKind.Dotfile,
             Result.State: Engine.Status.ItemState.Missing or Engine.Status.ItemState.Drifted };
 
@@ -31,14 +34,18 @@ public sealed partial class ShellViewModel
         return false;
     }
 
-    private async Task ReviewFixAsync(ItemViewModel item, bool pinsSaved = false)
+    private Task ReviewFixAsync(ItemViewModel item) => item.Kind == ItemKind.Setting
+        ? Status.WithCheckAsync(() => PrepareFixAsync(item))
+        : PrepareFixAsync(item);
+
+    private async Task PrepareFixAsync(ItemViewModel item, bool pinsSaved = false)
     {
         var setting = item.Kind == ItemKind.Setting;
         var runtime = await Status.LoadRuntimeAsync(null, CancellationToken.None, forChecks: setting);
         var active = runtime.Composition!;
         if (setting && active.MissingPins.Count > 0)
         {
-            await ReviewPinsAsync("the selected fix", () => ReviewFixAsync(item, pinsSaved: true));
+            await ReviewPinsAsync("the selected fix", () => PrepareFixAsync(item, pinsSaved: true));
             return;
         }
         var matches = runtime.Items.Where(entry => Status.Workspace.EditingKeyFor(entry) == item.Id).ToList();
@@ -80,6 +87,19 @@ public sealed partial class ShellViewModel
         {
             var selected = matches.Single();
             var review = await active.ReviewSettingFixAsync(selected);
+            if (review.Automatic)
+            {
+                Ask(AutomaticSetting(review, () => Status.FixSettingAsync(item, selected.Id, active.Review, review, SavedDisabledBackends)) with
+                {
+                    DeclineMessage = pinsSaved ? "Instructions saved. No setting changed." : null,
+                });
+                return;
+            }
+            if (StartReviewedFix is null && !selected.Item.SetupWait)
+            {
+                Status.Message = "Review this setting in a terminal.";
+                return;
+            }
             Ask(ForSetting(selected, review, ContinueAsync) with
             {
                 DeclineMessage = pinsSaved ? "Instructions saved. No setting changed." : null,

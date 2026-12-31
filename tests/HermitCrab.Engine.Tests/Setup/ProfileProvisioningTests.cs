@@ -75,6 +75,21 @@ public sealed class ProfileProvisioningTests
     }
 
     [TestMethod]
+    public async Task Machine_override_keeps_command_review_even_when_its_pin_matches()
+    {
+        const string yaml = "profiles: {office: {settings: {macos: {dock-autohide: true}}}}";
+        Put(SpecLoader.FileName, yaml);
+        var pins = await ProfileSettings.PlanAsync(_machine, _source, library: LibraryLoader.BuiltIn);
+        Put(ProfileSettings.FileName, pins.LockJson!);
+        var runtime = await Assign(yaml, "settings: {macos: {dock-autohide: true}}");
+        var review = await runtime.Composition!.ReviewSettingFixAsync(runtime.Items.Single());
+        review.Automatic.Should().BeFalse();
+        review.Direct.Should().BeFalse();
+        review.BuiltIn.Should().BeNull();
+        review.Change.Should().Contain("defaults write");
+    }
+
+    [TestMethod]
     [DataRow("check")]
     [DataRow("set")]
     [DataRow("version")]

@@ -11,10 +11,13 @@ using HermitCrab.Engine.Transport;
 namespace HermitCrab.Engine.Setup;
 
 public sealed record SettingFixReview(Tweak? BuiltIn, bool Direct, string Check, string? Change, bool Administrator,
-    string? ExpectedOutput = null);
+    string? ExpectedOutput = null)
+{
+    public bool Automatic => BuiltIn is { HasScript: true } && !Administrator && Change is not null;
+}
 
 /// <summary>A machine review never publishes the local plan to the repository.</summary>
-public sealed class ProfileProvisioning
+public sealed partial class ProfileProvisioning
 {
     private readonly ITransport _transport;
     private readonly ProfileStage _stage;
@@ -302,32 +305,38 @@ public sealed class ProfileProvisioning
         };
     }
 
-    private ProfileComposer.CustomSetting? CustomScripts(CatalogItem item)
+    private ProfileEntry SettingEntry(CatalogItem item)
     {
         RequireAllPins();
         if (item.Kind != ItemKind.Setting || !_catalog.Items.Contains(item, ReferenceEqualityComparer.Instance))
         {
             throw new InvalidDataException("Select a setting from the reviewed source.");
         }
-        return SettingEntries([item]).Single().Choice as ProfileComposer.CustomSetting;
+        return SettingEntries([item]).Single();
     }
+
+    private static bool IsOverride(ProfileEntry entry) => entry.Override is not null && !entry.IsDirect;
+
+    private bool CanReadSettingDirectly(CatalogItem item, ProfileEntry entry) =>
+        !IsOverride(entry) && CanCheckOnLaunch(item);
 
     public async Task<SettingFixReview> ReviewSettingFixAsync(CatalogItem item, CancellationToken ct = default)
     {
-        var custom = CustomScripts(item);
+        var entry = SettingEntry(item);
         var spec = item.Item;
-        var direct = CanCheckOnLaunch(item);
+        var direct = CanReadSettingDirectly(item, entry);
         var read = direct ? spec.PreferenceRead : null;
         var check = read is not null
             ? $"/usr/bin/defaults read {read.Domain} {read.Key}"
             : spec.Check!;
-        if (custom is not null)
+        if (entry.Choice is ProfileComposer.CustomSetting custom)
         {
             var sources = await _stage.CheckSourcesAsync([custom.Check], false, ct).ConfigureAwait(false);
             check += $"\n{sources[custom.Check]}";
         }
         var change = spec.Apply is { } apply ? $"{apply}\n{_stage.Script(apply)}" : null;
-        return new(spec.BuiltInSetting, direct, check, change, MachineSetting.Matches(spec, _target.Os), read?.Expected);
+        var known = IsOverride(entry) || spec.Stage.HasValue ? null : spec.BuiltInSetting;
+        return new(known, direct, check, change, MachineSetting.Matches(spec, _target.Os), read?.Expected);
     }
 
     public Task<T> InSettingSourceAsync<T>(Workspace workspace, CatalogItem item, Func<Workspace, Task<T>> run,
@@ -337,7 +346,7 @@ public sealed class ProfileProvisioning
         {
             throw new InvalidOperationException("Open the reviewed source before fixing a setting.");
         }
-        var stage = _stage.ForSetting(item.Item.Apply, CustomScripts(item));
+        var stage = _stage.ForSetting(item.Item.Apply, SettingEntry(item).Choice as ProfileComposer.CustomSetting);
         return InSourceAsync(workspace, run, ct, stage);
     }
 
