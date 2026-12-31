@@ -50,7 +50,7 @@ public sealed class NarrowStatusViewTests
         var title = At(screen, "node-24 ~ drifted").Y;
         screen.Row(title).Trim().Should().Be("node-24 ~ drifted  toolchain · fnm");
         screen.Row(title + 1).Trim().Should().Be("~ Node.js v24.16.0 is fnm's default, as requested. Drifted due to an extra copy from Homebrew.");
-        screen.Row(title + 2).Trim().Should().Be("Keep both if needed. Run `brew uses --installed node` to check dependencies before removal.");
+        screen.Row(title + 2).Trim().Should().Be("Keep both if needed. Before removal, check Homebrew dependencies with brew uses --installed node");
         rig.Status.Detail.Facts.Should().Contain(f => f.Key == "remove" && f.Value.StartsWith("brew uninstall node", StringComparison.Ordinal));
     }
 

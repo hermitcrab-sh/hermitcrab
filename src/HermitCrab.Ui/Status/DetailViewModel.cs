@@ -36,12 +36,13 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
     /// <summary>What fixing the item would do (<c>fix: chezmoi apply → …</c> in the narrow layout), or why it
     /// can't be fixed; null for an item that isn't drifted or missing.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Plan), nameof(NarrowFixPath))]
+    [NotifyPropertyChangedFor(nameof(Plan), nameof(ShowFixLabel), nameof(FixLine))]
     private string? _fixPath;
 
-    /// <summary>Manual advice follows the check directly in the split, without labelling it as a fix.</summary>
-    public string? NarrowFixPath => FixPath is null || Item?.Result?.Toolchain is { Installer: ItemState.Ok }
-        ? FixPath : $"fix: {FixPath}";
+    /// <summary>Manual advice follows the check directly, without labelling it as a fix.</summary>
+    public bool ShowFixLabel => Item?.Result?.Toolchain is not { Installer: ItemState.Ok, Others.Count: > 0 };
+
+    public string? FixLine => FixPath is null || !ShowFixLabel ? FixPath : $"fix: {FixPath}";
 
     /// <summary>What fixing the item runs, once worked out; null while it loads, and for an item that isn't drifted or
     /// missing or can't be fixed.</summary>
@@ -430,7 +431,7 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
 
         if (FixActions is not { Count: > 0 } actions)
         {
-            plan.Add(("fix", FixPath ?? "working it out…"));   // still loading, or refused: FixPath says why
+            plan.Add((ShowFixLabel ? "fix" : "advice", FixPath ?? "working it out…"));   // still loading, or refused: FixPath says why
             return plan;
         }
 

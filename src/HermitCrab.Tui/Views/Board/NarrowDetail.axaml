@@ -109,7 +109,7 @@
                            Text="{Binding $parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.Facts, Converter={x:Static vb:LayoutConverters.AsOf}, StringFormat='as of: {0}'}"
                            IsVisible="{Binding VersionText, Converter={x:Static ObjectConverters.IsNotNull}}" />
                 <TextBlock Classes="value wrap"
-                           Text="{Binding $parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.NarrowFixPath}"
+                           Text="{Binding $parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.FixLine}"
                            IsVisible="{Binding $parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.FixPath, Converter={x:Static ObjectConverters.IsNotNull}}" />
                 <StackPanel Orientation="Horizontal" ClipToBounds="True"
                             IsVisible="{Binding $parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.Facts, Converter={x:Static vb:LayoutConverters.HasLastLocalResult}}">

@@ -149,7 +149,7 @@ public sealed record ToolchainFindings(ItemState Installer, IReadOnlyList<OtherI
     public string ExtraInstallAdvice() => Others switch
     {
         [{ BrewFormula: { } name }] when new PackageRef(PackageSourceKind.BrewFormula, name).IsWritable =>
-            $"Keep both if needed. Run `brew uses --installed {name}` to check dependencies before removal.",
+            $"Keep both if needed. Before removal, check Homebrew dependencies with brew uses --installed {name}",
         [_] => "Keep both if needed. To clear the warning, check what uses the extra copy before removing it manually.",
         _ => "Keep the copies you need. To clear the warning, check what uses each extra copy before removing it manually.",
     };
