@@ -486,7 +486,7 @@ public sealed partial class ShellViewModel
     [RelayCommand]
     private Task ToggleSettingCommandsAsync() => Question is null ? Task.CompletedTask : QuestionKey(KeyPress.Of('s'));
 
-    // Remember which explanation to return to after inspecting the commands.
+    // No is the default. Only y and an optional b approve. Neither i (details) nor s (commands and back) answers.
     private Task QuestionKey(KeyPress key)
     {
         var question = Question!;
