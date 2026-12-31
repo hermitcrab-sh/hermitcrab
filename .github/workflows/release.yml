@@ -500,11 +500,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: write   # to replace the preview release and move its tag; the only other job that writes
+      contents: write   # to replace the preview release and move its tag
       actions: read     # compare workflow run creation times across preview workflows
-    # One preview publishes at a time, whatever branch it was built from. A group of its own, so a preview never waits
-    # on a release or cancels one, nor a release a preview. GitHub keeps one waiting job per group: a third preview
-    # replaces the second while it waits, and the newest wins.
+    # Shared with preview-macos-arm64.yml. GitHub can replace a pending job in either
+    # workflow. The publisher checks ordering under the lock before any mutation.
     concurrency:
       group: release-preview
       cancel-in-progress: false

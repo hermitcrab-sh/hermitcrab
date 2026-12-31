@@ -189,9 +189,9 @@ Nothing then runs on macOS: the tests run on Linux, `build` is skipped, and `bui
 Windows archives as usual. The `preview` job carries the two Mac archives over from the preview published now
 (`.github/scripts/carry-macos-assets.sh`): it downloads them with that preview's `SHA256SUMS`, checks each archive
 against its line, and stages them and their lines for the usual asset check, so the new preview still has all five
-assets, the Mac install line keeps working, and `SHA256SUMS` covers all four archives. The notes say the Mac archives
-were not built by this run and name the preview that built them (on a Mac, `hermitcrab --version` prints that
-preview's version). A re-run after a failure that left no preview takes them from the run's own draft
+assets, the Mac install line keeps working, and `SHA256SUMS` covers all four archives. Separate Intel Mac and Apple Silicon
+lines in the notes identify the build each archive came from. The two Macs can report different versions.
+A re-run after a failure that left no preview takes them from the run's own draft
 (`preview-staging-<run>`), which already holds them. With no preview to carry from, the job fails and says so; run
 with `platforms=all` once first.
 `platforms=windows` without `preview` ticked is refused.
@@ -206,13 +206,14 @@ with `platforms=all` once first.
 - **`test`** runs the suite on Linux, as CI does (a release and a rehearsal run it on macOS), so a preview never waits
   for a macOS runner to test. **`build`** and **`build-windows`** run as for a release: the smoke tests, the one-file
   and architecture checks. With [platforms=windows](#windows-only), `build` is skipped.
-- **`preview`**, the only job besides `release` with `contents: write`, runs only when `version`, `test` and
+- **`preview`** in `release.yml` runs only when `version`, `test` and
   `build-windows` succeeded and `build` succeeded or was skipped for platforms=windows: a failed or cancelled job stops
   it. It runs the asset check a release runs (`.github/scripts/check-release-assets.sh`), then
   `.github/scripts/publish-preview.sh`:
   1. checks for a newer preview or recovery draft before changing anything;
   2. deletes stale staging drafts;
-  3. creates the new preview as a draft under the tag `preview-staging-<run>`, with all five assets and notes naming the
+  3. creates a draft under `preview-staging-<run>` (or `preview-staging-macos-arm64-<run>` in
+     `preview-macos-arm64.yml`) with all five assets and notes naming the
      version, branch and commit and saying it's an untested preview, and checks GitHub holds every asset, whole;
   4. points the `preview` tag at the commit built (creating it the first time);
   5. deletes the old preview release (the tag stays);
@@ -225,10 +226,9 @@ with `platforms=all` once first.
   from. GitHub can replace a pending job with a newly queued one. That group is separate from a release's, so a
   preview never waits on a release or cancels it, and the other way round.
 
-`tests/e2e/preview-release.sh` runs the version, asset-check and publish scripts against a stub `gh` (a first preview,
-a replacement, re-runs after failures, an older run refused, a Windows-only preview carrying the Mac archives, a damaged
-carried archive and no preview to carry from refused), and `tests/e2e/install-preview.sh` and
-`tests/e2e/install-preview-windows.ps1` the installers' preview path against a local folder.
+`tests/e2e/preview-release.sh` exercises full, Windows-only and Apple Silicon publication against a stub
+`gh`. It checks ordering across workflows, per-platform origins, invalid inputs and recovery after a failed swap.
+`tests/e2e/install-preview.sh` and `tests/e2e/install-preview-windows.ps1` exercise the installers against local files.
 
 ### When a preview fails
 

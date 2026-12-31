@@ -5,7 +5,7 @@
 # always a prerelease and never latest, so .../releases/latest/... and an ordinary install never see it.
 #
 # Usage: publish-preview.sh <dist folder>
-# Environment (release.yml's preview job sets them; never interpolated into the script):
+# Environment (both preview publishers set these; never interpolated into the script):
 #   REPO        owner/name          SHA         the commit built      REF_NAME    the branch (or tag) it was built from
 #   VERSION     0.2.2-preview.57    RUN_NUMBER  57                    RUN_URL     the workflow run's page
 #   GH_TOKEN    for gh, with contents: write
@@ -14,7 +14,8 @@
 # In this order, which keeps the gap small and makes a re-run safe:
 #   1. Check ordering before any mutation, including cleanup of a recovery draft.
 #   2. Delete failed staging drafts.
-#   3. Create a draft under the tag preview-staging-<run> with all five assets, and check GitHub holds each one, whole.
+#   3. Stage all five assets under preview-staging-<run> or preview-staging-macos-arm64-<run>.
+#      Check GitHub holds each one, whole.
 #      A draft creates no tag and nobody downloads it, so this can take as long as it takes.
 #   4. Point the `preview` tag at SHA, creating it the first time.
 #   5. Delete the published preview release. Its tag stays.
