@@ -146,7 +146,7 @@ public sealed partial class StatusViewModel
                         if (prior.States[i] is { } state && Enum.IsDefined(state) && CompleteMapping(item.Item, selection.ByKey[item.Id]))
                         {
                             Apply(prior.Details?[i] is { } row ? row with { Item = item.Item }
-                                : new ItemResult(item.Item, state, $"Last checked {Ago(prior.At)}."));
+                                : new ItemResult(item.Item, state, "Restored from the previous session."));
                         }
                     }
                     _checkedAt = prior.At;
