@@ -31,6 +31,7 @@ public sealed partial class ShellWindow
             OpenTasks = status.Items.Any(i => i.Kind is ItemKind.Manual or ItemKind.Wish)
                 ? () => OpenTasksAsync(workspace) : null,
             StartReviewedSetup = review => RunSetupAsync(workspace.Context.SourceDirectory, review),
+            SavedDisabledBackends = () => (_prefs!.Peek()?.Status.DisabledBackends ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase),
             StartReviewedFix = (ids, checks, pane) => Work.RunAsync(
                 new HandoffRequest(Fix: new HandoffFix(workspace.Context.SourceDirectory, ids, Review: checks.Review),
                     PreviousChecks: checks),

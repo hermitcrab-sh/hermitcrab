@@ -148,6 +148,11 @@ to fix, it needs an administrator or a terminal, or no script fixes it. When onl
 says which key does: `↵ f`. A built-in Windows administrator setting is fixed only by its own `f`, after its own yes;
 `F`, Fix all and `hermitcrab fix` leave it out and say so.
 
+On Status, press `f` on an automatic built-in setting to see the proposed change. Inspect details with `i` or
+commands with `s`. Press `n` or Esc to cancel, or `y` to check the value, change it only if needed and refresh
+that row. Saving missing instructions is a separate decision. Custom or modified definitions and overrides
+still require terminal review. Manual steps and administrator approvals stay separate.
+
 The detail pane puts these first. Right after the item's state line come the fix's progress or outcome, while there is
 one, and then why the item needs attention (its summary, such as "It needs administrator approval: … press f on it"),
 before the longer lines: the check, its output, the apply script and the rest. The narrow layout's detail has the

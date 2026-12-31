@@ -12,6 +12,19 @@ public sealed record SettingReview(IReadOnlyList<SettingSection> Summary, IReadO
 
 public static class SettingFixPrompt
 {
+    internal static Question AutomaticSetting(SettingFixReview fix, Func<Task> apply)
+    {
+        var known = fix.BuiltIn!;
+        var effect = new SettingSection("If needed", Effect(known, "\n"));
+        var check = new SettingSection("Before the change", "HermitCrab checks first and skips the change if already set.");
+        var after = new SettingSection("After the change", "HermitCrab checks again." +
+            (known.Undo is null ? "" : " Undo restores the first saved value."));
+        return new Question(ActionTitle(known), effect.Text, "fix", apply)
+        {
+            Setting = new([effect], [check, effect, after], TechnicalReview(fix)),
+        };
+    }
+
     internal static Question ForSetting(CatalogItem item, SettingFixReview fix, Func<Task> next)
     {
         if (item.Item.SetupWait)
@@ -33,28 +46,17 @@ public static class SettingFixPrompt
             };
         }
 
-        var step = fix.Direct
-            ? "This reads your current setting without changing it.\nIf a change is needed, the terminal asks for your approval."
-            : "The terminal asks before checking and again before applying.";
+        var step = "The terminal asks before checking and again before applying.";
         if (fix.Administrator)
         {
             step += $"\nChanging this for {MachineSetting.Who(item.Item)} needs administrator approval.";
         }
-        var target = SettingDescription(known.Title, " → ");
-        var check = new SettingSection(fix.Direct ? "Check now" : "Review in the terminal", step);
-        var first = fix.Direct && !fix.Administrator
-            ? new SettingSection("Check now · no changes",
-                "The terminal asks for approval only if a change is needed.")
-            : check;
+        var check = new SettingSection("Review in the terminal", step);
         var effect = new SettingSection("Only if you confirm", Effect(known, "\n"));
-        var after = "HermitCrab checks again.";
-        if (known.Undo is not null || fix.Administrator)
+        var after = new SettingSection("After the change", "HermitCrab checks again. Undo restores the first saved value.");
+        return new Question(SettingDescription(known.Title, " → "), effect.Text, "review", next)
         {
-            after += " Undo restores the first saved value.";
-        }
-        return new Question(target, effect.Text, fix.Direct ? "check now" : "review", next)
-        {
-            Setting = new([check, effect], [first, effect, new("After the change", after)], TechnicalReview(fix)),
+            Setting = new([check, effect], [check, effect, after], TechnicalReview(fix)),
         };
     }
 
