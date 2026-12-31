@@ -137,6 +137,7 @@ public sealed partial class CompositionStatusTests
 
     [TestMethod]
     [DataRow("already")]
+    [DataRow("failed-after-write")]
     [DataRow("failed")]
     [DataRow("drift")]
     [DataRow("disabled")]
@@ -154,7 +155,8 @@ public sealed partial class CompositionStatusTests
         shell.Question!.Title.Should().Be(TurnOn);
         var calls = _machine.Calls.Count;
         var writes = 0;
-        _machine.Hold(c => c.Executable == "/usr/bin/defaults", _ => Task.FromResult(Results.Ok(scenario == "already" ? "1" : "0")));
+        _machine.Hold(c => c.Executable == "/usr/bin/defaults", _ =>
+            Task.FromResult(Results.Ok(scenario == "already" || scenario == "failed-after-write" && writes > 0 ? "1" : "0")));
         var profile = await ProfileProvisioning.ReviewAsync(_machine, await MachineAssignment.PlanAsync(_machine, _source));
         var runtime = await profile.LoadAsync(CancellationToken.None);
         ExpectScript(runtime.Items.Single(i => i.Id == "dock-autohide").Item.Apply!, () =>
@@ -164,7 +166,12 @@ public sealed partial class CompositionStatusTests
             {
                 Save(FourRows + "# changed during apply");
             }
-        }, scenario == "failed" ? Results.Fail("denied\nfirst\n\nsecond\n\u001b[31mthird\u001b[0m") : Results.Ok());
+        }, scenario switch
+        {
+            "failed" => Results.Fail("denied\nfirst\n\nsecond\n\u001b[31mthird\u001b[0m"),
+            "failed-after-write" => Results.Fail("restart failed"),
+            _ => Results.Ok(),
+        });
         if (scenario == "disabled")
         {
             await status.SetDisabledBackendsAsync(["chezmoi"]);
@@ -176,25 +183,30 @@ public sealed partial class CompositionStatusTests
         await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('y'));
         shell.Overlay.Should().Be(Overlay.None);
         status.IsChecking.Should().BeFalse();
-        status.Message.Should().Contain(scenario switch
+        var (stage, message) = scenario switch
         {
-            "already" => "Already set",
-            "disabled" => "Turn on chezmoi",
-            "selection" => "selection changed",
-            "failed" => "Change failed",
-            _ => "Could not verify",
-        });
-        writes.Should().Be(scenario is "failed" or "drift" or "source" ? 1 : 0);
+            "already" => (FixStage.Fixed, "Already set"),
+            "disabled" => (FixStage.Failed, "Turn on chezmoi"),
+            "selection" => (FixStage.Failed, "selection changed"),
+            "failed" => (FixStage.Failed, "Change failed"),
+            "failed-after-write" => (FixStage.Fixed, "It checks ok now. chezmoi apply failed: restart failed"),
+            "drift" => (FixStage.StillWrong, "Could not verify"),
+            "source" => (FixStage.Failed, "Could not verify"),
+            _ => throw new AssertFailedException(scenario),
+        };
+        status.Message.Should().Contain(message);
+        row.Fix!.Stage.Should().Be(stage);
+        row.Fix.Text.Should().Contain(message);
+        writes.Should().Be(scenario is "failed" or "failed-after-write" or "drift" or "source" ? 1 : 0);
         row.Result!.State.Should().Be(scenario switch
         {
-            "already" => ItemState.Ok,
+            "already" or "failed-after-write" => ItemState.Ok,
             "source" => ItemState.CheckFailed,
             _ => ItemState.Drifted,
         });
         if (scenario == "failed")
         {
             status.Message = "Another message";
-            row.Fix!.Stage.Should().Be(FixStage.Failed);
             row.Fix.Text.Should().Contain("denied");
             row.Fix.Output.Should().Equal("first", "second", "third");
             await status.CheckAsync([row]);

@@ -69,6 +69,7 @@ public sealed partial class StatusViewModel
                 {
                     null when result.State == ItemState.Ok => "Already set. Nothing changed.",
                     null => result.Summary,
+                    { Ok: false } when result.State == ItemState.Ok => $"It checks ok now. {outcome.Summary}",
                     { Ok: false } when result.State == ItemState.CheckFailed =>
                         $"Change failed and could not be verified. {outcome.Summary} {result.Summary}",
                     { Ok: false } => $"Change failed. {outcome.Summary}",
@@ -77,8 +78,8 @@ public sealed partial class StatusViewModel
                 });
                 var stage = (outcome?.Ok, result.State) switch
                 {
-                    (false, _) or (_, ItemState.CheckFailed) => FixStage.Failed,
                     (_, ItemState.Ok) => FixStage.Fixed,
+                    (false, _) or (_, ItemState.CheckFailed) => FixStage.Failed,
                     (null, _) => FixStage.CantFix,
                     _ => FixStage.StillWrong,
                 };
