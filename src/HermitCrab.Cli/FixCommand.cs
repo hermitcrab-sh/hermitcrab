@@ -41,7 +41,7 @@ internal static class FixCommand
 
             if (options.All && !options.DryRun)
             {
-                return await SetupCommand.ApplyProfileAsync(workspace, options.Yes);
+                return await SetupCommand.ApplyProfileAsync(workspace, options);
             }
 
             foreach (var line in profile.Details)

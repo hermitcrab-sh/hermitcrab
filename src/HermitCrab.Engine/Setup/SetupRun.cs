@@ -83,6 +83,9 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
     /// <summary>The repo couldn't be got or loaded.</summary>
     public const int NoRepo = 2;
 
+    /// <summary>The latest machine check, even when the plan blocks the apply and there is no outcome.</summary>
+    public IReadOnlyList<ItemResult> CheckedItems { get; private set; } = [];
+
     /// <summary>The last apply's outcome, for whoever shows the status screen next.</summary>
     public MachineSetupOutcome? Outcome { get; private set; }
 
@@ -541,6 +544,7 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
     /// <inheritdoc cref="MachineAsync(string,SetupOptions,CancellationToken)"/>
     public async Task<int> MachineAsync(Workspace workspace, SetupOptions options, CancellationToken ct = default)
     {
+        CheckedItems = [];
         var target = workspace.Context.Target;
         var source = workspace.Context.SourceDirectory;
 
@@ -637,6 +641,7 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
         {
             await current.RequireCurrentAsync(ct).ConfigureAwait(false);
         }
+        CheckedItems = plan.Before;
         host.Say(Counts(plan.Before));
         foreach (var action in plan.Fix.Actions)
         {
@@ -740,6 +745,7 @@ public sealed partial class SetupRun(ITransport transport, ISetupHost host)
         if (outcome is not null)
         {
             Outcome = outcome;
+            CheckedItems = outcome.After;
             host.Say("");
             host.Say(outcome.Summary);
             foreach (var left in outcome.Left.Where(r => r != outcome.PausedFor))

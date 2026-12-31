@@ -196,6 +196,40 @@ else
   failures=$((failures + 1))
 fi
 
+# A profile fix goes through setup. Stub chezmoi so even a regression cannot apply the generated scripts.
+profile_dir="$(cd "$work" && pwd -P)/node profile"
+mkdir -p "$profile_dir" "$work/profile-bin" "$work/profile-home"
+cat > "$profile_dir/hermitcrab.yaml" <<'YAML'
+profiles:
+  office:
+    toolchains: {node: {via: fnm, versions: ["24"]}}
+YAML
+cat > "$work/profile-bin/chezmoi" <<'SH'
+#!/bin/sh
+case " $* " in
+  *" state dump "*) echo '{}' ;;
+  *" managed "*|*" status "*) exit 0 ;;
+  *) exit 1 ;;
+esac
+SH
+chmod +x "$work/profile-bin/chezmoi"
+run_profile() {
+  local home="$work/profile-home"
+  XDG_CONFIG_HOME="$home/.config" PATH="$work/profile-bin:$PATH" run "$@" --source "$profile_dir"
+}
+run_profile generate office --write
+check "generate the toolchain profile" '[ $code -eq 0 ]'
+run_profile assign office
+hash="$(awk '/^Repeat with --save / {print $4}' <<< "$out")"
+check "review the toolchain profile" '[ $code -eq 0 ] && [ -n "$hash" ]'
+run_profile assign office --save "$hash"
+check "assign the toolchain profile" '[ $code -eq 0 ]'
+run_profile fix --all --dry-run
+check "profile preview gives no hint without checks" '[ $code -eq 0 ] && [[ "$out" != *"$hint"* ]]'
+run_profile fix --all --yes
+check "profile fix points to removal steps even when extra copies block apply" \
+  '[ $code -eq 1 ] && [[ "$out" == *"never removes extra copies"* && "$out" == *"$hint"* && "$out" == *"toolchain.others[].remove"* ]]'
+
 # With the default source, the hint needs no scope flag and a missing fnm version still has its own remedy.
 mv "$src" "$work/previous"
 mv "$source_dir" "$src"

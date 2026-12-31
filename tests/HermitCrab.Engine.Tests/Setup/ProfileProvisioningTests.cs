@@ -479,6 +479,7 @@ public sealed class ProfileProvisioningTests
         var run = new SetupRun(_machine, host);
         (await run.RunAsync(options)).Should().Be(SetupRun.Left);
         (await run.RunAsync(options)).Should().Be(SetupRun.Done);
+        run.CheckedItems.Single(r => r.Id == setting.Id).State.Should().Be(ItemState.Ok, "report the recheck after applying");
         checks.Should().BeGreaterThanOrEqualTo(4);
         attempts.Should().Be(2);
         host.Lines.Should().Contain(s => s.Contains("echo reviewed")).And.Contain(s => s.Contains("Profile office"));
