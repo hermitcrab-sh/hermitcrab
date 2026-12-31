@@ -79,9 +79,10 @@ public sealed partial class CompositionStatusTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task Repeated_keys_cannot_start_another_fix_and_backend_changes_stop_the_write(bool disabled)
+    [DataRow("unchanged")]
+    [DataRow("read")]
+    [DataRow("plan")]
+    public async Task Repeated_keys_cannot_start_another_fix_and_backend_changes_stop_the_write(string disableDuring)
     {
         await PrepareSettingsAsync(FourRows, FourRows);
         var editor = await Workspace.LoadForEditingAsync(_machine, _source, FourRows, null);
@@ -98,31 +99,39 @@ public sealed partial class CompositionStatusTests
         };
         await status.OpenCompositionAsync(true, null, CancellationToken.None);
         status.Select(status.Find(Dock)!);
-        var read = new TaskCompletionSource<CliResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var held = new TaskCompletionSource<CliResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var writes = 0;
-        _machine.Hold(c => c.Executable == "/usr/bin/defaults", _ =>
-        {
-            started.TrySetResult();
-            return writes == 0 ? read.Task : Task.FromResult(Results.Ok("1"));
-        });
         var profile = await ProfileProvisioning.ReviewAsync(_machine, await MachineAssignment.PlanAsync(_machine, _source));
         var runtime = await profile.LoadAsync(CancellationToken.None);
-        ExpectScript(runtime.Items.Single(i => i.Id == "dock-autohide").Item.Apply!, () => writes++);
+        var path = runtime.Items.Single(i => i.Id == "dock-autohide").Item.Apply!;
+        ExpectScript(path, () => writes++);
+        var planning = disableDuring == "plan";
+        _machine.Hold(c => planning ? c.Arguments.Contains("managed") : c.Executable == "/usr/bin/defaults", _ =>
+        {
+            started.TrySetResult();
+            return writes == 0 ? held.Task : Task.FromResult(Results.Ok("1"));
+        });
         Task Press(char key) => shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of(key));
         await Press('f');
         var fixing = Press('y');
         await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await Press('f');
+        status.Message.Should().Be("A check or fix is already running.");
         await Press('y');
         shell.Overlay.Should().Be(Overlay.None);
+        var disabled = disableDuring != "unchanged";
         if (disabled)
         {
             saved.Add("chezmoi");
         }
-        read.SetResult(Results.Ok("0"));
+        held.SetResult(Results.Ok(planning ? path + "\n" : "0"));
         await fixing;
         writes.Should().Be(disabled ? 0 : 1);
+        if (disabled)
+        {
+            _machine.Calls.Should().NotContain(c => c.Arguments.Contains("delete") || c.Arguments.Contains("apply"));
+        }
         status.Message.Should().Contain(disabled ? "Turn on chezmoi" : "verified");
     }
 
@@ -155,7 +164,7 @@ public sealed partial class CompositionStatusTests
             {
                 Save(FourRows + "# changed during apply");
             }
-        }, scenario == "failed" ? Results.Fail("denied") : Results.Ok());
+        }, scenario == "failed" ? Results.Fail("denied\nfirst\n\nsecond\n\u001b[31mthird\u001b[0m") : Results.Ok());
         if (scenario == "disabled")
         {
             await status.SetDisabledBackendsAsync(["chezmoi"]);
@@ -182,6 +191,16 @@ public sealed partial class CompositionStatusTests
             "source" => ItemState.CheckFailed,
             _ => ItemState.Drifted,
         });
+        if (scenario == "failed")
+        {
+            status.Message = "Another message";
+            row.Fix!.Stage.Should().Be(FixStage.Failed);
+            row.Fix.Text.Should().Contain("denied");
+            row.Fix.Output.Should().Equal("first", "second", "third");
+            await status.CheckAsync([row]);
+            await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('y'));
+            row.Fix.Should().BeNull();
+        }
         if (writes == 0)
         {
             _machine.Calls.Skip(calls).Should().HaveCount(scenario == "already" ? 1 : 0);

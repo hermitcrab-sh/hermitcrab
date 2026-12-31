@@ -46,6 +46,7 @@ public sealed partial class StatusViewModel
                 return done.Task;
             }
 
+            row.Fix = null;
             row.IsBusy = true;
             try
             {
@@ -53,7 +54,7 @@ public sealed partial class StatusViewModel
                     () => ValidateAsync(requireSelection: true), () => ValidateAsync(requireSelection: false));
                 if (outcome is { Output.Length: > 0 })
                 {
-                    Log.Append(ToolText.Clean(outcome.Output));
+                    Log.Append(outcome.Output);
                 }
                 var selected = SelectedItem == row;
                 var at = _clock.GetUtcNow();
@@ -74,7 +75,26 @@ public sealed partial class StatusViewModel
                     _ when result.State == ItemState.Ok => "Setting applied and verified.",
                     _ => $"Could not verify the setting. {result.Summary}",
                 });
+                var stage = (outcome?.Ok, result.State) switch
+                {
+                    (false, _) or (_, ItemState.CheckFailed) => FixStage.Failed,
+                    (_, ItemState.Ok) => FixStage.Fixed,
+                    (null, _) => FixStage.CantFix,
+                    _ => FixStage.StillWrong,
+                };
+                row.Fix = new FixProgress(stage, Message)
+                {
+                    Output = stage == FixStage.Failed && outcome is not null
+                        ? [.. outcome.Output.Replace("\r\n", "\n").Split('\n').Where(line => !string.IsNullOrWhiteSpace(line))
+                            .TakeLast(FixProgress.OutputLines)]
+                        : [],
+                };
                 Log.Append($"{row.Id} · {Message}");
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                row.Fix = new FixProgress(FixStage.Failed, $"The fix stopped: {ToolText.Line(ex.Message)}");
+                throw;
             }
             finally
             {
