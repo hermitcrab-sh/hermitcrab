@@ -45,6 +45,16 @@ public sealed class ProfileProvisioning
 
     public IEnumerable<string> CheckFiles(ProfileEntry entry, CatalogItem item) => _stage.CheckFiles(entry, item);
 
+    // A custom setting runs just its check script. A single dotfile check can evaluate every staged template.
+    public Task<IReadOnlyDictionary<string, string>> CheckSourcesAsync(IReadOnlyList<CatalogItem> items, CancellationToken ct)
+    {
+        var keys = items.Where(item => item.Kind == ItemKind.Setting)
+            .Select(item => $"settings.{Toolchains.RuntimeCatalog.OsName(_target.Os)}.{item.Id}").ToHashSet(StringComparer.Ordinal);
+        var scripts = Assignment.Selection.Preview!.Items.Where(entry => keys.Contains(entry.Key))
+            .Select(entry => entry.Choice).OfType<ProfileComposer.CustomSetting>().Select(setting => setting.Check);
+        return _stage.CheckSourcesAsync(scripts, items.Any(item => item.Kind == ItemKind.Dotfile), ct);
+    }
+
     public bool CanCheckWithoutReview(CatalogItem item) =>
         item.Item.Check is null && item.SetupCheck is null && item.Kind switch
         {

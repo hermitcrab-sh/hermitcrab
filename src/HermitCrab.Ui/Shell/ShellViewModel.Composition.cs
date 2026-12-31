@@ -73,9 +73,9 @@ public sealed partial class ShellViewModel
         });
     }
 
-    private Task ReviewPinsAsync() => ReviewPinsAsync(null);
+    private Task ReviewPinsAsync() => ReviewPinsAsync(null, null);
 
-    private async Task ReviewPinsAsync(Func<Task>? reviewChecks)
+    private async Task ReviewPinsAsync(string? checkScope, Func<Task>? reviewChecks)
     {
         var workspace = Status.Workspace;
         var context = workspace.Context;
@@ -88,11 +88,34 @@ public sealed partial class ShellViewModel
             return;
         }
 
-        List<string> details = [.. plan.Diagnostics.Select(d => d.ToString())];
+        List<string> review = [.. plan.Diagnostics.Select(d => d.ToString())];
+        List<string> details = [];
+        if (plan.PreviousLock != plan.LockJson)
+        {
+            details.Add($"Save definitions in {ProfileSettings.FileName}");
+        }
+        if (plan.PreviousIgnore != plan.IgnoreText)
+        {
+            details.Add("Update .chezmoiignore so chezmoi skips the settings file");
+        }
         foreach (var change in plan.Changes)
         {
-            var affected = Status.IsFlat ? "" : $" · {string.Join(", ", change.Profiles)}";
-            details.Add($"{change.Choice} → {change.After.Ref} · {change.Session} · {change.Approval}{affected}");
+            var profiles = Status.IsFlat ? "" : $" · {string.Join(", ", change.Profiles)}";
+            var setting = change.After;
+            var approval = change.Approval switch
+            {
+                "administrator" => " · requires separate administrator approval",
+                "manual" => " · change by hand",
+                _ => "",
+            };
+            var os = setting.Os == "macos" ? "macOS" : "Windows";
+            review.Add($"• {SettingDescription(setting.Id, setting.Title)} · {os}{profiles}{approval}");
+            details.Add($"{change.Choice} → {setting.Ref} · {change.Session} · {change.Approval}{profiles}");
+            details.Add($"Check\n{setting.Check}");
+            if (setting.HasScript)
+            {
+                details.Add($"Set\n{setting.Set}");
+            }
         }
         foreach (var (path, script) in plan.Scripts)
         {
@@ -134,13 +157,44 @@ public sealed partial class ShellViewModel
 
         Task AcceptAsync() => reviewChecks is null ? SaveAsync() : Status.WithCheckAsync(SaveAsync);
 
-        Ask(new Question("Review settings pins", hash is null ? "No changes available." : "Save the reviewed lock and ignore rule?",
-            hash is null ? null : "save", hash is null ? null : AcceptAsync)
+        var invalid = plan.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error);
+        var title = hash is null ? "Setting instructions" : plan.Changes.Count == 0
+            ? "Keep the settings file out of your home folder?" : "Save setting instructions?";
+        var what = hash is null ? invalid ? "Cannot save these instructions." : "No changes needed."
+            : plan.Changes.Count == 0 ? "Only the ignore rule needs updating."
+            : plan.PreviousIgnore != plan.IgnoreText
+                ? "Record which instructions to use. The saved file stays in your repo."
+                : "Record which instructions to use for these settings.";
+        if (hash is not null)
         {
-            ShowsDetails = true,
-            Details = [.. details.SelectMany(line => ToolText.Printable(line).Split('\n'))],
-            Footer = "Saving does not execute scripts or approve administrator actions.",
+            review.Add("Saving runs no commands and changes no system preferences.");
+            review.Add(checkScope is null
+                ? "To check later, return to Status and press r on a setting or R for all."
+                : $"Next, review {checkScope} separately.");
+            review.Add("Choose No to leave the files unchanged.");
+        }
+        Ask(new Question(title, what, hash is null ? null : "save", hash is null ? null : AcceptAsync)
+        {
+            Review = ReviewLines(review),
+            Details = ReviewLines(details),
         });
+    }
+
+    private static string[] ReviewLines(IEnumerable<string> lines) =>
+        [.. lines.SelectMany(line => ToolText.Printable(line).Split('\n'))];
+
+    // Use the reviewed title, including the value from that version of the definition.
+    private static string SettingDescription(string id, string title)
+    {
+        const string delay = "Delay until repeat · ";
+        if (id.StartsWith("keyboard-repeat-delay-", StringComparison.Ordinal) && title.StartsWith(delay, StringComparison.Ordinal))
+        {
+            var value = title[delay.Length..];
+            var standard = id == "keyboard-repeat-delay-standard" && !value.StartsWith("Standard", StringComparison.Ordinal)
+                ? "Standard · " : "";
+            return $"Keyboard repeat delay · {standard}{value}";
+        }
+        return id == "dock-autohide" && title == "Autohide: true" ? "Dock auto-hide · On" : title;
     }
 
     private async Task ReviewSetupAsync()
@@ -199,7 +253,9 @@ public sealed partial class ShellViewModel
             {
                 // The partial runtime omits unpinned rows and blocks even pinned commands.
                 // Rebuild the original selection after saving, without granting permission to run it.
-                await ReviewPinsAsync(async () =>
+                var scope = all ? "checks for all matching items" : items.Count == 1
+                    ? "the selected check" : "the selected checks";
+                await ReviewPinsAsync(scope, async () =>
                 {
                     var current = await Status.LoadRuntimeAsync(null, ct, forChecks: true);
                     if (current.Composition!.MissingPins is { Count: > 0 } missing)
@@ -209,7 +265,7 @@ public sealed partial class ShellViewModel
                         return;
                     }
                     Status.RestoreRows(current);
-                    AskToRunChecks(current, items, Status.MatchingChecks(current, items), all, ct,
+                    await AskToRunChecksAsync(current, items, Status.MatchingChecks(current, items), all, ct,
                         declineMessage: "Settings pins saved. Setting checks skipped.");
                 });
             }
@@ -221,10 +277,10 @@ public sealed partial class ShellViewModel
             await Status.RunChecksAsync(runtime, items, selected, all, ct);
             return;
         }
-        AskToRunChecks(runtime, items, selected, all, ct);
+        await AskToRunChecksAsync(runtime, items, selected, all, ct);
     }
 
-    private void AskToRunChecks(Workspace runtime, IReadOnlyList<ItemViewModel> items,
+    private async Task AskToRunChecksAsync(Workspace runtime, IReadOnlyList<ItemViewModel> items,
         StatusViewModel.CheckSelection selected, bool all, CancellationToken ct, string? declineMessage = null)
     {
         if (selected.Items.Count == 0)
@@ -235,15 +291,81 @@ public sealed partial class ShellViewModel
         var active = runtime.Composition!;
         var ids = selected.Items.Select(item => item.Id).ToList();
         var record = all && selected.CoversRuntime;
-        Ask(new Question("Run check commands or templates?", record
-            ? "Update the fleet snapshot only if every check returns one result."
-            : "Results stay in memory. The fleet snapshot will be unchanged.", "check",
+        var single = selected.Items.Count == 1 ? selected.Items[0] : null;
+        var delay = single?.Item.Tweak?.StartsWith("keyboard-repeat-delay-", StringComparison.Ordinal) == true;
+        var title = single switch
+        {
+            null when record => $"Check all {ids.Count} items?",
+            null => $"Check {ids.Count} matching items?",
+            { Item.Tweak: "dock-autohide" } => "Check Dock auto-hide?",
+            { Item.Tweak: "finder-appleshowallfiles" } => "Check whether Finder shows hidden files?",
+            _ when delay => "Check keyboard repeat delay?",
+            _ => $"Check {single.Item.Path ?? single.Id}?",
+        };
+        var profile = active.IsFlat ? "" : $"Profile {active.Profile} · ";
+        var persistence = record ? "Results are saved only if every item returns one result."
+            : "Results stay in this session.";
+        var sources = await active.CheckSourcesAsync(selected.Items, ct);
+        var templates = sources.Keys.Any(path => path.EndsWith(".tmpl", StringComparison.OrdinalIgnoreCase));
+        var expectedValue = single?.Item is { Tweak: { } setting, Note: { } value }
+            ? SettingDescription(setting, value) : null;
+        var purpose = delay
+            ? "Check how long you hold a key before it repeats."
+            : "Compare the current value with this setting.";
+        List<string> review = [];
+        if (templates)
+        {
+            review.Add("Templates can run commands for other files too. Only approve code you trust.");
+            review.Add("chezmoi status --exclude=scripts can evaluate every template listed below.");
+        }
+        else
+        {
+            review.Add("Only run commands you trust. Setup is separate.");
+        }
+        if (expectedValue is not null)
+        {
+            review.Add($"{purpose} {persistence}");
+        }
+        if (declineMessage is not null)
+        {
+            review.Add(single is null ? "Choose No to skip these checks and keep the saved instructions."
+                : "Choose No to skip this check and keep the saved instructions.");
+        }
+        foreach (var item in selected.Items)
+        {
+            var spec = item.Item;
+            if (spec.Kind == ItemKind.Setting)
+            {
+                if (spec.Tweak is { } tweak && spec.Note is { } expected)
+                {
+                    review.Add(single is null ? SettingDescription(tweak, expected) : "Check command");
+                }
+                else
+                {
+                    review.Add($"Custom check for {item.Id}" + (spec.Note is null ? "" : $" · {spec.Note}"));
+                }
+                review.Add(spec.Check!);
+            }
+            else if (item.Kind == ItemKind.Package && item.SetupCheck is { } check)
+            {
+                review.Add($"If {item.Id} is installed, check its setup with");
+                review.Add(check);
+            }
+            else
+            {
+                review.Add($"{item.Kind} · {spec.Path ?? item.Id}");
+            }
+        }
+        foreach (var (path, text) in sources)
+        {
+            review.Add($"{path}\n{text}");
+        }
+        var what = expectedValue is null ? persistence : $"Expected · {expectedValue}";
+        Ask(new Question(ToolText.Line(title), ToolText.Printable(profile + what), "check",
             () => Status.CheckReviewedAsync(items, ids, record, active.Review, ct))
         {
             DeclineMessage = declineMessage,
-            Details = [$"Selected checks · {string.Join(", ", ids)}", "Active configuration", .. active.Details],
-            ShowsDetails = true,
-            Footer = "Only approve commands and templates you trust. Setup is separate.",
+            Review = ReviewLines(review),
         });
     }
 
