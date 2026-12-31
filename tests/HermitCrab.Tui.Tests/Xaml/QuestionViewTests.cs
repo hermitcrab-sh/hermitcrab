@@ -113,7 +113,11 @@ public sealed class QuestionViewTests
         var screen = await Ask(shell, window, "node-22", "Uninstall node-22?");
         Capture(screen, "question-uninstall-node-48");
         var more = screen.Find("i more")!.Value;
-        more.Y.Should().Be(screen.Find("n no (default)")!.Value.Y + 1);
+        var answers = screen.Find("n no (default)")!.Value.Y;
+        screen.Row(answers - 3).Should().Contain("fnm uninstall 22");
+        const int innerWidth = 48 - 8; // Outer margins, frame and inner padding.
+        screen.Row(answers - 1).Should().Contain(AskFooter[..(innerWidth - 1)] + "…");
+        more.Y.Should().Be(answers + 1);
         screen.Row(more.Y + 1).Should().Contain("└─");
         await XamlHost.Ui(() => window.Console.Click(more.X + 2, more.Y));
         var expanded = await window.WaitFor("i less");

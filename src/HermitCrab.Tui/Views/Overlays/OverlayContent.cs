@@ -120,10 +120,9 @@ public static class OverlayContentBuilder
     /// <summary>The widest a question gets: 80 columns less a margin of two each side.</summary>
     public const int QuestionWidth = 76;
 
-    /// <summary>A yes or no, centred, as wide as its content up to <see cref="QuestionWidth"/>: its one-line what, each
-    /// command on one line (the middle cut out of a long one), its footer and its answers, none of them wrapped. With
-    /// its details open (i) it takes the full width and is as tall as they are wrapped, up to what fits; its scroll
-    /// viewer shows the rest. Consent reviews get a wider box and always wrap.</summary>
+    /// <summary>Ordinary questions fit the description, each command and the footer on one line each, up to
+    /// <see cref="QuestionWidth"/> columns. Details and consent reviews wrap and scroll as needed.
+    /// The dialog reserves height for every row of answer buttons when they wrap on narrow screens.</summary>
     public static (Cells At, QuestionContent Content)? Question(ShellViewModel shell, int width, int height)
     {
         if (shell.Question is not { } question)
