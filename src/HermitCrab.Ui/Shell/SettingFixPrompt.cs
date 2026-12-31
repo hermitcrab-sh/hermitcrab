@@ -31,7 +31,8 @@ public static class SettingFixPrompt
         var step = fix.Direct ? "Check now, then confirm in the terminal before applying."
             : fix.Administrator ? $"Review the check in the terminal. Changing this for {MachineSetting.Who(item.Item)} needs administrator approval."
             : "The terminal asks before checking and again before applying.";
-        return new Question(ActionTitle(known), Effect(known), fix.Direct ? "check" : "continue", next)
+        var target = SettingDescription(known.Title, " → ");
+        return new Question(target, Effect(known), fix.Direct ? "check" : "continue", next)
         {
             Review = [step],
             Details = commands,
@@ -40,7 +41,7 @@ public static class SettingFixPrompt
 
     public static string Effect(Tweak known)
     {
-        var effect = known.Id == "dock-autohide" ? "The Dock will hide when idle." : known.Description;
+        var effect = known.Id == "dock-autohide" ? "The Dock hides when you move the pointer away." : known.Description;
         if (known.Undo?.Restart is { } restart)
         {
             effect += restart == "Dock" ? " The Dock will restart briefly." : $" {restart} will restart.";
@@ -84,7 +85,7 @@ public static class SettingFixPrompt
     }
 
     // Use the reviewed title, including the value from that version of the definition.
-    public static string SettingDescription(string title)
+    internal static string SettingDescription(string title, string separator = " · ")
     {
         var parts = title.Split([" · ", ": "], 2, StringSplitOptions.None);
         if (parts.Length != 2)
@@ -98,6 +99,6 @@ public static class SettingFixPrompt
             _ => parts[0],
         };
         var value = parts[1] switch { "true" => "On", "false" => "Off", _ => parts[1] };
-        return $"{name} · {value}";
+        return $"{name}{separator}{value}";
     }
 }

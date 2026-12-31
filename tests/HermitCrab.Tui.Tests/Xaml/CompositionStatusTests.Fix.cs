@@ -16,6 +16,8 @@ public sealed partial class CompositionStatusTests
 {
     private const string Dock = "settings.macos.dock-autohide";
     private const string FourRows = SavedApps + "settings: {macos: {dock-autohide: true, keyboard-repeat-delay-standard: true}}\n";
+    private const string DockTarget = "Dock auto-hide → On";
+    private const string DockEffect = "The Dock hides when you move the pointer away.";
     private const string TurnOn = "Turn on Dock auto-hide?";
 
     [TestMethod]
@@ -45,13 +47,14 @@ public sealed partial class CompositionStatusTests
             await window.WaitFor(title);
             await KeyPress('y');
         }
-        var box = Dialog(await window.WaitFor(TurnOn), TurnOn, "fix");
-        box.Should().Contain("hide when idle").And.Contain("restart briefly").And.Contain("confirm in the terminal")
+        var box = Dialog(await window.WaitFor(DockTarget), DockTarget, "fix");
+        box.Should().Contain(DockEffect).And.Contain("restart briefly").And.Contain("confirm in the terminal")
+            .And.NotContain(TurnOn).And.NotContain("idle")
             .And.Contain("y check").And.Contain("n no (default)").And.Contain("i more")
             .And.NotContain("defaults").And.NotContain("settings.").And.NotContain("dock-autohide")
             .And.NotContain("chezmoi").And.NotContain("firefox").And.NotContain("dropbox").And.NotContain("Keyboard");
         await KeyPress('i');
-        var expanded = Dialog(await window.WaitFor("i less"), TurnOn, "fix-more");
+        var expanded = Dialog(await window.WaitFor("i less"), DockTarget, "fix-more");
         expanded.Should().Contain("/usr/bin/defaults read com.apple.dock autohide");
         await XamlHost.Ui(() =>
         {
@@ -74,7 +77,7 @@ public sealed partial class CompositionStatusTests
         _machine.Files.GetValueOrDefault(Fleet).Should().Be(snapshot);
         _machine.Files.Should().ContainKey(Path.Combine(_source, ProfileSettings.FileName));
         await KeyPress('f');
-        await window.WaitFor(TurnOn);
+        await window.WaitFor(DockTarget);
         Save(FourRows + "# changed");
         await KeyPress('y');
         await window.WaitFor("Save or reload");
@@ -260,7 +263,8 @@ public sealed partial class CompositionStatusTests
         }
         if (scenario != "already")
         {
-            log.Should().Contain(TurnOn + " [y/N]").And.Contain("restart briefly");
+            log.Should().Contain(TurnOn + " [y/N]").And.Contain(DockEffect).And.Contain("restart briefly")
+                .And.NotContain("idle");
             log.Split("[y/N]").Should().HaveCount(2);
         }
         else
