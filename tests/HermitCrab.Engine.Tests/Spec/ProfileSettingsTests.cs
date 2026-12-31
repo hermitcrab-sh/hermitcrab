@@ -292,7 +292,8 @@ public sealed class ProfileSettingsTests
         var result = await Resolve(repo);
         var item = result.Items.Single();
         item.SetupCheck.Should().Be(review.Changes.Single().After.Check);
-        item.Note.Should().Contain("Context menu");
+        item.Note.Should().Contain("In Settings").And.Contain("Context menu");
+        item.Expected.Should().Be(review.Changes.Single().After.Title);
         item.Session.Should().Be(SessionRequirement.Local);
         result.Files.Should().BeEmpty();
     }

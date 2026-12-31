@@ -1179,6 +1179,35 @@ public sealed class CompositionStatusTests
     }
 
     [TestMethod]
+    public async Task Consent_shows_controls_and_following_script_lines_in_save_details_and_check_review()
+    {
+        const string yaml = """
+            settings:
+              macos:
+                dock-autohide: true
+                custom: {check: .hermitcrab/settings/check.sh, apply: .hermitcrab/settings/change.sh}
+            """;
+        Put(".hermitcrab/settings/check.sh", "#\u001b]\necho visible-after-control\n#\u202eend");
+        Put(".hermitcrab/settings/change.sh", "echo separate-apply");
+        await PrepareSettingsAsync(yaml, null);
+        await using var window = await XamlHost.Open(() => Open(false));
+        await window.WaitFor("Unchecked (2)");
+        await SelectFromItemsAsync(window, "settings.macos.custom");
+        await KeyPress('r');
+        await window.WaitFor("Save setting instructions?");
+        await KeyPress('i');
+        var details = Dialog(await window.WaitFor("i less"), "Save setting instructions?", "controls-save");
+        details.Should().Contain("#<U+001B>]").And.Contain("echo visible-after-control").And.Contain("#<U+202E>end")
+            .And.Contain("echo separate-apply");
+        await KeyPress('y');
+        var check = Dialog(await window.WaitFor("Check custom?"), "Check custom?", "controls-check");
+        check.Should().Contain("#<U+001B>]").And.Contain("echo visible-after-control").And.Contain("#<U+202E>end")
+            .And.NotContain("echo separate-apply");
+        await KeyPress('n');
+        _machine.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
     public async Task Single_custom_check_wraps_and_scrolls_without_other_scripts_or_templates()
     {
         Save("""

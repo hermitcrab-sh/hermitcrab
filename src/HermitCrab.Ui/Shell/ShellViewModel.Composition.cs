@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using HermitCrab.Engine;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Processes;
@@ -181,7 +183,26 @@ public sealed partial class ShellViewModel
     }
 
     private static string[] ReviewLines(IEnumerable<string> lines) =>
-        [.. lines.SelectMany(line => ToolText.Printable(line).Split('\n'))];
+        [.. lines.SelectMany(line => ReviewText(line).Split('\n'))];
+
+    // Stripping an escape sequence can swallow later lines of a script. Show each control in place.
+    private static string ReviewText(string text)
+    {
+        var visible = new StringBuilder(text.Length);
+        foreach (var rune in text.EnumerateRunes())
+        {
+            if (rune.Value != '\n' && Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format
+                or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)
+            {
+                visible.Append($"<U+{rune.Value:X4}>");
+            }
+            else
+            {
+                visible.Append(rune);
+            }
+        }
+        return visible.ToString();
+    }
 
     // Use the reviewed title, including the value from that version of the definition.
     private static string SettingDescription(string title)
@@ -295,22 +316,29 @@ public sealed partial class ShellViewModel
         var active = runtime.Composition!;
         var ids = selected.Items.Select(item => item.Id).ToList();
         var record = all && selected.CoversRuntime;
-        var single = selected.Items.Count == 1 ? selected.Items[0] : null;
-        var expectedValue = single?.Item is { Tweak: not null, Note: { } value }
+        var sources = await active.CheckSourcesAsync(selected.Items, ct);
+        Ask(CheckQuestion(selected.Items, sources, active.IsFlat ? null : active.Profile, record, declineMessage,
+            () => Status.CheckReviewedAsync(items, ids, record, active.Review, ct)));
+    }
+
+    internal static Question CheckQuestion(IReadOnlyList<CatalogItem> selection, IReadOnlyDictionary<string, string> sources,
+        string? profileName, bool record, string? declineMessage, Func<Task> onYes)
+    {
+        var single = selection.Count == 1 ? selection[0] : null;
+        var expectedValue = single?.Item.Expected is { } value
             ? SettingDescription(value) : null;
         var name = expectedValue?.Split(" · ", 2)[0];
         var title = single switch
         {
-            null when record => $"Check all {ids.Count} items?",
-            null => $"Check {ids.Count} matching items?",
+            null when record => $"Check all {selection.Count} items?",
+            null => $"Check {selection.Count} matching items?",
             _ when name == "Keyboard repeat delay" => "Check keyboard repeat delay?",
             _ when name is not null => $"Check “{name}”?",
             _ => $"Check {single.Item.Path ?? single.Id}?",
         };
-        var profile = active.IsFlat ? "" : $"Profile {active.Profile} · ";
+        var profile = profileName is null ? "" : $"Profile {profileName} · ";
         var persistence = record ? "Results are saved only if every item returns one result."
             : "Results stay in this session.";
-        var sources = await active.CheckSourcesAsync(selected.Items, ct);
         var templates = sources.Keys.Any(path => path.EndsWith(".tmpl", StringComparison.OrdinalIgnoreCase));
         var purpose = name == "Keyboard repeat delay"
             ? "Check how long you hold a key before it repeats."
@@ -334,12 +362,12 @@ public sealed partial class ShellViewModel
             review.Add(single is null ? "Choose No to skip these checks and keep the saved instructions."
                 : "Choose No to skip this check and keep the saved instructions.");
         }
-        foreach (var item in selected.Items)
+        foreach (var item in selection)
         {
             var spec = item.Item;
             if (spec.Kind == ItemKind.Setting)
             {
-                if (spec.Tweak is not null && spec.Note is { } expected)
+                if (spec.Expected is { } expected)
                 {
                     review.Add(single is null ? SettingDescription(expected) : "Check command");
                 }
@@ -364,12 +392,11 @@ public sealed partial class ShellViewModel
             review.Add($"{path}\n{text}");
         }
         var what = expectedValue is null ? persistence : $"Expected · {expectedValue}";
-        Ask(new Question(ToolText.Line(title), ToolText.Printable(profile + what), "check",
-            () => Status.CheckReviewedAsync(items, ids, record, active.Review, ct))
+        return new Question(ToolText.Line(ReviewText(title)), ReviewText(profile + what), "check", onYes)
         {
             DeclineMessage = declineMessage,
             Review = ReviewLines(review),
-        });
+        };
     }
 
     private Task ChoosePreview()
