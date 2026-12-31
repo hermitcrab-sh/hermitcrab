@@ -981,12 +981,9 @@ public sealed partial class ShellWindow : Window
         TuiHost.CloneRepo = start?.CloneRepo;
 
         var result = start?.FixResult;
-        // The pane reports a declined prompt in its lead. Only these explicit
-        // no-change returns can keep the selected row without a verified result.
-        var declined = HandoffLoop.DeclinedFix(start?.Lead);
         await LoadAsync(request.SetupReview, request.Fix?.Review,
             result is not null && request.Fix is { Items: [var id], Review: not null } && result.Id == id ? result : null,
-            attemptedFix: declined ? null : request.Fix?.Items);
+            attemptedFix: start?.FixDeclined == true ? null : request.Fix?.Items);
     }
 
     private void Dispatch(KeyPress key)

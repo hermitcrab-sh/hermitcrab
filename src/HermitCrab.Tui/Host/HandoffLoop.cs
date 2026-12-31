@@ -10,7 +10,7 @@ namespace HermitCrab.Tui.Host;
 public sealed record TuiStart(
     string? Source, string? Lead = null, string? OfferRemove = null, string? ShowSpec = null, bool OpenSettings = false, bool OpenSave = false, string? CloneRepo = null,
     ReviewedFixResult? FixResult = null, string? FixReview = null, ReviewedChecks? PreviousChecks = null,
-    string[]? UnverifiedItems = null);
+    string[]? UnverifiedItems = null, bool FixDeclined = false);
 
 /// <summary>What the host runs in the plain terminal once the TUI child has exited, each returning what the TUI it starts
 /// again says first (HermitCrab.Cli's SetupCommand, UninstallCommand, UndoCommand, EditCommand and MiseCommand).</summary>
@@ -28,7 +28,7 @@ public interface IHandoffs
 
     Task<string> PrerequisitesAsync();
 
-    Task<(string Lead, ReviewedFixResult? Result)> FixAsync(HandoffFix fix);
+    Task<(string Lead, ReviewedFixResult? Result, bool Declined)> FixAsync(HandoffFix fix);
 
     /// <summary>Install the GitHub CLI if needed, and sign in with it; returns what the save step says first, or the
     /// welcome screen when <paramref name="forClone"/>.</summary>
@@ -100,8 +100,6 @@ public sealed class HandoffLoop(Func<TuiStart, string, Task<int>> runTui, IHando
             ? start with { Lead = start.Lead is { Length: > 0 } lead ? $"{PaneDidntStartNote} {lead}" : PaneDidntStartNote }
             : start;
 
-    internal static bool DeclinedFix(string? lead) => lead is "Cancelled. Nothing changed." or "Nothing changed.";
-
     private async Task<TuiStart> RunAsync(string? source, HandoffRequest request)
     {
         switch (request)
@@ -124,11 +122,10 @@ public sealed class HandoffLoop(Func<TuiStart, string, Task<int>> runTui, IHando
 
             case { Fix: { } fix }:
             {
-                var (lead, result) = await handoffs.FixAsync(fix);
-                // Classify before adding the fallback note to the lead. An interrupted
-                // install must not recover the old state from memory or the fleet file.
+                var (lead, result, declined) = await handoffs.FixAsync(fix);
                 return new TuiStart(source, lead, FixResult: result, FixReview: fix.Review, PreviousChecks: request.PreviousChecks,
-                    UnverifiedItems: fix.Review is not null && result is null && !DeclinedFix(lead) ? [.. fix.Items] : null);
+                    UnverifiedItems: fix.Review is not null && result is null && !declined ? [.. fix.Items] : null,
+                    FixDeclined: declined);
             }
 
             // Back to the save step it came from, which finds the account afresh.

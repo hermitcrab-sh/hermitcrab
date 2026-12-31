@@ -206,7 +206,7 @@ public sealed class HandoffTests
         }
     }
 
-    private sealed class RecordingHandoffs(string fixLead = "Fixed.") : IHandoffs
+    private sealed class RecordingHandoffs(string fixLead = "Fixed.", bool declined = false) : IHandoffs
     {
         public List<string> Ran { get; } = [];
 
@@ -246,10 +246,10 @@ public sealed class HandoffTests
             return Task.FromResult("mise is installed.");
         }
 
-        public Task<(string Lead, ReviewedFixResult? Result)> FixAsync(HandoffFix fix)
+        public Task<(string Lead, ReviewedFixResult? Result, bool Declined)> FixAsync(HandoffFix fix)
         {
             Ran.Add($"fix {string.Join(",", fix.Items)} from {fix.Source}" + (fix.Review is null ? "" : $" {fix.Review}"));
-            return Task.FromResult<(string, ReviewedFixResult?)>((fixLead, null));
+            return Task.FromResult<(string, ReviewedFixResult?, bool)>((fixLead, null, declined));
         }
 
         public Task<string> SetUpOnePasswordAsync(string? source, string? profile)
@@ -305,12 +305,14 @@ public sealed class HandoffTests
     [TestMethod]
     [DataRow("Cancelled. Nothing changed.")]
     [DataRow("Nothing changed.")]
+    [DataRow("Fix incomplete for git.")]
     public async Task Confirmed_cancellation_keeps_checks_even_when_the_pane_could_not_start(string lead)
     {
         var request = new HandoffRequest(Fix: new("/src", ["firefox"], "review"), PaneDidntStart: true);
-        var loop = new HandoffLoop((_, _) => Task.FromResult(0), new RecordingHandoffs(lead), TextWriter.Null);
+        var loop = new HandoffLoop((_, _) => Task.FromResult(0), new RecordingHandoffs(lead, declined: true), TextWriter.Null);
         var start = await loop.HandOverAsync("/src", request);
         start.Lead.Should().StartWith(HandoffLoop.PaneDidntStartNote);
+        start.FixDeclined.Should().BeTrue();
         start.UnverifiedItems.Should().BeNull();
     }
 

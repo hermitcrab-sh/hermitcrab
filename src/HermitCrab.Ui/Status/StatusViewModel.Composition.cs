@@ -277,7 +277,6 @@ public sealed partial class StatusViewModel
             // A partial check can be newer than the saved snapshot. On a pane return
             // only rows whose inputs still match can take a newer fleet result.
             if (selection.CoversRuntime && fleet.CheckedAt is { } at &&
-                !runtime.Items.Any(i => BackendSwitches.TurnedOff(i, runtime.Context) is not null) &&
                 fleet.Results.Count == runtime.Items.Count && runtime.Items.All(i => fleet.Results.ContainsKey(i.Id)))
             {
                 var previous = runtime.Items.Select(i =>
@@ -287,12 +286,13 @@ public sealed partial class StatusViewModel
                 }).ToLookup(r => r.Item);
                 foreach (var item in Items)
                 {
-                    if (beforeFix is not null && (!_checkedRows.TryGetValue(item.Id, out var row) || row.At >= at) ||
-                        attemptedFix is not null && selection.ByKey[item.Id].Any(m => attemptedFix.Contains(m.Id)))
+                    var matches = selection.ByKey[item.Id];
+                    if (matches.Any(m => BackendSwitches.TurnedOff(m, runtime.Context) is not null) ||
+                        beforeFix is not null && (!_checkedRows.TryGetValue(item.Id, out var row) || row.At >= at) ||
+                        attemptedFix is not null && matches.Any(m => attemptedFix.Contains(m.Id)))
                     {
                         continue;
                     }
-                    var matches = selection.ByKey[item.Id];
                     ShowResult(runtime, matches, AggregateResults(item.Item, matches, previous), at);
                 }
                 _checkedAt = _checkedRows.Values.Max(row => (DateTimeOffset?)row.At);

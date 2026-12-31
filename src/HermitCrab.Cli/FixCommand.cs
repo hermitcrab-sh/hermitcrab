@@ -72,7 +72,8 @@ internal static class FixCommand
         return await FixAsync(workspace, options);
     }
 
-    private static async Task<int> FixAsync(Workspace workspace, Options options, Action<IReadOnlyList<ItemResult>>? onChecked = null)
+    private static async Task<int> FixAsync(Workspace workspace, Options options,
+        Action<IReadOnlyList<ItemResult>>? onChecked = null, Action? onDeclined = null)
     {
         var checker = Checker.Default();
         var targets = onChecked is not null ? workspace.Items.Where(i => options.Ids.Contains(i.Id)).ToList() : workspace.Items;
@@ -90,6 +91,29 @@ internal static class FixCommand
             {
                 await workspace.RecordAsync(rows, DateTimeOffset.UtcNow);
             }
+        }
+
+        async Task<bool> ConfirmAsync()
+        {
+            if (Console.IsInputRedirected)
+            {
+                Console.Error.WriteLine("Not applying without a terminal to confirm in; pass --yes to apply anyway.");
+                return false;
+            }
+
+            Console.Write("Apply? [y/N] ");
+            if (Console.ReadLine()?.Trim() is "y" or "Y" or "yes")
+            {
+                return true;
+            }
+
+            // The approved check is still current if nothing was applied.
+            if (onChecked is not null)
+            {
+                await RecordAsync(results);
+            }
+            onDeclined?.Invoke();
+            return false;
         }
 
         if (workspace.Composition is { } checkedProfile)
@@ -118,7 +142,7 @@ internal static class FixCommand
                 var approval = await MachineSetting.PlanAsync(workspace.Context.Transport, target, admin.Item.Item, undo: false);
                 Console.WriteLine(approval.What);
                 Console.WriteLine(approval.Command);
-                if (approval.Execute is null || Console.IsInputRedirected || !Confirm())
+                if (approval.Execute is null || Console.IsInputRedirected || !await ConfirmAsync())
                 {
                     return 1;
                 }
@@ -145,7 +169,7 @@ internal static class FixCommand
                 }
 
                 Console.WriteLine($"Install missing packages from {workspace.Profile ?? "this source"}: {string.Join(", ", options.Ids)}");
-                if (!options.Yes && !Confirm())
+                if (!options.Yes && !await ConfirmAsync())
                 {
                     return 1;
                 }
@@ -227,7 +251,7 @@ internal static class FixCommand
             return Finish(succeeded: true, spaced: true, remind: preview.Length > 0);
         }
 
-        if (!options.Yes && !Confirm())
+        if (!options.Yes && !await ConfirmAsync())
         {
             Console.WriteLine("Nothing changed.");
             return Finish(succeeded: false, spaced: false, remind: false);
@@ -276,7 +300,7 @@ internal static class FixCommand
     /// <c>f</c> is the person's go-ahead, as it is in the TUI. Then wait for ↵ unless <paramref name="waitForEnter"/> is
     /// off (the pane waits itself). Returns what the status screen says first, and whether every item is now right.</summary>
     public static async Task<(string Lead, bool Fixed)> RunForTuiAsync(ITransport transport, HandoffFix fix, bool waitForEnter,
-        Action<IReadOnlyList<ItemResult>> onChecked)
+        Action<IReadOnlyList<ItemResult>> onChecked, Action onDeclined)
     {
         if (fix.Review is { } review)
         {
@@ -289,7 +313,7 @@ internal static class FixCommand
                     {
                         return ("Review and confirm this install in a terminal.", false);
                     }
-                    var result = await InstallCaskAsync(transport, reviewed, fix.Items.Single(), name, onChecked);
+                    var result = await InstallCaskAsync(transport, reviewed, fix.Items.Single(), name, onChecked, onDeclined);
                     Console.WriteLine(result.Lead);
                     if (waitForEnter)
                     {
@@ -311,11 +335,12 @@ internal static class FixCommand
                 Console.Write($"Check only {selection}? Apply is separate. [y/N] ");
                 if (Console.ReadLine()?.Trim() is not ("y" or "Y" or "yes"))
                 {
+                    onDeclined();
                     return ("Nothing changed.", false);
                 }
 
                 var options = new Options(fix.Source, false, false, false, false, false, fix.Items, null);
-                var code = await reviewed.InSourceAsync(w => FixAsync(w, options, onChecked));
+                var code = await reviewed.InSourceAsync(w => FixAsync(w, options, onChecked, onDeclined));
                 if (waitForEnter)
                 {
                     Console.Write("Press ↵ to go back to HermitCrab.");
@@ -405,7 +430,7 @@ internal static class FixCommand
     }
 
     private static async Task<(string Lead, bool Fixed)> InstallCaskAsync(ITransport transport, Workspace reviewed,
-        string id, string name, Action<IReadOnlyList<ItemResult>> onChecked)
+        string id, string name, Action<IReadOnlyList<ItemResult>> onChecked, Action onDeclined)
     {
         void RequireBackends(Workspace workspace)
         {
@@ -422,6 +447,7 @@ internal static class FixCommand
         Console.Write("y Install / Enter Cancel [y/N] ");
         if (Console.ReadLine()?.Trim() is not ("y" or "Y" or "yes"))
         {
+            onDeclined();
             return ("Cancelled. Nothing changed.", false);
         }
 
@@ -466,17 +492,5 @@ internal static class FixCommand
         }
         return after.State == ItemState.Ok ? ($"{name} installed and verified.", true)
             : ($"Could not verify {name}. {after.Summary}", false);
-    }
-
-    private static bool Confirm()
-    {
-        if (Console.IsInputRedirected)
-        {
-            Console.Error.WriteLine("Not applying without a terminal to confirm in; pass --yes to apply anyway.");
-            return false;
-        }
-
-        Console.Write("Apply? [y/N] ");
-        return Console.ReadLine()?.Trim() is "y" or "Y" or "yes";
     }
 }

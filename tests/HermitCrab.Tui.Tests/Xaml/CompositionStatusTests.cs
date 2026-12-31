@@ -155,7 +155,7 @@ public sealed class CompositionStatusTests
             {
                 var sent = HandoffFile.Take(path).Request!.Fix!;
                 var verified = cancel ? null : new ReviewedFixResult(sent.Review!, sent.Items.Single(), ItemState.Ok, DateTimeOffset.UtcNow);
-                PaneResultFile.Write(result, new TuiStart(_source, lead, FixResult: verified));
+                PaneResultFile.Write(result, new TuiStart(_source, lead, FixResult: verified, FixDeclined: cancel));
                 return ("/bin/sh", ["-c", cancel ? "exit 1" : "exit 0"]);
             };
         });
@@ -386,6 +386,39 @@ public sealed class CompositionStatusTests
         _machine.Files.Should().NotContainKey(Fleet);
         await KeyPress('v');
         await window.WaitFor("⊘ 1 · Unchecked 1");
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Disabled_brew_skips_only_its_own_saved_rows(bool check)
+    {
+        const string yaml = """
+            apps: [cask:firefox]
+            settings: {macos: {dock: {check: .hermitcrab/settings/check.sh, apply: .hermitcrab/settings/change.sh}}}
+            """;
+        Put(".hermitcrab/settings/check.sh", "echo check");
+        Put(".hermitcrab/settings/change.sh", "echo apply");
+        Save(yaml);
+        var snapshot = FleetFile.Serialize(new FleetState(FleetFile.NormalizeHost(_machine.Target.Hostname))
+        {
+            CheckedAt = DateTimeOffset.UtcNow.AddHours(-1),
+            Results = new Dictionary<string, RecordedResult>
+            {
+                ["firefox"] = new(ItemState.Missing), ["dock"] = new(ItemState.Ok),
+            },
+        });
+        _machine.WithFile(Fleet, snapshot);
+        var editor = await Workspace.LoadForEditingAsync(_machine, _source, yaml);
+        var status = new StatusViewModel(editor.Workspace!, ImmediateDispatcher.Instance, TimeProvider.System);
+        await status.SetDisabledBackendsAsync(["brew"]);
+        await status.OpenCompositionAsync(check, null, CancellationToken.None);
+
+        (status.Find("apps.cask:firefox")!.Result?.State).Should().Be(check ? ItemState.CantCheckHere : null);
+        status.Find("settings.macos.dock")!.Result!.State.Should().Be(ItemState.Ok);
+        status.CheckedAgo.Should().NotBe("never checked");
+        _machine.Calls.Should().BeEmpty();
+        _machine.Files[Fleet].Should().Be(snapshot);
     }
 
     [TestMethod]
@@ -668,7 +701,7 @@ public sealed class CompositionStatusTests
             {
                 sent = HandoffFile.Take(path).Request!.Fix!;
                 var verified = cancel ? null : new ReviewedFixResult(sent.Review!, "firefox", ItemState.Ok, DateTimeOffset.UtcNow);
-                PaneResultFile.Write(result, new TuiStart(_source, lead, FixResult: verified));
+                PaneResultFile.Write(result, new TuiStart(_source, lead, FixResult: verified, FixDeclined: cancel));
                 return ("/bin/sh", ["-c", cancel ? "exit 1" : "exit 0"]);
             };
         });
@@ -696,11 +729,13 @@ public sealed class CompositionStatusTests
     }
 
     [TestMethod]
-    [DataRow(false, false)]
-    [DataRow(true, false)]
-    [DataRow(true, true)]
+    [DataRow(false, false, false)]
+    [DataRow(true, false, false)]
+    [DataRow(true, true, false)]
+    [DataRow(true, false, true)]
     [Timeout(20_000, CooperativeCancellation = true)]
-    public async Task Fix_returns_the_verified_state_without_replaying_commands_or_replacing_the_snapshot(bool guarded, bool stale)
+    public async Task Fix_returns_the_verified_state_without_replaying_commands_or_replacing_the_snapshot(
+        bool guarded, bool stale, bool declined)
     {
         Save(guarded ? "apps: [{id: cask:dropbox, setup-check: verify-browser}]" : "apps: [cask:dropbox]");
         var snapshot = FleetFile.Serialize(new FleetState(FleetFile.NormalizeHost(_machine.Target.Hostname))
@@ -718,9 +753,10 @@ public sealed class CompositionStatusTests
             shell.Work.Command = (path, result) =>
             {
                 var fix = HandoffFile.Take(path).Request!.Fix!;
-                var verified = new ReviewedFixResult(stale ? "old" : fix.Review!, fix.Items.Single(), ItemState.Ok, DateTimeOffset.UtcNow);
-                PaneResultFile.Write(result, new TuiStart(_source, "Returned from fix.", FixResult: verified));
-                return ("/bin/sh", ["-c", "exit 0"]);
+                var verified = declined ? null : new ReviewedFixResult(stale ? "old" : fix.Review!, fix.Items.Single(),
+                    ItemState.Ok, DateTimeOffset.UtcNow);
+                PaneResultFile.Write(result, new TuiStart(_source, "Returned from fix.", FixResult: verified, FixDeclined: declined));
+                return ("/bin/sh", ["-c", declined ? "exit 1" : "exit 0"]);
             };
         });
         await KeyPress('f');
@@ -729,10 +765,10 @@ public sealed class CompositionStatusTests
             await window.WaitFor("Fix apps.cask:dropbox?");
             await KeyPress('y');
         }
-        await window.WaitFor("exited 0");
+        await window.WaitFor(declined ? "exited 1" : "exited 0");
         await XamlHost.Ui(() => window.Console.Press(Key.Escape));
         await window.WaitFor("Returned from fix.");
-        await window.WaitFor(stale ? "Unchecked (1)" : "Ok (1)");
+        await window.WaitFor(declined ? "Missing (1)" : stale ? "Unchecked (1)" : "Ok (1)");
         _machine.Files[Fleet].Should().Be(snapshot);
         _machine.Calls.Should().BeEmpty();
     }

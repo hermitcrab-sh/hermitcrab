@@ -305,14 +305,14 @@ try
     }
 
     var (installMessage, miseInstalled) = await mise(transport, source, false);
-    var (fixMessage, legacyResult) = await actions.FixAsync(new HandoffFix(source, ["git"]));
+    var (fixMessage, legacyResult, _) = await actions.FixAsync(new HandoffFix(source, ["git"]));
     var fixedItems = ExitCode() == 0 || legacyResult is not null;
     var stale = reviewed.Review;
     if (active.Workspace.Composition!.Review == stale)
     {
         throw new Exception("Expected a new review after assignment.");
     }
-    var (_, staleResult) = await actions.FixAsync(new HandoffFix(source, ["git"], stale));
+    var (_, staleResult, _) = await actions.FixAsync(new HandoffFix(source, ["git"], stale));
     var staleFix = ExitCode() == 0 || staleResult is not null;
     var (_, missingSetup) = await setup(transport, source, false, null);
     var (_, staleSetup) = await setup(transport, source, false, stale);
@@ -450,6 +450,7 @@ try
         var simple = scenario is not ("redirected" or "guarded");
         if ((code == 0) != (expectedState == ItemState.Ok) || probes != expectedChecks || installs != expectedApplies ||
             expectedApplies == 1 && subset != "cask \"firefox\"\n" || result.FixReview != profile.Review ||
+            result.FixDeclined != (scenario is "default" or "cancel" or "guarded") ||
             result.FixResult?.State != expectedState || result.FixResult is { } row && (row.Id != "firefox" || row.Review != profile.Review) ||
             await machine.ReadFileAsync(stateFile) != initial ||
             simple && (transcript.Count(c => c == '?') != 1 || !transcript.Contains("Install Firefox using Homebrew?") ||
@@ -500,19 +501,27 @@ try
     TuiStart restart;
     try
     {
-        Console.SetIn(new StringReader("n\ny\ny\n"));
+        Console.SetIn(new StringReader("n\ny\nn\ny\ny\n"));
         var declined = await loop.HandOverAsync(source, request);
-        if (ExitCode() == 0 || declined.FixResult is not null || checks != 0 || applies != 0)
+        if (ExitCode() == 0 || !declined.FixDeclined || declined.FixResult is not null || checks != 0 || applies != 0)
         {
             throw new Exception("Declining the reviewed check must leave the machine alone.");
         }
+        var skipped = await loop.HandOverAsync(source, request);
+        if (ExitCode() == 0 || !skipped.FixDeclined || skipped.UnverifiedItems is not null ||
+            skipped.FixResult is not { Id: "git", State: ItemState.Missing } checkedGit || checkedGit.Review != token ||
+            checks != 1 || applies != 0 || await transport.ReadFileAsync(fleet) != snapshot)
+        {
+            throw new Exception("Declining install must return the fresh check without applying or replacing the fleet snapshot.");
+        }
+        checks = 0;
         restart = await loop.HandOverAsync(source, request);
     }
     finally
     {
         Console.SetIn(input);
     }
-    if (ExitCode() != 0 || checks != 2 || applies != 1 ||
+    if (ExitCode() != 0 || restart.FixDeclined || checks != 2 || applies != 1 ||
         restart.FixResult is not { Id: "git", State: ItemState.Ok } result ||
         result.Review != token || result.At < before || result.At > DateTimeOffset.UtcNow)
     {
