@@ -251,6 +251,49 @@ public sealed class CompositionStatusTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    [Timeout(20_000, CooperativeCancellation = true)]
+    public async Task Missing_firefox_goes_straight_to_the_pane_and_never_replays_launch_checks(bool cancel)
+    {
+        Save(Apps);
+        _machine.Expect("brew", ["bundle", "check"], Results.Fail("→ Cask firefox needs to be installed."));
+        await using var window = await XamlHost.Open(() => Open(true), 150, 34);
+        await window.WaitFor("Fleet snapshot up to date");
+        var snapshot = _machine.Files[Fleet];
+        var shell = (ShellWindow)window.Window;
+        var status = shell.Shell!.Status;
+        HandoffFix? sent = null;
+        var lead = cancel ? "Cancelled. Nothing changed." : "Firefox installed and verified.";
+        await XamlHost.Ui(() =>
+        {
+            status.Find("apps.cask:dropbox")!.Result!.State.Should().Be(ItemState.Ok);
+            var firefox = status.Find("apps.cask:firefox")!;
+            firefox.Result!.State.Should().Be(ItemState.Missing);
+            status.Select(firefox);
+            shell.Work.PaneTurnedOff = () => false;
+            shell.Work.Command = (path, result) =>
+            {
+                sent = HandoffFile.Take(path).Request!.Fix!;
+                var verified = cancel ? null : new ReviewedFixResult(sent.Review!, "firefox", ItemState.Ok, DateTimeOffset.UtcNow);
+                PaneResultFile.Write(result, new TuiStart(_source, lead, FixResult: verified));
+                return ("/bin/sh", ["-c", cancel ? "exit 1" : "exit 0"]);
+            };
+        });
+        await KeyPress('f');
+        var screen = await window.WaitFor(cancel ? "exited 1" : "exited 0");
+        screen.Find("Install Firefox").Should().NotBeNull(screen.Dump());
+        sent!.Source.Should().Be(_source);
+        sent.Items.Should().Equal("firefox");
+        sent.Review.Should().NotBeNullOrEmpty();
+        await XamlHost.Ui(() => window.Console.Press(Key.Escape));
+        await window.WaitFor(lead);
+        await window.WaitFor(cancel ? "Missing (1)" : "Ok (2)");
+        _machine.Calls.Should().ContainSingle(c => c.Arguments.Contains("bundle"));
+        _machine.Files[Fleet].Should().Be(snapshot);
+    }
+
+    [TestMethod]
     [DataRow(false, false)]
     [DataRow(true, false)]
     [DataRow(true, true)]
@@ -279,8 +322,11 @@ public sealed class CompositionStatusTests
             };
         });
         await KeyPress('f');
-        await window.WaitFor("Fix apps.cask:dropbox?");
-        await KeyPress('y');
+        if (guarded)
+        {
+            await window.WaitFor("Fix apps.cask:dropbox?");
+            await KeyPress('y');
+        }
         await window.WaitFor("exited 0");
         await XamlHost.Ui(() => window.Console.Press(Key.Escape));
         await window.WaitFor("Returned from fix.");
@@ -328,8 +374,7 @@ public sealed class CompositionStatusTests
         if (outcome == "fix")
         {
             await KeyPress('f');
-            await window.WaitFor("Fix apps.cask:dropbox?");
-            await KeyPress('y');
+            await window.WaitFor("Install Dropbox");
         }
         else
         {

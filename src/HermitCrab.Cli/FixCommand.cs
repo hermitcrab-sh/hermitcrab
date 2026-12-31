@@ -7,6 +7,7 @@ using HermitCrab.Engine.Fix;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Transport;
 using HermitCrab.Tui.Host;
+using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Cli;
 
@@ -282,7 +283,22 @@ internal static class FixCommand
             try
             {
                 var reviewed = await ProfileProvisioning.OpenReviewedAsync(transport, fix.Source, review, fix.Items);
-                foreach (var line in reviewed.Composition!.Details)
+                if (reviewed.Composition!.SimpleCaskName(fix.Items) is { } name)
+                {
+                    if (Console.IsInputRedirected || Console.IsOutputRedirected)
+                    {
+                        return ("Review and confirm this install in a terminal.", false);
+                    }
+                    var result = await InstallCaskAsync(transport, reviewed, fix.Items.Single(), name, onChecked);
+                    Console.WriteLine(result.Lead);
+                    if (waitForEnter)
+                    {
+                        Console.Write("Press ↵ to go back to HermitCrab.");
+                        Console.ReadLine();
+                    }
+                    return result;
+                }
+                foreach (var line in reviewed.Composition.Details)
                 {
                     Console.WriteLine(ToolText.Clean(line));
                 }
@@ -386,6 +402,61 @@ internal static class FixCommand
         }
 
         return (lead, ok);
+    }
+
+    private static async Task<(string Lead, bool Fixed)> InstallCaskAsync(ITransport transport, Workspace reviewed,
+        string id, string name, Action<IReadOnlyList<ItemResult>> onChecked)
+    {
+        void RequireBackends(Workspace workspace)
+        {
+            var disabled = (TuiCommand.SavedStatus()?.DisabledBackends ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (StatusViewModel.ApplyBlockReason(disabled, workspace.Items.Where(i => i.Id == id)) is { } reason)
+            {
+                throw new InvalidDataException(reason);
+            }
+        }
+
+        RequireBackends(reviewed);
+        Console.WriteLine($"Install {name} using Homebrew?");
+        Console.WriteLine($"Only {name} will be checked, installed if missing, and verified.");
+        Console.Write("y Install / Enter Cancel [y/N] ");
+        if (Console.ReadLine()?.Trim() is not ("y" or "Y" or "yes"))
+        {
+            return ("Cancelled. Nothing changed.", false);
+        }
+
+        var profile = reviewed.Composition!;
+        var current = await ProfileProvisioning.OpenReviewedAsync(transport, profile.Source, profile.Review, [id]);
+        if (current.Composition!.SimpleCaskName([id]) != name)
+        {
+            throw new InvalidDataException("The selected app changed. Review it again.");
+        }
+        var item = current.Items.Single(i => i.Id == id);
+        RequireBackends(current);
+        Console.WriteLine($"Checking {name}…");
+        var before = (await current.CheckBuiltInsAsync([item], CancellationToken.None)).Single();
+        if (before.State != ItemState.Missing || before.NeedsPerson is not null)
+        {
+            onChecked([before]);
+            return before.State == ItemState.Ok ? ($"{name} is already installed.", true)
+                : ($"{name}: {before.Summary}", false);
+        }
+
+        var installed = await current.InSourceAsync(w =>
+        {
+            RequireBackends(w);
+            Console.WriteLine($"Installing {name}…");
+            return w.Composition!.InstallPackagesAsync(w, [before], terminal: true);
+        });
+        RequireBackends(current);
+        var after = (await current.CheckBuiltInsAsync([item], CancellationToken.None)).Single();
+        onChecked([after]);
+        if (!installed.Ok)
+        {
+            return (ToolText.Line(installed.Summary), false);
+        }
+        return after.State == ItemState.Ok ? ($"{name} installed and verified.", true)
+            : ($"Could not verify {name}. {after.Summary}", false);
     }
 
     private static bool Confirm()

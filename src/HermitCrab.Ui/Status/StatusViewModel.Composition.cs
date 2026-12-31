@@ -37,7 +37,7 @@ public sealed partial class StatusViewModel
 
     // The setup host reopens the source without the editor's switches. Check the
     // reviewed items before handing over, even when a previous check reported Missing.
-    internal static string? ApplyBlockReason(IReadOnlySet<string> disabled, IEnumerable<CatalogItem> items)
+    public static string? ApplyBlockReason(IReadOnlySet<string> disabled, IEnumerable<CatalogItem> items)
     {
         var blocked = disabled.Contains(BackendSwitches.Chezmoi) ? BackendSwitches.Chezmoi
             : items.Select(BackendSwitches.NameFor).FirstOrDefault(name => name is not null && disabled.Contains(name));

@@ -104,13 +104,15 @@ internal static class TuiCommand
         return (skipStartup, implicitEditor, discovery, null, false);
     }
 
-    internal static string? SavedSource()
+    internal static string? SavedSource() => SavedStatus()?.SpecRepo;
+
+    internal static StatusPreferences? SavedStatus()
     {
         var folder = PreferencesLocation.Resolve([], HermitCrabPreferences.AppFolder, HermitCrabPreferences.DirectoryVariable);
         using var service = new PreferencesService<HermitCrabPreferences>(folder, HermitCrabPreferences.JsonResolver, watch: false);
         try
         {
-            return service.Peek()?.Status?.SpecRepo;
+            return service.Peek()?.Status;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {

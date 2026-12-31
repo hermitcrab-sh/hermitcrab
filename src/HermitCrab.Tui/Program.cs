@@ -125,6 +125,8 @@ public static class TuiHost
     public const string RequestVariable = "HERMITCRAB_TUI_REQUEST";
 
     private const string FixVariable = "HERMITCRAB_REVIEWED_FIX";
+    private const string FixReviewVariable = "HERMITCRAB_FIX_REVIEW";
+    internal static string? FixReview { get; private set; }
     internal static ReviewedFixResult? FixResult { get; private set; }
 
     internal static ReviewedFixResult? TakeFixResult(Func<string, string?> take)
@@ -163,6 +165,7 @@ public static class TuiHost
             [DirectoryVariable] = discovery?.Directory ?? "",
             [ErrorVariable] = discovery?.Error ?? "",
             [LeadVariable] = start.Lead ?? "",
+            [FixReviewVariable] = start.FixReview ?? "",
             [FixVariable] = start.FixResult is { } result ? JsonSerializer.Serialize(result, HandoffJsonContext.Default.ReviewedFixResult) : "",
             [OfferRemoveVariable] = start.OfferRemove ?? "",
             [ShowSpecVariable] = start.ShowSpec ?? "",
@@ -180,6 +183,7 @@ public static class TuiHost
         Discovery = discovery;
         // Read once and taken out of the environment, so nothing the TUI starts sees them.
         var lead = Take(LeadVariable);
+        FixReview = Take(FixReviewVariable);
         FixResult = TakeFixResult(Take);
         var offerRemove = Take(OfferRemoveVariable);
         var openSettings = Take(OpenSettingsVariable) == "1";
