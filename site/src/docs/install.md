@@ -127,7 +127,7 @@ For everyday use, install the release above.
 ### Standalone preview for Apple silicon
 
 On Macs with Apple silicon only, try the simpler Fix dialog. Press `i` for details or `s` for commands.
-This is a fixed build. The installers below fetch the rolling preview, which changes with each rolling build.
+This download stays fixed. The installers below fetch the rolling preview, which each new rolling build replaces.
 
 Save [`{{ site.standalonePreview.download.name }}`]({{ site.standalonePreview.download.url }}) and
 [`{{ site.standalonePreview.checksums.name }}`]({{ site.standalonePreview.checksums.url }}) in a new folder.
@@ -138,6 +138,9 @@ shasum -a 256 -c {{ site.standalonePreview.checksums.name }} &&
   tar -xzf {{ site.standalonePreview.download.name }} &&
   ./hermitcrab
 ```
+
+If macOS blocks a browser download after the checksum passes, see the quarantine note in
+[Unpack and run](#unpack-and-run). Use `./hermitcrab` in place of `~/.local/bin/hermitcrab`.
 
 ### Install a preview
 
