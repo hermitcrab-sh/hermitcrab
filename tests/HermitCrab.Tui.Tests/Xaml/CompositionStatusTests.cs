@@ -120,7 +120,7 @@ public sealed class CompositionStatusTests
         await SelectFromItemsAsync(window, Delay);
         await KeyPress('r');
         var first = Dialog(await window.WaitFor(save), save, "save");
-        first.Should().Contain("Dock auto-hide · On").And.Contain("Keyboard repeat delay").And.Contain("417 ms")
+        first.Should().Contain("Dock auto-hide · On").And.Contain("Keyboard repeat delay · 1 step from Short (417 ms)")
             .And.Contain("no commands").And.Contain("no system preferences").And.Contain("the selected check")
             .And.Contain("y save").And.Contain("n no (default)").And.Contain("i more")
             .And.NotContain("hermitcrab.lock.json").And.NotContain("defaults").And.NotContain(".chezmoiignore");
@@ -138,7 +138,8 @@ public sealed class CompositionStatusTests
         await window.WaitFor(save);
         await KeyPress('y');
         var second = Dialog(await window.WaitFor(check), check, "check");
-        second.Should().Contain("417 ms").And.Contain(command).And.Contain("trust").And.Contain("this session")
+        second.Should().Contain("1 step from Short (417 ms)").And.NotContain("Standard ·")
+            .And.Contain(command).And.Contain("trust").And.Contain("this session")
             .And.Contain("y check").And.Contain("n no (default)").And.NotContain("fleet").And.NotContain("Apply")
             .And.NotContain("defaults write").And.NotContain("dock").And.NotContain("dropbox").And.NotContain("firefox");
         _machine.Files.Should().ContainKey(Path.Combine(_source, ProfileSettings.FileName));
@@ -188,7 +189,7 @@ public sealed class CompositionStatusTests
             await window.WaitFor("Save setting instructions?");
             await KeyPress('y');
         }
-        await window.WaitFor(id == Delay ? "Check keyboard repeat delay?" : "Check whether Finder shows hidden files?");
+        await window.WaitFor(id == Delay ? "Check keyboard repeat delay?" : "Check “Show hidden files”?");
         await XamlHost.Ui(() =>
         {
             var review = string.Join('\n', shell.Question!.Review);
@@ -361,7 +362,7 @@ public sealed class CompositionStatusTests
         if (afterPins)
         {
             await KeyPress('y');
-            await window.WaitFor("Check whether Finder shows hidden files?");
+            await window.WaitFor("Check “Show hidden files”?");
         }
         Save(Keyboard);
         await KeyPress('y');

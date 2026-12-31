@@ -109,7 +109,7 @@ public sealed partial class ShellViewModel
                 _ => "",
             };
             var os = setting.Os == "macos" ? "macOS" : "Windows";
-            review.Add($"• {SettingDescription(setting.Id, setting.Title)} · {os}{profiles}{approval}");
+            review.Add($"• {SettingDescription(setting.Title)} · {os}{profiles}{approval}");
             details.Add($"{change.Choice} → {setting.Ref} · {change.Session} · {change.Approval}{profiles}");
             details.Add($"Check\n{setting.Check}");
             if (setting.HasScript)
@@ -184,17 +184,21 @@ public sealed partial class ShellViewModel
         [.. lines.SelectMany(line => ToolText.Printable(line).Split('\n'))];
 
     // Use the reviewed title, including the value from that version of the definition.
-    private static string SettingDescription(string id, string title)
+    private static string SettingDescription(string title)
     {
-        const string delay = "Delay until repeat · ";
-        if (id.StartsWith("keyboard-repeat-delay-", StringComparison.Ordinal) && title.StartsWith(delay, StringComparison.Ordinal))
+        var parts = title.Split([" · ", ": "], 2, StringSplitOptions.None);
+        if (parts.Length != 2)
         {
-            var value = title[delay.Length..];
-            var standard = id == "keyboard-repeat-delay-standard" && !value.StartsWith("Standard", StringComparison.Ordinal)
-                ? "Standard · " : "";
-            return $"Keyboard repeat delay · {standard}{value}";
+            return title;
         }
-        return id == "dock-autohide" && title == "Autohide: true" ? "Dock auto-hide · On" : title;
+        var name = parts[0] switch
+        {
+            "Delay until repeat" => "Keyboard repeat delay",
+            "Autohide" => "Dock auto-hide",
+            _ => parts[0],
+        };
+        var value = parts[1] switch { "true" => "On", "false" => "Off", _ => parts[1] };
+        return $"{name} · {value}";
     }
 
     private async Task ReviewSetupAsync()
@@ -292,14 +296,15 @@ public sealed partial class ShellViewModel
         var ids = selected.Items.Select(item => item.Id).ToList();
         var record = all && selected.CoversRuntime;
         var single = selected.Items.Count == 1 ? selected.Items[0] : null;
-        var delay = single?.Item.Tweak?.StartsWith("keyboard-repeat-delay-", StringComparison.Ordinal) == true;
+        var expectedValue = single?.Item is { Tweak: not null, Note: { } value }
+            ? SettingDescription(value) : null;
+        var name = expectedValue?.Split(" · ", 2)[0];
         var title = single switch
         {
             null when record => $"Check all {ids.Count} items?",
             null => $"Check {ids.Count} matching items?",
-            { Item.Tweak: "dock-autohide" } => "Check Dock auto-hide?",
-            { Item.Tweak: "finder-appleshowallfiles" } => "Check whether Finder shows hidden files?",
-            _ when delay => "Check keyboard repeat delay?",
+            _ when name == "Keyboard repeat delay" => "Check keyboard repeat delay?",
+            _ when name is not null => $"Check “{name}”?",
             _ => $"Check {single.Item.Path ?? single.Id}?",
         };
         var profile = active.IsFlat ? "" : $"Profile {active.Profile} · ";
@@ -307,9 +312,7 @@ public sealed partial class ShellViewModel
             : "Results stay in this session.";
         var sources = await active.CheckSourcesAsync(selected.Items, ct);
         var templates = sources.Keys.Any(path => path.EndsWith(".tmpl", StringComparison.OrdinalIgnoreCase));
-        var expectedValue = single?.Item is { Tweak: { } setting, Note: { } value }
-            ? SettingDescription(setting, value) : null;
-        var purpose = delay
+        var purpose = name == "Keyboard repeat delay"
             ? "Check how long you hold a key before it repeats."
             : "Compare the current value with this setting.";
         List<string> review = [];
@@ -336,9 +339,9 @@ public sealed partial class ShellViewModel
             var spec = item.Item;
             if (spec.Kind == ItemKind.Setting)
             {
-                if (spec.Tweak is { } tweak && spec.Note is { } expected)
+                if (spec.Tweak is not null && spec.Note is { } expected)
                 {
-                    review.Add(single is null ? SettingDescription(tweak, expected) : "Check command");
+                    review.Add(single is null ? SettingDescription(expected) : "Check command");
                 }
                 else
                 {
