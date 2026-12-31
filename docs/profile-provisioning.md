@@ -5,6 +5,10 @@ any required settings pins. You can check and set up a flat source directly with
 creating a group, generating shared files or assigning a machine.
 
 Status checks saved flat files and the assigned profile when you open HermitCrab.
+On macOS this includes direct reads of built-in preferences, even before you save
+setting instructions. A saved definition must match the built-in one exactly.
+These reads never change preferences or save pins. While pins are missing,
+results stay in memory. Assigned profiles still need current generated files.
 Turn off **Settings → General → Check on launch** to start with the last matching
 fleet results instead. Editing, saving and browsing other profiles do not start checks.
 

@@ -17,19 +17,21 @@ public sealed class ProfileProvisioning
     private readonly ProfileStage _stage;
     private readonly TargetInfo _target;
     private readonly ItemCatalogResult _catalog;
+    private readonly string? _lockHash;
     private string? StagedDirectory { get; init; }
 
     private ProfileProvisioning(ITransport transport, TargetInfo target, AssignmentPlan plan, ProfileStage stage,
-        ItemCatalogResult catalog, IReadOnlyList<string> details)
+        ItemCatalogResult catalog, IReadOnlyList<string> details, string? lockHash)
     {
         _transport = transport;
         _target = target;
         Assignment = plan;
         _stage = stage;
         _catalog = catalog;
+        _lockHash = lockHash;
         Details = details;
         Review = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-            string.Join('\0', stage.Inputs().Prepend(plan.Review).Concat(details)))));
+            string.Join('\0', stage.Inputs().Prepend(plan.Review).Append(lockHash).Concat(details)))));
     }
 
     public AssignmentPlan Assignment { get; }
@@ -63,6 +65,13 @@ public sealed class ProfileProvisioning
             _ => false,
         };
 
+    // Only the restricted Status backend can substitute a direct preference read for a command.
+    // Setup and reviewed runs still use the full stage and the original consent rules.
+    public bool CanCheckOnLaunch(CatalogItem item) =>
+        CanCheckWithoutReview(item) || _target.Os == TargetOs.MacOS &&
+        item is { Kind: ItemKind.Setting, Item.PreferenceRead: not null, SetupCheck: null, SetupLaunch: null } &&
+        _catalog.Items.Contains(item, ReferenceEqualityComparer.Instance);
+
     // The pane derives the same offer again from the reopened source. A handoff never carries consent.
     public string? SimpleCaskName(IReadOnlyList<string> ids)
     {
@@ -85,13 +94,16 @@ public sealed class ProfileProvisioning
     internal async Task<IReadOnlyList<ItemResult>> CheckBuiltInsAsync(Checker checker, CheckContext context,
         IReadOnlyList<CatalogItem> items, CancellationToken ct)
     {
-        if (items.Any(item => !CanCheckWithoutReview(item)))
+        if (items.Any(item => !CanCheckOnLaunch(item)))
         {
             throw new InvalidOperationException("Review check commands before running them.");
         }
         await RequireCurrentAsync(ct).ConfigureAwait(false);
-        var results = await _stage.ForBuiltIns().RunAsync(directory =>
-            checker.CheckAllAsync(items, context with { SourceDirectory = directory }, ct), ct).ConfigureAwait(false);
+        var restricted = context with { BuiltInsOnly = true };
+        var results = items.All(item => item.Kind == ItemKind.Setting)
+            ? await checker.CheckAllAsync(items, restricted, ct).ConfigureAwait(false)
+            : await _stage.ForBuiltIns().RunAsync(directory =>
+                checker.CheckAllAsync(items, restricted with { SourceDirectory = directory }, ct), ct).ConfigureAwait(false);
         await RequireCurrentAsync(ct).ConfigureAwait(false);
         return results;
     }
@@ -99,7 +111,7 @@ public sealed class ProfileProvisioning
     public static Task<ProfileProvisioning> ReviewAsync(ITransport transport, AssignmentPlan plan, CancellationToken ct = default) =>
         ReviewAsync(transport, plan, allowPendingPins: false, ct);
 
-    /// <summary>Only built-in status checks may use a flat selection with unpinned settings omitted.</summary>
+    /// <summary>Only built-in status checks may use a selection with missing pins.</summary>
     public static Task<ProfileProvisioning> ReviewForChecksAsync(ITransport transport, AssignmentPlan plan, CancellationToken ct) =>
         ReviewAsync(transport, plan, allowPendingPins: true, ct);
 
@@ -112,15 +124,15 @@ public sealed class ProfileProvisioning
         }
 
         var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
-        IReadOnlyList<string> missing = allowPendingPins && plan.IsFlat
+        IReadOnlyList<string> missing = allowPendingPins && (plan.IsFlat || target.Os == TargetOs.MacOS)
             ? await ProfileSettings.MissingPinsAsync(transport, plan.Source, preview, target.Os, ct).ConfigureAwait(false)
             : [];
-        if (missing.Count > 0)
-        {
-            preview = preview with { Items = [.. preview.Items.Where(i => !missing.Contains(i.Key))] };
-        }
-        var shared = plan.IsFlat ? null : ProfileGeneration.Plan(plan.Source, plan.Yaml, name, target.Os);
-        var local = ProfileGeneration.PlanLocal(plan.Source, plan.Yaml, preview, target.Os);
+        ProfileGenerationPlan Build(ProfilePreview? selection) => missing.Count > 0
+            ? ProfileGeneration.PlanForChecks(plan.Source, plan.Yaml, name, target.Os, selection, missing)
+            : selection is null ? ProfileGeneration.Plan(plan.Source, plan.Yaml, name, target.Os)
+            : ProfileGeneration.PlanLocal(plan.Source, plan.Yaml, selection, target.Os);
+        var shared = plan.IsFlat ? null : Build(null);
+        var local = Build(preview);
         if (local.HasErrors)
         {
             throw new InvalidDataException(string.Join("\n", local.Diagnostics));
@@ -204,7 +216,8 @@ public sealed class ProfileProvisioning
         }
 
         stage.AddText(".chezmoiignore", "fonts\nfonts/**\nfleet/**\nhermitcrab.yaml\nhermitcrab.lock.json\n.hermitcrab\n.hermitcrab/**\n");
-        return new(transport, target, plan, stage, catalog, details) { MissingPins = missing };
+        return new(transport, target, plan, stage, catalog, details, local.Snapshot.GetValueOrDefault(ProfileSettings.FileName))
+            { MissingPins = missing };
     }
 
     /// <summary>Reopen only the reviewed composition. Never fall through to legacy native discovery.</summary>
@@ -236,6 +249,7 @@ public sealed class ProfileProvisioning
 
     public async Task SaveAsync(string review, CancellationToken ct = default)
     {
+        RequireAllPins();
         if (Review != review)
         {
             throw new InvalidDataException("Review the current assignment before saving.");
@@ -287,7 +301,7 @@ public sealed class ProfileProvisioning
         return await _stage.RunAsync(directory =>
         {
             // Each concurrent check owns a different private stage. Bind verification to this one only.
-            var bound = new ProfileProvisioning(_transport, _target, Assignment, _stage, _catalog, Details) { StagedDirectory = directory };
+            var bound = new ProfileProvisioning(_transport, _target, Assignment, _stage, _catalog, Details, _lockHash) { StagedDirectory = directory };
             var staged = new Workspace(workspace.Context with { SourceDirectory = directory }, workspace.Items, workspace.Diagnostics)
             {
                 Composition = bound, CompositionYaml = Assignment.Yaml, RepoProfiles = workspace.RepoProfiles, IsStaged = true,

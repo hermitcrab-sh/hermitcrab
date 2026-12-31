@@ -277,7 +277,7 @@ public sealed partial class ShellViewModel
             await Status.CheckSafeAsync(runtime, items, selected, false, ct);
             if (items.Any(item => item.Kind == ItemKind.Setting))
             {
-                // The partial runtime omits unpinned rows and blocks even pinned commands.
+                // The partial runtime blocks even pinned commands.
                 // Rebuild the original selection after saving, without granting permission to run it.
                 var scope = all ? "checks for all matching items" : items.Count == 1
                     ? "the selected check" : "the selected checks";

@@ -70,6 +70,9 @@ public sealed class CompositionStatusTests
         }
         Save(yaml);
         _machine.Expect("brew", ["bundle", "check"], Results.Fail("→ Cask firefox needs to be installed."));
+        _machine.Expect("/usr/bin/defaults", ["read", "NSGlobalDomain", "InitialKeyRepeat"], Results.Ok("25\n"));
+        _machine.Expect("/usr/bin/defaults", ["read", "com.apple.dock", "autohide"], Results.Ok("0\n"));
+        _machine.Expect("/usr/bin/defaults", ["read", "com.apple.finder", "AppleShowAllFiles"], Results.Ok("0\n"));
         _machine.Expect(c => c.Arguments.Any(a => a.Contains("defaults read") && a.Contains("InitialKeyRepeat")), Results.Ok());
         _machine.Expect(c => c.Arguments.Any(a => a.Contains("defaults read") && a.Contains("AppleShowAllFiles")), Results.Fail(""));
     }
@@ -156,29 +159,86 @@ public sealed class CompositionStatusTests
     }
 
     [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(true, false)]
+    [DataRow(false, true)]
+    [DataRow(true, true)]
+    public async Task First_open_checks_both_casks_and_both_preferences_without_keys_or_pin_writes(bool pinned, bool profile)
+    {
+        const string flat = SavedApps + "settings: {macos: {dock-autohide: true, keyboard-repeat-delay-standard: true}}\n";
+        var yaml = profile ? "profiles:\n  work:\n    " + flat.TrimEnd().Replace("\n", "\n    ") + "\n" : flat;
+        await PrepareSettingsAsync(yaml, pinned || profile ? yaml : null);
+        if (profile)
+        {
+            ProfileGeneration.Write(ProfileGeneration.Plan(_source, yaml, "work", _machine.Target.Os));
+            var assignment = await MachineAssignment.PlanAsync(_machine, _source, "work");
+            await MachineAssignment.SaveAsync(_machine, assignment, assignment.Review);
+            if (!pinned)
+            {
+                var path = Path.Combine(_source, ProfileSettings.FileName);
+                File.Delete(path);
+                await _machine.DeleteFileAsync(path);
+            }
+        }
+        var before = _machine.Files;
+        var writes = new List<string>();
+        _machine.FileWritten = (path, _) => writes.Add(path);
+        await using var window = await XamlHost.Open(() => Open(), 160, 38);
+        await window.WaitFor(pinned ? "Fleet snapshot up to date" : "4 checked · Memory only");
+        await XamlHost.Ui(() =>
+        {
+            var shell = ((ShellWindow)window.Window).Shell!;
+            shell.Overlay.Should().Be(Overlay.None);
+            var status = shell.Status;
+            status.IsChecking.Should().BeFalse();
+            status.Find("apps.cask:firefox")!.Result!.State.Should().Be(ItemState.Missing);
+            status.Find("apps.cask:dropbox")!.Result!.State.Should().Be(ItemState.Ok);
+            status.Find("settings.macos.dock-autohide")!.Result!.State.Should().Be(ItemState.Drifted);
+            status.Find(Delay)!.Result!.State.Should().Be(ItemState.Ok);
+            status.CountOf(DisplayGroup.Unchecked).Should().Be(0);
+            status.Rows.Should().Contain(status.Selected!);
+        });
+        var reads = _machine.Calls.Where(c => c.Executable == "/usr/bin/defaults").ToList();
+        reads.Should().HaveCount(2).And.OnlyContain(c => c.WorkingDirectory == "/" && !c.Interactive);
+        reads.Select(c => string.Join(" ", c.Arguments)).Should().BeEquivalentTo(
+            "read com.apple.dock autohide", "read NSGlobalDomain InitialKeyRepeat");
+        _machine.Calls.Except(reads).Should().OnlyContain(c => c.Executable == "brew" || c.Arguments.Contains("brew"));
+        writes.Where(p => p.StartsWith(_source, StringComparison.Ordinal) && p != Fleet).Should().BeEmpty();
+        _machine.Files.Where(p => p.Key != Fleet).Should().BeEquivalentTo(before.Where(p => p.Key != Fleet));
+        _machine.Files.ContainsKey(Fleet).Should().Be(pinned);
+        if (pinned)
+        {
+            (await FleetFile.LoadAsync(_machine, _source)).State!.Results.Should().HaveCount(4);
+        }
+    }
+
+    [TestMethod]
     [DataRow(Keyboard, null, Delay)]
     [DataRow(Keyboard, Keyboard, Delay)]
     [DataRow(Both, Keyboard, Delay)]
     [DataRow(Both, Keyboard, Finder)]
     [DataRow(Both, Both, Finder)]
-    public async Task Cold_open_checks_only_the_selected_setting_after_explicit_reviews(string settings, string? pinned, string id)
+    public async Task After_launch_explicit_review_runs_only_the_selected_command(string settings, string? pinned, string id)
     {
         await PrepareSettingsAsync(SavedApps + settings, pinned);
         await using var window = await XamlHost.Open(() => Open(true), 160, 38);
         await window.WaitFor("Missing (1)");
         var shell = ((ShellWindow)window.Window).Shell!;
         var status = shell.Status;
-        await SelectFromItemsAsync(window, id);
         await XamlHost.Ui(() =>
         {
+            status.Select(status.Find(id)!);
             status.IsChecking.Should().BeFalse();
             status.Find("apps.cask:dropbox")!.Result!.State.Should().Be(ItemState.Ok);
             status.Find("apps.cask:firefox")!.Result!.State.Should().Be(ItemState.Missing);
-            status.CountOf(DisplayGroup.Unchecked).Should().Be(settings == Both ? 2 : 1);
+            status.CountOf(DisplayGroup.Unchecked).Should().Be(0);
+            status.Find(id)!.Result!.State.Should().Be(id == Delay ? ItemState.Ok : ItemState.Drifted);
             shell.Overlay.Should().Be(Overlay.None);
         });
         var calls = _machine.Calls;
-        calls.Should().OnlyContain(c => c.Executable == "brew" || c.Arguments.Contains("brew"));
+        calls.Count(c => c.Executable == "/usr/bin/defaults").Should().Be(settings == Both ? 2 : 1);
+        var snapshot = _machine.Files.GetValueOrDefault(Fleet);
+        (snapshot is not null).Should().Be(settings == pinned);
         await KeyPress('r');
         if (settings != pinned)
         {
@@ -199,7 +259,7 @@ public sealed class CompositionStatusTests
             status.IsChecking.Should().BeFalse();
         });
         _machine.Calls.Should().Equal(calls);
-        _machine.Files.Should().NotContainKey(Fleet);
+        _machine.Files.GetValueOrDefault(Fleet).Should().Be(snapshot);
         if (settings == Keyboard)
         {
             await KeyPress('n');
@@ -213,14 +273,14 @@ public sealed class CompositionStatusTests
         await XamlHost.Ui(() =>
         {
             status.Find(id)!.Result!.State.Should().Be(id == Delay ? ItemState.Ok : ItemState.Drifted);
-            status.CountOf(DisplayGroup.Unchecked).Should().Be(settings == Both ? 1 : 0);
+            status.CountOf(DisplayGroup.Unchecked).Should().Be(0);
             status.IsChecking.Should().BeFalse();
             status.Items.Should().OnlyContain(i => !i.IsBusy);
             status.Rows.Should().Contain(status.Selected!);
         });
         _machine.Calls.Skip(calls.Count).Should().ContainSingle().Which.Arguments.Should()
             .Contain(a => a.Contains("defaults read") && a.Contains(id == Delay ? "InitialKeyRepeat" : "AppleShowAllFiles"));
-        _machine.Files.Should().NotContainKey(Fleet);
+        _machine.Files.GetValueOrDefault(Fleet).Should().Be(snapshot);
     }
 
     [TestMethod]
@@ -260,11 +320,11 @@ public sealed class CompositionStatusTests
     [DataRow("", null)]
     [DataRow("", Both)]
     [DataRow(SavedApps, Keyboard)]
-    public async Task Cold_open_check_all_waits_for_commands_then_records_every_result(string apps, string? pinned)
+    public async Task Explicit_check_all_waits_for_commands_then_records_every_result(string apps, string? pinned)
     {
         await PrepareSettingsAsync(apps + Both, pinned);
-        await using var window = await XamlHost.Open(() => Open(true), 160, 38);
-        await window.WaitFor(pinned == Both ? "0 of 2 items checked" : "Press r on a setting");
+        await using var window = await XamlHost.Open(() => Open(false), 160, 38);
+        await window.WaitFor(apps.Length == 0 ? "Unchecked (2)" : "Unchecked (4)");
         var shell = ((ShellWindow)window.Window).Shell!;
         var status = shell.Status;
         await SelectFromItemsAsync(window, Finder);
@@ -354,8 +414,8 @@ public sealed class CompositionStatusTests
     public async Task Changing_the_source_during_either_review_blocks_the_check(bool afterPins)
     {
         await PrepareSettingsAsync(Both, null);
-        await using var window = await XamlHost.Open(() => Open(true), 160, 38);
-        await window.WaitFor("Press r on a setting");
+        await using var window = await XamlHost.Open(() => Open(false), 160, 38);
+        await window.WaitFor("Unchecked (2)");
         await SelectFromItemsAsync(window, Finder);
         await KeyPress('r');
         await window.WaitFor("Save setting instructions?");
@@ -746,6 +806,7 @@ public sealed class CompositionStatusTests
         }
 
         var status = await EditAsync();
+        _machine.Expect("/usr/bin/defaults", ["read", "NSGlobalDomain", "InitialKeyRepeat"], Results.Ok("25"));
         ReviewedChecks? checks = null;
         var shell = new ShellViewModel(status, () => { })
         {
@@ -783,7 +844,7 @@ public sealed class CompositionStatusTests
         reopened.Find("apps.cask:firefox")!.Result!.State.Should().Be(ItemState.Ok);
         if (pending)
         {
-            reopened.Find(Delay)!.Result.Should().BeNull();
+            reopened.Find(Delay)!.Result!.State.Should().Be(ItemState.Ok);
         }
         _machine.Calls.Should().Equal(initialCalls, "pin acceptance and the restart must not run more commands");
         _machine.Files.GetValueOrDefault(Fleet).Should().Be(snapshot);
@@ -1264,6 +1325,52 @@ public sealed class CompositionStatusTests
         await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('y'));
         status.Message.Should().Contain("Review the selection again");
         _machine.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Mixed_launch_reads_only_the_trusted_preference_and_keeps_command_review_scoped()
+    {
+        const string yaml = SavedApps + """
+            settings:
+              macos:
+                dock-autohide: true
+                keyboard-repeat-delay-standard: true
+                custom: {check: .hermitcrab/settings/check.sh, apply: .hermitcrab/settings/change.sh}
+            """;
+        Put(".hermitcrab/settings/check.sh", "echo check-custom");
+        Put(".hermitcrab/settings/change.sh", "echo change-custom");
+        await PrepareSettingsAsync(yaml, yaml);
+        var path = Path.Combine(_source, ProfileSettings.FileName);
+        var changed = _machine.Files[path].Replace("defaults read com.apple.dock", "echo review-me && defaults read com.apple.dock");
+        Put(ProfileSettings.FileName, changed);
+        await using var window = await XamlHost.Open(() => Open(true, "brew"), 160, 38);
+        await window.WaitFor("3 of 5 items checked");
+        var shell = ((ShellWindow)window.Window).Shell!;
+        await XamlHost.Ui(() =>
+        {
+            shell.Overlay.Should().Be(Overlay.None);
+            shell.Status.Find(Delay)!.Result!.State.Should().Be(ItemState.Ok);
+            shell.Status.Find("apps.cask:firefox")!.Result!.State.Should().Be(ItemState.CantCheckHere);
+            shell.Status.Find("settings.macos.dock-autohide")!.Result.Should().BeNull();
+            shell.Status.Find("settings.macos.custom")!.Result.Should().BeNull();
+        });
+        _machine.Calls.Should().ContainSingle().Which.Executable.Should().Be("/usr/bin/defaults");
+        await XamlHost.Ui(() => shell.Status.Select(shell.Status.Find("settings.macos.custom")!));
+        await KeyPress('r');
+        await window.WaitFor("Check custom?");
+        await XamlHost.Ui(() => string.Join('\n', shell.Question!.Review).Should().Contain("check-custom")
+            .And.NotContain("review-me").And.NotContain("InitialKeyRepeat").And.NotContain("change-custom"));
+        await KeyPress('n');
+        await window.WaitFor("Nothing changed.");
+        await KeyPress('R');
+        await window.WaitFor("Check all 5 items?");
+        await XamlHost.Ui(() => string.Join('\n', shell.Question!.Review).Should().Contain("check-custom")
+            .And.Contain("review-me").And.Contain("InitialKeyRepeat").And.NotContain("change-custom"));
+        await KeyPress('n');
+        await window.WaitFor("Nothing changed.");
+        _machine.Calls.Should().ContainSingle();
+        _machine.Files[path].Should().Be(changed);
+        _machine.Files.Should().NotContainKey(Fleet);
     }
 
     [TestMethod]

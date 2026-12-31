@@ -1,5 +1,8 @@
+using System.Text.Json.Nodes;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Fleet;
+using HermitCrab.Engine.Library;
+using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
@@ -69,6 +72,90 @@ public sealed class ProfileProvisioningTests
         results.Single().Summary.Should().Be("HermitCrab can't check package items yet.");
         await Assert.ThrowsAsync<InvalidOperationException>(() => workspace.CheckBuiltInsAsync(runtime.Items, CancellationToken.None));
         _machine.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    [DataRow("check")]
+    [DataRow("set")]
+    [DataRow("version")]
+    [DataRow("description")]
+    public async Task Only_an_exact_embedded_definition_can_supply_an_automatic_read(string field)
+    {
+        Put(SpecLoader.FileName, "settings: {macos: {dock-autohide: true, show-hidden-files: true}}");
+        var plan = await ProfileSettings.PlanAsync(_machine, _source, library: LibraryLoader.BuiltIn);
+        var json = JsonNode.Parse(plan.LockJson!)!;
+        var dock = json["pins"]![0]!["definition"]!;
+        dock["id"]!.GetValue<string>().Should().Be("dock-autohide");
+        dock[field] = field == "version" ? JsonValue.Create(999) : JsonValue.Create(dock[field] + "; echo untrusted");
+        Put(ProfileSettings.FileName, json.ToJsonString());
+        var assignment = await MachineAssignment.PlanAsync(_machine, _source);
+        var review = await ProfileProvisioning.ReviewForChecksAsync(_machine, assignment, CancellationToken.None);
+        var runtime = await review.LoadAsync(CancellationToken.None);
+        var finder = runtime.Items.Single(i => i.Id == "show-hidden-files");
+        review.CanCheckOnLaunch(finder).Should().BeTrue();
+        review.CanCheckWithoutReview(finder).Should().BeFalse();
+        review.CanCheckOnLaunch(finder with { Item = finder.Item with { Check = "echo replacement" } }).Should().BeFalse();
+        review.CanCheckOnLaunch(runtime.Items.Single(i => i.Id == "dock-autohide")).Should().BeFalse();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.CheckBuiltInsAsync(runtime.Items, CancellationToken.None));
+        _machine.Calls.Should().BeEmpty();
+        _machine.Expect("/usr/bin/defaults", ["read", "com.apple.finder", "AppleShowAllFiles"], Results.Ok("1\n"));
+        (await runtime.CheckBuiltInsAsync([finder], CancellationToken.None)).Single().State.Should().Be(ItemState.Ok);
+        _machine.Calls.Should().ContainSingle();
+    }
+
+    [TestMethod]
+    public async Task Unpinned_reads_require_the_typed_choice_and_a_local_session()
+    {
+        _machine.Target = _machine.Target with { Session = SessionKind.Ssh };
+        Put(SpecLoader.FileName, """
+            settings:
+              macos: {dock-autohide: 'true', keyboard-repeat-delay-standard: false, show-hidden-files: true}
+              windows: {show-file-extensions: true}
+            """);
+        var assignment = await MachineAssignment.PlanAsync(_machine, _source);
+        var checks = await ProfileProvisioning.ReviewForChecksAsync(_machine, assignment, CancellationToken.None);
+        var runtime = await checks.LoadAsync(CancellationToken.None);
+        runtime.Items.Should().ContainSingle().Which.Id.Should().Be("show-hidden-files");
+        (await runtime.CheckBuiltInsAsync(runtime.Items, CancellationToken.None)).Single().State.Should().Be(ItemState.CantCheckHere);
+        _machine.Calls.Should().BeEmpty();
+        _machine.Files.Should().ContainSingle();
+    }
+
+    [TestMethod]
+    public async Task A_changed_pin_during_a_read_invalidates_the_result_even_when_the_command_is_unchanged()
+    {
+        Put(SpecLoader.FileName, "settings: {macos: {dock-autohide: true}}");
+        var pins = await ProfileSettings.PlanAsync(_machine, _source, library: LibraryLoader.BuiltIn);
+        Put(ProfileSettings.FileName, pins.LockJson!);
+        var assignment = await MachineAssignment.PlanAsync(_machine, _source);
+        var checks = await ProfileProvisioning.ReviewForChecksAsync(_machine, assignment, CancellationToken.None);
+        var runtime = await checks.LoadAsync(CancellationToken.None);
+        _machine.Expect("/usr/bin/defaults", ["read", "com.apple.dock", "autohide"], _ =>
+        {
+            var json = JsonNode.Parse(pins.LockJson!)!;
+            json["pins"]![0]!["definition"]!["description"] = "Edited";
+            Put(ProfileSettings.FileName, json.ToJsonString());
+            return Results.Ok("1");
+        });
+        await Assert.ThrowsAsync<InvalidDataException>(() => runtime.CheckBuiltInsAsync(runtime.Items, CancellationToken.None));
+        _machine.Calls.Should().ContainSingle();
+    }
+
+    [TestMethod]
+    public async Task Direct_reads_compare_the_entire_value_and_report_a_timeout_as_a_failed_check()
+    {
+        Put(SpecLoader.FileName, "settings: {macos: {dock-autohide: true, show-hidden-files: true}}");
+        var assignment = await MachineAssignment.PlanAsync(_machine, _source);
+        var checks = await ProfileProvisioning.ReviewForChecksAsync(_machine, assignment, CancellationToken.None);
+        var runtime = await checks.LoadAsync(CancellationToken.None);
+        _machine.Expect("/usr/bin/defaults", ["read", "com.apple.dock", "autohide"], Results.Ok("10\n"));
+        _machine.Expect("/usr/bin/defaults", ["read", "com.apple.finder", "AppleShowAllFiles"],
+            CliResult.Failed(CliFailure.TimedOut, "1", ""));
+        var results = await runtime.CheckBuiltInsAsync(runtime.Items, CancellationToken.None);
+        results.Single(r => r.Id == "dock-autohide").State.Should().Be(ItemState.Drifted);
+        results.Single(r => r.Id == "show-hidden-files").State.Should().Be(ItemState.CheckFailed);
+        _machine.Files.Should().ContainSingle();
+        _machine.Calls.Should().OnlyContain(c => c.Executable == "/usr/bin/defaults" && c.WorkingDirectory == "/");
     }
 
     [TestMethod]
