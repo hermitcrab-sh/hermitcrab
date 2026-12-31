@@ -170,6 +170,7 @@ public sealed class ProfileProvisioningTests
         var checks = await ProfileProvisioning.ReviewForChecksAsync(_machine, assignment, CancellationToken.None);
         checks.MissingPins.Should().Equal("settings.macos.keyboard-repeat-delay-standard");
         checks.SimpleCaskName(["dropbox"]).Should().BeNull();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => checks.SaveAsync(checks.Review));
         var workspace = await checks.LoadAsync(CancellationToken.None);
         await Assert.ThrowsAsync<InvalidOperationException>(() => workspace.CheckBuiltInsAsync(workspace.Items, CancellationToken.None));
         await Assert.ThrowsAsync<InvalidOperationException>(() => workspace.InSourceAsync(_ => Task.FromResult(true)));
