@@ -251,16 +251,31 @@ public sealed class CompositionStatusTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
+    [DataRow(false, "full")]
+    [DataRow(true, "full")]
+    [DataRow(false, "none")]
+    [DataRow(true, "none")]
+    [DataRow(true, "older")]
     [Timeout(20_000, CooperativeCancellation = true)]
-    public async Task Missing_firefox_goes_straight_to_the_pane_and_never_replays_launch_checks(bool cancel)
+    public async Task Missing_firefox_goes_straight_to_the_pane_and_never_replays_launch_checks(bool cancel, string snapshotKind)
     {
-        Save(Apps);
+        Save(snapshotKind == "full" ? Apps :
+            "apps: [cask:dropbox, cask:firefox, {id: cask:slack, setup-check: verify-slack}]");
+        if (snapshotKind == "older")
+        {
+            _machine.WithFile(Fleet, FleetFile.Serialize(new FleetState(FleetFile.NormalizeHost(_machine.Target.Hostname))
+            {
+                CheckedAt = DateTimeOffset.UtcNow.AddHours(-2),
+                Results = new Dictionary<string, RecordedResult>
+                {
+                    ["firefox"] = new(ItemState.Ok), ["dropbox"] = new(ItemState.Missing), ["slack"] = new(ItemState.Ok),
+                },
+            }));
+        }
         _machine.Expect("brew", ["bundle", "check"], Results.Fail("→ Cask firefox needs to be installed."));
         await using var window = await XamlHost.Open(() => Open(true), 150, 34);
-        await window.WaitFor("Fleet snapshot up to date");
-        var snapshot = _machine.Files[Fleet];
+        await window.WaitFor(snapshotKind == "full" ? "Fleet snapshot up to date" : "2 of 3 items checked");
+        var snapshot = _machine.Files.GetValueOrDefault(Fleet);
         var shell = (ShellWindow)window.Window;
         var status = shell.Shell!.Status;
         HandoffFix? sent = null;
@@ -289,8 +304,18 @@ public sealed class CompositionStatusTests
         await XamlHost.Ui(() => window.Console.Press(Key.Escape));
         await window.WaitFor(lead);
         await window.WaitFor(cancel ? "Missing (1)" : "Ok (2)");
+        await XamlHost.Ui(() =>
+        {
+            var returned = shell.Shell!.Status;
+            returned.Find("apps.cask:firefox")!.Result!.State.Should().Be(cancel ? ItemState.Missing : ItemState.Ok);
+            returned.Find("apps.cask:dropbox")!.Result!.State.Should().Be(ItemState.Ok);
+            if (snapshotKind != "full")
+            {
+                (returned.Find("apps.cask:slack")!.Result?.State).Should().Be(snapshotKind == "older" ? ItemState.Ok : null);
+            }
+        });
         _machine.Calls.Should().ContainSingle(c => c.Arguments.Contains("bundle"));
-        _machine.Files[Fleet].Should().Be(snapshot);
+        _machine.Files.GetValueOrDefault(Fleet).Should().Be(snapshot);
     }
 
     [TestMethod]

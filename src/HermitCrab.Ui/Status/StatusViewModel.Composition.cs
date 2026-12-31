@@ -75,18 +75,20 @@ public sealed partial class StatusViewModel
 
     private DateTimeOffset? _checkedAt;
 
-    public async Task OpenCompositionAsync(bool check, string? returnedReview, CancellationToken ct,
-        ReviewedFixResult? fixResult = null)
+    public async Task OpenCompositionAsync(bool check, string? setupReview, CancellationToken ct,
+        ReviewedFixResult? fixResult = null, string? fixReview = null, StatusViewModel? previousStatus = null)
     {
         if (Workspace.CompositionIsFresh || Items.Count == 0)
         {
             return;
         }
 
+        // A stale fix must still load the current snapshot. Setup alone requires its review to open.
+        check = check && fixReview is null;
         IsChecking = check;
         try
         {
-            var runtime = await LoadRuntimeAsync(returnedReview, ct);
+            var runtime = await LoadRuntimeAsync(setupReview, ct);
             ct.ThrowIfCancellationRequested();
             if (!check && (IsChecking || _checkedAt is not null))
             {
@@ -109,6 +111,30 @@ public sealed partial class StatusViewModel
                 _checkedAt = at;
                 OnPropertyChanged(nameof(CheckedAgo));
             }
+            if (fixReview is not null)
+            {
+                if (fixReview != runtime.Composition!.Review)
+                {
+                    return;
+                }
+
+                // A partial check lives only in the pane's parent. Prefer it to an older fleet file.
+                if (previousStatus?._checkedAt is { } checkedAt && (_checkedAt is null || checkedAt > _checkedAt) &&
+                    MatchesPreview(previousStatus.Workspace, runtime))
+                {
+                    var rows = previousStatus.Items.ToDictionary(i => i.Id, i => i.Result, StringComparer.Ordinal);
+                    foreach (var item in Items)
+                    {
+                        if (rows.GetValueOrDefault(item.Id) is { } row && CompleteMapping(item.Item, selection.ByKey[item.Id]))
+                        {
+                            Apply(row with { Item = item.Item });
+                        }
+                    }
+                    _checkedAt = checkedAt;
+                    OnPropertyChanged(nameof(CheckedAgo));
+                }
+            }
+
             // Return only the reviewed row to memory. Its check may require consent to run again.
             if (fixResult is { } fix && fix.Review == runtime.Composition!.Review && Enum.IsDefined(fix.State) &&
                 (_checkedAt is null || fix.At >= _checkedAt) &&

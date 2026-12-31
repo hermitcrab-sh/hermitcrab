@@ -448,8 +448,17 @@ internal static class FixCommand
             Console.WriteLine($"Installing {name}…");
             return w.Composition!.InstallPackagesAsync(w, [before], terminal: true);
         });
-        RequireBackends(current);
-        var after = (await current.CheckBuiltInsAsync([item], CancellationToken.None)).Single();
+        ItemResult after;
+        try
+        {
+            RequireBackends(current);
+            after = (await current.CheckBuiltInsAsync([item], CancellationToken.None)).Single();
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            var outcome = installed.Ok ? $"The {name} installer finished." : installed.Summary;
+            return (ToolText.Line($"{outcome} {name} was not verified. {ex.Message}"), false);
+        }
         onChecked([after]);
         if (!installed.Ok)
         {

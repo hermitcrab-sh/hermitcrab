@@ -381,6 +381,8 @@ try
         var resultFile = Path.Combine(root, PaneResultFile.Name);
         HandoffFile.Write(requestFile, new HandoffRequest(ConfirmedByPerson: true,
             Fix: new HandoffFix(root, ["firefox"], profile.Review)));
+        void Disable(string backend) =>
+            File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new { status = new { disabledBackends = new[] { backend } } }));
         var probes = 0;
         var installs = 0;
         string? subset = null;
@@ -401,6 +403,14 @@ try
                 installs++;
                 var files = (IReadOnlyDictionary<string, string>)fake.GetProperty("Files")!.GetValue(machine)!;
                 subset = files[command.Environment!["HERMITCRAB_STAGE_FILE"]];
+                if (scenario is "late-disabled" or "late-disabled-failure")
+                {
+                    Disable("brew");
+                    if (scenario == "late-disabled-failure")
+                    {
+                        return CliResult.Failed(CliFailure.ExitCode, "", "Install failed", 1);
+                    }
+                }
                 return CliResult.Success("");
             }
             throw new Exception($"Unexpected package command {command}");
@@ -424,8 +434,7 @@ try
                 }
                 if (scenario is "disabled" or "brew-disabled")
                 {
-                    var backend = scenario == "disabled" ? "chezmoi" : "brew";
-                    File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new { status = new { disabledBackends = new[] { backend } } }));
+                    Disable(scenario == "disabled" ? "chezmoi" : "brew");
                 }
             }));
             code = await pane(machine, requestFile, resultFile);
@@ -447,6 +456,8 @@ try
                 !transcript.Contains("Install / Enter Cancel [y/N]") || transcript.Contains("dropbox", StringComparison.OrdinalIgnoreCase) ||
                 transcript.Contains("apps.") || transcript.Contains("Flat source")) ||
             scenario == "guarded" && (!transcript.Contains("verify-browser") || !transcript.Contains("Check only firefox?")) ||
+            scenario == "late-disabled" && !transcript.Contains("The Firefox installer finished. Firefox was not verified.") ||
+            scenario == "late-disabled-failure" && (!transcript.Contains("failed") || !transcript.Contains("Firefox was not verified.")) ||
             scenario == "success" && result.Lead != "Firefox installed and verified." ||
             scenario == "redirected" && !transcript.Equals(""))
         {
@@ -476,6 +487,8 @@ try
     await CheckCaskPane("stale", "y", 0, 0);
     await CheckCaskPane("disabled", "y", 0, 0);
     await CheckCaskPane("brew-disabled", "y", 0, 0);
+    await CheckCaskPane("late-disabled", "y", 1, 1);
+    await CheckCaskPane("late-disabled-failure", "y", 1, 1);
     await CheckCaskPane("guarded", "n", 0, 0);
     await CheckCaskPane("present", "y", 1, 0, ItemState.Ok);
     await CheckCaskPane("check-failed", "y", 1, 0, ItemState.CheckFailed);
@@ -512,13 +525,27 @@ try
     var returned = takeResult(key => env.Remove(key, out var value) ? value : null);
     var editor = await Workspace.LoadForEditingAsync(transport, source, yaml, "personal");
     var status = new StatusViewModel(editor.Workspace!, ImmediateDispatcher.Instance, TimeProvider.System);
-    await status.OpenCompositionAsync(false, null, CancellationToken.None, returned);
+    await status.OpenCompositionAsync(true, null, CancellationToken.None, returned, restart.FixReview);
     if (status.Items.Single().Result?.State != ItemState.Ok || checks != 2 || applies != 1 ||
         await transport.ReadFileAsync(fleet) != snapshot)
     {
         throw new Exception("The restarted Status must show the verified result without replay or a partial fleet write.");
     }
     Console.WriteLine("Reviewed fix returned the verified state through the child environment to Status.");
+
+    var changed = yaml + "\n# edited while the terminal was open";
+    File.WriteAllText(Path.Combine(source, SpecLoader.FileName), changed);
+    await transport.WriteFileAsync(source + "/" + SpecLoader.FileName, changed);
+    ProfileGeneration.Write(ProfileGeneration.Plan(source, changed, "personal", target.Os));
+    var changedEditor = await Workspace.LoadForEditingAsync(transport, source, changed, "personal");
+    var reopened = new StatusViewModel(changedEditor.Workspace!, ImmediateDispatcher.Instance, TimeProvider.System);
+    await reopened.OpenCompositionAsync(true, null, CancellationToken.None, returned, restart.FixReview);
+    if (reopened.Items.Single().Result?.State != ItemState.Missing || checks != 2 || applies != 1 ||
+        await transport.ReadFileAsync(fleet) != snapshot)
+    {
+        throw new Exception("A stale restart must restore the snapshot without applying the old row or replaying checks.");
+    }
+    Console.WriteLine("Stale reviewed restart restored the fleet snapshot.");
 }
 finally
 {

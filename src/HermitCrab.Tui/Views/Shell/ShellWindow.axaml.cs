@@ -238,6 +238,7 @@ public sealed partial class ShellWindow : Window
     private async Task LoadAsync(string? setupReview = null, string? fixReview = null, ReviewedFixResult? fixResult = null)
     {
         var launch = _launchPending;
+        var previousStatus = fixReview is null ? null : _shell?.Status;
         _opening?.Cancel();
         // A reload (a mark, an add, a leave-out) keeps the selection on the item it was on, when that's still there.
         var selected = _editedId ?? _shell?.Status.SelectedItem?.Id;
@@ -404,15 +405,14 @@ public sealed partial class ShellWindow : Window
                 fixReview = TuiHost.FixReview;
                 fixResult = TuiHost.FixResult;
             }
-            var returnedReview = fixReview ?? setupReview;
-            if ((launch || returnedReview is not null) && _prefs.LastLoadError is null)
+            if ((launch || fixReview is not null || setupReview is not null) && _prefs.LastLoadError is null)
             {
                 using var opening = new CancellationTokenSource();
                 _opening = opening;
                 try
                 {
-                    await status.OpenCompositionAsync(prefs.CheckOnLaunch && fixReview is null, returnedReview,
-                        opening.Token, fixResult);
+                    await status.OpenCompositionAsync(prefs.CheckOnLaunch, setupReview, opening.Token,
+                        fixResult, fixReview, previousStatus);
                     if (lead is not null)
                     {
                         status.Message = lead;
