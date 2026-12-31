@@ -16,6 +16,8 @@ public sealed record ReviewedFixResult(string Review, string Id, ItemState State
 public sealed record ReviewedChecks(string Review, DateTimeOffset At, ItemState?[] States)
 {
     public string? Context { get; init; }
+    // A single-row refresh changes only that row's date. Most runs share one timestamp.
+    public Dictionary<int, DateTimeOffset>? RowTimes { get; init; }
 }
 
 public sealed partial class StatusViewModel
@@ -121,23 +123,35 @@ public sealed partial class StatusViewModel
             string.Join('\0', switches.Prepend(context.Target.ToString())))));
     }
 
-    public ReviewedChecks? CaptureChecks(string review)
+    internal ReviewedChecks CaptureChecks(Workspace runtime)
     {
-        if (_checkedAt is not { } at)
+        // Use the probed workspace from this fix review. The editor has only a placeholder target.
+        var selection = MatchingChecks(runtime, Items);
+        var states = new ItemState?[Items.Count];
+        Dictionary<int, DateTimeOffset>? times = null;
+        var index = 0;
+        foreach (var item in Items.OrderBy(i => i.Id, StringComparer.Ordinal))
         {
-            return null;
+            if (item.Result is { } result && CurrentInputs(runtime, item, selection.ByKey[item.Id]) is { } row)
+            {
+                states[index] = result.State;
+                if (row.At != _checkedAt)
+                {
+                    (times ??= [])[index] = row.At;
+                }
+            }
+            index++;
         }
-        var context = Workspace.Context;
-        var states = Items.OrderBy(i => i.Id, StringComparer.Ordinal).Select(item =>
-            _checkedRows.TryGetValue(item.Id, out var row) && row.Review == review &&
-            row.Target == context.Target && row.Disabled.SetEquals(context.DisabledBackends)
-                ? item.Result?.State : null).ToArray();
-        return new(review, at, states) { Context = CheckContext(Workspace) };
+        return new(runtime.Composition!.Review, _checkedAt.GetValueOrDefault(), states)
+        {
+            Context = CheckContext(runtime),
+            RowTimes = times,
+        };
     }
 
     // A result belongs to one check, even after r refreshed only a single row. Keep
     // the inputs needed for comparison, never the reviewed workspace or its token.
-    private sealed record CheckedRow(DateTimeOffset At, string Review, TargetInfo Target, IReadOnlySet<string> Disabled,
+    private sealed record CheckedRow(DateTimeOffset At, TargetInfo Target, IReadOnlySet<string> Disabled,
         ProfileComposer.Choice? Choice, SpecItem[] Items, string[] Files, bool Ticked);
 
     private readonly Dictionary<string, CheckedRow> _checkedRows = new(StringComparer.Ordinal);
@@ -148,7 +162,7 @@ public sealed partial class StatusViewModel
         var entry = active.Assignment.Selection.Preview!.Items.Single(i => i.Key == key);
         // OS and profile are compared separately. Moving a declaration to another
         // line does not change the check. Keep every expanded version and default.
-        return new(at, active.Review, runtime.Context.Target, runtime.Context.DisabledBackends, entry.Choice,
+        return new(at, runtime.Context.Target, runtime.Context.DisabledBackends, entry.Choice,
             [.. matches.Select(m => m.Item with { Location = default, Os = [], Profiles = [] })],
             [.. active.CheckFiles(entry, matches[0])], runtime.Context.Fleet.IsTicked(key));
     }
@@ -202,24 +216,28 @@ public sealed partial class StatusViewModel
         RestoreRows(previous, runtime, MatchingChecks(runtime, Items));
     }
 
+    private CheckedRow? CurrentInputs(Workspace runtime, ItemViewModel item, List<CatalogItem> matches)
+    {
+        if (!_checkedRows.TryGetValue(item.Id, out var old) || !CompleteMapping(item.Item, matches) ||
+            Find(item.Id) is not { } prior || !SameChoice(prior.Declaration?.Choice, item.Declaration?.Choice))
+        {
+            return null;
+        }
+        var current = Inputs(runtime, item.Id, matches, old.At);
+        return current.Target == old.Target && current.Disabled.SetEquals(old.Disabled) &&
+            SameChoice(old.Choice, current.Choice) && current.Items.SequenceEqual(old.Items) &&
+            current.Files.SequenceEqual(old.Files) && current.Ticked == old.Ticked ? current : null;
+    }
+
     private void RestoreRows(StatusViewModel previous, Workspace runtime, CheckSelection selection,
         IReadOnlyList<string>? attemptedFix = null)
     {
         foreach (var item in Items)
         {
             var matches = selection.ByKey[item.Id];
-            if (!CompleteMapping(item.Item, matches) ||
-                attemptedFix is not null && matches.Any(m => attemptedFix.Contains(m.Id)) ||
-                !previous._checkedRows.TryGetValue(item.Id, out var old) ||
-                previous.Find(item.Id) is not { Result: { } result } prior ||
-                !SameChoice(prior.Declaration?.Choice, item.Declaration?.Choice))
-            {
-                continue;
-            }
-            var current = Inputs(runtime, item.Id, matches, old.At);
-            if (current.Target == old.Target && current.Disabled.SetEquals(old.Disabled) &&
-                SameChoice(old.Choice, current.Choice) && current.Items.SequenceEqual(old.Items) &&
-                current.Files.SequenceEqual(old.Files) && current.Ticked == old.Ticked)
+            if ((attemptedFix is null || !matches.Any(m => attemptedFix.Contains(m.Id))) &&
+                previous.Find(item.Id)?.Result is { } result &&
+                previous.CurrentInputs(runtime, item, matches) is { } current)
             {
                 _checkedRows[item.Id] = current;
                 Apply(result with { Item = item.Item });
@@ -287,13 +305,14 @@ public sealed partial class StatusViewModel
                 foreach (var item in Items)
                 {
                     var matches = selection.ByKey[item.Id];
+                    var rowAt = matches.Min(m => fleet.Results[m.Id].At ?? at);
                     if (matches.Any(m => BackendSwitches.TurnedOff(m, runtime.Context) is not null) ||
-                        beforeFix is not null && (!_checkedRows.TryGetValue(item.Id, out var row) || row.At >= at) ||
+                        beforeFix is not null && (!_checkedRows.TryGetValue(item.Id, out var row) || row.At >= rowAt) ||
                         attemptedFix is not null && matches.Any(m => attemptedFix.Contains(m.Id)))
                     {
                         continue;
                     }
-                    ShowResult(runtime, matches, AggregateResults(item.Item, matches, previous), at);
+                    ShowResult(runtime, matches, AggregateResults(item.Item, matches, previous), rowAt);
                 }
                 _checkedAt = _checkedRows.Values.Max(row => (DateTimeOffset?)row.At);
                 OnPropertyChanged(nameof(CheckedAgo));
@@ -306,19 +325,21 @@ public sealed partial class StatusViewModel
                     return;
                 }
 
-                if (previousChecks is { } prior && prior.Review == fixReview && prior.States.Length == Items.Count &&
-                    (_checkedAt is null || prior.At > _checkedAt))
+                if (previousChecks is { } prior && prior.Review == fixReview && prior.States.Length == Items.Count)
                 {
                     var items = Items.OrderBy(i => i.Id, StringComparer.Ordinal).ToArray();
                     for (var i = 0; i < items.Length; i++)
                     {
                         var item = items[i];
                         var matches = selection.ByKey[item.Id];
+                        var rowAt = prior.RowTimes?.GetValueOrDefault(i, prior.At) ?? prior.At;
                         if (prior.States[i] is { } state && Enum.IsDefined(state) && CompleteMapping(item.Item, matches) &&
+                            (!_checkedRows.TryGetValue(item.Id, out var saved) || rowAt >= saved.At) &&
+                            (item.Kind is not (ItemKind.Manual or ItemKind.Wish) || fleet.IsTicked(item.Id) == (state == ItemState.Ok)) &&
                             (attemptedFix is null || !matches.Any(m => attemptedFix.Contains(m.Id))))
                         {
                             ShowResult(runtime, matches,
-                                new ItemResult(item.Item, state, "Restored from the previous session."), prior.At);
+                                new ItemResult(item.Item, state, "Restored from the previous session."), rowAt);
                         }
                     }
                     _checkedAt = _checkedRows.Values.Max(row => (DateTimeOffset?)row.At);
@@ -328,13 +349,13 @@ public sealed partial class StatusViewModel
 
             // Return only the reviewed row to memory. Its check may require consent to run again.
             if (fixResult is { } fix && fix.Review == runtime.Composition!.Review && Enum.IsDefined(fix.State) &&
-                (_checkedAt is null || fix.At >= _checkedAt) &&
                 Items.FirstOrDefault(i => selection.ByKey[i.Id] is [var match] && match.Id == fix.Id &&
-                    BackendSwitches.TurnedOff(match, runtime.Context) is null && CompleteMapping(i.Item, selection.ByKey[i.Id])) is { } fixedItem)
+                    BackendSwitches.TurnedOff(match, runtime.Context) is null && CompleteMapping(i.Item, selection.ByKey[i.Id])) is { } fixedItem &&
+                (!_checkedRows.TryGetValue(fixedItem.Id, out var checkedItem) || fix.At >= checkedItem.At))
             {
                 ShowResult(runtime, selection.ByKey[fixedItem.Id],
                     new ItemResult(fixedItem.Item, fix.State, $"Checked during fix {Ago(fix.At)}."), fix.At);
-                _checkedAt = fix.At;
+                _checkedAt = _checkedRows.Values.Max(row => (DateTimeOffset?)row.At);
                 OnPropertyChanged(nameof(CheckedAgo));
             }
             if (!check)

@@ -7,6 +7,7 @@ using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Tests;
+using HermitCrab.Engine.Transport;
 using HermitCrab.Tui.Host;
 using HermitCrab.Tui.Views.Shell;
 using HermitCrab.Ui.Shell;
@@ -174,6 +175,116 @@ public sealed class CompositionStatusTests
         _machine.Calls.Should().OnlyContain(c => c.Executable == "brew" || c.Executable == "/bin/sh" && c.Arguments.Contains("brew"));
         _machine.Calls.Count(c => c.Arguments.Contains("bundle")).Should().Be(check ? 3 : 1);
         _machine.Files.GetValueOrDefault(Fleet).Should().Be(fleet);
+    }
+
+    private async Task<StatusViewModel> StatusForAsync(string yaml)
+    {
+        var editor = await Workspace.LoadForEditingAsync(_machine, _source, yaml);
+        return new StatusViewModel(editor.Workspace!, ImmediateDispatcher.Instance, TimeProvider.System);
+    }
+
+    [TestMethod]
+    public async Task Reload_invalidates_a_changed_manual_tick_without_rechecking_the_other_step()
+    {
+        const string yaml = "manual: {login: Sign in, backup: Back up}";
+        Save(yaml);
+        var before = await StatusForAsync(yaml);
+        await before.OpenCompositionAsync(true, null, CancellationToken.None);
+        before.Find("manual.login")!.Result!.State.Should().Be(ItemState.Manual);
+        var fleet = (await FleetFile.LoadAsync(_machine, _source)).State!;
+        var updated = FleetFile.Serialize(fleet.Tick("manual.login", new DateOnly(2026, 1, 1)));
+        _machine.WithFile(Fleet, updated);
+
+        var after = await StatusForAsync(yaml);
+        await after.RestoreCompositionAsync(before, CancellationToken.None);
+        after.Find("manual.login")!.Result.Should().BeNull();
+        after.Find("manual.backup")!.Result!.State.Should().Be(ItemState.Manual);
+        _machine.Files[Fleet].Should().Be(updated);
+        _machine.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Switching_off_brew_during_the_check_discards_results_before_recording_or_display()
+    {
+        Save(Apps);
+        var status = await StatusForAsync(Apps);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var brew = new TaskCompletionSource<CliResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _machine.Hold(c => c.Arguments is ["bundle", "check", ..], _ =>
+        {
+            started.SetResult();
+            return brew.Task;
+        });
+
+        var checking = status.OpenCompositionAsync(true, null, CancellationToken.None);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await status.SetDisabledBackendsAsync(["brew"]);
+        brew.SetResult(Results.Ok());
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => checking);
+        error.Message.Should().Contain("Backend settings changed");
+        status.Items.Should().OnlyContain(i => i.Result == null && !i.IsBusy);
+        status.IsChecking.Should().BeFalse();
+        _machine.Files.Should().NotContainKey(Fleet);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Plain_fix_uses_the_probed_target_and_keeps_unchanged_checks_after_pin_review(bool pending)
+    {
+        var yaml = Apps + (pending ? "settings: {macos: {keyboard-repeat-delay-standard: true}}\n" : "");
+        Save(yaml);
+        var target = _machine.Target;
+        async Task<StatusViewModel> EditAsync()
+        {
+            _machine.Target = target with { Session = SessionKind.Headless, SessionDetail = "Not probed", TempDirectory = "" };
+            var editor = await StatusForAsync(yaml);
+            _machine.Target = target;
+            return editor;
+        }
+
+        var status = await EditAsync();
+        ReviewedChecks? checks = null;
+        var shell = new ShellViewModel(status, () => { })
+        {
+            StartReviewedFix = (_, captured, _) => { checks = captured; return Task.CompletedTask; },
+        };
+        _machine.Expect("brew", ["bundle", "check"], Results.Fail("→ Cask firefox needs to be installed."));
+        await status.OpenCompositionAsync(true, null, CancellationToken.None);
+        var initialCalls = _machine.Calls;
+        initialCalls.Should().ContainSingle(c => c.Executable == "brew" && c.Arguments.Contains("bundle"));
+        if (pending)
+        {
+            _machine.FileWritten = (path, text) =>
+            {
+                if (path == Path.Combine(_source, ProfileSettings.FileName) || path == Path.Combine(_source, ".chezmoiignore"))
+                {
+                    File.WriteAllText(path, text);
+                }
+            };
+            var plan = await ProfileSettings.PlanAsync(_machine, _source);
+            await ProfileSettings.AcceptAsync(_machine, _source, plan.ReviewHash!);
+            _machine.Files.Should().NotContainKey(Fleet);
+        }
+        var snapshot = _machine.Files.GetValueOrDefault(Fleet);
+        status.Select(status.Find("apps.cask:firefox")!);
+        await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('f'));
+        checks.Should().NotBeNull(status.Message);
+        var verified = new ReviewedFixResult(checks!.Review, "firefox", ItemState.Ok, checks.At.AddSeconds(1));
+        var env = TuiHost.ChildEnvironment(new TuiStart(_source, FixResult: verified, PreviousChecks: checks), "request");
+        string? Take(string key) => env.Remove(key, out var value) ? value : null;
+        var reopened = await EditAsync();
+        await reopened.OpenCompositionAsync(true, null, CancellationToken.None,
+            TuiHost.TakeFixResult(Take), checks.Review, TuiHost.TakePreviousChecks(Take));
+
+        reopened.Find("apps.cask:dropbox")!.Result!.State.Should().Be(ItemState.Ok);
+        reopened.Find("apps.cask:firefox")!.Result!.State.Should().Be(ItemState.Ok);
+        if (pending)
+        {
+            reopened.Find(Delay)!.Result.Should().BeNull();
+        }
+        _machine.Calls.Should().Equal(initialCalls, "pin acceptance and the restart must not run more commands");
+        _machine.Files.GetValueOrDefault(Fleet).Should().Be(snapshot);
     }
 
     [TestMethod]
@@ -589,20 +700,21 @@ public sealed class CompositionStatusTests
     [DataRow("changed")]
     [DataRow("unverified")]
     [DataRow("other-user")]
+    [DataRow("mixed-times")]
     public async Task Plain_terminal_fixes_keep_only_current_checks_across_restart(string outcome)
     {
         const string yaml = "apps: [cask:firefox, {id: cask:dropbox, setup-check: verify-dropbox}, cask:slack]";
         Save(yaml);
-        void SaveFleet(DateTimeOffset at) =>
+        void SaveFleet(DateTimeOffset at, ItemState dropbox = ItemState.Ok) =>
             _machine.WithFile(Fleet, FleetFile.Serialize(new FleetState(FleetFile.NormalizeHost(_machine.Target.Hostname))
             {
                 CheckedAt = at,
                 Results = new Dictionary<string, RecordedResult>
                 {
-                    ["firefox"] = new(ItemState.Ok), ["dropbox"] = new(ItemState.Ok), ["slack"] = new(ItemState.Missing),
+                    ["firefox"] = new(ItemState.Ok), ["dropbox"] = new(dropbox), ["slack"] = new(ItemState.Missing),
                 },
             }));
-        if (outcome == "older")
+        if (outcome is "older" or "mixed-times")
         {
             SaveFleet(DateTimeOffset.UtcNow.AddDays(-3));
         }
@@ -630,9 +742,14 @@ public sealed class CompositionStatusTests
         var review = request.Fix.Review!;
         var checks = request.PreviousChecks!;
         checks.Review.Should().Be(review);
-        if (outcome != "older")
+        if (outcome is not ("older" or "mixed-times"))
         {
             _machine.Files.Should().NotContainKey(Fleet);
+        }
+        if (outcome == "mixed-times")
+        {
+            // Newer than the carried Dropbox row, older than the fresh built-in cask checks.
+            SaveFleet(checks.At.AddHours(-1), ItemState.Missing);
         }
         if (outcome is "newer" or "changed" or "unverified")
         {
@@ -666,6 +783,7 @@ public sealed class CompositionStatusTests
             await child.WaitFor(outcome switch
             {
                 "other-user" => "Unchecked (3)",
+                "mixed-times" => "Missing (2)",
                 "success" or "unverified" => "Ok (2)",
                 _ => "Missing (1)",
             });
@@ -680,7 +798,7 @@ public sealed class CompositionStatusTests
                 (status.Find("apps.cask:firefox")!.Result?.State).Should().Be(firefox);
                 (status.Find("apps.cask:slack")!.Result?.State).Should().Be(slack);
                 var dropbox = status.Find("apps.cask:dropbox")!.Result;
-                (dropbox?.State).Should().Be(snapshot is null ? null : ItemState.Ok);
+                (dropbox?.State).Should().Be(snapshot is null ? null : outcome == "mixed-times" ? ItemState.Missing : ItemState.Ok);
                 if (outcome == "older")
                 {
                     dropbox!.Summary.Should().Be("Restored from the previous session.");

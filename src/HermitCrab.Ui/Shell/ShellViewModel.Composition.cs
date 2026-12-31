@@ -13,7 +13,7 @@ public sealed partial class ShellViewModel
     public Func<string, Task>? PreviewProfile { get; init; }
 
     public Func<string, Task>? StartReviewedSetup { get; init; }
-    public Func<IReadOnlyList<string>, string, string?, Task>? StartReviewedFix { get; init; }
+    public Func<IReadOnlyList<string>, ReviewedChecks, string?, Task>? StartReviewedFix { get; init; }
 
     private bool CanReviewFix(ItemViewModel? item) => StartReviewedFix is not null && !Status.IsChecking &&
         item is { Stage: null, Kind: ItemKind.Package or ItemKind.Setting or ItemKind.Dotfile,
@@ -48,7 +48,7 @@ public sealed partial class ShellViewModel
         var ids = matches.Select(entry => entry.Id).ToList();
         if (item.Result?.State == Engine.Status.ItemState.Missing && active.SimpleCaskName(ids) is { } name)
         {
-            await StartReviewedFix!(ids, active.Review, name);
+            await StartReviewedFix!(ids, Status.CaptureChecks(runtime), name);
             return;
         }
 
@@ -62,7 +62,7 @@ public sealed partial class ShellViewModel
             }
             if (CanApply(latest))
             {
-                await StartReviewedFix!(ids, active.Review, null);
+                await StartReviewedFix!(ids, Status.CaptureChecks(current), null);
             }
         })
         {

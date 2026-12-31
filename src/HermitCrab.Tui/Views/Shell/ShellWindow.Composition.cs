@@ -31,8 +31,9 @@ public sealed partial class ShellWindow
             OpenTasks = status.Items.Any(i => i.Kind is ItemKind.Manual or ItemKind.Wish)
                 ? () => OpenTasksAsync(workspace) : null,
             StartReviewedSetup = review => RunSetupAsync(workspace.Context.SourceDirectory, review),
-            StartReviewedFix = (ids, review, app) => Work.RunAsync(
-                new HandoffRequest(Fix: new HandoffFix(workspace.Context.SourceDirectory, ids, Review: review)),
+            StartReviewedFix = (ids, checks, app) => Work.RunAsync(
+                new HandoffRequest(Fix: new HandoffFix(workspace.Context.SourceDirectory, ids, Review: checks.Review),
+                    PreviousChecks: checks),
                 app is null ? $"Fix {string.Join(", ", ids)}" : $"Install {app}",
                 app is null ? "Checking the selected item" : $"Reviewing the {app} install"),
             ReloadSpec = async () =>

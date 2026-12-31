@@ -935,8 +935,7 @@ public sealed partial class ShellWindow : Window
     /// <summary>Close the TUI so the host runs <paramref name="request"/> in the plain terminal and starts the TUI again.</summary>
     internal void HandOver(HandoffRequest request)
     {
-        var checks = request.Fix?.Review is { } review ? _shell?.Status.CaptureChecks(review) : null;
-        TuiHost.Request(request with { SessionSource = request.SessionSource ?? _sessionSource, PreviousChecks = checks });
+        TuiHost.Request(request with { SessionSource = request.SessionSource ?? _sessionSource });
         Close();
     }
 
