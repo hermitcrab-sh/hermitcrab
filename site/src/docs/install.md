@@ -126,7 +126,8 @@ For everyday use, install the release above.
 
 ### Standalone preview for Apple silicon
 
-On Macs with Apple silicon only, try the simpler Fix dialog. Press `i` for details or `s` for commands.
+On Macs with Apple silicon only, try the simpler Fix dialog. When fixing a built-in setting,
+press `i` for details or `s` for commands.
 This download stays fixed. The installers below fetch the rolling preview, which each new rolling build replaces.
 
 Save [`{{ site.standalonePreview.download.name }}`]({{ site.standalonePreview.download.url }}) and
