@@ -230,6 +230,12 @@ run_profile fix --all --yes
 check "profile fix points to removal steps even when extra copies block apply" \
   '[ $code -eq 1 ] && [[ "$out" == *"never removes extra copies"* && "$out" == *"$hint"* && "$out" == *"toolchain.others[].remove"* ]]'
 
+run_profile setup --profile personal --yes
+check "setup gives no hint before checking an active profile" '[ $code -eq 2 ] && [[ "$out" == *"Active profile: office"* && "$out" != *"$hint"* ]]'
+run_profile setup --profile office --yes
+check "setup points to removal steps in the same source when extra copies block apply" \
+  '[ $code -eq 1 ] && [[ "$out" == *"never removes extra copies"* && "$out" == *"$hint"* && "$out" == *"toolchain.others[].remove"* ]]'
+
 # With the default source, the hint needs no scope flag and a missing fnm version still has its own remedy.
 mv "$src" "$work/previous"
 mv "$source_dir" "$src"

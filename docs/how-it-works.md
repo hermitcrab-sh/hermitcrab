@@ -801,7 +801,7 @@ nor `mise settings` names that root, so the check follows those links; whatever 
 
 An extra copy makes an otherwise correct toolchain **drifted**. The summary names the other installers. The narrow
 Status view suggests what to check before removing a copy. The wide detail pane lists each copy and its manual
-removal instructions under `also` and `remove`. On the command line, `status` and `fix` point to
+removal instructions under `also` and `remove`. On the command line, `status`, `fix` and `setup` point to
 `hermitcrab status --json --verbose`. If you used `--source DIR`, include the same directory. Find the item by
 `id` in `items` and read `owner`, `what` and `remove` for each entry in `toolchain.others`.
 

@@ -24,7 +24,10 @@ internal static class SetupCommand
         var target = await transport.DescribeAsync();
         using var host = new ConsoleSetupHost(target.Os, banner: true, next: "Next, setup sets up your spec repo.");
         host.Screen.ShowBanner();
-        return await new SetupRun(transport, host).RunAsync(options);
+        var run = new SetupRun(transport, host);
+        var code = await run.RunAsync(options);
+        StatusCommand.WriteRemovalHint(run.CheckedItems, options.Source);
+        return code;
     }
 
     internal static async Task<int> ApplyProfileAsync(Workspace workspace, Options options)
