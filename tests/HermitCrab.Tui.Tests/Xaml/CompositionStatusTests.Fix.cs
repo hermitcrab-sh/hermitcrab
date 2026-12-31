@@ -5,6 +5,7 @@ using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
 using HermitCrab.Engine.Tests;
+using HermitCrab.Engine.Transport;
 using HermitCrab.Tui.Host;
 using HermitCrab.Tui.Views.Shell;
 using HermitCrab.Ui.Shell;
@@ -156,6 +157,61 @@ public sealed partial class CompositionStatusTests
         result.Fixed.Should().Be(applied);
         declined.Should().Be(!applied);
         _machine.Calls.Should().NotContain(c => c.Executable == "/usr/bin/defaults");
+    }
+
+    [TestMethod]
+    [DataRow("manual")]
+    [DataRow("decline")]
+    [DataRow("approve")]
+    public async Task Windows_setting_fix_requires_its_own_approval_or_gives_manual_instructions(string scenario)
+    {
+        var manual = scenario == "manual";
+        var choice = manual ? "windows-copilot-key: Context menu" : "long-paths: true";
+        var yaml = "settings: {windows: {" + choice + "}}\n";
+        _machine.Target = _machine.Target with { Os = TargetOs.Windows, HomeDirectory = @"C:\Users\tester" };
+        Save(yaml);
+        var pins = await ProfileSettings.PlanAsync(_machine, _source);
+        Put(ProfileSettings.FileName, pins.LockJson!);
+        // The composer reads the local fixture. The Windows transport uses backslashes.
+        _machine.WithFile(_source + "\\" + SpecLoader.FileName, yaml)
+            .WithFile(_source + "\\" + ProfileSettings.FileName, pins.LockJson!);
+        var profile = await ProfileProvisioning.ReviewAsync(_machine, await MachineAssignment.PlanAsync(_machine, _source));
+        var runtime = await profile.LoadAsync(CancellationToken.None);
+        var item = runtime.Items.Single();
+        var applied = false;
+        var declined = false;
+        ItemState? verified = null;
+        _machine.Expect(c => c.Arguments.Contains(item.Item.Check!), _ => applied ? Results.Ok() : Results.Fail(""));
+        using var input = new StringReader(scenario == "approve" ? "y\ny\n" : "y\nn\n");
+        using var output = new StringWriter();
+        Task<MachineSettingPlan> Plan()
+        {
+            manual.Should().BeFalse();
+            return Task.FromResult(new MachineSettingPlan("Long paths · On", "reg.exe fake-command", () =>
+            {
+                output.ToString().Should().Contain("reg.exe fake-command").And.Contain("Apply with administrator approval?");
+                applied = true;
+                return Task.FromResult(new SetupResult(null, "Applied"));
+            }));
+        }
+
+        var result = await SettingFixCommand.RunAsync(runtime, item, input, output, () => { },
+            rows => verified = rows.Single().State, () => declined = true, Plan);
+        if (manual)
+        {
+            result.Lead.Should().Contain("Context menu");
+            output.ToString().Should().BeEmpty();
+            _machine.Calls.Should().BeEmpty();
+            verified.Should().BeNull();
+            return;
+        }
+        output.ToString().Should().Contain("all users").And.Contain("reg.exe fake-command")
+            .And.Contain("Apply with administrator approval? [y/N]");
+        applied.Should().Be(scenario == "approve");
+        declined.Should().Be(!applied);
+        result.Fixed.Should().Be(applied);
+        verified.Should().Be(applied ? ItemState.Ok : ItemState.Drifted);
+        _machine.Calls.Should().HaveCount(applied ? 2 : 1).And.OnlyContain(c => c.Arguments.Contains(item.Item.Check!));
     }
 
     private sealed class Answers(string text, Action? answering = null) : StringReader(text)

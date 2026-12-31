@@ -14,7 +14,7 @@ internal static class SettingFixCommand
     // The handoff identifies the review, never an answer. Only a restricted read can precede consent.
     internal static async Task<(string Lead, bool Fixed)> RunAsync(Workspace reviewed, CatalogItem item,
         TextReader input, TextWriter output, Action requireBackends, Action<IReadOnlyList<ItemResult>> onChecked,
-        Action onDeclined)
+        Action onDeclined, Func<Task<MachineSettingPlan>>? planAdministrator = null)
     {
         bool Confirm(string question)
         {
@@ -77,12 +77,17 @@ internal static class SettingFixCommand
             string question;
             if (fix.Administrator)
             {
-                var approval = await MachineSetting.PlanAsync(context.Transport, context.Target, item.Item, undo: false);
+                var approval = await (planAdministrator?.Invoke() ??
+                    MachineSetting.PlanAsync(context.Transport, context.Target, item.Item, undo: false));
                 if (approval.Execute is null)
                 {
                     return (approval.What, false);
                 }
-                output.WriteLine(approval.What);
+                output.WriteLine($"{approval.What} · {MachineSetting.Who(item.Item)}");
+                if (approval.Caveat is { } caveat)
+                {
+                    output.WriteLine(caveat);
+                }
                 output.WriteLine(approval.Command);
                 question = "Apply with administrator approval?";
                 apply = async () =>
