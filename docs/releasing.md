@@ -159,7 +159,7 @@ These are the short forms of `curl -fsSL https://hermitcrab.sh/install.sh | sh -
 install page's [Preview builds](https://hermitcrab.sh/docs/install/#preview-builds) section has these, the downloads,
 and how to go back to the release (the ordinary install line).
 
-There is one preview at a time: the GitHub prerelease tagged `preview`, which each preview build replaces, with the
+There is one rolling preview at a time: the GitHub prerelease tagged `preview`, which each preview build replaces, with the
 same five asset names as a release, so `https://github.com/hermitcrab-sh/hermitcrab/releases/download/preview/<name>`
 is always the newest. It is always a prerelease and never the latest release, so `releases/latest`, the website's
 ordinary links and an install without `--preview` (or `HERMITCRAB_VERSION=preview`) never see it.
@@ -241,6 +241,22 @@ carried archive and no preview to carry from refused), and `tests/e2e/install-pr
 A `preview` tag can't start a release: the workflow's tag trigger is `v*`, the `release` job runs only for a pushed
 `v*` tag, and a tag made with the workflow's own token starts no workflow. shiprig tags `v<version>` only
 (`.changeset/config.json`), and its `status` and release plan come out the same with a `preview` tag at `HEAD`.
+
+## Apple Silicon preview
+
+In Actions, choose **Apple Silicon preview** → **Run workflow**, select the branch and run it.
+Only a manual dispatch starts this build. It smoke-tests the Apple Silicon binary on GitHub’s
+`macos-latest` runner and publishes a separate prerelease for the selected commit. Each dispatch
+gets its own `macos-arm64-preview-<run_id>` tag and version (for example, `0.2.2-preview.macos-arm64.123`).
+It leaves both `latest` and the rolling `preview` alone. If publication fails after creating the tag,
+start a new dispatch to get a fresh tag.
+
+Follow the prerelease link in the run summary. Download `hermitcrab-osx-arm64.tar.gz` and `SHA256SUMS`
+into the same empty folder. In that folder, verify the archive before extracting it:
+
+```bash
+shasum -a 256 -c SHA256SUMS && tar -xzf hermitcrab-osx-arm64.tar.gz
+```
 
 ## Library updates
 
