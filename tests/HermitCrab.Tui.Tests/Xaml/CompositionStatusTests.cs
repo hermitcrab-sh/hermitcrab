@@ -272,6 +272,8 @@ public sealed class CompositionStatusTests
 
         shell.Overlay.Should().Be(Overlay.None);
         status.Message.Should().Contain("Settings pins still missing");
+        status.Find(Delay)!.Summary.Should().Contain("review settings pins");
+        status.Find(Finder)!.Summary.Should().Contain("review settings pins");
         status.IsChecking.Should().BeFalse();
         _machine.Calls.Should().BeEmpty();
         _machine.Files.Should().NotContainKey(Fleet);
