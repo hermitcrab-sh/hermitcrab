@@ -148,7 +148,8 @@ curl -fsSL https://hermitcrab.sh/install.sh | sh -s -- --preview
 
 `HERMITCRAB_VERSION=preview` still works too. In PowerShell, though, a variable set with `$env:` stays set in that
 window and makes the ordinary line install the preview as well, which the parameter doesn't. `hermitcrab --version`
-says which build is installed: a preview's version ends in `-preview.<build>`. When there's no preview, the installer
+shows which build is installed. Preview versions end in `-preview.<build>` or, for builds from the Apple Silicon
+workflow, `-preview.macos-arm64.<run_id>`. When there's no preview, the installer
 says so and installs nothing; a checksum mismatch just as a new preview comes out means one is being replaced, and
 trying again a minute later works.
 

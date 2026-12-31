@@ -142,7 +142,7 @@ release would.
 
 ## Preview builds
 
-A preview build is HermitCrab as it stands, before a release, built by the same workflow from any branch and
+A preview build is HermitCrab as it stands, before a release, built from any branch and
 published so it can be installed on a real Mac or Windows PC:
 
 ```bash
@@ -165,6 +165,11 @@ is always the newest. It is always a prerelease and never the latest release, so
 ordinary links and an install without `--preview` (or `HERMITCRAB_VERSION=preview`) never see it.
 
 ### Publishing one
+
+Before dispatching either workflow from an older branch, rebase it onto current `main` and let any
+already running previews with the old scripts finish. Each run uses the scripts on its selected ref.
+Older publishers can overwrite a newer Apple Silicon preview and attribute both Mac archives to
+the same build. Start a fresh dispatch after rebasing.
 
 From the Actions tab: **Release** → **Run workflow**, pick the branch (`main` or any other), tick **preview**, run.
 Or from a terminal:
@@ -189,9 +194,9 @@ Nothing then runs on macOS: the tests run on Linux, `build` is skipped, and `bui
 Windows archives as usual. The `preview` job carries the two Mac archives over from the preview published now
 (`.github/scripts/carry-macos-assets.sh`): it downloads them with that preview's `SHA256SUMS`, checks each archive
 against its line, and stages them and their lines for the usual asset check, so the new preview still has all five
-assets, the Mac install line keeps working, and `SHA256SUMS` covers all four archives. The notes say the Mac archives
-were not built by this run and name the preview that built them (on a Mac, `hermitcrab --version` prints that
-preview's version). A re-run after a failure that left no preview takes them from the run's own draft
+assets, the Mac install line keeps working, and `SHA256SUMS` covers all four archives. Separate Intel Mac and Apple Silicon
+lines in the notes identify the build each archive came from. The two Macs can report different versions.
+A re-run after a failure that left no preview takes them from the run's own draft
 (`preview-staging-<run>`), which already holds them. With no preview to carry from, the job fails and says so; run
 with `platforms=all` once first.
 `platforms=windows` without `preview` ticked is refused.
@@ -206,35 +211,40 @@ with `platforms=all` once first.
 - **`test`** runs the suite on Linux, as CI does (a release and a rehearsal run it on macOS), so a preview never waits
   for a macOS runner to test. **`build`** and **`build-windows`** run as for a release: the smoke tests, the one-file
   and architecture checks. With [platforms=windows](#windows-only), `build` is skipped.
-- **`preview`**, the only job besides `release` with `contents: write`, runs only when `version`, `test` and
+- **`preview`** in `release.yml` runs only when `version`, `test` and
   `build-windows` succeeded and `build` succeeded or was skipped for platforms=windows: a failed or cancelled job stops
   it. It runs the asset check a release runs (`.github/scripts/check-release-assets.sh`), then
   `.github/scripts/publish-preview.sh`:
-  1. deletes any draft a failed run left (tag `preview-staging-<run>`);
-  2. stops if the preview there now comes from a later run, so a slow older run never replaces a newer one;
-  3. creates the new preview as a draft under the tag `preview-staging-<run>`, with all five assets and notes naming the
+  1. checks for a newer preview or recovery draft before changing anything;
+  2. reserves a separate draft name ending in `-retry` when recovering from the original draft;
+  3. creates a draft under `preview-staging-<run>` (or `preview-staging-macos-arm64-<run>` in
+     `preview-macos-arm64.yml`) with all five assets and notes naming the
      version, branch and commit and saying it's an untested preview, and checks GitHub holds every asset, whole;
   4. points the `preview` tag at the commit built (creating it the first time);
   5. deletes the old preview release (the tag stays);
-  6. publishes the draft as tag `preview`, prerelease, not latest, and checks that is what GitHub has.
+  6. publishes the draft as tag `preview`, prerelease, not latest, verifies it and then removes stale staging drafts.
 
   Until step 5 the old preview serves in full. Between 5 and 6, two API calls apart, a download is a 404, which the
   installers report as "no preview build". An install that straddles the swap gets one file of each and fails its
   checksum check, installing nothing.
-- Previews publish one at a time (the `preview` job's concurrency group, `release-preview`), whatever branch they come
-  from. A third waiting preview replaces the second, so the newest wins. That group is separate from a release's, so a
+- Previews publish one at a time (both workflows' publish group, `release-preview`), whatever branch they come
+  from. GitHub can replace a pending job with a newly queued one. That group is separate from a release's, so a
   preview never waits on a release or cancels it, and the other way round.
+  An Apple Silicon publish can displace a pending full preview or finish first and cause an older
+  full build to be refused. Intel Mac and Windows downloads then stay at their earlier versions.
+  To refresh all platforms, wait for competing publishes to finish and dispatch a new **Release**
+  preview with `platforms=all`.
 
-`tests/e2e/preview-release.sh` runs the version, asset-check and publish scripts against a stub `gh` (a first preview,
-a replacement, re-runs after failures, an older run refused, a Windows-only preview carrying the Mac archives, a damaged
-carried archive and no preview to carry from refused), and `tests/e2e/install-preview.sh` and
-`tests/e2e/install-preview-windows.ps1` the installers' preview path against a local folder.
+`tests/e2e/preview-release.sh` exercises full, Windows-only and Apple Silicon publication against a stub
+`gh`. It checks ordering across workflows, per-platform origins, invalid inputs and recovery after a failed swap.
+`tests/e2e/install-preview.sh` and `tests/e2e/install-preview-windows.ps1` exercise the installers against local files.
 
 ### When a preview fails
 
 - **Before `preview`**: nothing was published; the preview there stays as it was. Fix it and run again.
-- **During `preview`**: re-run the failed job (or the whole run). It cleans up its draft and starts the swap again. If
-  it failed after deleting the old preview, there is no preview until it succeeds.
+- **During `preview`**: re-run the failed job (or the whole run). If the swap failed after deleting
+  the old preview, downloads remain unavailable until publication succeeds. The original staging draft
+  stays available for another retry even if the replacement upload fails.
 - **"the preview is already … from run N"**: a later run published first. Run the workflow again to publish this
   commit as a newer preview.
 
@@ -245,18 +255,25 @@ A `preview` tag can't start a release: the workflow's tag trigger is `v*`, the `
 ## Apple Silicon preview
 
 In Actions, choose **Apple Silicon preview** → **Run workflow**, select the branch and run it.
-Only a manual dispatch starts this build. It smoke-tests the Apple Silicon binary on GitHub’s
-`macos-latest` runner and publishes a separate prerelease for the selected commit. Each dispatch
-gets its own `macos-arm64-preview-<run_id>` tag and version (for example, `0.2.2-preview.macos-arm64.123`).
-It leaves both `latest` and the rolling `preview` alone. If publication fails after creating the tag,
-start a new dispatch to get a fresh tag.
+Only a manual dispatch starts this build. GitHub’s `macos-latest` runner builds and smoke-tests
+only `osx-arm64`. The version still ends in `-preview.macos-arm64.<run_id>`. The publish job
+refreshes `hermitcrab-osx-arm64.tar.gz` and its SHA-256 in the rolling `preview`. The existing
+`curl -fsSL https://hermitcrab.sh/preview.sh | sh`, `--preview` and site downloads pick it up.
+The run summary links to the rolling prerelease. Previous standalone tags and stable releases stay intact.
 
-Follow the prerelease link in the run summary. Download `hermitcrab-osx-arm64.tar.gz` and `SHA256SUMS`
-into the same empty folder. In that folder, verify the archive before extracting it:
+Under the same `release-preview` lock as **Release**, it verifies and carries forward the Intel Mac
+and both Windows archives and their checksum lines unchanged. Notes retain each original builder
+across partial updates. Missing or invalid inputs stop publication. Use a full preview to seed or
+repair the set. The same checked draft swap applies, with `preview-staging-macos-arm64-<run number>`
+for recovery. Re-run the failed job if the swap was interrupted.
 
-```bash
-shasum -a 256 -c SHA256SUMS && tar -xzf hermitcrab-osx-arm64.tar.gz
-```
+Run numbers order previews only within their own workflow. Across workflows the publisher compares
+the original GitHub run creation times recorded in the notes, looking up the earlier run on the
+first transition from a legacy preview. A tie within one second stops the incoming publication.
+Dispatch again to publish a newer build. The run ID in the binary version never orders releases.
+
+On Apple Silicon, `TEST_MACOS_ARM64_PREVIEW=1 tests/e2e/preview-release.sh` also builds the real
+archive and installs it from the simulated rolling release through both Mac preview commands.
 
 ## Library updates
 

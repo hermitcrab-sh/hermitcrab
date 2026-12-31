@@ -1,72 +1,99 @@
 #!/usr/bin/env bash
-# For a Windows-only preview (release.yml run with `preview` ticked and platforms=windows, which builds nothing on
-# macOS): carries the two Mac archives over from the preview published now, so the new preview still has all five
-# assets and the Mac install line keeps working. Each archive is checked against the published SHA256SUMS before it is
-# reused, and its line goes into <dist>/SHA256SUMS.macos, as the macOS build job would have written it, for
-# check-release-assets.sh to join and check.
+# Fill a partial preview under the release-preview lock. Windows builds need both Macs.
+# Apple Silicon builds need Intel and both Windows archives. Keep the original builders
+# in the notes, even across alternating partial publications and draft recovery.
 #
 # Usage: carry-macos-assets.sh <dist folder>
-# Environment: REPO (owner/name), RUN_NUMBER, GH_TOKEN for gh. GITHUB_OUTPUT, when set, gets `from=<notes line>`: the line
-# publish-preview.sh adds to the notes (MACOS_FROM) to say which earlier preview built the Mac archives. When the
-# preview carried them over itself, its line is kept, so it always names the run that built them.
-#
-# With no published preview, it takes them from this run's own draft (preview-staging-<run>) instead: that is a re-run
-# of a run that failed after deleting the old preview (publish-preview.sh, steps 5 and 6), and the draft holds the
-# archives and notes line this run carried the first time.
+# Environment: REPO (owner/name), RUN_NUMBER, GH_TOKEN for gh. PREVIEW_BUILD=macos-arm64
+# selects the Apple Silicon build. Unset means Windows-only. GITHUB_OUTPUT receives
+# intel (Intel Mac origin) and from (Windows origin for Apple builds, Apple Silicon
+# origin for Windows builds). If the swap left no preview, retry from this run's own
+# preview-staging-macos-arm64-<run> or preview-staging-<run> draft, respectively.
 set -euo pipefail
 
 dist=${1:?usage: carry-macos-assets.sh <dist folder>}
 : "${REPO:?}" "${RUN_NUMBER:?}"
 
-tag=preview
-mac=(hermitcrab-osx-arm64.tar.gz hermitcrab-osx-x64.tar.gz)
-for name in "${mac[@]}" SHA256SUMS.macos; do
-    [ ! -e "$dist/$name" ] || { echo "::error::$dist/$name is there already; this run built for macOS"; exit 1; }
+arm=hermitcrab-osx-arm64.tar.gz
+intel=hermitcrab-osx-x64.tar.gz
+windows=(hermitcrab-win-x64.zip hermitcrab-win-arm64.zip)
+if [ "${PREVIEW_BUILD:-}" = macos-arm64 ]; then
+    staging="preview-staging-macos-arm64-$RUN_NUMBER"
+    carry=("$intel" "${windows[@]}")
+    (cd "$dist" && sha256sum "$arm" | cmp - SHA256SUMS.macos) || {
+        echo "::error::missing Apple Silicon archive or invalid SHA256SUMS.macos"; exit 1; }
+    [ ! -e "$dist/SHA256SUMS.windows" ] || { echo "::error::unexpected $dist/SHA256SUMS.windows"; exit 1; }
+else
+    staging="preview-staging-$RUN_NUMBER"
+    carry=("$arm" "$intel")
+    [ ! -e "$dist/SHA256SUMS.macos" ] || { echo "::error::unexpected $dist/SHA256SUMS.macos"; exit 1; }
+fi
+patterns=()
+for archive in "${carry[@]}"; do
+    [ ! -e "$dist/$archive" ] || { echo "::error::$dist/$archive is there already"; exit 1; }
+    patterns+=(--pattern "$archive")
 done
 
-# found <tag>: the release's name, or nothing when GitHub has no such release; any other gh failure stops the script.
+# Only a missing release allows a retry from this run's own draft.
 found() {
     local out
     if out=$(gh release view "$1" --repo "$REPO" --json name --jq .name 2>&1); then printf '%s' "$out"; return; fi
     [[ "$out" == *"release not found"* ]] || { echo "::error::gh release view $1: $out" >&2; exit 1; }
 }
+tag=preview
 name=$(found "$tag")
 if [ -z "$name" ]; then
-    tag="preview-staging-$RUN_NUMBER"
+    tag=$staging
     name=$(found "$tag")
     [ -n "$name" ] || {
-        echo "::error::there is no published preview to carry the Mac archives from. Run with platforms=all to build them."
+        echo "::error::there is no published preview to carry archives from. Run with platforms=all to build them."
         exit 1
     }
-    echo "There is no published preview; this is a re-run, so the Mac archives come from its own draft ($tag)."
+    echo "There is no published preview; this run is recovering from its own draft ($tag)."
 fi
 body=$(gh release view "$tag" --repo "$REPO" --json body --jq .body | tr -d '\r')
-echo "Carrying the Mac archives over from '$name' ($tag)"
+echo "Carrying archives over from '$name' ($tag)"
 
 from=$(mktemp -d)
 trap 'rm -rf "$from"' EXIT
-gh release download "$tag" --repo "$REPO" --dir "$from" \
-    --pattern "${mac[0]}" --pattern "${mac[1]}" --pattern SHA256SUMS
+gh release download "$tag" --repo "$REPO" --dir "$from" "${patterns[@]}" --pattern SHA256SUMS
 
-sums=''
-for archive in "${mac[@]}"; do
-    [ -f "$from/$archive" ] || { echo "::error::the preview '$name' has no $archive"; exit 1; }
-    line=$(grep -E "^[0-9a-f]{64}  $archive\$" "$from/SHA256SUMS" || true)
-    [ "$(grep -c . <<<"$line")" = 1 ] || {
-        echo "::error::the preview's SHA256SUMS has no single line for $archive"; exit 1; }
-    sums+="$line"$'\n'
+# Match literal names and the complete line, including the two spaces. Never pass
+# downloaded paths to sha256sum. Reject duplicates even if only one line is valid.
+[ "$(awk 'END {print NR}' "$from/SHA256SUMS")" = 4 ] || { echo "::error::expected four checksums"; exit 1; }
+for archive in "$arm" "$intel" "${windows[@]}"; do
+    line=$(awk -v n="$archive" 'length($1)==64 && $1 ~ /^[0-9a-f]+$/ && $0 == $1 "  " n {print}' "$from/SHA256SUMS")
+    [ -n "$line" ] || { echo "::error::missing checksum for $archive"; exit 1; }
 done
-printf '%s' "$sums" >"$from/SHA256SUMS.macos"
-(cd "$from" && sha256sum -c SHA256SUMS.macos) || {
-    echo "::error::the preview's Mac archives don't match its SHA256SUMS"; exit 1; }
-
-cp "$from/${mac[0]}" "$from/${mac[1]}" "$from/SHA256SUMS.macos" "$dist/"
-
-# The notes line: the earlier preview's own, when it carried them too, else one naming it.
-line=$(grep -m 1 '^- Mac archives: ' <<<"$body" || true)
-if [ -z "$line" ]; then
-    built_by=$(sed -n 's/^- Built by \(.*\)$/\1/p' <<<"$body" | head -n 1)
-    line="- Mac archives: not built by this run; carried over from the earlier preview \`${name#HermitCrab }\`${built_by:+, built by $built_by}"
+for archive in "${carry[@]}"; do
+    [ -f "$from/$archive" ] || { echo "::error::the preview '$name' has no $archive"; exit 1; }
+    line=$(cd "$from" && sha256sum "$archive")
+    grep -Fx -- "$line" "$from/SHA256SUMS" >>"$from/verified" || {
+        echo "::error::the preview's archives don't match its SHA256SUMS"; exit 1; }
+done
+for archive in "${carry[@]}"; do cp "$from/$archive" "$dist/"; done
+grep -F '  hermitcrab-osx-' "$from/verified" >>"$dist/SHA256SUMS.macos"
+if [ "${PREVIEW_BUILD:-}" = macos-arm64 ]; then
+    grep -F '  hermitcrab-win-' "$from/verified" >"$dist/SHA256SUMS.windows"
 fi
-echo "$line"
-if [ -n "${GITHUB_OUTPUT:-}" ]; then printf 'from=%s\n' "$line" >>"$GITHUB_OUTPUT"; fi
+
+# Older Windows-only previews have one shared Mac line. Split it on first use.
+built_by=$(sed -n 's/^- Built by //p' <<<"$body" | head -n 1)
+origin() {
+    local key=$1 platform=$2 source
+    source=$(sed -n "s/^- $platform: //p" <<<"$body" | head -n 1)
+    if [ -z "$source" ] && [ "$platform" != Windows ]; then
+        source=$(sed -n 's/^- Mac archives: //p' <<<"$body" | head -n 1)
+    fi
+    if [ -z "$source" ]; then
+        source="carried over from \`${name#HermitCrab }\`${built_by:+, built by $built_by}"
+    fi
+    echo "- $platform: $source"
+    if [ -n "${GITHUB_OUTPUT:-}" ]; then printf '%s=- %s: %s\n' "$key" "$platform" "$source" >>"$GITHUB_OUTPUT"; fi
+}
+origin intel "Intel Mac"
+if [ "${PREVIEW_BUILD:-}" = macos-arm64 ]; then
+    origin from Windows
+else
+    origin from "Apple Silicon"
+fi

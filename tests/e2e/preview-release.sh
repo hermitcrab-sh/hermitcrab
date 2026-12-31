@@ -23,15 +23,15 @@
 #      e. any other gh error is reported as itself, not as "no preview";
 #      f. with no preview to carry from, it fails and says so.
 #
+#   5. Manual Apple Silicon refresh: invalid inputs, cross-workflow ordering, distinct
+#      recovery drafts and subsequent Windows-only and full previews. Set TEST_MACOS_ARM64_PREVIEW=1
+#      on Apple Silicon to build Native AOT and install from the simulated publication.
+#
 # Needs: bash, awk, sha256sum or shasum. Runs in a temporary folder; changes nothing else.
 # Usage: tests/e2e/preview-release.sh   (exit 0 pass, 1 fail)
 set -uo pipefail
 
 repo_root=$(cd "$(dirname "$0")/../.." && pwd)
-# Opt in on Apple Silicon because this adds a real Native AOT build to the stub tests.
-if [ "${TEST_MACOS_ARM64_PREVIEW:-}" = 1 ]; then
-    "$repo_root/tests/e2e/preview-macos-arm64.sh" || exit 1
-fi
 scripts="$repo_root/.github/scripts"
 failures=0
 pass() { echo "PASS: $*"; }
@@ -161,6 +161,13 @@ inject "$method $endpoint ${fields[*]:-}" && die "HTTP 502: Bad Gateway"
 field() { for kv in "${fields[@]}"; do [ "${kv%%=*}" = "$1" ] && { printf '%s' "${kv#*=}"; return; }; done; }
 repo=$STUB_REPO
 case "$method $endpoint" in
+    "GET repos/$repo/actions/runs/"*)
+        case ${endpoint##*/} in
+            53004895096) echo 2026-12-31T19:00:38Z ;;
+            53004895097) echo 2026-12-31T19:00:40Z ;;
+            53004895098) echo 2026-12-31T19:00:42Z ;;
+            *) printf '2026-12-31T19:%02d:%02dZ\n' "$((${endpoint##*/} / 60))" "$((${endpoint##*/} % 60))" ;;
+        esac ;;
     "GET repos/$repo/releases?per_page=100")
         cut -f1-4 "$s/releases.tsv" ;;
     "DELETE repos/$repo/releases/"*)
@@ -248,7 +255,7 @@ printf '1\tv0.2.0\tfalse\tHermitCrab 0.2.0\tfalse\t\n2\tv0.2.1\tfalse\tHermitCra
 publish() {
     rm -f "$GH_STATE/failed"
     : >"$GH_STATE/calls.log"
-    SHA=$2 REF_NAME=$3 VERSION="0.2.2-preview.$1" RUN_NUMBER=$1 RUN_URL="https://example.invalid/runs/$1" \
+    SHA=$2 REF_NAME=$3 VERSION="${BUILD_VERSION:-0.2.2-preview.$1}" RUN_NUMBER=$1 RUN_URL="https://example.invalid/runs/${BUILD_ID:-$1}" \
         "$scripts/publish-preview.sh" "$4" >"$work/out-$1" 2>&1
 }
 preview_row() { awk -F'\t' '$2 == "preview"' "$GH_STATE/releases.tsv"; }
@@ -339,6 +346,7 @@ carry() {
     : >"$work/from-$1"
     GITHUB_OUTPUT="$work/from-$1" RUN_NUMBER=$1 "$scripts/carry-macos-assets.sh" "$2" >"$work/carry-$1" 2>&1
 }
+intel_from() { sed -n 's/^intel=//p' "$work/from-$1"; }
 macos_from() { sed -n 's/^from=//p' "$work/from-$1"; }
 
 # a. From the published preview, run 60.
@@ -348,9 +356,9 @@ check 'cmp -s "$work/dist-61/hermitcrab-osx-arm64.tar.gz" "$work/dist-60/hermitc
     "carry: the Mac archives are the published preview's, byte for byte"
 check '"$scripts/check-release-assets.sh" "$work/dist-61" >/dev/null 2>&1 && [ "$(grep -c osx "$work/dist-61/SHA256SUMS")" = 2 ] && grep -q "  hermitcrab-win-x64.zip$" "$work/dist-61/SHA256SUMS"' \
     "carry: with the Windows build's assets, the dist passes the asset check, SHA256SUMS covering all four"
-check '[ "$(macos_from 61)" = "- Mac archives: not built by this run; carried over from the earlier preview \`0.2.2-preview.60\`, built by https://example.invalid/runs/60" ]' \
+check '[ "$(macos_from 61)" = "- Apple Silicon: carried over from \`0.2.2-preview.60\`, built by https://example.invalid/runs/60" ]' \
     "carry: the notes line names the preview they came from ($(macos_from 61))"
-if MACOS_FROM=$(macos_from 61) publish 61 ffff666 win-only "$work/dist-61"; then pass "carry: publishes"; else fail "carry: publish failed"; cat "$work/out-61"; fi
+if CARRIED_FROM=$(macos_from 61) INTEL_FROM=$(intel_from 61) publish 61 ffff666 win-only "$work/dist-61"; then pass "carry: publishes"; else fail "carry: publish failed"; cat "$work/out-61"; fi
 check 'same_assets "$work/dist-61" && grep -qF -- "$(macos_from 61)" "$GH_STATE/notes-$(preview_row | cut -f1).md"' \
     "carry: the new preview holds them and its notes say where the Mac archives come from"
 
@@ -360,7 +368,7 @@ if carry 62 "$work/dist-62"; then pass "carry again: succeeds"; else fail "carry
 check '[ "$(macos_from 62)" = "$(macos_from 61)" ] && cmp -s "$work/dist-62/hermitcrab-osx-x64.tar.gz" "$work/dist-60/hermitcrab-osx-x64.tar.gz"' \
     "carry again: the notes line still names preview 60"
 check '"$scripts/check-release-assets.sh" "$work/dist-62" >/dev/null 2>&1' "carry again: the dist passes the asset check"
-if MACOS_FROM=$(macos_from 62) publish 62 gggg777 win-only "$work/dist-62"; then pass "carry again: publishes"; else fail "carry again: publish failed"; cat "$work/out-62"; fi
+if CARRIED_FROM=$(macos_from 62) INTEL_FROM=$(intel_from 62) publish 62 gggg777 win-only "$work/dist-62"; then pass "carry again: publishes"; else fail "carry again: publish failed"; cat "$work/out-62"; fi
 
 # c. A published Mac archive that doesn't match the published SHA256SUMS.
 published="$GH_STATE/assets/$(preview_row | cut -f1)/hermitcrab-osx-arm64.tar.gz"
@@ -377,7 +385,7 @@ windows_dist "$work/dist-64" sixty-four
 if ! { carry 64 "$work/dist-64" && "$scripts/check-release-assets.sh" "$work/dist-64" >/dev/null 2>&1; }; then
     fail "re-run: the first carry failed"
 fi
-STUB_FAIL=draft=false MACOS_FROM=$(macos_from 64) publish 64 hhhh888 win-only "$work/dist-64" &&
+STUB_FAIL=draft=false CARRIED_FROM=$(macos_from 64) INTEL_FROM=$(intel_from 64) publish 64 hhhh888 win-only "$work/dist-64" &&
     fail "re-run: the first publish was meant to fail"
 check '[ -z "$(preview_row)" ] && [ "$(drafts | cut -f2)" = preview-staging-64 ]' "re-run: no preview, only run 64's draft"
 windows_dist "$work/dist-64b" sixty-four
@@ -385,7 +393,7 @@ if carry 64 "$work/dist-64b"; then pass "re-run: carry succeeds from its own dra
 check 'grep -q "its own draft (preview-staging-64)" "$work/carry-64" && cmp -s "$work/dist-64b/hermitcrab-osx-x64.tar.gz" "$work/dist-60/hermitcrab-osx-x64.tar.gz" && [ "$(macos_from 64)" = "$(macos_from 61)" ]' \
     "re-run: the draft's Mac archives, still named for preview 60"
 "$scripts/check-release-assets.sh" "$work/dist-64b" >/dev/null 2>&1 || fail "re-run: the asset check failed"
-if MACOS_FROM=$(macos_from 64) publish 64 hhhh888 win-only "$work/dist-64b"; then pass "re-run: publishes"; else fail "re-run: publish failed"; cat "$work/out-64"; fi
+if CARRIED_FROM=$(macos_from 64) INTEL_FROM=$(intel_from 64) publish 64 hhhh888 win-only "$work/dist-64b"; then pass "re-run: publishes"; else fail "re-run: publish failed"; cat "$work/out-64"; fi
 check 'same_assets "$work/dist-64b" && [ -z "$(drafts)" ]' "re-run: the preview is back, whole, with no draft left"
 
 # e. A gh failure other than "release not found".
@@ -403,7 +411,111 @@ mkdir -p "$GH_STATE/assets"
 printf '1\tv0.2.1\tfalse\tHermitCrab 0.2.1\tfalse\t\n' >"$GH_STATE/releases.tsv"
 windows_dist "$work/dist-66" sixty-six
 if carry 66 "$work/dist-66"; then fail "no preview: carry exited 0"; else pass "no preview: carry fails"; fi
-check 'grep -q "there is no published preview to carry the Mac archives from" "$work/carry-66"' "no preview: says so"
+check 'grep -q "there is no published preview to carry archives from" "$work/carry-66"' "no preview: says so"
+
+# ---- 5. Manual Apple Silicon updates, starting with a pre-marker rolling release.
+apple=hermitcrab-osx-arm64.tar.gz
+if [ "${TEST_MACOS_ARM64_PREVIEW:-}" = 1 ]; then
+    "$repo_root/tests/e2e/preview-macos-arm64.sh" "$work/build" || exit 1
+    tar -xzf "$work/build/$apple" -C "$work" hermitcrab || exit 1
+    version=$("$work/hermitcrab" --version)
+    version=${version#hermitcrab }
+else
+    version=0.2.2-preview.macos-arm64.53004895097
+    mkdir "$work/build"
+    echo "$version" >"$work/build/$apple"
+    (cd "$work/build" && sha256sum "$apple" >SHA256SUMS.macos)
+fi
+manual() {
+    local folder="$work/manual"
+    rm -rf "$folder"
+    cp -R "$work/build" "$folder" &&
+        PREVIEW_BUILD=macos-arm64 carry "$1" "$folder" &&
+        "$scripts/check-release-assets.sh" "$folder" >"$work/check" 2>&1 &&
+        PREVIEW_BUILD=macos-arm64 BUILD_ID=${version##*.} BUILD_VERSION="$version" \
+            CARRIED_FROM=$(macos_from "$1") INTEL_FROM=$(intel_from "$1") publish "$1" apple main "$folder"
+}
+no_writes() { ! grep -Eq 'DELETE|PATCH|POST|release create' "$GH_STATE/calls.log"; }
+check '! manual 2' "manual: no preview to carry from"
+export GH_STATE="$work/gh"
+id=$(preview_row | cut -f1)
+printf '1\tv0.2.1\tfalse\tHermitCrab 0.2.1\tfalse\t\n%s\tpreview\tfalse\tHermitCrab 0.2.2-preview.38\ttrue\tfalse\n' "$id" >"$GH_STATE/releases.tsv"
+echo '- Built by https://github.com/hermitcrab-sh/hermitcrab/actions/runs/53004895096' >"$GH_STATE/notes-$id.md"
+live="$GH_STATE/assets/$id"
+cp -R "$live" "$work/before"
+cp "$work/build/$apple" "$work/undamaged"
+for defect in missing corrupted duplicate lookalike checksum absent new; do
+    : >"$GH_STATE/calls.log"
+    case "$defect" in
+        missing) rm "$live/hermitcrab-win-x64.zip" ;;
+        corrupted) echo damage >>"$live/hermitcrab-win-arm64.zip" ;;
+        duplicate) head -n 1 "$work/before/SHA256SUMS" >>"$live/SHA256SUMS" ;;
+        lookalike) sed 's/x64.tar.gz/x64XtarXgz/' "$work/before/SHA256SUMS" >"$live/SHA256SUMS" ;;
+        checksum) grep -v win-arm64 "$work/before/SHA256SUMS" >"$live/SHA256SUMS" ;;
+        absent) rm "$live/SHA256SUMS" ;;
+        new) echo damaged >>"$work/build/$apple" ;;
+    esac
+    check '! manual 2 && no_writes' "manual: $defect input fails before mutation"
+    cp "$work/before/"* "$live/"
+done
+# Restore the new archive after the damage test.
+cp "$work/undamaged" "$work/build/$apple"
+# A pre-marker release takes its order from the original workflow run.
+echo '- Built by https://github.com/hermitcrab-sh/hermitcrab/actions/runs/53004895098' >"$GH_STATE/notes-$id.md"
+check '! manual 2 && no_writes && grep -q "started at or after" "$work/out-2" && same_assets "$work/before"' "manual: newer legacy preview refuses older Apple dispatch without writes"
+echo '- Built by https://github.com/hermitcrab-sh/hermitcrab/actions/runs/53004895096' >"$GH_STATE/notes-$id.md"
+if manual 2; then pass "manual: first refresh from preview.38"; else
+    cat "$work/carry-2" "$work/out-2"
+    exit 1
+fi
+id=$(preview_row | cut -f1)
+live="$GH_STATE/assets/$id"
+check 'same_assets "$work/manual" && cmp "$live/$apple" "$work/build/$apple" && latest_is_v021' "manual: rolling archive, five assets and stable latest"
+for archive in hermitcrab-osx-x64.tar.gz hermitcrab-win-x64.zip hermitcrab-win-arm64.zip; do
+    check 'cmp "$live/$archive" "$work/before/$archive" && grep -Fx "$(grep -F "$archive" "$work/before/SHA256SUMS")" "$live/SHA256SUMS"' "manual: unchanged $archive and checksum"
+done
+if [ "${TEST_MACOS_ARM64_PREVIEW:-}" = 1 ]; then
+    "$repo_root/tests/e2e/install-preview.sh" "$work/hermitcrab" "$live" || fail "install from refreshed preview"
+fi
+for run in 39 40; do
+    check '! publish "$run" late main "$work/dist-60" && no_writes' "manual: reject late or same-second full run $run"
+done
+notes="$GH_STATE/notes-$id.md"
+cp "$notes" "$work/original"
+for marker in '<!-- preview-order: macos-arm64 2 0 -->' "$(grep preview-order "$notes")"; do
+    echo "$marker" >>"$notes"
+    check '! publish 41 invalid main "$work/dist-60" && no_writes' "manual: reject duplicate order metadata"
+    cp "$work/original" "$notes"
+done
+sed 's/19:00:40Z/0/' "$work/original" >"$notes"
+check '! publish 41 invalid main "$work/dist-60" && no_writes' "manual: reject malformed timestamp"
+cp "$work/original" "$notes"
+
+windows_dist "$work/windows" windows
+check 'carry 41 "$work/windows" && "$scripts/check-release-assets.sh" "$work/windows" >/dev/null && CARRIED_FROM=$(macos_from 41) INTEL_FROM=$(intel_from 41) publish 41 win main "$work/windows"' "Windows-only publication after Apple Silicon"
+check '[[ "$(macos_from 41)" == *"$version"* && "$(intel_from 41)" == *preview.38* ]]' "separate Mac origins survive Windows refresh"
+check '! manual 2 && no_writes' "manual: stale retry after Windows publication"
+# A fresh dispatch, with the same run number as an ordinary release.
+version=${version%.*}.53004895098
+cp -R "$GH_STATE/assets/$(preview_row | cut -f1)" "$work/pre-swap"
+check '! STUB_FAIL=draft=false manual 41 && [ "$(drafts | cut -f2)" = preview-staging-macos-arm64-41 ]' "manual: failed swap retains a namespaced draft"
+windows_dist "$work/windows-retry" retry
+check '! carry 41 "$work/windows-retry"' "Windows retry cannot borrow the same-number Apple draft"
+cp "$GH_STATE/releases.tsv" "$work/list"
+printf '9\tpreview-staging-37\ttrue\tHermitCrab 0.2.2-preview.37\ttrue\tfalse\n' >"$GH_STATE/releases.tsv"
+echo '- Built by https://example.invalid/runs/37' >"$GH_STATE/notes-9.md"
+cat "$work/list" >>"$GH_STATE/releases.tsv"
+check '! publish 41 stale main "$work/dist-60" && no_writes' "manual: later recovery draft blocks even earlier draft cleanup"
+cp "$work/list" "$GH_STATE/releases.tsv"
+# shellcheck disable=SC2034 # used by check below
+saved=$(drafts | cut -f1)
+check '! STUB_FAIL=upload manual 41 && [ -z "$(preview_row)" ] && [ -f "$GH_STATE/assets/$saved/SHA256SUMS" ] && grep -q "upload of" "$work/out-41"' "manual: second failure during retry upload preserves recovery draft"
+check 'manual 41 && [ -z "$(drafts)" ] && same_assets "$work/manual" && [[ "$(intel_from 41)" == *preview.38* && "$(macos_from 41)" == *preview.41* ]]' "manual: retry from own draft preserves original Intel and Windows builders"
+live="$GH_STATE/assets/$(preview_row | cut -f1)"
+for archive in hermitcrab-osx-x64.tar.gz hermitcrab-win-x64.zip hermitcrab-win-arm64.zip; do
+    check 'cmp "$live/$archive" "$work/pre-swap/$archive" && grep -Fx "$(grep -F "$archive" "$work/pre-swap/SHA256SUMS")" "$live/SHA256SUMS"' "manual: recovered original $archive and checksum after two failures"
+done
+check 'publish 43 fresh main "$work/dist-60" && same_assets "$work/dist-60" && latest_is_v021' "full preview replaces manual preview despite larger Mac version ID"
 
 echo
 if [ "$failures" -eq 0 ]; then echo "All passed."; else echo "$failures failed."; fi

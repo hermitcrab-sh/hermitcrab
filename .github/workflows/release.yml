@@ -500,10 +500,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: write   # to replace the preview release and move its tag; the only other job that writes
-    # One preview publishes at a time, whatever branch it was built from. A group of its own, so a preview never waits
-    # on a release or cancels one, nor a release a preview. GitHub keeps one waiting job per group: a third preview
-    # replaces the second while it waits, and the newest wins.
+      contents: write   # to replace the preview release and move its tag
+      actions: read     # compare workflow run creation times across preview workflows
+    # Shared with preview-macos-arm64.yml. GitHub can replace a pending job in either
+    # workflow. The publisher checks ordering under the lock before any mutation.
     concurrency:
       group: release-preview
       cancel-in-progress: false
@@ -543,5 +543,6 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
           RUN_NUMBER: ${{ github.run_number }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          MACOS_FROM: ${{ steps.carry.outputs.from }}
+          CARRIED_FROM: ${{ steps.carry.outputs.from }}
+          INTEL_FROM: ${{ steps.carry.outputs.intel }}
         run: .github/scripts/publish-preview.sh dist

@@ -150,7 +150,8 @@ To see which build you have:
 hermitcrab --version
 ```
 
-A preview build's version ends in `-preview.` and the number of the build.
+Preview versions end in `-preview.<build>` or, for builds from the Apple Silicon workflow,
+`-preview.macos-arm64.<run_id>`.
 
 ### Download a preview
 

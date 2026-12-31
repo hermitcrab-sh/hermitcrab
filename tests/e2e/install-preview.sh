@@ -3,10 +3,11 @@
 # Tests which release install/install.sh downloads for each option and HERMITCRAB_VERSION, the preview build above
 # all, without GitHub: a fake curl first on PATH serves https://github.com/hermitcrab-sh/hermitcrab/releases/... from a
 # local folder (a 404 for what isn't there, as GitHub answers) and records each URL and the protocols it was allowed.
+# It also serves the checkout's install.sh at https://hermitcrab.sh/install.sh for install/preview.sh.
 # Everything after the download (the checksum check, unpacking, installing, --version) is the installer's own. Into a
 # throwaway HOME and install folder; it changes nothing else.
 #
-#   1. HERMITCRAB_VERSION=preview: downloads from releases/download/preview, over https only, installs that build and
+#   1. install/preview.sh and HERMITCRAB_VERSION=preview: downloads from releases/download/preview, over https only, installs that build and
 #      says it's a preview and how to go back.
 #   2. No preview there: exit 1, says there's no preview build and how to install the release; nothing installed.
 #   3. A preview whose archive doesn't match SHA256SUMS (as one being replaced can): exit 1, nothing installed.
@@ -20,7 +21,7 @@
 #
 # Needs: macOS (the installer is for Macs), tar, shasum.
 # Usage: tests/e2e/install-preview.sh [hermitcrab binary to pack as the preview]   (exit 0 pass, 1 fail)
-#        Without one, a stand-in script that prints a preview version is packed.
+#        A second argument supplies the published folder verbatim. Without a binary, a stand-in script that prints a preview version is packed.
 set -uo pipefail
 
 repo_root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -59,6 +60,7 @@ while [ $# -gt 0 ]; do
 done
 printf '%s %s\n' "$proto" "$url" >>"$FAKE_LOG"
 case "$url" in
+    https://hermitcrab.sh/install.sh) cat "$FAKE_INSTALLER"; exit 0 ;;
     https://github.com/hermitcrab-sh/hermitcrab/releases/*) path="$FAKE_ROOT/${url#https://github.com/hermitcrab-sh/hermitcrab/releases/}" ;;
     file://*)
         path=${url#file://}
@@ -69,7 +71,7 @@ esac
 if [ -f "$path" ]; then cp "$path" "$out"; printf 200; else printf 404; fi
 FAKE
 chmod +x "$work/bin/curl"
-export FAKE_ROOT="$work/github" FAKE_LOG="$work/curl.log"
+export FAKE_INSTALLER="$installer" FAKE_ROOT="$work/github" FAKE_LOG="$work/curl.log"
 
 # pack <folder> <hermitcrab binary>: an archive and SHA256SUMS, as the release workflow makes them.
 pack() {
@@ -123,7 +125,20 @@ check 'grep -q "there.s no preview build to install right now" "$work/out-none" 
 check '[ ! -e "$dir/hermitcrab" ]' "no preview: nothing installed"
 
 # 1.
-pack "$work/github/download/preview" "$preview_bin"
+if [ -n "${2:-}" ]; then
+    mkdir -p "$work/github/download"
+    cp -R "$2" "$work/github/download/preview" || exit 1
+else
+    pack "$work/github/download/preview" "$preview_bin"
+fi
+installer="$repo_root/install/preview.sh"
+if install_with "$work/out-short"; then
+    check '[ "$(installed)" = "$preview_version" ] && grep -qxF "=https $releases/download/preview/$asset" "$FAKE_LOG"' "preview.sh installs the rolling archive"
+else
+    fail "preview.sh failed"
+    cat "$work/out-short"
+fi
+installer="$FAKE_INSTALLER"
 if install_with "$work/out-preview" HERMITCRAB_VERSION=preview; then pass "preview: exits 0"; else fail "preview: exited non-zero"; cat "$work/out-preview"; fi
 check '[ "$(installed)" = "$preview_version" ]' "preview: installs the preview build ($(installed))"
 check '[ "$(cat "$FAKE_LOG")" = "=https $releases/download/preview/SHA256SUMS
