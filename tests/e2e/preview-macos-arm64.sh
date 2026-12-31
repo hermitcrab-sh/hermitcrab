@@ -19,6 +19,10 @@ abort unless jobs.keys.sort == %w[build publish]
 build, publish = jobs.values_at("build", "publish")
 abort unless build["runs-on"] == "macos-latest" && !build.key?("permissions")
 abort unless publish["needs"] == "build" && publish["permissions"] == {"contents" => "write"}
+release = publish.fetch("steps").find { |step| step["run"]&.include?("gh release create") }
+env = release.fetch("env")
+abort "Unexpected GH_TOKEN on release step" unless env["GH_TOKEN"] == '${{ github.token }}'
+abort "Unexpected GH_REPO on release step" unless env["GH_REPO"] == '${{ github.repository }}'
 jobs.each do |name, job|
   File.open(File.join(ARGV.first, name), "w") do |file|
     job.fetch("env", {}).each { |key, value| file.puts "export #{key}=#{Shellwords.escape(value)}" }
@@ -33,7 +37,11 @@ bash -eo pipefail "$work/build"
 cd "$work"
 tar -xzf dist/hermitcrab-osx-arm64.tar.gz
 cmp LICENSE "$OLDPWD/LICENSE"
-[[ $(./hermitcrab --version) == "hermitcrab "*"-preview.macos-arm64.$GITHUB_RUN_ID" ]]
+version=$(./hermitcrab --version)
+if [[ $version != "hermitcrab "*"-preview.macos-arm64.$GITHUB_RUN_ID" ]]; then
+    echo "FAIL: unexpected Apple Silicon preview version: $version" >&2
+    exit 1
+fi
 
 cat > gh <<'STUB'
 #!/bin/bash
