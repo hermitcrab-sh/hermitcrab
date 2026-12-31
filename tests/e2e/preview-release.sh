@@ -460,6 +460,10 @@ for defect in missing corrupted duplicate lookalike checksum absent new; do
 done
 # Restore the new archive after the damage test.
 cp "$work/undamaged" "$work/build/$apple"
+# A pre-marker release takes its order from the original workflow run.
+echo '- Built by https://github.com/hermitcrab-sh/hermitcrab/actions/runs/53004895098' >"$GH_STATE/notes-$id.md"
+check '! manual 2 && no_writes && grep -q "started at or after" "$work/out-2" && same_assets "$work/before"' "manual: newer legacy preview refuses older Apple dispatch without writes"
+echo '- Built by https://github.com/hermitcrab-sh/hermitcrab/actions/runs/53004895096' >"$GH_STATE/notes-$id.md"
 if manual 2; then pass "manual: first refresh from preview.38"; else
     cat "$work/carry-2" "$work/out-2"
     exit 1
@@ -493,6 +497,7 @@ check '[[ "$(macos_from 41)" == *"$version"* && "$(intel_from 41)" == *preview.3
 check '! manual 2 && no_writes' "manual: stale retry after Windows publication"
 # A fresh dispatch, with the same run number as an ordinary release.
 version=${version%.*}.53004895098
+cp -R "$GH_STATE/assets/$(preview_row | cut -f1)" "$work/pre-swap"
 check '! STUB_FAIL=draft=false manual 41 && [ "$(drafts | cut -f2)" = preview-staging-macos-arm64-41 ]' "manual: failed swap retains a namespaced draft"
 windows_dist "$work/windows-retry" retry
 check '! carry 41 "$work/windows-retry"' "Windows retry cannot borrow the same-number Apple draft"
@@ -502,7 +507,14 @@ echo '- Built by https://example.invalid/runs/37' >"$GH_STATE/notes-9.md"
 cat "$work/list" >>"$GH_STATE/releases.tsv"
 check '! publish 41 stale main "$work/dist-60" && no_writes' "manual: later recovery draft blocks even earlier draft cleanup"
 cp "$work/list" "$GH_STATE/releases.tsv"
-check 'manual 41 && same_assets "$work/manual" && [[ "$(intel_from 41)" == *preview.38* && "$(macos_from 41)" == *preview.41* ]]' "manual: retry from own draft preserves original Intel and Windows builders"
+# shellcheck disable=SC2034 # used by check below
+saved=$(drafts | cut -f1)
+check '! STUB_FAIL=upload manual 41 && [ -z "$(preview_row)" ] && [ -f "$GH_STATE/assets/$saved/SHA256SUMS" ] && grep -q "upload of" "$work/out-41"' "manual: second failure during retry upload preserves recovery draft"
+check 'manual 41 && [ -z "$(drafts)" ] && same_assets "$work/manual" && [[ "$(intel_from 41)" == *preview.38* && "$(macos_from 41)" == *preview.41* ]]' "manual: retry from own draft preserves original Intel and Windows builders"
+live="$GH_STATE/assets/$(preview_row | cut -f1)"
+for archive in hermitcrab-osx-x64.tar.gz hermitcrab-win-x64.zip hermitcrab-win-arm64.zip; do
+    check 'cmp "$live/$archive" "$work/pre-swap/$archive" && grep -Fx "$(grep -F "$archive" "$work/pre-swap/SHA256SUMS")" "$live/SHA256SUMS"' "manual: recovered original $archive and checksum after two failures"
+done
 check 'publish 43 fresh main "$work/dist-60" && same_assets "$work/dist-60" && latest_is_v021' "full preview replaces manual preview despite larger Mac version ID"
 
 echo

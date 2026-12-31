@@ -13,13 +13,13 @@
 #
 # In this order, which keeps the gap small and makes a re-run safe:
 #   1. Check ordering before any mutation, including cleanup of a recovery draft.
-#   2. Delete failed staging drafts.
+#   2. Reserve a separate staging name when recovering without a published preview.
 #   3. Stage all five assets under preview-staging-<run> or preview-staging-macos-arm64-<run>.
 #      Check GitHub holds each one, whole.
 #      A draft creates no tag and nobody downloads it, so this can take as long as it takes.
 #   4. Point the `preview` tag at SHA, creating it the first time.
 #   5. Delete the published preview release. Its tag stays.
-#   6. Publish the draft as `preview`: tag preview, prerelease, not latest. Then check that is what GitHub has.
+#   6. Publish the draft as `preview`: tag preview, prerelease, not latest. Verify it before retiring old drafts.
 # Until step 5 the old preview serves in full. Between 5 and 6, two API calls apart, .../download/preview/... is a 404,
 # which the installers report as "no preview build". An install that straddles the swap gets the new SHA256SUMS and an
 # old archive (or the reverse), which fails its checksum check and installs nothing. A failure at any step leaves either
@@ -96,22 +96,28 @@ check_order() {
 }
 
 listing=$(releases)
-old_id='' old_name=''
+old_id='' old_name='' staged=false
 while IFS=$'\t' read -r id release_tag draft name; do
     if [ "$release_tag" = "$tag" ] && [ "$draft" = false ]; then old_id=$id old_name=$name; fi
+    if [ "$release_tag" = "$staging" ] && [ "$draft" = true ]; then staged=true; fi
 done <<<"$listing"
 if [ -n "$old_id" ]; then check_order "$tag" "$old_name"; fi
+# With no published preview, the original staging draft can be the only copy of
+# carried archives. A failed retry can replace its own upload, never that original.
 cleanup=()
+replace=''
+if [ -z "$old_id" ] && [ "$staged" = true ]; then staging="$staging-retry"; fi
 while IFS=$'\t' read -r id release_tag draft name; do
-    if [ "$draft" = true ] && [[ "$release_tag" =~ ^preview-staging-(macos-arm64-)?[0-9]+$ ]]; then
+    if [ "$draft" = true ] && [[ "$release_tag" =~ ^preview-staging-(macos-arm64-)?[0-9]+(-retry)?$ ]]; then
         if [ -z "$old_id" ]; then check_order "$release_tag" "$name"; fi
-        cleanup+=("$id")
+        if [ "$release_tag" = "$staging" ]; then
+            replace=$id
+        else
+            cleanup+=("$id")
+        fi
     fi
 done <<<"$listing"
-for id in ${cleanup[@]+"${cleanup[@]}"}; do
-    echo "Deleting failed staging draft $id"
-    gh api -X DELETE "repos/$REPO/releases/$id" >/dev/null
-done
+if [ -n "$replace" ]; then gh api -X DELETE "repos/$REPO/releases/$replace" >/dev/null; fi
 
 # 3. The new preview, as a draft with every asset.
 notes=$(mktemp)
@@ -187,4 +193,7 @@ at=$(gh api "repos/$REPO/git/ref/tags/$tag" --jq '.object.sha')
 [ "$at" = "$SHA" ] || { echo "::error::tag $tag is at $at, not $SHA"; exit 1; }
 latest=$(gh api "repos/$REPO/releases/latest" --jq '.tag_name' 2>/dev/null || true)
 [ "$latest" != "$tag" ] || { echo "::error::GitHub marks the preview as the latest release"; exit 1; }
+for id in ${cleanup[@]+"${cleanup[@]}"}; do
+    gh api -X DELETE "repos/$REPO/releases/$id" >/dev/null
+done
 echo "Published '$title' as the $tag prerelease, at $SHA. The latest release is still ${latest:-none}."

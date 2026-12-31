@@ -166,6 +166,11 @@ ordinary links and an install without `--preview` (or `HERMITCRAB_VERSION=previe
 
 ### Publishing one
 
+Before dispatching either workflow from an older branch, rebase it onto current `main` and let any
+already running previews with the old scripts finish. Each run uses the scripts on its selected ref.
+Older publishers can overwrite a newer Apple Silicon preview and attribute both Mac archives to
+the same build. Start a fresh dispatch after rebasing.
+
 From the Actions tab: **Release** → **Run workflow**, pick the branch (`main` or any other), tick **preview**, run.
 Or from a terminal:
 
@@ -211,13 +216,13 @@ with `platforms=all` once first.
   it. It runs the asset check a release runs (`.github/scripts/check-release-assets.sh`), then
   `.github/scripts/publish-preview.sh`:
   1. checks for a newer preview or recovery draft before changing anything;
-  2. deletes stale staging drafts;
+  2. reserves a separate draft name ending in `-retry` when recovering from the original draft;
   3. creates a draft under `preview-staging-<run>` (or `preview-staging-macos-arm64-<run>` in
      `preview-macos-arm64.yml`) with all five assets and notes naming the
      version, branch and commit and saying it's an untested preview, and checks GitHub holds every asset, whole;
   4. points the `preview` tag at the commit built (creating it the first time);
   5. deletes the old preview release (the tag stays);
-  6. publishes the draft as tag `preview`, prerelease, not latest, and checks that is what GitHub has.
+  6. publishes the draft as tag `preview`, prerelease, not latest, verifies it and then removes stale staging drafts.
 
   Until step 5 the old preview serves in full. Between 5 and 6, two API calls apart, a download is a 404, which the
   installers report as "no preview build". An install that straddles the swap gets one file of each and fails its
@@ -225,6 +230,10 @@ with `platforms=all` once first.
 - Previews publish one at a time (both workflows' publish group, `release-preview`), whatever branch they come
   from. GitHub can replace a pending job with a newly queued one. That group is separate from a release's, so a
   preview never waits on a release or cancels it, and the other way round.
+  An Apple Silicon publish can displace a pending full preview or finish first and cause an older
+  full build to be refused. Intel Mac and Windows downloads then stay at their earlier versions.
+  To refresh all platforms, wait for competing publishes to finish and dispatch a new **Release**
+  preview with `platforms=all`.
 
 `tests/e2e/preview-release.sh` exercises full, Windows-only and Apple Silicon publication against a stub
 `gh`. It checks ordering across workflows, per-platform origins, invalid inputs and recovery after a failed swap.
@@ -233,8 +242,9 @@ with `platforms=all` once first.
 ### When a preview fails
 
 - **Before `preview`**: nothing was published; the preview there stays as it was. Fix it and run again.
-- **During `preview`**: re-run the failed job (or the whole run). It cleans up its draft and starts the swap again. If
-  it failed after deleting the old preview, there is no preview until it succeeds.
+- **During `preview`**: re-run the failed job (or the whole run). If the swap failed after deleting
+  the old preview, downloads remain unavailable until publication succeeds. The original staging draft
+  stays available for another retry even if the replacement upload fails.
 - **"the preview is already … from run N"**: a later run published first. Run the workflow again to publish this
   commit as a newer preview.
 
