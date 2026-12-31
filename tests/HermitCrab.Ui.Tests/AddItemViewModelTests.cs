@@ -801,6 +801,20 @@ public sealed class AddItemViewModelTests
     }
 
     [TestMethod]
+    public void The_suggested_toolchain_id_still_follows_the_version_after_visiting_setting()
+    {
+        var rig = new Rig();
+        rig.Choose(ItemKind.Toolchain);
+        rig.Form.Id.Should().Be("node-24");
+
+        rig.Choose(ItemKind.Setting);
+        rig.Choose(ItemKind.Toolchain);
+        rig.Form.Version = "22";
+
+        rig.Form.Id.Should().Be("node-22");
+    }
+
+    [TestMethod]
     public async Task A_library_setting_and_a_toolchain_keep_their_own_overrides()
     {
         var rig = new Rig();
