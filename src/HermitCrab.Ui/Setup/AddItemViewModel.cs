@@ -160,6 +160,10 @@ public sealed partial class AddItemViewModel : ObservableObject
     /// version or folder suggests again.</summary>
     private string? _suggestedId;
 
+    // In items: YAML the setting picker fills the same boxes as the other kinds. Keep the inactive
+    // draft so switching back restores typed values alongside the setting commands or runtime.
+    private (string Id, string Note) _inactiveDraft = ("", "");
+
     /// <summary>The folder the spec already puts one of Windows' folders in (<c>C:\Data</c>), where the next is suggested.</summary>
     private readonly string? _folderParent;
 
@@ -620,8 +624,16 @@ public sealed partial class AddItemViewModel : ObservableObject
         ? "Set-ItemProperty 'HKCU:\\Control Panel\\Desktop' AutoColorization 1"
         : "defaults write com.apple.dock autohide -bool true";
 
-    partial void OnKindChanged(AddItemKind value)
+    partial void OnKindChanged(AddItemKind? oldValue, AddItemKind newValue)
     {
+        if (!IsComposition && IsSetting != (oldValue?.Kind == ItemKind.Setting))
+        {
+            var leaving = (Id == _suggestedId ? "" : Id, Note);
+            _suggestedId = null;
+            (Id, Note) = _inactiveDraft;
+            _inactiveDraft = leaving;
+        }
+
         if (!IsSetting && IsComposition && _tweak is not null)
         {
             WriteYourOwn();
