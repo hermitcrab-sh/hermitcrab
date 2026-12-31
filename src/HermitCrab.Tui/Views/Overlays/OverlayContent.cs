@@ -28,7 +28,6 @@ public sealed record QuestionContent(Question Question, string What, IReadOnlyLi
         : Question.ShowsDetails ? " less" : " more";
 
     public ICommand? ToggleCommands { get; init; }
-    public double AnswerHeight => IsSetting ? double.NaN : 1;
     public string CommandsLabel => Question.ShowsCommands ? " back" : " commands";
     public bool ShowMore => Question.HasDetails && !Question.ShowsCommands;
     public bool IsSetting => Question.Setting is not null;
@@ -139,7 +138,6 @@ public static class OverlayContentBuilder
                 shell.AnswerNoCommand, shell.ToggleQuestionDetailsCommand) { ToggleCommands = shell.ToggleSettingCommandsCommand };
             var text = setting.Sections.SelectMany(section => section.Text.Split('\n').Prepend(section.Heading)).ToArray();
             // Reserve the longer footer even on the commands page, and leave room for the scrollbar.
-            int ButtonWidth(string label) => Words.Width(label) + 4; // Padding and trailing margin.
             var yesWidth = ButtonWidth($"y {question.Yes}");
             var noWidth = ButtonWidth($"n{setting.NoLabel}");
             var moreWidth = ButtonWidth($"i{setting.MoreLabel}");
@@ -147,18 +145,7 @@ public static class OverlayContentBuilder
             var longest = Math.Max(Words.Width(question.Title) + 4, Math.Max(buttons, text.Max(Words.Width)));
             var columns = Math.Min(Math.Min(question.ShowsCommands ? 96 : QuestionWidth, width - 4), longest + 6);
             var rows = text.Sum(line => Words.Wrap(line, columns - 6).Count) + setting.Sections.Count - 1;
-            var answerRows = 1;
-            var used = 0;
-            foreach (var cells in new[] { yesWidth, noWidth, setting.ShowMore ? moreWidth : 0, ButtonWidth($"s{setting.CommandsLabel}") })
-            {
-                if (used > 0 && used + cells > columns - 4)
-                {
-                    answerRows++;
-                    used = 0;
-                }
-                used += cells;
-            }
-            var size = Math.Min(rows + 2 + answerRows, height - 2);
+            var size = Math.Min(rows + 2 + AnswerRows(setting, columns - 4), height - 2);
             return (new Cells((width - columns) / 2, (height - size) / 2, columns, size), setting);
         }
         // The answers' row: each button is its label padded by a cell each side, with two cells after it.
@@ -183,8 +170,46 @@ public static class OverlayContentBuilder
         var details = body.Details.Count == 0 ? 0 : body.Details.Sum(l => Words.Wrap(l, inner).Count) + 1;
         var lead = question.HasReview ? Words.Wrap(question.What, inner).Count : 1;
         var lines = lead + (question.Commands.Count > 0 ? 1 + question.Commands.Count : 0) + (question.Footer is null ? 0 : 2) + details;
-        var h = Math.Min(lines + 3, height - (question.HasReview ? 2 : 4));   // the frame, and the buttons' row
+        var h = Math.Min(lines + 2 + AnswerRows(body, inner), height - (question.HasReview ? 2 : 4));
         return (new Cells((width - w) / 2, Math.Max(1, (height - h) / 2), w, h), body);
+    }
+
+    private static int ButtonWidth(string label) => Words.Width(label) + 4; // Padding and trailing margin.
+
+    // Match the order and wrapping of the visible buttons in QuestionDialog.
+    private static int AnswerRows(QuestionContent body, int width)
+    {
+        var rows = 1;
+        var used = 0;
+        void Add(string label)
+        {
+            var cells = ButtonWidth(label);
+            if (used > 0 && used + cells > width)
+            {
+                rows++;
+                used = 0;
+            }
+            used += cells;
+        }
+
+        if (body.Question.Yes is { Length: > 0 } yes)
+        {
+            Add($"y {yes}");
+        }
+        if (body.Question.Both is { Length: > 0 } both)
+        {
+            Add($"b {both}");
+        }
+        Add($"n{body.NoLabel}");
+        if (body.ShowMore)
+        {
+            Add($"i{body.MoreLabel}");
+        }
+        if (body.IsSetting)
+        {
+            Add($"s{body.CommandsLabel}");
+        }
+        return rows;
     }
 
     /// <summary>The <c>?</c> help, centred: the navigation keys, a blank row, then every command with a key.</summary>

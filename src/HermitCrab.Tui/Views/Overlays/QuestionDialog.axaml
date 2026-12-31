@@ -57,7 +57,7 @@
             </ItemsControl>
           </StackPanel>
         </ScrollViewer>
-        <WrapPanel Grid.Row="1" Height="{Binding AnswerHeight}">
+        <WrapPanel Grid.Row="1">
           <Button Name="Yes" Classes="answer" Command="{Binding Yes}"
                   IsVisible="{Binding Question.Yes, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
             <StackPanel Orientation="Horizontal">
