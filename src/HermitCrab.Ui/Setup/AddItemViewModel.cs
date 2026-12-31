@@ -544,7 +544,9 @@ public sealed partial class AddItemViewModel : ObservableObject
         AddItemField.Recipe => RecipeHint("add"),
         _ when IsPackage => PackageHint,
         _ when IsFont && !IsComposition => "tab move · ←→ kind · ↵ copy into the repo · esc cancel",
-        AddItemField.Id when UsesSettingPicker => $"↑ library · tab move · ↵ save to {CompositionDestination} · esc cancel",
+        AddItemField.Id when UsesSettingPicker => _actions.EditGroup is null
+            ? $"↑ library · tab move · ↵ save to {CompositionDestination} · esc cancel"
+            : $"↑ library · tab move · ↵ save · esc cancel\n{CompositionDestination}",
         AddItemField.SettingChoice => (HasSettingAlternatives ? "←→ choose · " : "") + "/ library · w write your own · tab move\nPgUp/PgDn details · ↵ save · esc cancel",
         AddItemField.Kind when IsComposition && ShowsMachineSetting => "/ library · w write your own · ←→ kind · ↵ add · esc cancel",
         AddItemField.Library when IsComposition && ShowsMachineSetting => "↵ or / library · w write your own · tab move · esc cancel",

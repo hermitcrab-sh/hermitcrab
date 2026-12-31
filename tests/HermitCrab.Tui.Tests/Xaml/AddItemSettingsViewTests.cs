@@ -19,11 +19,12 @@ public sealed class AddItemSettingsViewTests
     private const string Source = "apps: [vscode] # keep\n";
 
     private static async Task<(AddItemViewModel Form, XamlHost.OpenWindow Window)> OpenSetting(
-        FakeTransport fake, Action<string?> finished, int columns = 80, int rows = 24)
+        FakeTransport fake, Action<string?> finished, int columns = 80, int rows = 24, string? group = null)
     {
-        fake.WithFile(Spec, Source);
-        var workspace = (await HermitCrab.Engine.Workspace.LoadForEditingAsync(fake, "/repo", Source, null)).Workspace!;
-        var form = new AddItemViewModel(new RepoActions(workspace), finished);
+        var source = group is null ? Source : $"groups:\n  {group}: {{apps: []}}\nprofiles:\n  work: {{includes: [{group}]}}\n";
+        fake.WithFile(Spec, source);
+        var workspace = (await HermitCrab.Engine.Workspace.LoadForEditingAsync(fake, "/repo", source, group is null ? null : "work")).Workspace!;
+        var form = new AddItemViewModel(new RepoActions(workspace) { EditGroup = group }, finished);
         form.Kind = form.Kinds.Single(k => k.Kind == ItemKind.Setting);
         var window = await XamlHost.Open(new ShellViewModel(StatusRig.Build(items: []).Status, () => { }), (ushort)columns, (ushort)rows);
         await XamlHost.Ui(() => ((ShellWindow)window.Window).ShowAddItem(form));
@@ -125,6 +126,16 @@ public sealed class AddItemSettingsViewTests
         await window.WaitFor(choices[0].Ref.ToString());
         await XamlHost.Ui(() => window.Console.Press(Key.Up));
         await window.WaitFor("↵ or / library");
+        foreach (var (key, character) in new[] { (Key.Left, '\0'), (Key.Right, '\0'), (Key.H, 'h'), (Key.L, 'l') })
+        {
+            await XamlHost.Ui(() => window.Console.Press(key, character));
+            screen = await window.Settled();
+            form.Focus.Should().Be(AddItemField.Library, $"after {key}");
+            form.Kind.Kind.Should().Be(ItemKind.Setting, $"after {key}");
+            screen.Find(choices[0].Ref.ToString()).Should().NotBeNull($"after {key}");
+            screen.Find($"(•) {choices[0].Choice}").Should().NotBeNull($"after {key}");
+        }
+
         await XamlHost.Ui(() => window.Console.Press(Key.Tab));
         foreach (var choice in choices)
         {
@@ -145,6 +156,22 @@ public sealed class AddItemSettingsViewTests
         await XamlHost.Ui(() => window.Console.Press(Key.Enter));
         await window.Settled();
         ProfileSettings.FindTweak(SavedSetting(fake), fake.Target.Os)!.Ref.Should().Be(choices[^2].Ref);
+    }
+
+    [TestMethod]
+    public async Task Custom_setting_id_shows_all_keys_and_the_group_at_80_columns()
+    {
+        var fake = new FakeTransport();
+        var (form, window) = await OpenSetting(fake, _ => { }, group: "developer");
+        await using var host = window;
+        await window.WaitFor("Write your own");
+        await XamlHost.Ui(() => window.Console.Press(Key.Tab));
+        await XamlHost.Ui(() => window.Console.Press(Key.Tab));
+        var screen = await window.WaitFor("↑ library · tab move · ↵ save · esc cancel");
+        form.Focus.Should().Be(AddItemField.Id);
+        screen.Find("hermitcrab.yaml · group developer").Should().NotBeNull();
+        screen.Find(".hermitcrab/settings/apply.sh").Should().NotBeNull();
+        fake.Calls.Should().BeEmpty();
     }
 
     [TestMethod]
