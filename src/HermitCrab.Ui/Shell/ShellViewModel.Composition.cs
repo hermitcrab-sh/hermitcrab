@@ -1,10 +1,9 @@
-using System.Globalization;
-using System.Text;
 using HermitCrab.Engine;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Ui.Status;
+using static HermitCrab.Ui.Shell.SettingFixPrompt;
 
 namespace HermitCrab.Ui.Shell;
 
@@ -16,7 +15,7 @@ public sealed partial class ShellViewModel
     public Func<string, Task>? PreviewProfile { get; init; }
 
     public Func<string, Task>? StartReviewedSetup { get; init; }
-    public Func<IReadOnlyList<string>, ReviewedChecks, string?, Task>? StartReviewedFix { get; init; }
+    public Func<IReadOnlyList<string>, ReviewedChecks, (string Title, string Doing), Task>? StartReviewedFix { get; init; }
 
     private bool CanReviewFix(ItemViewModel? item) => StartReviewedFix is not null && !Status.IsChecking &&
         item is { Stage: null, Kind: ItemKind.Package or ItemKind.Setting or ItemKind.Dotfile,
@@ -32,10 +31,16 @@ public sealed partial class ShellViewModel
         return false;
     }
 
-    private async Task ReviewFixAsync(ItemViewModel item)
+    private async Task ReviewFixAsync(ItemViewModel item, bool pinsSaved = false)
     {
-        var runtime = await Status.LoadRuntimeAsync(null, CancellationToken.None);
+        var setting = item.Kind == ItemKind.Setting;
+        var runtime = await Status.LoadRuntimeAsync(null, CancellationToken.None, forChecks: setting);
         var active = runtime.Composition!;
+        if (setting && active.MissingPins.Count > 0)
+        {
+            await ReviewPinsAsync("the selected fix", () => ReviewFixAsync(item, pinsSaved: true));
+            return;
+        }
         var matches = runtime.Items.Where(entry => Status.Workspace.EditingKeyFor(entry) == item.Id).ToList();
         if (!StatusViewModel.CompleteMapping(item.Item, matches))
         {
@@ -51,11 +56,11 @@ public sealed partial class ShellViewModel
         var ids = matches.Select(entry => entry.Id).ToList();
         if (item.Result?.State == Engine.Status.ItemState.Missing && active.SimpleCaskName(ids) is { } name)
         {
-            await StartReviewedFix!(ids, Status.CaptureChecks(runtime), name);
+            await StartReviewedFix!(ids, Status.CaptureChecks(runtime), ($"Install {name}", $"Reviewing the {name} install"));
             return;
         }
 
-        Ask(new Question($"Fix {item.Id}?", $"Only {string.Join(", ", ids)}", "fix", async () =>
+        async Task ContinueAsync()
         {
             var current = await Status.LoadRuntimeAsync(active.Review, CancellationToken.None);
             var latest = current.Items.Where(entry => Status.Workspace.EditingKeyFor(entry) == item.Id).ToList();
@@ -65,9 +70,24 @@ public sealed partial class ShellViewModel
             }
             if (CanApply(latest))
             {
-                await StartReviewedFix!(ids, Status.CaptureChecks(current), null);
+                var pane = setting ? ("Review setting", "Reviewing the selected setting")
+                    : ($"Fix {string.Join(", ", ids)}", "Checking the selected item");
+                await StartReviewedFix!(ids, Status.CaptureChecks(current), pane);
             }
-        })
+        }
+
+        if (setting)
+        {
+            var selected = matches.Single();
+            var review = await active.ReviewSettingFixAsync(selected);
+            Ask(ForSetting(selected, review, ContinueAsync) with
+            {
+                DeclineMessage = pinsSaved ? "Instructions saved. No setting changed." : null,
+            });
+            return;
+        }
+
+        Ask(new Question($"Fix {item.Id}?", $"Only {string.Join(", ", ids)}", "fix", ContinueAsync)
         {
             Details = active.Details,
             ShowsDetails = true,
@@ -77,7 +97,7 @@ public sealed partial class ShellViewModel
 
     private Task ReviewPinsAsync() => ReviewPinsAsync(null, null);
 
-    private async Task ReviewPinsAsync(string? checkScope, Func<Task>? reviewChecks)
+    private async Task ReviewPinsAsync(string? nextReview, Func<Task>? afterSave)
     {
         var workspace = Status.Workspace;
         var context = workspace.Context;
@@ -141,10 +161,10 @@ public sealed partial class ShellViewModel
             Status.SetCheckHints([]);
             try
             {
-                if (reviewChecks is not null)
+                if (afterSave is not null)
                 {
-                    Status.Message = "Saved settings pins. Review check commands separately.";
-                    await reviewChecks();
+                    Status.Message = $"Saved settings pins. Review {nextReview} separately.";
+                    await afterSave();
                     return;
                 }
                 await Status.ResumeChecksAsync(CancellationToken.None);
@@ -157,7 +177,7 @@ public sealed partial class ShellViewModel
             }
         }
 
-        Task AcceptAsync() => reviewChecks is null ? SaveAsync() : Status.WithCheckAsync(SaveAsync);
+        Task AcceptAsync() => afterSave is null ? SaveAsync() : Status.WithCheckAsync(SaveAsync);
 
         var invalid = plan.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error);
         var title = hash is null ? "Setting instructions" : plan.Changes.Count == 0
@@ -170,9 +190,9 @@ public sealed partial class ShellViewModel
         if (hash is not null)
         {
             review.Add("Saving runs no commands and changes no system preferences.");
-            review.Add(checkScope is null
+            review.Add(nextReview is null
                 ? "To check later, return to Status and press r on a setting or R for all."
-                : $"Next, review {checkScope} separately.");
+                : $"Next, review {nextReview} separately.");
             review.Add("Choose No to leave the files unchanged.");
         }
         Ask(new Question(title, what, hash is null ? null : "save", hash is null ? null : AcceptAsync)
@@ -180,47 +200,6 @@ public sealed partial class ShellViewModel
             Review = ReviewLines(review),
             Details = ReviewLines(details),
         });
-    }
-
-    private static string[] ReviewLines(IEnumerable<string> lines) =>
-        [.. lines.SelectMany(line => ReviewText(line).Split('\n'))];
-
-    // Normalize ordinary whitespace only. Stripping an escape sequence can swallow later lines of a script.
-    private static string ReviewText(string text)
-    {
-        text = text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\t", "    ", StringComparison.Ordinal);
-        var visible = new StringBuilder(text.Length);
-        foreach (var rune in text.EnumerateRunes())
-        {
-            if (rune.Value != '\n' && Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format
-                or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator)
-            {
-                visible.Append($"<U+{rune.Value:X4}>");
-            }
-            else
-            {
-                visible.Append(rune);
-            }
-        }
-        return visible.ToString();
-    }
-
-    // Use the reviewed title, including the value from that version of the definition.
-    private static string SettingDescription(string title)
-    {
-        var parts = title.Split([" · ", ": "], 2, StringSplitOptions.None);
-        if (parts.Length != 2)
-        {
-            return title;
-        }
-        var name = parts[0] switch
-        {
-            "Delay until repeat" => "Keyboard repeat delay",
-            "Autohide" => "Dock auto-hide",
-            _ => parts[0],
-        };
-        var value = parts[1] switch { "true" => "On", "false" => "Off", _ => parts[1] };
-        return $"{name} · {value}";
     }
 
     private async Task ReviewSetupAsync()

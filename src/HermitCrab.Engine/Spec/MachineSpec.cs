@@ -96,6 +96,7 @@ public sealed record SpecItem(string Id, ItemKind Kind)
     public string? Check { get; init; }
 
     internal MacPreferenceRead? PreferenceRead { get; init; }
+    internal Setup.Tweak? BuiltInSetting { get; init; }
 
     /// <summary><see cref="ItemKind.Setting"/>: the script, run through chezmoi, that puts it in place.</summary>
     public string? Apply { get; init; }

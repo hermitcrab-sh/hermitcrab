@@ -10,6 +10,8 @@ using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Setup;
 
+public sealed record SettingFixReview(Tweak? BuiltIn, bool Direct, string Check, string? Change, bool Administrator);
+
 /// <summary>A machine review never publishes the local plan to the repository.</summary>
 public sealed class ProfileProvisioning
 {
@@ -18,7 +20,7 @@ public sealed class ProfileProvisioning
     private readonly TargetInfo _target;
     private readonly ItemCatalogResult _catalog;
     private readonly string? _lockHash;
-    private string? StagedDirectory { get; init; }
+    private (ProfileStage Stage, string Directory)? StagedSource { get; init; }
 
     private ProfileProvisioning(ITransport transport, TargetInfo target, AssignmentPlan plan, ProfileStage stage,
         ItemCatalogResult catalog, IReadOnlyList<string> details, string? lockHash)
@@ -47,13 +49,18 @@ public sealed class ProfileProvisioning
 
     public IEnumerable<string> CheckFiles(ProfileEntry entry, CatalogItem item) => _stage.CheckFiles(entry, item);
 
-    // A custom setting runs just its check script. A single dotfile check can evaluate every staged template.
-    public Task<IReadOnlyDictionary<string, string>> CheckSourcesAsync(IReadOnlyList<CatalogItem> items, CancellationToken ct)
+    private IEnumerable<ProfileEntry> SettingEntries(IReadOnlyList<CatalogItem> items)
     {
         var keys = items.Where(item => item.Kind == ItemKind.Setting)
             .Select(item => $"settings.{Toolchains.RuntimeCatalog.OsName(_target.Os)}.{item.Id}").ToHashSet(StringComparer.Ordinal);
-        var scripts = Assignment.Selection.Preview!.Items.Where(entry => keys.Contains(entry.Key))
-            .Select(entry => entry.Choice).OfType<ProfileComposer.CustomSetting>().Select(setting => setting.Check);
+        return Assignment.Selection.Preview!.Items.Where(entry => keys.Contains(entry.Key));
+    }
+
+    // A custom setting runs just its check script. A single dotfile check can evaluate every staged template.
+    public Task<IReadOnlyDictionary<string, string>> CheckSourcesAsync(IReadOnlyList<CatalogItem> items, CancellationToken ct)
+    {
+        var scripts = SettingEntries(items).Select(entry => entry.Choice)
+            .OfType<ProfileComposer.CustomSetting>().Select(setting => setting.Check);
         return _stage.CheckSourcesAsync(scripts, items.Any(item => item.Kind == ItemKind.Dotfile), ct);
     }
 
@@ -65,8 +72,8 @@ public sealed class ProfileProvisioning
             _ => false,
         };
 
-    // Only the restricted Status backend can substitute a direct preference read for a command.
-    // Setup and reviewed runs still use the full stage and the original consent rules.
+    // Only the restricted backend can substitute a direct preference read for a command.
+    // Setup and explicit command checks still use the full stage and the original consent rules.
     public bool CanCheckOnLaunch(CatalogItem item) =>
         CanCheckWithoutReview(item) || _target.Os == TargetOs.MacOS &&
         item is { Kind: ItemKind.Setting, Item.PreferenceRead: not null, SetupCheck: null, SetupLaunch: null } &&
@@ -267,9 +274,9 @@ public sealed class ProfileProvisioning
         {
             throw new InvalidDataException("Machine selection or reviewed inputs changed. Refresh the profile and check again.");
         }
-        if (StagedDirectory is { } directory)
+        if (StagedSource is { } staged)
         {
-            await _stage.VerifyAsync(directory, ct).ConfigureAwait(false);
+            await staged.Stage.VerifyAsync(staged.Directory, ct).ConfigureAwait(false);
         }
     }
 
@@ -294,14 +301,54 @@ public sealed class ProfileProvisioning
         };
     }
 
-    internal async Task<T> InSourceAsync<T>(Workspace workspace, Func<Workspace, Task<T>> run, CancellationToken ct)
+    private ProfileComposer.CustomSetting? CustomScripts(CatalogItem item)
+    {
+        RequireAllPins();
+        if (item.Kind != ItemKind.Setting || !_catalog.Items.Contains(item, ReferenceEqualityComparer.Instance))
+        {
+            throw new InvalidDataException("Select a setting from the reviewed source.");
+        }
+        return SettingEntries([item]).Single().Choice as ProfileComposer.CustomSetting;
+    }
+
+    public async Task<SettingFixReview> ReviewSettingFixAsync(CatalogItem item, CancellationToken ct = default)
+    {
+        var custom = CustomScripts(item);
+        var spec = item.Item;
+        var direct = CanCheckOnLaunch(item);
+        var check = direct && spec.PreferenceRead is { } read
+            ? $"/usr/bin/defaults read {read.Domain} {read.Key}\nExpected output · {read.Expected}"
+            : spec.Check!;
+        if (custom is not null)
+        {
+            var sources = await _stage.CheckSourcesAsync([custom.Check], false, ct).ConfigureAwait(false);
+            check += $"\n{sources[custom.Check]}";
+        }
+        var change = spec.Apply is { } apply ? $"{apply}\n{_stage.Script(apply)}" : null;
+        return new(spec.BuiltInSetting, direct, check, change, MachineSetting.Matches(spec, _target.Os));
+    }
+
+    public Task<T> InSettingSourceAsync<T>(Workspace workspace, CatalogItem item, Func<Workspace, Task<T>> run,
+        CancellationToken ct = default)
+    {
+        if (workspace.Composition != this || workspace.IsStaged)
+        {
+            throw new InvalidOperationException("Open the reviewed source before fixing a setting.");
+        }
+        var stage = _stage.ForSetting(item.Item.Apply, CustomScripts(item));
+        return InSourceAsync(workspace, run, ct, stage);
+    }
+
+    internal async Task<T> InSourceAsync<T>(Workspace workspace, Func<Workspace, Task<T>> run, CancellationToken ct,
+        ProfileStage? selected = null)
     {
         RequireAllPins();
         await RequireCurrentAsync(ct).ConfigureAwait(false);
-        return await _stage.RunAsync(directory =>
+        var stage = selected ?? _stage;
+        return await stage.RunAsync(directory =>
         {
             // Each concurrent check owns a different private stage. Bind verification to this one only.
-            var bound = new ProfileProvisioning(_transport, _target, Assignment, _stage, _catalog, Details, _lockHash) { StagedDirectory = directory };
+            var bound = new ProfileProvisioning(_transport, _target, Assignment, _stage, _catalog, Details, _lockHash) { StagedSource = (stage, directory) };
             var staged = new Workspace(workspace.Context with { SourceDirectory = directory }, workspace.Items, workspace.Diagnostics)
             {
                 Composition = bound, CompositionYaml = Assignment.Yaml, RepoProfiles = workspace.RepoProfiles, IsStaged = true,

@@ -60,6 +60,7 @@
   <Import Project="WindowsAot.targets" />
 
   <ItemGroup>
+    <InternalsVisibleTo Include="HermitCrab.Tui.Tests" />
     <ProjectReference Include="..\HermitCrab.Engine\HermitCrab.Engine.csproj" />
     <ProjectReference Include="..\HermitCrab.Tui\HermitCrab.Tui.csproj" />
   </ItemGroup>

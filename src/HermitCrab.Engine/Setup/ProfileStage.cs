@@ -43,6 +43,25 @@ internal sealed class ProfileStage(ITransport transport, TargetInfo target, stri
         static string Digest(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
     }
 
+    internal string Script(string apply) => _texts[apply];
+
+    // Even listing scripts can evaluate templates. Include only the selected script and its assets.
+    internal ProfileStage ForSetting(string? apply, ProfileComposer.CustomSetting? custom)
+    {
+        var stage = new ProfileStage(transport, target, source);
+        stage.AddText(".chezmoiignore", _texts[".chezmoiignore"]);
+        if (apply is not null)
+        {
+            stage.AddText(apply, _texts[apply]);
+        }
+        if (custom is not null)
+        {
+            stage._assets[custom.Check] = _assets[custom.Check];
+            stage._assets[custom.Apply] = _assets[custom.Apply];
+        }
+        return stage;
+    }
+
     internal ProfileStage ForBuiltIns()
     {
         var stage = new ProfileStage(transport, target, source);
