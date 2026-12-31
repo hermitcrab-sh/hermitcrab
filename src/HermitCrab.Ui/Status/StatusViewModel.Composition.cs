@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using HermitCrab.Engine;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
@@ -9,6 +11,12 @@ using HermitCrab.Engine.Transport;
 namespace HermitCrab.Ui.Status;
 
 public sealed record ReviewedFixResult(string Review, string Id, ItemState State, DateTimeOffset At);
+
+// The review fixes the editor keys. Only states in ordinal key order and their context cross the boundary.
+public sealed record ReviewedChecks(string Review, DateTimeOffset At, ItemState?[] States)
+{
+    public string? Context { get; init; }
+}
 
 public sealed partial class StatusViewModel
 {
@@ -105,9 +113,31 @@ public sealed partial class StatusViewModel
 
     private DateTimeOffset? _checkedAt;
 
+    private static string CheckContext(Workspace workspace)
+    {
+        var context = workspace.Context;
+        var switches = context.DisabledBackends.Order(StringComparer.Ordinal);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            string.Join('\0', switches.Prepend(context.Target.ToString())))));
+    }
+
+    public ReviewedChecks? CaptureChecks(string review)
+    {
+        if (_checkedAt is not { } at)
+        {
+            return null;
+        }
+        var context = Workspace.Context;
+        var states = Items.OrderBy(i => i.Id, StringComparer.Ordinal).Select(item =>
+            _checkedRows.TryGetValue(item.Id, out var row) && row.Review == review &&
+            row.Target == context.Target && row.Disabled.SetEquals(context.DisabledBackends)
+                ? item.Result?.State : null).ToArray();
+        return new(review, at, states) { Context = CheckContext(Workspace) };
+    }
+
     // A result belongs to one check, even after r refreshed only a single row. Keep
     // the inputs needed for comparison, never the reviewed workspace or its token.
-    private sealed record CheckedRow(DateTimeOffset At, TargetInfo Target, IReadOnlySet<string> Disabled,
+    private sealed record CheckedRow(DateTimeOffset At, string Review, TargetInfo Target, IReadOnlySet<string> Disabled,
         ProfileComposer.Choice? Choice, SpecItem[] Items, string[] Files, bool Ticked);
 
     private readonly Dictionary<string, CheckedRow> _checkedRows = new(StringComparer.Ordinal);
@@ -118,7 +148,7 @@ public sealed partial class StatusViewModel
         var entry = active.Assignment.Selection.Preview!.Items.Single(i => i.Key == key);
         // OS and profile are compared separately. Moving a declaration to another
         // line does not change the check. Keep every expanded version and default.
-        return new(at, runtime.Context.Target, runtime.Context.DisabledBackends, entry.Choice,
+        return new(at, active.Review, runtime.Context.Target, runtime.Context.DisabledBackends, entry.Choice,
             [.. matches.Select(m => m.Item with { Location = default, Os = [], Profiles = [] })],
             [.. active.CheckFiles(entry, matches[0])], runtime.Context.Fleet.IsTicked(key));
     }
@@ -212,8 +242,8 @@ public sealed partial class StatusViewModel
     }
 
     public async Task OpenCompositionAsync(bool check, string? setupReview, CancellationToken ct,
-        ReviewedFixResult? fixResult = null, string? fixReview = null, StatusViewModel? previousStatus = null,
-        IReadOnlyList<string>? attemptedFix = null)
+        ReviewedFixResult? fixResult = null, string? fixReview = null, ReviewedChecks? previousChecks = null,
+        StatusViewModel? previousStatus = null, IReadOnlyList<string>? attemptedFix = null)
     {
         if (Workspace.CompositionIsFresh || Items.Count == 0)
         {
@@ -257,7 +287,8 @@ public sealed partial class StatusViewModel
                 }).ToLookup(r => r.Item);
                 foreach (var item in Items)
                 {
-                    if (beforeFix is not null && (!_checkedRows.TryGetValue(item.Id, out var row) || row.At >= at))
+                    if (beforeFix is not null && (!_checkedRows.TryGetValue(item.Id, out var row) || row.At >= at) ||
+                        attemptedFix is not null && selection.ByKey[item.Id].Any(m => attemptedFix.Contains(m.Id)))
                     {
                         continue;
                     }
@@ -267,16 +298,38 @@ public sealed partial class StatusViewModel
                 _checkedAt = _checkedRows.Values.Max(row => (DateTimeOffset?)row.At);
                 OnPropertyChanged(nameof(CheckedAgo));
             }
-            if (fixReview is not null && fixReview != runtime.Composition!.Review)
+            if (fixReview is not null)
             {
-                return;
+                if (fixReview != runtime.Composition!.Review ||
+                    previousChecks is not null && previousChecks.Context != CheckContext(runtime))
+                {
+                    return;
+                }
+
+                if (previousChecks is { } prior && prior.Review == fixReview && prior.States.Length == Items.Count &&
+                    (_checkedAt is null || prior.At > _checkedAt))
+                {
+                    var items = Items.OrderBy(i => i.Id, StringComparer.Ordinal).ToArray();
+                    for (var i = 0; i < items.Length; i++)
+                    {
+                        var item = items[i];
+                        var matches = selection.ByKey[item.Id];
+                        if (prior.States[i] is { } state && Enum.IsDefined(state) && CompleteMapping(item.Item, matches) &&
+                            (attemptedFix is null || !matches.Any(m => attemptedFix.Contains(m.Id))))
+                        {
+                            ShowResult(runtime, matches, new ItemResult(item.Item, state, $"Last checked {Ago(prior.At)}."), prior.At);
+                        }
+                    }
+                    _checkedAt = _checkedRows.Values.Max(row => (DateTimeOffset?)row.At);
+                    OnPropertyChanged(nameof(CheckedAgo));
+                }
             }
 
             // Return only the reviewed row to memory. Its check may require consent to run again.
             if (fixResult is { } fix && fix.Review == runtime.Composition!.Review && Enum.IsDefined(fix.State) &&
                 (_checkedAt is null || fix.At >= _checkedAt) &&
                 Items.FirstOrDefault(i => selection.ByKey[i.Id] is [var match] && match.Id == fix.Id &&
-                    CompleteMapping(i.Item, selection.ByKey[i.Id])) is { } fixedItem)
+                    BackendSwitches.TurnedOff(match, runtime.Context) is null && CompleteMapping(i.Item, selection.ByKey[i.Id])) is { } fixedItem)
             {
                 ShowResult(runtime, selection.ByKey[fixedItem.Id],
                     new ItemResult(fixedItem.Item, fix.State, $"Checked during fix {Ago(fix.At)}."), fix.At);

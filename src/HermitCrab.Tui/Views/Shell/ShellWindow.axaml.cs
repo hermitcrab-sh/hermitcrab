@@ -423,6 +423,7 @@ public sealed partial class ShellWindow : Window
             // Returning from a selected fix (even a cancellation) must not launch a fleet check.
             if (launch)
             {
+                attemptedFix = TuiHost.UnverifiedItems;
                 fixReview = TuiHost.FixReview;
                 fixResult = TuiHost.FixResult;
             }
@@ -433,7 +434,7 @@ public sealed partial class ShellWindow : Window
                 try
                 {
                     await status.OpenCompositionAsync(prefs.CheckOnLaunch, setupReview, opening.Token,
-                        fixResult, fixReview, previousStatus, attemptedFix);
+                        fixResult, fixReview, launch ? TuiHost.PreviousChecks : null, previousStatus, attemptedFix);
                     if (lead is not null)
                     {
                         status.Message = lead;
@@ -934,7 +935,8 @@ public sealed partial class ShellWindow : Window
     /// <summary>Close the TUI so the host runs <paramref name="request"/> in the plain terminal and starts the TUI again.</summary>
     internal void HandOver(HandoffRequest request)
     {
-        TuiHost.Request(request with { SessionSource = request.SessionSource ?? _sessionSource });
+        var checks = request.Fix?.Review is { } review ? _shell?.Status.CaptureChecks(review) : null;
+        TuiHost.Request(request with { SessionSource = request.SessionSource ?? _sessionSource, PreviousChecks = checks });
         Close();
     }
 
@@ -981,7 +983,7 @@ public sealed partial class ShellWindow : Window
         var result = start?.FixResult;
         // The pane reports a declined prompt in its lead. Only these explicit
         // no-change returns can keep the selected row without a verified result.
-        var declined = start?.Lead is "Cancelled. Nothing changed." or "Nothing changed.";
+        var declined = HandoffLoop.DeclinedFix(start?.Lead);
         await LoadAsync(request.SetupReview, request.Fix?.Review,
             result is not null && request.Fix is { Items: [var id], Review: not null } && result.Id == id ? result : null,
             attemptedFix: declined ? null : request.Fix?.Items);

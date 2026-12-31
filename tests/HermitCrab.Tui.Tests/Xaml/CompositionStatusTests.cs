@@ -549,6 +549,85 @@ public sealed class CompositionStatusTests
     }
 
     [TestMethod]
+    [DataRow("cancel")]
+    [DataRow("success")]
+    [DataRow("older")]
+    [DataRow("newer")]
+    [DataRow("changed")]
+    [DataRow("unverified")]
+    [DataRow("other-user")]
+    public async Task Plain_terminal_fixes_keep_only_current_checks_across_restart(string outcome)
+    {
+        const string yaml = "apps: [cask:firefox, {id: cask:dropbox, setup-check: verify-dropbox}, cask:slack]";
+        Save(yaml);
+        _machine.Expect("brew", ["bundle", "check"], Results.Fail("→ Cask firefox needs to be installed."));
+        HandoffRequest request;
+        await using (var window = await XamlHost.Open(() => Open(true), 150, 34))
+        {
+            await window.WaitFor("2 of 3 items checked");
+            var shell = (ShellWindow)window.Window;
+            await XamlHost.Ui(() =>
+            {
+                var status = shell.Shell!.Status;
+                status.Select(status.Find("apps.cask:firefox")!);
+                shell.Work.PaneTurnedOff = () => true;
+            });
+            await KeyPress('f');
+            request = (await XamlHost.Ui(() => TuiHost.Requested))!;
+        }
+
+        request.Fix!.Source.Should().Be(_source);
+        var review = request.Fix.Review!;
+        var checks = request.PreviousChecks!;
+        checks.Review.Should().Be(review);
+        _machine.Files.Should().NotContainKey(Fleet);
+        if (outcome is "older" or "newer" or "changed" or "unverified")
+        {
+            _machine.WithFile(Fleet, FleetFile.Serialize(new FleetState(FleetFile.NormalizeHost(_machine.Target.Hostname))
+            {
+                CheckedAt = checks.At.AddHours(outcome == "newer" ? 1 : -1),
+                Results = new Dictionary<string, RecordedResult>
+                {
+                    ["firefox"] = new(ItemState.Ok), ["dropbox"] = new(ItemState.Ok), ["slack"] = new(ItemState.Missing),
+                },
+            }));
+        }
+        var snapshot = _machine.Files.GetValueOrDefault(Fleet);
+        var current = outcome == "changed" ? yaml + "\n# edited" : yaml;
+        Save(current);
+        if (outcome == "other-user")
+        {
+            _machine.Target = _machine.Target with { User = "other" };
+        }
+        var editor = await Workspace.LoadForEditingAsync(_machine, _source, current);
+        var reopened = new StatusViewModel(editor.Workspace!, ImmediateDispatcher.Instance, TimeProvider.System);
+        var verified = outcome == "success" ? new ReviewedFixResult(review, "firefox", ItemState.Ok, checks.At.AddSeconds(1)) : null;
+        var env = TuiHost.ChildEnvironment(new TuiStart(_source, FixReview: review, PreviousChecks: checks,
+            UnverifiedItems: outcome == "unverified" ? ["firefox"] : null), "request");
+        var prior = TuiHost.TakePreviousChecks(key => env.Remove(key, out var value) ? value : null);
+        var attempted = TuiHost.TakeUnverifiedItems(key => env.Remove(key, out var value) ? value : null);
+        await reopened.OpenCompositionAsync(true, null, CancellationToken.None, verified, review, prior, attemptedFix: attempted);
+
+        var useFleet = outcome is "newer" or "changed";
+        ItemState? firefox = outcome is "unverified" or "other-user" ? null
+            : useFleet || verified is not null ? ItemState.Ok : ItemState.Missing;
+        (reopened.Find("apps.cask:firefox")!.Result?.State).Should().Be(firefox);
+        (reopened.Find("apps.cask:slack")!.Result?.State).Should().Be(outcome == "other-user" ? null
+            : useFleet ? ItemState.Missing : ItemState.Ok);
+        (reopened.Find("apps.cask:dropbox")!.Result?.State).Should().Be(snapshot is null ? null : ItemState.Ok);
+
+        var edited = current + "\nmanual: {task: Read}\n";
+        Save(edited);
+        var afterSave = await Workspace.LoadForEditingAsync(_machine, _source, edited);
+        var saved = new StatusViewModel(afterSave.Workspace!, ImmediateDispatcher.Instance, TimeProvider.System);
+        await saved.RestoreCompositionAsync(reopened, CancellationToken.None);
+        (saved.Find("apps.cask:firefox")!.Result?.State).Should().Be(firefox);
+        (saved.Find("apps.cask:slack")!.Result?.State).Should().Be(reopened.Find("apps.cask:slack")!.Result?.State);
+        _machine.Calls.Should().ContainSingle(c => c.Arguments.Contains("bundle"));
+        _machine.Files.GetValueOrDefault(Fleet).Should().Be(snapshot);
+    }
+
+    [TestMethod]
     [DataRow(false, "full")]
     [DataRow(true, "full")]
     [DataRow(false, "none")]

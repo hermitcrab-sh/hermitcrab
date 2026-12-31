@@ -206,7 +206,7 @@ public sealed class HandoffTests
         }
     }
 
-    private sealed class RecordingHandoffs : IHandoffs
+    private sealed class RecordingHandoffs(string fixLead = "Fixed.") : IHandoffs
     {
         public List<string> Ran { get; } = [];
 
@@ -249,7 +249,7 @@ public sealed class HandoffTests
         public Task<(string Lead, ReviewedFixResult? Result)> FixAsync(HandoffFix fix)
         {
             Ran.Add($"fix {string.Join(",", fix.Items)} from {fix.Source}" + (fix.Review is null ? "" : $" {fix.Review}"));
-            return Task.FromResult<(string, ReviewedFixResult?)>(("Fixed.", null));
+            return Task.FromResult<(string, ReviewedFixResult?)>((fixLead, null));
         }
 
         public Task<string> SetUpOnePasswordAsync(string? source, string? profile)
@@ -282,6 +282,36 @@ public sealed class HandoffTests
         string? Take(string name) => env.Remove(name, out var value) ? value : null;
         TuiHost.TakeFixResult(Take).Should().Be(result);
         TuiHost.TakeFixResult(Take).Should().BeNull();
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Previous_checks_reach_the_next_child_once_even_when_the_fix_returns_no_row(bool failedPane)
+    {
+        var checks = new ReviewedChecks("review", DateTimeOffset.UtcNow, [null, ItemState.Missing, ItemState.Ok]);
+        var request = new HandoffRequest(Fix: new("/src", ["firefox"], "review"), PaneDidntStart: failedPane, PreviousChecks: checks);
+        var (_, tui, _, error) = await RunLoopAsync((0, request), (0, null));
+        error.Should().BeEmpty();
+        var env = TuiHost.ChildEnvironment(tui.Starts.Last(), RequestFile);
+        string? Take(string key) => env.Remove(key, out var value) ? value : null;
+        TuiHost.TakeUnverifiedItems(Take).Should().Equal("firefox");
+        TuiHost.TakeUnverifiedItems(Take).Should().BeNull();
+        TuiHost.TakePreviousChecks(Take).Should().BeEquivalentTo(checks);
+        TuiHost.TakePreviousChecks(Take).Should().BeNull();
+        (request with { Fix = new("/src", ["firefox"], "different") }).IsOne.Should().BeFalse();
+    }
+
+    [TestMethod]
+    [DataRow("Cancelled. Nothing changed.")]
+    [DataRow("Nothing changed.")]
+    public async Task Confirmed_cancellation_keeps_checks_even_when_the_pane_could_not_start(string lead)
+    {
+        var request = new HandoffRequest(Fix: new("/src", ["firefox"], "review"), PaneDidntStart: true);
+        var loop = new HandoffLoop((_, _) => Task.FromResult(0), new RecordingHandoffs(lead), TextWriter.Null);
+        var start = await loop.HandOverAsync("/src", request);
+        start.Lead.Should().StartWith(HandoffLoop.PaneDidntStartNote);
+        start.UnverifiedItems.Should().BeNull();
     }
 
     [TestMethod]

@@ -125,16 +125,29 @@ public static class TuiHost
     public const string RequestVariable = "HERMITCRAB_TUI_REQUEST";
 
     private const string FixVariable = "HERMITCRAB_REVIEWED_FIX";
+    private const string UnverifiedVariable = "HERMITCRAB_UNVERIFIED_ITEMS";
+    internal static string[]? UnverifiedItems { get; private set; }
+    private const string ChecksVariable = "HERMITCRAB_PREVIOUS_CHECKS";
+    internal static ReviewedChecks? PreviousChecks { get; private set; }
+
     private const string FixReviewVariable = "HERMITCRAB_FIX_REVIEW";
     internal static string? FixReview { get; private set; }
     internal static ReviewedFixResult? FixResult { get; private set; }
 
-    internal static ReviewedFixResult? TakeFixResult(Func<string, string?> take)
+    internal static ReviewedFixResult? TakeFixResult(Func<string, string?> take) =>
+        TakeJson(take(FixVariable), HandoffJsonContext.Default.ReviewedFixResult);
+
+    internal static string[]? TakeUnverifiedItems(Func<string, string?> take) =>
+        TakeJson(take(UnverifiedVariable), HandoffJsonContext.Default.StringArray);
+
+    internal static ReviewedChecks? TakePreviousChecks(Func<string, string?> take) =>
+        TakeJson(take(ChecksVariable), HandoffJsonContext.Default.ReviewedChecks);
+
+    private static T? TakeJson<T>(string? json, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type) where T : class
     {
         try
         {
-            return take(FixVariable) is { Length: > 0 } json
-                ? JsonSerializer.Deserialize(json, HandoffJsonContext.Default.ReviewedFixResult) : null;
+            return string.IsNullOrEmpty(json) ? null : JsonSerializer.Deserialize(json, type);
         }
         catch (JsonException)
         {
@@ -166,6 +179,8 @@ public static class TuiHost
             [ErrorVariable] = discovery?.Error ?? "",
             [LeadVariable] = start.Lead ?? "",
             [FixReviewVariable] = start.FixReview ?? "",
+            [UnverifiedVariable] = start.UnverifiedItems is { } items ? JsonSerializer.Serialize(items, HandoffJsonContext.Default.StringArray) : "",
+            [ChecksVariable] = start.PreviousChecks is { } checks ? JsonSerializer.Serialize(checks, HandoffJsonContext.Default.ReviewedChecks) : "",
             [FixVariable] = start.FixResult is { } result ? JsonSerializer.Serialize(result, HandoffJsonContext.Default.ReviewedFixResult) : "",
             [OfferRemoveVariable] = start.OfferRemove ?? "",
             [ShowSpecVariable] = start.ShowSpec ?? "",
@@ -184,6 +199,8 @@ public static class TuiHost
         // Read once and taken out of the environment, so nothing the TUI starts sees them.
         var lead = Take(LeadVariable);
         FixReview = Take(FixReviewVariable);
+        PreviousChecks = TakePreviousChecks(Take);
+        UnverifiedItems = TakeUnverifiedItems(Take);
         FixResult = TakeFixResult(Take);
         var offerRemove = Take(OfferRemoveVariable);
         var openSettings = Take(OpenSettingsVariable) == "1";
