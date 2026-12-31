@@ -28,7 +28,7 @@ public sealed partial class StatusViewModel
     internal Func<IReadOnlyList<ItemViewModel>, bool, CancellationToken, Task>? ReviewChecks { get; set; }
 
     private const string ReviewPins = "Press ] for Spec, then K to review settings pins.";
-    private const string PinHint = ReviewPins + " Return to Status and press r to review the check.";
+    private const string PinHint = "Press r on a setting or R for all to review settings pins, then check commands.";
     private const string CommandHint = "Press r to review the check command.";
 
     internal async Task<Workspace> LoadRuntimeAsync(string? review, CancellationToken ct, bool forChecks = false)
@@ -334,7 +334,7 @@ public sealed partial class StatusViewModel
     {
         foreach (var item in Items.Where(i => i.Kind == ItemKind.Setting))
         {
-            item.CheckHint = missingPins.Count > 0 ? PinHint : CommandHint;
+            item.CheckHint = missingPins.Count == 0 ? CommandHint : IsFlat ? PinHint : ReviewPins;
         }
         if (SelectedItem is { Kind: ItemKind.Setting } selected)
         {
@@ -469,7 +469,7 @@ public sealed partial class StatusViewModel
     }
 
     // Include source validation in the busy interval, both before and after consent.
-    private async Task WithCheckAsync(Func<Task> check)
+    internal async Task WithCheckAsync(Func<Task> check)
     {
         if (IsChecking)
         {

@@ -503,7 +503,7 @@ public sealed partial class ShellViewModel
                 _ = Close();
                 if (question.OnYes is not null)
                 {
-                    Status.Message = "Nothing changed.";
+                    Status.Message = question.DeclineMessage ?? "Nothing changed.";
                 }
 
                 return Task.CompletedTask;

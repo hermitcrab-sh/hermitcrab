@@ -11,6 +11,9 @@ fleet results instead. Editing, saving and browsing other profiles do not start 
 Use **r** to check the selected item or **R** to check all matching items. Built-in
 checks run directly. Settings commands, package setup checks and dotfile checks
 that can evaluate templates wait for your approval. Unchecked items have no result.
+If a flat file has any missing settings pins, **r** on a setting or **R** opens
+the pin review first. Saving the pins opens a separate review of the check commands.
+Declining either review leaves any built-in results in place. Neither review runs setup.
 A failed check appears under **Can't check here** with its reason. Only a complete
 check with one result per runtime item updates the fleet snapshot. Partial results
 stay in memory and update the time in Status.
