@@ -24,13 +24,19 @@ internal static class SetupCommand
         var target = await transport.DescribeAsync();
         using var host = new ConsoleSetupHost(target.Os, banner: true, next: "Next, setup sets up your spec repo.");
         host.Screen.ShowBanner();
-        return await new SetupRun(transport, host).RunAsync(options);
+        var run = new SetupRun(transport, host);
+        var code = await run.RunAsync(options);
+        StatusCommand.WriteRemovalHint(run.CheckedItems, options.Source);
+        return code;
     }
 
-    internal static async Task<int> ApplyProfileAsync(Workspace workspace, bool yes)
+    internal static async Task<int> ApplyProfileAsync(Workspace workspace, Options options)
     {
         using var host = new ConsoleSetupHost(workspace.Context.Target.Os, banner: false, next: null);
-        return await new SetupRun(workspace.Context.Transport, host).MachineAsync(workspace, new SetupOptions(Yes: yes));
+        var run = new SetupRun(workspace.Context.Transport, host);
+        var code = await run.MachineAsync(workspace, new SetupOptions(Yes: options.Yes));
+        StatusCommand.WriteRemovalHint(run.CheckedItems, options.Source);
+        return code;
     }
 
     /// <summary>Before the TUI: install what's missing of HermitCrab's own prerequisites, in this terminal where their

@@ -1,5 +1,6 @@
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Processes;
+using HermitCrab.Engine.Search;
 
 namespace HermitCrab.Engine.Status;
 
@@ -132,13 +133,27 @@ public enum PersonNeeded
 /// <param name="Owner">Who put it there: "Homebrew", "Microsoft's .pkg installer".</param>
 /// <param name="What">What's there: "node 26.12.1", "8.0.422 and 10.0.301", or the path found on PATH.</param>
 /// <param name="Remove">How a person takes it off.</param>
-public sealed record OtherInstall(string Owner, string What, string Remove);
+public sealed record OtherInstall(string Owner, string What, string Remove)
+{
+    /// <summary>Only a formula listing identifies the name to give brew uses. A path or cask doesn't.</summary>
+    internal string? BrewFormula { get; init; }
+}
 
 /// <summary>A toolchain's check, in its two parts.</summary>
 /// <param name="Installer">What the chosen installer's own check said. The item's state is this, or drifted when it's
 /// ok and other installs are there: a fix can put the chosen one right, but only a person removes the others.</param>
 /// <param name="Others">The other installs of the runtime found here.</param>
-public sealed record ToolchainFindings(ItemState Installer, IReadOnlyList<OtherInstall> Others);
+public sealed record ToolchainFindings(ItemState Installer, IReadOnlyList<OtherInstall> Others)
+{
+    /// <summary>The manual step when only extra copies account for drift.</summary>
+    public string ExtraInstallAdvice() => Others switch
+    {
+        [{ BrewFormula: { } name }] when new PackageRef(PackageSourceKind.BrewFormula, name).IsWritable =>
+            $"Keep both if needed. Before removal, check Homebrew dependencies with brew uses --installed {name}",
+        [_] => "Keep both if needed. To clear the warning, check what uses the extra copy before removing it manually.",
+        _ => "Keep the copies you need. To clear the warning, check what uses each extra copy before removing it manually.",
+    };
+}
 
 /// <summary>
 /// An installed package's version and the newest its package manager knows of. Information only: the Brewfile and the

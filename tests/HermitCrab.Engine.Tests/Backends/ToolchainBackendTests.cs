@@ -55,7 +55,9 @@ public sealed class ToolchainBackendTests
     {
         var machine = RecordedMac();
         var context = Context(machine) with { DisabledBackends = new HashSet<string> { "brew", "mise" } };
-        await new ToolchainBackend().CheckAsync([Toolchain("node", ToolchainInstaller.Fnm, "24")], context);
+        var result = (await new ToolchainBackend().CheckAsync([Toolchain("node", ToolchainInstaller.Fnm, "24")], context)).Single();
+        result.Toolchain!.Others.Should().ContainSingle().Which.Owner.Should().Be("Homebrew");
+        result.Toolchain.ExtraInstallAdvice().Should().NotContain("brew uses", "a path alone doesn't identify a formula");
         machine.Calls.Should().Contain(c => c.Executable == "fnm");
         machine.Calls.Should().NotContain(c => Path.GetFileName(c.Executable) == "brew" || Path.GetFileName(c.Executable) == "mise");
     }
@@ -78,7 +80,7 @@ public sealed class ToolchainBackendTests
         ItemResult Judge(string list, string version = "24") =>
             ToolchainBackend.JudgeFnm(node with { Item = node.Item with { Version = version } }, runtime, FnmList.Parse(Results.Ok(list)));
 
-        Judge(Fixture.Read("fnm/list.txt")).Should().Match<ItemResult>(r => r.State == ItemState.Ok && r.Summary == "Installed by fnm: v24.16.0, its default.");
+        Judge(Fixture.Read("fnm/list.txt")).Should().Match<ItemResult>(r => r.State == ItemState.Ok && r.Summary == "Node.js v24.16.0 is fnm's default, as requested.");
         Judge(Fixture.Read("fnm/list-default-elsewhere.txt")).Should().Match<ItemResult>(r =>
             r.State == ItemState.Drifted && r.Summary == "fnm has v24.11.0, but its default is v22.11.0; a fix runs fnm default 24.");
         Judge(Fixture.Read("fnm/list.txt"), "22").Should().Match<ItemResult>(r =>
@@ -140,8 +142,7 @@ public sealed class ToolchainBackendTests
         var result = await Check(Toolchain("dotnet", ToolchainInstaller.Official, "10", installer: "user"), RecordedMac());
 
         result.State.Should().Be(ItemState.Missing);
-        result.Summary.Should().Be("Not installed: /Users/tester/.dotnet/dotnet isn't there. Also installed by Homebrew and Microsoft's .pkg installer, " +
-            "which HermitCrab leaves alone: the detail says how to remove them.");
+        result.Summary.Should().Be("Not installed: /Users/tester/.dotnet/dotnet isn't there. Also installed by Homebrew and Microsoft's .pkg installer.");
         result.Toolchain!.Installer.Should().Be(ItemState.Missing);
         result.Toolchain.Others.Select(o => (o.Owner, o.What)).Should().Equal(
             ("Homebrew", "dotnet 10.0.400"),
@@ -183,9 +184,41 @@ public sealed class ToolchainBackendTests
 
         result.State.Should().Be(ItemState.Drifted);
         result.Toolchain!.Installer.Should().Be(ItemState.Ok);
+        result.Summary.Should().Be("Node.js v24.16.0 is fnm's default, as requested. Drifted due to an extra copy from Homebrew.");
         result.Toolchain.Others.Should().ContainSingle().Which.Should().Be(new OtherInstall("Homebrew", "node 26.12.1",
-            "brew uninstall node, and take it out of the Brewfile if it's listed there. brew refuses while other formulae depend on it; brew uses --installed node lists them."),
+            "brew uninstall node, and take it out of the Brewfile if it's listed there. brew refuses while other formulae depend on it; brew uses --installed node lists them.")
+            { BrewFormula = "node" },
             "fnm's thirteen shells on PATH are its one Node, and Homebrew's link is the node brew already listed");
+        result.Detail.Should().Contain("remove: brew uninstall node, and take it out of the Brewfile");
+    }
+
+    [TestMethod]
+    public async Task The_dependency_check_names_the_actual_versioned_formula()
+    {
+        var transport = new FakeTransport()
+            .Expect(c => c.Arguments is ["list", "--formula", "--versions"], Results.Ok("node@22 22.11.0"))
+            .Expect(c => c.Arguments is ["list"], Results.Ok(Fixture.Read("fnm/list.txt")))
+            .Expect(_ => true, Results.NotStarted());
+        var result = await Check(Toolchain("node", ToolchainInstaller.Fnm, "24"), transport);
+
+        result.Toolchain!.ExtraInstallAdvice().Should().Contain("brew uses --installed node@22");
+    }
+
+    [TestMethod]
+    [DataRow("--cask", "dotnet-sdk")]
+    [DataRow("--formula", "dotnet@10;other")]
+    public async Task A_cask_or_unsafe_formula_gets_general_advice(string kind, string name)
+    {
+        var transport = new FakeTransport()
+            .Expect(c => c.Arguments is ["list", var flag, "--versions"] && flag == kind, Results.Ok($"{name} 10.0.400"))
+            .Expect(c => Runs(c, "/usr/local/share/dotnet/dotnet", "--list-sdks"), Results.Ok(Fixture.Read("toolchains/dotnet-list-sdks-pkg.txt")))
+            .Expect(_ => true, Results.NotStarted());
+        var result = await Check(Toolchain("dotnet", ToolchainInstaller.Official, "10"), transport);
+
+        result.Toolchain!.Installer.Should().Be(ItemState.Ok);
+        result.Toolchain.Others.Should().ContainSingle().Which.What.Should().Be($"{name} 10.0.400");
+        result.Toolchain.ExtraInstallAdvice().Should().Be(
+            "Keep both if needed. To clear the warning, check what uses the extra copy before removing it manually.");
     }
 
     [TestMethod]
@@ -203,6 +236,8 @@ public sealed class ToolchainBackendTests
     {
         var result = await Check(Toolchain("node", ToolchainInstaller.Fnm, "24"), RecordedMac(Results.Ok(Fixture.Read("mise/ls-installed.json"))));
 
+        result.Summary.Should().EndWith("Drifted due to extra copies from Homebrew and mise.");
+        result.Toolchain!.ExtraInstallAdvice().Should().Contain("each extra copy").And.NotContain("brew uses");
         result.Toolchain!.Others.Where(o => o.Owner == "mise").Should().Equal(
             new OtherInstall("mise", "node 22.11.0", "mise uninstall node@22.11.0, and take node out of mise's config if it's listed there."),
             new OtherInstall("mise", "node 20.18.1", "mise uninstall node@20.18.1, and take node out of mise's config if it's listed there."));

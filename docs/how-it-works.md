@@ -799,12 +799,15 @@ and `~/.local/share/mise/dotnet-root` otherwise, and each version's `install_pat
 nor `mise settings` names that root, so the check follows those links; whatever is there (`~/.dotnet`, with
 `DOTNET_ROOT=~/.dotnet`) is mise's, and isn't counted again as dotnet-install's.
 
-Any other install makes a toolchain whose own installer is fine **drifted**, and each is named with who owns it and how
-to remove it, in the summary and the detail pane (`also` and `remove`). **Nothing is removed automatically**: only a
-person knows whether something else depends on it (`brew` refuses to uninstall a Python other formulae need), and only a
-person uninstalls anything (see [Removing and uninstalling](#removing-and-uninstalling)). A fix of a toolchain
-drifted only by other installs is refused for that reason; one that's missing or at the wrong version still installs
-the chosen one, and the other installs stay listed.
+An extra copy makes an otherwise correct toolchain **drifted**. The summary names the other installers. The narrow
+Status view suggests what to check before removing a copy. The wide detail pane lists each copy and its manual
+removal instructions under `also` and `remove`. On the command line, `status`, `fix` and `setup` point to
+`hermitcrab status --json --verbose`. If you used `--source DIR`, include the same directory. Find the item by
+`id` in `items` and read `owner`, `what` and `remove` for each entry in `toolchain.others`.
+
+**Nothing is removed automatically.** Keep any copies you need and check what depends on a copy before
+[removing it](#removing-and-uninstalling). A fix still installs a missing or incorrect requested version.
+If only the extra copies cause drift, there is no automatic fix.
 
 **fnm's default.** fnm has one default Node, so where two or more fnm toolchains apply to one machine, one is marked
 `default: true`. The loader works this out for every kind of machine the spec describes, each OS with each profile its

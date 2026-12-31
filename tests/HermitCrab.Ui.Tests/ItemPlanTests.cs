@@ -96,6 +96,27 @@ public sealed class ItemPlanTests
     }
 
     [TestMethod]
+    public async Task Only_extra_copies_get_manual_advice_instead_of_a_fix()
+    {
+        var node = StatusRig.Catalog(new SpecItem("node", ItemKind.Toolchain) { Runtime = "node", Via = ToolchainInstaller.Fnm, Version = "24" });
+        var rig = StatusRig.Build(items: [node]);
+        rig.Backend.Answers["node"] = (ItemState.Drifted, "Drifted due to an extra copy from mise.", null);
+        rig.Backend.Toolchains["node"] = new ToolchainFindings(ItemState.Ok, [new OtherInstall("mise", "node 22", "mise uninstall node@22")]);
+        await rig.Status.CheckAsync();
+
+        var detail = await Show(rig, "node");
+        detail.ShowFixLabel.Should().BeFalse();
+        detail.FixLine.Should().StartWith("Keep both if needed.").And.NotContain("brew");
+        detail.Plan.Should().Contain(("advice", detail.FixLine!));
+
+        rig.Backend.Toolchains["node"] = rig.Backend.Toolchains["node"] with { Installer = ItemState.Drifted };
+        await rig.Status.CheckAsync();
+        await Show(rig, "node");
+        detail.ShowFixLabel.Should().BeTrue();
+        detail.FixLine.Should().StartWith("fix: ");
+    }
+
+    [TestMethod]
     public async Task A_refused_fix_shows_why_in_the_plan()
     {
         var rig = StatusRig.Build();   // chezmoi lists no scripts, so nothing can install ghostty

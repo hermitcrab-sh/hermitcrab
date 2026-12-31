@@ -141,5 +141,108 @@ run status --json
 check "no .chezmoiignore: warned, and HermitCrab's files aren't items" \
   '[[ "$out" == *".chezmoiignore"* && "$out" != *"\"id\": \"Brewfile\""* && "$out" != *"\"id\": \"hermitcrab.yaml\""* ]]'
 
+# Check the extra-copy hint against a separate source. Only these simulated tools see the toolchain queries.
+source_dir="$work/node setup"
+mkdir -p "$source_dir" "$work/bin" "$work/prefs"
+printf '{"status":{"libraryUpdates":false}}\n' > "$work/prefs/preferences.json"
+export HERMITCRAB_PREFS_DIR="$work/prefs"
+cat > "$source_dir/hermitcrab.yaml" <<'YAML'
+items:
+  - id: node-24
+    kind: toolchain
+    runtime: node
+    via: fnm
+    version: "24"
+  - id: login
+    kind: manual
+YAML
+printf 'hermitcrab.yaml\nfleet/**\n' > "$source_dir/.chezmoiignore"
+printf '%s\n' '#!/bin/sh' '[ "$*" = "list" ] && echo "* v24.16.0 default"' > "$work/bin/fnm"
+printf '%s\n' '#!/bin/sh' '[ "$*" = "list --formula --versions" ] && echo "node 26.12.1"' > "$work/bin/brew"
+printf '%s\n' '#!/bin/sh' 'echo "{}"' > "$work/bin/mise"
+printf '%s\n' '#!/bin/sh' 'exit 1' > "$work/bin/pkgutil"
+printf '%s\n' '#!/bin/sh' 'exit 1' > "$work/bin/which"
+chmod +x "$work/bin/"*
+export PATH="$work/bin:$PATH"
+hint='hermitcrab status --json --verbose --source DIR'
+run status --source "$source_dir"
+check "status points to removal steps in the same source" '[ $code -eq 1 ] && [[ "$out" == *"$hint"* && "$out" == *"toolchain.others[].remove"* ]]'
+run fix node-24 --dry-run --source "$source_dir"
+check "fix points to removal steps without removing anything" '[ $code -eq 1 ] && [[ "$out" == *"$hint"* && "$out" == *"never removes extra copies"* ]]'
+run fix login --dry-run --source "$source_dir"
+check "fix ignores copies outside the selection" '[ $code -eq 0 ] && [[ "$out" != *"toolchain.others"* ]]'
+run status --json --source "$source_dir"
+printf '%s' "$out" > "$work/standard.json"
+run status --json --verbose --source "$source_dir"
+printf '%s' "$out" > "$work/verbose.json"
+if python3 - "$work/standard.json" "$work/verbose.json" <<'PYTHON'
+import json, sys
+
+def node(path):
+    with open(path) as report:
+        return next(item for item in json.load(report)["items"] if item["id"] == "node-24")
+
+standard, verbose = map(node, sys.argv[1:])
+assert standard["state"] == "drifted" and "toolchain" not in standard
+assert standard["summary"] == verbose["summary"] and "hermitcrab status" not in standard["summary"]
+other, = verbose["toolchain"]["others"]
+assert other["owner"] == "Homebrew" and other["what"] == "node 26.12.1"
+assert other["remove"].startswith("brew uninstall node,")
+PYTHON
+then
+  echo "ok    verbose status gives removal instructions for each extra copy"
+else
+  echo "FAIL  toolchain JSON"
+  failures=$((failures + 1))
+fi
+
+# A profile fix goes through setup. Stub chezmoi so even a regression cannot apply the generated scripts.
+profile_dir="$(cd "$work" && pwd -P)/node profile"
+mkdir -p "$profile_dir" "$work/profile-bin" "$work/profile-home"
+cat > "$profile_dir/hermitcrab.yaml" <<'YAML'
+profiles:
+  office:
+    toolchains: {node: {via: fnm, versions: ["24"]}}
+YAML
+cat > "$work/profile-bin/chezmoi" <<'SH'
+#!/bin/sh
+case " $* " in
+  *" state dump "*) echo '{}' ;;
+  *" managed "*|*" status "*) exit 0 ;;
+  *) exit 1 ;;
+esac
+SH
+chmod +x "$work/profile-bin/chezmoi"
+run_profile() {
+  local home="$work/profile-home"
+  XDG_CONFIG_HOME="$home/.config" PATH="$work/profile-bin:$PATH" run "$@" --source "$profile_dir"
+}
+run_profile generate office --write
+check "generate the toolchain profile" '[ $code -eq 0 ]'
+run_profile assign office
+hash="$(awk '/^Repeat with --save / {print $4}' <<< "$out")"
+check "review the toolchain profile" '[ $code -eq 0 ] && [ -n "$hash" ]'
+run_profile assign office --save "$hash"
+check "assign the toolchain profile" '[ $code -eq 0 ]'
+run_profile fix --all --dry-run
+check "profile preview gives no hint without checks" '[ $code -eq 0 ] && [[ "$out" != *"$hint"* ]]'
+run_profile fix --all --yes
+check "profile fix points to removal steps even when extra copies block apply" \
+  '[ $code -eq 1 ] && [[ "$out" == *"never removes extra copies"* && "$out" == *"$hint"* && "$out" == *"toolchain.others[].remove"* ]]'
+
+run_profile setup --profile personal --yes
+check "setup gives no hint before checking an active profile" '[ $code -eq 2 ] && [[ "$out" == *"Active profile: office"* && "$out" != *"$hint"* ]]'
+run_profile setup --profile office --yes
+check "setup points to removal steps in the same source when extra copies block apply" \
+  '[ $code -eq 1 ] && [[ "$out" == *"never removes extra copies"* && "$out" == *"$hint"* && "$out" == *"toolchain.others[].remove"* ]]'
+
+# With the default source, the hint needs no scope flag and a missing fnm version still has its own remedy.
+mv "$src" "$work/previous"
+mv "$source_dir" "$src"
+printf '%s\n' '#!/bin/sh' '[ "$*" = "list" ] && echo "* v22.11.0 default"' > "$work/bin/fnm"
+run status
+check "missing fnm version keeps its remedy and unscoped hint" \
+  '[ $code -eq 1 ] && [[ "$out" == *"fnm install 24"* && "$out" == *"hermitcrab status --json --verbose"* && "$out" != *"$hint"* ]]'
+
 echo
 if [ $failures -eq 0 ]; then echo "e2e: all checks passed"; else echo "e2e: $failures check(s) failed"; exit 1; fi

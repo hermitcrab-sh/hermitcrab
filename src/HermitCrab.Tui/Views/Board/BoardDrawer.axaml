@@ -63,7 +63,7 @@
         <Panel Margin="0,1,0,0" IsVisible="{Binding Status.SelectedItem.Fix, Converter={x:Static ObjectConverters.IsNotNull}}">
           <vs:FixProgressView DataContext="{Binding Status.SelectedItem.Fix}" />
         </Panel>
-        <TextBlock Margin="0,1,0,0" Classes="value wrap" Text="{Binding Status.Detail.FixPath, StringFormat='fix: {0}'}"
+        <TextBlock Margin="0,1,0,0" Classes="value wrap" Text="{Binding Status.Detail.FixLine}"
                    IsVisible="{Binding Status.Detail.FixPath, Converter={x:Static ObjectConverters.IsNotNull}}" />
       </StackPanel>
     </Grid>

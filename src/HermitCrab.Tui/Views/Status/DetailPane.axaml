@@ -93,7 +93,8 @@
               </DockPanel>
               <DockPanel Margin="0,1,0,0"
                          IsVisible="{Binding $parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.FixPath, Converter={x:Static ObjectConverters.IsNotNull}}">
-                <TextBlock DockPanel.Dock="Left" Classes="key" Text="fix: " />
+                <TextBlock DockPanel.Dock="Left" Classes="key" Text="fix: "
+                           IsVisible="{Binding $parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.ShowFixLabel}" />
                 <TextBlock Classes="value wrap" Text="{Binding $parent[UserControl].((sh:ShellViewModel)DataContext).Status.Detail.FixPath}" />
               </DockPanel>
             </StackPanel>

@@ -627,10 +627,10 @@ public sealed class Fixer
         var toolchains = new List<ItemResult>();
         foreach (var toolchain in scripted.Where(r => r.Item.Kind == ItemKind.Toolchain))
         {
-            if (toolchain.Toolchain is { Installer: ItemState.Ok })
+            if (toolchain.Toolchain is { Installer: ItemState.Ok } findings)
             {
                 refused.Add(Refuse(toolchain,
-                    "Its own installer has it as the spec says; what's drifted is the other installs, and HermitCrab never removes one. The detail says how to remove each."));
+                    $"{toolchain.Summary} HermitCrab never removes extra copies. {findings.ExtraInstallAdvice()}"));
             }
             else
             {
