@@ -134,6 +134,14 @@ public static class TuiHost
     internal static string? FixReview { get; private set; }
     internal static ReviewedFixResult? FixResult { get; private set; }
 
+    internal static void TakeFixReturn(Func<string, string?> take)
+    {
+        FixReview = take(FixReviewVariable);
+        PreviousChecks = TakePreviousChecks(take);
+        UnverifiedItems = TakeUnverifiedItems(take);
+        FixResult = TakeFixResult(take);
+    }
+
     internal static ReviewedFixResult? TakeFixResult(Func<string, string?> take) =>
         TakeJson(take(FixVariable), HandoffJsonContext.Default.ReviewedFixResult);
 
@@ -198,10 +206,7 @@ public static class TuiHost
         Discovery = discovery;
         // Read once and taken out of the environment, so nothing the TUI starts sees them.
         var lead = Take(LeadVariable);
-        FixReview = Take(FixReviewVariable);
-        PreviousChecks = TakePreviousChecks(Take);
-        UnverifiedItems = TakeUnverifiedItems(Take);
-        FixResult = TakeFixResult(Take);
+        TakeFixReturn(Take);
         var offerRemove = Take(OfferRemoveVariable);
         var openSettings = Take(OpenSettingsVariable) == "1";
         OpenSave = Take(OpenSaveVariable) == "1";

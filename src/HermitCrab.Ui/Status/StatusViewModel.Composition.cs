@@ -317,7 +317,8 @@ public sealed partial class StatusViewModel
                         if (prior.States[i] is { } state && Enum.IsDefined(state) && CompleteMapping(item.Item, matches) &&
                             (attemptedFix is null || !matches.Any(m => attemptedFix.Contains(m.Id))))
                         {
-                            ShowResult(runtime, matches, new ItemResult(item.Item, state, $"Last checked {Ago(prior.At)}."), prior.At);
+                            ShowResult(runtime, matches,
+                                new ItemResult(item.Item, state, "Restored from the previous session."), prior.At);
                         }
                     }
                     _checkedAt = _checkedRows.Values.Max(row => (DateTimeOffset?)row.At);

@@ -593,6 +593,19 @@ public sealed class CompositionStatusTests
     {
         const string yaml = "apps: [cask:firefox, {id: cask:dropbox, setup-check: verify-dropbox}, cask:slack]";
         Save(yaml);
+        void SaveFleet(DateTimeOffset at) =>
+            _machine.WithFile(Fleet, FleetFile.Serialize(new FleetState(FleetFile.NormalizeHost(_machine.Target.Hostname))
+            {
+                CheckedAt = at,
+                Results = new Dictionary<string, RecordedResult>
+                {
+                    ["firefox"] = new(ItemState.Ok), ["dropbox"] = new(ItemState.Ok), ["slack"] = new(ItemState.Missing),
+                },
+            }));
+        if (outcome == "older")
+        {
+            SaveFleet(DateTimeOffset.UtcNow.AddDays(-3));
+        }
         _machine.Expect("brew", ["bundle", "check"], Results.Fail("→ Cask firefox needs to be installed."));
         HandoffRequest request;
         await using (var window = await XamlHost.Open(() => Open(true), 150, 34))
@@ -602,6 +615,10 @@ public sealed class CompositionStatusTests
             await XamlHost.Ui(() =>
             {
                 var status = shell.Shell!.Status;
+                if (outcome == "older")
+                {
+                    status.Find("apps.cask:dropbox")!.Result!.Summary.Should().Be("Last checked 3d ago.");
+                }
                 status.Select(status.Find("apps.cask:firefox")!);
                 shell.Work.PaneTurnedOff = () => true;
             });
@@ -613,17 +630,13 @@ public sealed class CompositionStatusTests
         var review = request.Fix.Review!;
         var checks = request.PreviousChecks!;
         checks.Review.Should().Be(review);
-        _machine.Files.Should().NotContainKey(Fleet);
-        if (outcome is "older" or "newer" or "changed" or "unverified")
+        if (outcome != "older")
         {
-            _machine.WithFile(Fleet, FleetFile.Serialize(new FleetState(FleetFile.NormalizeHost(_machine.Target.Hostname))
-            {
-                CheckedAt = checks.At.AddHours(outcome == "newer" ? 1 : -1),
-                Results = new Dictionary<string, RecordedResult>
-                {
-                    ["firefox"] = new(ItemState.Ok), ["dropbox"] = new(ItemState.Ok), ["slack"] = new(ItemState.Missing),
-                },
-            }));
+            _machine.Files.Should().NotContainKey(Fleet);
+        }
+        if (outcome is "newer" or "changed" or "unverified")
+        {
+            SaveFleet(checks.At.AddHours(outcome == "newer" ? 1 : -1));
         }
         var snapshot = _machine.Files.GetValueOrDefault(Fleet);
         var current = outcome == "changed" ? yaml + "\n# edited" : yaml;
@@ -632,30 +645,50 @@ public sealed class CompositionStatusTests
         {
             _machine.Target = _machine.Target with { User = "other" };
         }
-        var editor = await Workspace.LoadForEditingAsync(_machine, _source, current);
-        var reopened = new StatusViewModel(editor.Workspace!, ImmediateDispatcher.Instance, TimeProvider.System);
         var verified = outcome == "success" ? new ReviewedFixResult(review, "firefox", ItemState.Ok, checks.At.AddSeconds(1)) : null;
-        var env = TuiHost.ChildEnvironment(new TuiStart(_source, FixReview: review, PreviousChecks: checks,
-            UnverifiedItems: outcome == "unverified" ? ["firefox"] : null), "request");
-        var prior = TuiHost.TakePreviousChecks(key => env.Remove(key, out var value) ? value : null);
-        var attempted = TuiHost.TakeUnverifiedItems(key => env.Remove(key, out var value) ? value : null);
-        await reopened.OpenCompositionAsync(true, null, CancellationToken.None, verified, review, prior, attemptedFix: attempted);
+        var start = new TuiStart(_source, FixResult: verified, FixReview: review, PreviousChecks: checks,
+            UnverifiedItems: outcome == "unverified" ? ["firefox"] : null);
+        var env = TuiHost.ChildEnvironment(start, "request");
+        await using var child = await XamlHost.Open(() =>
+        {
+            TuiHost.TakeFixReturn(key => env.Remove(key, out var value) ? value : null);
+            return Open(true);
+        }, 150, 34);
+        try
+        {
+            await child.WaitFor(outcome switch
+            {
+                "other-user" => "Unchecked (3)",
+                "success" or "unverified" => "Ok (2)",
+                _ => "Missing (1)",
+            });
+            var shell = (ShellWindow)child.Window;
+            var useFleet = outcome is "newer" or "changed";
+            ItemState? firefox = outcome is "unverified" or "other-user" ? null
+                : useFleet || verified is not null ? ItemState.Ok : ItemState.Missing;
+            ItemState? slack = outcome == "other-user" ? null : useFleet ? ItemState.Missing : ItemState.Ok;
+            void AssertRows()
+            {
+                var status = shell.Shell!.Status;
+                (status.Find("apps.cask:firefox")!.Result?.State).Should().Be(firefox);
+                (status.Find("apps.cask:slack")!.Result?.State).Should().Be(slack);
+                var dropbox = status.Find("apps.cask:dropbox")!.Result;
+                (dropbox?.State).Should().Be(snapshot is null ? null : ItemState.Ok);
+                if (outcome == "older")
+                {
+                    dropbox!.Summary.Should().Be("Restored from the previous session.");
+                }
+            }
+            await XamlHost.Ui(AssertRows);
 
-        var useFleet = outcome is "newer" or "changed";
-        ItemState? firefox = outcome is "unverified" or "other-user" ? null
-            : useFleet || verified is not null ? ItemState.Ok : ItemState.Missing;
-        (reopened.Find("apps.cask:firefox")!.Result?.State).Should().Be(firefox);
-        (reopened.Find("apps.cask:slack")!.Result?.State).Should().Be(outcome == "other-user" ? null
-            : useFleet ? ItemState.Missing : ItemState.Ok);
-        (reopened.Find("apps.cask:dropbox")!.Result?.State).Should().Be(snapshot is null ? null : ItemState.Ok);
-
-        var edited = current + "\nmanual: {task: Read}\n";
-        Save(edited);
-        var afterSave = await Workspace.LoadForEditingAsync(_machine, _source, edited);
-        var saved = new StatusViewModel(afterSave.Workspace!, ImmediateDispatcher.Instance, TimeProvider.System);
-        await saved.RestoreCompositionAsync(reopened, CancellationToken.None);
-        (saved.Find("apps.cask:firefox")!.Result?.State).Should().Be(firefox);
-        (saved.Find("apps.cask:slack")!.Result?.State).Should().Be(reopened.Find("apps.cask:slack")!.Result?.State);
+            Save(current + "\nmanual: {task: Read}\n");
+            await XamlHost.Ui(() => shell.Shell!.ReloadSpec!()).Unwrap();
+            await XamlHost.Ui(AssertRows);
+        }
+        finally
+        {
+            await XamlHost.Ui(() => TuiHost.TakeFixReturn(_ => null));
+        }
         _machine.Calls.Should().ContainSingle(c => c.Arguments.Contains("bundle"));
         _machine.Files.GetValueOrDefault(Fleet).Should().Be(snapshot);
     }
