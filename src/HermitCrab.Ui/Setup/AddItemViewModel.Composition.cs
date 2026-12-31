@@ -1,7 +1,9 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
+using Text = HermitCrab.Engine.Library.LibraryText;
 
 namespace HermitCrab.Ui.Setup;
 
@@ -16,6 +18,56 @@ public sealed partial class AddItemViewModel
 
     private string CompositionDestination => _actions.EditGroup is { } group
         ? $"{SpecLoader.FileName} · group {group}" : SpecLoader.FileName;
+
+    // Returning from the custom fields can reopen the same entry. Only _tweak is saved.
+    private Tweak? _lastSettingChoice;
+
+    public bool UsesSettingPicker => IsComposition && ShowsLibrary && !OnWindows;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Hint), nameof(HasSettingAlternatives))]
+    private IReadOnlyList<AddItemOption> _settingOptions = [];
+
+    public bool HasSettingAlternatives => SettingOptions.Count > 1;
+
+    [ObservableProperty]
+    private IReadOnlyList<LibraryLine> _settingDetails = [];
+
+    // A search may have hidden siblings. Offer the whole slot in catalog order, without
+    // touching the custom draft or using the browser's transient highlight to save.
+    private void OfferSetting(Tweak selected)
+    {
+        SettingOptions = [.. _tweaks.Where(t => t.Slot == selected.Slot).Select(t =>
+            new AddItemOption(_ => _tweak == t, _ => ChooseSetting(t), Text.Line(t.Choice ?? t.Title), t))];
+        ChooseSetting(selected);
+    }
+
+    private void ChooseSetting(Tweak choice)
+    {
+        _lastSettingChoice = _tweak = choice;
+        foreach (var option in SettingOptions)
+        {
+            option.Refresh();
+        }
+
+        MachineTitle = Text.Line(choice.Title);
+        MachineText = $"Save this choice in {CompositionDestination}. No scripts run or get pinned.";
+        var details = new List<LibraryLine>
+        {
+            new("Effect", Text.Line(choice.Description)),
+            new("Library", Text.Line(choice.Ref.ToString())),
+        };
+        if (choice.DefaultChoice is { } fallback)
+        {
+            details.Add(new("Default", Text.Line(fallback)));
+        }
+
+        details.Add(new("Check", Text.Plain(choice.Check)));
+        details.Add(new("Apply", Text.Plain(choice.Set)));
+        SettingDetails = details;
+        Problem = null;
+        Focus = AddItemField.SettingChoice;
+    }
 
     /// <summary>Edit the source declaration. The catalog row may combine several groups'
     /// versions and supply an implicit default, so neither value comes from the row.</summary>

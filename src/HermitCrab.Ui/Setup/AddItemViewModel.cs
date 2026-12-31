@@ -40,6 +40,9 @@ public enum AddItemField
     /// <summary>A setting's first path: where ↵ opens the settings library.</summary>
     Library,
 
+    /// <summary>The selected library setting and the other values for its slot.</summary>
+    SettingChoice,
+
     /// <summary>A folder item's row of folders: Documents, Downloads, Dropbox...</summary>
     Folder,
 
@@ -238,7 +241,7 @@ public sealed partial class AddItemViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSetting), nameof(ShowsMachineSetting), nameof(ShowsEditableSetting), nameof(ShowsCheck), nameof(ShowsWriteYourOwn), nameof(ShowsLibrary), nameof(IsToolchain), nameof(IsPackage), nameof(IsFolder), nameof(ShowsFontPath), nameof(ShowsId), nameof(ShowsVersion),
         nameof(ShowsStage), nameof(ShowsSet), nameof(ShowsLaunch), nameof(CheckLabel), nameof(SetLabel), nameof(ShowsNote), nameof(ShowsVersionPicker), nameof(NoteLabel),
-        nameof(ShowsDestinations), nameof(VersionLabel), nameof(Title), nameof(IdPlaceholder), nameof(Hint))]
+        nameof(ShowsDestinations), nameof(VersionLabel), nameof(Title), nameof(IdPlaceholder), nameof(Hint), nameof(UsesSettingPicker))]
     private AddItemKind _kind;
 
     [ObservableProperty]
@@ -356,8 +359,8 @@ public sealed partial class AddItemViewModel : ObservableObject
     [ObservableProperty]
     private string? _machineText;
 
-    /// <summary>A library setting HermitCrab has no script for, an administrator action or one only a person can change:
-    /// its commands aren't the form's to edit.</summary>
+    /// <summary>A library choice saved by reference, an administrator action or a setting only a person can change.
+    /// Its commands aren't the form's to edit.</summary>
     public bool ShowsMachineSetting => IsSetting && MachineTitle is not null;
 
     public bool ShowsEditableSetting => IsSetting && MachineTitle is null;
@@ -477,7 +480,8 @@ public sealed partial class AddItemViewModel : ObservableObject
     public bool ShowsForm => !IsBrowsing && !IsSearchingPackages && !IsPickingStage && !IsShowingRecipe && List is null;
 
     public bool IsTyping => Focus is not (AddItemField.Kind or AddItemField.Runtime or AddItemField.Installer or AddItemField.FnmDefault or AddItemField.DefaultVersion
-        or AddItemField.Package or AddItemField.Destination or AddItemField.Pair or AddItemField.Recipe or AddItemField.Library or AddItemField.Folder or AddItemField.Os or AddItemField.NoneHere);
+        or AddItemField.Package or AddItemField.Destination or AddItemField.Pair or AddItemField.Recipe or AddItemField.Library or AddItemField.SettingChoice
+        or AddItemField.Folder or AddItemField.Os or AddItemField.NoneHere);
 
     public bool HasCatalog => _tweaks.Count > 0;
 
@@ -540,6 +544,10 @@ public sealed partial class AddItemViewModel : ObservableObject
         AddItemField.Recipe => RecipeHint("add"),
         _ when IsPackage => PackageHint,
         _ when IsFont && !IsComposition => "tab move · ←→ kind · ↵ copy into the repo · esc cancel",
+        AddItemField.Id when UsesSettingPicker => _actions.EditGroup is null
+            ? $"↑ library · tab move · ↵ save to {CompositionDestination} · esc cancel"
+            : $"↑ library · tab move · ↵ save · esc cancel\n{CompositionDestination}",
+        AddItemField.SettingChoice => (HasSettingAlternatives ? "←→ choose · " : "") + "/ library · w write your own · tab move\nPgUp/PgDn details · ↵ save · esc cancel",
         AddItemField.Kind when IsComposition && ShowsMachineSetting => "/ library · w write your own · ←→ kind · ↵ add · esc cancel",
         AddItemField.Library when IsComposition && ShowsMachineSetting => "↵ or / library · w write your own · tab move · esc cancel",
         AddItemField.Library => "↵ or / open the settings library · tab move · esc cancel",
@@ -824,6 +832,8 @@ public sealed partial class AddItemViewModel : ObservableObject
         }
 
         _tweak = null;
+        SettingOptions = [];
+        SettingDetails = [];
         MachineTitle = MachineText = null;
         Problem = null;
         Focus = IsSetting ? AddItemField.Id : AddItemField.Kind;
@@ -868,6 +878,11 @@ public sealed partial class AddItemViewModel : ObservableObject
             }
 
             Filter();
+            if (UsesSettingPicker && _lastSettingChoice is not null)
+            {
+                SelectedTweak = _lastSettingChoice;
+            }
+
             IsBrowsing = true;
             if (IsComposition)
             {
@@ -940,6 +955,13 @@ public sealed partial class AddItemViewModel : ObservableObject
         }
 
         Kind = Kinds.Single(k => k.Kind == ItemKind.Setting);
+        if (UsesSettingPicker)
+        {
+            OfferSetting(tweak);
+            CloseBrowser();
+            return;
+        }
+
         _tweak = tweak;
         if (IsComposition)
         {
@@ -991,6 +1013,7 @@ public sealed partial class AddItemViewModel : ObservableObject
                 AddItemField.Installer, AddItemField.Version,
                 .. ShowsVersionPicker ? [AddItemField.DefaultVersion] : Array.Empty<AddItemField>()]
             : IsEditing ? EditFields()
+            : UsesSettingPicker && ShowsMachineSetting ? [AddItemField.Kind, AddItemField.Library, AddItemField.SettingChoice]
             : IsComposition && ShowsMachineSetting ? [AddItemField.Kind, AddItemField.Library]
             : IsComposition && IsFolder ? [AddItemField.Kind, AddItemField.Folder, AddItemField.FolderPath]
             : IsComposition && IsFont ? [AddItemField.Kind, AddItemField.FontPath]
@@ -1020,6 +1043,17 @@ public sealed partial class AddItemViewModel : ObservableObject
 
         switch (Focus)
         {
+            case AddItemField.SettingChoice:
+                var index = SettingOptions.ToList().FindIndex(o => o.IsSelected);
+                var next = index + delta;
+                if (index >= 0 && next >= 0 && next < SettingOptions.Count)
+                {
+                    SettingOptions[next].IsSelected = true;
+                }
+
+                break;
+            case AddItemField.Library when UsesSettingPicker:
+                break;
             case AddItemField.Runtime:
                 Runtime = Runtimes[Math.Clamp(Runtimes.ToList().IndexOf(Runtime) + delta, 0, Runtimes.Count - 1)];
                 break;

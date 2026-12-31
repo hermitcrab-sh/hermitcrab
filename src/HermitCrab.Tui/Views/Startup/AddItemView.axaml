@@ -295,7 +295,8 @@
       </Grid>
     </Panel>
 
-    <StackPanel Margin="1,0" IsVisible="{Binding ShowsForm}">
+    <Grid Margin="1,0" RowDefinitions="Auto,*" IsVisible="{Binding ShowsForm}">
+    <StackPanel>
       <!-- An edit (AddItemViewModel.ForEdit) names what it edits and the files it may write in place of the kinds, which
            it doesn't change; under the hint, what saving would change where, or why it can't. -->
       <TextBlock Classes="dim" TextTrimming="CharacterEllipsis" Text="{Binding EditWhat}" IsVisible="{Binding IsEditing}" />
@@ -319,7 +320,7 @@
           </ItemsControl.ItemTemplate>
         </ItemsControl>
       </Grid>
-      <TextBlock Classes="dim" Text="{Binding Kind.Help}" />
+      <TextBlock Classes="dim" Text="{Binding Kind.Help}" IsVisible="{Binding !UsesSettingPicker}" />
       </StackPanel>
 
       <!-- Up here so a short terminal, which cuts the box off at the bottom, still shows it. -->
@@ -541,6 +542,7 @@
       </StackPanel>
 
       <!-- A setting's two paths: one picked from this OS's settings library, or one written here. -->
+      <StackPanel IsVisible="{Binding !UsesSettingPicker}">
       <StackPanel IsVisible="{Binding ShowsLibrary}">
         <TextBlock Name="LibraryLabel" Classes="label" Text="Pick from the library" />
         <Border Name="LibraryFrame" Classes="field" BorderThickness="1">
@@ -551,6 +553,38 @@
       <StackPanel IsVisible="{Binding ShowsMachineSetting}">
         <TextBlock Foreground="{DynamicResource Hc.Accent200}" Text="{Binding MachineTitle}" />
         <TextBlock Classes="wrap" Text="{Binding MachineText}" />
+      </StackPanel>
+      </StackPanel>
+
+      <!-- Keep both paths on one line so all four custom fields fit at 80 × 24. -->
+      <StackPanel IsVisible="{Binding UsesSettingPicker}">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock Name="BrowseSetting" Classes="label" Text="{Binding LibraryText}" TextTrimming="CharacterEllipsis" />
+          <TextBlock Grid.Column="1" Classes="value" Text="Write your own" IsVisible="{Binding ShowsWriteYourOwn}" />
+          <TextBlock Grid.Column="1" Name="CustomSetting" Classes="value" Text="w Write your own" IsVisible="{Binding ShowsMachineSetting}" />
+        </Grid>
+        <StackPanel IsVisible="{Binding ShowsMachineSetting}">
+          <Grid ColumnDefinitions="11,*" Margin="0,1,0,0">
+            <TextBlock Name="SettingLabel" Classes="label" Text="Selected" />
+            <TextBlock Grid.Column="1" Classes="wrap" Foreground="{DynamicResource Hc.Accent200}" Text="{Binding MachineTitle}" />
+          </Grid>
+          <TextBlock Classes="dim" Text="Only one library value. Use / to choose another setting." IsVisible="{Binding !HasSettingAlternatives}" />
+          <ItemsControl ItemsSource="{Binding SettingOptions}" IsVisible="{Binding HasSettingAlternatives}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <WrapPanel />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="su:AddItemOption">
+                <RadioButton Classes="kind" Focusable="False" IsChecked="{Binding IsSelected, Mode=TwoWay}">
+                  <TextBlock Text="{Binding Label}" />
+                </RadioButton>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <TextBlock Classes="wrap dim" Text="{Binding MachineText}" />
+        </StackPanel>
       </StackPanel>
 
       <StackPanel IsVisible="{Binding ShowsId}">
@@ -597,6 +631,20 @@
         </StackPanel>
       </StackPanel>
     </StackPanel>
+    <ScrollViewer Name="SettingScroll" Grid.Row="1" Focusable="False" HorizontalScrollBarVisibility="Disabled"
+                  VerticalScrollBarVisibility="Auto" IsVisible="{Binding !!SettingDetails.Count}">
+      <ItemsControl ItemsSource="{Binding SettingDetails}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="sl:LibraryLine">
+            <Grid ColumnDefinitions="11,*">
+              <TextBlock Classes="label" Text="{Binding Key}" />
+              <TextBlock Grid.Column="1" Classes="wrap" Text="{Binding Value}" />
+            </Grid>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </ScrollViewer>
+    </Grid>
     </Panel>
   </hc:Pane>
 </UserControl>

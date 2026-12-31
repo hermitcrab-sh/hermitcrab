@@ -1,3 +1,4 @@
+using Avalonia.Controls;
 using Avalonia.Input;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
@@ -14,6 +15,211 @@ namespace HermitCrab.Tui.Tests.Xaml;
 [TestClass]
 public sealed class AddItemSettingsViewTests
 {
+    private const string Spec = "/repo/hermitcrab.yaml";
+    private const string Source = "apps: [vscode] # keep\n";
+
+    private static async Task<(AddItemViewModel Form, XamlHost.OpenWindow Window)> OpenSetting(
+        FakeTransport fake, Action<string?> finished, int columns = 80, int rows = 24, string? group = null)
+    {
+        var source = group is null ? Source : $"groups:\n  {group}: {{apps: []}}\nprofiles:\n  work: {{includes: [{group}]}}\n";
+        fake.WithFile(Spec, source);
+        var workspace = (await HermitCrab.Engine.Workspace.LoadForEditingAsync(fake, "/repo", source, group is null ? null : "work")).Workspace!;
+        var form = new AddItemViewModel(new RepoActions(workspace) { EditGroup = group }, finished);
+        form.Kind = form.Kinds.Single(k => k.Kind == ItemKind.Setting);
+        var window = await XamlHost.Open(new ShellViewModel(StatusRig.Build(items: []).Status, () => { }), (ushort)columns, (ushort)rows);
+        await XamlHost.Ui(() => ((ShellWindow)window.Window).ShowAddItem(form));
+        return (form, window);
+    }
+
+    private static async Task Search(XamlHost.OpenWindow window, string query, string title)
+    {
+        await XamlHost.Ui(() => window.Console.Type('/'));
+        await window.WaitFor("Settings library");
+        (await XamlHost.Ui(() => window.Window.FocusManager?.GetFocusedElement())).Should().BeOfType<TextBox>();
+        await XamlHost.Ui(() => window.Console.Paste(query));
+        await window.WaitFor(title);
+    }
+
+    private static ProfileEntry SavedSetting(FakeTransport fake)
+    {
+        fake.Calls.Should().BeEmpty();
+        fake.Files.Should().ContainSingle();
+        var yaml = fake.Files[Spec];
+        yaml.Should().Contain("vscode").And.Contain("# keep").And.NotContain("defaults ").And.NotContain("killall");
+        return ProfileComposer.Preview(yaml, null, fake.Target.Os).Items.Single(i => i.Kind == ItemKind.Setting);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task External_disks_explains_the_only_choice_and_cancel_or_save_uses_the_confirmed_entry(bool save)
+    {
+        var fake = new FakeTransport();
+        var finished = new List<string?>();
+        var (form, window) = await OpenSetting(fake, finished.Add);
+        await using var host = window;
+        await Search(window, "external disks", "External disks: false");
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter));
+        var screen = await window.WaitFor("Only one library value");
+        screen.Find("Hide external disks").Should().NotBeNull();
+        screen.Find("External disks: false").Should().NotBeNull();
+        screen.Find("defaults read com.apple.finder").Should().NotBeNull();
+        screen.Find("defaults write com.apple.finder").Should().NotBeNull();
+        var command = TweakCatalog.For(TargetOs.MacOS).Single(t => t.Id == "desktop-showexternalharddrivesondesktop").Set;
+        string.Join(" ", screen.Rows.Select(row => row.Trim(' ', '│'))).Should().Contain(command, screen.Dump());
+        screen.Find("w write your own").Should().NotBeNull();
+        form.SettingOptions.Should().ContainSingle();
+        form.Focus.Should().Be(AddItemField.SettingChoice);
+        (await XamlHost.Ui(() => window.Window.FocusManager?.GetFocusedElement())).Should().BeOfType<AddItemView>();
+        await XamlHost.Ui(() => window.Console.Press(Key.Right));
+        await Search(window, "repeat delay", "Delay until repeat");
+        await XamlHost.Ui(() => window.Console.Press(Key.Escape));
+        await window.WaitFor("Hide external disks");
+        form.Focus.Should().Be(AddItemField.SettingChoice);
+        fake.Files[Spec].Should().Be(Source);
+        finished.Should().BeEmpty();
+        await XamlHost.Ui(() => window.Console.Press(save ? Key.Enter : Key.Escape));
+        await window.Settled();
+        finished.Should().ContainSingle();
+        if (save)
+        {
+            finished[0].Should().NotBeNull();
+            ProfileSettings.FindTweak(SavedSetting(fake), fake.Target.Os)!.Id.Should().Be("desktop-showexternalharddrivesondesktop");
+        }
+        else
+        {
+            finished[0].Should().BeNull();
+            fake.Files.Should().ContainSingle();
+            fake.Files[Spec].Should().Be(Source);
+            fake.Calls.Should().BeEmpty();
+        }
+    }
+
+    [TestMethod]
+    [DataRow(80, 24)]
+    [DataRow(140, 40)]
+    public async Task Delay_arrows_offer_every_stop_even_after_a_narrow_search_and_save_the_new_selection(int columns, int rows)
+    {
+        var fake = new FakeTransport();
+        var (form, window) = await OpenSetting(fake, _ => { }, columns, rows);
+        await using var host = window;
+        await Search(window, "external disks", "External disks: false");
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter));
+        await window.WaitFor("Only one library value");
+
+        var choices = TweakCatalog.For(TargetOs.MacOS).Where(t => t.Slot == "NSGlobalDomain.InitialKeyRepeat").ToList();
+        choices.Should().HaveCount(6);
+        await Search(window, "repeat 2000 ms", choices[0].Title);
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter));
+        var screen = await window.WaitFor("←→ choose");
+        screen.Find("How long a key is held").Should().NotBeNull();
+        screen.Find("defaults read NSGlobalDomain").Should().NotBeNull();
+        screen.Find("defaults write NSGlobalDomain").Should().NotBeNull();
+        foreach (var choice in choices)
+        {
+            screen.Find(choice.Choice!).Should().NotBeNull($"the full list fits at {columns}×{rows}");
+        }
+
+        await XamlHost.Ui(() => window.Console.Press(Key.PageDown));
+        await window.WaitFor("|| true; }");
+        await XamlHost.Ui(() => window.Console.Press(Key.PageUp));
+        await window.WaitFor(choices[0].Ref.ToString());
+        await XamlHost.Ui(() => window.Console.Press(Key.Up));
+        await window.WaitFor("↵ or / library");
+        foreach (var (key, character) in new[] { (Key.Left, '\0'), (Key.Right, '\0'), (Key.H, 'h'), (Key.L, 'l') })
+        {
+            await XamlHost.Ui(() => window.Console.Press(key, character));
+            screen = await window.Settled();
+            form.Focus.Should().Be(AddItemField.Library, $"after {key}");
+            form.Kind.Kind.Should().Be(ItemKind.Setting, $"after {key}");
+            screen.Find(choices[0].Ref.ToString()).Should().NotBeNull($"after {key}");
+            screen.Find($"(•) {choices[0].Choice}").Should().NotBeNull($"after {key}");
+        }
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Tab));
+        foreach (var choice in choices)
+        {
+            if (choice != choices[0])
+            {
+                await XamlHost.Ui(() => window.Console.Press(Key.Right));
+            }
+
+            screen = await window.WaitFor(choice.Ref.ToString());
+            screen.Find(choice.Title).Should().NotBeNull();
+            screen.Find($"(•) {choice.Choice}").Should().NotBeNull();
+            form.Focus.Should().Be(AddItemField.SettingChoice);
+        }
+
+        await XamlHost.Ui(() => window.Console.Press(Key.Left));
+        await window.WaitFor(choices[^2].Ref.ToString());
+        fake.Files[Spec].Should().Be(Source);
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter));
+        await window.Settled();
+        ProfileSettings.FindTweak(SavedSetting(fake), fake.Target.Os)!.Ref.Should().Be(choices[^2].Ref);
+    }
+
+    [TestMethod]
+    public async Task Custom_setting_id_shows_all_keys_and_the_group_at_80_columns()
+    {
+        var fake = new FakeTransport();
+        var (form, window) = await OpenSetting(fake, _ => { }, group: "developer");
+        await using var host = window;
+        await window.WaitFor("Write your own");
+        await XamlHost.Ui(() => window.Console.Press(Key.Tab));
+        await XamlHost.Ui(() => window.Console.Press(Key.Tab));
+        var screen = await window.WaitFor("↑ library · tab move · ↵ save · esc cancel");
+        form.Focus.Should().Be(AddItemField.Id);
+        screen.Find("hermitcrab.yaml · group developer").Should().NotBeNull();
+        screen.Find(".hermitcrab/settings/apply.sh").Should().NotBeNull();
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Write_your_own_returns_focus_and_the_entire_custom_draft_without_copying_library_commands()
+    {
+        var fake = new FakeTransport();
+        var (form, window) = await OpenSetting(fake, _ => { });
+        await using var host = window;
+        const string check = ".hermitcrab/settings/my-check.sh";
+        const string apply = ".hermitcrab/settings/my-apply.sh";
+        await window.WaitFor("Write your own");
+        await XamlHost.Ui(() => window.Console.Press(Key.Tab));
+        foreach (var text in new[] { "custom", "my note", check, apply })
+        {
+            await XamlHost.Ui(() => window.Console.Press(Key.Tab));
+            await window.Settled();
+            await XamlHost.Ui(() => window.Console.Paste(text));
+        }
+
+        await window.WaitFor(apply);
+        await XamlHost.Ui(() => window.Console.Press(Key.Tab));
+        await Search(window, "external disks", "External disks: false");
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter));
+        await window.WaitFor("Hide external disks");
+        await XamlHost.Ui(() => window.Console.Type('w'));
+        var screen = await window.WaitFor(apply);
+        screen.Find(check).Should().NotBeNull();
+        screen.Find("my note").Should().NotBeNull();
+        form.Focus.Should().Be(AddItemField.Id);
+        (await XamlHost.Ui(() => window.Window.FocusManager?.GetFocusedElement())).Should().BeOfType<TextBox>();
+        await XamlHost.Ui(() => window.Console.Type('w'));
+        await window.WaitFor("customw");
+        await XamlHost.Ui(() => window.Console.Press(Key.Up));
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter));
+        await window.WaitFor("Settings library");
+        form.SelectedTweak!.Id.Should().Be("desktop-showexternalharddrivesondesktop");
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter));
+        await window.WaitFor("Hide external disks");
+        await XamlHost.Ui(() => window.Console.Type('w'));
+        await window.WaitFor("customw");
+        fake.Files[Spec].Should().Be(Source);
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter));
+        await window.Settled();
+        var saved = SavedSetting(fake);
+        saved.Key.Should().Be("settings.macos.customw");
+        saved.Choice.Should().Be(new ProfileComposer.CustomSetting(check, apply, "my note"));
+    }
+
     [TestMethod]
     public async Task Windows_shows_current_default_and_advice_above_the_commands_at_80_columns()
     {
