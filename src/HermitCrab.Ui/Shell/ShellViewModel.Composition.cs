@@ -201,9 +201,16 @@ public sealed partial class ShellViewModel
                 // Rebuild the original selection after saving, without granting permission to run it.
                 await ReviewPinsAsync(async () =>
                 {
-                    var current = await Status.LoadRuntimeAsync(null, ct);
+                    var current = await Status.LoadRuntimeAsync(null, ct, forChecks: true);
+                    if (current.Composition!.MissingPins is { Count: > 0 } missing)
+                    {
+                        Status.SetCheckHints(missing);
+                        Status.Message = "Settings pins still missing. Press r on a setting or R for all to review them again.";
+                        return;
+                    }
                     Status.RestoreRows(current);
-                    AskToRunChecks(current, items, Status.MatchingChecks(current, items), all, ct);
+                    AskToRunChecks(current, items, Status.MatchingChecks(current, items), all, ct,
+                        declineMessage: "Settings pins saved. Setting checks skipped.");
                 });
             }
             return;
@@ -218,7 +225,7 @@ public sealed partial class ShellViewModel
     }
 
     private void AskToRunChecks(Workspace runtime, IReadOnlyList<ItemViewModel> items,
-        StatusViewModel.CheckSelection selected, bool all, CancellationToken ct)
+        StatusViewModel.CheckSelection selected, bool all, CancellationToken ct, string? declineMessage = null)
     {
         if (selected.Items.Count == 0)
         {
@@ -233,6 +240,7 @@ public sealed partial class ShellViewModel
             : "Results stay in memory. The fleet snapshot will be unchanged.", "check",
             () => Status.CheckReviewedAsync(items, ids, record, active.Review, ct))
         {
+            DeclineMessage = declineMessage,
             Details = [$"Selected checks · {string.Join(", ", ids)}", "Active configuration", .. active.Details],
             ShowsDetails = true,
             Footer = "Only approve commands and templates you trust. Setup is separate.",

@@ -137,7 +137,7 @@ public sealed class CompositionStatusTests
         if (settings == Keyboard)
         {
             await KeyPress('n');
-            await window.WaitFor("Nothing changed.");
+            await window.WaitFor(pinned is null ? "Settings pins saved. Setting checks skipped." : "Nothing changed.");
             _machine.Calls.Should().Equal(calls);
             await KeyPress('r');
             await window.WaitFor("Run check commands or templates?");
@@ -155,6 +155,39 @@ public sealed class CompositionStatusTests
         _machine.Calls.Skip(calls.Count).Should().ContainSingle().Which.Arguments.Should()
             .Contain(a => a.Contains("defaults read") && a.Contains(id == Delay ? "InitialKeyRepeat" : "AppleShowAllFiles"));
         _machine.Files.Should().NotContainKey(Fleet);
+    }
+
+    [TestMethod]
+    [DataRow('r', Key.Escape)]
+    [DataRow('R', Key.Enter)]
+    public async Task Declining_commands_after_pinning_keeps_the_pins_and_any_builtin_results(char scope, Key decline)
+    {
+        await PrepareSettingsAsync(SavedApps + Keyboard, null);
+        await using var window = await XamlHost.Open(() => Open(false), 160, 38);
+        await window.WaitFor("Unchecked (3)");
+        await SelectFromItemsAsync(window, Delay);
+        await KeyPress(scope);
+        await window.WaitFor("Review settings pins");
+        await KeyPress('y');
+        await window.WaitFor("Run check commands or templates?");
+        await XamlHost.Ui(() => window.Console.Press(decline));
+        await window.WaitFor("Settings pins saved. Setting checks skipped.");
+
+        _machine.Files[Path.Combine(_source, ProfileSettings.FileName)].Should().Contain("keyboard-repeat-delay-standard");
+        _machine.Files.Should().NotContainKey(Fleet);
+        _machine.Calls.Should().NotContain(c => c.Executable != "brew" && !c.Arguments.Contains("brew"));
+        await XamlHost.Ui(() =>
+        {
+            var shell = ((ShellWindow)window.Window).Shell!;
+            shell.Overlay.Should().Be(Overlay.None);
+            shell.Status.Find(Delay)!.Result.Should().BeNull();
+            shell.Status.CountOf(DisplayGroup.Unchecked).Should().Be(scope == 'R' ? 1 : 3);
+            if (scope == 'R')
+            {
+                shell.Status.Find("apps.cask:dropbox")!.Result!.State.Should().Be(ItemState.Ok);
+                shell.Status.Find("apps.cask:firefox")!.Result!.State.Should().Be(ItemState.Missing);
+            }
+        });
     }
 
     [TestMethod]
@@ -215,6 +248,36 @@ public sealed class CompositionStatusTests
         _machine.Calls.Should().ContainSingle(c => c.Arguments.Any(a => a.Contains("InitialKeyRepeat")));
         _machine.Calls.Should().ContainSingle(c => c.Arguments.Any(a => a.Contains("AppleShowAllFiles")));
         _machine.Calls.Should().NotContain(c => c.Arguments.Any(a => a.Contains("defaults write") || a.Contains("apply")));
+    }
+
+    [TestMethod]
+    public async Task Replacing_the_lock_after_save_blocks_even_a_pinned_check_until_reviewed_again()
+    {
+        await PrepareSettingsAsync(Both, Keyboard);
+        var path = Path.Combine(_source, ProfileSettings.FileName);
+        var previous = _machine.Files[path];
+        _machine.FileWritten += (file, _) =>
+        {
+            if (file == path)
+            {
+                Put(ProfileSettings.FileName, previous);
+            }
+        };
+        var status = await StatusForAsync(Both);
+        var shell = new ShellViewModel(status, () => { });
+        status.Select(status.Find(Delay)!);
+        await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('r'));
+        shell.Question!.Title.Should().Be("Review settings pins");
+        await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('y'));
+
+        shell.Overlay.Should().Be(Overlay.None);
+        status.Message.Should().Contain("Settings pins still missing");
+        status.IsChecking.Should().BeFalse();
+        _machine.Calls.Should().BeEmpty();
+        _machine.Files.Should().NotContainKey(Fleet);
+        await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('r'));
+        shell.Overlay.Should().Be(Overlay.Question);
+        shell.Question!.Title.Should().Be("Review settings pins");
     }
 
     [TestMethod]
@@ -316,8 +379,14 @@ public sealed class CompositionStatusTests
             await XamlHost.Ui(() => shell.Shell!.Overlay.Should().Be(Overlay.None));
             _machine.Calls.Should().HaveCount(calls);
             await KeyPress('r');
-            await window.WaitFor("Fleet snapshot unchanged");
-            await XamlHost.Ui(() => shell.Shell!.Status.Select(shell.Shell.Status.Find(Delay)!));
+            await window.WaitFor(_ => XamlHost.Ui(() => !shell.Shell!.Status.IsChecking &&
+                shell.Shell.Status.Message?.Contains("1 checked · Memory only") == true).Result, "Firefox check finished");
+            await XamlHost.Ui(() =>
+            {
+                shell.Shell!.Overlay.Should().Be(Overlay.None);
+                shell.Shell.Status.Find("apps.cask:firefox")!.Result!.State.Should().Be(ItemState.Missing);
+                shell.Shell.Status.Select(shell.Shell.Status.Find(Delay)!);
+            });
         }
         await KeyPress('R');
         await window.WaitFor("Review settings pins");

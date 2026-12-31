@@ -45,6 +45,8 @@ public sealed partial class ItemMenuViewModel(ItemViewModel? item, IReadOnlyList
 /// <param name="OnYes">What y does.</param>
 public sealed record Question(string Title, string What, string? Yes, Func<Task>? OnYes)
 {
+    public string? DeclineMessage { get; init; }
+
     /// <summary>The exact commands a yes runs, as they'll be typed; drawn one line each, in full behind i.</summary>
     public IReadOnlyList<string> Commands { get; init; } = [];
 
