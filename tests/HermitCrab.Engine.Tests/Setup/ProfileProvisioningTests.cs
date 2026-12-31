@@ -72,6 +72,28 @@ public sealed class ProfileProvisioningTests
     }
 
     [TestMethod]
+    public async Task Missing_pins_allow_only_built_in_checks_and_cannot_authorize_a_full_run_or_snapshot()
+    {
+        Put(SpecLoader.FileName, """
+            apps: [cask:dropbox, {id: cask:firefox, setup-check: verify-browser}]
+            settings: {macos: {keyboard-repeat-delay-standard: true}}
+            """);
+        var assignment = await MachineAssignment.PlanAsync(_machine, _source);
+        await Assert.ThrowsAsync<InvalidDataException>(() => ProfileProvisioning.ReviewAsync(_machine, assignment));
+        var checks = await ProfileProvisioning.ReviewForChecksAsync(_machine, assignment, CancellationToken.None);
+        checks.MissingPins.Should().Equal("settings.macos.keyboard-repeat-delay-standard");
+        checks.SimpleCaskName(["dropbox"]).Should().BeNull();
+        var workspace = await checks.LoadAsync(CancellationToken.None);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => workspace.CheckBuiltInsAsync(workspace.Items, CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => workspace.InSourceAsync(_ => Task.FromResult(true)));
+        await Assert.ThrowsAsync<InvalidDataException>(() => ProfileProvisioning.OpenReviewedAsync(_machine, _source, checks.Review));
+        var result = new ItemResult(workspace.Items.First(), ItemState.Ok, "partial");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => workspace.RecordAsync([result], DateTimeOffset.UtcNow));
+        _machine.Calls.Should().BeEmpty();
+        _machine.Files.Should().ContainSingle();
+    }
+
+    [TestMethod]
     public async Task Flat_source_stages_without_shared_outputs_or_assignment_and_maps_runtime_ids()
     {
         const string yaml = """

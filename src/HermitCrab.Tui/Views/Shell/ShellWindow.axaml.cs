@@ -235,10 +235,11 @@ public sealed partial class ShellWindow : Window
 
     private bool _launchPending = true;
 
-    private async Task LoadAsync(string? setupReview = null, string? fixReview = null, ReviewedFixResult? fixResult = null)
+    private async Task LoadAsync(string? setupReview = null, string? fixReview = null,
+        ReviewedFixResult? fixResult = null, bool added = false, IReadOnlyList<string>? attemptedFix = null)
     {
         var launch = _launchPending;
-        var previousStatus = fixReview is null ? null : _shell?.Status;
+        var previousStatus = _shell?.Status;
         _opening?.Cancel();
         // A reload (a mark, an add, a leave-out) keeps the selection on the item it was on, when that's still there.
         var selected = _editedId ?? _shell?.Status.SelectedItem?.Id;
@@ -398,6 +399,26 @@ public sealed partial class ShellWindow : Window
         var actions = new RepoActions(workspace);
         if (status.IsEditingComposition)
         {
+            if (!launch && setupReview is null && fixReview is null && previousStatus is not null && _prefs.LastLoadError is null)
+            {
+                if (added && status.Items.Where(i => previousStatus.Find(i.Id) is null).Take(2).ToArray() is [var newItem])
+                {
+                    selected = newItem.Id;
+                }
+                try
+                {
+                    await status.RestoreCompositionAsync(previousStatus, CancellationToken.None);
+                    if (selected is not null && status.Find(selected) is { Result: null, CheckHint: { } hint })
+                    {
+                        lead = $"{lead} {hint}".TrimStart();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    status.Log.Append($"Checks paused · {ToolText.Clean(ex.Message)}");
+                    lead = $"{lead} Checks paused · {ToolText.Line(ex.Message)}".TrimStart();
+                }
+            }
             PresentComposition(status, actions, selected, lead);
             // Returning from a selected fix (even a cancellation) must not launch a fleet check.
             if (launch)
@@ -412,7 +433,7 @@ public sealed partial class ShellWindow : Window
                 try
                 {
                     await status.OpenCompositionAsync(prefs.CheckOnLaunch, setupReview, opening.Token,
-                        fixResult, fixReview, previousStatus);
+                        fixResult, fixReview, previousStatus, attemptedFix);
                     if (lead is not null)
                     {
                         status.Message = lead;
@@ -836,7 +857,7 @@ public sealed partial class ShellWindow : Window
         {
             _expectSpec |= _shell?.Status.IsEditingComposition == true;
             _afterLoad = message;
-            _ = LoadAsync();
+            _ = LoadAsync(added: true);
             return;
         }
 
@@ -958,8 +979,12 @@ public sealed partial class ShellWindow : Window
         TuiHost.CloneRepo = start?.CloneRepo;
 
         var result = start?.FixResult;
+        // The pane reports a declined prompt in its lead. Only these explicit
+        // no-change returns can keep the selected row without a verified result.
+        var declined = start?.Lead is "Cancelled. Nothing changed." or "Nothing changed.";
         await LoadAsync(request.SetupReview, request.Fix?.Review,
-            result is not null && request.Fix is { Items: [var id], Review: not null } && result.Id == id ? result : null);
+            result is not null && request.Fix is { Items: [var id], Review: not null } && result.Id == id ? result : null,
+            attemptedFix: declined ? null : request.Fix?.Items);
     }
 
     private void Dispatch(KeyPress key)

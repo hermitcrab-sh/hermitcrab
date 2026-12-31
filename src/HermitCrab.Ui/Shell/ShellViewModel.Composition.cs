@@ -111,7 +111,8 @@ public sealed partial class ShellViewModel
             hash is null ? null : "save", hash is null ? null : async () =>
             {
                 await ProfileSettings.AcceptAsync(transport, source, hash);
-                Status.Message = "Saved settings pins. No checks or setup ran.";
+                Status.SetCheckHints([]);
+                Status.Message = "Saved settings pins. No checks or setup ran. Return to Status and press r to review the check.";
             })
         {
             ShowsDetails = true,
@@ -164,9 +165,15 @@ public sealed partial class ShellViewModel
             Status.Message = "Add an item before checking.";
             return;
         }
-        var runtime = await Status.LoadRuntimeAsync(null, ct);
+        var runtime = await Status.LoadRuntimeAsync(null, ct, forChecks: true);
         var active = runtime.Composition!;
+        Status.SetCheckHints(active.MissingPins);
         var selected = Status.MatchingChecks(runtime, items);
+        if (active.MissingPins.Count > 0)
+        {
+            await Status.CheckSafeAsync(runtime, items, selected, false, ct);
+            return;
+        }
         if (selected.Items.Count == 0)
         {
             Status.Message = "No complete matching checks for this selection.";

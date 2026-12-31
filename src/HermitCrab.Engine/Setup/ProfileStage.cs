@@ -1,7 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
 using HermitCrab.Engine.Backends;
+using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Fleet;
+using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Setup;
@@ -11,6 +13,8 @@ internal sealed class ProfileStage(ITransport transport, TargetInfo target, stri
 {
     private readonly Dictionary<string, string> _texts = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _assets = new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly Dictionary<string, string> _dotfileSources = new(StringComparer.Ordinal);
 
     // chezmoi status can evaluate templates anywhere in its source, even with --exclude=scripts.
     // Built-in checks get generated package lists and plain assets only.
@@ -65,6 +69,7 @@ internal sealed class ProfileStage(ITransport transport, TargetInfo target, stri
         if (!relative.StartsWith("fonts/", StringComparison.Ordinal) && !relative.StartsWith(".hermitcrab/", StringComparison.Ordinal))
         {
             await CheckedPathAsync(target.HomeDirectory, destination, ct).ConfigureAwait(false);
+            _dotfileSources.Add(destination, relative);
         }
 
         var digest = await transport.HashFileAsync(path, ct).ConfigureAwait(false)
@@ -84,6 +89,44 @@ internal sealed class ProfileStage(ITransport transport, TargetInfo target, stri
         {
             yield return key;
             yield return value;
+        }
+    }
+
+    internal IEnumerable<string> CheckFiles(ProfileEntry entry, CatalogItem item)
+    {
+        if (item.Item.Apply is { } apply)
+        {
+            yield return _texts[apply];
+        }
+        if (entry.Choice is ProfileComposer.CustomSetting script)
+        {
+            yield return _assets[script.Check];
+            yield return _assets[script.Apply];
+        }
+        if (entry.Kind == ItemKind.Font && item.Native is { } font)
+        {
+            foreach (var path in font.Files)
+            {
+                yield return path;
+                yield return _assets[path];
+            }
+        }
+        if (entry.Kind == ItemKind.Dotfile && item.Native is { } dotfile)
+        {
+            if (HasTemplates)
+            {
+                // chezmoi evaluates the whole source. A template can read any staged file.
+                foreach (var input in Inputs())
+                {
+                    yield return input;
+                }
+            }
+            else
+            {
+                var path = _dotfileSources[dotfile.Id];
+                yield return path;
+                yield return _assets[path];
+            }
         }
     }
 

@@ -4,6 +4,7 @@ using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
+using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Ui.Status;
 
@@ -13,7 +14,11 @@ public sealed partial class StatusViewModel
 {
     internal Func<IReadOnlyList<ItemViewModel>, bool, CancellationToken, Task>? ReviewChecks { get; set; }
 
-    internal async Task<Workspace> LoadRuntimeAsync(string? review, CancellationToken ct)
+    private const string ReviewPins = "Press ] for Spec, then K to review settings pins.";
+    private const string PinHint = ReviewPins + " Return to Status and press r to review the check.";
+    private const string CommandHint = "Press r to review the check command.";
+
+    internal async Task<Workspace> LoadRuntimeAsync(string? review, CancellationToken ct, bool forChecks = false)
     {
         var context = Workspace.Context;
         var source = context.SourceDirectory;
@@ -25,7 +30,14 @@ public sealed partial class StatusViewModel
 
         // Never fall through to legacy native discovery if the source changes between reads.
         var assignment = await MachineAssignment.PlanAsync(context.Transport, source, ct: ct);
-        var active = await ProfileProvisioning.ReviewAsync(context.Transport, assignment, ct);
+        if (!forChecks && review is null && assignment.IsFlat && assignment.Selection.Preview is { } preview &&
+            (await ProfileSettings.MissingPinsAsync(context.Transport, source, preview, context.Target.Os, ct)).Count > 0)
+        {
+            throw new InvalidOperationException($"Settings pins required before applying changes. {ReviewPins}");
+        }
+        var active = forChecks && review is null
+            ? await ProfileProvisioning.ReviewForChecksAsync(context.Transport, assignment, ct)
+            : await ProfileProvisioning.ReviewAsync(context.Transport, assignment, ct);
         var runtime = await active.LoadAsync(ct);
         if (!MatchesPreview(Workspace, runtime) || review is not null && active.Review != review)
         {
@@ -60,6 +72,24 @@ public sealed partial class StatusViewModel
         return new(selected, matches, complete.Count == wanted.Count && selected.Count == runtime.Items.Count);
     }
 
+    internal async Task CheckSafeAsync(Workspace runtime, IReadOnlyList<ItemViewModel> wanted,
+        CheckSelection selection, bool record, CancellationToken ct)
+    {
+        var active = runtime.Composition!;
+        var safe = wanted.Where(item => CompleteMapping(item.Item, selection.ByKey[item.Id]) &&
+            selection.ByKey[item.Id].All(active.CanCheckWithoutReview)).ToList();
+        if (safe.Count != 0)
+        {
+            await RunChecksAsync(runtime, safe, MatchingChecks(runtime, safe),
+                record && safe.Count == wanted.Count && active.MissingPins.Count == 0, ct);
+        }
+        if (safe.Count < wanted.Count)
+        {
+            Message = active.MissingPins.Count > 0 ? PinHint
+                : $"{safe.Count} of {wanted.Count} items checked · R to check all · commands require approval";
+        }
+    }
+
     // FleetState.WithResults replaces the snapshot. A selection (even the only row),
     // an unmapped generated tool or a missing/duplicate result must never truncate it.
     internal static bool CompleteResults(IReadOnlyList<CatalogItem> items, IReadOnlyList<ItemResult> results)
@@ -75,8 +105,115 @@ public sealed partial class StatusViewModel
 
     private DateTimeOffset? _checkedAt;
 
+    // A result belongs to one check, even after r refreshed only a single row. Keep
+    // the inputs needed for comparison, never the reviewed workspace or its token.
+    private sealed record CheckedRow(DateTimeOffset At, TargetInfo Target, IReadOnlySet<string> Disabled,
+        ProfileComposer.Choice? Choice, SpecItem[] Items, string[] Files, bool Ticked);
+
+    private readonly Dictionary<string, CheckedRow> _checkedRows = new(StringComparer.Ordinal);
+
+    private static CheckedRow Inputs(Workspace runtime, string key, List<CatalogItem> matches, DateTimeOffset at)
+    {
+        var active = runtime.Composition!;
+        var entry = active.Assignment.Selection.Preview!.Items.Single(i => i.Key == key);
+        // OS and profile are compared separately. Moving a declaration to another
+        // line does not change the check. Keep every expanded version and default.
+        return new(at, runtime.Context.Target, runtime.Context.DisabledBackends, entry.Choice,
+            [.. matches.Select(m => m.Item with { Location = default, Os = [], Profiles = [] })],
+            [.. active.CheckFiles(entry, matches[0])], runtime.Context.Fleet.IsTicked(key));
+    }
+
+    private void ShowResult(Workspace runtime, List<CatalogItem> matches, ItemResult result, DateTimeOffset at)
+    {
+        _checkedRows[result.Id] = Inputs(runtime, result.Id, matches, at);
+        Apply(result);
+    }
+
+    private static bool SameChoice(ProfileComposer.Choice? before, ProfileComposer.Choice? after) =>
+        before is ProfileComposer.ToolchainChoice a && after is ProfileComposer.ToolchainChoice b
+            ? a.Runtime.Id == b.Runtime.Id && a.Via == b.Via && a.Default == b.Default && a.Versions.SequenceEqual(b.Versions)
+            : before == after;
+
+    private bool SameSource(StatusViewModel previous)
+    {
+        var context = Workspace.Context;
+        var before = previous.Workspace.Context;
+        return previous.IsEditingComposition && context.Transport == before.Transport &&
+            context.SourceDirectory == before.SourceDirectory && context.Target == before.Target &&
+            Profile == previous.Profile && IsFlat == previous.IsFlat;
+    }
+
+    public async Task RestoreCompositionAsync(StatusViewModel previous, CancellationToken ct)
+    {
+        var context = Workspace.Context;
+        if (Workspace.CompositionIsFresh || Items.Count == 0 || !SameSource(previous))
+        {
+            return;
+        }
+
+        if (previous._checkedRows.Count == 0)
+        {
+            // No prior checks (including opt-out). Read only the lock for the hint.
+            if (IsFlat && Items.Any(i => i.Kind == ItemKind.Setting))
+            {
+                SetCheckHints(await ProfileSettings.MissingPinsAsync(context.Transport, context.SourceDirectory,
+                    Preview!, context.Target.Os, ct));
+            }
+            return;
+        }
+
+        var runtime = await LoadRuntimeAsync(null, ct, forChecks: true);
+        ct.ThrowIfCancellationRequested();
+        if (IsChecking || _checkedRows.Count != 0)
+        {
+            return;
+        }
+        SetCheckHints(runtime.Composition!.MissingPins);
+        RestoreRows(previous, runtime, MatchingChecks(runtime, Items));
+    }
+
+    private void RestoreRows(StatusViewModel previous, Workspace runtime, CheckSelection selection,
+        IReadOnlyList<string>? attemptedFix = null)
+    {
+        foreach (var item in Items)
+        {
+            var matches = selection.ByKey[item.Id];
+            if (!CompleteMapping(item.Item, matches) ||
+                attemptedFix is not null && matches.Any(m => attemptedFix.Contains(m.Id)) ||
+                !previous._checkedRows.TryGetValue(item.Id, out var old) ||
+                previous.Find(item.Id) is not { Result: { } result } prior ||
+                !SameChoice(prior.Declaration?.Choice, item.Declaration?.Choice))
+            {
+                continue;
+            }
+            var current = Inputs(runtime, item.Id, matches, old.At);
+            if (current.Target == old.Target && current.Disabled.SetEquals(old.Disabled) &&
+                SameChoice(old.Choice, current.Choice) && current.Items.SequenceEqual(old.Items) &&
+                current.Files.SequenceEqual(old.Files) && current.Ticked == old.Ticked)
+            {
+                _checkedRows[item.Id] = current;
+                Apply(result with { Item = item.Item });
+            }
+        }
+        _checkedAt = _checkedRows.Values.Max(row => (DateTimeOffset?)row.At);
+        OnPropertyChanged(nameof(CheckedAgo));
+    }
+
+    internal void SetCheckHints(IReadOnlyList<string> missingPins)
+    {
+        foreach (var item in Items.Where(i => i.Kind == ItemKind.Setting))
+        {
+            item.CheckHint = missingPins.Count > 0 ? PinHint : CommandHint;
+        }
+        if (SelectedItem is { Kind: ItemKind.Setting } selected)
+        {
+            _ = Detail.ShowAsync(selected);
+        }
+    }
+
     public async Task OpenCompositionAsync(bool check, string? setupReview, CancellationToken ct,
-        ReviewedFixResult? fixResult = null, string? fixReview = null, StatusViewModel? previousStatus = null)
+        ReviewedFixResult? fixResult = null, string? fixReview = null, StatusViewModel? previousStatus = null,
+        IReadOnlyList<string>? attemptedFix = null)
     {
         if (Workspace.CompositionIsFresh || Items.Count == 0)
         {
@@ -88,15 +225,29 @@ public sealed partial class StatusViewModel
         IsChecking = check;
         try
         {
-            var runtime = await LoadRuntimeAsync(setupReview, ct);
+            var runtime = await LoadRuntimeAsync(setupReview, ct, forChecks: true);
             ct.ThrowIfCancellationRequested();
             if (!check && (IsChecking || _checkedAt is not null))
             {
                 return; // An explicit check started while loading the last snapshot.
             }
             var selection = MatchingChecks(runtime, Items);
+            SetCheckHints(runtime.Composition!.MissingPins);
             var fleet = runtime.Context.Fleet;
+            var beforeFix = fixReview is null ? null : previousStatus;
+            if (beforeFix is not null)
+            {
+                if (!SameSource(beforeFix))
+                {
+                    return;
+                }
+                RestoreRows(beforeFix, runtime, selection, attemptedFix);
+            }
+
+            // A partial check can be newer than the saved snapshot. On a pane return
+            // only rows whose inputs still match can take a newer fleet result.
             if (selection.CoversRuntime && fleet.CheckedAt is { } at &&
+                !runtime.Items.Any(i => BackendSwitches.TurnedOff(i, runtime.Context) is not null) &&
                 fleet.Results.Count == runtime.Items.Count && runtime.Items.All(i => fleet.Results.ContainsKey(i.Id)))
             {
                 var previous = runtime.Items.Select(i =>
@@ -106,33 +257,19 @@ public sealed partial class StatusViewModel
                 }).ToLookup(r => r.Item);
                 foreach (var item in Items)
                 {
-                    Apply(AggregateResults(item.Item, selection.ByKey[item.Id], previous));
+                    if (beforeFix is not null && (!_checkedRows.TryGetValue(item.Id, out var row) || row.At >= at))
+                    {
+                        continue;
+                    }
+                    var matches = selection.ByKey[item.Id];
+                    ShowResult(runtime, matches, AggregateResults(item.Item, matches, previous), at);
                 }
-                _checkedAt = at;
+                _checkedAt = _checkedRows.Values.Max(row => (DateTimeOffset?)row.At);
                 OnPropertyChanged(nameof(CheckedAgo));
             }
-            if (fixReview is not null)
+            if (fixReview is not null && fixReview != runtime.Composition!.Review)
             {
-                if (fixReview != runtime.Composition!.Review)
-                {
-                    return;
-                }
-
-                // A partial check lives only in the pane's parent. Prefer it to an older fleet file.
-                if (previousStatus?._checkedAt is { } checkedAt && (_checkedAt is null || checkedAt > _checkedAt) &&
-                    MatchesPreview(previousStatus.Workspace, runtime))
-                {
-                    var rows = previousStatus.Items.ToDictionary(i => i.Id, i => i.Result, StringComparer.Ordinal);
-                    foreach (var item in Items)
-                    {
-                        if (rows.GetValueOrDefault(item.Id) is { } row && CompleteMapping(item.Item, selection.ByKey[item.Id]))
-                        {
-                            Apply(row with { Item = item.Item });
-                        }
-                    }
-                    _checkedAt = checkedAt;
-                    OnPropertyChanged(nameof(CheckedAgo));
-                }
+                return;
             }
 
             // Return only the reviewed row to memory. Its check may require consent to run again.
@@ -141,7 +278,8 @@ public sealed partial class StatusViewModel
                 Items.FirstOrDefault(i => selection.ByKey[i.Id] is [var match] && match.Id == fix.Id &&
                     CompleteMapping(i.Item, selection.ByKey[i.Id])) is { } fixedItem)
             {
-                Apply(new ItemResult(fixedItem.Item, fix.State, $"Checked during fix {Ago(fix.At)}."));
+                ShowResult(runtime, selection.ByKey[fixedItem.Id],
+                    new ItemResult(fixedItem.Item, fix.State, $"Checked during fix {Ago(fix.At)}."), fix.At);
                 _checkedAt = fix.At;
                 OnPropertyChanged(nameof(CheckedAgo));
             }
@@ -150,16 +288,7 @@ public sealed partial class StatusViewModel
                 return;
             }
 
-            var safe = Items.Where(item => CompleteMapping(item.Item, selection.ByKey[item.Id]) &&
-                selection.ByKey[item.Id].All(runtime.Composition!.CanCheckWithoutReview)).ToList();
-            if (safe.Count != 0)
-            {
-                await RunChecksAsync(runtime, safe, MatchingChecks(runtime, safe), safe.Count == Items.Count, ct);
-            }
-            if (safe.Count < Items.Count)
-            {
-                Message = $"{safe.Count} of {Items.Count} items checked · R to check all · commands require approval";
-            }
+            await CheckSafeAsync(runtime, Items, selection, true, ct);
         }
         finally
         {
@@ -224,6 +353,10 @@ public sealed partial class StatusViewModel
             }
 
             ct.ThrowIfCancellationRequested();
+            if (!runtime.Context.DisabledBackends.SetEquals(Workspace.Context.DisabledBackends))
+            {
+                throw new InvalidOperationException("Backend settings changed. Check again.");
+            }
             var at = _clock.GetUtcNow();
             var complete = record && selection.CoversRuntime && CompleteResults(runtime.Items, results);
             if (complete)
@@ -235,7 +368,7 @@ public sealed partial class StatusViewModel
             foreach (var item in checking)
             {
                 var result = AggregateResults(item.Item, selection.ByKey[item.Id], byItem);
-                Apply(result);
+                ShowResult(runtime, selection.ByKey[item.Id], result, at);
                 Log.Append($"{item.Id} · {result.State.Label()} · {result.Summary}");
             }
             if (results.Count > 0)
