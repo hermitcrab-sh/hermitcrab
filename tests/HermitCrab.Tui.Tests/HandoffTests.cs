@@ -285,6 +285,22 @@ public sealed class HandoffTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Previous_checks_reach_the_next_child_once_even_when_the_fix_returns_no_row(bool failedPane)
+    {
+        var checks = new ReviewedChecks("review", DateTimeOffset.UtcNow, [null, ItemState.Missing, ItemState.Ok]);
+        var request = new HandoffRequest(Fix: new("/src", ["firefox"], "review"), PaneDidntStart: failedPane, PreviousChecks: checks);
+        var (_, tui, _, error) = await RunLoopAsync((0, request), (0, null));
+        error.Should().BeEmpty();
+        var env = TuiHost.ChildEnvironment(tui.Starts.Last(), RequestFile);
+        string? Take(string key) => env.Remove(key, out var value) ? value : null;
+        TuiHost.TakePreviousChecks(Take).Should().BeEquivalentTo(checks);
+        TuiHost.TakePreviousChecks(Take).Should().BeNull();
+        (request with { Fix = new("/src", ["firefox"], "different") }).IsOne.Should().BeFalse();
+    }
+
+    [TestMethod]
     public async Task Pane_and_fallback_route_the_exact_setup_and_fix_reviews()
     {
         var setup = new HandoffRequest(SetupSource: "/repo", SetupReview: "setup-hash");

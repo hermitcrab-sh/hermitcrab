@@ -9,6 +9,12 @@ namespace HermitCrab.Ui.Status;
 
 public sealed record ReviewedFixResult(string Review, string Id, ItemState State, DateTimeOffset At);
 
+// The same review fixes the editor keys. Only states in ordinal key order cross a process boundary.
+public sealed record ReviewedChecks(string Review, DateTimeOffset At, ItemState?[] States)
+{
+    internal ItemResult?[]? Details { get; init; }
+}
+
 public sealed partial class StatusViewModel
 {
     internal Func<IReadOnlyList<ItemViewModel>, bool, CancellationToken, Task>? ReviewChecks { get; set; }
@@ -74,9 +80,20 @@ public sealed partial class StatusViewModel
     }
 
     private DateTimeOffset? _checkedAt;
+    private string? _checkedReview;
+
+    public ReviewedChecks? CaptureChecks(string review)
+    {
+        if (_checkedReview != review || _checkedAt is not { } at)
+        {
+            return null;
+        }
+        var rows = Items.OrderBy(i => i.Id, StringComparer.Ordinal).Select(i => i.Result).ToArray();
+        return new(review, at, [.. rows.Select(r => r?.State)]) { Details = rows };
+    }
 
     public async Task OpenCompositionAsync(bool check, string? setupReview, CancellationToken ct,
-        ReviewedFixResult? fixResult = null, string? fixReview = null, StatusViewModel? previousStatus = null)
+        ReviewedFixResult? fixResult = null, string? fixReview = null, ReviewedChecks? previousStatus = null)
     {
         if (Workspace.CompositionIsFresh || Items.Count == 0)
         {
@@ -109,6 +126,7 @@ public sealed partial class StatusViewModel
                     Apply(AggregateResults(item.Item, selection.ByKey[item.Id], previous));
                 }
                 _checkedAt = at;
+                _checkedReview = runtime.Composition!.Review;
                 OnPropertyChanged(nameof(CheckedAgo));
             }
             if (fixReview is not null)
@@ -118,19 +136,21 @@ public sealed partial class StatusViewModel
                     return;
                 }
 
-                // A partial check lives only in the pane's parent. Prefer it to an older fleet file.
-                if (previousStatus?._checkedAt is { } checkedAt && (_checkedAt is null || checkedAt > _checkedAt) &&
-                    MatchesPreview(previousStatus.Workspace, runtime))
+                if (previousStatus is { } prior && prior.Review == fixReview && prior.States.Length == Items.Count &&
+                    (_checkedAt is null || prior.At > _checkedAt))
                 {
-                    var rows = previousStatus.Items.ToDictionary(i => i.Id, i => i.Result, StringComparer.Ordinal);
-                    foreach (var item in Items)
+                    var items = Items.OrderBy(i => i.Id, StringComparer.Ordinal).ToArray();
+                    for (var i = 0; i < items.Length; i++)
                     {
-                        if (rows.GetValueOrDefault(item.Id) is { } row && CompleteMapping(item.Item, selection.ByKey[item.Id]))
+                        var item = items[i];
+                        if (prior.States[i] is { } state && Enum.IsDefined(state) && CompleteMapping(item.Item, selection.ByKey[item.Id]))
                         {
-                            Apply(row with { Item = item.Item });
+                            Apply(prior.Details?[i] is { } row ? row with { Item = item.Item }
+                                : new ItemResult(item.Item, state, $"Last checked {Ago(prior.At)}."));
                         }
                     }
-                    _checkedAt = checkedAt;
+                    _checkedAt = prior.At;
+                    _checkedReview = fixReview;
                     OnPropertyChanged(nameof(CheckedAgo));
                 }
             }
@@ -143,6 +163,7 @@ public sealed partial class StatusViewModel
             {
                 Apply(new ItemResult(fixedItem.Item, fix.State, $"Checked during fix {Ago(fix.At)}."));
                 _checkedAt = fix.At;
+                _checkedReview = fix.Review;
                 OnPropertyChanged(nameof(CheckedAgo));
             }
             if (!check)
@@ -241,6 +262,7 @@ public sealed partial class StatusViewModel
             if (results.Count > 0)
             {
                 _checkedAt = at;
+                _checkedReview = runtime.Composition!.Review;
                 OnPropertyChanged(nameof(CheckedAgo));
             }
             Message = complete

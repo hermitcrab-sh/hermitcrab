@@ -238,7 +238,7 @@ public sealed partial class ShellWindow : Window
     private async Task LoadAsync(string? setupReview = null, string? fixReview = null, ReviewedFixResult? fixResult = null)
     {
         var launch = _launchPending;
-        var previousStatus = fixReview is null ? null : _shell?.Status;
+        var previousStatus = fixReview is null ? null : _shell?.Status.CaptureChecks(fixReview);
         _opening?.Cancel();
         // A reload (a mark, an add, a leave-out) keeps the selection on the item it was on, when that's still there.
         var selected = _editedId ?? _shell?.Status.SelectedItem?.Id;
@@ -402,6 +402,7 @@ public sealed partial class ShellWindow : Window
             // Returning from a selected fix (even a cancellation) must not launch a fleet check.
             if (launch)
             {
+                previousStatus = TuiHost.PreviousChecks;
                 fixReview = TuiHost.FixReview;
                 fixResult = TuiHost.FixResult;
             }
@@ -913,7 +914,8 @@ public sealed partial class ShellWindow : Window
     /// <summary>Close the TUI so the host runs <paramref name="request"/> in the plain terminal and starts the TUI again.</summary>
     internal void HandOver(HandoffRequest request)
     {
-        TuiHost.Request(request with { SessionSource = request.SessionSource ?? _sessionSource });
+        var checks = request.Fix?.Review is { } review ? _shell?.Status.CaptureChecks(review) : null;
+        TuiHost.Request(request with { SessionSource = request.SessionSource ?? _sessionSource, PreviousChecks = checks });
         Close();
     }
 
