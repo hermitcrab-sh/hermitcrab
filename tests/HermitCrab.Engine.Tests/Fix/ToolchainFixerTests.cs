@@ -58,11 +58,31 @@ public sealed class ToolchainFixerTests
     [TestMethod]
     public async Task A_toolchain_drifted_only_by_another_install_is_left_for_a_person()
     {
-        var plan = await new Fixer().PlanAsync([Result(ToolchainInstaller.Fnm, "node", ItemState.Drifted, ItemState.Ok)], Context(Repo(FnmScript)));
+        var node = Result(ToolchainInstaller.Fnm, "node", ItemState.Drifted, ItemState.Ok) with
+        {
+            Summary = "Node.js v24.16.0 is fnm's default, as requested. Drifted due to an extra copy from Homebrew.",
+        };
+        var plan = await new Fixer().PlanAsync([node], Context(Repo(FnmScript)));
 
         plan.Actions.Should().BeEmpty();
         plan.Refused.Should().ContainSingle().Which.Summary.Should().Be(
-            "Can't fix: Its own installer has it as the spec says; what's drifted is the other installs, and HermitCrab never removes one. The detail says how to remove each.");
+            $"Can't fix: {node.Summary} HermitCrab never removes extra copies. Keep both if needed. " +
+            "To clear the warning, check what uses the extra copy before removing it manually.");
+    }
+
+    [TestMethod]
+    [DataRow(ItemState.Missing)]
+    [DataRow(ItemState.Drifted)]
+    public async Task Extra_copies_dont_suppress_a_fix_for_fnm_itself(ItemState state)
+    {
+        var node = Result(ToolchainInstaller.Fnm, "node", state, state) with
+        {
+            Toolchain = new ToolchainFindings(state, [new OtherInstall("mise", "node 22.11.0", "mise uninstall node@22.11.0")]),
+        };
+        var plan = await new Fixer().PlanAsync([node], Context(Repo(FnmScript)));
+
+        plan.Refused.Should().BeEmpty();
+        plan.Actions.Should().ContainSingle().Which.Description.Should().Be("Re-run " + FnmScript);
     }
 
     [TestMethod]

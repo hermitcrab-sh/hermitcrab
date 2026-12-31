@@ -2,12 +2,16 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
 using Avalonia.VisualTree;
+using HermitCrab.Engine.Backends;
+using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Tests;
 using HermitCrab.Tui.Styles;
 using HermitCrab.Tui.Views;
 using HermitCrab.Tui.Views.Board;
 using HermitCrab.Tui.Views.Status;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
+using HermitCrab.Ui.Tests;
 using static HermitCrab.Tui.Tests.Xaml.WideStatusViewTests;
 
 namespace HermitCrab.Tui.Tests.Xaml.Board;
@@ -22,6 +26,33 @@ namespace HermitCrab.Tui.Tests.Xaml.Board;
 public sealed class NarrowStatusViewTests
 {
     private const int Split = 24 - 2 - ScreenLayout.NarrowDetailHeight;
+
+    [TestMethod]
+    public async Task Extra_node_copy_and_safe_next_step_fit_on_two_rows_in_a_short_split()
+    {
+        var node = StatusRig.Catalog(new SpecItem("node-24", ItemKind.Toolchain)
+        {
+            Runtime = "node", Via = ToolchainInstaller.Fnm, Version = "24", Default = true,
+        });
+        var rig = StatusRig.Build(items: [node]);
+        rig.Transport
+            .Expect(c => c.Arguments is ["list"], Results.Ok("* v24.16.0 default\n* system\n"))
+            .Expect(c => c.Arguments is ["list", "--formula", "--versions"], Results.Ok("node 26.12.1\n"))
+            .Expect(_ => true, Results.NotStarted());
+        var result = (await new ToolchainBackend().CheckAsync([node], rig.Workspace.Context)).Single();
+        rig.Backend.Answers[node.Id] = (result.State, result.Summary, result.Detail);
+        rig.Backend.Toolchains[node.Id] = result.Toolchain!;
+        await rig.Status.CheckAsync();
+        var shell = new ShellViewModel(rig.Status, () => { });
+
+        await using var window = await XamlHost.Open(shell, columns: 100, rows: 14);
+        var screen = await window.WaitFor("node-24 ~ drifted");
+        var title = At(screen, "node-24 ~ drifted").Y;
+        screen.Row(title).Trim().Should().Be("node-24 ~ drifted  toolchain · fnm");
+        screen.Row(title + 1).Trim().Should().Be("~ Node.js v24.16.0 is fnm's default, as requested. Drifted due to an extra copy from Homebrew.");
+        screen.Row(title + 2).Trim().Should().Be("Keep both if needed. Run `brew uses --installed node` to check dependencies before removal.");
+        rig.Status.Detail.Facts.Should().Contain(f => f.Key == "remove" && f.Value.StartsWith("brew uninstall node", StringComparison.Ordinal));
+    }
 
     [TestMethod]
     public async Task Narrow_is_the_items_list_over_a_detail_split()

@@ -36,8 +36,12 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
     /// <summary>What fixing the item would do (<c>fix: chezmoi apply → …</c> in the narrow layout), or why it
     /// can't be fixed; null for an item that isn't drifted or missing.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Plan))]
+    [NotifyPropertyChangedFor(nameof(Plan), nameof(NarrowFixPath))]
     private string? _fixPath;
+
+    /// <summary>Manual advice follows the check directly in the split, without labelling it as a fix.</summary>
+    public string? NarrowFixPath => FixPath is null || Item?.Result?.Toolchain is { Installer: ItemState.Ok }
+        ? FixPath : $"fix: {FixPath}";
 
     /// <summary>What fixing the item runs, once worked out; null while it loads, and for an item that isn't drifted or
     /// missing or can't be fixed.</summary>
@@ -114,14 +118,15 @@ public sealed partial class DetailViewModel(Workspace workspace, IUiDispatcher u
             return;
         }
 
-        // A built-in administrator setting has no script: only f's own question sets it.
-        if (MachineSetting.Matches(item.Item.Item, workspace.Context.Target.Os))
+        // Neither manual cleanup nor a built-in administrator setting needs a chezmoi script lookup.
+        if (result.Toolchain is { Installer: ItemState.Ok, Others.Count: > 0 }
+            || MachineSetting.Matches(item.Item.Item, workspace.Context.Target.Os))
         {
             ui.Post(() =>
             {
                 if (!loading.IsCancellationRequested)
                 {
-                    FixPath = AdministratorFixFor(item.Item.Item);
+                    FixPath = result.Toolchain?.ExtraInstallAdvice() ?? AdministratorFixFor(item.Item.Item);
                 }
             });
             return;

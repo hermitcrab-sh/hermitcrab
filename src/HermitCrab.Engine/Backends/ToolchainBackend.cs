@@ -158,7 +158,7 @@ public sealed class ToolchainBackend : IBackend
                 : $"fnm has {V(matching[^1])}, but its default is {V(fnm.Default)}; a fix runs fnm default {wanted}.");
         }
 
-        return new ItemResult(item, ItemState.Ok, $"Installed by fnm: {V(current)}, its default.");
+        return new ItemResult(item, ItemState.Ok, $"{runtime.Name} {V(current)} is fnm's default, as requested.");
     }
 
     // target is where it's checked: an installer whose own tool an administrator installs once, from an MSI
@@ -224,7 +224,10 @@ public sealed class ToolchainBackend : IBackend
                 foreach (var (name, versions) in BrewList.Parse(list.Stdout).Where(p => patterns.Any(pattern => BrewList.Matches(p.Name, pattern))))
                 {
                     found.Add(new("homebrew", new OtherInstall(homebrew.Name, $"{name} {Join(versions)}".Trim(),
-                        homebrew.Remove.Replace("{name}", name, StringComparison.Ordinal))));
+                        homebrew.Remove.Replace("{name}", name, StringComparison.Ordinal))
+                    {
+                        BrewFormula = casks ? null : name,
+                    }));
                 }
             }
         }
@@ -399,9 +402,14 @@ public sealed class ToolchainBackend : IBackend
     {
         var others = found.Where(f => !IsChosen(runtime, chosen, f.Key)).Select(f => f.Install).ToList();
         var state = others.Count > 0 && verdict.State is ItemState.Ok or ItemState.Drifted ? ItemState.Drifted : verdict.State;
-        var summary = others.Count == 0
-            ? verdict.Summary
-            : $"{verdict.Summary} Also installed by {Join(others.Select(o => o.Owner).Distinct())}, which HermitCrab leaves alone: the detail says how to remove {(others.Count == 1 ? "it" : "them")}.";
+        var summary = verdict.Summary;
+        if (others.Count > 0)
+        {
+            var owners = Join(others.Select(o => o.Owner).Distinct());
+            summary += verdict.State != ItemState.Ok ? $" Also installed by {owners}."
+                : others.Count == 1 ? $" Drifted due to an extra copy from {owners}."
+                : $" Drifted due to extra copies from {owners}.";
+        }
 
         var detail = new StringBuilder();
         if (verdict.Detail is { Length: > 0 } own)
