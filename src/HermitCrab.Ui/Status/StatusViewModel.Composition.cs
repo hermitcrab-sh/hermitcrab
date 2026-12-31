@@ -9,6 +9,12 @@ namespace HermitCrab.Ui.Status;
 
 public sealed record ReviewedFixResult(string Review, string Id, ItemState State, DateTimeOffset At);
 
+// The same review fixes the editor keys. Only states in ordinal key order cross a process boundary.
+public sealed record ReviewedChecks(string Review, DateTimeOffset At, ItemState?[] States)
+{
+    internal ItemResult?[]? Details { get; init; }
+}
+
 public sealed partial class StatusViewModel
 {
     internal Func<IReadOnlyList<ItemViewModel>, bool, CancellationToken, Task>? ReviewChecks { get; set; }
@@ -37,7 +43,7 @@ public sealed partial class StatusViewModel
 
     // The setup host reopens the source without the editor's switches. Check the
     // reviewed items before handing over, even when a previous check reported Missing.
-    internal static string? ApplyBlockReason(IReadOnlySet<string> disabled, IEnumerable<CatalogItem> items)
+    public static string? ApplyBlockReason(IReadOnlySet<string> disabled, IEnumerable<CatalogItem> items)
     {
         var blocked = disabled.Contains(BackendSwitches.Chezmoi) ? BackendSwitches.Chezmoi
             : items.Select(BackendSwitches.NameFor).FirstOrDefault(name => name is not null && disabled.Contains(name));
@@ -74,19 +80,32 @@ public sealed partial class StatusViewModel
     }
 
     private DateTimeOffset? _checkedAt;
+    private string? _checkedReview;
 
-    public async Task OpenCompositionAsync(bool check, string? returnedReview, CancellationToken ct,
-        ReviewedFixResult? fixResult = null)
+    public ReviewedChecks? CaptureChecks(string review)
+    {
+        if (_checkedReview != review || _checkedAt is not { } at)
+        {
+            return null;
+        }
+        var rows = Items.OrderBy(i => i.Id, StringComparer.Ordinal).Select(i => i.Result).ToArray();
+        return new(review, at, [.. rows.Select(r => r?.State)]) { Details = rows };
+    }
+
+    public async Task OpenCompositionAsync(bool check, string? setupReview, CancellationToken ct,
+        ReviewedFixResult? fixResult = null, string? fixReview = null, ReviewedChecks? previousStatus = null)
     {
         if (Workspace.CompositionIsFresh || Items.Count == 0)
         {
             return;
         }
 
+        // A stale fix must still load the current snapshot. Setup alone requires its review to open.
+        check = check && fixReview is null;
         IsChecking = check;
         try
         {
-            var runtime = await LoadRuntimeAsync(returnedReview, ct);
+            var runtime = await LoadRuntimeAsync(setupReview, ct);
             ct.ThrowIfCancellationRequested();
             if (!check && (IsChecking || _checkedAt is not null))
             {
@@ -107,8 +126,35 @@ public sealed partial class StatusViewModel
                     Apply(AggregateResults(item.Item, selection.ByKey[item.Id], previous));
                 }
                 _checkedAt = at;
+                _checkedReview = runtime.Composition!.Review;
                 OnPropertyChanged(nameof(CheckedAgo));
             }
+            if (fixReview is not null)
+            {
+                if (fixReview != runtime.Composition!.Review)
+                {
+                    return;
+                }
+
+                if (previousStatus is { } prior && prior.Review == fixReview && prior.States.Length == Items.Count &&
+                    (_checkedAt is null || prior.At > _checkedAt))
+                {
+                    var items = Items.OrderBy(i => i.Id, StringComparer.Ordinal).ToArray();
+                    for (var i = 0; i < items.Length; i++)
+                    {
+                        var item = items[i];
+                        if (prior.States[i] is { } state && Enum.IsDefined(state) && CompleteMapping(item.Item, selection.ByKey[item.Id]))
+                        {
+                            Apply(prior.Details?[i] is { } row ? row with { Item = item.Item }
+                                : new ItemResult(item.Item, state, "Restored from the previous session."));
+                        }
+                    }
+                    _checkedAt = prior.At;
+                    _checkedReview = fixReview;
+                    OnPropertyChanged(nameof(CheckedAgo));
+                }
+            }
+
             // Return only the reviewed row to memory. Its check may require consent to run again.
             if (fixResult is { } fix && fix.Review == runtime.Composition!.Review && Enum.IsDefined(fix.State) &&
                 (_checkedAt is null || fix.At >= _checkedAt) &&
@@ -117,6 +163,7 @@ public sealed partial class StatusViewModel
             {
                 Apply(new ItemResult(fixedItem.Item, fix.State, $"Checked during fix {Ago(fix.At)}."));
                 _checkedAt = fix.At;
+                _checkedReview = fix.Review;
                 OnPropertyChanged(nameof(CheckedAgo));
             }
             if (!check)
@@ -215,6 +262,7 @@ public sealed partial class StatusViewModel
             if (results.Count > 0)
             {
                 _checkedAt = at;
+                _checkedReview = runtime.Composition!.Review;
                 OnPropertyChanged(nameof(CheckedAgo));
             }
             Message = complete

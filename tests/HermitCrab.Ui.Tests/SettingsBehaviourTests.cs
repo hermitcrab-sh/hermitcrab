@@ -79,7 +79,7 @@ public sealed class SettingsBehaviourTests
             var shell = new ShellViewModel(status, () => { })
             {
                 Settings = settings,
-                StartReviewedFix = (ids, _) => { handoffs.Add(ids.Single()); return Task.CompletedTask; },
+                StartReviewedFix = (ids, _, _) => { handoffs.Add(ids.Single()); return Task.CompletedTask; },
                 StartReviewedSetup = _ => { handoffs.Add("setup"); return Task.CompletedTask; },
             };
             var item = status.Find("cli.ripgrep")!;

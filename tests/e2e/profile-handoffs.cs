@@ -354,8 +354,125 @@ try
     }
     expect.Invoke(transport, [(Func<CommandRequest, bool>)(c => c.Interactive || c.Arguments.Contains("bundle")),
         (Func<CommandRequest, CliResult>)Package]);
+    var pane = cli.GetType("HermitCrab.Cli.PaneCommand", true)!.GetMethod("RunAsync")!
+        .CreateDelegate<Func<ITransport, string, string, Task<int>>>();
+    async Task CheckCaskPane(string scenario, string answer, int expectedChecks, int expectedApplies, ItemState? expectedState = null)
+    {
+        var machine = (ITransport)Activator.CreateInstance(fake)!;
+        var root = Directory.CreateDirectory(Path.Combine(source, scenario)).FullName;
+        var spec = Path.Combine(root, SpecLoader.FileName);
+        const string apps = "apps: [cask:firefox, cask:dropbox]\n";
+        var text = scenario == "guarded" ? "apps: [{id: cask:firefox, setup-check: verify-browser}]" : apps;
+        void Save(string content)
+        {
+            File.WriteAllText(spec, content);
+            fake.GetMethod("WithFile")!.Invoke(machine, [spec, content]);
+        }
+        Save(text);
+        var stateFile = FleetFile.PathFor(root, target);
+        var initial = FleetFile.Serialize(new FleetState(FleetFile.NormalizeHost(target.Hostname))
+        {
+            CheckedAt = DateTimeOffset.UtcNow.AddHours(-1),
+            Results = new Dictionary<string, RecordedResult> { ["firefox"] = new(ItemState.Missing), ["dropbox"] = new(ItemState.Ok) },
+        });
+        await machine.WriteFileAsync(stateFile, initial);
+        var profile = await ProfileProvisioning.ReviewAsync(machine, await MachineAssignment.PlanAsync(machine, root));
+        var requestFile = Path.Combine(root, HandoffFile.Name);
+        var resultFile = Path.Combine(root, PaneResultFile.Name);
+        HandoffFile.Write(requestFile, new HandoffRequest(ConfirmedByPerson: true,
+            Fix: new HandoffFix(root, ["firefox"], profile.Review)));
+        void Disable(string backend) =>
+            File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new { status = new { disabledBackends = new[] { backend } } }));
+        var probes = 0;
+        var installs = 0;
+        string? subset = null;
+        CliResult Run(CommandRequest command)
+        {
+            if (command.Arguments is ["bundle", "check", ..])
+            {
+                probes++;
+                if (scenario == "check-failed")
+                {
+                    return CliResult.Failed(CliFailure.ExitCode, "", "Error: unavailable", 1);
+                }
+                return scenario == "present" || installs > 0 && scenario != "still-missing" ? CliResult.Success("")
+                    : CliResult.Failed(CliFailure.ExitCode, "", "→ Cask firefox needs to be installed.", 1);
+            }
+            if (command.Interactive && command.Arguments is [.., "apply"] && probes == 1)
+            {
+                installs++;
+                var files = (IReadOnlyDictionary<string, string>)fake.GetProperty("Files")!.GetValue(machine)!;
+                subset = files[command.Environment!["HERMITCRAB_STAGE_FILE"]];
+                if (scenario is "late-disabled" or "late-disabled-failure")
+                {
+                    Disable("brew");
+                    if (scenario == "late-disabled-failure")
+                    {
+                        return CliResult.Failed(CliFailure.ExitCode, "", "Install failed", 1);
+                    }
+                }
+                return CliResult.Success("");
+            }
+            throw new Exception($"Unexpected package command {command}");
+        }
+        expect.Invoke(machine, [(Func<CommandRequest, bool>)(c => c.Interactive || c.Arguments.Contains("bundle")),
+            (Func<CommandRequest, CliResult>)Run]);
+
+        var originalIn = Console.In;
+        var originalOut = Console.Out;
+        var preferences = File.ReadAllText(path);
+        using var output = new StringWriter();
+        int code;
+        try
+        {
+            Console.SetOut(output);
+            Console.SetIn(new OnAnswer(answer, () =>
+            {
+                if (scenario == "stale")
+                {
+                    Save(apps.Replace("firefox", "browser"));
+                }
+                if (scenario is "disabled" or "brew-disabled")
+                {
+                    Disable(scenario == "disabled" ? "chezmoi" : "brew");
+                }
+            }));
+            code = await pane(machine, requestFile, resultFile);
+        }
+        finally
+        {
+            Console.SetIn(originalIn);
+            Console.SetOut(originalOut);
+            File.WriteAllText(path, preferences);
+        }
+        var result = PaneResultFile.Read(resultFile) ?? throw new Exception("Missing pane result.");
+        var transcript = output.ToString();
+        var simple = scenario is not ("redirected" or "guarded");
+        if ((code == 0) != (expectedState == ItemState.Ok) || probes != expectedChecks || installs != expectedApplies ||
+            expectedApplies == 1 && subset != "cask \"firefox\"\n" || result.FixReview != profile.Review ||
+            result.FixResult?.State != expectedState || result.FixResult is { } row && (row.Id != "firefox" || row.Review != profile.Review) ||
+            await machine.ReadFileAsync(stateFile) != initial ||
+            simple && (transcript.Count(c => c == '?') != 1 || !transcript.Contains("Install Firefox using Homebrew?") ||
+                !transcript.Contains("Install / Enter Cancel [y/N]") || transcript.Contains("dropbox", StringComparison.OrdinalIgnoreCase) ||
+                transcript.Contains("apps.") || transcript.Contains("Flat source")) ||
+            scenario == "guarded" && (!transcript.Contains("verify-browser") || !transcript.Contains("Check only firefox?")) ||
+            scenario == "late-disabled" && !transcript.Contains("The Firefox installer finished. Firefox was not verified.") ||
+            scenario == "late-disabled-failure" && (!transcript.Contains("failed") || !transcript.Contains("Firefox was not verified.")) ||
+            scenario == "success" && result.Lead != "Firefox installed and verified." ||
+            scenario == "redirected" && !transcript.Equals(""))
+        {
+            throw new Exception($"{scenario}: {result}, checks={probes}, installs={installs}, subset={subset}, output={transcript}");
+        }
+        Console.WriteLine($"Cask pane {scenario} passed.");
+    }
+
     if (Console.IsInputRedirected || Console.IsOutputRedirected)
     {
+        await CheckCaskPane("redirected", "y", 0, 0);
+        if (args.Contains("--require-tty"))
+        {
+            throw new Exception("Expected a pseudo-terminal.");
+        }
         var refused = await loop.HandOverAsync(source, request);
         if (ExitCode() == 0 || refused.FixResult is not null || checks != 0 || applies != 0)
         {
@@ -364,6 +481,19 @@ try
         Console.WriteLine("Redirected fix refused. Run in a terminal to exercise check and apply.");
         return;
     }
+
+    await CheckCaskPane("default", "", 0, 0);
+    await CheckCaskPane("cancel", "n", 0, 0);
+    await CheckCaskPane("stale", "y", 0, 0);
+    await CheckCaskPane("disabled", "y", 0, 0);
+    await CheckCaskPane("brew-disabled", "y", 0, 0);
+    await CheckCaskPane("late-disabled", "y", 1, 1);
+    await CheckCaskPane("late-disabled-failure", "y", 1, 1);
+    await CheckCaskPane("guarded", "n", 0, 0);
+    await CheckCaskPane("present", "y", 1, 0, ItemState.Ok);
+    await CheckCaskPane("check-failed", "y", 1, 0, ItemState.CheckFailed);
+    await CheckCaskPane("still-missing", "y", 2, 1, ItemState.Missing);
+    await CheckCaskPane("success", "y", 2, 1, ItemState.Ok);
 
     var before = DateTimeOffset.UtcNow;
     var input = Console.In;
@@ -395,18 +525,41 @@ try
     var returned = takeResult(key => env.Remove(key, out var value) ? value : null);
     var editor = await Workspace.LoadForEditingAsync(transport, source, yaml, "personal");
     var status = new StatusViewModel(editor.Workspace!, ImmediateDispatcher.Instance, TimeProvider.System);
-    await status.OpenCompositionAsync(false, null, CancellationToken.None, returned);
+    await status.OpenCompositionAsync(true, null, CancellationToken.None, returned, restart.FixReview);
     if (status.Items.Single().Result?.State != ItemState.Ok || checks != 2 || applies != 1 ||
         await transport.ReadFileAsync(fleet) != snapshot)
     {
         throw new Exception("The restarted Status must show the verified result without replay or a partial fleet write.");
     }
     Console.WriteLine("Reviewed fix returned the verified state through the child environment to Status.");
+
+    var changed = yaml + "\n# edited while the terminal was open";
+    File.WriteAllText(Path.Combine(source, SpecLoader.FileName), changed);
+    await transport.WriteFileAsync(source + "/" + SpecLoader.FileName, changed);
+    ProfileGeneration.Write(ProfileGeneration.Plan(source, changed, "personal", target.Os));
+    var changedEditor = await Workspace.LoadForEditingAsync(transport, source, changed, "personal");
+    var reopened = new StatusViewModel(changedEditor.Workspace!, ImmediateDispatcher.Instance, TimeProvider.System);
+    await reopened.OpenCompositionAsync(true, null, CancellationToken.None, returned, restart.FixReview);
+    if (reopened.Items.Single().Result?.State != ItemState.Missing || checks != 2 || applies != 1 ||
+        await transport.ReadFileAsync(fleet) != snapshot)
+    {
+        throw new Exception("A stale restart must restore the snapshot without applying the old row or replaying checks.");
+    }
+    Console.WriteLine("Stale reviewed restart restored the fleet snapshot.");
 }
 finally
 {
     Environment.SetEnvironmentVariable("HERMITCRAB_PREFS_DIR", prefs);
     Directory.Delete(source, true);
+}
+
+sealed class OnAnswer(string answer, Action beforeAnswer) : StringReader(answer + "\n")
+{
+    public override string? ReadLine()
+    {
+        beforeAnswer();
+        return base.ReadLine();
+    }
 }
 
 sealed class Prompt(bool answer) : ISetupHost

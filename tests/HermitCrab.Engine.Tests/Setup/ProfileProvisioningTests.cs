@@ -122,6 +122,31 @@ public sealed class ProfileProvisioningTests
     }
 
     [TestMethod]
+    public async Task Only_a_single_plain_flat_cask_gets_the_install_offer()
+    {
+        Put(SpecLoader.FileName, """
+            apps:
+              - cask:firefox
+              - cask:dropbox
+              - {id: cask:slack, stage: 2}
+              - {id: cask:browser, setup-check: verify-browser, setup-launch: start-browser}
+              - cask:owner/tap/editor
+              - cask:visual-studio-code
+            cli: [git]
+            """);
+        var profile = await ProfileProvisioning.ReviewAsync(_machine, await MachineAssignment.PlanAsync(_machine, _source));
+        profile.SimpleCaskName(["firefox"]).Should().Be("Firefox");
+        profile.SimpleCaskName(["dropbox"]).Should().Be("Dropbox");
+        profile.SimpleCaskName(["visual-studio-code"]).Should().Be("Visual Studio Code");
+        profile.SimpleCaskName(["firefox", "dropbox"]).Should().BeNull();
+        foreach (var id in new[] { "slack", "browser", "owner/tap/editor", "git", "unknown" })
+        {
+            profile.SimpleCaskName([id]).Should().BeNull();
+        }
+        _machine.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
     public async Task Fix_handoff_accepts_exactly_one_complete_declaration_from_the_reviewed_source()
     {
         const string yaml = """

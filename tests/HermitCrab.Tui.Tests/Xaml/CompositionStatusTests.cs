@@ -251,6 +251,173 @@ public sealed class CompositionStatusTests
     }
 
     [TestMethod]
+    [DataRow("cancel")]
+    [DataRow("success")]
+    [DataRow("older")]
+    [DataRow("newer")]
+    [DataRow("changed")]
+    public async Task Plain_terminal_fixes_keep_only_current_checks_across_restart(string outcome)
+    {
+        const string yaml = "apps: [cask:firefox, {id: cask:dropbox, setup-check: verify-dropbox}, cask:slack]";
+        Save(yaml);
+        void SaveFleet(DateTimeOffset at) =>
+            _machine.WithFile(Fleet, FleetFile.Serialize(new FleetState(FleetFile.NormalizeHost(_machine.Target.Hostname))
+            {
+                CheckedAt = at,
+                Results = new Dictionary<string, RecordedResult>
+                {
+                    ["firefox"] = new(ItemState.Ok), ["dropbox"] = new(ItemState.Ok), ["slack"] = new(ItemState.Missing),
+                },
+            }));
+        if (outcome == "older")
+        {
+            SaveFleet(DateTimeOffset.UtcNow.AddDays(-3));
+        }
+        _machine.Expect("brew", ["bundle", "check"], Results.Fail("→ Cask firefox needs to be installed."));
+        HandoffRequest request;
+        await using (var window = await XamlHost.Open(() => Open(true), 150, 34))
+        {
+            await window.WaitFor("2 of 3 items checked");
+            var shell = (ShellWindow)window.Window;
+            await XamlHost.Ui(() =>
+            {
+                var status = shell.Shell!.Status;
+                if (outcome == "older")
+                {
+                    status.Find("apps.cask:dropbox")!.Result!.Summary.Should().Be("Last checked 3d ago.");
+                }
+                status.Select(status.Find("apps.cask:firefox")!);
+                shell.Work.PaneTurnedOff = () => true;
+            });
+            await KeyPress('f');
+            request = (await XamlHost.Ui(() => TuiHost.Requested))!;
+        }
+
+        request.Fix!.Source.Should().Be(_source);
+        var review = request.Fix.Review!;
+        var checks = request.PreviousChecks!;
+        checks.Review.Should().Be(review);
+        if (outcome != "older")
+        {
+            _machine.Files.Should().NotContainKey(Fleet);
+        }
+        if (outcome is "newer" or "changed")
+        {
+            SaveFleet(checks.At.AddHours(outcome == "newer" ? 1 : -1));
+        }
+        var snapshot = _machine.Files.GetValueOrDefault(Fleet);
+        var current = outcome == "changed" ? yaml + "\n# edited" : yaml;
+        Save(current);
+        var verified = outcome == "success" ? new ReviewedFixResult(review, "firefox", ItemState.Ok, checks.At.AddSeconds(1)) : null;
+        var start = new TuiStart(_source, FixResult: verified, FixReview: review, PreviousChecks: checks);
+        var env = TuiHost.ChildEnvironment(start, "request");
+        var expected = env.Keys.ToArray();
+        var reads = new List<string>();
+        string? Take(string key)
+        {
+            reads.Add(key);
+            return env.Remove(key, out var value) && value.Length > 0 ? value : null;
+        }
+
+        await using var child = await XamlHost.Open(() =>
+            TuiHost.RunChild(_source, TuiHost.TakeDiscovery(Take), Take, () => Open(true)), 150, 34);
+        try
+        {
+            reads.Should().BeEquivalentTo(expected, "each child variable must be consumed exactly once");
+            env.Should().BeEmpty();
+            await child.WaitFor(verified is null ? "Missing (1)" : "Ok (2)");
+            await XamlHost.Ui(() =>
+            {
+                var reopened = ((ShellWindow)child.Window).Shell!.Status;
+                var useFleet = outcome is "newer" or "changed";
+                reopened.Find("apps.cask:firefox")!.Result!.State.Should().Be(useFleet || verified is not null ? ItemState.Ok : ItemState.Missing);
+                reopened.Find("apps.cask:slack")!.Result!.State.Should().Be(useFleet ? ItemState.Missing : ItemState.Ok);
+                var dropbox = reopened.Find("apps.cask:dropbox")!.Result;
+                (dropbox?.State).Should().Be(snapshot is null ? null : ItemState.Ok);
+                if (outcome == "older")
+                {
+                    dropbox!.Summary.Should().Be("Restored from the previous session.");
+                }
+            });
+        }
+        finally
+        {
+            // The headless windows share a process. Clear child state before releasing the window.
+            await XamlHost.Ui(() => TuiHost.RunChild(null, null, _ => null, () => 0));
+        }
+        _machine.Calls.Should().ContainSingle(c => c.Arguments.Contains("bundle"));
+        _machine.Files.GetValueOrDefault(Fleet).Should().Be(snapshot);
+    }
+
+    [TestMethod]
+    [DataRow(false, "full")]
+    [DataRow(true, "full")]
+    [DataRow(false, "none")]
+    [DataRow(true, "none")]
+    [DataRow(true, "older")]
+    [Timeout(20_000, CooperativeCancellation = true)]
+    public async Task Missing_firefox_goes_straight_to_the_pane_and_never_replays_launch_checks(bool cancel, string snapshotKind)
+    {
+        Save(snapshotKind == "full" ? Apps :
+            "apps: [cask:dropbox, cask:firefox, {id: cask:slack, setup-check: verify-slack}]");
+        if (snapshotKind == "older")
+        {
+            _machine.WithFile(Fleet, FleetFile.Serialize(new FleetState(FleetFile.NormalizeHost(_machine.Target.Hostname))
+            {
+                CheckedAt = DateTimeOffset.UtcNow.AddHours(-2),
+                Results = new Dictionary<string, RecordedResult>
+                {
+                    ["firefox"] = new(ItemState.Ok), ["dropbox"] = new(ItemState.Missing), ["slack"] = new(ItemState.Ok),
+                },
+            }));
+        }
+        _machine.Expect("brew", ["bundle", "check"], Results.Fail("→ Cask firefox needs to be installed."));
+        await using var window = await XamlHost.Open(() => Open(true), 150, 34);
+        await window.WaitFor(snapshotKind == "full" ? "Fleet snapshot up to date" : "2 of 3 items checked");
+        var snapshot = _machine.Files.GetValueOrDefault(Fleet);
+        var shell = (ShellWindow)window.Window;
+        var status = shell.Shell!.Status;
+        HandoffFix? sent = null;
+        var lead = cancel ? "Cancelled. Nothing changed." : "Firefox installed and verified.";
+        await XamlHost.Ui(() =>
+        {
+            status.Find("apps.cask:dropbox")!.Result!.State.Should().Be(ItemState.Ok);
+            var firefox = status.Find("apps.cask:firefox")!;
+            firefox.Result!.State.Should().Be(ItemState.Missing);
+            status.Select(firefox);
+            shell.Work.PaneTurnedOff = () => false;
+            shell.Work.Command = (path, result) =>
+            {
+                sent = HandoffFile.Take(path).Request!.Fix!;
+                var verified = cancel ? null : new ReviewedFixResult(sent.Review!, "firefox", ItemState.Ok, DateTimeOffset.UtcNow);
+                PaneResultFile.Write(result, new TuiStart(_source, lead, FixResult: verified));
+                return ("/bin/sh", ["-c", cancel ? "exit 1" : "exit 0"]);
+            };
+        });
+        await KeyPress('f');
+        var screen = await window.WaitFor(cancel ? "exited 1" : "exited 0");
+        screen.Find("Install Firefox").Should().NotBeNull(screen.Dump());
+        sent!.Source.Should().Be(_source);
+        sent.Items.Should().Equal("firefox");
+        sent.Review.Should().NotBeNullOrEmpty();
+        await XamlHost.Ui(() => window.Console.Press(Key.Escape));
+        await window.WaitFor(lead);
+        await window.WaitFor(cancel ? "Missing (1)" : "Ok (2)");
+        await XamlHost.Ui(() =>
+        {
+            var returned = shell.Shell!.Status;
+            returned.Find("apps.cask:firefox")!.Result!.State.Should().Be(cancel ? ItemState.Missing : ItemState.Ok);
+            returned.Find("apps.cask:dropbox")!.Result!.State.Should().Be(ItemState.Ok);
+            if (snapshotKind != "full")
+            {
+                (returned.Find("apps.cask:slack")!.Result?.State).Should().Be(snapshotKind == "older" ? ItemState.Ok : null);
+            }
+        });
+        _machine.Calls.Should().ContainSingle(c => c.Arguments.Contains("bundle"));
+        _machine.Files.GetValueOrDefault(Fleet).Should().Be(snapshot);
+    }
+
+    [TestMethod]
     [DataRow(false, false)]
     [DataRow(true, false)]
     [DataRow(true, true)]
@@ -279,8 +446,11 @@ public sealed class CompositionStatusTests
             };
         });
         await KeyPress('f');
-        await window.WaitFor("Fix apps.cask:dropbox?");
-        await KeyPress('y');
+        if (guarded)
+        {
+            await window.WaitFor("Fix apps.cask:dropbox?");
+            await KeyPress('y');
+        }
         await window.WaitFor("exited 0");
         await XamlHost.Ui(() => window.Console.Press(Key.Escape));
         await window.WaitFor("Returned from fix.");
@@ -328,8 +498,7 @@ public sealed class CompositionStatusTests
         if (outcome == "fix")
         {
             await KeyPress('f');
-            await window.WaitFor("Fix apps.cask:dropbox?");
-            await KeyPress('y');
+            await window.WaitFor("Install Dropbox");
         }
         else
         {

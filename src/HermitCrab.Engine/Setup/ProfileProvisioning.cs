@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using HermitCrab.Engine.Backends;
@@ -48,6 +49,24 @@ public sealed class ProfileProvisioning
             ItemKind.Dotfile => !_stage.HasTemplates,
             _ => false,
         };
+
+    // The pane derives the same offer again from the reopened source. A handoff never carries consent.
+    public string? SimpleCaskName(IReadOnlyList<string> ids)
+    {
+        if (!IsFlat || _target.Os != TargetOs.MacOS || ids is not [var id] || string.IsNullOrEmpty(id) || id.Contains('/') ||
+            _catalog.Items.Where(i => i.Id == id).ToArray() is not [var item] || item is not
+            {
+                Kind: ItemKind.Package, Native: { Subtype: "cask" } native,
+                Item: { Backend: PackageBackend.Brew, Stage: null, Apply: null, Recipe: null, SetupWait: false },
+                SetupLaunch: null,
+            } || native.Id != id || !CanCheckWithoutReview(item) ||
+            _catalog.Items.Any(i => i.Native?.Id.EndsWith("/" + id, StringComparison.OrdinalIgnoreCase) == true))
+        {
+            return null;
+        }
+
+        return CultureInfo.InvariantCulture.TextInfo.ToTitleCase(id.Replace('-', ' '));
+    }
 
     internal async Task<IReadOnlyList<ItemResult>> CheckBuiltInsAsync(Checker checker, CheckContext context,
         IReadOnlyList<CatalogItem> items, CancellationToken ct)

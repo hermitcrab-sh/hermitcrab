@@ -235,9 +235,10 @@ public sealed partial class ShellWindow : Window
 
     private bool _launchPending = true;
 
-    private async Task LoadAsync(string? returnedReview = null, ReviewedFixResult? fixResult = null)
+    private async Task LoadAsync(string? setupReview = null, string? fixReview = null, ReviewedFixResult? fixResult = null)
     {
         var launch = _launchPending;
+        var previousStatus = fixReview is null ? null : _shell?.Status.CaptureChecks(fixReview);
         _opening?.Cancel();
         // A reload (a mark, an add, a leave-out) keeps the selection on the item it was on, when that's still there.
         var selected = _editedId ?? _shell?.Status.SelectedItem?.Id;
@@ -398,14 +399,21 @@ public sealed partial class ShellWindow : Window
         if (status.IsEditingComposition)
         {
             PresentComposition(status, actions, selected, lead);
-            if ((launch || returnedReview is not null) && _prefs.LastLoadError is null)
+            // Returning from a selected fix (even a cancellation) must not launch a fleet check.
+            if (launch)
+            {
+                previousStatus = TuiHost.PreviousChecks;
+                fixReview = TuiHost.FixReview;
+                fixResult = TuiHost.FixResult;
+            }
+            if ((launch || fixReview is not null || setupReview is not null) && _prefs.LastLoadError is null)
             {
                 using var opening = new CancellationTokenSource();
                 _opening = opening;
                 try
                 {
-                    await status.OpenCompositionAsync(prefs.CheckOnLaunch, returnedReview, opening.Token,
-                        launch ? TuiHost.FixResult : fixResult);
+                    await status.OpenCompositionAsync(prefs.CheckOnLaunch, setupReview, opening.Token,
+                        fixResult, fixReview, previousStatus);
                     if (lead is not null)
                     {
                         status.Message = lead;
@@ -906,7 +914,8 @@ public sealed partial class ShellWindow : Window
     /// <summary>Close the TUI so the host runs <paramref name="request"/> in the plain terminal and starts the TUI again.</summary>
     internal void HandOver(HandoffRequest request)
     {
-        TuiHost.Request(request with { SessionSource = request.SessionSource ?? _sessionSource });
+        var checks = request.Fix?.Review is { } review ? _shell?.Status.CaptureChecks(review) : null;
+        TuiHost.Request(request with { SessionSource = request.SessionSource ?? _sessionSource, PreviousChecks = checks });
         Close();
     }
 
@@ -951,7 +960,7 @@ public sealed partial class ShellWindow : Window
         TuiHost.CloneRepo = start?.CloneRepo;
 
         var result = start?.FixResult;
-        await LoadAsync(request.SetupReview ?? request.Fix?.Review,
+        await LoadAsync(request.SetupReview, request.Fix?.Review,
             result is not null && request.Fix is { Items: [var id], Review: not null } && result.Id == id ? result : null);
     }
 

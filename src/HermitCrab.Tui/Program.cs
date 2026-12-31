@@ -121,18 +121,28 @@ public static class TuiHost
     internal static string? CloneRepo { get; set; }
 
     /// <summary>Where the host names the file this process, the TUI child, writes its <see cref="HandoffRequest"/> to.
-    /// Set, this process runs the TUI and nothing else (<see cref="RunChild"/>).</summary>
+    /// Set, this process runs the TUI and nothing else (<see cref="RunChild(string, string, SourceDiscovery)"/>).</summary>
     public const string RequestVariable = "HERMITCRAB_TUI_REQUEST";
 
     private const string FixVariable = "HERMITCRAB_REVIEWED_FIX";
+    private const string ChecksVariable = "HERMITCRAB_PREVIOUS_CHECKS";
+    internal static ReviewedChecks? PreviousChecks { get; private set; }
+
+    private const string FixReviewVariable = "HERMITCRAB_FIX_REVIEW";
+    internal static string? FixReview { get; private set; }
     internal static ReviewedFixResult? FixResult { get; private set; }
 
-    internal static ReviewedFixResult? TakeFixResult(Func<string, string?> take)
+    internal static ReviewedFixResult? TakeFixResult(Func<string, string?> take) =>
+        TakeJson(take(FixVariable), HandoffJsonContext.Default.ReviewedFixResult);
+
+    internal static ReviewedChecks? TakePreviousChecks(Func<string, string?> take) =>
+        TakeJson(take(ChecksVariable), HandoffJsonContext.Default.ReviewedChecks);
+
+    private static T? TakeJson<T>(string? json, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type) where T : class
     {
         try
         {
-            return take(FixVariable) is { Length: > 0 } json
-                ? JsonSerializer.Deserialize(json, HandoffJsonContext.Default.ReviewedFixResult) : null;
+            return string.IsNullOrEmpty(json) ? null : JsonSerializer.Deserialize(json, type);
         }
         catch (JsonException)
         {
@@ -163,6 +173,8 @@ public static class TuiHost
             [DirectoryVariable] = discovery?.Directory ?? "",
             [ErrorVariable] = discovery?.Error ?? "",
             [LeadVariable] = start.Lead ?? "",
+            [FixReviewVariable] = start.FixReview ?? "",
+            [ChecksVariable] = start.PreviousChecks is { } checks ? JsonSerializer.Serialize(checks, HandoffJsonContext.Default.ReviewedChecks) : "",
             [FixVariable] = start.FixResult is { } result ? JsonSerializer.Serialize(result, HandoffJsonContext.Default.ReviewedFixResult) : "",
             [OfferRemoveVariable] = start.OfferRemove ?? "",
             [ShowSpecVariable] = start.ShowSpec ?? "",
@@ -177,22 +189,32 @@ public static class TuiHost
     /// Returns the exit code.</summary>
     public static int RunChild(string? source, string requestFile, SourceDiscovery? discovery = null)
     {
-        Discovery = discovery;
-        // Read once and taken out of the environment, so nothing the TUI starts sees them.
-        var lead = Take(LeadVariable);
-        FixResult = TakeFixResult(Take);
-        var offerRemove = Take(OfferRemoveVariable);
-        var openSettings = Take(OpenSettingsVariable) == "1";
-        OpenSave = Take(OpenSaveVariable) == "1";
-        CloneRepo = Take(CloneRepoVariable);
-        Take(RequestVariable);
-        var code = Run(source, lead, offerRemove, openSettings);
+        var code = RunChild(source, discovery, Take, Run);
         if (Requested is { } request)
         {
             HandoffFile.Write(requestFile, request);
         }
 
         return code;
+    }
+
+    // Read once before opening the terminal, so nothing the TUI starts inherits the handoff.
+    internal static T RunChild<T>(string? source, SourceDiscovery? discovery, Func<string, string?> take, Func<T> runTerminal)
+    {
+        Source = source;
+        Discovery = discovery;
+        Lead = take(LeadVariable);
+        FixReview = take(FixReviewVariable);
+        PreviousChecks = TakePreviousChecks(take);
+        FixResult = TakeFixResult(take);
+        var offerRemove = take(OfferRemoveVariable);
+        OfferRemove = string.IsNullOrWhiteSpace(offerRemove) ? null : offerRemove;
+        ShowSpec = take(ShowSpecVariable);
+        OpenSettings = take(OpenSettingsVariable) == "1";
+        OpenSave = take(OpenSaveVariable) == "1";
+        CloneRepo = take(CloneRepoVariable);
+        take(RequestVariable);
+        return runTerminal();
     }
 
     private static string? Take(string name)
@@ -202,22 +224,9 @@ public static class TuiHost
         return string.IsNullOrEmpty(value) ? null : value;
     }
 
-    /// <summary>Run the TUI in this terminal until the user quits. Returns the exit code. Only ever in the TUI child
-    /// (<see cref="RunChild"/>): once Consolonia has run, this process can't hand the terminal to anything else.</summary>
-    /// <param name="offerRemove">The item just uninstalled or undone (<see cref="OfferRemoveVariable"/>), to offer removing from the
-    /// spec; null or empty for none.</param>
-    /// <param name="openSettings">Open on Settings (<see cref="OpenSettingsVariable"/>).</param>
-    internal static int Run(string? source, string? lead = null, string? offerRemove = null, bool openSettings = false)
+    /// <summary>Run the TUI in this terminal until the user quits. Only ever in the TUI child.</summary>
+    internal static int Run()
     {
-        Source = source;
-        Lead = lead;
-        OfferRemove = string.IsNullOrWhiteSpace(offerRemove) ? null : offerRemove;
-        // Read once and taken out of the environment, as the item to offer removing is, so a TUI started from this one
-        // doesn't open the Spec view too.
-        ShowSpec = Environment.GetEnvironmentVariable(ShowSpecVariable) is { Length: > 0 } showSpec ? showSpec : null;
-        Environment.SetEnvironmentVariable(ShowSpecVariable, null);
-        OpenSettings = openSettings;
-
         KeepingContext(() =>
         {
             AppBuilder.Configure<TuiApp>()

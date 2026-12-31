@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using HermitCrab.Engine.Setup;
+using HermitCrab.Ui.Status;
 
 namespace HermitCrab.Tui.Host;
 
@@ -41,11 +42,13 @@ public sealed record HandoffRequest(
     string? ResumeProfile = null,
     string? SetupReview = null,
     string? SessionSource = null,
-    bool PrerequisitesOnly = false)
+    bool PrerequisitesOnly = false,
+    ReviewedChecks? PreviousChecks = null)
 {
     /// <summary>One thing asked for, as the TUI only ever writes.</summary>
     [JsonIgnore]
     internal bool IsOne => (SetupReview is null || SetupSource is not null)
+        && (PreviousChecks is null || PreviousChecks.Review == Fix?.Review)
         && (SessionSource is null || Path.IsPathFullyQualified(SessionSource) && !SessionSource.Any(char.IsControl)
             && !SessionSource.Split('/', '\\').Any(part => part is "." or ".."))
         && (ResumeInitSource is null || OnePasswordSetup) && (ResumeProfile is null || ResumeInitSource is not null)
