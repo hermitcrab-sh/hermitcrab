@@ -205,6 +205,23 @@ public sealed class ToolchainBackendTests
     }
 
     [TestMethod]
+    [DataRow("--cask", "dotnet-sdk")]
+    [DataRow("--formula", "dotnet@10;other")]
+    public async Task A_cask_or_unsafe_formula_gets_general_advice(string kind, string name)
+    {
+        var transport = new FakeTransport()
+            .Expect(c => c.Arguments is ["list", var flag, "--versions"] && flag == kind, Results.Ok($"{name} 10.0.400"))
+            .Expect(c => Runs(c, "/usr/local/share/dotnet/dotnet", "--list-sdks"), Results.Ok(Fixture.Read("toolchains/dotnet-list-sdks-pkg.txt")))
+            .Expect(_ => true, Results.NotStarted());
+        var result = await Check(Toolchain("dotnet", ToolchainInstaller.Official, "10"), transport);
+
+        result.Toolchain!.Installer.Should().Be(ItemState.Ok);
+        result.Toolchain.Others.Should().ContainSingle().Which.What.Should().Be($"{name} 10.0.400");
+        result.Toolchain.ExtraInstallAdvice().Should().Be(
+            "Keep both if needed. To clear the warning, check what uses the extra copy before removing it manually.");
+    }
+
+    [TestMethod]
     public async Task Apples_python3_stub_on_path_isnt_an_install_but_homebrews_pythons_are()
     {
         var result = await Check(Toolchain("python", ToolchainInstaller.Official, "3.14"), RecordedMac());

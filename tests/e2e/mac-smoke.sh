@@ -141,5 +141,68 @@ run status --json
 check "no .chezmoiignore: warned, and HermitCrab's files aren't items" \
   '[[ "$out" == *".chezmoiignore"* && "$out" != *"\"id\": \"Brewfile\""* && "$out" != *"\"id\": \"hermitcrab.yaml\""* ]]'
 
+# Check the extra-copy hint against a separate source. Only these simulated tools see the toolchain queries.
+source_dir="$work/node setup"
+mkdir -p "$source_dir" "$work/bin" "$work/prefs"
+printf '{"status":{"libraryUpdates":false}}\n' > "$work/prefs/preferences.json"
+export HERMITCRAB_PREFS_DIR="$work/prefs"
+cat > "$source_dir/hermitcrab.yaml" <<'YAML'
+items:
+  - id: node-24
+    kind: toolchain
+    runtime: node
+    via: fnm
+    version: "24"
+  - id: login
+    kind: manual
+YAML
+printf 'hermitcrab.yaml\nfleet/**\n' > "$source_dir/.chezmoiignore"
+printf '%s\n' '#!/bin/sh' '[ "$*" = "list" ] && echo "* v24.16.0 default"' > "$work/bin/fnm"
+printf '%s\n' '#!/bin/sh' '[ "$*" = "list --formula --versions" ] && echo "node 26.12.1"' > "$work/bin/brew"
+printf '%s\n' '#!/bin/sh' 'echo "{}"' > "$work/bin/mise"
+printf '%s\n' '#!/bin/sh' 'exit 1' > "$work/bin/pkgutil"
+printf '%s\n' '#!/bin/sh' 'exit 1' > "$work/bin/which"
+chmod +x "$work/bin/"*
+export PATH="$work/bin:$PATH"
+hint='hermitcrab status --json --verbose --source DIR'
+run status --source "$source_dir"
+check "status points to removal steps in the same source" '[ $code -eq 1 ] && [[ "$out" == *"$hint"* && "$out" == *"toolchain.others[].remove"* ]]'
+run fix node-24 --dry-run --source "$source_dir"
+check "fix points to removal steps without removing anything" '[ $code -eq 1 ] && [[ "$out" == *"$hint"* && "$out" == *"never removes extra copies"* ]]'
+run fix login --dry-run --source "$source_dir"
+check "fix ignores copies outside the selection" '[ $code -eq 0 ] && [[ "$out" != *"toolchain.others"* ]]'
+run status --json --source "$source_dir"
+printf '%s' "$out" > "$work/standard.json"
+run status --json --verbose --source "$source_dir"
+printf '%s' "$out" > "$work/verbose.json"
+if python3 - "$work/standard.json" "$work/verbose.json" <<'PYTHON'
+import json, sys
+
+def node(path):
+    with open(path) as report:
+        return next(item for item in json.load(report)["items"] if item["id"] == "node-24")
+
+standard, verbose = map(node, sys.argv[1:])
+assert standard["state"] == "drifted" and "toolchain" not in standard
+assert standard["summary"] == verbose["summary"] and "hermitcrab status" not in standard["summary"]
+other, = verbose["toolchain"]["others"]
+assert other["owner"] == "Homebrew" and other["what"] == "node 26.12.1"
+assert other["remove"].startswith("brew uninstall node,")
+PYTHON
+then
+  echo "ok    verbose status gives removal instructions for each extra copy"
+else
+  echo "FAIL  toolchain JSON"
+  failures=$((failures + 1))
+fi
+
+# With the default source, the hint needs no scope flag and a missing fnm version still has its own remedy.
+mv "$src" "$work/previous"
+mv "$source_dir" "$src"
+printf '%s\n' '#!/bin/sh' '[ "$*" = "list" ] && echo "* v22.11.0 default"' > "$work/bin/fnm"
+run status
+check "missing fnm version keeps its remedy and unscoped hint" \
+  '[ $code -eq 1 ] && [[ "$out" == *"fnm install 24"* && "$out" == *"hermitcrab status --json --verbose"* && "$out" != *"$hint"* ]]'
+
 echo
 if [ $failures -eq 0 ]; then echo "e2e: all checks passed"; else echo "e2e: $failures check(s) failed"; exit 1; fi

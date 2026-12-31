@@ -129,6 +129,7 @@ internal static class FixCommand
         }
 
         var selected = options.All ? results : [.. results.Where(r => options.Ids.Contains(r.Id))];
+        StatusCommand.WriteRemovalHint(selected, options.Source);
         if (workspace.Composition is { } profile)
         {
             var target = workspace.Context.Target;

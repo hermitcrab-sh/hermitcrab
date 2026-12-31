@@ -27,8 +27,7 @@ public sealed class NarrowStatusViewTests
 {
     private const int Split = 24 - 2 - ScreenLayout.NarrowDetailHeight;
 
-    [TestMethod]
-    public async Task Extra_node_copy_and_safe_next_step_fit_on_two_rows_in_a_short_split()
+    internal static async Task<ShellViewModel> WithExtraNodeCopy()
     {
         var node = StatusRig.Catalog(new SpecItem("node-24", ItemKind.Toolchain)
         {
@@ -43,15 +42,20 @@ public sealed class NarrowStatusViewTests
         rig.Backend.Answers[node.Id] = (result.State, result.Summary, result.Detail);
         rig.Backend.Toolchains[node.Id] = result.Toolchain!;
         await rig.Status.CheckAsync();
-        var shell = new ShellViewModel(rig.Status, () => { });
+        return new ShellViewModel(rig.Status, () => { });
+    }
 
+    [TestMethod]
+    public async Task Extra_node_copy_and_safe_next_step_fit_on_two_rows_in_a_short_split()
+    {
+        var shell = await WithExtraNodeCopy();
         await using var window = await XamlHost.Open(shell, columns: 100, rows: 14);
         var screen = await window.WaitFor("node-24 ~ drifted");
         var title = At(screen, "node-24 ~ drifted").Y;
         screen.Row(title).Trim().Should().Be("node-24 ~ drifted  toolchain · fnm");
         screen.Row(title + 1).Trim().Should().Be("~ Node.js v24.16.0 is fnm's default, as requested. Drifted due to an extra copy from Homebrew.");
         screen.Row(title + 2).Trim().Should().Be("Keep both if needed. Before removal, check Homebrew dependencies with brew uses --installed node");
-        rig.Status.Detail.Facts.Should().Contain(f => f.Key == "remove" && f.Value.StartsWith("brew uninstall node", StringComparison.Ordinal));
+        shell.Status.Detail.Facts.Should().Contain(f => f.Key == "remove" && f.Value.StartsWith("brew uninstall node", StringComparison.Ordinal));
     }
 
     [TestMethod]

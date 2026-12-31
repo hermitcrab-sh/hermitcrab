@@ -29,6 +29,22 @@ public sealed class BoardViewTests
     }
 
     [TestMethod]
+    public async Task The_wide_detail_and_board_drawer_show_manual_advice_without_a_fix_label()
+    {
+        var shell = await WithExtraNodeCopy();
+        await using var window = await XamlHost.Open(shell, columns: 156, rows: 90);
+        const string Advice = "Keep both if needed.";
+        var wide = await window.WaitFor(Advice);
+        var detailRow = At(wide, Advice).Y;
+        detailRow.Should().BeLessThan(At(wide, "[5]").Y, "the advice must appear in the detail pane above the plan");
+        wide.Row(detailRow).Should().NotContain("fix:");
+
+        await OpenBoard(window, shell);
+        var board = await window.WaitFor(Advice);
+        Row(board, Advice).Should().NotContain("fix:");
+    }
+
+    [TestMethod]
     public async Task The_board_has_a_list_of_cards_per_state_a_drawer_and_the_ok_count_in_the_header()
     {
         var (shell, _) = await Build();

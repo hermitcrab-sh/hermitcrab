@@ -45,6 +45,7 @@ internal static class StatusCommand
             else
             {
                 WriteText(workspace, results);
+                WriteRemovalHint(results, options.Source);
             }
 
             return results.Any(r => r.State.IsProblem()) ? 1 : 0;
@@ -108,6 +109,16 @@ internal static class StatusCommand
         if (results.Any(r => r.State.IsFixable()))
         {
             Console.WriteLine("Run `hermitcrab fix --all --dry-run` to see what a fix would do.");
+        }
+    }
+
+    internal static void WriteRemovalHint(IReadOnlyList<ItemResult> results, string? source)
+    {
+        if (results.Any(r => r.Toolchain?.Others.Count > 0))
+        {
+            var scope = source is null ? "" : " --source DIR";
+            var directory = source is null ? "" : " Use the same source directory for DIR.";
+            Console.WriteLine($"For manual removal instructions, see toolchain.others[].remove in `hermitcrab status --json --verbose{scope}`.{directory}");
         }
     }
 
