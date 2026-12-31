@@ -51,8 +51,10 @@ public sealed partial class CompositionStatusTests
             await KeyPress('y');
         }
         var box = Dialog(await window.WaitFor(DockTarget), DockTarget, "fix");
+        box.Split('\n')[1].Should().StartWith("│ Check now");
         box.Should().Contain(DockEffect).And.Contain("restart briefly").And.Contain("Only if you confirm")
-            .And.Contain("Checking won't change this setting").And.Contain("terminal asks before making a change")
+            .And.Contain("This reads your current setting without changing it.")
+            .And.Contain("If a change is needed, the terminal asks for your approval.")
             .And.NotContain(TurnOn).And.NotContain("idle")
             .And.Contain("y check now").And.Contain("n cancel (default)").And.Contain("i details").And.Contain("s commands")
             .And.NotContain("defaults").And.NotContain("settings.").And.NotContain("dock-autohide")
@@ -60,8 +62,10 @@ public sealed partial class CompositionStatusTests
         await KeyPress('i');
         var details = await window.WaitFor("i summary");
         var expanded = Dialog(details, DockTarget, "fix-details");
-        expanded.Should().Contain(DockEffect).And.Contain("restart briefly").And.Contain("check that changes nothing")
-            .And.Contain("Already set?").And.Contain("terminal asks first").And.Contain("checks again")
+        expanded.Split('\n')[1].Should().StartWith("│ Check now · no changes");
+        expanded.Should().Contain(DockEffect).And.Contain("restart briefly").And.Contain("Only if you confirm")
+            .And.Contain("The terminal asks for approval only if a change is needed.")
+            .And.Contain("After the change").And.Contain("HermitCrab checks again.")
             .And.Contain("Undo restores the first saved value")
             .And.NotContain("defaults").And.NotContain("chezmoi").And.NotContain("Expected output").And.NotContain("Keyboard");
         var heading = details.Find("Only if you confirm")!.Value;

@@ -33,17 +33,18 @@ public static class SettingFixPrompt
             };
         }
 
-        var step = fix.Direct ? "Checking won't change this setting.\nThe terminal asks before making a change."
+        var step = fix.Direct
+            ? "This reads your current setting without changing it.\nIf a change is needed, the terminal asks for your approval."
             : "The terminal asks before checking and again before applying.";
         if (fix.Administrator)
         {
             step += $"\nChanging this for {MachineSetting.Who(item.Item)} needs administrator approval.";
         }
         var target = SettingDescription(known.Title, " → ");
-        var check = new SettingSection(fix.Direct ? "What happens next" : "Review in the terminal", step);
+        var check = new SettingSection(fix.Direct ? "Check now" : "Review in the terminal", step);
         var first = fix.Direct && !fix.Administrator
-            ? new SettingSection("First, a check that changes nothing",
-                "Already set? You're done. Otherwise the terminal asks first.")
+            ? new SettingSection("Check now · no changes",
+                "The terminal asks for approval only if a change is needed.")
             : check;
         var effect = new SettingSection("Only if you confirm", Effect(known, "\n"));
         var after = "HermitCrab checks again.";
@@ -53,7 +54,7 @@ public static class SettingFixPrompt
         }
         return new Question(target, effect.Text, fix.Direct ? "check now" : "review", next)
         {
-            Setting = new([effect, check], [first, effect, new("After the change", after)], TechnicalReview(fix)),
+            Setting = new([check, effect], [first, effect, new("After the change", after)], TechnicalReview(fix)),
         };
     }
 
