@@ -11,7 +11,7 @@ const repoUrl = "https://github.com/hermitcrab-sh/hermitcrab";
 // Release assets, as the release workflow publishes them on every GitHub release.
 const download = (name) => `${repoUrl}/releases/latest/download/${name}`;
 
-// The same assets on the rolling prerelease tagged `preview`, which each preview build replaces
+// The same assets on the rolling prerelease tagged `preview`, which each rolling build replaces
 // (docs/releasing.md#preview-builds). releases/latest skips it, so the links above never reach it.
 const previewDownload = (name) => `${repoUrl}/releases/download/preview/${name}`;
 
@@ -22,6 +22,9 @@ const assets = [
   { label: "Windows, Arm64", os: "windows", arch: "arm64", name: "hermitcrab-win-arm64.zip" },
 ];
 const checksumsName = "SHA256SUMS";
+const appleSilicon = assets.find((a) => a.os === "macos" && a.arch === "arm64");
+const standaloneTag = "macos-arm64-preview-53021230397";
+const standaloneDownload = (name) => `${repoUrl}/releases/download/${standaloneTag}/${name}`;
 
 export default {
   name: "HermitCrab",
@@ -50,7 +53,12 @@ export default {
   downloads: assets.map((a) => ({ ...a, url: download(a.name) })),
   checksums: { name: checksumsName, url: download(checksumsName) },
 
-  // Preview builds: untested builds from before a release, which the installers fetch with --preview (-Preview on
+  standalonePreview: {
+    download: { name: appleSilicon.name, url: standaloneDownload(appleSilicon.name) },
+    checksums: { name: checksumsName, url: standaloneDownload(checksumsName) },
+  },
+
+  // Rolling previews: untested builds from before a release, which the installers fetch with --preview (-Preview on
   // Windows), here through /preview.sh and /preview.ps1, which run them so. A parameter sets nothing in the window, so
   // the ordinary line installs the release again afterwards.
   preview: {

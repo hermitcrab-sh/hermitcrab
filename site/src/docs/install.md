@@ -53,7 +53,7 @@ irm {{ site.installWindows.scriptUrl }}
 
 ## Download
 
-Each release has an archive for each Mac and each kind of Windows PC, and a checksum file. A Mac's archive holds the
+Each stable release has an archive for each Mac and each kind of Windows PC, and a checksum file. A Mac's archive holds the
 `hermitcrab` binary and its `LICENSE`; a Windows one holds `hermitcrab.exe`, the ConPTY files beside it (`conpty.dll`,
 `x64\OpenConsole.exe` and `arm64\OpenConsole.exe`) and `LICENSE`. These links always point at the newest release:
 
@@ -121,9 +121,23 @@ Expand-Archive hermitcrab-win-x64.zip "$env:LOCALAPPDATA\Programs\HermitCrab"
 
 ## Preview builds
 
-A preview build is HermitCrab as it stands before a release, so a change can be tried on a real machine before it
-ships. It hasn't been released, it isn't tested the way a release is, and it may be broken. Each new preview build
-replaces the last. For everyday use, install the release above.
+Preview builds let you try changes before they ship. They get less testing and may be broken.
+For everyday use, install the release above.
+
+### Standalone preview for Apple silicon
+
+On Macs with Apple silicon only, try the simpler Fix dialog. Press `i` for details or `s` for commands.
+This is a fixed build. The installers below fetch the rolling preview, which changes with each rolling build.
+
+Save [`{{ site.standalonePreview.download.name }}`]({{ site.standalonePreview.download.url }}) and
+[`{{ site.standalonePreview.checksums.name }}`]({{ site.standalonePreview.checksums.url }}) in a new folder.
+In Terminal, run these commands from that folder to verify, unpack and run the preview without replacing your installed copy:
+
+```sh
+shasum -a 256 -c {{ site.standalonePreview.checksums.name }} &&
+  tar -xzf {{ site.standalonePreview.download.name }} &&
+  ./hermitcrab
+```
 
 ### Install a preview
 
@@ -141,7 +155,7 @@ On Windows, in PowerShell:
 
 These run the same installers as above, with the same checksum check, but download from the
 [preview release]({{ site.preview.releaseUrl }}) instead of the latest one. Neither line sets anything that stays,
-so the ordinary install line still installs the release afterwards. When there's no preview build, the installer
+so the ordinary install line still installs the release afterwards. When there's no rolling preview, the installer
 says so and installs nothing.
 
 To see which build you have:
@@ -150,9 +164,11 @@ To see which build you have:
 hermitcrab --version
 ```
 
-A preview build's version ends in `-preview.` and the number of the build.
+A rolling preview's version ends in `-preview.` and the number of the build.
 
 ### Download a preview
+
+These downloads follow the same rolling preview as the installers.
 
 | Platform | Download |
 | --- | --- |
@@ -167,7 +183,7 @@ again.
 
 ### Going back to the release
 
-Run the ordinary [install line](#one-line-install) for your machine. It replaces the preview with the latest
+Run the ordinary [install line](#one-line-install) for your machine. It replaces the installed rolling preview with the latest
 release. If you set `HERMITCRAB_VERSION` in a PowerShell window yourself, clear it there first:
 `$env:HERMITCRAB_VERSION = $null`.
 
