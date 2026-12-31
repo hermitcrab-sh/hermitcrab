@@ -1,0 +1,101 @@
+name: Apple Silicon preview
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-arm64-preview-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      DOTNET_NOLOGO: 'true'
+      DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+      CLI_PROJECT: src/HermitCrab.Cli/HermitCrab.Cli.csproj
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check Apple Silicon and Xcode tools
+        shell: bash
+        run: |
+          [ "$(uname -m)" = arm64 ] || { echo "::error::Expected an Apple Silicon runner"; exit 1; }
+          .github/scripts/check-macos-toolchain.sh
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Build and smoke-test Native AOT
+        shell: bash
+        run: |
+          base="$(dotnet msbuild "$CLI_PROJECT" -getProperty:Version)"
+          version="$(.github/scripts/preview-version.sh "$base" "$GITHUB_RUN_ID")"
+          version="${version%.*}.macos-arm64.$GITHUB_RUN_ID"
+          dotnet publish "$CLI_PROJECT" --configuration Release --runtime osx-arm64 \
+            -p:ContinuousIntegrationBuild=true "-p:Version=$version"
+
+          dir=src/HermitCrab.Cli/bin/Release/net10.0/osx-arm64/publish
+          exe="$dir/hermitcrab"
+          [ "$(lipo -archs "$exe")" = arm64 ] || { echo "::error::Expected arm64 only"; exit 1; }
+          shopt -s dotglob
+          files=("$dir"/*)
+          [ "${#files[@]}" = 1 ] || { echo "::error::Expected only hermitcrab in $dir"; exit 1; }
+          libs="$(otool -L "$exe")"
+          ! grep -qi porta <<<"$libs" || { echo "::error::hermitcrab links a porta library"; exit 1; }
+          out="$("$exe" --version)"
+          echo "$out"
+          [ "$out" = "hermitcrab $version" ] || { echo "::error::Expected hermitcrab $version"; exit 1; }
+          "$exe" info
+
+      - name: Archive and checksum
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/dist"
+          cp src/HermitCrab.Cli/bin/Release/net10.0/osx-arm64/publish/hermitcrab LICENSE "$RUNNER_TEMP/"
+          cd "$RUNNER_TEMP"
+          COPYFILE_DISABLE=1 tar -czf dist/hermitcrab-osx-arm64.tar.gz hermitcrab LICENSE
+          cd dist
+          [ "$(tar -tzf hermitcrab-osx-arm64.tar.gz)" = $'hermitcrab\nLICENSE' ]
+          shasum -a 256 hermitcrab-osx-arm64.tar.gz > SHA256SUMS
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apple-silicon-preview
+          path: ${{ runner.temp }}/dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: apple-silicon-preview
+          path: dist
+
+      - name: Verify checksum and publish prerelease
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd dist
+          shasum -a 256 hermitcrab-osx-arm64.tar.gz | cmp - SHA256SUMS
+          tag="macos-arm64-preview-$GITHUB_RUN_ID"
+          # Create only. An existing tag must never redirect a release to a different commit.
+          gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA"
+          url="$(gh release create "$tag" hermitcrab-osx-arm64.tar.gz SHA256SUMS \
+            --verify-tag --prerelease --latest=false --title "Apple Silicon preview $GITHUB_RUN_ID" \
+            --notes "HermitCrab for Apple Silicon only, built from $GITHUB_SHA.")"
+          echo "[Apple Silicon preview]($url)" >> "$GITHUB_STEP_SUMMARY"

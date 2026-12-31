@@ -28,6 +28,10 @@
 set -uo pipefail
 
 repo_root=$(cd "$(dirname "$0")/../.." && pwd)
+# Opt in on Apple Silicon because this adds a real Native AOT build to the stub tests.
+if [ "${TEST_MACOS_ARM64_PREVIEW:-}" = 1 ]; then
+    "$repo_root/tests/e2e/preview-macos-arm64.sh" || exit 1
+fi
 scripts="$repo_root/.github/scripts"
 failures=0
 pass() { echo "PASS: $*"; }
