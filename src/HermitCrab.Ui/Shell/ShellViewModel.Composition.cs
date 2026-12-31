@@ -1,3 +1,4 @@
+using HermitCrab.Engine;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Spec;
@@ -72,7 +73,9 @@ public sealed partial class ShellViewModel
         });
     }
 
-    private async Task ReviewPinsAsync()
+    private Task ReviewPinsAsync() => ReviewPinsAsync(null);
+
+    private async Task ReviewPinsAsync(Func<Task>? reviewChecks)
     {
         var workspace = Status.Workspace;
         var context = workspace.Context;
@@ -107,22 +110,32 @@ public sealed partial class ShellViewModel
         }
 
         var hash = plan.ReviewHash;
-        Ask(new Question("Review settings pins", hash is null ? "No changes available." : "Save the reviewed lock and ignore rule?",
-            hash is null ? null : "save", hash is null ? null : async () =>
+        async Task SaveAsync()
+        {
+            await ProfileSettings.AcceptAsync(transport, source, hash!);
+            Status.SetCheckHints([]);
+            try
             {
-                await ProfileSettings.AcceptAsync(transport, source, hash);
-                Status.SetCheckHints([]);
-                try
+                if (reviewChecks is not null)
                 {
-                    await Status.ResumeChecksAsync(CancellationToken.None);
-                    Status.Message = "Saved settings pins. No checks or setup ran. Return to Status and press r to review the check.";
+                    Status.Message = "Saved settings pins. Review check commands separately.";
+                    await reviewChecks();
+                    return;
                 }
-                catch (Exception ex)
-                {
-                    Status.Log.Append($"Checks paused · {ToolText.Clean(ex.Message)}");
-                    Status.Message = $"Saved settings pins. Checks paused · {ToolText.Line(ex.Message)}";
-                }
-            })
+                await Status.ResumeChecksAsync(CancellationToken.None);
+                Status.Message = "Saved settings pins. No checks or setup ran. Return to Status and press r to review the check.";
+            }
+            catch (Exception ex)
+            {
+                Status.Log.Append($"Checks paused · {ToolText.Clean(ex.Message)}");
+                Status.Message = $"Saved settings pins. Checks paused · {ToolText.Line(ex.Message)}";
+            }
+        }
+
+        Task AcceptAsync() => reviewChecks is null ? SaveAsync() : Status.WithCheckAsync(SaveAsync);
+
+        Ask(new Question("Review settings pins", hash is null ? "No changes available." : "Save the reviewed lock and ignore rule?",
+            hash is null ? null : "save", hash is null ? null : AcceptAsync)
         {
             ShowsDetails = true,
             Details = [.. details.SelectMany(line => ToolText.Printable(line).Split('\n'))],
@@ -182,20 +195,37 @@ public sealed partial class ShellViewModel
         if (active.MissingPins.Count > 0)
         {
             await Status.CheckSafeAsync(runtime, items, selected, false, ct);
+            if (items.Any(item => item.Kind == ItemKind.Setting))
+            {
+                // The partial runtime omits unpinned rows and blocks even pinned commands.
+                // Rebuild the original selection after saving, without granting permission to run it.
+                await ReviewPinsAsync(async () =>
+                {
+                    var current = await Status.LoadRuntimeAsync(null, ct);
+                    Status.RestoreRows(current);
+                    AskToRunChecks(current, items, Status.MatchingChecks(current, items), all, ct);
+                });
+            }
             return;
         }
+
+        if (selected.Items.Count > 0 && selected.Items.All(active.CanCheckWithoutReview))
+        {
+            await Status.RunChecksAsync(runtime, items, selected, all, ct);
+            return;
+        }
+        AskToRunChecks(runtime, items, selected, all, ct);
+    }
+
+    private void AskToRunChecks(Workspace runtime, IReadOnlyList<ItemViewModel> items,
+        StatusViewModel.CheckSelection selected, bool all, CancellationToken ct)
+    {
         if (selected.Items.Count == 0)
         {
             Status.Message = "No complete matching checks for this selection.";
             return;
         }
-
-        if (selected.Items.All(active.CanCheckWithoutReview))
-        {
-            await Status.RunChecksAsync(runtime, items, selected, all, ct);
-            return;
-        }
-
+        var active = runtime.Composition!;
         var ids = selected.Items.Select(item => item.Id).ToList();
         var record = all && selected.CoversRuntime;
         Ask(new Question("Run check commands or templates?", record
