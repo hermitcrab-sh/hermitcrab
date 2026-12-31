@@ -25,6 +25,8 @@ public sealed partial class AddItemView : UserControl
         InitializeComponent();
         SizeChanged += (_, _) => SizeBox();
         LibraryFrame.Tapped += (_, _) => _form?.Browse();
+        BrowseSetting.Tapped += (_, _) => _form?.Browse();
+        CustomSetting.Tapped += (_, _) => _form?.WriteYourOwn();
 
         // A click puts focus in a field without going through the keys.
         IdBox.GotFocus += (_, _) => Follow(AddItemField.Id);
@@ -50,6 +52,9 @@ public sealed partial class AddItemView : UserControl
     }
 
     internal void ScrollSettingNotes(int lines) => WindowsLibrary.ScrollNotes(lines);
+
+    internal void ScrollSettingDetails(int direction) =>
+        SettingScroll.Offset = new Vector(0, Math.Max(0, SettingScroll.Offset.Y + direction * Math.Max(1, SettingScroll.Viewport.Height - 1)));
 
     internal void ScrollRecipe(int lines) => RecipeScroll.Offset = new Vector(0, Math.Max(0, RecipeScroll.Offset.Y + lines));
 
@@ -133,6 +138,11 @@ public sealed partial class AddItemView : UserControl
             RecipeScroll.Offset = default;
         }
 
+        if (e.PropertyName == nameof(AddItemViewModel.SettingDetails))
+        {
+            SettingScroll.Offset = default;
+        }
+
         if (e.PropertyName == nameof(AddItemViewModel.List))
         {
             Watch(_form?.List);
@@ -166,6 +176,8 @@ public sealed partial class AddItemView : UserControl
         PairLabel.Classes.Set("editing", at == AddItemField.Pair);
         RecipeLabel.Classes.Set("editing", at == AddItemField.Recipe);
         Mark(LibraryLabel, LibraryFrame, at == AddItemField.Library);
+        BrowseSetting.Classes.Set("editing", at == AddItemField.Library);
+        SettingLabel.Classes.Set("editing", at == AddItemField.SettingChoice);
         FolderLabel.Classes.Set("editing", at == AddItemField.Folder);
         Mark(FolderPathLabel, FolderPathFrame, at == AddItemField.FolderPath);
         Mark(FontPathLabel, FontPathFrame, at == AddItemField.FontPath);
