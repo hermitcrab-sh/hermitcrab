@@ -177,10 +177,83 @@ public sealed class CompositionStatusTests
         _machine.Files.GetValueOrDefault(Fleet).Should().Be(fleet);
     }
 
-    private async Task<StatusViewModel> StatusForAsync(string yaml)
+    private async Task<StatusViewModel> StatusForAsync(string yaml, string? profile = null)
     {
-        var editor = await Workspace.LoadForEditingAsync(_machine, _source, yaml);
+        var editor = await Workspace.LoadForEditingAsync(_machine, _source, yaml, profile);
         return new StatusViewModel(editor.Workspace!, ImmediateDispatcher.Instance, TimeProvider.System);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Paused_profile_keeps_checks_hidden_until_pins_and_generated_outputs_are_current(bool outputsReady)
+    {
+        void Generate(string yaml)
+        {
+            var plan = ProfileGeneration.Plan(_source, yaml, "work", _machine.Target.Os);
+            plan.CanWrite.Should().BeTrue(string.Join("\n", plan.Diagnostics));
+            ProfileGeneration.Write(plan);
+            var ignore = Path.Combine(_source, ".chezmoiignore");
+            _machine.WithFile(ignore, File.ReadAllText(ignore));
+        }
+
+        const string original = "profiles: {work: {apps: [cask:dropbox, cask:firefox, cask:slack]}}";
+        const string changed = """
+            profiles:
+              work:
+                apps: [cask:dropbox, cask:firefox, {id: cask:slack, setup-check: verify-slack}]
+                settings: {macos: {keyboard-repeat-delay-standard: true}}
+            """;
+        Save(original);
+        Generate(original);
+        var assignment = await MachineAssignment.PlanAsync(_machine, _source, "work");
+        await MachineAssignment.SaveAsync(_machine, assignment, assignment.Review);
+        _machine.Expect("brew", ["bundle", "check"], Results.Fail("→ Cask firefox needs to be installed."));
+        var before = await StatusForAsync(original, "work");
+        await before.OpenCompositionAsync(true, null, CancellationToken.None);
+        var calls = _machine.Calls;
+        var snapshot = _machine.Files[Fleet];
+        Save(changed);
+        var paused = await StatusForAsync(changed, "work");
+        await Assert.ThrowsAsync<InvalidDataException>(() => paused.RestoreCompositionAsync(before, CancellationToken.None));
+        paused.Items.Should().OnlyContain(i => i.Result == null);
+        paused.Find(Delay)!.Summary.Should().Contain("K to review settings pins");
+        paused.CheckedAgo.Should().Be("never checked");
+
+        _machine.FileWritten = (path, text) =>
+        {
+            if (path == Path.Combine(_source, ProfileSettings.FileName) || path == Path.Combine(_source, ".chezmoiignore"))
+            {
+                File.WriteAllText(path, text);
+            }
+            // Simulate the generated files already being current when the pin review returns.
+            if (outputsReady && path == Path.Combine(_source, ProfileSettings.FileName))
+            {
+                Generate(changed);
+            }
+        };
+        var shell = new ShellViewModel(paused, () => { });
+        await shell.ShowSpecAsync(SpecLoader.FileName);
+        await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('K'));
+        shell.Overlay.Should().Be(Overlay.Question);
+        await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('y'));
+        paused.Message.Should().Contain("Saved settings pins");
+        var after = paused;
+        if (!outputsReady)
+        {
+            paused.Message.Should().Contain("Review generate");
+            paused.Items.Should().OnlyContain(i => i.Result == null);
+            Generate(changed);
+            after = await StatusForAsync(changed, "work");
+            await after.RestoreCompositionAsync(paused, CancellationToken.None);
+        }
+        after.Find("apps.cask:dropbox")!.Result!.State.Should().Be(ItemState.Ok);
+        after.Find("apps.cask:firefox")!.Result!.State.Should().Be(ItemState.Missing);
+        after.Find("apps.cask:slack")!.Result.Should().BeNull();
+        after.Find(Delay)!.Result.Should().BeNull();
+        after.CheckedAgo.Should().StartWith("checked ");
+        _machine.Calls.Should().Equal(calls);
+        _machine.Files[Fleet].Should().Be(snapshot);
     }
 
     [TestMethod]
@@ -285,6 +358,95 @@ public sealed class CompositionStatusTests
         }
         _machine.Calls.Should().Equal(initialCalls, "pin acceptance and the restart must not run more commands");
         _machine.Files.GetValueOrDefault(Fleet).Should().Be(snapshot);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Restart_explains_failure_without_passing_command_output_to_the_child(bool snapshot)
+    {
+        Save(Apps);
+        var status = await StatusForAsync(Apps);
+        ReviewedChecks? checks = null;
+        var shell = new ShellViewModel(status, () => { })
+        {
+            StartReviewedFix = (_, captured, _) => { checks = captured; return Task.CompletedTask; },
+        };
+        var first = true;
+        _machine.Expect("brew", ["bundle", "check"], _ =>
+        {
+            if (!first)
+            {
+                return Results.Fail("→ Cask firefox needs to be installed.");
+            }
+            first = false;
+            return Results.Fail("Error: permission denied for PRIVATE-SUMMARY\nPRIVATE-DETAIL");
+        });
+        var firefox = status.Find("apps.cask:firefox")!;
+        var dropbox = status.Find("apps.cask:dropbox")!;
+        await status.CheckAsync(snapshot ? null : [dropbox]);
+        dropbox.Result!.State.Should().Be(ItemState.CheckFailed);
+        await status.CheckAsync([firefox]);
+        _machine.Files.ContainsKey(Fleet).Should().Be(snapshot);
+        status.Select(firefox);
+        await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('f'));
+        checks.Should().NotBeNull(status.Message);
+        var env = TuiHost.ChildEnvironment(new TuiStart(_source, PreviousChecks: checks), "request");
+        env.Values.Should().OnlyContain(s => !s.Contains("PRIVATE") && !s.Contains("permission denied"));
+        string? Take(string key) => env.Remove(key, out var value) ? value : null;
+        var reopened = await StatusForAsync(Apps);
+        await reopened.OpenCompositionAsync(true, null, CancellationToken.None, fixReview: checks!.Review,
+            previousChecks: TuiHost.TakePreviousChecks(Take));
+        var failed = reopened.Find(dropbox.Id)!.Result!;
+        failed.State.Should().Be(ItemState.CheckFailed);
+        failed.Summary.Should().StartWith("Last checked ").And.Contain("permission denied");
+        failed.Detail.Should().Contain("permission denied").And.Contain("Press r").And.NotContain("PRIVATE");
+        _machine.Calls.Count(c => c.Arguments.Contains("bundle")).Should().Be(2);
+    }
+
+    [TestMethod]
+    public async Task Restart_rejects_a_changed_tick_even_when_the_review_and_other_rows_match()
+    {
+        const string yaml = Apps + "manual: {login: Sign in}";
+        Save(yaml);
+        _machine.Expect("brew", ["bundle", "check"], Results.Fail("→ Cask firefox needs to be installed."));
+        var status = await StatusForAsync(yaml);
+        ReviewedChecks? checks = null;
+        var shell = new ShellViewModel(status, () => { })
+        {
+            StartReviewedFix = (_, captured, _) => { checks = captured; return Task.CompletedTask; },
+        };
+        await status.CheckAsync([.. status.Items]);
+        _machine.Files.Should().NotContainKey(Fleet);
+        status.Select(status.Find("apps.cask:firefox")!);
+        await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('f'));
+        checks!.States.Should().Equal(ItemState.Ok, ItemState.Missing, ItemState.Manual);
+        var ticked = new FleetState(FleetFile.NormalizeHost(_machine.Target.Hostname)).Tick("manual.login", new DateOnly(2026, 1, 1));
+        _machine.WithFile(Fleet, FleetFile.Serialize(ticked));
+        var reopened = await StatusForAsync(yaml);
+        await reopened.OpenCompositionAsync(true, null, CancellationToken.None, fixReview: checks.Review, previousChecks: checks);
+        reopened.Find("manual.login")!.Result.Should().BeNull();
+        reopened.Find("apps.cask:dropbox")!.Result!.State.Should().Be(ItemState.Ok);
+        _machine.Calls.Should().ContainSingle(c => c.Arguments.Contains("bundle"));
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Restart_filters_the_verified_fix_by_backend_even_without_carried_checks(bool disabled)
+    {
+        Save(Apps);
+        var active = await ProfileProvisioning.ReviewAsync(_machine, await MachineAssignment.PlanAsync(_machine, _source));
+        var fix = new ReviewedFixResult(active.Review, "firefox", ItemState.Ok, DateTimeOffset.UtcNow);
+        var reopened = await StatusForAsync(Apps);
+        if (disabled)
+        {
+            await reopened.SetDisabledBackendsAsync(["brew"]);
+        }
+        await reopened.OpenCompositionAsync(true, null, CancellationToken.None, fix, active.Review);
+        (reopened.Find("apps.cask:firefox")!.Result?.State).Should().Be(disabled ? null : ItemState.Ok);
+        _machine.Calls.Should().BeEmpty();
+        _machine.Files.Should().NotContainKey(Fleet);
     }
 
     [TestMethod]
@@ -801,7 +963,7 @@ public sealed class CompositionStatusTests
                 (dropbox?.State).Should().Be(snapshot is null ? null : outcome == "mixed-times" ? ItemState.Missing : ItemState.Ok);
                 if (outcome == "older")
                 {
-                    dropbox!.Summary.Should().Be("Restored from the previous session.");
+                    dropbox!.Summary.Should().Be("Last checked 3d ago.");
                 }
             }
             await XamlHost.Ui(AssertRows);

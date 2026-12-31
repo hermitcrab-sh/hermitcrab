@@ -99,7 +99,37 @@ public static class HandoffFile
 
     /// <summary>Write <paramref name="request"/> to <paramref name="path"/>, which mustn't exist yet: a file or link put
     /// there by anything else is refused rather than written through.</summary>
-    public static void Write(string path, HandoffRequest request) => WriteNew(path, request, HandoffJsonContext.Default.HandoffRequest);
+    public static void Write(string path, HandoffRequest request)
+    {
+        var type = HandoffJsonContext.Default.HandoffRequest;
+        if (request.PreviousChecks is { } checks)
+        {
+            var envelope = JsonSerializer.SerializeToUtf8Bytes(request with { PreviousChecks = null }, type).Length - "null".Length;
+            request = request with { PreviousChecks = LimitChecks(checks, MaxBytes - envelope) };
+        }
+        WriteNew(path, request, type);
+    }
+
+    // Optional diagnostics go first. Never keep states without their individual timestamps
+    // or drop the context guard on the verified fix.
+    internal static ReviewedChecks LimitChecks(ReviewedChecks checks, int budget)
+    {
+        static int Size(ReviewedChecks value) => JsonSerializer.SerializeToUtf8Bytes(value, HandoffJsonContext.Default.ReviewedChecks).Length;
+
+        if (checks.Failures is not null && Size(checks) > budget)
+        {
+            checks = checks with { Failures = null };
+        }
+        if (Size(checks) > budget)
+        {
+            checks = checks with { States = [], RowTimes = null };
+            if (Size(checks) > budget)
+            {
+                throw new InvalidDataException("The reviewed fix is too large to hand over.");
+            }
+        }
+        return checks;
+    }
 
     /// <summary>Write <paramref name="value"/> as JSON to a new file at <paramref name="path"/>, this user's alone (0600 on
     /// Unix): a file or link already there is refused rather than written through. The request's rule, and the result's.</summary>

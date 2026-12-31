@@ -12,12 +12,15 @@ namespace HermitCrab.Ui.Status;
 
 public sealed record ReviewedFixResult(string Review, string Id, ItemState State, DateTimeOffset At);
 
-// The review fixes the editor keys. Only states in ordinal key order and their context cross the boundary.
+// The review fixes the editor keys. Never put command output, diffs or paths in the restart environment.
+public enum CheckFailureReason { NotStarted, TimedOut, Cancelled, PermissionDenied, OnePassword, Incomplete }
+
 public sealed record ReviewedChecks(string Review, DateTimeOffset At, ItemState?[] States)
 {
     public string? Context { get; init; }
     // A single-row refresh changes only that row's date. Most runs share one timestamp.
     public Dictionary<int, DateTimeOffset>? RowTimes { get; init; }
+    public Dictionary<int, CheckFailureReason>? Failures { get; init; }
 }
 
 public sealed partial class StatusViewModel
@@ -129,12 +132,18 @@ public sealed partial class StatusViewModel
         var selection = MatchingChecks(runtime, Items);
         var states = new ItemState?[Items.Count];
         Dictionary<int, DateTimeOffset>? times = null;
+        Dictionary<int, CheckFailureReason>? failures = null;
         var index = 0;
         foreach (var item in Items.OrderBy(i => i.Id, StringComparer.Ordinal))
         {
-            if (item.Result is { } result && CurrentInputs(runtime, item, selection.ByKey[item.Id]) is { } row)
+            if (item.Result is { } result && _checkedRows.TryGetValue(item.Id, out var row) &&
+                MatchesInputs(runtime, item, selection.ByKey[item.Id], row))
             {
                 states[index] = result.State;
+                if (result.State == ItemState.CheckFailed && (row.Failure ?? FailureReason(result)) is { } reason)
+                {
+                    (failures ??= [])[index] = reason;
+                }
                 if (row.At != _checkedAt)
                 {
                     (times ??= [])[index] = row.At;
@@ -146,13 +155,42 @@ public sealed partial class StatusViewModel
         {
             Context = CheckContext(runtime),
             RowTimes = times,
+            Failures = failures,
         };
+    }
+
+    private static CheckFailureReason? FailureReason(ItemResult result) => result switch
+    {
+        { NeedsOnePassword: true } => CheckFailureReason.OnePassword,
+        { Summary: "The check was cancelled." } => CheckFailureReason.Cancelled,
+        { Summary: "No complete set of matching checks for this entry." } => CheckFailureReason.Incomplete,
+        _ when result.Summary.Contains("couldn't start it", StringComparison.Ordinal) => CheckFailureReason.NotStarted,
+        _ when result.Summary.Contains("didn't answer in time", StringComparison.Ordinal) => CheckFailureReason.TimedOut,
+        _ when result.Summary.Contains("permission denied", StringComparison.OrdinalIgnoreCase) ||
+            result.Detail?.Contains("permission denied", StringComparison.OrdinalIgnoreCase) == true => CheckFailureReason.PermissionDenied,
+        _ => null,
+    };
+
+    private static ItemResult ExplainFailure(ItemResult result, CheckFailureReason? reason, CatalogItem match)
+    {
+        var tool = BackendSwitches.NameFor(match) ?? "The check";
+        var why = reason switch
+        {
+            CheckFailureReason.NotStarted => $"{tool} couldn't start. Check that it's installed.",
+            CheckFailureReason.TimedOut => $"{tool} didn't answer in time.",
+            CheckFailureReason.Cancelled => "The check was cancelled.",
+            CheckFailureReason.Incomplete => "No complete set of matching checks for this entry.",
+            CheckFailureReason.OnePassword => "The check needs access to 1Password.",
+            CheckFailureReason.PermissionDenied => $"{tool} reported permission denied.",
+            _ => $"{tool} failed. The previous command output was not saved.",
+        };
+        return result with { Summary = $"{result.Summary} {why}", Detail = $"{why} Press r to retry and see details." };
     }
 
     // A result belongs to one check, even after r refreshed only a single row. Keep
     // the inputs needed for comparison, never the reviewed workspace or its token.
     private sealed record CheckedRow(DateTimeOffset At, TargetInfo Target, IReadOnlySet<string> Disabled,
-        ProfileComposer.Choice? Choice, SpecItem[] Items, string[] Files, bool Ticked);
+        ProfileComposer.Choice? Choice, SpecItem[] Items, string[] Files, bool Ticked, CheckFailureReason? Failure = null);
 
     private readonly Dictionary<string, CheckedRow> _checkedRows = new(StringComparer.Ordinal);
 
@@ -187,6 +225,29 @@ public sealed partial class StatusViewModel
             Profile == previous.Profile && IsFlat == previous.IsFlat;
     }
 
+    // Keep only data across a paused reload. These rows aren't visible or eligible
+    // for a handoff until a fresh runtime validates their effective inputs.
+    private readonly Dictionary<string, (CheckedRow Inputs, ItemResult Result)> _paused = new(StringComparer.Ordinal);
+
+    private void RememberRows(StatusViewModel previous)
+    {
+        foreach (var item in Items)
+        {
+            if (previous.Find(item.Id) is not { } prior || !SameChoice(prior.Declaration?.Choice, item.Declaration?.Choice))
+            {
+                continue;
+            }
+            if (prior.Result is { } result && previous._checkedRows.TryGetValue(item.Id, out var inputs))
+            {
+                _paused[item.Id] = (inputs, result);
+            }
+            else if (previous._paused.TryGetValue(item.Id, out var paused))
+            {
+                _paused[item.Id] = paused;
+            }
+        }
+    }
+
     public async Task RestoreCompositionAsync(StatusViewModel previous, CancellationToken ct)
     {
         var context = Workspace.Context;
@@ -195,54 +256,62 @@ public sealed partial class StatusViewModel
             return;
         }
 
-        if (previous._checkedRows.Count == 0)
+        RememberRows(previous);
+        if ((!IsFlat || _paused.Count == 0) && Items.Any(i => i.Kind == ItemKind.Setting))
         {
-            // No prior checks (including opt-out). Read only the lock for the hint.
-            if (IsFlat && Items.Any(i => i.Kind == ItemKind.Setting))
-            {
-                SetCheckHints(await ProfileSettings.MissingPinsAsync(context.Transport, context.SourceDirectory,
-                    Preview!, context.Target.Os, ct));
-            }
+            SetCheckHints(await ProfileSettings.MissingPinsAsync(context.Transport, context.SourceDirectory,
+                Preview!, context.Target.Os, ct));
+        }
+        await ResumeChecksAsync(ct);
+    }
+
+    internal async Task ResumeChecksAsync(CancellationToken ct)
+    {
+        if (_paused.Count == 0 || IsChecking)
+        {
             return;
         }
-
         var runtime = await LoadRuntimeAsync(null, ct, forChecks: true);
         ct.ThrowIfCancellationRequested();
-        if (IsChecking || _checkedRows.Count != 0)
+        if (IsChecking)
         {
             return;
         }
         SetCheckHints(runtime.Composition!.MissingPins);
-        RestoreRows(previous, runtime, MatchingChecks(runtime, Items));
+        RestoreRows(runtime);
     }
 
-    private CheckedRow? CurrentInputs(Workspace runtime, ItemViewModel item, List<CatalogItem> matches)
+    private static bool MatchesInputs(Workspace runtime, ItemViewModel item, List<CatalogItem> matches, CheckedRow old)
     {
-        if (!_checkedRows.TryGetValue(item.Id, out var old) || !CompleteMapping(item.Item, matches) ||
-            Find(item.Id) is not { } prior || !SameChoice(prior.Declaration?.Choice, item.Declaration?.Choice))
+        if (!CompleteMapping(item.Item, matches))
         {
-            return null;
+            return false;
         }
         var current = Inputs(runtime, item.Id, matches, old.At);
         return current.Target == old.Target && current.Disabled.SetEquals(old.Disabled) &&
             SameChoice(old.Choice, current.Choice) && current.Items.SequenceEqual(old.Items) &&
-            current.Files.SequenceEqual(old.Files) && current.Ticked == old.Ticked ? current : null;
+            current.Files.SequenceEqual(old.Files) && current.Ticked == old.Ticked;
     }
 
-    private void RestoreRows(StatusViewModel previous, Workspace runtime, CheckSelection selection,
-        IReadOnlyList<string>? attemptedFix = null)
+    internal void RestoreRows(Workspace runtime, CheckSelection? selection = null, IReadOnlyList<string>? attemptedFix = null)
     {
+        if (_paused.Count == 0)
+        {
+            return;
+        }
+        selection ??= MatchingChecks(runtime, Items);
         foreach (var item in Items)
         {
             var matches = selection.ByKey[item.Id];
-            if ((attemptedFix is null || !matches.Any(m => attemptedFix.Contains(m.Id))) &&
-                previous.Find(item.Id)?.Result is { } result &&
-                previous.CurrentInputs(runtime, item, matches) is { } current)
+            if (item.Result is null && _paused.TryGetValue(item.Id, out var paused) &&
+                (attemptedFix is null || !matches.Any(m => attemptedFix.Contains(m.Id))) &&
+                MatchesInputs(runtime, item, matches, paused.Inputs))
             {
-                _checkedRows[item.Id] = current;
-                Apply(result with { Item = item.Item });
+                _checkedRows[item.Id] = paused.Inputs;
+                Apply(paused.Result with { Item = item.Item });
             }
         }
+        _paused.Clear();
         _checkedAt = _checkedRows.Values.Max(row => (DateTimeOffset?)row.At);
         OnPropertyChanged(nameof(CheckedAgo));
     }
@@ -289,7 +358,8 @@ public sealed partial class StatusViewModel
                 {
                     return;
                 }
-                RestoreRows(beforeFix, runtime, selection, attemptedFix);
+                RememberRows(beforeFix);
+                RestoreRows(runtime, selection, attemptedFix);
             }
 
             // A partial check can be newer than the saved snapshot. On a pane return
@@ -333,13 +403,23 @@ public sealed partial class StatusViewModel
                         var item = items[i];
                         var matches = selection.ByKey[item.Id];
                         var rowAt = prior.RowTimes?.GetValueOrDefault(i, prior.At) ?? prior.At;
-                        if (prior.States[i] is { } state && Enum.IsDefined(state) && CompleteMapping(item.Item, matches) &&
-                            (!_checkedRows.TryGetValue(item.Id, out var saved) || rowAt >= saved.At) &&
-                            (item.Kind is not (ItemKind.Manual or ItemKind.Wish) || fleet.IsTicked(item.Id) == (state == ItemState.Ok)) &&
-                            (attemptedFix is null || !matches.Any(m => attemptedFix.Contains(m.Id))))
+                        if (prior.States[i] is not { } state || !Enum.IsDefined(state) || !CompleteMapping(item.Item, matches) ||
+                            item.Kind is ItemKind.Manual or ItemKind.Wish && fleet.IsTicked(item.Id) != (state == ItemState.Ok) ||
+                            attemptedFix is not null && matches.Any(m => attemptedFix.Contains(m.Id)))
                         {
-                            ShowResult(runtime, matches,
-                                new ItemResult(item.Item, state, "Restored from the previous session."), rowAt);
+                            continue;
+                        }
+                        if (!_checkedRows.TryGetValue(item.Id, out var saved) || rowAt > saved.At)
+                        {
+                            ShowResult(runtime, matches, new ItemResult(item.Item, state, $"Last checked {Ago(rowAt)}."), rowAt);
+                        }
+                        // Enrich an equal-time failure without replacing the snapshot's state or age.
+                        if (state == ItemState.CheckFailed && item.Result is { State: ItemState.CheckFailed } failed &&
+                            _checkedRows[item.Id].At == rowAt)
+                        {
+                            CheckFailureReason? reason = prior.Failures?.TryGetValue(i, out var failure) == true ? failure : null;
+                            _checkedRows[item.Id] = _checkedRows[item.Id] with { Failure = reason };
+                            Apply(ExplainFailure(failed, reason, matches[0]));
                         }
                     }
                     _checkedAt = _checkedRows.Values.Max(row => (DateTimeOffset?)row.At);

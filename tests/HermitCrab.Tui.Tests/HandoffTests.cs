@@ -69,6 +69,29 @@ public sealed class HandoffTests
     }
 
     [TestMethod]
+    public void Oversized_history_preserves_the_fix_and_context_within_both_handoff_limits()
+    {
+        var checks = new ReviewedChecks("review", DateTimeOffset.UtcNow, new ItemState?[30_000])
+        {
+            Context = "target",
+            Failures = Enumerable.Range(0, 30_000).ToDictionary(i => i, _ => CheckFailureReason.Cancelled),
+        };
+        var request = new HandoffRequest(Fix: new("/src", ["firefox"], "review"), PreviousChecks: checks);
+        HandoffFile.Write(RequestFile, request);
+        new FileInfo(RequestFile).Length.Should().BeLessThanOrEqualTo(HandoffFile.MaxBytes);
+        var read = HandoffFile.Take(RequestFile).Request!;
+        read.Fix.Should().BeEquivalentTo(request.Fix);
+        read.PreviousChecks!.Failures.Should().BeNull();
+        read.PreviousChecks.States.Should().HaveCount(checks.States.Length);
+
+        var env = TuiHost.ChildEnvironment(new TuiStart("/src", PreviousChecks: read.PreviousChecks), RequestFile);
+        var carried = TuiHost.TakePreviousChecks(key => env[key])!;
+        carried.States.Should().BeEmpty();
+        carried.Context.Should().Be(checks.Context);
+        carried.Review.Should().Be(checks.Review);
+    }
+
+    [TestMethod]
     public void The_request_and_its_folder_are_this_user_s_alone()
     {
         if (OperatingSystem.IsWindows())

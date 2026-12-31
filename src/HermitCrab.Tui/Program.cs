@@ -180,7 +180,9 @@ public static class TuiHost
             [LeadVariable] = start.Lead ?? "",
             [FixReviewVariable] = start.FixReview ?? "",
             [UnverifiedVariable] = start.UnverifiedItems is { } items ? JsonSerializer.Serialize(items, HandoffJsonContext.Default.StringArray) : "",
-            [ChecksVariable] = start.PreviousChecks is { } checks ? JsonSerializer.Serialize(checks, HandoffJsonContext.Default.ReviewedChecks) : "",
+            // An individual environment variable has a tighter limit than the private request file.
+            [ChecksVariable] = start.PreviousChecks is { } checks
+                ? JsonSerializer.Serialize(HandoffFile.LimitChecks(checks, 24 * 1024), HandoffJsonContext.Default.ReviewedChecks) : "",
             [FixVariable] = start.FixResult is { } result ? JsonSerializer.Serialize(result, HandoffJsonContext.Default.ReviewedFixResult) : "",
             [OfferRemoveVariable] = start.OfferRemove ?? "",
             [ShowSpecVariable] = start.ShowSpec ?? "",

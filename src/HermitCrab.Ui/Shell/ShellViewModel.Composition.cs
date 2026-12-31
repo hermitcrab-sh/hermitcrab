@@ -112,7 +112,16 @@ public sealed partial class ShellViewModel
             {
                 await ProfileSettings.AcceptAsync(transport, source, hash);
                 Status.SetCheckHints([]);
-                Status.Message = "Saved settings pins. No checks or setup ran. Return to Status and press r to review the check.";
+                try
+                {
+                    await Status.ResumeChecksAsync(CancellationToken.None);
+                    Status.Message = "Saved settings pins. No checks or setup ran. Return to Status and press r to review the check.";
+                }
+                catch (Exception ex)
+                {
+                    Status.Log.Append($"Checks paused · {ToolText.Clean(ex.Message)}");
+                    Status.Message = $"Saved settings pins. Checks paused · {ToolText.Line(ex.Message)}";
+                }
             })
         {
             ShowsDetails = true,
@@ -168,6 +177,7 @@ public sealed partial class ShellViewModel
         var runtime = await Status.LoadRuntimeAsync(null, ct, forChecks: true);
         var active = runtime.Composition!;
         Status.SetCheckHints(active.MissingPins);
+        Status.RestoreRows(runtime);
         var selected = Status.MatchingChecks(runtime, items);
         if (active.MissingPins.Count > 0)
         {
