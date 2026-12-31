@@ -142,8 +142,12 @@ internal static class SettingFixCommand
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
             {
+                if (!outcome.Ok)
+                {
+                    output.WriteLine(ToolText.Clean(outcome.Summary));
+                }
                 var message = outcome.Ok ? "The setting change ran but could not be verified."
-                    : $"The setting change failed and could not be verified. {outcome.Summary}";
+                    : "The setting change failed and could not be verified.";
                 return (ToolText.Line($"{message} {ex.Message}"), false);
             }
             onChecked([after]);

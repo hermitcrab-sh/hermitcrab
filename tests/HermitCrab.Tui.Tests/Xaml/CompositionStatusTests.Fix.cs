@@ -290,7 +290,7 @@ public sealed partial class CompositionStatusTests
             {
                 preferences.DisabledBackends = ["chezmoi"];
             }
-        }, scenario == "failed" ? Results.Fail(diagnostics) : Results.Ok(diagnostics));
+        }, scenario == "failed" ? Results.Fail(new string('x', ToolText.MaxLine) + diagnostics) : Results.Ok(diagnostics));
 
         StatusPreferences ReadStatus()
         {
@@ -307,6 +307,11 @@ public sealed partial class CompositionStatusTests
         result.Fixed.Should().BeFalse();
         result.Lead.Should().Contain(scenario == "failed" ? "failed and could not be verified" : "ran but could not be verified")
             .And.Contain(scenario == "source" ? "changed" : "Turn on chezmoi");
+        if (scenario == "failed")
+        {
+            output.ToString().Should().Contain("chezmoi apply failed").And.NotContain("private");
+            result.Lead.Should().NotContain("chezmoi apply failed");
+        }
         output.ToString().Should().Contain(result.Lead).And.Contain("Press ↵ to go back");
         input.ReadToEnd().Should().BeEmpty();
     }
