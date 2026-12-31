@@ -649,13 +649,20 @@ public sealed class CompositionStatusTests
         var start = new TuiStart(_source, FixResult: verified, FixReview: review, PreviousChecks: checks,
             UnverifiedItems: outcome == "unverified" ? ["firefox"] : null);
         var env = TuiHost.ChildEnvironment(start, "request");
-        await using var child = await XamlHost.Open(() =>
+        var expected = env.Keys.ToArray();
+        var reads = new List<string>();
+        string? Take(string key)
         {
-            TuiHost.TakeFixReturn(key => env.Remove(key, out var value) ? value : null);
-            return Open(true);
-        }, 150, 34);
+            reads.Add(key);
+            return env.Remove(key, out var value) && value.Length > 0 ? value : null;
+        }
+
+        await using var child = await XamlHost.Open(() =>
+            TuiHost.RunChild(_source, TuiHost.TakeDiscovery(Take), Take, () => Open(true)), 150, 34);
         try
         {
+            reads.Should().BeEquivalentTo(expected, "each child variable must be consumed exactly once");
+            env.Should().BeEmpty();
             await child.WaitFor(outcome switch
             {
                 "other-user" => "Unchecked (3)",
@@ -687,7 +694,8 @@ public sealed class CompositionStatusTests
         }
         finally
         {
-            await XamlHost.Ui(() => TuiHost.TakeFixReturn(_ => null));
+            // The headless windows share a process. Clear child state before releasing the window.
+            await XamlHost.Ui(() => TuiHost.RunChild(null, null, _ => null, () => 0));
         }
         _machine.Calls.Should().ContainSingle(c => c.Arguments.Contains("bundle"));
         _machine.Files.GetValueOrDefault(Fleet).Should().Be(snapshot);
