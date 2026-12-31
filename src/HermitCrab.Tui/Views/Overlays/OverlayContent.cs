@@ -21,10 +21,18 @@ public sealed record ConfirmContent(
 public sealed record QuestionContent(Question Question, string What, IReadOnlyList<string> Commands, string? Footer, ICommand Yes, ICommand Both, ICommand No, ICommand More)
 {
     /// <summary>No's button: <c>keep</c> when there's a yes to say no to, else just <c>close</c>.</summary>
-    public string NoLabel => Question.Yes is null ? " close" : " no (default)";
+    public string NoLabel => Question.Setting is not null ? " cancel (default)" : Question.Yes is null ? " close" : " no (default)";
 
     /// <summary>i's button: more, or less once the details are open.</summary>
-    public string MoreLabel => Question.ShowsDetails ? " less" : " more";
+    public string MoreLabel => Question.Setting is not null ? Question.ShowsDetails ? " summary" : " details"
+        : Question.ShowsDetails ? " less" : " more";
+
+    public ICommand? ToggleCommands { get; init; }
+    public string CommandsLabel => Question.ShowsCommands ? " back" : " commands";
+    public bool ShowMore => Question.HasDetails && !Question.ShowsCommands;
+    public bool IsSetting => Question.Setting is not null;
+    public IReadOnlyList<SettingSection> Sections { get; } = Question.Setting is not { } setting ? []
+        : Question.ShowsCommands ? setting.Commands : Question.ShowsDetails ? setting.Details : setting.Summary;
 
     public IReadOnlyList<string> Details { get; } = Question.ShowsDetails ? [.. Question.Review, .. Question.More] : Question.Review;
 }
@@ -124,6 +132,19 @@ public static class OverlayContentBuilder
         }
 
         var widest = Math.Min(question.HasReview ? 96 : QuestionWidth, width - 4);
+        if (question.Setting is not null)
+        {
+            var setting = new QuestionContent(question, "", [], null, shell.AnswerYesCommand, shell.AnswerBothCommand,
+                shell.AnswerNoCommand, shell.ToggleQuestionDetailsCommand) { ToggleCommands = shell.ToggleSettingCommandsCommand };
+            var text = setting.Sections.SelectMany(section => section.Text.Split('\n').Prepend(section.Heading)).ToArray();
+            // Reserve the longer footer even on the commands page, and leave room for the scrollbar.
+            var buttons = $"y {question.Yes}    n{setting.NoLabel}    i{setting.MoreLabel}    s commands    ";
+            var longest = Math.Max(Words.Width(question.Title) + 4, Math.Max(Words.Width(buttons), text.Max(Words.Width)));
+            var columns = Math.Min(Math.Min(question.ShowsCommands ? 96 : QuestionWidth, width - 4), longest + 6);
+            var rows = text.Sum(line => Words.Wrap(line, columns - 6).Count) + setting.Sections.Count - 1;
+            var size = Math.Min(rows + 3, height - 2);
+            return (new Cells((width - columns) / 2, (height - size) / 2, columns, size), setting);
+        }
         // The answers' row: each button is its label padded by a cell each side, with two cells after it.
         var answers = (question.Yes is { } yes ? 2 + yes.Length + 4 : 0) + (question.Both is { } both ? 2 + both.Length + 4 : 0)
             + "n no (default)".Length + 4 + (question.HasDetails ? "i more".Length + 4 : 0);

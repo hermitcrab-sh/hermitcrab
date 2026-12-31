@@ -5,6 +5,11 @@ using HermitCrab.Engine.Setup;
 
 namespace HermitCrab.Ui.Shell;
 
+public sealed record SettingSection(string Heading, string Text);
+
+public sealed record SettingReview(IReadOnlyList<SettingSection> Summary, IReadOnlyList<SettingSection> Details,
+    IReadOnlyList<SettingSection> Commands);
+
 public static class SettingFixPrompt
 {
     internal static Question ForSetting(CatalogItem item, SettingFixReview fix, Func<Task> next)
@@ -17,10 +22,10 @@ public static class SettingFixPrompt
             };
         }
 
-        var commands = ReviewLines([$"Check and verify\n{fix.Check}",
-            fix.Change is null ? "Administrator approval is separate." : $"Change with chezmoi\n{fix.Change}"]);
         if (fix.BuiltIn is not { } known)
         {
+            var commands = ReviewLines([$"Check and verify\n{fix.Check}",
+                fix.Change is null ? "Administrator approval is separate." : $"Change with chezmoi\n{fix.Change}"]);
             return new Question("Review setting commands?", "Custom commands can make other changes. Run only code you trust.",
                 "continue", next)
             {
@@ -28,23 +33,48 @@ public static class SettingFixPrompt
             };
         }
 
-        var step = fix.Direct ? "Check now, then confirm in the terminal before applying."
-            : fix.Administrator ? $"Review the check in the terminal. Changing this for {MachineSetting.Who(item.Item)} needs administrator approval."
+        var step = fix.Direct ? "Checking won't change this setting.\nThe terminal asks before making a change."
             : "The terminal asks before checking and again before applying.";
-        var target = SettingDescription(known.Title, " → ");
-        return new Question(target, Effect(known), fix.Direct ? "check" : "continue", next)
+        if (fix.Administrator)
         {
-            Review = [step],
-            Details = commands,
+            step += $"\nChanging this for {MachineSetting.Who(item.Item)} needs administrator approval.";
+        }
+        var target = SettingDescription(known.Title, " → ");
+        var check = new SettingSection(fix.Direct ? "What happens next" : "Review in the terminal", step);
+        var first = fix.Direct && !fix.Administrator
+            ? new SettingSection("First, a check that changes nothing",
+                "Already set? You're done. Otherwise the terminal asks first.")
+            : check;
+        var effect = new SettingSection("Only if you confirm", Effect(known, "\n"));
+        var after = "HermitCrab checks again.";
+        if (known.Undo is not null || fix.Administrator)
+        {
+            after += " Undo restores the first saved value.";
+        }
+        return new Question(target, effect.Text, fix.Direct ? "check now" : "review", next)
+        {
+            Setting = new([effect, check], [first, effect, new("After the change", after)], TechnicalReview(fix)),
         };
     }
 
-    public static string Effect(Tweak known)
+    private static List<SettingSection> TechnicalReview(SettingFixReview fix)
+    {
+        var sections = new List<SettingSection> { new("Check and verify", ReviewText(fix.Check)) };
+        if (fix.ExpectedOutput is { } expected)
+        {
+            sections.Add(new("Expected output", ReviewText(expected)));
+        }
+        sections.Add(fix.Change is { } change ? new("Change script · chezmoi", ReviewText(change))
+            : new("Administrator approval", "The terminal shows the command before asking for approval."));
+        return sections;
+    }
+
+    public static string Effect(Tweak known, string separator = " ")
     {
         var effect = known.Id == "dock-autohide" ? "The Dock hides when you move the pointer away." : known.Description;
         if (known.Undo?.Restart is { } restart)
         {
-            effect += restart == "Dock" ? " The Dock will restart briefly." : $" {restart} will restart.";
+            effect += separator + (restart == "Dock" ? "The Dock will restart briefly." : $"{restart} will restart.");
         }
         return effect;
     }

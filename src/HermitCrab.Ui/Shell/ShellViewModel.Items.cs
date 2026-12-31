@@ -483,13 +483,20 @@ public sealed partial class ShellViewModel
     [RelayCommand]
     private Task ToggleQuestionDetailsAsync() => Question is null ? Task.CompletedTask : QuestionKey(KeyPress.Of('i'));
 
-    // No is the default: only y says yes. i shows or hides the details and answers nothing.
+    [RelayCommand]
+    private Task ToggleSettingCommandsAsync() => Question is null ? Task.CompletedTask : QuestionKey(KeyPress.Of('s'));
+
+    // Remember which explanation to return to after inspecting the commands.
     private Task QuestionKey(KeyPress key)
     {
         var question = Question!;
         switch (key)
         {
-            case { Char: 'i' or 'I' } when question.HasDetails:
+            case { Ctrl: false, Char: 's' or 'S' } when question.Setting is not null:
+                Question = question with { ShowsCommands = !question.ShowsCommands };
+                OnPropertyChanged(nameof(Question));
+                return Task.CompletedTask;
+            case { Char: 'i' or 'I' } when question.HasDetails && !question.ShowsCommands:
                 Question = question with { ShowsDetails = !question.ShowsDetails };
                 OnPropertyChanged(nameof(Question));
                 return Task.CompletedTask;

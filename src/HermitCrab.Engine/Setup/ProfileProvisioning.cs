@@ -10,7 +10,8 @@ using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Setup;
 
-public sealed record SettingFixReview(Tweak? BuiltIn, bool Direct, string Check, string? Change, bool Administrator);
+public sealed record SettingFixReview(Tweak? BuiltIn, bool Direct, string Check, string? Change, bool Administrator,
+    string? ExpectedOutput = null);
 
 /// <summary>A machine review never publishes the local plan to the repository.</summary>
 public sealed class ProfileProvisioning
@@ -316,8 +317,9 @@ public sealed class ProfileProvisioning
         var custom = CustomScripts(item);
         var spec = item.Item;
         var direct = CanCheckOnLaunch(item);
-        var check = direct && spec.PreferenceRead is { } read
-            ? $"/usr/bin/defaults read {read.Domain} {read.Key}\nExpected output · {read.Expected}"
+        var read = direct ? spec.PreferenceRead : null;
+        var check = read is not null
+            ? $"/usr/bin/defaults read {read.Domain} {read.Key}"
             : spec.Check!;
         if (custom is not null)
         {
@@ -325,7 +327,7 @@ public sealed class ProfileProvisioning
             check += $"\n{sources[custom.Check]}";
         }
         var change = spec.Apply is { } apply ? $"{apply}\n{_stage.Script(apply)}" : null;
-        return new(spec.BuiltInSetting, direct, check, change, MachineSetting.Matches(spec, _target.Os));
+        return new(spec.BuiltInSetting, direct, check, change, MachineSetting.Matches(spec, _target.Os), read?.Expected);
     }
 
     public Task<T> InSettingSourceAsync<T>(Workspace workspace, CatalogItem item, Func<Workspace, Task<T>> run,

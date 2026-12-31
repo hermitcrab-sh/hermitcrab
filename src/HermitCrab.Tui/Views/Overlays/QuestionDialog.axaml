@@ -2,11 +2,12 @@
      accent-framed box in the middle of the screen, as wide as its content, titled with the question. A short fixed shape:
      what it does in one line, each command on one line, one line on how it runs, then the answers, Buttons running the
      shell's AnswerYes, AnswerBoth, AnswerNo and ToggleQuestionDetails, which y, b, n/↵/esc and i run too. Consent reviews wrap in full.
-     Extra details open with i. No is the default. -->
+     Extra details open with i. Built-in setting commands open separately with s. No is the default. -->
 <ov:OverlayPopup xmlns="https://github.com/avaloniaui"
                  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                  xmlns:hc="clr-namespace:HermitCrab.Tui.Controls"
                  xmlns:hs="clr-namespace:HermitCrab.Tui.Styles"
+                 xmlns:shell="clr-namespace:HermitCrab.Ui.Shell;assembly=HermitCrab.Ui"
                  xmlns:ov="clr-namespace:HermitCrab.Tui.Views.Overlays"
                  x:Class="HermitCrab.Tui.Views.Overlays.QuestionDialog"
                  x:DataType="ov:QuestionContent">
@@ -20,7 +21,22 @@
       <Grid Margin="1,0" RowDefinitions="*,1">
         <ScrollViewer Name="Body" Grid.Row="0" Classes="pane" Theme="{DynamicResource HcPaneScroller}">
           <StackPanel>
-            <TextBlock Classes="value" Classes.wrap="{Binding Question.HasReview}" Text="{Binding What}" />
+            <ItemsControl ItemsSource="{Binding Sections}" IsVisible="{Binding IsSetting}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <StackPanel Spacing="1" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="shell:SettingSection">
+                  <StackPanel>
+                    <TextBlock Classes="hint-key wrap" Text="{Binding Heading}" />
+                    <TextBlock Classes="value wrap" Text="{Binding Text}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock IsVisible="{Binding !IsSetting}" Classes="value" Classes.wrap="{Binding Question.HasReview}" Text="{Binding What}" />
             <ItemsControl Margin="2,1,0,0" ItemsSource="{Binding Commands}"
                           IsVisible="{Binding Commands.Count, Converter={x:Static hs:ValueConverters.IsNonZero}}">
               <ItemsControl.ItemTemplate>
@@ -62,10 +78,16 @@
               <TextBlock Classes="hint-label" Text="{Binding NoLabel}" />
             </StackPanel>
           </Button>
-          <Button Name="More" Classes="answer" Command="{Binding More}" IsVisible="{Binding Question.HasDetails}">
+          <Button Name="More" Classes="answer" Command="{Binding More}" IsVisible="{Binding ShowMore}">
             <StackPanel Orientation="Horizontal">
               <TextBlock Classes="hint-key" Text="i" />
               <TextBlock Classes="hint-label" Text="{Binding MoreLabel}" />
+            </StackPanel>
+          </Button>
+          <Button Name="Scripts" Classes="answer" Command="{Binding ToggleCommands}" IsVisible="{Binding IsSetting}">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Classes="hint-key" Text="s" />
+              <TextBlock Classes="hint-label" Text="{Binding CommandsLabel}" />
             </StackPanel>
           </Button>
         </StackPanel>

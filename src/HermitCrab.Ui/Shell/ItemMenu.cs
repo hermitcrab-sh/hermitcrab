@@ -70,11 +70,14 @@ public sealed record Question(string Title, string What, string? Yes, Func<Task>
     /// <summary>What b does.</summary>
     public Func<Task>? OnBoth { get; init; }
 
+    public SettingReview? Setting { get; init; }
+    public bool ShowsCommands { get; init; }
+
     /// <summary>i has opened the details.</summary>
     public bool ShowsDetails { get; init; }
 
     /// <summary>There's something behind i.</summary>
-    public bool HasDetails => More.Count > 0;
+    public bool HasDetails => Setting is not null || More.Count > 0;
 
     /// <summary>What i shows: the details, the commands in full, and the link.</summary>
     public IReadOnlyList<string> More =>
