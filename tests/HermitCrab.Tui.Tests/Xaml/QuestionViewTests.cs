@@ -105,6 +105,30 @@ public sealed class QuestionViewTests
     }
 
     [TestMethod]
+    public async Task Narrow_uninstall_keeps_wrapped_details_button_visible_and_clickable()
+    {
+        var shell = await Build();
+        await using var window = await XamlHost.Open(shell, 48, 24);
+        await window.WaitFor("Drifted (1)");
+        var screen = await Ask(shell, window, "node-22", "Uninstall node-22?");
+        Capture(screen, "question-uninstall-node-48");
+        var more = screen.Find("i more")!.Value;
+        var answers = screen.Find("n no (default)")!.Value.Y;
+        screen.Row(answers - 3).Should().Contain("fnm uninstall 22");
+        const int innerWidth = 48 - 8; // Outer margins, frame and inner padding.
+        screen.Row(answers - 1).Should().Contain(AskFooter[..(innerWidth - 1)] + "…");
+        more.Y.Should().Be(answers + 1);
+        screen.Row(more.Y + 1).Should().Contain("└─");
+        await XamlHost.Ui(() => window.Console.Click(more.X + 2, more.Y));
+        var expanded = await window.WaitFor("i less");
+        expanded.Find("The toolchain stays in the spec").Should().NotBeNull();
+        var less = expanded.Find("i less")!.Value;
+        await XamlHost.Ui(() => window.Console.Click(less.X + 2, less.Y));
+        await window.WaitFor("i more");
+        shell.Overlay.Should().Be(Overlay.Question);
+    }
+
+    [TestMethod]
     [DataRow((ushort)80, (ushort)30, "80")]
     [DataRow((ushort)56, (ushort)24, "56")]
     public async Task The_uninstall_and_undo_questions_are_a_short_shape_with_the_details_behind_i(ushort columns, ushort rows, string name)

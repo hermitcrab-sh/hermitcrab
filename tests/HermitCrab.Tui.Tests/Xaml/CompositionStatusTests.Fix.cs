@@ -51,17 +51,33 @@ public sealed partial class CompositionStatusTests
             await KeyPress('y');
         }
         var box = Dialog(await window.WaitFor(DockTarget), DockTarget, "fix");
-        box.Should().Contain(DockEffect).And.Contain("restart briefly").And.Contain("confirm in the terminal")
+        box.Split('\n')[1].Should().StartWith("│ Check now");
+        box.Should().Contain(DockEffect).And.Contain("restart briefly").And.Contain("Only if you confirm")
+            .And.Contain("This reads your current setting without changing it.")
+            .And.Contain("If a change is needed, the terminal asks for your approval.")
             .And.NotContain(TurnOn).And.NotContain("idle")
-            .And.Contain("y check").And.Contain("n no (default)").And.Contain("i more")
+            .And.Contain("y check now").And.Contain("n cancel (default)").And.Contain("i details").And.Contain("s commands")
             .And.NotContain("defaults").And.NotContain("settings.").And.NotContain("dock-autohide")
             .And.NotContain("chezmoi").And.NotContain("firefox").And.NotContain("dropbox").And.NotContain("Keyboard");
         await KeyPress('i');
-        var expanded = Dialog(await window.WaitFor("i less"), DockTarget, "fix-more");
-        expanded.Should().Contain("/usr/bin/defaults read com.apple.dock autohide");
+        var details = await window.WaitFor("i summary");
+        var expanded = Dialog(details, DockTarget, "fix-details");
+        expanded.Split('\n')[1].Should().StartWith("│ Check now · no changes");
+        expanded.Should().Contain(DockEffect).And.Contain("restart briefly").And.Contain("Only if you confirm")
+            .And.Contain("The terminal asks for approval only if a change is needed.")
+            .And.Contain("After the change").And.Contain("HermitCrab checks again.")
+            .And.Contain("Undo restores the first saved value")
+            .And.NotContain("defaults").And.NotContain("chezmoi").And.NotContain("Expected output").And.NotContain("Keyboard");
+        var heading = details.Find("Only if you confirm")!.Value;
+        details.Fg(heading.X, heading.Y).Should().NotBe(details.Fg(heading.X, heading.Y + 1));
+        var scripts = details.Find("s commands")!.Value;
+        await XamlHost.Ui(() => window.Console.Click(scripts.X + 2, scripts.Y));
+        var commands = Dialog(await window.WaitFor("s back"), DockTarget, "fix-commands");
+        commands.Should().Contain("/usr/bin/defaults read com.apple.dock autohide").And.Contain("Expected output")
+            .And.Contain("│ 1 ").And.Contain("Change script").And.Contain(".chezmoiscripts/");
         await XamlHost.Ui(() =>
         {
-            string.Join('\n', host.Shell!.Question!.Details).Should().Contain("defaults write com.apple.dock")
+            host.Shell!.Question!.Setting!.Commands.Last().Text.Should().Contain("defaults write com.apple.dock")
                 .And.Contain("killall Dock").And.Contain("undo").And.NotContain("InitialKeyRepeat")
                 .And.NotContain("firefox").And.NotContain("dropbox");
             if (height == 14)
@@ -71,10 +87,32 @@ public sealed partial class CompositionStatusTests
                 window.Console.Press(Key.PageDown);
             }
         });
-        await window.WaitFor("killall Dock");
+        var end = await window.WaitFor("killall Dock");
+        Dialog(end, DockTarget, "fix-end").Should().Contain("{{ end -}}").And.Contain("s back");
+        var before = await XamlHost.Ui(() => host.Shell!.Question);
         await KeyPress('i');
-        await window.WaitFor("i more");
-        await XamlHost.Ui(() => window.Console.Press(Key.Enter));
+        await XamlHost.Ui(() => host.Shell!.Question.Should().BeSameAs(before));
+        var back = end.Find("s back")!.Value;
+        await XamlHost.Ui(() => window.Console.Click(back.X + 2, back.Y));
+        Dialog(await window.WaitFor("i summary"), DockTarget, "fix-back").Should().Be(expanded);
+        await KeyPress('i');
+        await window.WaitFor("i details");
+        await KeyPress('s');
+        Dialog(await window.WaitFor("s back"), DockTarget, "fix-reopen").Should().Be(commands);
+        if (!pinned)
+        {
+            await KeyPress('n');
+        }
+        else if (height == 14)
+        {
+            await XamlHost.Ui(() => window.Console.Press(Key.Escape));
+        }
+        else
+        {
+            await KeyPress('s');
+            Dialog(await window.WaitFor("i details"), DockTarget, "fix-summary").Should().Be(box);
+            await XamlHost.Ui(() => window.Console.Press(Key.Enter));
+        }
         await window.WaitFor(pinned ? "Nothing changed." : "Instructions saved. No setting changed.");
         _machine.Calls.Should().HaveCount(calls);
         _machine.Files.GetValueOrDefault(Fleet).Should().Be(snapshot);
@@ -85,6 +123,32 @@ public sealed partial class CompositionStatusTests
         await KeyPress('y');
         await window.WaitFor("Save or reload");
         _machine.Calls.Should().HaveCount(calls);
+    }
+
+    [TestMethod]
+    [DataRow((ushort)60)]
+    [DataRow((ushort)48)]
+    public async Task Dock_fix_keeps_inspection_buttons_clickable_after_narrowing(ushort width)
+    {
+        await PrepareSettingsAsync(FourRows, FourRows);
+        await using var window = await XamlHost.Open(() => Open(), 100, 20);
+        var host = (ShellWindow)window.Window;
+        await window.WaitFor(_ => XamlHost.Ui(() => host.Shell?.Status.Find(Dock)?.Result?.State == ItemState.Drifted &&
+            !host.Shell.Status.IsChecking).Result, "Dock drift");
+        await SelectFromItemsAsync(window, Dock);
+        await KeyPress('f');
+        await window.WaitFor(DockTarget);
+        await window.Resize(width, 20);
+        foreach (var label in new[] { "i details", "s commands", "s back" })
+        {
+            var screen = await window.WaitFor(label);
+            Dialog(screen, DockTarget, label).Should().Contain("y check now").And.Contain("n cancel (default)").And.Contain(label);
+            var button = screen.Find(label)!.Value;
+            await XamlHost.Ui(() => window.Console.Click(button.X + 2, button.Y));
+        }
+        await window.WaitFor("i summary");
+        await KeyPress('n');
+        await window.WaitFor("Nothing changed.");
     }
 
     [TestMethod]
@@ -132,6 +196,9 @@ public sealed partial class CompositionStatusTests
         var question = shell.Question!;
         question.Title.Should().Be("Review setting commands?");
         question.What.Should().Contain("trust");
+        question.Setting.Should().BeNull();
+        await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('s'));
+        shell.Question.Should().BeSameAs(question);
         var review = string.Join('\n', question.Review);
         review.Should().Contain("check-end").And.Contain("change-end").And.Contain("<U+001B>").And.Contain("<U+202E>")
             .And.NotContain("InitialKeyRepeat").And.NotContain("firefox");
@@ -346,6 +413,9 @@ public sealed partial class CompositionStatusTests
         var snapshot = _machine.Files[Fleet];
         var calls = _machine.Calls.Count;
         await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('f'));
+        await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('i'));
+        await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('s'));
+        shell.Question!.ShowsCommands.Should().BeTrue();
         sent.Should().BeNull();
         await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('y'));
         sent!.Items.Should().Equal("dock-autohide");

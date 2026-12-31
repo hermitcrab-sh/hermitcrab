@@ -42,6 +42,22 @@ public sealed class AdministratorFixTests
 
     private static Tweak Choice(string id) => TweakCatalog.LibraryFor(TargetOs.Windows).Single(t => t.Id == id);
 
+    [TestMethod]
+    public void Reviewed_machine_setting_explains_approval_scope_and_saved_value()
+    {
+        var choice = Choice("windows-long-paths-on");
+        var item = StatusRig.Catalog(new SpecItem("long-paths", ItemKind.Setting) { Tweak = choice.Id, Check = choice.Check });
+        var fix = new SettingFixReview(choice, false, choice.Check, null, Administrator: true);
+        var review = SettingFixPrompt.ForSetting(item, fix, () => Task.CompletedTask).Setting!;
+
+        foreach (var page in new[] { review.Summary, review.Details })
+        {
+            page.First().Text.Should().Contain("asks before checking and again before applying")
+                .And.Contain("Changing this for all users needs administrator approval.");
+        }
+        review.Details.Last().Text.Should().Contain("Undo restores the first saved value.");
+    }
+
     // The registry value a choice sets: 1 for On and Allowed, except the sign-in blur, whose flag is the other way round,
     // and the Settings Home Page, whose Off is its one string (read as 1) and On no value at all.
     private static int? ValueOf(Tweak choice) => choice.MachineSlot == "windows-settings-home-page" ? (choice.Choice == "Off" ? 1 : null)

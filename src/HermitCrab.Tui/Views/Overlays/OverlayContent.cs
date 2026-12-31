@@ -21,10 +21,18 @@ public sealed record ConfirmContent(
 public sealed record QuestionContent(Question Question, string What, IReadOnlyList<string> Commands, string? Footer, ICommand Yes, ICommand Both, ICommand No, ICommand More)
 {
     /// <summary>No's button: <c>keep</c> when there's a yes to say no to, else just <c>close</c>.</summary>
-    public string NoLabel => Question.Yes is null ? " close" : " no (default)";
+    public string NoLabel => Question.Setting is not null ? " cancel (default)" : Question.Yes is null ? " close" : " no (default)";
 
     /// <summary>i's button: more, or less once the details are open.</summary>
-    public string MoreLabel => Question.ShowsDetails ? " less" : " more";
+    public string MoreLabel => Question.Setting is not null ? Question.ShowsDetails ? " summary" : " details"
+        : Question.ShowsDetails ? " less" : " more";
+
+    public ICommand? ToggleCommands { get; init; }
+    public string CommandsLabel => Question.ShowsCommands ? " back" : " commands";
+    public bool ShowMore => Question.HasDetails && !Question.ShowsCommands;
+    public bool IsSetting => Question.Setting is not null;
+    public IReadOnlyList<SettingSection> Sections { get; } = Question.Setting is not { } setting ? []
+        : Question.ShowsCommands ? setting.Commands : Question.ShowsDetails ? setting.Details : setting.Summary;
 
     public IReadOnlyList<string> Details { get; } = Question.ShowsDetails ? [.. Question.Review, .. Question.More] : Question.Review;
 }
@@ -112,10 +120,9 @@ public static class OverlayContentBuilder
     /// <summary>The widest a question gets: 80 columns less a margin of two each side.</summary>
     public const int QuestionWidth = 76;
 
-    /// <summary>A yes or no, centred, as wide as its content up to <see cref="QuestionWidth"/>: its one-line what, each
-    /// command on one line (the middle cut out of a long one), its footer and its answers, none of them wrapped. With
-    /// its details open (i) it takes the full width and is as tall as they are wrapped, up to what fits; its scroll
-    /// viewer shows the rest. Consent reviews get a wider box and always wrap.</summary>
+    /// <summary>Ordinary questions fit the description, each command and the footer on one line each, up to
+    /// <see cref="QuestionWidth"/> columns. Details and consent reviews wrap and scroll as needed.
+    /// The dialog reserves height for every row of answer buttons when they wrap on narrow screens.</summary>
     public static (Cells At, QuestionContent Content)? Question(ShellViewModel shell, int width, int height)
     {
         if (shell.Question is not { } question)
@@ -124,6 +131,22 @@ public static class OverlayContentBuilder
         }
 
         var widest = Math.Min(question.HasReview ? 96 : QuestionWidth, width - 4);
+        if (question.Setting is not null)
+        {
+            var setting = new QuestionContent(question, "", [], null, shell.AnswerYesCommand, shell.AnswerBothCommand,
+                shell.AnswerNoCommand, shell.ToggleQuestionDetailsCommand) { ToggleCommands = shell.ToggleSettingCommandsCommand };
+            var text = setting.Sections.SelectMany(section => section.Text.Split('\n').Prepend(section.Heading)).ToArray();
+            // Reserve the longer footer even on the commands page, and leave room for the scrollbar.
+            var yesWidth = ButtonWidth($"y {question.Yes}");
+            var noWidth = ButtonWidth($"n{setting.NoLabel}");
+            var moreWidth = ButtonWidth($"i{setting.MoreLabel}");
+            var buttons = yesWidth + noWidth + moreWidth + ButtonWidth("s commands");
+            var longest = Math.Max(Words.Width(question.Title) + 4, Math.Max(buttons, text.Max(Words.Width)));
+            var columns = Math.Min(Math.Min(question.ShowsCommands ? 96 : QuestionWidth, width - 4), longest + 6);
+            var rows = text.Sum(line => Words.Wrap(line, columns - 6).Count) + setting.Sections.Count - 1;
+            var size = Math.Min(rows + 2 + AnswerRows(setting, columns - 4), height - 2);
+            return (new Cells((width - columns) / 2, (height - size) / 2, columns, size), setting);
+        }
         // The answers' row: each button is its label padded by a cell each side, with two cells after it.
         var answers = (question.Yes is { } yes ? 2 + yes.Length + 4 : 0) + (question.Both is { } both ? 2 + both.Length + 4 : 0)
             + "n no (default)".Length + 4 + (question.HasDetails ? "i more".Length + 4 : 0);
@@ -146,8 +169,46 @@ public static class OverlayContentBuilder
         var details = body.Details.Count == 0 ? 0 : body.Details.Sum(l => Words.Wrap(l, inner).Count) + 1;
         var lead = question.HasReview ? Words.Wrap(question.What, inner).Count : 1;
         var lines = lead + (question.Commands.Count > 0 ? 1 + question.Commands.Count : 0) + (question.Footer is null ? 0 : 2) + details;
-        var h = Math.Min(lines + 3, height - (question.HasReview ? 2 : 4));   // the frame, and the buttons' row
+        var h = Math.Min(lines + 2 + AnswerRows(body, inner), height - (question.HasReview ? 2 : 4));
         return (new Cells((width - w) / 2, Math.Max(1, (height - h) / 2), w, h), body);
+    }
+
+    private static int ButtonWidth(string label) => Words.Width(label) + 4; // Padding and trailing margin.
+
+    // Match the order and wrapping of the visible buttons in QuestionDialog.
+    private static int AnswerRows(QuestionContent body, int width)
+    {
+        var rows = 1;
+        var used = 0;
+        void Add(string label)
+        {
+            var cells = ButtonWidth(label);
+            if (used > 0 && used + cells > width)
+            {
+                rows++;
+                used = 0;
+            }
+            used += cells;
+        }
+
+        if (body.Question.Yes is { Length: > 0 } yes)
+        {
+            Add($"y {yes}");
+        }
+        if (body.Question.Both is { Length: > 0 } both)
+        {
+            Add($"b {both}");
+        }
+        Add($"n{body.NoLabel}");
+        if (body.ShowMore)
+        {
+            Add($"i{body.MoreLabel}");
+        }
+        if (body.IsSetting)
+        {
+            Add($"s{body.CommandsLabel}");
+        }
+        return rows;
     }
 
     /// <summary>The <c>?</c> help, centred: the navigation keys, a blank row, then every command with a key.</summary>
