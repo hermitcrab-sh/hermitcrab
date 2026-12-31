@@ -95,6 +95,8 @@ public sealed record SpecItem(string Id, ItemKind Kind)
     /// <summary><see cref="ItemKind.Setting"/>: the command that exits 0 when the setting is in place.</summary>
     public string? Check { get; init; }
 
+    internal MacPreferenceRead? PreferenceRead { get; init; }
+
     /// <summary><see cref="ItemKind.Setting"/>: the script, run through chezmoi, that puts it in place.</summary>
     public string? Apply { get; init; }
 

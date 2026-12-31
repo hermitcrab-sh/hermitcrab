@@ -3,6 +3,7 @@ using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Status;
+using HermitCrab.Engine.Transport;
 
 namespace HermitCrab.Engine.Backends;
 
@@ -37,6 +38,25 @@ public sealed class SettingBackend : IBackend
 
     private static async Task<ItemResult> CheckOneAsync(CatalogItem item, CheckContext context, CancellationToken ct)
     {
+        if (context.BuiltInsOnly)
+        {
+            if (context.Target.Os != TargetOs.MacOS || item.Item.PreferenceRead is not { } read)
+            {
+                throw new InvalidOperationException("Review check commands before running them.");
+            }
+            // Never run a shell, search PATH, or use a source-controlled working directory.
+            var request = new CommandRequest("/usr/bin/defaults", ["read", read.Domain, read.Key])
+                { WorkingDirectory = "/", Timeout = CheckTimeout };
+            var value = await context.Transport.RunAsync(request, ct).ConfigureAwait(false);
+            if (value.Failure is not (CliFailure.None or CliFailure.ExitCode))
+            {
+                return new(item, ItemState.CheckFailed, BackendResults.Why(value, "The check"));
+            }
+            return value.Ok && value.Stdout.TrimEnd('\r', '\n') == read.Expected
+                ? new(item, ItemState.Ok, "The check passed.")
+                : new(item, ItemState.Drifted, "The preference does not match.");
+        }
+
         // One only a person can change waits on them (manual), rather than being drift a fix could put right.
         if (item.Item.SetupWait || item.ByHand is not null)
         {

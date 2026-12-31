@@ -39,9 +39,9 @@ public sealed class ProfileGenerationPlan
     public IReadOnlyDictionary<string, string> Scripts => ReviewScripts;
     public IReadOnlyList<SpecDiagnostic> Diagnostics => Problems.AsReadOnly();
     public IReadOnlyList<ProfileGenerationFile> Files { get; internal set; } = [];
-    public bool CanWrite => Input.Local is null && !HasErrors;
+    public bool CanWrite => Input.MissingPins is null && Input.Local is null && !HasErrors;
     public bool HasErrors => Problems.Any(p => p.Severity == DiagnosticSeverity.Error);
-    public bool IsCurrent => CanWrite && Files.All(f => !f.Changed) && Input.Original == Input.Yaml;
+    public bool IsCurrent => Input.Local is null && !HasErrors && Files.All(f => !f.Changed) && Input.Original == Input.Yaml;
 
     internal void Error(string message, SourceLocation? at = null) =>
         Problems.Add(new(DiagnosticSeverity.Error, message, at));
@@ -62,6 +62,7 @@ public static partial class ProfileGeneration
         string? Original, bool Edit, ProfilePreview? Local)
     {
         public bool FlatStage { get; } = Local is not null && ProfileComposer.IsFlat(Yaml);
+        public IReadOnlyList<string>? MissingPins { get; init; }
     }
 
     public static ProfileGenerationPlan Plan(string root, string yaml, string profile, TargetOs os) =>
@@ -72,6 +73,11 @@ public static partial class ProfileGeneration
 
     public static ProfileGenerationPlan PlanLocal(string root, string yaml, ProfilePreview preview, TargetOs os) =>
         Build(new(Path.GetFullPath(root), yaml, preview.SelectedProfile, os, yaml, false, preview));
+
+    // Still compare shared outputs with the embedded definitions, but never publish a fallback.
+    internal static ProfileGenerationPlan PlanForChecks(string root, string yaml, string name, TargetOs os,
+        ProfilePreview? local, IReadOnlyList<string> missingPins) =>
+        Build(new(Path.GetFullPath(root), yaml, name, os, yaml, false, local) { MissingPins = missingPins });
 
     private const string Generated = ".hermitcrab/generated";
 

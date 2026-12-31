@@ -174,7 +174,7 @@ public static partial class ProfileGeneration
             Read(plan, ProfileSettings.FileName);
             var input = plan.Input;
             var settings = Task.Run(() => ProfileSettings.ResolveForGenerationAsync(new LocalTransport(), input.Root,
-                input.Yaml, preview, os, input.FlatStage)).GetAwaiter().GetResult();
+                input.Yaml, preview, os, input.FlatStage, missingPins: input.MissingPins)).GetAwaiter().GetResult();
             plan.Problems.AddRange(settings.Diagnostics);
             Items.AddRange(settings.Items);
             foreach (var (path, content) in settings.Scripts)

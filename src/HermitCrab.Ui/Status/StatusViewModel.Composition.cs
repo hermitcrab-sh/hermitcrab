@@ -86,15 +86,15 @@ public sealed partial class StatusViewModel
     }
 
     internal async Task CheckSafeAsync(Workspace runtime, IReadOnlyList<ItemViewModel> wanted,
-        CheckSelection selection, bool record, CancellationToken ct)
+        CheckSelection selection, bool onLaunch, CancellationToken ct)
     {
         var active = runtime.Composition!;
         var safe = wanted.Where(item => CompleteMapping(item.Item, selection.ByKey[item.Id]) &&
-            selection.ByKey[item.Id].All(active.CanCheckWithoutReview)).ToList();
+            selection.ByKey[item.Id].All(onLaunch ? active.CanCheckOnLaunch : active.CanCheckWithoutReview)).ToList();
         if (safe.Count != 0)
         {
             await RunChecksAsync(runtime, safe, MatchingChecks(runtime, safe),
-                record && safe.Count == wanted.Count && active.MissingPins.Count == 0, ct);
+                onLaunch && safe.Count == wanted.Count && active.MissingPins.Count == 0, ct);
         }
         if (safe.Count < wanted.Count)
         {
@@ -458,6 +458,8 @@ public sealed partial class StatusViewModel
             }
 
             await CheckSafeAsync(runtime, Items, selection, true, ct);
+            // The last automatic read can remove the selected Unchecked header.
+            KeepSelectionOnTheList();
         }
         finally
         {

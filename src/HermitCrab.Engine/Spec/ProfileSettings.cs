@@ -1,8 +1,12 @@
+using System.Text.RegularExpressions;
+using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Transport;
 using static HermitCrab.Engine.Spec.ProfileComposer;
 
 namespace HermitCrab.Engine.Spec;
+
+internal sealed record MacPreferenceRead(string Domain, string Key, string Expected);
 
 public sealed record ProfileSettingsResult(IReadOnlyList<SpecItem> Items, IReadOnlyDictionary<string, string> Files,
     IReadOnlyList<SpecDiagnostic> Diagnostics, IReadOnlyDictionary<string, string> Scripts);
@@ -10,12 +14,26 @@ public sealed record ProfileSettingsResult(IReadOnlyList<SpecItem> Items, IReadO
 /// <summary>Translate only settings selected by the composer. No writes or command execution.</summary>
 public static partial class ProfileSettings
 {
+    // Recognize the entire embedded comparison. Only its data can cross into the automatic check.
+    private static MacPreferenceRead? PreferenceRead(Tweak? builtIn)
+    {
+        if (builtIn is not { Os: "macos", HasScript: true, Undo: { CurrentHost: false } undo })
+        {
+            return null;
+        }
+        var match = Regex.Match(builtIn.Check,
+            """\Adefaults read ([a-zA-Z0-9.]+) "([a-zA-Z0-9_-]+)" 2>/dev/null \| grep -qxF "([a-zA-Z0-9_ ./~-]+)"\z""");
+        return match.Success && match.Groups[1].Value == undo.Domain && match.Groups[2].Value == undo.Key
+            ? new(undo.Domain, undo.Key, match.Groups[3].Value) : null;
+    }
+
     public static Task<ProfileSettingsResult> ResolveAsync(ITransport transport, string root, string yaml,
         ProfilePreview preview, TargetOs os, CancellationToken ct = default) =>
         ResolveForGenerationAsync(transport, root, yaml, preview, os, false, ct);
 
     internal static async Task<ProfileSettingsResult> ResolveForGenerationAsync(ITransport transport, string root, string yaml,
-        ProfilePreview preview, TargetOs os, bool flatStage, CancellationToken ct = default)
+        ProfilePreview preview, TargetOs os, bool flatStage, CancellationToken ct = default,
+        IReadOnlyList<string>? missingPins = null)
     {
         var diagnostics = new List<SpecDiagnostic>();
         var items = new List<SpecItem>();
@@ -51,22 +69,37 @@ public static partial class ProfileSettings
                 if (choice is SettingChoice scalar)
                 {
                     var key = Key(entry.Key, os, scalar);
-                    if (!pins.TryGetValue(key, out var pin))
+                    var builtIn = os == TargetOs.MacOS ? FindTweak(entry, os, LibraryLoader.BuiltIn) : null;
+                    var read = PreferenceRead(builtIn);
+                    var pin = pins.GetValueOrDefault(key);
+                    var t = pin?.Definition;
+                    if (t is null && missingPins?.Contains(entry.Key) == true)
+                    {
+                        if (read is null && flatStage)
+                        {
+                            continue;
+                        }
+                        if (read is not null)
+                        {
+                            t = builtIn;
+                        }
+                    }
+                    if (t is null)
                     {
                         diagnostics.Add(new(DiagnosticSeverity.Error, $"Missing pin for {key}. Review with profile-lock.", at));
                         continue;
                     }
 
-                    var t = pin.Definition;
                     slot = t.Slot;
                     item = item with
                     {
                         Tweak = t.Id, TweakVersion = t.Version, Check = t.Check,
+                        PreferenceRead = t == builtIn ? read : null,
                         Note = t.ByHand?.Instructions ?? t.Title, Expected = t.Title,
                         SetupWait = t.ByHand is not null,
                         SetupCheck = t.ByHand is null ? null : t.Check,
                         SetupLaunch = t.ByHand is null ? null : Processes.SettingsPage.Command(t.ByHand.Page),
-                        Session = pin.Session == "local" ? SessionRequirement.Local : SessionRequirement.Any,
+                        Session = Session(t) == "local" ? SessionRequirement.Local : SessionRequirement.Any,
                     };
                     if (t.HasScript)
                     {
