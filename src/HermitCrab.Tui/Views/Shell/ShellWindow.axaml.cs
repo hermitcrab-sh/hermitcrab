@@ -1280,9 +1280,13 @@ public sealed partial class ShellWindow : Window
         {
             form.WriteYourOwn();
         }
-        else if (key.Char == '/' && form.Focus is AddItemField.Kind or AddItemField.Library)
+        else if (key.Char == '/' && form.Focus is AddItemField.Kind or AddItemField.Library or AddItemField.SettingChoice)
         {
             form.Browse();
+        }
+        else if (form.UsesSettingPicker && form.ShowsMachineSetting && key.Key is KeyName.PageDown or KeyName.PageUp)
+        {
+            this.FindControl<AddItemView>("AddItem")!.ScrollSettingDetails(key.Key == KeyName.PageDown ? 1 : -1);
         }
         else if (key.Char == 'j')
         {

@@ -801,6 +801,70 @@ public sealed class AddItemViewModelTests
     }
 
     [TestMethod]
+    public void The_suggested_toolchain_id_still_follows_the_version_after_visiting_setting()
+    {
+        var rig = new Rig();
+        rig.Choose(ItemKind.Toolchain);
+        rig.Form.Id.Should().Be("node-24");
+
+        rig.Choose(ItemKind.Setting);
+        rig.Choose(ItemKind.Toolchain);
+        rig.Form.Version = "22";
+
+        rig.Form.Id.Should().Be("node-22");
+    }
+
+    [TestMethod]
+    public async Task A_library_setting_and_a_toolchain_keep_their_own_overrides()
+    {
+        var rig = new Rig();
+        var form = rig.Form;
+        rig.Choose(ItemKind.Toolchain);
+        form.Id = "work-node";
+        form.Note = "For work";
+
+        rig.Choose(ItemKind.Setting);
+        form.Browse();
+        form.Query = "repeat 417 ms";
+        form.UseSelected();
+        var check = form.Check;
+        form.Id = "my-delay";
+        form.Note = "Keyboard";
+
+        rig.Choose(ItemKind.Toolchain);
+        form.Version = "22";
+        (form.Id, form.Note).Should().Be(("work-node", "For work"));
+        rig.Choose(ItemKind.Setting);
+        (form.Id, form.Note, form.Check).Should().Be(("my-delay", "Keyboard", check));
+        rig.Choose(ItemKind.Toolchain);
+        await form.AddAsync();
+
+        var item = SpecLoader.Parse(rig.Yaml).Spec!.Items.Single();
+        (item.Id, item.Note, item.Version).Should().Be(("work-node", "For work", "22"));
+        rig.Finished.Single().Should().StartWith("Added work-node");
+    }
+
+    [TestMethod]
+    public async Task Leaving_a_setting_still_suggests_a_free_id_and_rejects_an_explicit_duplicate()
+    {
+        const string yaml = "items:\n  - id: node-24\n    kind: manual\n";
+        var rig = new Rig(StatusRig.Catalog(new SpecItem("node-24", ItemKind.Manual)));
+        rig.Status.Transport.WithFile("/repo/hermitcrab.yaml", yaml);
+        rig.Choose(ItemKind.Setting);
+        rig.Form.Id = "my-setting";
+        rig.Form.Note = "Only for this setting";
+
+        rig.Choose(ItemKind.Toolchain);
+        (rig.Form.Id, rig.Form.Note).Should().Be(("node-24-2", ""));
+        rig.Form.Id = "node-24";
+        await rig.Form.AddAsync();
+
+        rig.Form.Problem.Should().Contain("duplicate id");
+        rig.Yaml.Should().Be(yaml);
+        rig.Finished.Should().BeEmpty();
+    }
+
+    [TestMethod]
     public void A_suggested_id_the_spec_has_already_gets_a_number()
     {
         var rig = new Rig(
