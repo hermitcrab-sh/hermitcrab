@@ -27,6 +27,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\HermitCrab.Cli\HermitCrab.Cli.csproj" />
     <ProjectReference Include="..\..\src\HermitCrab.Tui\HermitCrab.Tui.csproj" />
   </ItemGroup>
 

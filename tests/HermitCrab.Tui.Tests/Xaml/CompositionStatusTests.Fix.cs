@@ -1,0 +1,287 @@
+using Avalonia.Input;
+using HermitCrab.Cli;
+using HermitCrab.Engine;
+using HermitCrab.Engine.Setup;
+using HermitCrab.Engine.Spec;
+using HermitCrab.Engine.Status;
+using HermitCrab.Engine.Tests;
+using HermitCrab.Tui.Host;
+using HermitCrab.Tui.Views.Shell;
+using HermitCrab.Ui.Shell;
+using HermitCrab.Ui.Status;
+
+namespace HermitCrab.Tui.Tests.Xaml;
+
+public sealed partial class CompositionStatusTests
+{
+    private const string Dock = "settings.macos.dock-autohide";
+    private const string FourRows = SavedApps + "settings: {macos: {dock-autohide: true, keyboard-repeat-delay-standard: true}}\n";
+    private const string TurnOn = "Turn on Dock auto-hide?";
+
+    [TestMethod]
+    [DataRow((ushort)100, (ushort)14, true)]
+    [DataRow((ushort)160, (ushort)38, true)]
+    [DataRow((ushort)100, (ushort)14, false)]
+    public async Task Dock_fix_is_scoped_and_requires_a_separate_save_when_unpinned(ushort width, ushort height, bool pinned)
+    {
+        await PrepareSettingsAsync(FourRows, pinned ? FourRows : null);
+        await using var window = await XamlHost.Open(() => Open(), width, height);
+        var host = (ShellWindow)window.Window;
+        await window.WaitFor(_ => XamlHost.Ui(() => host.Shell?.Status.Find(Dock)?.Result?.State == ItemState.Drifted &&
+            !host.Shell.Status.IsChecking).Result, "Dock drift");
+        await SelectFromItemsAsync(window, Dock);
+        var calls = _machine.Calls.Count;
+        var snapshot = _machine.Files.GetValueOrDefault(Fleet);
+        await KeyPress('f');
+        if (!pinned)
+        {
+            const string title = "Save setting instructions?";
+            var save = Dialog(await window.WaitFor(title), title, "fix-save");
+            save.Should().Contain("the selected fix").And.Contain("no system preferences").And.Contain("y save");
+            await KeyPress('n');
+            await window.WaitFor("Nothing changed.");
+            _machine.Files.Should().NotContainKey(Path.Combine(_source, ProfileSettings.FileName));
+            await KeyPress('f');
+            await window.WaitFor(title);
+            await KeyPress('y');
+        }
+        var box = Dialog(await window.WaitFor(TurnOn), TurnOn, "fix");
+        box.Should().Contain("hide when idle").And.Contain("restart briefly").And.Contain("confirm in the terminal")
+            .And.Contain("y check").And.Contain("n no (default)").And.Contain("i more")
+            .And.NotContain("defaults").And.NotContain("settings.").And.NotContain("dock-autohide")
+            .And.NotContain("chezmoi").And.NotContain("firefox").And.NotContain("dropbox").And.NotContain("Keyboard");
+        await KeyPress('i');
+        var expanded = Dialog(await window.WaitFor("i less"), TurnOn, "fix-more");
+        expanded.Should().Contain("/usr/bin/defaults read com.apple.dock autohide");
+        await XamlHost.Ui(() =>
+        {
+            string.Join('\n', host.Shell!.Question!.Details).Should().Contain("defaults write com.apple.dock")
+                .And.Contain("killall Dock").And.Contain("undo").And.NotContain("InitialKeyRepeat")
+                .And.NotContain("firefox").And.NotContain("dropbox");
+            if (height == 14)
+            {
+                window.Console.Press(Key.PageDown);
+                window.Console.Press(Key.PageDown);
+                window.Console.Press(Key.PageDown);
+            }
+        });
+        await window.WaitFor("killall Dock");
+        await KeyPress('i');
+        await window.WaitFor("i more");
+        await XamlHost.Ui(() => window.Console.Press(Key.Enter));
+        await window.WaitFor(pinned ? "Nothing changed." : "Instructions saved. No setting changed.");
+        _machine.Calls.Should().HaveCount(calls);
+        _machine.Files.GetValueOrDefault(Fleet).Should().Be(snapshot);
+        _machine.Files.Should().ContainKey(Path.Combine(_source, ProfileSettings.FileName));
+        await KeyPress('f');
+        await window.WaitFor(TurnOn);
+        Save(FourRows + "# changed");
+        await KeyPress('y');
+        await window.WaitFor("Save or reload");
+        _machine.Calls.Should().HaveCount(calls);
+    }
+
+    [TestMethod]
+    [DataRow("custom", "n\n")]
+    [DataRow("custom", "y\n\n")]
+    [DataRow("custom", "y\ny\n")]
+    [DataRow("pin", "y\nn\n")]
+    public async Task Custom_or_replaced_commands_need_visible_review_and_separate_terminal_consent(string kind, string answers)
+    {
+        var custom = kind == "custom";
+        const string yaml = "settings: {macos: {dock-autohide: {check: .hermitcrab/settings/check.sh, apply: .hermitcrab/settings/change.sh}}}\n";
+        const string check = "echo check-start\n#\u001b]\necho check-end";
+        const string change = "echo change-start\n#\u202e\necho change-end";
+        if (custom)
+        {
+            Put(".hermitcrab/settings/check.sh", check);
+            Put(".hermitcrab/settings/change.sh", change);
+            Save(yaml);
+        }
+        else
+        {
+            Save(FourRows);
+            var plan = await ProfileSettings.PlanAsync(_machine, _source);
+            var json = System.Text.Json.Nodes.JsonNode.Parse(plan.LockJson!)!;
+            var definition = json["pins"]![0]!["definition"]!;
+            definition["check"] = check;
+            definition["set"] = change;
+            Put(ProfileSettings.FileName, json.ToJsonString());
+        }
+
+        var applied = false;
+        _machine.Expect(c => c.Arguments.Any(a => a.Contains(custom ? "check.sh" : "check-start")),
+            _ => applied ? Results.Ok() : Results.Fail("drift"));
+        var status = await StatusForAsync(custom ? yaml : FourRows);
+        var shell = new ShellViewModel(status, () => { })
+        {
+            StartReviewedFix = (_, _, _) => throw new AssertFailedException("Unexpected handoff"),
+        };
+        var row = status.Find(Dock)!;
+        status.Select(row);
+        await status.CheckAsync([row]);
+        await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('y'));
+        row.Result!.State.Should().Be(ItemState.Drifted);
+        await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('f'));
+        var question = shell.Question!;
+        question.Title.Should().Be("Review setting commands?");
+        question.What.Should().Contain("trust");
+        var review = string.Join('\n', question.Review);
+        review.Should().Contain("check-end").And.Contain("change-end").And.Contain("<U+001B>").And.Contain("<U+202E>")
+            .And.NotContain("InitialKeyRepeat").And.NotContain("firefox");
+
+        var profile = await ProfileProvisioning.ReviewAsync(_machine, await MachineAssignment.PlanAsync(_machine, _source));
+        var runtime = await ProfileProvisioning.OpenReviewedAsync(_machine, _source, profile.Review, ["dock-autohide"]);
+        var item = runtime.Items.Single(i => i.Id == "dock-autohide");
+        ExpectScript(item.Item.Apply!, () => applied = true);
+        var calls = _machine.Calls.Count;
+        using var input = new StringReader(answers);
+        using var output = new StringWriter();
+        var declined = false;
+        var result = await SettingFixCommand.RunAsync(runtime, item, input, output, () => { }, _ => { }, () => declined = true);
+        var text = output.ToString();
+        text.Should().Contain("trust").And.Contain("<U+001B>").And.Contain("check-end").And.NotContain(TurnOn);
+        if (answers.StartsWith('n'))
+        {
+            _machine.Calls.Should().HaveCount(calls);
+        }
+        else
+        {
+            text.Should().Contain("<U+202E>").And.Contain("change-end").And.Contain("repeat the check");
+        }
+        applied.Should().Be(answers == "y\ny\n");
+        result.Fixed.Should().Be(applied);
+        declined.Should().Be(!applied);
+        _machine.Calls.Should().NotContain(c => c.Executable == "/usr/bin/defaults");
+    }
+
+    private sealed class Answers(string text, Action? answering = null) : StringReader(text)
+    {
+        public override string? ReadLine()
+        {
+            answering?.Invoke();
+            return base.ReadLine();
+        }
+    }
+
+    private void ExpectScript(string path, Action applied)
+    {
+        _machine.Expect(c => c.Arguments.Contains("managed"), Results.Ok(path + "\n"))
+            .Expect(c => c.Arguments.Contains("dump"), Results.Ok("""{"entryState":{},"scriptState":{}}"""))
+            .Expect(c => c.Arguments.Contains("delete"), Results.Ok())
+            .Expect(c => c.Arguments.Contains("apply"), c =>
+            {
+                var root = c.Arguments.SkipWhile(a => a != "--source").Skip(1).First();
+                _machine.Files.Keys.Where(p => p.StartsWith(root + "/.chezmoiscripts/", StringComparison.Ordinal))
+                    .Should().Equal(root + "/" + path);
+                c.Arguments.Last().Should().Contain("dock");
+                applied();
+                return Results.Ok();
+            });
+    }
+
+    [TestMethod]
+    [DataRow("yes")]
+    [DataRow("default")]
+    [DataRow("no")]
+    [DataRow("stale")]
+    [DataRow("disabled")]
+    [DataRow("drift")]
+    [DataRow("already")]
+    public async Task Dock_handoff_checks_applies_and_returns_only_the_verified_selection(string scenario)
+    {
+        await PrepareSettingsAsync(FourRows, FourRows);
+        var status = await StatusForAsync(FourRows);
+        HandoffFix? sent = null;
+        ReviewedChecks? previous = null;
+        var shell = new ShellViewModel(status, () => { })
+        {
+            StartReviewedFix = (ids, checks, pane) =>
+            {
+                pane.Title.Should().Be("Review setting");
+                previous = checks;
+                sent = new(_source, ids, Review: checks.Review);
+                return Task.CompletedTask;
+            },
+        };
+        await status.OpenCompositionAsync(true, null, CancellationToken.None);
+        status.Select(status.Find(Dock)!);
+        var snapshot = _machine.Files[Fleet];
+        var calls = _machine.Calls.Count;
+        await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('f'));
+        sent.Should().BeNull();
+        await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('y'));
+        sent!.Items.Should().Equal("dock-autohide");
+        var runtime = await ProfileProvisioning.OpenReviewedAsync(_machine, sent.Source, sent.Review!, sent.Items);
+        var setting = runtime.Items.Single(i => i.Id == sent.Items.Single());
+        var applied = false;
+        var answered = false;
+        _machine.Hold(c => c.Executable == "/usr/bin/defaults", c =>
+        {
+            c.Arguments.Should().Equal("read", "com.apple.dock", "autohide");
+            c.WorkingDirectory.Should().Be("/");
+            return Task.FromResult(Results.Ok(scenario == "already" || applied && scenario != "drift" ? "1" : "0"));
+        });
+        ExpectScript(setting.Item.Apply!, () => applied = true);
+        using var input = new Answers(scenario switch { "default" => "\n", "no" => "n\n", _ => "y\n" }, () =>
+        {
+            answered = true;
+            if (scenario == "stale")
+            {
+                Save(FourRows + "# changed while waiting");
+            }
+        });
+        using var output = new StringWriter();
+        ReviewedFixResult? verified = null;
+        var declined = false;
+        void RequireEnabled()
+        {
+            if (scenario == "disabled" && answered)
+            {
+                throw new InvalidDataException("Backend turned off");
+            }
+        }
+        Task<(string Lead, bool Fixed)> Run() => SettingFixCommand.RunAsync(runtime, setting, input, output,
+            RequireEnabled, rows => verified = new(sent.Review!, rows.Single().Id, rows.Single().State, DateTimeOffset.UtcNow),
+            () => declined = true);
+        if (scenario is "stale" or "disabled")
+        {
+            await Assert.ThrowsAsync<InvalidDataException>(Run);
+            verified.Should().BeNull();
+            applied.Should().BeFalse();
+            _machine.Calls.Should().NotContain(c => c.Arguments.Contains("delete"));
+            return;
+        }
+        var result = await Run();
+        var log = output.ToString();
+        if (Environment.GetEnvironmentVariable("HERMITCRAB_CAPTURE_DIR") is { Length: > 0 } dir)
+        {
+            File.WriteAllText(Path.Combine(dir, $"terminal-{scenario}.txt"), log + result.Lead);
+        }
+        if (scenario != "already")
+        {
+            log.Should().Contain(TurnOn + " [y/N]").And.Contain("restart briefly");
+            log.Split("[y/N]").Should().HaveCount(2);
+        }
+        else
+        {
+            answered.Should().BeFalse();
+        }
+        log.Should().NotContain("defaults").And.NotContain("dock-autohide").And.NotContain("chezmoi")
+            .And.NotContain("firefox").And.NotContain("dropbox").And.NotContain("keyboard");
+        applied.Should().Be(scenario is "yes" or "drift");
+        declined.Should().Be(scenario is "default" or "no");
+        result.Fixed.Should().Be(scenario is "yes" or "already");
+        var expected = result.Fixed ? ItemState.Ok : ItemState.Drifted;
+        verified!.State.Should().Be(expected);
+        var after = await StatusForAsync(FourRows);
+        await after.OpenCompositionAsync(false, null, CancellationToken.None, verified, sent.Review, previous);
+        after.Find(Dock)!.Result!.State.Should().Be(expected);
+        after.Find(Delay)!.Result!.State.Should().Be(ItemState.Ok);
+        after.Find("apps.cask:firefox")!.Result!.State.Should().Be(ItemState.Missing);
+        after.Find("apps.cask:dropbox")!.Result!.State.Should().Be(ItemState.Ok);
+        _machine.Files[Fleet].Should().Be(snapshot);
+        _machine.Calls.Skip(calls).Where(c => c.Executable == "/usr/bin/defaults").Should().HaveCount(applied ? 2 : 1);
+        _machine.Calls.Skip(calls).Should().NotContain(c => c.Executable == "/bin/sh" || c.Arguments.Contains("brew"));
+    }
+}

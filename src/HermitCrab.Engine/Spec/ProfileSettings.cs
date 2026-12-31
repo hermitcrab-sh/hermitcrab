@@ -101,6 +101,12 @@ public static partial class ProfileSettings
                         SetupLaunch = t.ByHand is null ? null : Processes.SettingsPage.Command(t.ByHand.Page),
                         Session = Session(t) == "local" ? SessionRequirement.Local : SessionRequirement.Any,
                     };
+                    // A pin can retain the original title and check but replace the change or Undo.
+                    // Compare the entire version, including registry value lists, by content.
+                    if (TweakCatalog.ForSetting(item, os, LibraryLoader.BuiltIn) is { } known && Definition(known) == Definition(t))
+                    {
+                        item = item with { BuiltInSetting = known };
+                    }
                     if (t.HasScript)
                     {
                         command = t.Undo is null ? t.Set : SettingUndo.SaveScript(t.Undo, os) + "\n" + t.Set;

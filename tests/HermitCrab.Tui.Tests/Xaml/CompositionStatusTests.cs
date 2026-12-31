@@ -16,7 +16,7 @@ using HermitCrab.Ui.Status;
 namespace HermitCrab.Tui.Tests.Xaml;
 
 [TestClass]
-public sealed class CompositionStatusTests
+public sealed partial class CompositionStatusTests
 {
     private const string Apps = "apps: [cask:dropbox, cask:firefox]\n";
     private readonly string _source = Directory.CreateTempSubdirectory("hc-status-").FullName;

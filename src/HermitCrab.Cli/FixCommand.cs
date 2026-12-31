@@ -298,7 +298,7 @@ internal static class FixCommand
     /// <summary>The Enter menu's install or fix for <paramref name="fix"/>'s items, with a terminal (the TUI's terminal pane,
     /// or the plain terminal it handed over): check them, show what chezmoi will do, apply it with the terminal, so an
     /// installer's password prompt reaches the person rather than the fix being refused, and check them again. The menu's
-    /// <c>f</c> is the person's go-ahead, as it is in the TUI. Then wait for ↵ unless <paramref name="waitForEnter"/> is
+    /// <c>f</c> opens review for compositions. This process asks before applying. Wait for ↵ unless <paramref name="waitForEnter"/> is
     /// off (the pane waits itself). Returns what the status screen says first, and whether every item is now right.</summary>
     public static async Task<(string Lead, bool Fixed)> RunForTuiAsync(ITransport transport, HandoffFix fix, bool waitForEnter,
         Action<IReadOnlyList<ItemResult>> onChecked, Action onDeclined)
@@ -308,13 +308,18 @@ internal static class FixCommand
             try
             {
                 var reviewed = await ProfileProvisioning.OpenReviewedAsync(transport, fix.Source, review, fix.Items);
-                if (reviewed.Composition!.SimpleCaskName(fix.Items) is { } name)
+                var name = reviewed.Composition!.SimpleCaskName(fix.Items);
+                var setting = fix.Items is [var id] ? reviewed.Items.SingleOrDefault(i => i.Id == id && i.Kind == ItemKind.Setting) : null;
+                if (name is not null || setting is not null)
                 {
                     if (Console.IsInputRedirected || Console.IsOutputRedirected)
                     {
-                        return ("Review and confirm this install in a terminal.", false);
+                        return (name is null ? "Review and confirm this fix in a terminal." : "Review and confirm this install in a terminal.", false);
                     }
-                    var result = await InstallCaskAsync(transport, reviewed, fix.Items.Single(), name, onChecked, onDeclined);
+                    var result = name is not null
+                        ? await InstallCaskAsync(transport, reviewed, fix.Items.Single(), name, onChecked, onDeclined)
+                        : await SettingFixCommand.RunAsync(reviewed, setting!, Console.In, Console.Out,
+                            () => RequireBackends(reviewed, setting!.Id), onChecked, onDeclined);
                     Console.WriteLine(result.Lead);
                     if (waitForEnter)
                     {
@@ -430,19 +435,19 @@ internal static class FixCommand
         return (lead, ok);
     }
 
+    private static void RequireBackends(Workspace workspace, string id)
+    {
+        var disabled = (TuiCommand.SavedStatus()?.DisabledBackends ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (StatusViewModel.ApplyBlockReason(disabled, workspace.Items.Where(i => i.Id == id)) is { } reason)
+        {
+            throw new InvalidDataException(reason);
+        }
+    }
+
     private static async Task<(string Lead, bool Fixed)> InstallCaskAsync(ITransport transport, Workspace reviewed,
         string id, string name, Action<IReadOnlyList<ItemResult>> onChecked, Action onDeclined)
     {
-        void RequireBackends(Workspace workspace)
-        {
-            var disabled = (TuiCommand.SavedStatus()?.DisabledBackends ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (StatusViewModel.ApplyBlockReason(disabled, workspace.Items.Where(i => i.Id == id)) is { } reason)
-            {
-                throw new InvalidDataException(reason);
-            }
-        }
-
-        RequireBackends(reviewed);
+        RequireBackends(reviewed, id);
         Console.WriteLine($"Install {name} using Homebrew?");
         Console.WriteLine($"Only {name} will be checked, installed if missing, and verified.");
         Console.Write("y Install / Enter Cancel [y/N] ");
@@ -459,7 +464,7 @@ internal static class FixCommand
             throw new InvalidDataException("The selected app changed. Review it again.");
         }
         var item = current.Items.Single(i => i.Id == id);
-        RequireBackends(current);
+        RequireBackends(current, id);
         Console.WriteLine($"Checking {name}…");
         var before = (await current.CheckBuiltInsAsync([item], CancellationToken.None)).Single();
         if (before.State != ItemState.Missing || before.NeedsPerson is not null)
@@ -471,14 +476,14 @@ internal static class FixCommand
 
         var installed = await current.InSourceAsync(w =>
         {
-            RequireBackends(w);
+            RequireBackends(w, id);
             Console.WriteLine($"Installing {name}…");
             return w.Composition!.InstallPackagesAsync(w, [before], terminal: true);
         });
         ItemResult after;
         try
         {
-            RequireBackends(current);
+            RequireBackends(current, id);
             after = (await current.CheckBuiltInsAsync([item], CancellationToken.None)).Single();
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)

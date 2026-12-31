@@ -95,7 +95,18 @@ public sealed class ProfileProvisioningTests
         review.CanCheckOnLaunch(finder).Should().BeTrue();
         review.CanCheckWithoutReview(finder).Should().BeFalse();
         review.CanCheckOnLaunch(finder with { Item = finder.Item with { Check = "echo replacement" } }).Should().BeFalse();
-        review.CanCheckOnLaunch(runtime.Items.Single(i => i.Id == "dock-autohide")).Should().BeFalse();
+        var changed = runtime.Items.Single(i => i.Id == "dock-autohide");
+        review.CanCheckOnLaunch(changed).Should().BeFalse();
+        var fix = await review.ReviewSettingFixAsync(changed);
+        fix.BuiltIn.Should().BeNull();
+        fix.Direct.Should().BeFalse();
+        if (field is "check" or "set")
+        {
+            (field == "check" ? fix.Check : fix.Change).Should().Contain("echo untrusted");
+        }
+        var known = await review.ReviewSettingFixAsync(finder);
+        known.BuiltIn!.Title.Should().Contain("Show hidden files");
+        known.Direct.Should().BeTrue();
         await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.CheckBuiltInsAsync(runtime.Items, CancellationToken.None));
         _machine.Calls.Should().BeEmpty();
         _machine.Expect("/usr/bin/defaults", ["read", "com.apple.finder", "AppleShowAllFiles"], Results.Ok("1\n"));
@@ -321,6 +332,32 @@ public sealed class ProfileProvisioningTests
         var changed = await MachineAssignment.PlanAsync(_machine, _source, "office", ["cli.git"]);
         await MachineAssignment.SaveAsync(_machine, changed, changed.Review);
         await Refuse(assigned.Composition!.Review);
+        _machine.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Selected_fix_keeps_the_review_but_excludes_unrelated_templates_and_detects_stage_changes()
+    {
+        Put(".hermitcrab/settings/check.sh", "echo check");
+        Put(".hermitcrab/settings/change.sh", "echo reviewed");
+        Put("dot_zshrc.tmpl", "unrelated template");
+        var workspace = await Assign(Settings.Replace("    manual:", "    dotfiles: [~/.zshrc]\n    manual:"));
+        var profile = workspace.Composition!;
+        var item = workspace.Items.Single(i => i.Kind == ItemKind.Setting);
+        var fix = await profile.ReviewSettingFixAsync(item);
+        fix.Check.Should().Contain("echo check");
+        fix.Change.Should().Contain("echo reviewed");
+        await Assert.ThrowsAsync<InvalidDataException>(() => profile.InSettingSourceAsync(workspace, item, async staged =>
+        {
+            staged.Composition!.Review.Should().Be(profile.Review);
+            var root = staged.Context.SourceDirectory;
+            _machine.Files.Should().NotContainKey(root + "/dot_zshrc.tmpl");
+            fix.Change.Should().EndWith(_machine.Files[root + "/" + item.Item.Apply]);
+            await staged.Composition.RequireCurrentAsync();
+            _machine.WithFile(root + "/.chezmoiscripts/run_extra.sh", "extra");
+            await staged.Composition.RequireCurrentAsync();
+            return true;
+        }));
         _machine.Calls.Should().BeEmpty();
     }
 
