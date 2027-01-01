@@ -172,7 +172,7 @@ public sealed partial class ShellViewModel
             actions.Add(new("l", "Details…", () => Do(() => Open(Overlay.Detail))));
         }
 
-        if (Undo is not null && PlanUndo is not null && TweakCatalog.ForSetting(item.Item.Item, s.Os)?.Undo is not null)
+        if (!s.IsEditingComposition && Undo is not null && PlanUndo is not null && TweakCatalog.ForSetting(item.Item.Item, s.Os)?.Undo is not null)
         {
             actions.Add(new("u", "Undo…", () => AskUndoAsync(item)));
         }

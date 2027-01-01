@@ -2243,7 +2243,19 @@ when the uninstall worked, offers to remove the item from the spec too: kept the
 
 ### Undoing a setting
 
-An ordinary per-user setting picked from the settings library (`tools/update-tweaks.py` generates the settings in `src/HermitCrab.Engine/Library/library.json`
+In profile Status, select an automatic built-in setting (even an **OK** row) and press `u` or choose **Undo…**
+from its Enter menu. Review this machine's saved value or recorded absence and any restart. Press `i` for
+details, `s` for commands, or `n`, Esc or Enter to cancel. One `y` restores it in place and checks just that
+row against the unchanged profile. Drift is normal. Press `f` to apply the profile again and save a fresh original.
+A failed restore keeps the original for retry. Missing or invalid originals, missing pins, modified definitions,
+custom settings, machine overrides, administrator and manual steps are ineligible.
+
+If an app fails to restart, the restored value stays saved. Press `L` for the restart error.
+If cleanup was interrupted, press `u` on that setting and check the Log for matching `.pending` files.
+They may belong to an active Undo. Wait for it to finish and inspect any remaining files before recovering
+a value by hand. HermitCrab never applies these files automatically or replaces a newer original with one.
+
+**Legacy spec menu.** An ordinary per-user setting picked from the settings library (`tools/update-tweaks.py` generates the settings in `src/HermitCrab.Engine/Library/library.json`
 from the local Windows and macOS choices, yannbertrand/macos-defaults, ChrisTitusTech/winutil and Raphire/Win11Debloat) can be undone, and only as a person's choice, the way an
 uninstall is: **Undo…** (`u`) in the Enter menu of that setting. Nothing else undoes one: apply, fix, setup, saving and
 taking it out of the spec never do, nothing in a pulled change to the spec leads to it, and there's no `hermitcrab` verb
@@ -2275,7 +2287,7 @@ there before HermitCrab.
 | A value | `defaults write <domain> <key> -<type> <value>`, its own type (boolean, integer, float or string) | `Set-ItemProperty` with its own kind (DWord, QWord, String, ExpandString) |
 | A value it can't write back exactly | Nothing: a dictionary, array, data or date | Nothing: Binary, MultiString or another kind |
 | Not set before | `defaults delete <domain> <key>` | `Remove-ItemProperty`, if it's there |
-| Nothing (set before HermitCrab saved values, or on another machine) | `defaults delete <domain> <key>`: macOS's own default | The local default or WinUtil's `OriginalValue`, or `Remove-ItemProperty` where it has none |
+| Nothing (legacy spec menu only, set before HermitCrab saved values, or on another machine) | `defaults delete <domain> <key>`: macOS's own default | The local default or WinUtil's `OriginalValue`, or `Remove-ItemProperty` where it has none |
 
 **A saved value is never lost.** One HermitCrab can't write back exactly refuses the undo: nothing runs, and the question
 says where the saved value is, to put back by hand. A saved file that can't be read is refused the same way. On Windows
@@ -2284,7 +2296,7 @@ so it can be tried again. Then the app the `set` restarted is restarted the same
 that isn't running doesn't make the undo fail, it picks the value up when it starts. A keyboard or trackpad setting whose `set` activates the value (Key repeat rate and Delay until repeat from version 2 for the choices published before their slider stops were named, and from version 1 for the five stops added then, the Trackpad settings Click weight and Dragging from version 2) is activated the same way, with `activateSettings -u` and only when this account is the one signed in at the Mac's screen (asked of macOS's own `/usr/bin/stat` and `/usr/bin/id`); otherwise it applies at the account's next sign-in. Deleting a key and activating leaves the value live as it was, so for a key that wasn't set (or nothing saved) Undo writes `unset` first (an integer, or a boolean as for three-finger drag), activates it, then deletes the key. Once the value is back, the saved
 file is deleted, so a later set saves afresh.
 
-The question shows the exact commands and defaults to **No**. A yes runs them with a terminal, as an uninstall does (the
+The legacy spec question shows the exact commands and defaults to **No**. A yes runs them with a terminal, as an uninstall does (the
 terminal pane, or the plain terminal as the fallback); afterwards the screen offers to take the setting out of the spec as
 a separate question: kept there, the next apply sets it again.
 

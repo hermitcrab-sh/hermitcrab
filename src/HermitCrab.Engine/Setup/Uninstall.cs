@@ -266,11 +266,12 @@ public static class Uninstaller
     }
 
     /// <summary>Where a person-confirmed run stopped: how many commands had finished, and why the next failed.</summary>
-    internal sealed record Failure(int Done, string Why);
+    internal sealed record Failure(int Done, string Why, string Output);
 
     /// <summary>Run each command in turn with the terminal, stopping at the first that fails; null when all of them
     /// worked. Shared with <see cref="Undoer"/>, which is confirmed the same way.</summary>
-    internal static async Task<Failure?> RunEachAsync(ITransport transport, TargetInfo target, IReadOnlyList<UninstallCommand> commands, CancellationToken ct)
+    internal static async Task<Failure?> RunEachAsync(ITransport transport, TargetInfo target, IReadOnlyList<UninstallCommand> commands, CancellationToken ct,
+        bool interactive = true)
     {
         for (var done = 0; done < commands.Count; done++)
         {
@@ -279,17 +280,20 @@ public static class Uninstaller
                 new CommandRequest(exe, command.Arguments)
                 {
                     Timeout = CommandTimeout,
-                    Interactive = true,
+                    Interactive = interactive,
                 }, ct).ConfigureAwait(false);
             if (!run.Ok)
             {
-                return new Failure(done, run.Failure switch
+                var output = interactive ? "" : ToolText.Detail($"{run.Stderr}\n{run.Stdout}".Trim());
+                var reason = run.Failure switch
                 {
                     CliFailure.NotStarted => $"{command.Program} couldn't be started; it may not be installed here.",
                     CliFailure.TimedOut => $"{command.Display} didn't finish in time and was stopped.",
                     CliFailure.Canceled => $"{command.Display} was cancelled.",
+                    _ when !interactive => $"{command.Program} failed (exit code {run.ExitCode}).",
                     _ => $"{command.Display} failed (exit code {run.ExitCode}); what it said is above.",
-                });
+                };
+                return new Failure(done, output.Length == 0 ? reason : $"{reason} {ToolText.Line(output)}", output);
             }
         }
 

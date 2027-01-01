@@ -206,6 +206,26 @@ internal sealed class FakeTransport : ITransport
         }
     }
 
+    public string? ConsumeRecoveryPath { get; set; }
+
+    public Task<(bool Consumed, string? RecoveryPath)> ConsumeFileAsync(string path, string expected, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (FailRead?.Invoke(path) == true || FailDelete?.Invoke(path) == true)
+        {
+            throw new IOException($"Can't consume {path}.");
+        }
+        lock (_gate)
+        {
+            if (ConsumeRecoveryPath is { } recovery)
+            {
+                return Task.FromResult<(bool, string?)>((false, recovery));
+            }
+            var consumed = !_links.Contains(path) && _files.GetValueOrDefault(path) == expected && _files.Remove(path);
+            return Task.FromResult<(bool, string?)>((consumed, null));
+        }
+    }
+
     public Task DeleteFileAsync(string path, CancellationToken ct = default)
     {
         if (FailDelete?.Invoke(path) == true)

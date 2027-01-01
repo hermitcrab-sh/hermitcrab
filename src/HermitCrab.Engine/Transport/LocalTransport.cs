@@ -117,6 +117,57 @@ public sealed class LocalTransport : ITransport
         return Task.CompletedTask;
     }
 
+    internal Action<string>? FileClaimed { get; init; }
+
+    /// <inheritdoc/>
+    public async Task<(bool Consumed, string? RecoveryPath)> ConsumeFileAsync(string path, string expected, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (KindOf(path) != PathKind.File)
+        {
+            return (false, null);
+        }
+
+        // A same-directory rename claims one entry. On Unix overwrite mode uses rename instead of link/unlink,
+        // so a writer publishing another file at path can never lose it to the unlink half of a move.
+        var claimed = $"{path}.{Guid.NewGuid():N}.pending";
+        File.Move(path, claimed, overwrite: true);
+
+        // Finish even if cancellation arrives after the rename. Only the private name may be deleted.
+        try
+        {
+            FileClaimed?.Invoke(claimed);
+            if (KindOf(claimed) == PathKind.File && await File.ReadAllTextAsync(claimed).ConfigureAwait(false) == expected)
+            {
+                File.Delete(claimed);
+                return (true, null);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A failed read or delete needs the same recovery as a mismatched snapshot.
+            if (TryPutBack(path, claimed))
+            {
+                throw;
+            }
+            return (false, claimed);
+        }
+        return (false, TryPutBack(path, claimed) ? null : claimed);
+    }
+
+    private static bool TryPutBack(string path, string claimed)
+    {
+        try
+        {
+            File.Move(claimed, path, overwrite: false);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     /// <inheritdoc/>
     public Task<PathKind> GetPathKindAsync(string path, CancellationToken ct = default) => Task.FromResult(KindOf(path));
 

@@ -33,7 +33,13 @@ public sealed record UndoPlan(
 }
 
 /// <summary>How an undo went, in plain words.</summary>
-public sealed record UndoOutcome(bool Ok, string Summary);
+public sealed record UndoOutcome(bool Ok, string Summary)
+{
+    public string Output { get; init; } = "";
+    public string? RecoveryPath { get; init; }
+    public string? CleanupWarning { get; init; }
+    public string? RestartWarning { get; init; }
+}
 
 /// <summary>
 /// Undoing a setting from the settings library (<see cref="TweakCatalog"/>): its chezmoi script saves what was there just
@@ -136,6 +142,38 @@ public static class SettingUndo
             : Mac(item.Id, undo, saved, saved is null ? null : file);
     }
 
+    // Profile Status only accepts the format SaveScript writes, in the built-in's own slot.
+    internal static UndoPlan? SavedPlan(string id, TweakUndo undo, TargetInfo target, string saved)
+    {
+        var file = SavedFile(undo, target);
+        if (target.Os == TargetOs.Windows)
+        {
+            return Windows(id, undo, saved, file, strict: true);
+        }
+        if (target.Os != TargetOs.MacOS || !saved.EndsWith('\n'))
+        {
+            return null;
+        }
+        if (saved == Absent + "\n")
+        {
+            return Mac(id, undo, saved, file);
+        }
+        if (saved[..^1].Split('\n', 2) is not [var kind, var value] || kind != kind.Trim() ||
+            kind == Absent || value.Any(c => char.IsControl(c) && !(kind == "string" && c is '\n' or '\t')) ||
+            kind == "float" && (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var n) ||
+                !double.IsFinite(n) || value.Trim() != value))
+        {
+            return null;
+        }
+        var plan = Mac(id, undo, saved, file);
+        return plan is { CanRun: true } ? plan with
+        {
+            What = $"{undo.Key} = {(kind == "string" ? Quoted(value) : value)}",
+        } : null;
+    }
+
+    private static string Quoted(string text) => $"\"{JsonEncodedText.Encode(text)}\"";
+
     private const string StillInSpec = "It's still in the spec, so the next apply sets it again, unless you take it out of the spec too.";
 
     private static UndoPlan? Mac(string id, TweakUndo undo, string? saved, string? file)
@@ -203,7 +241,7 @@ public static class SettingUndo
         _ => null,
     };
 
-    private static UndoPlan? Windows(string id, TweakUndo undo, string? saved, string? file)
+    private static UndoPlan? Windows(string id, TweakUndo undo, string? saved, string? file, bool strict = false)
     {
         if (undo.Registry is not { Count: > 0 } registry)
         {
@@ -211,7 +249,12 @@ public static class SettingUndo
         }
 
         List<string> notes = [StillInSpec];
-        var values = file is null ? null : ReadSaved(saved!);
+        var values = file is null ? null : ReadSaved(saved!, strict);
+        if (strict && (values is null || values.Count != registry.Count ||
+            !values.Zip(registry).All(pair => Matches(pair.First, pair.Second))))
+        {
+            return null;
+        }
         var fromSaved = values is not null;
         if (values?.FirstOrDefault(v => Restore(v) is null) is { } kept)
         {
@@ -245,6 +288,11 @@ public static class SettingUndo
         {
             notes.Insert(0, "What they were was saved on this machine just before HermitCrab set them.");
         }
+        if (strict)
+        {
+            what = string.Join("\n", values.Select(v => v.Kind == Absent ? $"{v.Name} unset again, as before"
+                : $"{v.Name} = {(v.Kind is "String" or "ExpandString" ? Quoted(v.Value!) : v.Value)}"));
+        }
         return new(id, what, [new("pwsh", ["-NoProfile", "-NonInteractive", "-Command", script.ToString()])], notes, null, file);
     }
 
@@ -252,7 +300,15 @@ public static class SettingUndo
 
     private sealed record Saved(string Path, string Name, string Kind, string? Value);
 
-    private static List<Saved>? ReadSaved(string json)
+    // PowerShell treats typographic single quotes as delimiters too.
+    private static bool Matches(Saved value, RegistryValue expected) =>
+        value.Path == expected.Path && value.Name == expected.Name &&
+        expected.Path.StartsWith(@"HKCU:\", StringComparison.OrdinalIgnoreCase) &&
+        (value.Kind == Absent ? value.Value is null : value.Value is { } text &&
+            !text.Any(char.IsControl) && text.IndexOfAny(['\u2018', '\u2019', '\u201A', '\u201B']) < 0) &&
+        Restore(value) is not null;
+
+    private static List<Saved>? ReadSaved(string json, bool strict)
     {
         try
         {
@@ -260,6 +316,11 @@ public static class SettingUndo
             var list = new List<Saved>();
             foreach (var e in doc.RootElement.EnumerateArray())
             {
+                if (strict && (e.EnumerateObject().Count() != 4 ||
+                    e.GetProperty("value").ValueKind is not (JsonValueKind.String or JsonValueKind.Null)))
+                {
+                    return null;
+                }
                 list.Add(new Saved(e.GetProperty("path").GetString()!, e.GetProperty("name").GetString()!, e.GetProperty("kind").GetString()!,
                     e.TryGetProperty("value", out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null));
             }
@@ -302,7 +363,11 @@ public static class SettingUndo
 public static class Undoer
 {
     /// <summary>Run the commands, then restart the app; refused, with nothing run, unless <paramref name="confirmedByPerson"/>.</summary>
-    public static async Task<UndoOutcome> RunAsync(ITransport transport, UndoPlan plan, bool confirmedByPerson, CancellationToken ct = default)
+    public static Task<UndoOutcome> RunAsync(ITransport transport, UndoPlan plan, bool confirmedByPerson, CancellationToken ct = default) =>
+        RunCoreAsync(transport, plan, confirmedByPerson, ct, null);
+
+    internal static async Task<UndoOutcome> RunCoreAsync(ITransport transport, UndoPlan plan, bool confirmedByPerson,
+        CancellationToken ct, SavedSettingReview? reviewed)
     {
         if (!confirmedByPerson)
         {
@@ -314,23 +379,58 @@ public static class Undoer
             return new UndoOutcome(false, $"Nothing was undone: HermitCrab can't put {plan.ItemId} back exactly, and keeps what was saved.");
         }
 
-        var target = await transport.DescribeAsync(ct).ConfigureAwait(false);
-        if (await Uninstaller.RunEachAsync(transport, target, plan.Commands, ct).ConfigureAwait(false) is { } failure)
+        var target = reviewed?.Target ?? await transport.DescribeAsync(ct).ConfigureAwait(false);
+        if (await Uninstaller.RunEachAsync(transport, target, plan.Commands, ct, interactive: reviewed is null).ConfigureAwait(false) is { } failure)
         {
-            return new UndoOutcome(false, $"{plan.ItemId} wasn't undone: {failure.Why}");
+            return new UndoOutcome(false, $"{plan.ItemId} wasn't undone: {failure.Why}") { Output = failure.Output };
         }
 
+        string? warning = null;
+        string? recoveryPath = null;
         // What the value was is now back, so the next set saves afresh.
         if (plan.SavedFile is { } saved)
         {
-            await transport.DeleteFileAsync(saved, ct).ConfigureAwait(false);
+            if (reviewed is null)
+            {
+                await transport.DeleteFileAsync(saved, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                try
+                {
+                    var (consumed, recovery) = await transport.ConsumeFileAsync(saved, reviewed.Snapshot, ct).ConfigureAwait(false);
+                    recoveryPath = recovery;
+                    if (!consumed && recovery is null)
+                    {
+                        warning = "The saved original changed and was left alone.";
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+                {
+                    warning = "Could not clear the saved original.";
+                }
+            }
         }
 
-        if (plan.Restart is { } restart && await Uninstaller.RunEachAsync(transport, target, [restart], ct).ConfigureAwait(false) is not null)
+        var outcome = new UndoOutcome(true, $"Undid {plan.ItemId}.") { RecoveryPath = recoveryPath, CleanupWarning = warning };
+        if (plan.Restart is { } restart && await Uninstaller.RunEachAsync(transport, target, [restart], ct, interactive: reviewed is null).ConfigureAwait(false) is { } failed)
         {
-            return new UndoOutcome(true, $"Undid {plan.ItemId}. {restart.Arguments[0]} wasn't running to restart; it picks the value up when it next starts.");
+            var app = restart.Arguments[0];
+            if (reviewed is null || failed.Output is "No matching processes belonging to you were found" or "No matching processes were found")
+            {
+                return outcome with
+                {
+                    Summary = $"{outcome.Summary} {app} wasn't running to restart; it picks the value up when it next starts.",
+                    Output = failed.Output,
+                };
+            }
+            return outcome with
+            {
+                RestartWarning = $"{app} restart failed. See Log (L).",
+                Summary = $"{outcome.Summary} {failed.Why}",
+                Output = failed.Output,
+            };
         }
-
-        return new UndoOutcome(true, $"Undid {plan.ItemId}.");
+        return outcome;
     }
 }

@@ -87,6 +87,8 @@ public sealed class ProfileProvisioningTests
         review.Direct.Should().BeFalse();
         review.BuiltIn.Should().BeNull();
         review.Change.Should().Contain("defaults write");
+        _machine.WithFile(SettingUndo.Folder(_machine.Target) + "/com.apple.dock.autohide", "absent\n");
+        (await runtime.Composition.ReviewSettingUndoAsync(runtime.Items.Single())).Eligible.Should().BeFalse();
     }
 
     [TestMethod]

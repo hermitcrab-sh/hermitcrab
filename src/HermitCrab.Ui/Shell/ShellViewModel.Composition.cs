@@ -1,6 +1,7 @@
 using HermitCrab.Engine;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Processes;
+using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Ui.Status;
 using static HermitCrab.Ui.Shell.SettingFixPrompt;
@@ -32,6 +33,112 @@ public sealed partial class ShellViewModel
         }
         Status.Message = reason;
         return false;
+    }
+
+    private const string NoSettingUndo = "Undo is unavailable for this setting. Only automatic built-in settings support it.";
+
+    private bool SelectedSetting(ItemViewModel row) => View == ShellView.Status && Status.SelectedItem == row &&
+        Status.Find(row.Id) == row && row.Stage is null && row.Result?.NeedsPerson is null &&
+        TweakCatalog.ForSetting(row.Item.Item, Status.Os) is { HasScript: true, Undo: not null };
+
+    private async Task<(SavedSettingReview? Saved, string Review, string? Reason)> SavedOriginalAsync(ItemViewModel row, bool reportPending = false)
+    {
+        var runtime = await Status.LoadRuntimeAsync(null, CancellationToken.None, forChecks: true);
+        var source = runtime.Composition!;
+        if (source.MissingPins.Count > 0)
+        {
+            return (null, source.Review, StatusViewModel.ReviewPins);
+        }
+        var matches = Status.MatchingChecks(runtime, [row]).Items;
+        if (matches is not [var item] || runtime.Context.Target.Os != Status.Os)
+        {
+            return (null, source.Review, NoSettingUndo);
+        }
+        var (eligible, saved) = await source.ReviewSettingUndoAsync(item);
+        if (!eligible)
+        {
+            return (null, source.Review, NoSettingUndo);
+        }
+        string? notice = null;
+        if (reportPending && await source.PendingSettingFilesAsync(item) is { Count: > 0 } pending)
+        {
+            foreach (var path in pending)
+            {
+                Status.Log.Append($"Pending Undo file for {row.Id} · {path}");
+            }
+            notice = "Pending Undo files found. See Log (L) for paths.";
+        }
+        if (saved is null)
+        {
+            return (null, source.Review, notice ?? "No valid saved original for this built-in setting on this machine.");
+        }
+        var blocked = StatusViewModel.ApplyBlockReason(Status.Workspace.Context.DisabledBackends, matches)
+            ?? (SavedDisabledBackends is null ? null : StatusViewModel.ApplyBlockReason(SavedDisabledBackends(), matches));
+        return (blocked is null ? saved : null, source.Review, blocked ?? notice);
+    }
+
+    private async Task OpenSettingMenuAsync(ItemViewModel row)
+    {
+        OpenMenu(row);
+        var menu = Menu!;
+        if (Status.IsChecking || row.IsBusy || !SelectedSetting(row))
+        {
+            return;
+        }
+
+        // The other actions stay usable during discovery. Never reopen a dismissed menu or shift its selection.
+        SavedSettingReview? saved;
+        try
+        {
+            (saved, _, _) = await SavedOriginalAsync(row);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Status.Log.Append($"Could not check Undo availability for {row.Id}. {ToolText.Line(ex.Message)}");
+            return;
+        }
+        if (saved is not null && Menu == menu && Overlay == Overlay.Menu && SelectedSetting(row) &&
+            !Status.IsChecking && !row.IsBusy)
+        {
+            Menu = new ItemMenuViewModel(row, [.. menu.Actions, new("u", "Undo…", () => ReviewUndoAsync(row))])
+            {
+                SelectedIndex = menu.SelectedIndex,
+            };
+            OnPropertyChanged(nameof(Menu));
+        }
+    }
+
+    private Task ReviewUndoAsync(ItemViewModel row)
+    {
+        if (Status.IsChecking || row.IsBusy)
+        {
+            return Say("A check or fix is already running.");
+        }
+        if (MachineSetting.Matches(row.Item.Item, Status.Os))
+        {
+            return Say(PlanMachineSetting is null
+                ? "Administrator settings cannot be undone from this profile view."
+                : "Press Enter and choose Undo as administrator… for separate approval.");
+        }
+        bool Selected() => Overlay == Overlay.None && SelectedSetting(row);
+        return Status.WithCheckAsync(async () =>
+        {
+            if (!Selected())
+            {
+                Status.Message = NoSettingUndo;
+                return;
+            }
+            var (saved, review, reason) = await SavedOriginalAsync(row, reportPending: true);
+            if (Selected())
+            {
+                if (saved is null)
+                {
+                    Status.Message = reason;
+                    return;
+                }
+                Ask(UndoSetting(saved, () => Status.UndoSettingAsync(row, review, saved, Selected, SavedDisabledBackends), reason));
+            }
+        });
     }
 
     private Task ReviewFixAsync(ItemViewModel item) => item.Kind == ItemKind.Setting
