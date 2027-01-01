@@ -37,6 +37,7 @@ public sealed record UndoOutcome(bool Ok, string Summary)
 {
     public string Output { get; init; } = "";
     public string? RecoveryPath { get; init; }
+    public string? CleanupWarning { get; init; }
 }
 
 /// <summary>
@@ -383,7 +384,7 @@ public static class Undoer
             return new UndoOutcome(false, $"{plan.ItemId} wasn't undone: {failure.Why}") { Output = failure.Output };
         }
 
-        var warning = "";
+        string? warning = null;
         string? recoveryPath = null;
         // What the value was is now back, so the next set saves afresh.
         if (plan.SavedFile is { } saved)
@@ -400,21 +401,22 @@ public static class Undoer
                     recoveryPath = recovery;
                     if (!consumed && recovery is null)
                     {
-                        warning = " The saved original changed and was left alone.";
+                        warning = "The saved original changed and was left alone.";
                     }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
                 {
-                    warning = " Could not clear the saved original.";
+                    warning = "Could not clear the saved original.";
                 }
             }
         }
 
+        var summary = $"Undid {plan.ItemId}.";
         if (plan.Restart is { } restart && await Uninstaller.RunEachAsync(transport, target, [restart], ct, interactive: reviewed is null).ConfigureAwait(false) is not null)
         {
-            return new UndoOutcome(true, $"Undid {plan.ItemId}. {restart.Arguments[0]} wasn't running to restart; it picks the value up when it next starts.{warning}") { RecoveryPath = recoveryPath };
+            summary += $" {restart.Arguments[0]} wasn't running to restart; it picks the value up when it next starts.";
         }
 
-        return new UndoOutcome(true, $"Undid {plan.ItemId}.{warning}") { RecoveryPath = recoveryPath };
+        return new UndoOutcome(true, summary) { RecoveryPath = recoveryPath, CleanupWarning = warning };
     }
 }

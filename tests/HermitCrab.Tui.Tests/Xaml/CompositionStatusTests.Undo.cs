@@ -127,9 +127,13 @@ public sealed partial class CompositionStatusTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task Undo_reports_the_recovery_path_even_when_the_restart_or_check_fails(bool checkFails)
+    [DataRow("displaced", false, false)]
+    [DataRow("displaced", true, false)]
+    [DataRow("displaced", true, true)]
+    [DataRow("changed", true, false)]
+    [DataRow("changed", true, true)]
+    [DataRow("uncleared", true, true)]
+    public async Task Undo_keeps_cleanup_notices_visible_and_logs_the_full_outcome(string cleanup, bool restartFails, bool checkFails)
     {
         await PrepareSettingsAsync(FourRows, FourRows);
         var status = await StatusForAsync(FourRows);
@@ -142,21 +146,46 @@ public sealed partial class CompositionStatusTests
                 : new HashSet<string>(),
         };
         var recovery = DockFile + ".displaced.pending";
-        _machine.ConsumeRecoveryPath = recovery;
+        if (cleanup == "displaced")
+        {
+            _machine.ConsumeRecoveryPath = recovery;
+        }
+        if (cleanup == "uncleared")
+        {
+            _machine.FailDelete = path => path == DockFile;
+        }
         _machine.WithFile(DockFile, "absent\n")
             .Expect(c => c.Executable == "defaults" && c.Arguments.Contains("delete"), _ =>
             {
                 restored = true;
+                if (cleanup == "changed")
+                {
+                    _machine.WithFile(DockFile, "integer\n42\n");
+                }
                 return Results.Ok();
             })
-            .Expect("killall", ["Dock"], Results.Fail("not running"));
+            .Expect("killall", ["Dock"], restartFails ? Results.Fail("not running") : Results.Ok());
 
         await shell.HandleKeyAsync(Press.Of('u'));
         await shell.HandleKeyAsync(Press.Of('y'));
 
-        status.Message.Should().StartWith("Original restored. Saved original kept separately. See Log (L).")
+        var notice = cleanup switch
+        {
+            "displaced" => "Saved original kept separately. See Log (L).",
+            "changed" => "The saved original changed and was left alone.",
+            _ => "Could not clear the saved original.",
+        };
+        status.Message.Should().StartWith($"Original restored. {notice}")
             .And.Contain(checkFails ? "Could not check the profile" : "Differs from the profile");
-        status.Log.Lines.Should().Contain($"Saved original kept at {recovery}");
+        var log = string.Join('\n', status.Log.Lines);
+        log.Should().Contain(notice).And.Contain("Undid dock-autohide.");
+        log.Contains("Dock wasn't running").Should().Be(restartFails);
+        if (cleanup == "displaced")
+        {
+            status.Log.Lines.Should().Contain($"Saved original kept at {recovery}");
+            status.Message.Should().NotContain("was left alone");
+            log.Should().NotContain("was left alone");
+        }
     }
 
     [TestMethod]
@@ -299,6 +328,7 @@ public sealed partial class CompositionStatusTests
             {
                 "failed" => "Undo failed",
                 "check" => "Original restored. Could not check",
+                "replaced" or "during-cleanup" => "was left alone. Differs from the profile",
                 _ => "Original restored. Differs",
             });
             return;
