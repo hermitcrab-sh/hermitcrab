@@ -20,8 +20,9 @@ the build must support recipes on profile packages.
 
 In Status, press `a` to add a package, press `/` to search and choose the package. For an existing package,
 select it and press `c` to edit it. When the library offers a recipe, press Tab to reach it and `i` to read the
-commands for each OS. Press Esc to return, Space to toggle the recipe and Enter to save. When you add a pair
-and the recipe covers both packages, enabling it pins both entries.
+commands for each OS. Press Esc to return. The recipe is already on when you add a package. When editing,
+press Space only if you need to turn it on. Press Enter to save. Adding a pair with the recipe enabled pins
+both entries if the recipe covers both packages.
 
 See [Set up Tailscale](/docs/recipes/tailscale/) for a profile example.
 

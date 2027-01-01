@@ -655,7 +655,11 @@ without touching it writes nothing, or on for an item that names one, so turning
 they still win. A linked pair's other entry follows when it named the same recipe and the new one covers it. Status
 gets no new state or count for a package that could use a recipe and doesn't.
 
-**A newer version.** When the library in use has a higher version of the recipe an item pins that still covers it
+**Recipe updates in flat files and profiles.** Accepting a newer recipe updates only the selected package
+declaration. A paired package keeps its own pin. Every profile using the same declaration shares the change.
+If several groups in the selected profile declare the package, [review is read-only](profile-provisioning.md#package-recipes).
+
+**A newer version in legacy `items:` files.** When the library in use has a higher version of the recipe an item pins that still covers it
 (`RecipeMatch.Newer`), or of the library setting an item pins (`TweakCatalog.Newer`), the item's details add a line
 (`recipe  tailscale@1 · version 2 is in the library · ↵ v reviews it`) and its ↵ menu a `v` row, **Review
 tailscale@2…**. The item still checks with the version it pins, so its state, group and the counts stay as they were.
