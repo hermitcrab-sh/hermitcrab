@@ -37,9 +37,22 @@ public sealed class SettingUndoTests
     [DataRow("boolean\n2\n")]
     [DataRow("string\n")]
     [DataRow("string\ntruncated")]
+    [DataRow("string\nbad\0value\n")]
+    [DataRow("integer\n1\n2\n")]
+    [DataRow("float\n1\t\n")]
     [DataRow("array\n()\n")]
     public void Profile_undo_rejects_invalid_originals(string saved) =>
         SettingUndo.SavedPlan(Desktop.Id, Desktop.Undo!, new FakeTransport().Target, saved).Should().BeNull();
+
+    [TestMethod]
+    public void Profile_undo_preserves_string_whitespace_and_escapes_it_in_the_confirmation()
+    {
+        const string value = "folder\tname\nsecond line\n";
+        var plan = SettingUndo.SavedPlan(Desktop.Id, Desktop.Undo!, new FakeTransport().Target, $"string\n{value}\n");
+
+        plan!.Commands.Single().Arguments.Last().Should().Be(value);
+        plan.What.Should().Be("CreateDesktop = \"folder\\tname\\nsecond line\\n\"");
+    }
 
     [TestMethod]
     public void Profile_undo_requires_each_exact_registry_target_once_and_a_typed_value()

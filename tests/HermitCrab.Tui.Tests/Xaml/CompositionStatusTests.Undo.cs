@@ -193,7 +193,7 @@ public sealed partial class CompositionStatusTests
                 _machine.WithFile(DockFile, "integer\n42\n");
             }
             finish.SetResult(scenario == "failed"
-                ? Results.Fail("access denied\ntoken=private", stdout: "writing preference") : Results.Ok());
+                ? Results.Fail("\u001b[31maccess denied\u001b[0m token=private", stdout: "writing preference") : Results.Ok());
             await undo;
             _machine.Calls.Count(c => c.Executable == "defaults").Should().Be(1);
             if (scenario == "replaced")
@@ -204,6 +204,7 @@ public sealed partial class CompositionStatusTests
             else if (scenario == "failed")
             {
                 _machine.Files[DockFile].Should().Be("absent\n");
+                status.Message.Should().Contain("access denied").And.NotContain("private").And.NotContain("\u001b");
                 string.Join('\n', status.Log.Lines).Should().Contain("access denied").And.Contain("writing preference")
                     .And.NotContain("private");
             }

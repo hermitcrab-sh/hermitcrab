@@ -284,14 +284,16 @@ public static class Uninstaller
                 }, ct).ConfigureAwait(false);
             if (!run.Ok)
             {
-                return new Failure(done, run.Failure switch
+                var output = interactive ? "" : ToolText.Detail($"{run.Stderr}\n{run.Stdout}".Trim());
+                var reason = run.Failure switch
                 {
                     CliFailure.NotStarted => $"{command.Program} couldn't be started; it may not be installed here.",
                     CliFailure.TimedOut => $"{command.Display} didn't finish in time and was stopped.",
                     CliFailure.Canceled => $"{command.Display} was cancelled.",
                     _ when !interactive => $"{command.Program} failed (exit code {run.ExitCode}).",
                     _ => $"{command.Display} failed (exit code {run.ExitCode}); what it said is above.",
-                }, interactive ? "" : ToolText.Detail($"{run.Stderr}\n{run.Stdout}".Trim()));
+                };
+                return new Failure(done, output.Length == 0 ? reason : $"{reason} {ToolText.Line(output)}", output);
             }
         }
 

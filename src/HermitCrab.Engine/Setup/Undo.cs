@@ -155,8 +155,8 @@ public static class SettingUndo
         {
             return Mac(id, undo, saved, file);
         }
-        if (saved[..^1].Split('\n') is not [var kind, var value] || kind != kind.Trim() ||
-            kind == Absent || value.Any(char.IsControl) ||
+        if (saved[..^1].Split('\n', 2) is not [var kind, var value] || kind != kind.Trim() ||
+            kind == Absent || value.Any(c => char.IsControl(c) && !(kind == "string" && c is '\n' or '\t')) ||
             kind == "float" && (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var n) ||
                 !double.IsFinite(n) || value.Trim() != value))
         {
