@@ -90,6 +90,43 @@ public sealed partial class CompositionStatusTests
     }
 
     [TestMethod]
+    [DataRow("pins")]
+    [DataRow("person")]
+    [DataRow("changed")]
+    public async Task Undo_explains_blockers_only_when_requested(string blocker)
+    {
+        await PrepareSettingsAsync(FourRows, blocker == "pins" ? "settings: {macos: {dock-autohide: true}}\n" : FourRows);
+        var status = await StatusForAsync(FourRows);
+        var shell = new ShellViewModel(status, () => { });
+        var row = status.Find(Dock)!;
+        status.Select(row);
+        _machine.WithFile(DockFile, "absent\n");
+        if (blocker == "changed")
+        {
+            Save(FourRows + "# changed");
+        }
+        if (blocker == "person")
+        {
+            row.Result = new ItemResult(row.Item, ItemState.Drifted, "Requires approval") { NeedsPerson = PersonNeeded.Administrator };
+        }
+        status.Message = "Ready";
+        await shell.HandleKeyAsync(Press.Named(KeyName.Enter));
+        shell.Menu!.Actions.Should().NotContain(a => a.Key == "u");
+        status.Message.Should().Be("Ready");
+        await shell.HandleKeyAsync(Press.Named(KeyName.Escape));
+        await shell.HandleKeyAsync(Press.Of('u'));
+        shell.Question.Should().BeNull();
+        status.Message.Should().Contain(blocker switch
+        {
+            "pins" => "review settings pins",
+            "person" => "Undo is unavailable",
+            _ => "reload the configuration",
+        }).And.NotContain("No valid saved original");
+        _machine.Files[DockFile].Should().Be("absent\n");
+        _machine.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
     [DataRow("missing")]
     [DataRow("malformed")]
     [DataRow("changed")]
@@ -98,6 +135,7 @@ public sealed partial class CompositionStatusTests
     [DataRow("source")]
     [DataRow("disabled")]
     [DataRow("failed")]
+    [DataRow("replaced")]
     [DataRow("check")]
     [DataRow("success")]
     public async Task Undo_requires_the_reviewed_original_and_keeps_it_on_failure(string scenario)
@@ -138,7 +176,7 @@ public sealed partial class CompositionStatusTests
         });
         _machine.Expect("killall", ["Dock"], Results.Ok());
         var undo = shell.HandleKeyAsync(Press.Of('y'));
-        if (scenario is "failed" or "success" or "check")
+        if (scenario is "failed" or "success" or "check" or "replaced")
         {
             await start.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await shell.HandleKeyAsync(Press.Named(KeyName.Enter));
@@ -150,10 +188,29 @@ public sealed partial class CompositionStatusTests
             {
                 disabled.Add("chezmoi");
             }
-            finish.SetResult(scenario == "failed" ? Results.Fail("denied") : Results.Ok());
+            if (scenario == "replaced")
+            {
+                _machine.WithFile(DockFile, "integer\n42\n");
+            }
+            finish.SetResult(scenario == "failed"
+                ? Results.Fail("access denied\ntoken=private", stdout: "writing preference") : Results.Ok());
             await undo;
             _machine.Calls.Count(c => c.Executable == "defaults").Should().Be(1);
-            _machine.Files.ContainsKey(DockFile).Should().Be(scenario == "failed");
+            if (scenario == "replaced")
+            {
+                _machine.Files[DockFile].Should().Be("integer\n42\n");
+                status.Message.Should().Contain("saved original changed and was left alone");
+            }
+            else if (scenario == "failed")
+            {
+                _machine.Files[DockFile].Should().Be("absent\n");
+                string.Join('\n', status.Log.Lines).Should().Contain("access denied").And.Contain("writing preference")
+                    .And.NotContain("private");
+            }
+            else
+            {
+                _machine.Files.Should().NotContainKey(DockFile);
+            }
             status.Message.Should().Contain(scenario switch
             {
                 "failed" => "Undo failed",
@@ -184,7 +241,7 @@ public sealed partial class CompositionStatusTests
         var profile = await ProfileProvisioning.ReviewAsync(_machine, await MachineAssignment.PlanAsync(_machine, _source));
         var runtime = await profile.LoadAsync(CancellationToken.None);
         var item = runtime.Items.Single();
-        var review = await profile.ReviewSettingUndoAsync(item);
+        var (_, review) = await profile.ReviewSettingUndoAsync(item);
         review!.Plan.What.Should().Contain("HideFileExt = 1");
         var calls = _machine.Calls.Count;
         var (result, outcome) = await profile.UndoBuiltInSettingAsync(runtime, item, review,

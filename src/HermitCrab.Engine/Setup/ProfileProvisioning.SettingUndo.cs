@@ -23,27 +23,27 @@ public sealed class SavedSettingReview
 
 public sealed partial class ProfileProvisioning
 {
-    public async Task<SavedSettingReview?> ReviewSettingUndoAsync(CatalogItem item)
+    public async Task<(bool Eligible, SavedSettingReview? Saved)> ReviewSettingUndoAsync(CatalogItem item)
     {
         if (MissingPins.Count != 0 || item.Item.BuiltInSetting?.Undo is not { } undo ||
             Applicability.CantCheckHere(item, _target, Profile) is not null)
         {
-            return null;
+            return (false, null);
         }
         var setting = await ReviewSettingFixAsync(item).ConfigureAwait(false);
         if (!setting.Automatic || setting.BuiltIn?.Undo != undo)
         {
-            return null;
+            return (false, null);
         }
         var file = SettingUndo.SavedFile(undo, _target);
         if (await _transport.GetPathKindAsync(SettingUndo.Folder(_target)).ConfigureAwait(false) != PathKind.Directory ||
             await _transport.GetPathKindAsync(file).ConfigureAwait(false) != PathKind.File)
         {
-            return null;
+            return (true, null);
         }
         var saved = await _transport.ReadFileAsync(file).ConfigureAwait(false);
         return saved is not null && SettingUndo.SavedPlan(item.Id, undo, _target, saved) is { CanRun: true } plan
-            ? new(setting, _target, saved, plan) : null;
+            ? (true, new SavedSettingReview(setting, _target, saved, plan)) : (true, null);
     }
 
     public Task<(ItemResult Result, UndoOutcome Outcome)> UndoBuiltInSettingAsync(Workspace runtime,
@@ -54,7 +54,7 @@ public sealed partial class ProfileProvisioning
             await requireSelection().ConfigureAwait(false);
             await source.RequireCurrentAsync().ConfigureAwait(false);
             // Rebuild the commands, never execute a plan supplied by the caller.
-            var current = await source.ReviewSettingUndoAsync(item).ConfigureAwait(false);
+            var (_, current) = await source.ReviewSettingUndoAsync(item).ConfigureAwait(false);
             if (current is null || current.Setting != approved.Setting || current.Target != approved.Target ||
                 current.Plan.ItemId != approved.Plan.ItemId || current.Snapshot != approved.Snapshot)
             {

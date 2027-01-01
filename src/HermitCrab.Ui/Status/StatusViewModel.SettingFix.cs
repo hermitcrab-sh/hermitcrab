@@ -70,6 +70,10 @@ public sealed partial class StatusViewModel
                     () => ValidateAsync(matches, selected, savedDisabledBackends),
                     () => ValidateAsync(matches, null, savedDisabledBackends));
                 ShowSettingResult(runtime, row, result);
+                if (outcome.Output.Length > 0)
+                {
+                    Log.Append(outcome.Output);
+                }
                 var check = result.State switch
                 {
                     ItemState.Ok => "Matches the profile.",

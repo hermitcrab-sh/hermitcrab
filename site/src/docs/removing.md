@@ -18,7 +18,7 @@ things, and HermitCrab keeps them apart:
 - **A setting's script goes with it.** Removing a setting also deletes its chezmoi script
   (`.chezmoiscripts/run_onchange_<id>.sh.tmpl`, or `.ps1.tmpl` for a Windows setting), in the same write as the spec, so
   chezmoi stops running it on machines that haven't run it yet. That's so for another OS's setting too, and for the
-  removal offered after an Undo. The setting's value stays as it is on every machine. The script goes only when it
+  removal offered after a legacy spec Undo. The setting's value stays as it is on every machine. The script goes only when it
   holds exactly what HermitCrab writes for that setting. For a setting from the library, that's the script of one of
   its published versions, so an edited command in it keeps it. A script you changed or wrote yourself stays, and
   chezmoi still runs it. So does one another item also names, one at a path HermitCrab doesn't write, and one that
@@ -72,7 +72,7 @@ for .NET on a Mac (Microsoft's documented `sudo rm -rf /usr/local/share/dotnet/�
 nodejs.org's and python.org's `.pkg`s, the dotnet-install script's `~/.dotnet`, and Mac App Store apps. Dotfiles,
 settings, manual steps and wishes have no uninstall at all.
 
-The question is short so it reads at a glance, the same for uninstall, undo and remove from the spec: what it removes in
+The question is short so it reads at a glance, the same for uninstall, legacy spec Undo and remove from the spec: what it removes in
 one line ("Homebrew formula ripgrep 14.1.1"), each command on one line (the middle of a long one cut to `…`), one line on
 how it runs, and the answers. Everything else is behind `i` (more), never shown by default: the other installs left in
 place and how to remove each, the notes, the commands in full, a link. The box is as wide as that needs, up to 76
@@ -86,11 +86,25 @@ when the uninstall worked, offers to remove the item from the spec too: kept the
 
 ## Undoing a setting
 
-A per-user setting picked from the settings library (including choices from macos-defaults, WinUtil
-and Win11Debloat) can be undone, and only as a person's choice, the way an
-uninstall is: **Undo…** (`u`) in the Enter menu of that setting. Nothing else undoes one: apply, fix, setup, saving and
-taking it out of the spec never do, nothing in a pulled change to the spec leads to it, and there's no `hermitcrab` verb
-or flag for it. A setting written by hand has no Undo, since HermitCrab can't know what it changed.
+### Profile Status
+
+Select an automatic built-in setting, even one marked **OK**, and press `u` or choose **Undo…** from its Enter menu.
+The confirmation shows the original value saved on this machine, or that the setting was previously unset,
+and warns you if an app will restart. Press `i` for details or `s` for commands. Cancel with `n`, Esc or Enter.
+
+Press `y` once to restore the original in Status. HermitCrab rechecks only that row and leaves the profile and
+its pins unchanged. There's no terminal prompt or removal offer. Drift is normal after Undo. Press `f` to apply
+the profile again and save a fresh original.
+
+A recorded absence is a valid original. A missing or invalid file blocks Undo, and a failed restore keeps the
+original for retry. Review any missing settings pins first. Custom or modified settings, machine overrides,
+manual steps and administrator actions don't use this shortcut.
+
+### Legacy spec menu
+
+For a per-user library setting, choose **Undo…** (`u`) from its Enter menu. The confirmation defaults to
+**No**. Confirming runs the commands in a terminal and offers to remove the setting from the spec separately.
+Only this legacy flow can fall back to a default when no original was saved.
 
 Each tweak carries, as data beside its `check` and `set`, what it writes: on macOS the `defaults` domain and key and the
 app its `set` restarts (`killall Finder`) or whether it activates the value (`activate`, with `unset`: the value macOS acts on while the key isn't set); on Windows each registry value, with WinUtil's `OriginalValue`, Windows' own
@@ -102,7 +116,9 @@ HermitCrab knows a setting came from the library because the add screen records 
 written by hand doesn't, even with a check copied from the library, and neither does a library setting whose check was
 changed, since it may no longer be the same setting.
 
-**Saved before it's set.** The chezmoi script a library setting gets first saves what's there, once, on this machine:
+### How originals are saved and restored
+
+The chezmoi script a library setting gets first saves what's there, once, on this machine:
 `~/Library/Application Support/HermitCrab/undo/<domain>.<key>` holds `defaults read-type`'s type and `defaults read`'s
 value, or `absent` when the key wasn't set; on Windows `%LOCALAPPDATA%\HermitCrab\undo\<tweak>.json` holds each registry
 value's kind and value, or that it wasn't there. Never in the spec repo: it's this machine's. Only the first set saves, so
@@ -116,18 +132,14 @@ there before HermitCrab.
 | A value | `defaults write <domain> <key>` with `-bool`, `-int`, `-float` or `-string` and the value, by its saved type | `Set-ItemProperty` with its own kind (DWord, QWord, String, ExpandString) |
 | A value it can't write back exactly | Nothing: a dictionary, array, data or date | Nothing: Binary, MultiString or another kind |
 | Not set before | `defaults delete <domain> <key>` | `Remove-ItemProperty`, if it's there |
-| Nothing (set before HermitCrab saved values, or on another machine) | `defaults delete <domain> <key>`: macOS's own default | WinUtil's `OriginalValue`, or `Remove-ItemProperty` where it has none |
+| Nothing (legacy spec menu only, set before HermitCrab saved values, or on another machine) | `defaults delete <domain> <key>`: macOS's own default | WinUtil's `OriginalValue`, or `Remove-ItemProperty` where it has none |
 
 **A saved value is never lost.** One HermitCrab can't write back exactly refuses the undo: nothing runs, and the question
 says where the saved value is, to put back by hand. A saved file that can't be read is refused the same way. On Windows
 the restore stops at the first error, and removes a value only if it's there. A restore that fails keeps the saved value,
 so it can be tried again. Then the app the `set` restarted is restarted the same way (`killall Finder`), so the value takes effect; an app
-that isn't running doesn't make the undo fail, it picks the value up when it starts. A keyboard or trackpad setting whose `set` activates the value (Key repeat rate and Delay until repeat from version 2 for the choices published before their slider stops were named, and from version 1 for the five stops added then, the Trackpad settings Click weight and Dragging from version 2) is activated the same way, with `activateSettings -u` and only when this account is the one signed in at the Mac's screen (asked of macOS's own `/usr/bin/stat` and `/usr/bin/id`); otherwise it applies at the account's next sign-in. Deleting a key and activating leaves the value live as it was, so for a key that wasn't set (or nothing saved) Undo writes `unset` first (an integer, or a boolean as for three-finger drag), activates it, then deletes the key. Once the value is back, the saved
+that isn't running doesn't make the undo fail, it picks the value up when it starts. A keyboard or trackpad setting whose `set` activates the value (Key repeat rate and Delay until repeat from version 2 for the choices published before their slider stops were named, and from version 1 for the five stops added then, the Trackpad settings Click weight and Dragging from version 2) is activated the same way, with `activateSettings -u` and only when this account is the one signed in at the Mac's screen (asked of macOS's own `/usr/bin/stat` and `/usr/bin/id`); otherwise it applies at the account's next sign-in. Deleting a key and activating leaves the value live as it was, so for a key that wasn't set (or nothing saved in the legacy flow) Undo writes `unset` first (an integer, or a boolean as for three-finger drag), activates it, then deletes the key. Once the value is back, the saved
 file is deleted, so a later set saves afresh.
-
-The question shows the exact commands and defaults to **No**. A yes runs them with a terminal, as an uninstall does (the
-terminal pane, or the plain terminal as the fallback); afterwards the screen offers to take the setting out of the spec as
-a separate question: kept there, the next apply sets it again.
 
 ## Starting over on this computer
 

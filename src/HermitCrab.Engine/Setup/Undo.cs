@@ -33,7 +33,10 @@ public sealed record UndoPlan(
 }
 
 /// <summary>How an undo went, in plain words.</summary>
-public sealed record UndoOutcome(bool Ok, string Summary);
+public sealed record UndoOutcome(bool Ok, string Summary)
+{
+    public string Output { get; init; } = "";
+}
 
 /// <summary>
 /// Undoing a setting from the settings library (<see cref="TweakCatalog"/>): its chezmoi script saves what was there just
@@ -376,7 +379,7 @@ public static class Undoer
         var target = reviewed?.Target ?? await transport.DescribeAsync(ct).ConfigureAwait(false);
         if (await Uninstaller.RunEachAsync(transport, target, plan.Commands, ct, interactive: reviewed is null).ConfigureAwait(false) is { } failure)
         {
-            return new UndoOutcome(false, $"{plan.ItemId} wasn't undone: {failure.Why}");
+            return new UndoOutcome(false, $"{plan.ItemId} wasn't undone: {failure.Why}") { Output = failure.Output };
         }
 
         var warning = "";

@@ -266,7 +266,7 @@ public static class Uninstaller
     }
 
     /// <summary>Where a person-confirmed run stopped: how many commands had finished, and why the next failed.</summary>
-    internal sealed record Failure(int Done, string Why);
+    internal sealed record Failure(int Done, string Why, string Output);
 
     /// <summary>Run each command in turn with the terminal, stopping at the first that fails; null when all of them
     /// worked. Shared with <see cref="Undoer"/>, which is confirmed the same way.</summary>
@@ -291,7 +291,7 @@ public static class Uninstaller
                     CliFailure.Canceled => $"{command.Display} was cancelled.",
                     _ when !interactive => $"{command.Program} failed (exit code {run.ExitCode}).",
                     _ => $"{command.Display} failed (exit code {run.ExitCode}); what it said is above.",
-                });
+                }, interactive ? "" : ToolText.Detail($"{run.Stderr}\n{run.Stdout}".Trim()));
             }
         }
 

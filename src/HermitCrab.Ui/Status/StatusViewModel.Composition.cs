@@ -27,7 +27,7 @@ public sealed partial class StatusViewModel
 {
     internal Func<IReadOnlyList<ItemViewModel>, bool, CancellationToken, Task>? ReviewChecks { get; set; }
 
-    private const string ReviewPins = "Press ] for Spec, then K to review settings pins.";
+    internal const string ReviewPins = "Press ] for Spec, then K to review settings pins.";
     private const string PinHint = "Press r on a setting or R for all to review settings pins, then check commands.";
     private const string CommandHint = "Press r to review the check command.";
 

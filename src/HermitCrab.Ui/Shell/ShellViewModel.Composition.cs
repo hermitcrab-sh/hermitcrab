@@ -35,16 +35,31 @@ public sealed partial class ShellViewModel
         return false;
     }
 
+    private const string NoSettingUndo = "Undo is unavailable for this setting. Only automatic built-in settings support it.";
+
     private bool SelectedSetting(ItemViewModel row) => View == ShellView.Status && Status.SelectedItem == row &&
-        Status.Find(row.Id) == row && row.Stage is null && row.Result?.NeedsPerson is null;
+        Status.Find(row.Id) == row && row.Stage is null && row.Result?.NeedsPerson is null &&
+        TweakCatalog.ForSetting(row.Item.Item, Status.Os) is { HasScript: true, Undo: not null };
 
     private async Task<(SavedSettingReview? Saved, string Review, string? Reason)> SavedOriginalAsync(ItemViewModel row)
     {
         var runtime = await Status.LoadRuntimeAsync(null, CancellationToken.None, forChecks: true);
         var source = runtime.Composition!;
+        if (source.MissingPins.Count > 0)
+        {
+            return (null, source.Review, StatusViewModel.ReviewPins);
+        }
         var matches = Status.MatchingChecks(runtime, [row]).Items;
-        if (matches is not [var item] || runtime.Context.Target.Os != Status.Os ||
-            await source.ReviewSettingUndoAsync(item) is not { } saved)
+        if (matches is not [var item] || runtime.Context.Target.Os != Status.Os)
+        {
+            return (null, source.Review, NoSettingUndo);
+        }
+        var (eligible, saved) = await source.ReviewSettingUndoAsync(item);
+        if (!eligible)
+        {
+            return (null, source.Review, NoSettingUndo);
+        }
+        if (saved is null)
         {
             return (null, source.Review, "No valid saved original for this built-in setting on this machine.");
         }
@@ -63,7 +78,16 @@ public sealed partial class ShellViewModel
         }
 
         // The other actions stay usable during discovery. Never reopen a dismissed menu or shift its selection.
-        var (saved, _, _) = await SavedOriginalAsync(row);
+        SavedSettingReview? saved;
+        try
+        {
+            (saved, _, _) = await SavedOriginalAsync(row);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Status.Log.Append($"Could not check Undo availability for {row.Id}. {ToolText.Line(ex.Message)}");
+            return;
+        }
         if (saved is not null && Menu == menu && Overlay == Overlay.Menu && SelectedSetting(row) &&
             !Status.IsChecking && !row.IsBusy)
         {
@@ -86,6 +110,7 @@ public sealed partial class ShellViewModel
         {
             if (!Selected())
             {
+                Status.Message = NoSettingUndo;
                 return;
             }
             var (saved, review, reason) = await SavedOriginalAsync(row);

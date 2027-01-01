@@ -517,7 +517,7 @@ public sealed partial class CompositionStatusTests
         var runtime = await profile.LoadAsync(CancellationToken.None);
         var item = runtime.Items.Single();
         (await profile.ReviewSettingFixAsync(item)).Automatic.Should().BeFalse();
-        (await profile.ReviewSettingUndoAsync(item)).Should().BeNull();
+        (await profile.ReviewSettingUndoAsync(item)).Eligible.Should().BeFalse();
         var applied = false;
         var declined = false;
         ItemState? verified = null;
