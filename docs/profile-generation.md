@@ -21,7 +21,8 @@ profiles:
 
 Use a known alias or an explicit `brew:`, `cask:` or `winget:` ID. Casks apply on macOS,
 formulae on macOS and Linux, and WinGet packages on Windows. A package mapping accepts
-`id`, `os`, `note`, a positive `stage`, `setup-check`, `setup-launch` and `setup-wait`.
+`id`, `os`, `note`, a positive `stage`, [`recipe`](profile-provisioning.md#package-recipes),
+`setup-check`, `setup-launch` and `setup-wait`.
 Review setup commands before provisioning. Keep credentials out of YAML and scripts.
 A dotfile such as `.config/.sample` needs `dot_config/dot_sample` or its `.tmpl` variant.
 Supply fonts under `fonts/` as a file or a family directory. Review and pin settings

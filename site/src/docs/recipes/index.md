@@ -13,27 +13,28 @@ HermitCrab's library tells it how to check for that, and what to open so you can
 - [Safari extensions](/docs/recipes/safari-extensions/): install one from the App Store, and check that it's turned on in
   Safari.
 
-`recipe:` needs HermitCrab 0.3.0 or later.
+## Add a recipe to a package
 
-## How a recipe works
+These steps require a build with recipe support for profile packages. Older builds may only support
+recipes in legacy `items:` files.
 
-The package itself stays in your Brewfile or WinGet configuration. Its entry in `hermitcrab.yaml` names the recipe and
-the version it uses:
+In Status, press `a` to add a package, press `/` to search and choose the package. For an existing package,
+select it and press `c` to edit it. When the library offers a recipe, press Tab to reach it and `i` to read the
+commands for each OS. Press Esc to return, Space to toggle the recipe and Enter to save. When you add a pair
+and the recipe covers both packages, enabling it pins both entries.
 
-```yaml
-  - id: tailscale-app
-    kind: package
-    backend: brew
-    os: macos
-    recipe: tailscale@1
-```
+See [Set up Tailscale](/docs/recipes/tailscale/) for a profile example. Saving the pin runs no commands.
+In Status, press `r` to review the selected package's setup check. Press `y` to run it or Esc to decline.
+Use `S` to review setup separately.
 
-You don't have to write it yourself. When you add a package the library has a recipe for, the Add screen offers it under
-the package, already on, with what it checks; `i` shows the commands it runs. Turn it off and the package is added as any
-other. For a package already in your repo, press `c` to edit it and turn the recipe on there.
+## When the library changes
 
-A published version of a recipe never changes, and nothing moves your repo to a newer one by itself. When the library has
-one, the item's details say so, and `↵` then `v` shows what changes on each OS before you decide.
+HermitCrab checks the signature of library updates from GitHub. If the download fails, it can still use the last
+good copy or the built-in library. A download leaves your pin alone.
+
+When a newer recipe is available, select the package in Status and press Enter then `v` to compare commands.
+Keep the current version with `n` (the default) or press `y` to update only the selected declaration.
+A paired package keeps its own pin. A change in a shared group applies to every profile using that entry.
 
 ## Writing your own
 

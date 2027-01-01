@@ -593,8 +593,12 @@ instructions without launching or waiting. Status and fix never run the launcher
 
 #### Recipes
 
-For an app the library has a recipe for, one line replaces the check and launch command. The recipe is named with the
-version it's pinned to:
+In a flat file, profile or group, put `recipe: tailscale@1` beside `id: cask:tailscale-app` on the same
+`apps` entry. See the [profile example](examples/tailscale-profile.yaml) and
+[how to review and approve recipe commands](profile-provisioning.md#package-recipes).
+A signed library download leaves the package pinned to the same commands until you accept a newer version.
+
+**Legacy `items:` files.** The following example and controls use separate package files and an item for each OS:
 
 ```yaml
 items:
@@ -617,12 +621,10 @@ without one. A published version of a recipe never changes, so `tailscale@1` run
 until you change the line to a newer version. The recipes are in `src/HermitCrab.Engine/Library/library.json` (its
 README says how they're written). A value that isn't `name@version` is an error in the spec. A recipe or version this
 HermitCrab's library doesn't have, or one with nothing for this package or OS, doesn't stop the spec loading: that item
-shows **check failed** with the reason, and never counts as set up. `recipe:` arrives in HermitCrab 0.3.0; an older
-one doesn't know it and refuses a spec that uses it.
+shows **check failed** with the reason, and never counts as set up.
 
 An `id` has no spaces, except a `brew` package's: a Mac App Store app's id is its name in the Brewfile, and many have them
-(`1Password for Safari`). It can't start or end with one. That arrives in HermitCrab 0.3.0 too, and an older one refuses
-the spec.
+(`1Password for Safari`). It can't start or end with one.
 
 A Safari extension from the App Store installs with `mas`, but only a person can turn it on. Its recipe
 (`1password-safari`, `kagi-safari`, `raindrop-safari`, `simplify-gmail-safari`) reads whether it's on from Safari's own
