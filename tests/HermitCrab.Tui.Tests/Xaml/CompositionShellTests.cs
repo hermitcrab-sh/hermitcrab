@@ -1,6 +1,8 @@
 using Avalonia.Controls;
 using Avalonia.Input;
+using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Search;
+using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Tests;
 using HermitCrab.Engine.Transport;
@@ -41,7 +43,9 @@ public sealed class CompositionShellTests
         public Task WarmAsync(CancellationToken ct = default) => Task.CompletedTask;
         public Task<SourceResult> SearchAsync(string query, CancellationToken ct = default) =>
             Task.FromResult(new SourceResult(Name, SearchOutcome.Answered,
-                [new PackageHit(new PackageRef(PackageSourceKind.BrewFormula, "ripgrep"), "ripgrep")]));
+                query == "tailscale"
+                    ? [new PackageHit(new PackageRef(PackageSourceKind.BrewCask, "tailscale-app"), "Tailscale")]
+                    : [new PackageHit(new PackageRef(PackageSourceKind.BrewFormula, "ripgrep"), "ripgrep")]));
     }
 
     private static Task Type(string keys) => XamlHost.Ui(() =>
@@ -657,6 +661,90 @@ public sealed class CompositionShellTests
         fake.Files[Spec].Should().Be(yaml);
         fake.Files["/repo/fleet/test-mac.yaml"].Should().Contain("wishes.vpn").And.NotContain("manual.login");
         fake.Files.Should().HaveCount(2);
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Profile_recipe_add_review_save_reopen_and_remove_through_Status()
+    {
+        const string key = "apps.cask:tailscale-app";
+        var fake = new FakeTransport().WithFile(Spec, "apps: [] # keep\n");
+        await using var window = await XamlHost.Open(() => Window(fake, check: false), 80, 26);
+        await WaitForShell(window, s => s.Status.IsFlat, "flat status");
+        await Type("a");
+        await window.WaitFor("Add a package");
+        await Type("/");
+        await window.WaitFor("Find a package");
+        await Type("tailscale");
+        await window.WaitFor("Tailscale (tailscale-app) · Homebrew cask");
+        await Enter();
+        await window.WaitFor("[x] Use the Tailscale recipe (tailscale@1)");
+        await XamlHost.Ui(() => window.Console.Press(Key.Tab, modifiers: RawInputModifiers.Shift));
+        await window.WaitFor("i what it runs");
+        await Type("i");
+        await window.WaitFor("open -a Tailscale");
+        await Escape();
+        await window.WaitFor("[x] Use the Tailscale recipe");
+        await Type(" ");
+        await window.WaitFor("[ ] Use the Tailscale recipe");
+        await Type(" ");
+        await window.WaitFor("[x] Use the Tailscale recipe");
+        await Enter();
+        await WaitForShell(window, s => s.Status.Find(key)?.Item.Item.Recipe == new LibraryRef("tailscale", 1), "pin reloaded");
+        fake.Files[Spec].Should().Contain("# keep").And.Contain("recipe: tailscale@1").And.NotContain("setup-");
+        await XamlHost.Ui(() =>
+        {
+            var status = ((ShellWindow)window.Window).Shell!.Status;
+            status.Select(status.Find(key)!);
+        });
+        await Type("c");
+        await window.WaitFor("[x] Use the Tailscale recipe (tailscale@1)");
+        await Type("i");
+        await window.WaitFor("open -a Tailscale");
+        await Escape();
+        await window.WaitFor("[x] Use the Tailscale recipe");
+        await Type(" ");
+        await window.WaitFor("[ ] Use the Tailscale recipe");
+        await Enter();
+        await WaitForShell(window, s => s.Status.Find(key)?.Item.Item is { Recipe: null }, "pin removed");
+        fake.Files[Spec].Should().Contain("tailscale-app").And.NotContain("recipe:");
+        fake.Files.Should().ContainSingle();
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Profile_recipe_version_menu_requires_yes_and_changes_only_the_reviewed_declaration()
+    {
+        const string yaml = "apps: [{id: cask:tailscale-app, recipe: tailscale@1}, {id: winget:Tailscale.Tailscale, recipe: tailscale@1}]\n";
+        var fake = new FakeTransport().WithFile(Spec, yaml);
+        await using var window = await XamlHost.Open(() => Window(fake, check: false));
+        await WaitForShell(window, s => s.Status.IsFlat, "flat status");
+        var first = RecipeCatalog.Find(new LibraryRef("tailscale", 1))!;
+        var next = first with { Version = 2, Packages = [.. first.Packages.Select(p => p with { Check = ["exit 0"] })] };
+        await XamlHost.Ui(() =>
+        {
+            var shell = ((ShellWindow)window.Window).Shell!;
+            shell.ReviewNewer.Should().NotBeNull();
+            shell.AcceptNewer.Should().NotBeNull();
+            var actions = new RepoActions(shell.Status.Workspace) { Library = LibraryLoader.BuiltIn with { Recipes = [first, next] } };
+            shell.Status.Detail.NewerFor = actions.Newer;
+            shell.ReviewNewer = item => actions.ReviewNewerAsync(item);
+            shell.AcceptNewer = async (item, pin) => (await actions.AcceptNewerAsync(item, pin)).Problem.Should().BeNull();
+            shell.Status.Select(shell.Status.Find("apps.cask:tailscale-app")!);
+        });
+        foreach (var answer in new[] { "n", "y" })
+        {
+            await Enter();
+            await window.WaitFor("Review tailscale@2");
+            await Type("v");
+            await window.WaitFor("Move to tailscale@2?");
+            await window.WaitFor("n no (default)");
+            fake.Files[Spec].Should().Be(yaml);
+            await Type(answer);
+            await window.WaitFor(screen => screen.Find("Move to tailscale@2?") is null, "review closed");
+        }
+        await window.WaitFor(_ => fake.Files[Spec].Contains("tailscale@2", StringComparison.Ordinal), "accepted pin");
+        fake.Files[Spec].Should().Be(yaml.Replace("tailscale-app, recipe: tailscale@1", "tailscale-app, recipe: tailscale@2", StringComparison.Ordinal));
         fake.Calls.Should().BeEmpty();
     }
 

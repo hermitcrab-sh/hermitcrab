@@ -7,6 +7,8 @@ namespace HermitCrab.Engine.Spec;
 public sealed record ProfileField(string Section, string Id, string Value = "", string? Platform = null,
     string? Via = null, string? Default = null, string? Check = null, string? Apply = null, string? Note = null)
 {
+    public Library.LibraryRef? Recipe { get; init; }
+    internal Transport.TargetOs? PackageOs { get; init; }
     public int? Stage { get; init; }
     public string Key => Platform is null ? $"{Section}.{Id}" : $"{Section}.{Platform}.{Id}";
     public bool IsList => Section is "apps" or "cli" or "fonts" or "dotfiles";
@@ -227,10 +229,13 @@ public sealed partial class ProfileEditor
         [.. items.Select(item =>
         {
             var parts = item.Key.Split('.', item.Kind == ItemKind.Setting ? 3 : 2);
-            var field = new ProfileField(parts[0], parts[^1], item.Choice.Display, parts.Length == 3 ? parts[1] : null);
+            var field = new ProfileField(parts[0], parts[^1], item.Choice.Display, parts.Length == 3 ? parts[1] : null)
+            {
+                PackageOs = item.Kind == ItemKind.Package ? item.Os : null,
+            };
             return item.Choice switch
             {
-                PackageChoice package => field with { Note = package.Note, Stage = package.Stage },
+                PackageChoice package => field with { Note = package.Note, Stage = package.Stage, Recipe = package.Recipe },
                 ToolchainChoice tool => field with { Via = RuntimeCatalog.ViaName(tool.Via),
                     Value = string.Join(", ", tool.Versions), Default = tool.Default },
                 CustomSetting setting => field with { Check = setting.Check, Apply = setting.Apply, Note = setting.Note },

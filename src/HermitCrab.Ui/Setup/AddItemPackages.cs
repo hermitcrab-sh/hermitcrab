@@ -137,7 +137,7 @@ public sealed partial class AddItemViewModel
     /// <summary>What ↵ will write, and where. With the pair on, both, each with the note and stage: the pair is the
     /// same app, and stage numbers order every OS's setup alike.</summary>
     public string? PackageWrites => IsComposition && Package is { } chosen
-        ? $"Writes {chosen.Id}{(AddsPair ? $" and {Pair!.Hit.Id}" : "")} to {CompositionDestination}."
+        ? $"Writes {chosen.Id}{(AddsPair ? $" and {Pair!.Hit.Id}" : "")} to {CompositionDestination}{(AddsRecipe ? $" with {Recipe!.Ref}" : "")}."
         : LinkOnlyWrites ?? RememberOnlyWrites ?? (Package is { } hit && Destination?.Value is PackageDestination where
         ? (AddsPair && Pair is { } pair
             ? $"Writes {RepoActions.PackageEntry(hit.Ref, Version)} to {where.File} and {pair.Writes}{PairItemWrites(hit)}."
@@ -539,10 +539,7 @@ public sealed partial class AddItemViewModel
 
         Version = hit.Ref.Kind == PackageSourceKind.Mise ? "latest" : "";
         Package = hit;
-        if (!IsComposition)
-        {
-            OfferRecipe(hit);
-        }
+        OfferRecipe(hit);
 
         Problem = placing ?? PackageProblem();
         IsSearchingPackages = false;

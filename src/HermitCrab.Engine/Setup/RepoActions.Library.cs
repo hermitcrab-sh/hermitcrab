@@ -33,7 +33,39 @@ public sealed partial class RepoActions
     private LibraryFile InUse => Library ?? LibraryLoader.Current;
 
     /// <summary><see cref="NewerFor(CatalogItem, LibraryFile?)"/> against <see cref="Library"/>.</summary>
-    public LibraryRef? Newer(CatalogItem item) => IsComposition ? null : NewerFor(item, Library);
+    public LibraryRef? Newer(CatalogItem item) => IsComposition ? ProfileUpdate(item)?.To.Ref : NewerFor(item, Library);
+
+    private (FieldOwner Owner, Recipe From, Recipe To)? ProfileUpdate(CatalogItem item)
+    {
+        if (item is not { Kind: ItemKind.Package, Item.Recipe: { } pin } || RecipeCatalog.Find(pin, Library) is not { } from)
+        {
+            return null;
+        }
+
+        try
+        {
+            var (owner, field) = new CompositionDraft(this).Existing(item.Id);
+            var next = InUse.Recipes.Where(r => r.Id == pin.Id && r.Version > pin.Version && FitsPackage(field, r))
+                .MaxBy(r => r.Version);
+            return field.Recipe == pin && next is not null ? (owner, from, next) : null;
+        }
+        catch (Exception e) when (EditFailure(e))
+        {
+            // An inherited override or ambiguous declaration cannot be moved here.
+            return null;
+        }
+    }
+
+    private Task<SetupResult> MoveProfileRecipeAsync(CatalogItem item, LibraryRef to, CancellationToken ct) =>
+        ChangeCompositionAsync(draft =>
+        {
+            if (ProfileUpdate(item) is not { } change || change.To.Ref != to)
+            {
+                throw new InvalidOperationException("Reopen the package and review the current recipe version.");
+            }
+            var (owner, field) = draft.Existing(item.Id);
+            draft.Replace(owner, field, field with { Recipe = to });
+        }, ct);
 
     /// <summary>The newer version the library in use has of what <paramref name="item"/> pins: its recipe's
     /// (<see cref="RecipeMatch.Newer"/>) or its setting's (<see cref="TweakCatalog.Newer"/>). Null for none.</summary>
@@ -50,7 +82,14 @@ public sealed partial class RepoActions
     {
         if (IsComposition)
         {
-            return null;
+            if (ProfileUpdate(item) is not { } change)
+            {
+                return null;
+            }
+
+            var scope = ProfileComposer.IsFlat(SourceYaml) ? SpecLoader.FileName
+                : change.Owner.Direct ? $"profile {change.Owner.Name}" : $"group {change.Owner.Name} and every profile using it";
+            return RecipeReview(change.From, change.To, item) with { What = $"Change only {item.Id} in {scope}." };
         }
 
         if (item is { InSpec: true, Kind: ItemKind.Package, Item.Recipe: { } pinned } && RecipeMatch.Newer(item, Library) is { } to && RecipeCatalog.Find(pinned, Library) is { } from)
@@ -74,7 +113,7 @@ public sealed partial class RepoActions
     /// review showed. A recipe moves on every package item pinned to the same version that the new one fits; the others
     /// stay. A setting moves its check, its pin and its script together, every file or none.
     /// </summary>
-    public Task<SetupResult> AcceptNewerAsync(CatalogItem item, LibraryRef to, CancellationToken ct = default) => IsComposition ? Task.FromResult(LegacyOnly()) : item.Kind switch
+    public Task<SetupResult> AcceptNewerAsync(CatalogItem item, LibraryRef to, CancellationToken ct = default) => IsComposition ? MoveProfileRecipeAsync(item, to, ct) : item.Kind switch
     {
         ItemKind.Package => MoveRecipeAsync(item, to, ct),
         ItemKind.Setting => MoveSettingAsync(item, to, ct),
@@ -93,9 +132,9 @@ public sealed partial class RepoActions
         return (moves, [.. pinned.Except(moves)]);
     }
 
-    private LibraryReview RecipeReview(Recipe from, Recipe to)
+    private LibraryReview RecipeReview(Recipe from, Recipe to, CatalogItem? declaration = null)
     {
-        var (moves, stays) = Pinned(from.Ref, to);
+        (List<CatalogItem> moves, List<CatalogItem> stays) = declaration is null ? Pinned(from.Ref, to) : ([declaration], []);
         var details = new List<string> { $"Moves {LibraryText.Join([.. moves.Select(m => m.Id)])} from version {from.Version} to version {to.Version}." };
         foreach (var move in moves)
         {

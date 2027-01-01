@@ -25,6 +25,7 @@ public sealed partial class RepoActions
                 Id = item.Id,
                 Note = field.Section is "manual" or "wishes" ? field.Value : field.Note ?? "",
                 Stage = field.Stage,
+                Recipe = field.Recipe,
                 Check = field.Check ?? "",
                 Path = field.Section == "folders" ? field.Value : "",
                 Version = field.Section == "toolchains" ? field.Value : "",
@@ -34,6 +35,8 @@ public sealed partial class RepoActions
             return new ItemEditor(this, item, current, snapshot)
             {
                 CompositionOwner = (owner.Name, owner.Direct),
+                Recipe = OfferedRecipe(field),
+                HasOwnSetup = item.Item.SetupCheck is not null || item.Item.SetupLaunch is not null,
                 HasStage = field.Section is "apps" or "cli",
                 CanEditCheck = field.Section == "settings",
                 Version = field.Section == "toolchains" ? EditVersion.Toolchain : EditVersion.None,
@@ -55,7 +58,8 @@ public sealed partial class RepoActions
         }
 
         if (edit.Id != editor.Current.Id || edit.Profile is not null || edit.Os.Count > 0 || edit.NoneHere ||
-            edit.Link.Length > 0 || edit.Recipe is not null || edit.Installer is not null ||
+            edit.Link.Length > 0 || edit.Installer is not null ||
+            edit.Recipe != field.Recipe && edit.Recipe is not null && (field.Recipe is not null || edit.Recipe != editor.Recipe?.Ref) ||
             !editor.HasStage && edit.Stage is not null || edit.Stage is < 1 ||
             field.Section != "toolchains" && (edit.Version.Length != 0 || edit.Via is not null) ||
             field.Section is "folders" or "toolchains" && OptionalText(edit.Note) is not null)
@@ -65,7 +69,7 @@ public sealed partial class RepoActions
 
         var after = field.Section switch
         {
-            "apps" or "cli" => field with { Note = OptionalText(edit.Note), Stage = edit.Stage },
+            "apps" or "cli" => field with { Note = OptionalText(edit.Note), Stage = edit.Stage, Recipe = edit.Recipe },
             "manual" or "wishes" => field with { Value = edit.Note },
             "folders" when field.Id != WindowsFolders.Dropbox || WindowsFolders.EndsInDropbox(edit.Path.Trim()) =>
                 field with { Value = edit.Path.Trim() },

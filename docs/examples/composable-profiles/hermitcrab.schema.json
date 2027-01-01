@@ -82,13 +82,21 @@
               "description": "Run after toolchains and before the final apply, in ascending order.",
               "type": "integer", "minimum": 1, "maximum": 2147483647
             },
+            "recipe": {
+              "description": "Pin the recipe to a published version, for example tailscale@1.",
+              "type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*@[1-9][0-9]{0,8}$"
+            },
             "setup-check": { "$ref": "#/definitions/text" },
             "setup-launch": { "$ref": "#/definitions/text" },
             "setup-wait": { "type": "boolean" }
           },
-          "dependencies": { "setup-launch": ["setup-check"] },
-          "if": { "required": ["setup-wait"], "properties": { "setup-wait": { "const": true } } },
-          "then": { "required": ["setup-check"] }
+          "if": {
+            "anyOf": [
+              { "required": ["setup-launch"] },
+              { "required": ["setup-wait"], "properties": { "setup-wait": { "const": true } } }
+            ]
+          },
+          "then": { "anyOf": [{ "required": ["setup-check"] }, { "required": ["recipe"] }] }
         }
       ],
       "examples": ["vscode", { "id": "jq", "stage": 10 }, { "id": "cask:ghostty", "os": "macos" }]

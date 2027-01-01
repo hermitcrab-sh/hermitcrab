@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Transport;
@@ -43,6 +44,41 @@ public sealed class ProfileGenerationTests
     {
         Put("hermitcrab.yaml", yaml);
         return ProfileGeneration.Plan(root, yaml, profile, os);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void Profile_recipe_example_resolves_the_flat_cask_without_pasted_commands(bool wait)
+    {
+        var yaml = Fixtures.Fixture.Read("tailscale-profile.yaml");
+        if (wait)
+        {
+            yaml = yaml.TrimEnd() + "\n    setup-wait: true\n";
+        }
+        ProfileComposer.IsFlat(yaml).Should().BeTrue();
+        Put(SpecLoader.FileName, yaml);
+        var preview = ProfileComposer.Preview(yaml, null, TargetOs.MacOS);
+        var plan = ProfileGeneration.PlanLocal(root, yaml, preview, TargetOs.MacOS);
+        plan.HasErrors.Should().BeFalse(string.Join("\n", plan.Diagnostics));
+        var item = ItemCatalog.Build(plan.Spec, plan.Sources, null, TargetOs.MacOS).Items.Single();
+        item.Id.Should().Be("tailscale-app");
+        item.Native!.Subtype.Should().Be("cask");
+        item.Item.Recipe.Should().Be(new LibraryRef("tailscale", 1));
+        item.Item.SetupWait.Should().Be(wait);
+        item.Item.SetupCheck.Should().BeNull();
+        item.Item.SetupLaunch.Should().BeNull();
+        item.SetupCheck.Should().NotBeNullOrEmpty();
+        item.SetupLaunch.Should().Be("open -a Tailscale");
+    }
+
+    [TestMethod]
+    [DataRow("setup-launch: launch")]
+    [DataRow("setup-wait: true")]
+    public void Profile_recipe_diagnostic_names_both_setup_sources(string field)
+    {
+        var preview = ProfileComposer.Preview($"apps: [{{id: slack, {field}}}]", null, TargetOs.MacOS);
+        preview.Diagnostics.Should().Contain(d => d.Message.Contains("setup-check or a pinned recipe", StringComparison.Ordinal));
     }
 
     private static string FileText(ProfileGenerationPlan plan, string path) =>

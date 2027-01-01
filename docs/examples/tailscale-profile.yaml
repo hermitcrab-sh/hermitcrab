@@ -1,0 +1,3 @@
+apps:
+  - id: cask:tailscale-app
+    recipe: tailscale@1

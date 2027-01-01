@@ -323,7 +323,8 @@ public static class ProfileComposer
     public sealed record TextChoice(string Text) : Choice(Text);
 
     public sealed record PackageChoice(string Id, int? Stage, string? Note, string? SetupCheck,
-        string? SetupLaunch, bool SetupWait) : Choice(Id + (Stage is null ? "" : $" (stage {Stage})"));
+        string? SetupLaunch, bool SetupWait, Library.LibraryRef? Recipe = null)
+        : Choice(Id + (Stage is null ? "" : $" (stage {Stage})") + (Recipe is null ? "" : $" · {Recipe}"));
 
     public sealed record ToolchainChoice(Runtime Runtime, ToolchainInstaller Via, IReadOnlyList<string> Versions, string? Default)
         : Choice($"{string.Join(", ", Versions)} via {RuntimeCatalog.ViaName(Via)}" + (Default is null ? "" : $" (default {Default})"));

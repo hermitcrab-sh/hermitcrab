@@ -271,7 +271,7 @@ public sealed partial class AddItemViewModel
         Link = current.Link;
         NoneHere = current.NoneHere;
         Version = current.Version;
-        Recipe = IsComposition ? null : editor.Recipe;
+        Recipe = editor.Recipe;
         RecipeOn = current.Recipe is not null;
 
         void AddOs(string label, IReadOnlyList<TargetOs> value) =>

@@ -60,6 +60,34 @@ public sealed class ProfileProvisioningTests
     }
 
     [TestMethod]
+    [DataRow("", null, null)]
+    [DataRow(", setup-check: mine, setup-launch: start", "mine", "start")]
+    public async Task Profile_recipe_resolves_only_for_reviewed_checks_and_respects_overrides(string extra, string? check, string? launch)
+    {
+        var runtime = await Assign("profiles: {office: {apps: [{id: cask:tailscale-app, recipe: tailscale@1" + extra + "}]}}");
+        var item = runtime.Items.Single(i => i.Id == "tailscale-app");
+        item.Item.Recipe.Should().Be(new LibraryRef("tailscale", 1));
+        item.Recipe.Should().NotBeNull();
+        item.SetupCheck.Should().Be(check ?? item.Recipe!.Check);
+        item.SetupLaunch.Should().Be(launch ?? "open -a Tailscale");
+        runtime.Composition!.CanCheckOnLaunch(item).Should().BeFalse();
+        runtime.Composition.Details.Should().Contain($"  Setup check: {item.SetupCheck}").And.Contain($"  Launch: {item.SetupLaunch}");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => runtime.CheckBuiltInsAsync([item], CancellationToken.None));
+    }
+
+    [TestMethod]
+    public async Task Profile_recipe_requires_a_version_and_never_substitutes_a_missing_pin()
+    {
+        const string yaml = "profiles: {office: {apps: [{id: cask:tailscale-app, recipe: tailscale}]}}";
+        ProfileComposer.Preview(yaml, "office", TargetOs.MacOS).Diagnostics.Should().Contain(d => d.Severity == DiagnosticSeverity.Error);
+        var runtime = await Assign(yaml.Replace("recipe: tailscale", "recipe: tailscale@999", StringComparison.Ordinal));
+        var item = runtime.Items.Single(i => i.Id == "tailscale-app");
+        item.RecipeProblem.Should().Contain("999");
+        item.SetupCheck.Should().BeNull();
+        item.SetupLaunch.Should().BeNull();
+    }
+
+    [TestMethod]
     public async Task Built_in_checks_use_the_workspace_checker_and_refuse_commands_even_in_a_mixed_selection()
     {
         var runtime = await Assign("profiles: {office: {cli: [git, {id: ripgrep, setup-check: verify-ripgrep}]}}");
