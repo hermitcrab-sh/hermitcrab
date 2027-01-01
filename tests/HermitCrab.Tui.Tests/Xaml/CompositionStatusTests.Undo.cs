@@ -238,6 +238,52 @@ public sealed partial class CompositionStatusTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Undo_administrator_guidance_matches_the_host_menu_without_starting_approval(bool enabled)
+    {
+        _machine.Target = _machine.Target with { Os = TargetOs.Windows, HomeDirectory = @"C:\Users\tester" };
+        var status = await StatusForAsync("settings: {windows: {long-paths: true}}\n");
+        status.Select(status.Items.Single());
+        var shell = new ShellViewModel(status, () => { });
+        var plans = 0;
+        if (enabled)
+        {
+            shell.PlanMachineSetting = (_, undo) =>
+            {
+                undo.Should().BeTrue();
+                plans++;
+                return Task.FromResult(new MachineSettingPlan("Restore long paths", "reg.exe preview",
+                    () => throw new AssertFailedException("Administrator Undo was not approved.")));
+            };
+        }
+
+        await shell.HandleKeyAsync(Press.Of('u'));
+        shell.Question.Should().BeNull();
+        plans.Should().Be(0);
+        if (enabled)
+        {
+            status.Message.Should().Contain("Enter").And.Contain("Undo as administrator");
+        }
+        else
+        {
+            status.Message.Should().Contain("Administrator settings").And.NotContain("Enter");
+        }
+        await shell.HandleKeyAsync(Press.Named(KeyName.Enter));
+        shell.Menu!.Actions.Any(a => a.Key == "u").Should().Be(enabled);
+        await shell.HandleKeyAsync(Press.Of('u'));
+        if (enabled)
+        {
+            plans.Should().Be(1);
+            shell.Question!.Title.Should().Be("Undo for all users?");
+            shell.Question.Commands.Should().Equal("reg.exe preview");
+            await shell.HandleKeyAsync(Press.Named(KeyName.Enter));
+        }
+        shell.Question.Should().BeNull();
+        _machine.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
     public async Task Undo_windows_user_value_rechecks_only_after_restore()
     {
         const string yaml = "settings: {windows: {show-file-extensions: true}}\n";

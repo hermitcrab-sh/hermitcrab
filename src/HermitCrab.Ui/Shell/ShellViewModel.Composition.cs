@@ -105,6 +105,12 @@ public sealed partial class ShellViewModel
         {
             return Say("A check or fix is already running.");
         }
+        if (MachineSetting.Matches(row.Item.Item, Status.Os))
+        {
+            return Say(PlanMachineSetting is null
+                ? "Administrator settings cannot be undone from this profile view."
+                : "Press Enter and choose Undo as administrator… for separate approval.");
+        }
         bool Selected() => Overlay == Overlay.None && SelectedSetting(row);
         return Status.WithCheckAsync(async () =>
         {
