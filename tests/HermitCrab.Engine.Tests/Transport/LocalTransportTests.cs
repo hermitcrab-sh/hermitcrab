@@ -144,18 +144,28 @@ public sealed class LocalTransportTests
     public async Task Consume_file_preserves_a_writer_publishing_after_the_claim(string contents)
     {
         var path = Path.Combine(_dir, "slot");
-        var claimed = path + ".pending";
-        await _transport.WriteFileAsync(claimed, contents);
-        await _transport.WriteFileAsync(path, "published during cleanup");
+        await _transport.WriteFileAsync(path, contents);
+        string? claimed = null;
+        var transport = new LocalTransport
+        {
+            FileClaimed = pending =>
+            {
+                claimed = pending;
+                File.Exists(path).Should().BeFalse();
+                File.ReadAllText(pending).Should().Be(contents);
+                File.WriteAllText(path, "published during cleanup");
+            },
+        };
 
-        var result = await LocalTransport.FinishConsumptionAsync(path, claimed, "reviewed");
+        var result = await transport.ConsumeFileAsync(path, "reviewed");
 
+        claimed.Should().NotBeNull();
         File.ReadAllText(path).Should().Be("published during cleanup");
         result.Consumed.Should().Be(contents == "reviewed");
         if (contents == "changed")
         {
             result.RecoveryPath.Should().Be(claimed);
-            File.ReadAllText(claimed).Should().Be("changed");
+            File.ReadAllText(claimed!).Should().Be("changed");
         }
         else
         {

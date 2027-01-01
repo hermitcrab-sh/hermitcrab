@@ -206,6 +206,8 @@ internal sealed class FakeTransport : ITransport
         }
     }
 
+    public string? ConsumeRecoveryPath { get; set; }
+
     public Task<(bool Consumed, string? RecoveryPath)> ConsumeFileAsync(string path, string expected, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
@@ -215,6 +217,10 @@ internal sealed class FakeTransport : ITransport
         }
         lock (_gate)
         {
+            if (ConsumeRecoveryPath is { } recovery)
+            {
+                return Task.FromResult<(bool, string?)>((false, recovery));
+            }
             var consumed = !_links.Contains(path) && _files.GetValueOrDefault(path) == expected && _files.Remove(path);
             return Task.FromResult<(bool, string?)>((consumed, null));
         }

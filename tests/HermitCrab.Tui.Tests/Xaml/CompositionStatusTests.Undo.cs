@@ -127,6 +127,39 @@ public sealed partial class CompositionStatusTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Undo_reports_the_recovery_path_even_when_the_restart_or_check_fails(bool checkFails)
+    {
+        await PrepareSettingsAsync(FourRows, FourRows);
+        var status = await StatusForAsync(FourRows);
+        status.Select(status.Find(Dock)!);
+        var restored = false;
+        var shell = new ShellViewModel(status, () => { })
+        {
+            SavedDisabledBackends = () => restored && checkFails
+                ? throw new IOException(new string('x', Engine.Processes.ToolText.MaxLine))
+                : new HashSet<string>(),
+        };
+        var recovery = DockFile + ".displaced.pending";
+        _machine.ConsumeRecoveryPath = recovery;
+        _machine.WithFile(DockFile, "absent\n")
+            .Expect(c => c.Executable == "defaults" && c.Arguments.Contains("delete"), _ =>
+            {
+                restored = true;
+                return Results.Ok();
+            })
+            .Expect("killall", ["Dock"], Results.Fail("not running"));
+
+        await shell.HandleKeyAsync(Press.Of('u'));
+        await shell.HandleKeyAsync(Press.Of('y'));
+
+        status.Message.Should().StartWith("Original restored. Saved original kept separately. See Log (L).")
+            .And.Contain(checkFails ? "Could not check the profile" : "Differs from the profile");
+        status.Log.Lines.Should().Contain($"Saved original kept at {recovery}");
+    }
+
+    [TestMethod]
     [DataRow("missing")]
     [DataRow("malformed")]
     [DataRow("changed")]

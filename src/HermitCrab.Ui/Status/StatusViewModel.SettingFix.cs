@@ -74,13 +74,19 @@ public sealed partial class StatusViewModel
                 {
                     Log.Append(outcome.Output);
                 }
+                var restore = outcome.Ok ? "Original restored." : "Undo failed.";
+                if (outcome.RecoveryPath is { } recovery)
+                {
+                    restore += " Saved original kept separately. See Log (L).";
+                    Log.Append($"Saved original kept at {recovery}");
+                }
                 var check = result.State switch
                 {
                     ItemState.Ok => "Matches the profile.",
                     ItemState.Drifted or ItemState.Missing => "Differs from the profile. Press f to apply it again.",
                     _ => $"Could not check the profile. {result.Summary}",
                 };
-                Message = ToolText.Line($"{(outcome.Ok ? "Original restored." : "Undo failed.")} {check} {outcome.Summary}");
+                Message = ToolText.Line($"{restore} {check} {outcome.Summary}");
                 Log.Append($"{row.Id} · {Message}");
             }
             finally

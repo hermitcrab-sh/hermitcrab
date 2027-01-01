@@ -36,6 +36,7 @@ public sealed record UndoPlan(
 public sealed record UndoOutcome(bool Ok, string Summary)
 {
     public string Output { get; init; } = "";
+    public string? RecoveryPath { get; init; }
 }
 
 /// <summary>
@@ -383,7 +384,7 @@ public static class Undoer
         }
 
         var warning = "";
-        var output = "";
+        string? recoveryPath = null;
         // What the value was is now back, so the next set saves afresh.
         if (plan.SavedFile is { } saved)
         {
@@ -396,12 +397,8 @@ public static class Undoer
                 try
                 {
                     var (consumed, recovery) = await transport.ConsumeFileAsync(saved, reviewed.Snapshot, ct).ConfigureAwait(false);
-                    if (recovery is not null)
-                    {
-                        warning = " Saved original kept separately. See Log (L).";
-                        output = $"Saved original kept at {recovery}";
-                    }
-                    else if (!consumed)
+                    recoveryPath = recovery;
+                    if (!consumed && recovery is null)
                     {
                         warning = " The saved original changed and was left alone.";
                     }
@@ -415,9 +412,9 @@ public static class Undoer
 
         if (plan.Restart is { } restart && await Uninstaller.RunEachAsync(transport, target, [restart], ct, interactive: reviewed is null).ConfigureAwait(false) is not null)
         {
-            return new UndoOutcome(true, $"Undid {plan.ItemId}. {restart.Arguments[0]} wasn't running to restart; it picks the value up when it next starts.{warning}") { Output = output };
+            return new UndoOutcome(true, $"Undid {plan.ItemId}. {restart.Arguments[0]} wasn't running to restart; it picks the value up when it next starts.{warning}") { RecoveryPath = recoveryPath };
         }
 
-        return new UndoOutcome(true, $"Undid {plan.ItemId}.{warning}") { Output = output };
+        return new UndoOutcome(true, $"Undid {plan.ItemId}.{warning}") { RecoveryPath = recoveryPath };
     }
 }

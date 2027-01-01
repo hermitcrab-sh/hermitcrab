@@ -117,27 +117,26 @@ public sealed class LocalTransport : ITransport
         return Task.CompletedTask;
     }
 
+    internal Action<string>? FileClaimed { get; init; }
+
     /// <inheritdoc/>
-    public Task<(bool Consumed, string? RecoveryPath)> ConsumeFileAsync(string path, string expected, CancellationToken ct = default)
+    public async Task<(bool Consumed, string? RecoveryPath)> ConsumeFileAsync(string path, string expected, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         if (KindOf(path) != PathKind.File)
         {
-            return Task.FromResult<(bool, string?)>((false, null));
+            return (false, null);
         }
 
         // A same-directory rename claims one entry. On Unix overwrite mode uses rename instead of link/unlink,
         // so a writer publishing another file at path can never lose it to the unlink half of a move.
         var claimed = $"{path}.{Guid.NewGuid():N}.pending";
         File.Move(path, claimed, overwrite: true);
-        return FinishConsumptionAsync(path, claimed, expected);
-    }
 
-    // Finish even if cancellation arrives after the rename. Only the private name may be deleted.
-    internal static async Task<(bool Consumed, string? RecoveryPath)> FinishConsumptionAsync(string path, string claimed, string expected)
-    {
+        // Finish even if cancellation arrives after the rename. Only the private name may be deleted.
         try
         {
+            FileClaimed?.Invoke(claimed);
             if (KindOf(claimed) == PathKind.File && await File.ReadAllTextAsync(claimed).ConfigureAwait(false) == expected)
             {
                 File.Delete(claimed);
