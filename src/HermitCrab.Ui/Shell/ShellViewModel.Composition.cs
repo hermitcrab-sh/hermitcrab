@@ -1,6 +1,7 @@
 using HermitCrab.Engine;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Processes;
+using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Ui.Status;
 using static HermitCrab.Ui.Shell.SettingFixPrompt;
@@ -32,6 +33,72 @@ public sealed partial class ShellViewModel
         }
         Status.Message = reason;
         return false;
+    }
+
+    private bool SelectedSetting(ItemViewModel row) => View == ShellView.Status && Status.SelectedItem == row &&
+        Status.Find(row.Id) == row && row.Stage is null && row.Result?.NeedsPerson is null;
+
+    private async Task<(SavedSettingReview? Saved, string Review, string? Reason)> SavedOriginalAsync(ItemViewModel row)
+    {
+        var runtime = await Status.LoadRuntimeAsync(null, CancellationToken.None, forChecks: true);
+        var source = runtime.Composition!;
+        var matches = Status.MatchingChecks(runtime, [row]).Items;
+        if (matches is not [var item] || runtime.Context.Target.Os != Status.Os ||
+            await source.ReviewSettingUndoAsync(item) is not { } saved)
+        {
+            return (null, source.Review, "No valid saved original for this built-in setting on this machine.");
+        }
+        var blocked = StatusViewModel.ApplyBlockReason(Status.Workspace.Context.DisabledBackends, matches)
+            ?? (SavedDisabledBackends is null ? null : StatusViewModel.ApplyBlockReason(SavedDisabledBackends(), matches));
+        return (blocked is null ? saved : null, source.Review, blocked);
+    }
+
+    private async Task OpenSettingMenuAsync(ItemViewModel row)
+    {
+        OpenMenu(row);
+        var menu = Menu!;
+        if (Status.IsChecking || row.IsBusy || !SelectedSetting(row))
+        {
+            return;
+        }
+
+        // The other actions stay usable during discovery. Never reopen a dismissed menu or shift its selection.
+        var (saved, _, _) = await SavedOriginalAsync(row);
+        if (saved is not null && Menu == menu && Overlay == Overlay.Menu && SelectedSetting(row) &&
+            !Status.IsChecking && !row.IsBusy)
+        {
+            Menu = new ItemMenuViewModel(row, [.. menu.Actions, new("u", "Undo…", () => ReviewUndoAsync(row))])
+            {
+                SelectedIndex = menu.SelectedIndex,
+            };
+            OnPropertyChanged(nameof(Menu));
+        }
+    }
+
+    private Task ReviewUndoAsync(ItemViewModel row)
+    {
+        if (Status.IsChecking || row.IsBusy)
+        {
+            return Say("A check or fix is already running.");
+        }
+        bool Selected() => Overlay == Overlay.None && SelectedSetting(row);
+        return Status.WithCheckAsync(async () =>
+        {
+            if (!Selected())
+            {
+                return;
+            }
+            var (saved, review, reason) = await SavedOriginalAsync(row);
+            if (Selected())
+            {
+                if (saved is null)
+                {
+                    Status.Message = reason;
+                    return;
+                }
+                Ask(UndoSetting(saved, () => Status.UndoSettingAsync(row, review, saved, Selected, SavedDisabledBackends)));
+            }
+        });
     }
 
     private Task ReviewFixAsync(ItemViewModel item) => item.Kind == ItemKind.Setting

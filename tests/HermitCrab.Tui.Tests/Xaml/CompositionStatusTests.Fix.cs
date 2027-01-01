@@ -384,6 +384,9 @@ public sealed partial class CompositionStatusTests
         await status.CheckAsync([row]);
         await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('y'));
         row.Result!.State.Should().Be(ItemState.Drifted);
+        _machine.WithFile(DockFile, "absent\n");
+        await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('u'));
+        shell.Question.Should().BeNull();
         await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('f'));
         var question = shell.Question!;
         question.Title.Should().Be("Review setting commands?");
@@ -456,6 +459,9 @@ public sealed partial class CompositionStatusTests
         await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('y'));
         status.Select(row);
         var calls = _machine.Calls.Count;
+        _machine.WithFile(DockFile, "boolean\n0\n");
+        await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('u'));
+        shell.Question.Should().BeNull();
         await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('f'));
         shell.Question!.Title.Should().Be("Review setting commands?");
         await shell.HandleKeyAsync(HermitCrab.Ui.Shell.KeyPress.Of('y'));
@@ -511,6 +517,7 @@ public sealed partial class CompositionStatusTests
         var runtime = await profile.LoadAsync(CancellationToken.None);
         var item = runtime.Items.Single();
         (await profile.ReviewSettingFixAsync(item)).Automatic.Should().BeFalse();
+        (await profile.ReviewSettingUndoAsync(item)).Should().BeNull();
         var applied = false;
         var declined = false;
         ItemState? verified = null;

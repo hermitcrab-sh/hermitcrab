@@ -25,6 +25,20 @@ public static class SettingFixPrompt
         };
     }
 
+    internal static Question UndoSetting(SavedSettingReview saved, Func<Task> restore)
+    {
+        var plan = saved.Plan;
+        var name = SettingDescription(saved.Setting.BuiltIn!.Title).Split(" · ", 2)[0];
+        var restart = plan.Restart is { } command ? $"\n{command.Arguments[0]} will restart." : "";
+        var effect = new SettingSection("Restore on this machine", ReviewText(plan.What) + restart);
+        var after = new SettingSection("After Undo", "The profile stays unchanged. This row may show drift again.");
+        var commands = new SettingSection("Restore", ReviewText(string.Join('\n', plan.Shown.Select(c => c.Display))));
+        return new Question($"Undo {name}?", effect.Text, "undo", restore)
+        {
+            Setting = new([effect], [effect, after], [commands, new("Check against profile", ReviewText(saved.Setting.Check))]),
+        };
+    }
+
     internal static Question ForSetting(CatalogItem item, SettingFixReview fix, Func<Task> next)
     {
         if (item.Item.SetupWait)

@@ -30,6 +30,36 @@ public sealed class SettingUndoTests
     private static IReadOnlyList<string> Shown(UndoPlan plan) => [.. plan.Shown.Select(c => c.Display)];
 
     [TestMethod]
+    [DataRow("absent\nx\n")]
+    [DataRow("integer\n12x\n")]
+    [DataRow("float\nNaN\n")]
+    [DataRow("float\n1e999\n")]
+    [DataRow("boolean\n2\n")]
+    [DataRow("string\n")]
+    [DataRow("string\ntruncated")]
+    [DataRow("array\n()\n")]
+    public void Profile_undo_rejects_invalid_originals(string saved) =>
+        SettingUndo.SavedPlan(Desktop.Id, Desktop.Undo!, new FakeTransport().Target, saved).Should().BeNull();
+
+    [TestMethod]
+    public void Profile_undo_requires_each_exact_registry_target_once_and_a_typed_value()
+    {
+        const string first = """{"path":"HKCU:\\Software\\Microsoft\\GameBar","name":"AllowAutoGameMode","kind":"DWord","value":"1"}""";
+        const string last = """{"path":"HKCU:\\Software\\Microsoft\\GameBar","name":"AutoGameModeEnabled","kind":"absent","value":null}""";
+        var valid = $"[{first},{last}]";
+        UndoPlan? Read(string saved) => SettingUndo.SavedPlan(GameMode.Id, GameMode.Undo!, Windows().Target, saved);
+        Read(valid)!.CanRun.Should().BeTrue();
+        Read($"[{first}]").Should().BeNull();
+        Read($"[{first},{first}]").Should().BeNull();
+        Read(valid.Replace("HKCU", "HKLM")).Should().BeNull();
+        Read(valid.Replace("AutoGameModeEnabled", "Other")).Should().BeNull();
+        Read(valid.Replace("null", "1")).Should().BeNull();
+        Read(valid.Replace("null", "\"0\"")).Should().BeNull();
+        Read(valid.Replace("\"1\"", "\"abc\"")).Should().BeNull();
+        Read(valid.Replace("null", "null,\"value\":null")).Should().BeNull();
+    }
+
+    [TestMethod]
     public void The_saved_values_live_in_hermitcrabs_own_folder_on_the_machine_not_in_the_spec_repo()
     {
         var mac = new FakeTransport().Target;

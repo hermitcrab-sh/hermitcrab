@@ -381,6 +381,10 @@ public sealed partial class ShellViewModel : ObservableObject, ISpecHost
             case { Char: 'l' } or { Key: KeyName.Right }:
                 Status.Expand();
                 return Task.CompletedTask;
+            case { Char: 'u' } when Status.IsEditingComposition && Status.SelectedItem is { Kind: ItemKind.Setting } setting:
+                return CleanupBlocksReload() ? Task.CompletedTask : Guard(() => ReviewUndoAsync(setting));
+            case { Key: KeyName.Enter } when Status.IsEditingComposition && Status.SelectedItem is { Kind: ItemKind.Setting } row:
+                return Guard(() => OpenSettingMenuAsync(row));
             case { Key: KeyName.Enter }:
                 Enter();
                 return Task.CompletedTask;

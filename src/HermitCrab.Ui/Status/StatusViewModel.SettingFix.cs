@@ -6,6 +6,85 @@ namespace HermitCrab.Ui.Status;
 
 public sealed partial class StatusViewModel
 {
+    // Staging and process calls can resume on worker threads. Check the live UI before proceeding.
+    private Task ValidateAsync(IReadOnlyList<Engine.Catalog.CatalogItem> matches, Func<bool>? selected,
+        Func<IReadOnlySet<string>>? savedDisabledBackends)
+    {
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ui.Post(() =>
+        {
+            try
+            {
+                if (selected?.Invoke() == false)
+                {
+                    throw new InvalidOperationException("The selection changed. Review the setting again.");
+                }
+                var blocked = ApplyBlockReason(Workspace.Context.DisabledBackends, matches)
+                    ?? (savedDisabledBackends is null ? null : ApplyBlockReason(savedDisabledBackends(), matches));
+                if (blocked is not null)
+                {
+                    throw new InvalidOperationException(blocked);
+                }
+                done.SetResult();
+            }
+            catch (Exception ex)
+            {
+                done.SetException(ex);
+            }
+        });
+        return done.Task;
+    }
+
+    private void ShowSettingResult(Engine.Workspace runtime, ItemViewModel row, ItemResult result)
+    {
+        var selected = SelectedItem == row;
+        var at = _clock.GetUtcNow();
+        ShowResult(runtime, [result.Item], result with { Item = row.Item }, at);
+        if (selected)
+        {
+            Select(row);
+        }
+        _checkedAt = at;
+        OnPropertyChanged(nameof(CheckedAgo));
+    }
+
+    internal Task UndoSettingAsync(ItemViewModel row, string review, SavedSettingReview approved, Func<bool> selected,
+        Func<IReadOnlySet<string>>? savedDisabledBackends) =>
+        WithCheckAsync(async () =>
+        {
+            if (!selected() || row.IsBusy)
+            {
+                throw new InvalidOperationException("The selection changed. Review Undo again.");
+            }
+            row.Fix = null;
+            row.IsBusy = true;
+            try
+            {
+                var runtime = await LoadRuntimeAsync(review, CancellationToken.None);
+                var matches = MatchingChecks(runtime, [row]).Items;
+                if (matches is not [var item] || item.Id != approved.Plan.ItemId)
+                {
+                    throw new InvalidOperationException("The setting changed. Review Undo again.");
+                }
+                var (result, outcome) = await runtime.Composition!.UndoBuiltInSettingAsync(runtime, item, approved,
+                    () => ValidateAsync(matches, selected, savedDisabledBackends),
+                    () => ValidateAsync(matches, null, savedDisabledBackends));
+                ShowSettingResult(runtime, row, result);
+                var check = result.State switch
+                {
+                    ItemState.Ok => "Matches the profile.",
+                    ItemState.Drifted or ItemState.Missing => "Differs from the profile. Press f to apply it again.",
+                    _ => $"Could not check the profile. {result.Summary}",
+                };
+                Message = ToolText.Line($"{(outcome.Ok ? "Original restored." : "Undo failed.")} {check} {outcome.Summary}");
+                Log.Append($"{row.Id} · {Message}");
+            }
+            finally
+            {
+                row.IsBusy = false;
+            }
+        });
+
     internal Task FixSettingAsync(ItemViewModel row, string id, string review, SettingFixReview approved,
         Func<IReadOnlySet<string>>? savedDisabledBackends) =>
         WithCheckAsync(async () =>
@@ -18,53 +97,18 @@ public sealed partial class StatusViewModel
                 throw new InvalidOperationException("The setting changed. Review the fix again.");
             }
 
-            // Staging and process calls can resume on worker threads. Check the live UI before proceeding.
-            Task ValidateAsync(bool requireSelection)
-            {
-                var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                _ui.Post(() =>
-                {
-                    try
-                    {
-                        if (requireSelection && (SelectedItem != row || Find(row.Id) != row || row.Result?.State.IsFixable() != true))
-                        {
-                            throw new InvalidOperationException("The selection changed. Review the fix again.");
-                        }
-                        var blocked = ApplyBlockReason(Workspace.Context.DisabledBackends, matches)
-                            ?? (savedDisabledBackends is null ? null : ApplyBlockReason(savedDisabledBackends(), matches));
-                        if (blocked is not null)
-                        {
-                            throw new InvalidOperationException(blocked);
-                        }
-                        done.SetResult();
-                    }
-                    catch (Exception ex)
-                    {
-                        done.SetException(ex);
-                    }
-                });
-                return done.Task;
-            }
-
+            bool Selected() => SelectedItem == row && Find(row.Id) == row && row.Result?.State.IsFixable() == true;
             row.Fix = null;
             row.IsBusy = true;
             try
             {
                 var (result, outcome) = await active.FixBuiltInSettingAsync(runtime, item, approved,
-                    () => ValidateAsync(requireSelection: true), () => ValidateAsync(requireSelection: false));
+                    () => ValidateAsync(matches, Selected, savedDisabledBackends), () => ValidateAsync(matches, null, savedDisabledBackends));
                 if (outcome is { Output.Length: > 0 })
                 {
                     Log.Append(outcome.Output);
                 }
-                var selected = SelectedItem == row;
-                var at = _clock.GetUtcNow();
-                ShowResult(runtime, [item], result with { Item = row.Item }, at);
-                if (selected)
-                {
-                    Select(row);
-                }
-                _checkedAt = at;
-                OnPropertyChanged(nameof(CheckedAgo));
+                ShowSettingResult(runtime, row, result);
                 Message = ToolText.Line(outcome switch
                 {
                     null when result.State == ItemState.Ok => "Already set. Nothing changed.",
