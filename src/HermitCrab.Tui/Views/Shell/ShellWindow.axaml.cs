@@ -66,6 +66,12 @@ public sealed partial class ShellWindow : Window
     private WelcomeViewModel? _welcome;
     private GuideViewModel? _guide;
     private AddItemViewModel? _addItem;
+    private SpecView? _specView;
+    private LogView? _logView;
+    private SettingsView? _settingsView;
+    private CleanupView? _cleanupView;
+    private GuideView? _guideView;
+    private AddItemView? _addItemView;
     private string? _afterLoad;
 
     // An edit saved: the item to select once the repo is read again (a toolchain's id may have followed its version),
@@ -185,6 +191,13 @@ public sealed partial class ShellWindow : Window
         _failed = null;
         shell.PropertyChanged += OnShellChanged;
         shell.RunsInPane = !TerminalRoute.PaneTurnedOff;
+        var width = Math.Max(20, (int)ClientSize.Width);
+        var height = Math.Max(8, (int)ClientSize.Height);
+        if (shell.Columns != width || shell.Rows != height)
+        {
+            shell.Resize(width, height);
+        }
+
         this.FindControl<Grid>("Screen")!.DataContext = shell;
         Redraw();
         FollowFocus();
@@ -604,13 +617,35 @@ public sealed partial class ShellWindow : Window
         }
     }
 
+    private GuideView EnsureGuideView()
+    {
+        if (_guideView is null)
+        {
+            _guideView = new GuideView();
+            this.FindControl<ContentControl>("GuideHost")!.Content = _guideView;
+        }
+
+        return _guideView;
+    }
+
+    private AddItemView EnsureAddItemView()
+    {
+        if (_addItemView is null)
+        {
+            _addItemView = new AddItemView();
+            this.FindControl<ContentControl>("AddItemHost")!.Content = _addItemView;
+        }
+
+        return _addItemView;
+    }
+
     private void OpenGuide(RepoActions actions, string? lead, bool save = false)
     {
         // Signing in installs the GitHub CLI if it needs to and runs its sign-in, both with a terminal: in the pane.
         var guide = new GuideViewModel(actions, lead, (message, reload) => FinishGuide(actions, message, reload),
             signIn: () => _ = RunGuardedAsync(() => Work.RunAsync(new HandoffRequest(GitHubSignIn: true), "Sign in to GitHub", "Signing in to GitHub")));
         _guide = guide;
-        this.FindControl<GuideView>("Guide")!.Show(guide);
+        EnsureGuideView().Show(guide);
         Redraw();
         _ = RunGuardedAsync(save ? guide.LoadSaveAsync : guide.LoadAsync);
     }
@@ -618,7 +653,7 @@ public sealed partial class ShellWindow : Window
     private void CloseGuide()
     {
         _guide = null;
-        this.FindControl<GuideView>("Guide")!.Show(null);
+        _guideView?.Show(null);
     }
 
     /// <summary>A dotfile added means a new item, and the items are fixed per load; otherwise just back to the status
@@ -849,14 +884,14 @@ public sealed partial class ShellWindow : Window
     internal void ShowAddItem(AddItemViewModel form)
     {
         _addItem = form;
-        this.FindControl<AddItemView>("AddItem")!.Show(_addItem);
+        EnsureAddItemView().Show(_addItem);
         Redraw();
     }
 
     private void CloseAddItem()
     {
         _addItem = null;
-        this.FindControl<AddItemView>("AddItem")!.Show(null);
+        _addItemView?.Show(null);
     }
 
     /// <summary>An item added means a new item on the status screen, and the items are fixed per load.</summary>
@@ -1293,7 +1328,7 @@ public sealed partial class ShellWindow : Window
         }
         else if (form.UsesSettingPicker && form.ShowsMachineSetting && key.Key is KeyName.PageDown or KeyName.PageUp)
         {
-            this.FindControl<AddItemView>("AddItem")!.ScrollSettingDetails(key.Key == KeyName.PageDown ? 1 : -1);
+            _addItemView?.ScrollSettingDetails(key.Key == KeyName.PageDown ? 1 : -1);
         }
         else if (key.Char == 'j')
         {
@@ -1326,7 +1361,7 @@ public sealed partial class ShellWindow : Window
         }
         else if (move != 0)
         {
-            this.FindControl<AddItemView>("AddItem")!.ScrollRecipe(move);
+            _addItemView?.ScrollRecipe(move);
         }
     }
 
@@ -1348,7 +1383,7 @@ public sealed partial class ShellWindow : Window
             }
             else if (move != 0)
             {
-                this.FindControl<AddItemView>("AddItem")!.ScrollSettingNotes(move);
+                _addItemView?.ScrollSettingNotes(move);
             }
         }
         else if (move != 0)
@@ -1770,6 +1805,15 @@ public sealed partial class ShellWindow : Window
         Redraw();
     }
 
+    /// <summary>Release any key held by <see cref="LeakedEscapeFilter"/> without waiting for its window and timer.</summary>
+    internal void FlushHeldKeys()
+    {
+        foreach (var press in _escapes.Flush(Environment.TickCount64 + LeakedEscapeFilter.WindowMilliseconds + 1))
+        {
+            Dispatch(press);
+        }
+    }
+
     private void OnTimer()
     {
         foreach (var press in _escapes.Flush(Environment.TickCount64))
@@ -1793,6 +1837,51 @@ public sealed partial class ShellWindow : Window
         }
     }
 
+    private void SyncActiveView(ShellView view)
+    {
+        var views = this.FindControl<Panel>("Views")!;
+        if (view == ShellView.Spec && _specView is null)
+        {
+            _specView = new SpecView();
+            views.Children.Add(_specView);
+        }
+        else if (view == ShellView.Log && _logView is null)
+        {
+            _logView = new LogView();
+            views.Children.Add(_logView);
+        }
+        else if (view == ShellView.Settings && _settingsView is null)
+        {
+            _settingsView = new SettingsView();
+            views.Children.Add(_settingsView);
+        }
+        else if (view == ShellView.Cleanup && _cleanupView is null)
+        {
+            _cleanupView = new CleanupView();
+            views.Children.Add(_cleanupView);
+        }
+
+        if (_specView is not null)
+        {
+            _specView.IsVisible = view == ShellView.Spec;
+        }
+
+        if (_logView is not null)
+        {
+            _logView.IsVisible = view == ShellView.Log;
+        }
+
+        if (_settingsView is not null)
+        {
+            _settingsView.IsVisible = view == ShellView.Settings;
+        }
+
+        if (_cleanupView is not null)
+        {
+            _cleanupView.IsVisible = view == ShellView.Cleanup;
+        }
+    }
+
     private void Redraw()
     {
         var width = Math.Max(20, (int)ClientSize.Width);
@@ -1808,8 +1897,8 @@ public sealed partial class ShellWindow : Window
             return;
         }
 
-        this.FindControl<GuideView>("Guide")!.IsVisible = _guide is not null;
-        this.FindControl<AddItemView>("AddItem")!.IsVisible = _addItem is not null;
+        this.FindControl<ContentControl>("GuideHost")!.IsVisible = _guide is not null;
+        this.FindControl<ContentControl>("AddItemHost")!.IsVisible = _addItem is not null;
         if (_shell is { } shell)
         {
             if (shell.Columns != width || shell.Rows != height)
@@ -1817,6 +1906,7 @@ public sealed partial class ShellWindow : Window
                 shell.Resize(width, height);
             }
 
+            SyncActiveView(shell.View);
             this.FindControl<StartupView>("Startup")!.IsVisible = false;
             screen.IsVisible = _guide is null && _addItem is null;
             return;

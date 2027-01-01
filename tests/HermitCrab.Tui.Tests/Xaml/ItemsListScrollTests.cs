@@ -22,37 +22,30 @@ public sealed class ItemsListScrollTests
         await using var window = await XamlHost.Open(shell);
         await window.WaitFor("package-000");
 
-        var frames = new List<Screen>();
-        using var stop = new CancellationTokenSource();
-        var sampling = Task.Run(async () =>
+        var frames = new System.Collections.Concurrent.ConcurrentQueue<Screen>();
+        void Record(Screen frame) => frames.Enqueue(frame);
+        window.Console.FrameRendered += Record;
+        try
         {
-            Screen? last = null;
-            while (!stop.IsCancellationRequested)
+            for (var i = 0; i < 120; i++)
             {
-                var now = window.Console.Latest;
-                if (now is not null && !ReferenceEquals(now, last))
-                {
-                    frames.Add(now);
-                    last = now;
-                }
-
-                await Task.Delay(1);
+                var (_, version) = window.Console.LatestWithVersion;
+                await XamlHost.Ui(() => window.Console.Press(Key.Down, '\0'));
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+                await window.Console.WaitForFrameAfterAsync(version, cts.Token);
             }
-        });
 
-        for (var i = 0; i < 120; i++)
+            await window.Settled();
+        }
+        finally
         {
-            await XamlHost.Ui(() => window.Console.Press(Key.Down, '\0'));
-            await Task.Delay(30);   // a held key repeats about this fast
+            window.Console.FrameRendered -= Record;
         }
 
-        await window.Settled();
-        stop.Cancel();
-        await sampling;
-
+        var captured = frames.ToList();
         static bool Blank(Screen s) => s.Find("[3] Items") is not null && s.Find("package-") is null;
-        var blank = frames.Count(Blank);
+        var blank = captured.Count(Blank);
         window.Console.Latest!.Find("package-119").Should().NotBeNull("or it never scrolled, and proved nothing");
-        blank.Should().Be(0, $"{frames.Count} frames while holding down; one blank one was:\n{frames.FirstOrDefault(Blank)?.Dump()}");
+        blank.Should().Be(0, $"{captured.Count} frames while holding down; one blank one was:\n{captured.FirstOrDefault(Blank)?.Dump()}");
     }
 }

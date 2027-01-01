@@ -6,6 +6,10 @@
     <OutputType>Exe</OutputType>
     <EnableMSTestRunner>true</EnableMSTestRunner>
     <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
+    <!-- XamlHost replaces Consolonia's 30 FPS SleepLoopRenderTimer with an immediate wakeup-driven IRenderTimer
+         and IRenderLoop so headless test frames draw on demand rather than sleeping 33 ms per frame. -->
+    <AvaloniaAccessUnstablePrivateApis>true</AvaloniaAccessUnstablePrivateApis>
+    <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);AVA3001</MSBuildWarningsAsMessages>
   </PropertyGroup>
 
   <ItemGroup>

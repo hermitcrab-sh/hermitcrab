@@ -103,7 +103,7 @@ public sealed class StartupViewTests
     internal static PreferencesService<HermitCrabPreferences> Prefs()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"hermitcrab-startup-{Guid.NewGuid():N}");
-        var prefs = new PreferencesService<HermitCrabPreferences>(dir, HermitCrabPreferences.JsonResolver);
+        var prefs = new PreferencesService<HermitCrabPreferences>(dir, HermitCrabPreferences.JsonResolver, watch: false);
         prefs.Initialize();
         prefs.Current.Status.CheckOnLaunch = false;
         return prefs;

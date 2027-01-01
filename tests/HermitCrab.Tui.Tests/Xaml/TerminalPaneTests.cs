@@ -18,6 +18,7 @@ namespace HermitCrab.Tui.Tests.Xaml;
 /// SIGKILL), redraws a frame at a time, and its exit code shown.
 /// </summary>
 [TestClass]
+[DoNotParallelize]
 public sealed class TerminalPaneTests
 {
     private static async Task<XamlHost.OpenWindow> Open(ushort columns = 100, ushort rows = 24)
@@ -229,8 +230,8 @@ public sealed class TerminalPaneTests
     public async Task Keys_reach_the_command_raw_alt_b_a_function_key_and_esc_at_once()
     {
         await using var window = await Open();
-        await Run(window, "stty raw -echo; dd bs=1 count=6 2>/dev/null | od -An -c; stty sane");
-        await window.WaitFor("running");
+        await Run(window, "stty raw -echo; printf 'ready\\r\\n'; dd bs=1 count=6 2>/dev/null | od -An -c; stty sane");
+        await window.WaitFor("ready");
 
         await XamlHost.Ui(() =>
         {
@@ -250,11 +251,11 @@ public sealed class TerminalPaneTests
     public async Task Chatty_output_is_drawn_a_frame_at_a_time()
     {
         var frame = TerminalSurface.FrameInterval;
-        TerminalSurface.FrameInterval = TimeSpan.FromMilliseconds(100);
+        TerminalSurface.FrameInterval = TimeSpan.FromMilliseconds(50);
         try
         {
             await using var window = await Open();
-            await Run(window, "i=0; while [ $i -lt 400 ]; do echo \"line $i\"; i=$((i+1)); sleep 0.002; done");
+            await Run(window, "b=0; while [ $b -lt 8 ]; do i=0; while [ $i -lt 50 ]; do echo \"line $b-$i\"; i=$((i+1)); done; sleep 0.04; b=$((b+1)); done");
             var surface = await XamlHost.Ui(() => Pane(window).FindControl<TerminalSurface>("Surface")!);
             var before = await XamlHost.Ui(() => surface.Renders);
             var started = DateTime.UtcNow;
@@ -341,9 +342,10 @@ public sealed class TerminalPaneTests
     public async Task Keys_while_the_pane_starts_dont_close_it_and_leave_the_command_unseen()
     {
         var start = TerminalPane.Start;
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         TerminalPane.Start = async (app, args, cols, rows) =>
         {
-            await Task.Delay(600);
+            await gate.Task;
             return await PtySession.StartAsync(app, args, cols, rows);
         };
         try
@@ -357,6 +359,8 @@ public sealed class TerminalPaneTests
                 window.Console.Press(Key.Escape, '\u001b');
                 window.Console.Press(Key.Enter);
             });
+            await window.Settled();
+            gate.TrySetResult();
             await running;
 
             var screen = await window.WaitFor("started");
@@ -365,6 +369,7 @@ public sealed class TerminalPaneTests
         }
         finally
         {
+            gate.TrySetResult();
             TerminalPane.Start = start;
         }
     }
@@ -376,8 +381,8 @@ public sealed class TerminalPaneTests
     public async Task A_paste_is_bracketed_when_the_command_asked_for_bracketed_paste()
     {
         await using var window = await Open();
-        await Run(window, "printf '\\033[?2004h'; stty raw -echo; dd bs=1 count=15 2>/dev/null | od -An -c; stty sane");
-        await window.WaitFor("running");
+        await Run(window, "printf '\\033[?2004h'; stty raw -echo; printf 'ready\\r\\n'; dd bs=1 count=15 2>/dev/null | od -An -c; stty sane");
+        await window.WaitFor("ready");
 
         await XamlHost.Ui(() => window.Console.Paste("abc"));
 
@@ -393,7 +398,7 @@ public sealed class TerminalPaneTests
     public async Task A_stop_kills_a_child_that_ignored_sigterm_after_the_command_exited()
     {
         var grace = PtySession.StopGrace;
-        PtySession.StopGrace = TimeSpan.FromMilliseconds(500);
+        PtySession.StopGrace = TimeSpan.FromMilliseconds(150);
         var pid = 0;
         try
         {

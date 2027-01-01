@@ -14,6 +14,7 @@ namespace HermitCrab.Tui.Tests;
 /// holding the pty) holds the exit back only for <see cref="PtySession.DrainLimit"/>.
 /// </summary>
 [TestClass]
+[DoNotParallelize]
 public sealed class PtySessionTests
 {
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
@@ -58,15 +59,24 @@ public sealed class PtySessionTests
     [Timeout(20_000, CooperativeCancellation = true)]
     public async Task Output_that_never_ends_holds_the_exit_back_only_for_the_drain_limit()
     {
-        var pty = new FakePty();
-        var exited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
-        await XamlHost.Ui(() => new PtySession(pty, new XTerm.Terminal()).Exited += exited.SetResult);
+        var limit = PtySession.DrainLimit;
+        PtySession.DrainLimit = TimeSpan.FromMilliseconds(150);
+        try
+        {
+            var pty = new FakePty();
+            var exited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            await XamlHost.Ui(() => new PtySession(pty, new XTerm.Terminal()).Exited += exited.SetResult);
 
-        var started = DateTime.UtcNow;
-        pty.Exit(3);   // and the output stays open, as when a background process keeps the pty
+            var started = DateTime.UtcNow;
+            pty.Exit(3);   // and the output stays open, as when a background process keeps the pty
 
-        (await exited.Task.WaitAsync(Wait)).Should().Be(3);
-        (DateTime.UtcNow - started).Should().BeGreaterThanOrEqualTo(PtySession.DrainLimit - TimeSpan.FromMilliseconds(50));
+            (await exited.Task.WaitAsync(Wait)).Should().Be(3);
+            (DateTime.UtcNow - started).Should().BeGreaterThanOrEqualTo(PtySession.DrainLimit - TimeSpan.FromMilliseconds(50));
+        }
+        finally
+        {
+            PtySession.DrainLimit = limit;
+        }
     }
 
     /// <summary>A pty whose output, exit and exit event the test drives.</summary>
