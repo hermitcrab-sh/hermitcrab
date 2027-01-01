@@ -102,6 +102,8 @@ public sealed class ProfileEditorViewModelTests
     [DataRow("[{id: vpn, os: macos}]", "", "No declaration for Windows")]
     [DataRow("[{id: vpn, os: windows}, {id: vpn}]", "", "Multiple declarations for Windows")]
     [DataRow("[{id: vpn, os: windows}]", "overrides: {apps: [{id: vpn, os: macos, setup-check: local}]}", "Override for macOS only")]
+    [DataRow("[]", "overrides: {apps: [{id: vpn, os: windows}, {id: vpn, os: macos}]}", "Multiple overrides for apps.vpn")]
+    [DataRow("[]", "overrides: {apps: [{id: vpn, os: macos}]}", "Override for macOS only")]
     public async Task Exceptions_refuse_ambiguous_or_unavailable_packages(string apps, string replacement, string reason)
     {
         const string path = "/repo/hermitcrab.yaml";
@@ -127,12 +129,98 @@ public sealed class ProfileEditorViewModelTests
         if (replacement.Length > 0)
         {
             model.HandleKey(KeyPress.Of('x'));
-            model.Notice.Should().Contain("Remove the package override");
+            model.Notice.Should().Contain(reason).And.NotContain("Press d");
         }
         model.HandleKey(KeyPress.Named(KeyName.Escape));
         model.HandleKey(KeyPress.Of('v'));
         model.ReviewLines.Should().Contain(line => line.Text == "No YAML changes.");
         fake.Files[path].Should().Be(yaml);
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    [DataRow("[]", "Only this profile declares the package. Press d to remove it.")]
+    [DataRow("[{id: vpn, os: windows}]", "Remove the package override before excluding it across all operating systems.")]
+    public async Task Exceptions_explain_removal_using_group_membership_across_all_operating_systems(string apps, string guidance)
+    {
+        var yaml = $$"""
+            groups:
+              base:
+                apps: {{apps}}
+            profiles:
+              work:
+                includes: [base]
+                overrides: {apps: [vpn]}
+            """;
+        var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", yaml);
+        var model = (await ProfilePreviewViewModel.TryOpenAsync(fake, "/repo"))!;
+        model.HandleKey(KeyPress.Of('e'));
+        model.HandleKey(KeyPress.Of('x'));
+        model.HandleKey(KeyPress.Of('x'));
+        model.Notice.Should().Be(guidance);
+        model.Preview.Items.Single().Key.Should().Be("apps.vpn");
+        model.HandleKey(KeyPress.Of('d'));
+        model.Preview.Items.Should().BeEmpty();
+        if (apps == "[]")
+        {
+            model.Choices.Should().BeEmpty();
+        }
+        else
+        {
+            model.HandleKey(KeyPress.Of('x'));
+            model.Choices.Single().Should().StartWith("Excluded");
+        }
+        fake.Files.Values.Should().Equal(yaml);
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    [DataRow("cli", "CLI")]
+    [DataRow("apps", "Apps")]
+    public async Task Exceptions_guide_a_fresh_override_to_resolve_conflicting_package_declarations(string section, string choice)
+    {
+        const string path = "/repo/hermitcrab.yaml";
+        var yaml = $$"""
+            groups:
+              base:
+                {{section}}: [vpn]
+              tools:
+                {{section}}: [{id: vpn, stage: 2, setup-check: original}]
+            profiles:
+              work: {includes: [base, tools]}
+            """;
+        var fake = new FakeTransport().WithFile(path, yaml);
+        var model = (await ProfilePreviewViewModel.TryOpenAsync(fake, "/repo"))!;
+        model.Preview.Diagnostics.Should().Contain(d => d.Message.Contains("Conflicting choices", StringComparison.Ordinal));
+        model.HandleKey(KeyPress.Of('e'));
+        model.HandleKey(KeyPress.Of('x'));
+        model.HandleKey(KeyPress.Named(KeyName.Enter));
+        model.Typing.Should().BeFalse();
+        model.Notice.Should().Contain($"Press a Add, choose {choice} and enter vpn").And.Contain("replaces inherited setup");
+
+        model.HandleKey(KeyPress.Of('a'));
+        if (choice == "CLI")
+        {
+            model.HandleKey(KeyPress.Named(KeyName.Down));
+        }
+        model.Choices[model.ChoiceIndex].Should().Be(choice);
+        model.HandleKey(KeyPress.Named(KeyName.Enter));
+        model.PanelTitle.Should().Contain("replaces inherited setup");
+        model.FormText = "vpn";
+        model.HandleKey(KeyPress.Named(KeyName.Enter));
+        model.HandleKey(KeyPress.Named(KeyName.Escape));
+        model.HandleKey(KeyPress.Of('v'));
+        fake.Files[path].Should().Be(yaml);
+        model.HandleKey(KeyPress.Of('s'));
+
+        var saved = fake.Files[path];
+        saved.Should().Contain("setup-check: original");
+        var reopened = ProfileComposer.Preview(saved, "work", TargetOs.MacOS);
+        reopened.Diagnostics.Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
+        var item = reopened.Items.Single();
+        item.Key.Should().Be($"{section}.vpn");
+        item.Override.Should().NotBeNull();
+        item.Choice.Should().Be(new ProfileComposer.TextChoice("vpn"));
         fake.Calls.Should().BeEmpty();
     }
 

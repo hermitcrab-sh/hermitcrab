@@ -7,7 +7,10 @@ namespace HermitCrab.Ui.Spec;
 
 public sealed partial class ProfilePreviewViewModel
 {
-    private sealed record Row(ProfileField? Declared, ProfileField? Inherited, string Key, string Label, string? Refusal = null);
+    private sealed record Row(ProfileField? Declared, ProfileField? Inherited, string Key, string Label,
+        string? Refusal = null, bool HasGroupDeclaration = false);
+
+    private const string FreshPackageWarning = "A fresh override replaces inherited setup on all operating systems.";
     private List<Row> _entryRows = [];
 
     private static string Describe(ProfileField field) => field.IsList ? field.Key
@@ -57,7 +60,9 @@ public sealed partial class ProfilePreviewViewModel
                 }
                 else if (replacement is null && source?.Section is ("apps" or "cli") && applicable.Any(i => i.Field != source))
                 {
-                    refusal = $"Multiple declarations for {RuntimeCatalog.DisplayOs(Os)}. Edit {key} in {SpecLoader.FileName}.";
+                    var section = source.Section == "apps" ? "Apps" : "CLI";
+                    refusal = excluded.Contains(key) ? "Press x to restore this item before overriding."
+                        : $"Multiple declarations for {RuntimeCatalog.DisplayOs(Os)}. Press a Add, choose {section} and enter {source.Id}. {FreshPackageWarning}";
                 }
 
                 var label = replacement is null ? key : $"Override · {Describe(replacement)}";
@@ -66,7 +71,7 @@ public sealed partial class ProfilePreviewViewModel
                     label = "Excluded · " + label;
                 }
 
-                _entryRows.Add(new(replacement, source, key, $"{label} · {refusal ?? sources}", refusal));
+                _entryRows.Add(new(replacement, source, key, $"{label} · {refusal ?? sources}", refusal, inherited.Contains(key)));
             }
         }
 
@@ -97,7 +102,9 @@ public sealed partial class ProfilePreviewViewModel
             // Exclusions apply to the whole key, even when no single OS declaration can be edited.
             if (row.Declared?.Section is ("apps" or "cli") && !_draft!.Exclusions(profile).Contains(row.Key))
             {
-                Notice = "Remove the package override before excluding it across all operating systems.";
+                Notice = row.Refusal ?? (row.HasGroupDeclaration
+                    ? "Remove the package override before excluding it across all operating systems."
+                    : "Only this profile declares the package. Press d to remove it.");
                 return;
             }
             Stage(_draft!.Exclude(profile, row.Key), profile);
@@ -157,7 +164,8 @@ public sealed partial class ProfilePreviewViewModel
         switch (field.Section)
         {
             case "apps" or "cli":
-                Input($"{field.Section} · Package name or ID · /query searches the local catalog", field.Id, id =>
+                var warning = exceptions && before is null && field.Id.Length == 0 ? $" · {FreshPackageWarning}" : "";
+                Input($"{field.Section} · Package name or ID · /query searches the local catalog{warning}", field.Id, id =>
                 {
                     if (!id.StartsWith('/'))
                     {
