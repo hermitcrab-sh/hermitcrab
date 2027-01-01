@@ -19,15 +19,9 @@
   <Panel>
     <Grid Name="Screen" RowDefinitions="1,*,1,1" IsVisible="False">
       <vb:StatusHeader Grid.Row="0" />
-      <vb:StatusLayouts Grid.Row="1" />
-      <vsp:SpecView Grid.Row="1"
-                    IsVisible="{Binding View, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Spec}" />
-      <vl:LogView Grid.Row="1"
-                  IsVisible="{Binding View, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Log}" />
-      <vset:SettingsView Grid.Row="1"
-                         IsVisible="{Binding View, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Settings}" />
-      <v:CleanupView Grid.Row="1"
-                     IsVisible="{Binding View, Converter={x:Static hs:ValueConverters.IsEqual}, ConverterParameter=Cleanup}" />
+      <Panel Name="Views" Grid.Row="1">
+        <vb:StatusLayouts />
+      </Panel>
       <!-- The terminal pane: installs, uninstalls, undos and setup run here, in a pseudo-terminal over the body
            (Views/Pty/TerminalWork.cs). -->
       <vp:TerminalPane Name="TerminalPane" Grid.Row="1" IsVisible="False" />
@@ -38,8 +32,8 @@
     <!-- Loading, the first-run welcome and the load error: before there's a shell. -->
     <vst:StartupView Name="Startup" IsVisible="False" />
     <ContentControl Name="Preview" IsVisible="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
-    <!-- What to do once there's a repo: over the status screen until it's done. -->
-    <vst:GuideView Name="Guide" IsVisible="False" />
-    <vst:AddItemView Name="AddItem" IsVisible="False" />
+    <!-- What to do once there's a repo: over the status screen until it's done (created on first display). -->
+    <ContentControl Name="GuideHost" IsVisible="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+    <ContentControl Name="AddItemHost" IsVisible="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
   </Panel>
 </Window>

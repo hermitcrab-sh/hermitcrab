@@ -1,7 +1,18 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Rendering;
+using Avalonia.VisualTree;
 using Consolonia.Core.Drawing.PixelBufferImplementation;
 using HermitCrab.Tui.Styles;
+using HermitCrab.Tui.Views.Board;
+using HermitCrab.Tui.Views.Log;
+using HermitCrab.Tui.Views.Settings;
+using HermitCrab.Tui.Views.Shell;
+using HermitCrab.Tui.Views.Spec;
+using HermitCrab.Tui.Views.Startup;
+using HermitCrab.Tui.Views.Status;
+using HermitCrab.Ui.Shell;
 using static HermitCrab.Tui.Tests.Xaml.WideStatusViewTests;
 
 namespace HermitCrab.Tui.Tests.Xaml;
@@ -93,5 +104,81 @@ public sealed class TestConsoleTests
         screen.Find("🐚").Should().Be((1, 0));
         screen.Find("x").Should().Be((3, 0), "the emoji takes cells 1 and 2");
         screen.Row(0).Length.Should().Be(10, "one character per cell");
+    }
+
+    /// <summary>Consolonia's platform binds a 30 FPS <see cref="SleepLoopRenderTimer"/> (33 ms per frame), which
+    /// pushed the TUI test suite well past the one-minute rule. <see cref="XamlHost"/> replaces it with an immediate
+    /// wakeup-driven timer and binds the render loop to it so frames render on demand.</summary>
+    [TestMethod]
+    public async Task XamlHost_uses_an_immediate_render_timer_instead_of_consolonias_30fps_sleep_loop()
+    {
+        TextBlock text = null!;
+        await using var window = await XamlHost.OpenContent(() =>
+        {
+            text = new TextBlock { Text = "tick" };
+            return text;
+        }, new object(), 20, 3);
+        await window.WaitFor("tick");
+
+        var timer = await XamlHost.Ui(() => AvaloniaLocator.Current.GetRequiredService<IRenderTimer>());
+        var immediate = timer.Should().BeOfType<ImmediateRenderTimer>().Subject;
+        timer.Should().NotBeOfType<SleepLoopRenderTimer>();
+
+        var ticksBefore = immediate.Ticks;
+        await XamlHost.Ui(() => text.Text = "tock");
+        await window.WaitFor("tock");
+
+        immediate.Ticks.Should().BeGreaterThan(ticksBefore,
+            "the compositor's render loop must actually be driven by ImmediateRenderTimer when frames are drawn");
+    }
+
+    /// <summary><see cref="TestConsole.WaitForFrameAfterAsync"/> wakes as soon as <see cref="TestConsole.EndUpdate"/>
+    /// records a new frame, so <see cref="XamlHost.OpenWindow.WaitFor"/> doesn't sleep through a polling interval.</summary>
+    [TestMethod]
+    public async Task TestConsole_signals_waiters_immediately_when_a_frame_finishes()
+    {
+        var console = new TestConsole(10, 2);
+        var (_, v0) = console.LatestWithVersion;
+        var waiting = console.WaitForFrameAfterAsync(v0, CancellationToken.None);
+        waiting.IsCompleted.Should().BeFalse();
+
+        console.EndUpdate(new PixelBuffer(10, 2));
+        await waiting.WaitAsync(TimeSpan.FromSeconds(1));
+
+        var (screen, v1) = console.LatestWithVersion;
+        screen.Should().NotBeNull();
+        v1.Should().BeGreaterThan(v0);
+        console.WaitForFrameAfterAsync(v0, CancellationToken.None).IsCompleted.Should().BeTrue();
+    }
+
+    /// <summary><see cref="ShellWindow"/> and <see cref="StatusLayouts"/> instantiate inactive views on first display
+    /// rather than constructing every screen and layout up front on every open.</summary>
+    [TestMethod]
+    public async Task ShellWindow_defers_inactive_views_until_first_display()
+    {
+        var (shell, _) = await Build();
+        await using var window = await XamlHost.Open(shell);
+        await window.WaitFor("checked 0s ago");
+
+        await XamlHost.Ui(() =>
+        {
+            window.Window.GetVisualDescendants().OfType<WideStatusView>().Should().ContainSingle();
+            window.Window.GetVisualDescendants().OfType<NarrowStatusView>().Should().BeEmpty();
+            window.Window.GetVisualDescendants().OfType<BoardView>().Should().BeEmpty();
+            window.Window.GetVisualDescendants().OfType<SpecView>().Should().BeEmpty();
+            window.Window.GetVisualDescendants().OfType<LogView>().Should().BeEmpty();
+            window.Window.GetVisualDescendants().OfType<SettingsView>().Should().BeEmpty();
+            window.Window.GetVisualDescendants().OfType<CleanupView>().Should().BeEmpty();
+            window.Window.GetVisualDescendants().OfType<GuideView>().Should().BeEmpty();
+            window.Window.GetVisualDescendants().OfType<AddItemView>().Should().BeEmpty();
+        });
+
+        await XamlHost.Ui(() => window.Console.Type('v'));
+        await window.WaitFor(_ => shell.Board, "board view");
+        await XamlHost.Ui(() => window.Window.GetVisualDescendants().OfType<BoardView>().Should().ContainSingle());
+
+        await XamlHost.Ui(() => window.Console.Type('L'));
+        await window.WaitFor(_ => shell.View == ShellView.Log, "log view");
+        await XamlHost.Ui(() => window.Window.GetVisualDescendants().OfType<LogView>().Should().ContainSingle());
     }
 }

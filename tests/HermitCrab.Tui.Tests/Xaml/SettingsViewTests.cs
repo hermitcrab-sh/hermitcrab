@@ -53,7 +53,10 @@ public sealed class SettingsViewTests
         rig.Transport.Expect(c => c.Arguments.Contains("diff"), Results.Ok(""));
         await rig.Status.CheckAsync();
         var service = new PreferencesService<HermitCrabPreferences>(
-            Path.Combine(Path.GetTempPath(), $"hermitcrab-settings-{Guid.NewGuid():N}"), HermitCrabPreferences.JsonResolver);
+            Path.Combine(Path.GetTempPath(), $"hermitcrab-settings-{Guid.NewGuid():N}"),
+            HermitCrabPreferences.JsonResolver,
+            saveDebounce: TimeSpan.Zero,
+            watch: false);
         service.Initialize();
         prefs?.Invoke(service.Current);
         var probe = new TaskCompletionSource<IReadOnlyList<BackendStatus>>(TaskCreationOptions.RunContinuationsAsynchronously);

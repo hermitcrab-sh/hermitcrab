@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Rendering;
 using Avalonia.Rendering.Composition;
 using Avalonia.Rendering.Composition.Transport;
 using Avalonia.Threading;
@@ -33,6 +35,7 @@ internal static class XamlHost
 
     private static readonly Lazy<TestConsole> Started = new(Start);
     private static readonly SemaphoreSlim OneWindow = new(1, 1);
+    private static ImmediateRenderTimer? _renderTimer;
 
     public static TestConsole Console => Started.Value;
 
@@ -123,6 +126,14 @@ internal static class XamlHost
                     .UseConsolonia()
                     .UseOwnedGlyphRuns()
                     .UseConsoleColorMode(new RgbConsoleColorMode())
+                    .AfterPlatformServicesSetup(_ =>
+                    {
+                        var timer = new ImmediateRenderTimer();
+                        _renderTimer = timer;
+                        AvaloniaLocator.CurrentMutable
+                            .Bind<IRenderTimer>().ToConstant(timer)
+                            .Bind<IRenderLoop>().ToConstant(RenderLoop.FromTimer(timer));
+                    })
                     .LogToException()
                     .SetupWithoutStarting();
             }
@@ -161,16 +172,30 @@ internal static class XamlHost
         {
             var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
             Screen? last = null;
-            while (DateTime.UtcNow < deadline)
+            while (true)
             {
-                last = Console.Latest;
+                var (screen, version) = Console.LatestWithVersion;
+                last = screen;
                 if (last is not null && ready(last))
                 {
                     var settled = await Settled();
                     return ready(settled) ? settled : last;
                 }
 
-                await Task.Delay(20);
+                var remaining = deadline - DateTime.UtcNow;
+                if (remaining <= TimeSpan.Zero)
+                {
+                    break;
+                }
+
+                using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(Math.Min(10, remaining.TotalMilliseconds)));
+                try
+                {
+                    await Console.WaitForFrameAfterAsync(version, cts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                }
             }
 
             throw new AssertFailedException($"Waited 5 s for {what}; the screen was:\n{last?.Dump() ?? "(nothing rendered)"}");
@@ -200,6 +225,10 @@ internal static class XamlHost
                 DispatcherPriority.Background).GetTask();
             if (batch is not null)
             {
+                // RequestCompositionBatchCommitAsync schedules MediaContext's commit at Render priority (above
+                // Background). A Background hop ensures the batch is enqueued on ServerCompositor before pulsing the
+                // render thread, avoiding a 1 ms timer-coalescing wait when the loop is already active.
+                await Dispatcher.UIThread.InvokeAsync(() => _renderTimer?.Pulse(), DispatcherPriority.Background).GetTask();
                 try
                 {
                     // Continued on the thread pool: Rendered runs its continuations inline on the render thread.
@@ -225,6 +254,78 @@ internal static class XamlHost
             {
                 OneWindow.Release();
             }
+        }
+    }
+}
+
+/// <summary>
+/// Headless test render timer replacing Consolonia's 30 FPS <see cref="SleepLoopRenderTimer"/>.
+/// Ticks immediately when Avalonia's render loop wakes from idle, paces active/grace ticks at ~1 ms instead of 33 ms
+/// so continuous animations do not spin-starve the UI thread, and sleeps completely while idle.
+/// </summary>
+internal sealed class ImmediateRenderTimer : IRenderTimer
+{
+    private readonly AutoResetEvent _wake = new(false);
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private volatile Action<TimeSpan>? _tick;
+    private int _pulsed;
+    private long _ticks;
+    private bool _started;
+
+    public long Ticks => Interlocked.Read(ref _ticks);
+
+    public bool RunsInBackground => true;
+
+    public Action<TimeSpan>? Tick
+    {
+        get => _tick;
+        set
+        {
+            _tick = value;
+            if (value is not null)
+            {
+                if (!_started)
+                {
+                    _started = true;
+                    new Thread(Loop) { IsBackground = true, Name = "Consolonia Test Render" }.Start();
+                }
+
+                Pulse();
+            }
+        }
+    }
+
+    public void Pulse()
+    {
+        Interlocked.Exchange(ref _pulsed, 1);
+        _wake.Set();
+    }
+
+    private void Loop()
+    {
+        while (true)
+        {
+            var tick = _tick;
+            if (tick is null)
+            {
+                _wake.WaitOne();
+                continue;
+            }
+
+            if (Interlocked.Exchange(ref _pulsed, 0) == 0)
+            {
+                _wake.WaitOne(1);
+                Interlocked.Exchange(ref _pulsed, 0);
+            }
+
+            tick = _tick;
+            if (tick is null)
+            {
+                continue;
+            }
+
+            Interlocked.Increment(ref _ticks);
+            tick(_clock.Elapsed);
         }
     }
 }

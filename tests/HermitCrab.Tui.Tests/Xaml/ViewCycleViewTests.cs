@@ -1,4 +1,5 @@
 using HermitCrab.Engine.Transport;
+using HermitCrab.Tui.Views.Shell;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Tests;
 
@@ -111,7 +112,14 @@ public sealed class ViewCycleViewTests
         for (var i = 1; i <= order.Length; i++)
         {
             var expected = order[(start + i) % order.Length];
-            await XamlHost.Ui(() => window.Console.Type(key));
+            await XamlHost.Ui(() =>
+            {
+                window.Console.Type(key);
+                if (key == '[')
+                {
+                    ((ShellWindow)window.Window).FlushHeldKeys();
+                }
+            });
             await window.WaitFor(_ => shell.View != (seen.Count > 0 ? seen[^1] : order[start]), $"a view after {key}");
             var screen = await window.Settled();
             seen.Add(shell.View);

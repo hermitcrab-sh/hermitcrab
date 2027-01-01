@@ -17,7 +17,12 @@ internal sealed class TestConsole(ushort width, ushort height) : ConsoleBase(new
 {
     private readonly Lock _gate = new();
     private Screen? _screen;
+    private long _frameVersion;
+    private TaskCompletionSource _nextFrame = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private ulong _timestamp;
+
+    /// <summary>Raised on the render thread each time Consolonia finishes a frame.</summary>
+    public event Action<Screen>? FrameRendered;
 
     /// <summary>The last frame Consolonia finished, or null before the first.</summary>
     public Screen? Latest
@@ -31,12 +36,42 @@ internal sealed class TestConsole(ushort width, ushort height) : ConsoleBase(new
         }
     }
 
+    /// <summary>The last frame Consolonia finished alongside its monotonic frame version.</summary>
+    public (Screen? Screen, long Version) LatestWithVersion
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return (_screen, _frameVersion);
+            }
+        }
+    }
+
+    /// <summary>Completes as soon as a frame newer than <paramref name="version"/> finishes rendering.</summary>
+    public Task WaitForFrameAfterAsync(long version, CancellationToken ct)
+    {
+        Task waiter;
+        lock (_gate)
+        {
+            if (_frameVersion != version)
+            {
+                return Task.CompletedTask;
+            }
+
+            waiter = _nextFrame.Task;
+        }
+
+        return waiter.WaitAsync(ct);
+    }
+
     /// <summary>Forget the last frame, so a new window's first frame isn't confused with the last one's.</summary>
     public void Forget()
     {
         lock (_gate)
         {
             _screen = null;
+            _frameVersion++;
         }
     }
 
@@ -49,10 +84,17 @@ internal sealed class TestConsole(ushort width, ushort height) : ConsoleBase(new
     {
         base.EndUpdate(screen);
         var grab = Screen.From(screen);
+        TaskCompletionSource completed;
         lock (_gate)
         {
             _screen = grab;
+            _frameVersion++;
+            completed = _nextFrame;
+            _nextFrame = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         }
+
+        completed.TrySetResult();
+        FrameRendered?.Invoke(grab);
     }
 
     /// <summary>Resize as a terminal would. Consolonia's <c>Size</c> raises its resize event, and only when the size
@@ -113,14 +155,16 @@ internal sealed class Screen
     public const char Continuation = '\uFFFF';
 
     private readonly string[] _cells;
-    private readonly string[][] _glyphs;
+    private readonly string[] _shown;
+    private readonly int[]?[] _columns;
     private readonly Color[][] _fg;
     private readonly Color[][] _bg;
 
-    private Screen(string[] cells, string[][] glyphs, Color[][] fg, Color[][] bg)
+    private Screen(string[] cells, string[] shown, int[]?[] columns, Color[][] fg, Color[][] bg)
     {
         _cells = cells;
-        _glyphs = glyphs;
+        _shown = shown;
+        _columns = columns;
         _fg = fg;
         _bg = bg;
     }
@@ -135,9 +179,9 @@ internal sealed class Screen
     public string Row(int y) => _cells[y];
 
     /// <summary>Each row's text as the terminal shows it, for searching.</summary>
-    public IEnumerable<string> Rows => _glyphs.Select(g => string.Concat(g));
+    public IEnumerable<string> Rows => _shown;
 
-    public string Dump() => string.Join('\n', Rows.Select(r => r.TrimEnd()));
+    public string Dump() => string.Join('\n', _shown.Select(r => r.TrimEnd()));
 
     /// <summary>Where <paramref name="text"/> first appears, as (cell column, row), or null.</summary>
     public (int X, int Y)? Find(string text)
@@ -157,17 +201,32 @@ internal sealed class Screen
     /// cell <paramref name="from"/>, or null.</summary>
     public int? FindIn(int y, string text, int from = 0)
     {
-        var row = _glyphs[y];
-        var shown = new System.Text.StringBuilder(row.Length);
-        var columns = new List<int>(row.Length);
-        for (var x = from; x < row.Length; x++)
+        var shown = _shown[y];
+        var cols = _columns[y];
+        if (cols is null)
         {
-            shown.Append(row[x]);
-            columns.AddRange(Enumerable.Repeat(x, row[x].Length));
+            if (from >= shown.Length)
+            {
+                return null;
+            }
+
+            var index = shown.IndexOf(text, from, StringComparison.Ordinal);
+            return index >= 0 ? index : null;
         }
 
-        var at = shown.ToString().IndexOf(text, StringComparison.Ordinal);
-        return at >= 0 ? columns[at] : null;
+        var startChar = 0;
+        while (startChar < cols.Length && cols[startChar] < from)
+        {
+            startChar++;
+        }
+
+        if (startChar >= shown.Length)
+        {
+            return null;
+        }
+
+        var at = shown.IndexOf(text, startChar, StringComparison.Ordinal);
+        return at >= 0 ? cols[at] : null;
     }
 
     /// <summary>The foreground colour of cell (<paramref name="x"/>, <paramref name="y"/>).</summary>
@@ -178,17 +237,26 @@ internal sealed class Screen
 
     public static Screen From(PixelBuffer buffer)
     {
-        var rows = new string[buffer.Height];
-        var glyphs = new string[buffer.Height][];
-        var fg = new Color[buffer.Height][];
-        var bg = new Color[buffer.Height][];
-        for (ushort y = 0; y < buffer.Height; y++)
+        var height = buffer.Height;
+        var width = buffer.Width;
+        var rows = new string[height];
+        var shownRows = new string[height];
+        var rowColumns = new int[]?[height];
+        var fg = new Color[height][];
+        var bg = new Color[height][];
+        var cellChars = new char[width];
+        var shown = new System.Text.StringBuilder(width);
+        var cols = new List<int>(width);
+
+        for (ushort y = 0; y < height; y++)
         {
-            var text = new System.Text.StringBuilder(buffer.Width);
-            var cells = new string[buffer.Width];
-            var fgs = new Color[buffer.Width];
-            var bgs = new Color[buffer.Width];
-            for (ushort x = 0; x < buffer.Width;)
+            Array.Fill(cellChars, ' ');
+            shown.Clear();
+            cols.Clear();
+            var simple = true;
+            var fgs = new Color[width];
+            var bgs = new Color[width];
+            for (ushort x = 0; x < width;)
             {
                 var pixel = buffer[x, y];
                 if (pixel.Width == 0)
@@ -199,30 +267,73 @@ internal sealed class Screen
                 }
 
                 var symbol = pixel.Foreground.Symbol;
-                var glyph = symbol.IsEmpty ? " " : symbol.GetText();
-                // A glyph with a presentation selector (☑ + U+FE0E for text, 🐚 + U+FE0F for emoji, which Consolonia
-                // appends) reads as the glyph alone.
-                glyph = glyph.Replace("\uFE0E", "", StringComparison.Ordinal).Replace("\uFE0F", "", StringComparison.Ordinal);
-                var width = Math.Min((int)pixel.Width, buffer.Width - x);
-                // One character per cell for Row: pad a glyph shorter than its cells; a longer one (a letter and its
-                // combining mark) shows its first. The whole glyph is kept for the text.
-                text.Append(glyph.Length >= width ? glyph[..width] : glyph.PadRight(width, Continuation));
-                for (var i = 0; i < width; i++)
+                var cellWidth = Math.Min((int)pixel.Width, width - x);
+                if (symbol.IsEmpty)
                 {
-                    cells[x + i] = i == 0 ? glyph : "";
-                    fgs[x + i] = pixel.Foreground.Color;
-                    bgs[x + i] = pixel.EffectiveBackgroundColor;
+                    cellChars[x] = ' ';
+                    shown.Append(' ');
+                    cols.Add(x);
+                    for (var i = 1; i < cellWidth; i++)
+                    {
+                        cellChars[x + i] = Continuation;
+                        simple = false;
+                    }
+                }
+                else
+                {
+                    var glyph = symbol.GetText();
+                    // A glyph with a presentation selector (☑ + U+FE0E for text, 🐚 + U+FE0F for emoji, which Consolonia
+                    // appends) reads as the glyph alone.
+                    if (glyph.IndexOf('\uFE0E') >= 0)
+                    {
+                        glyph = glyph.Replace("\uFE0E", "", StringComparison.Ordinal);
+                    }
+
+                    if (glyph.IndexOf('\uFE0F') >= 0)
+                    {
+                        glyph = glyph.Replace("\uFE0F", "", StringComparison.Ordinal);
+                    }
+
+                    if (cellWidth == 1 && glyph.Length == 1)
+                    {
+                        cellChars[x] = glyph[0];
+                        shown.Append(glyph[0]);
+                        cols.Add(x);
+                    }
+                    else
+                    {
+                        simple = false;
+                        for (var i = 0; i < cellWidth; i++)
+                        {
+                            cellChars[x + i] = i < glyph.Length ? glyph[i] : Continuation;
+                        }
+
+                        shown.Append(glyph);
+                        for (var i = 0; i < glyph.Length; i++)
+                        {
+                            cols.Add(x);
+                        }
+                    }
+                }
+
+                var fgColor = pixel.Foreground.Color;
+                var bgColor = pixel.EffectiveBackgroundColor;
+                for (var i = 0; i < cellWidth; i++)
+                {
+                    fgs[x + i] = fgColor;
+                    bgs[x + i] = bgColor;
                 }
 
                 x += pixel.Width;
             }
 
-            rows[y] = text.ToString();
-            glyphs[y] = [.. cells.Select(c => c ?? "")];
+            rows[y] = new string(cellChars);
+            shownRows[y] = simple ? rows[y] : shown.ToString();
+            rowColumns[y] = simple ? null : [.. cols];
             fg[y] = fgs;
             bg[y] = bgs;
         }
 
-        return new Screen(rows, glyphs, fg, bg) { Width = buffer.Width };
+        return new Screen(rows, shownRows, rowColumns, fg, bg) { Width = width };
     }
 }
