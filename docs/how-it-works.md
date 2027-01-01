@@ -593,8 +593,13 @@ instructions without launching or waiting. Status and fix never run the launcher
 
 #### Recipes
 
-For an app the library has a recipe for, one line replaces the check and launch command. The recipe is named with the
-version it's pinned to:
+In a flat file, profile or group, put `recipe: tailscale@1` beside `id: cask:tailscale-app` on the same
+`apps` entry. See the [profile example](examples/tailscale-profile.yaml) and
+[how to review and approve recipe commands](profile-provisioning.md#package-recipes).
+A signed library download leaves the package pinned to the same commands until you accept a newer version.
+
+**Legacy `items:` files.** Use a build with recipe support. Mac App Store apps with spaces in their names
+also need support for spaces in package IDs. The following example uses separate package files and an item for each OS:
 
 ```yaml
 items:
@@ -617,12 +622,10 @@ without one. A published version of a recipe never changes, so `tailscale@1` run
 until you change the line to a newer version. The recipes are in `src/HermitCrab.Engine/Library/library.json` (its
 README says how they're written). A value that isn't `name@version` is an error in the spec. A recipe or version this
 HermitCrab's library doesn't have, or one with nothing for this package or OS, doesn't stop the spec loading: that item
-shows **check failed** with the reason, and never counts as set up. `recipe:` arrives in HermitCrab 0.3.0; an older
-one doesn't know it and refuses a spec that uses it.
+shows **check failed** with the reason, and never counts as set up.
 
 An `id` has no spaces, except a `brew` package's: a Mac App Store app's id is its name in the Brewfile, and many have them
-(`1Password for Safari`). It can't start or end with one. That arrives in HermitCrab 0.3.0 too, and an older one refuses
-the spec.
+(`1Password for Safari`). It can't start or end with one.
 
 A Safari extension from the App Store installs with `mas`, but only a person can turn it on. Its recipe
 (`1password-safari`, `kagi-safari`, `raindrop-safari`, `simplify-gmail-safari`) reads whether it's on from Safari's own
@@ -652,7 +655,11 @@ without touching it writes nothing, or on for an item that names one, so turning
 they still win. A linked pair's other entry follows when it named the same recipe and the new one covers it. Status
 gets no new state or count for a package that could use a recipe and doesn't.
 
-**A newer version.** When the library in use has a higher version of the recipe an item pins that still covers it
+**Recipe updates in flat files and profiles.** Accepting a newer recipe updates only the selected package
+declaration. A paired package keeps its own pin. Every profile using the same declaration shares the change.
+If several groups in the selected profile declare the package, [review is read-only](profile-provisioning.md#package-recipes).
+
+**A newer version in legacy `items:` files.** When the library in use has a higher version of the recipe an item pins that still covers it
 (`RecipeMatch.Newer`), or of the library setting an item pins (`TweakCatalog.Newer`), the item's details add a line
 (`recipe  tailscale@1 · version 2 is in the library · ↵ v reviews it`) and its ↵ menu a `v` row, **Review
 tailscale@2…**. The item still checks with the version it pins, so its state, group and the counts stay as they were.

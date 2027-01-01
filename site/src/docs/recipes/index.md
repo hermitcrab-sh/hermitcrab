@@ -13,27 +13,38 @@ HermitCrab's library tells it how to check for that, and what to open so you can
 - [Safari extensions](/docs/recipes/safari-extensions/): install one from the App Store, and check that it's turned on in
   Safari.
 
-`recipe:` needs HermitCrab 0.3.0 or later.
+## Add a recipe to a package
 
-## How a recipe works
+Use a build with recipe support for your file format. For flat `apps:` lists and named profiles,
+the build must support recipes on profile packages.
 
-The package itself stays in your Brewfile or WinGet configuration. Its entry in `hermitcrab.yaml` names the recipe and
-the version it uses:
+In Status, press `a` to add a package, press `/` to search and choose the package. For an existing package,
+select it and press `c` to edit it. When the library offers a recipe, press Tab to reach it and `i` to read the
+commands for each OS. Press Esc to return. The recipe is already on when you add a package. When editing,
+press Space only if you need to turn it on. Press Enter to save. Adding a pair with the recipe enabled pins
+both entries if the recipe covers both packages.
 
-```yaml
-  - id: tailscale-app
-    kind: package
-    backend: brew
-    os: macos
-    recipe: tailscale@1
-```
+See [Set up Tailscale](/docs/recipes/tailscale/) for a profile example.
 
-You don't have to write it yourself. When you add a package the library has a recipe for, the Add screen offers it under
-the package, already on, with what it checks; `i` shows the commands it runs. Turn it off and the package is added as any
-other. For a package already in your repo, press `c` to edit it and turn the recipe on there.
+- **Flat files and profiles.** Saving the pin runs no commands. In Status, press `r` to review the selected
+  package's setup check. Press `y` to run it or Esc to decline. Use `S` to review setup separately.
+- **Legacy `items:` files.** Inspect the commands before saving. For installed packages, HermitCrab runs the
+  setup check without asking when you press `r`, when it rechecks after saving and, if enabled, on launch.
 
-A published version of a recipe never changes, and nothing moves your repo to a newer one by itself. When the library has
-one, the item's details say so, and `↵` then `v` shows what changes on each OS before you decide.
+## When the library changes
+
+HermitCrab checks the signature of library updates from GitHub. If the download fails, it can still use the last
+good copy or the built-in library. A download leaves your pin alone.
+
+When a newer recipe is available, select the package in Status and press Enter then `v` to compare commands.
+
+- **One declaration in a flat file or profile.** Press `n` (the default) to keep the pin or `y` to update it.
+  If the entry is in a shared group, every profile using it gets the change. A paired package keeps its own pin.
+- **Several groups in the selected profile declare the same package.** The read-only review lists
+  the groups and compares commands. To avoid conflicts, consolidate the declarations or update their pins
+  together in `hermitcrab.yaml`.
+- **Legacy `items:` files.** Pressing `y` updates every item pinned to the old recipe version that the new
+  version covers, including a matching package for another OS.
 
 ## Writing your own
 

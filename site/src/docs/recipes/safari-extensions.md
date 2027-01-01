@@ -17,7 +17,8 @@ extension on in Safari. A recipe checks for that, and opens the app so you can d
 | Save to Raindrop.io | 1549370672 | `raindrop-safari@1` |
 | Simplify for Gmail | 1544668450 | `simplify-gmail-safari@1` |
 
-These recipes, and names with spaces in `hermitcrab.yaml`, need HermitCrab 0.3.0 or later.
+Mac App Store apps, including these Safari extensions, require a Brewfile and a legacy `items:` file.
+You can't add them to a flat `apps:` list or a profile. Use a build that supports recipes and spaces in package names.
 
 ## 1. Add the app
 

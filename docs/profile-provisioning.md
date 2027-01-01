@@ -42,6 +42,31 @@ terminal and reopen HermitCrab afterward.
 For a named profile, follow the [editor guide](profile-editor.md) to review and save YAML
 and generated files together with **V** and **G**. Open **Spec → P** to manage profiles.
 
+## Package recipes
+
+Use a build that supports recipes on profile packages. Older builds may reject the field.
+In Status, press **a** to add a package, press **/** to search and choose a result.
+For an existing package, select it and press **c** to edit it. Tab to the recipe, press **i** to inspect
+the commands and Esc to return. Space toggles the recipe. Enter saves the package.
+Adding a pair with the recipe enabled pins both packages if the recipe covers both.
+
+The [Tailscale example](examples/tailscale-profile.yaml) puts `recipe: tailscale@1` beside
+`id: cask:tailscale-app` under `apps`. Use the same section in a flat file, profile or group.
+For Windows use `id: winget:Tailscale.Tailscale`.
+
+Saving the pin runs no commands. In Status, press **r** to review the package setup check,
+then **y** to approve or Esc to decline. **S** reviews setup separately.
+
+Signed library updates from GitHub leave the pin in place. When a newer recipe is available,
+select the package in Status and press Enter then **v** to compare commands.
+
+- If the selected profile declares the package once, **n** (the default) keeps the pin and
+  **y** updates only that declaration. Every profile using that entry shares the change.
+  A paired package keeps its own pin.
+- If several groups in the selected profile declare the same package, the review is read-only.
+  It lists the groups and compares commands. To avoid conflicts, consolidate the
+  declarations or update their pins together in `hermitcrab.yaml`.
+
 ## Review a selection
 
 Open **Spec → P** and use ←/→ on the advanced Profiles page to browse profiles.
