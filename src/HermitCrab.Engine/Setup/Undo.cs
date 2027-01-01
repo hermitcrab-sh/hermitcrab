@@ -383,6 +383,7 @@ public static class Undoer
         }
 
         var warning = "";
+        var output = "";
         // What the value was is now back, so the next set saves afresh.
         if (plan.SavedFile is { } saved)
         {
@@ -394,16 +395,18 @@ public static class Undoer
             {
                 try
                 {
-                    if (await transport.ReadFileAsync(saved, ct).ConfigureAwait(false) == reviewed.Snapshot)
+                    var (consumed, recovery) = await transport.ConsumeFileAsync(saved, reviewed.Snapshot, ct).ConfigureAwait(false);
+                    if (recovery is not null)
                     {
-                        await transport.DeleteFileAsync(saved, ct).ConfigureAwait(false);
+                        warning = " Saved original kept separately. See Log (L).";
+                        output = $"Saved original kept at {recovery}";
                     }
-                    else
+                    else if (!consumed)
                     {
                         warning = " The saved original changed and was left alone.";
                     }
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
                 {
                     warning = " Could not clear the saved original.";
                 }
@@ -412,9 +415,9 @@ public static class Undoer
 
         if (plan.Restart is { } restart && await Uninstaller.RunEachAsync(transport, target, [restart], ct, interactive: reviewed is null).ConfigureAwait(false) is not null)
         {
-            return new UndoOutcome(true, $"Undid {plan.ItemId}. {restart.Arguments[0]} wasn't running to restart; it picks the value up when it next starts.{warning}");
+            return new UndoOutcome(true, $"Undid {plan.ItemId}. {restart.Arguments[0]} wasn't running to restart; it picks the value up when it next starts.{warning}") { Output = output };
         }
 
-        return new UndoOutcome(true, $"Undid {plan.ItemId}.{warning}");
+        return new UndoOutcome(true, $"Undid {plan.ItemId}.{warning}") { Output = output };
     }
 }

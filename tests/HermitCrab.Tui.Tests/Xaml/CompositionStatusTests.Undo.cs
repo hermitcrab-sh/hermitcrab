@@ -136,6 +136,7 @@ public sealed partial class CompositionStatusTests
     [DataRow("disabled")]
     [DataRow("failed")]
     [DataRow("replaced")]
+    [DataRow("during-cleanup")]
     [DataRow("check")]
     [DataRow("success")]
     public async Task Undo_requires_the_reviewed_original_and_keeps_it_on_failure(string scenario)
@@ -176,7 +177,7 @@ public sealed partial class CompositionStatusTests
         });
         _machine.Expect("killall", ["Dock"], Results.Ok());
         var undo = shell.HandleKeyAsync(Press.Of('y'));
-        if (scenario is "failed" or "success" or "check" or "replaced")
+        if (scenario is "failed" or "success" or "check" or "replaced" or "during-cleanup")
         {
             await start.Task.WaitAsync(TimeSpan.FromSeconds(5));
             await shell.HandleKeyAsync(Press.Named(KeyName.Enter));
@@ -192,11 +193,22 @@ public sealed partial class CompositionStatusTests
             {
                 _machine.WithFile(DockFile, "integer\n42\n");
             }
+            if (scenario == "during-cleanup")
+            {
+                _machine.FailDelete = path =>
+                {
+                    if (path == DockFile)
+                    {
+                        _machine.WithFile(path, "integer\n42\n");
+                    }
+                    return false;
+                };
+            }
             finish.SetResult(scenario == "failed"
                 ? Results.Fail("\u001b[31maccess denied\u001b[0m token=private", stdout: "writing preference") : Results.Ok());
             await undo;
             _machine.Calls.Count(c => c.Executable == "defaults").Should().Be(1);
-            if (scenario == "replaced")
+            if (scenario is "replaced" or "during-cleanup")
             {
                 _machine.Files[DockFile].Should().Be("integer\n42\n");
                 status.Message.Should().Contain("saved original changed and was left alone");

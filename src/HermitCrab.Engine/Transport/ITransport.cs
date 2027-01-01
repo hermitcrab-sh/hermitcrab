@@ -45,6 +45,11 @@ public interface ITransport
     /// <summary>Remove the file if it exists. A missing file is not an error.</summary>
     Task DeleteFileAsync(string path, CancellationToken ct = default);
 
+    /// <summary>Consume only the expected file contents, never a competing writer's replacement.
+    /// If a displaced file cannot be put back, return its recovery path. Unsupported transports leave it alone.</summary>
+    Task<(bool Consumed, string? RecoveryPath)> ConsumeFileAsync(string path, string expected, CancellationToken ct = default) =>
+        throw new NotSupportedException("This transport cannot safely consume a saved file.");
+
     /// <summary>What is at <paramref name="path"/>, without following a link: nothing, a file, a folder, or a link (a
     /// symbolic link, or a junction on Windows).</summary>
     Task<PathKind> GetPathKindAsync(string path, CancellationToken ct = default) =>

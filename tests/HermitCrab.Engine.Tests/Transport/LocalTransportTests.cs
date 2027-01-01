@@ -122,6 +122,48 @@ public sealed class LocalTransportTests
         Directory.GetFiles(Path.Combine(_dir, "fleet")).Should().ContainSingle();
     }
 
+    [TestMethod]
+    public async Task Consume_file_only_removes_the_reviewed_snapshot()
+    {
+        var path = Path.Combine(_dir, "slot");
+        await _transport.WriteFileAsync(path, "new\n");
+        var mismatch = await _transport.ConsumeFileAsync(path, "old\n");
+        mismatch.Consumed.Should().BeFalse();
+        mismatch.RecoveryPath.Should().BeNull();
+        File.ReadAllText(path).Should().Be("new\n");
+        Directory.GetFiles(_dir).Should().ContainSingle();
+
+        (await _transport.ConsumeFileAsync(path, "new\n")).Consumed.Should().BeTrue();
+        Directory.GetFiles(_dir).Should().BeEmpty();
+        (await _transport.ConsumeFileAsync(path, "new\n")).Consumed.Should().BeFalse();
+    }
+
+    [TestMethod]
+    [DataRow("reviewed")]
+    [DataRow("changed")]
+    public async Task Consume_file_preserves_a_writer_publishing_after_the_claim(string contents)
+    {
+        var path = Path.Combine(_dir, "slot");
+        var claimed = path + ".pending";
+        await _transport.WriteFileAsync(claimed, contents);
+        await _transport.WriteFileAsync(path, "published during cleanup");
+
+        var result = await LocalTransport.FinishConsumptionAsync(path, claimed, "reviewed");
+
+        File.ReadAllText(path).Should().Be("published during cleanup");
+        result.Consumed.Should().Be(contents == "reviewed");
+        if (contents == "changed")
+        {
+            result.RecoveryPath.Should().Be(claimed);
+            File.ReadAllText(claimed).Should().Be("changed");
+        }
+        else
+        {
+            result.RecoveryPath.Should().BeNull();
+            File.Exists(claimed).Should().BeFalse();
+        }
+    }
+
     // ---- what hermitcrab reset deletes with: never through a link, and read-only files too ----
 
     /// <summary>A link to <paramref name="target"/> at <paramref name="link"/>; inconclusive where this account can't make
