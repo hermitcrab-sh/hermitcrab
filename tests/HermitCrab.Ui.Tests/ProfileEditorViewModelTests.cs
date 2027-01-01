@@ -11,9 +11,10 @@ namespace HermitCrab.Ui.Tests;
 public sealed class ProfileEditorViewModelTests
 {
     [TestMethod]
-    [DataRow(1)]
-    [DataRow(999)]
-    public async Task Exceptions_keep_inherited_recipe_scope_and_setup_after_save_and_reload(int version)
+    [DataRow("recipe: tailscale@1")]
+    [DataRow("recipe: tailscale@999")]
+    [DataRow("")]
+    public async Task Exceptions_keep_inherited_scope_and_setup_after_save_and_reload(string recipe)
     {
         const string path = "/repo/hermitcrab.yaml";
         var yaml = $$"""
@@ -22,7 +23,7 @@ public sealed class ProfileEditorViewModelTests
                 apps:
                   - id: cask:tailscale-app
                     os: macos
-                    recipe: tailscale@{{version}}
+                    {{recipe}}
                     setup-check: |-
                       echo 'check: #1'
                       echo "ready"
@@ -51,6 +52,113 @@ public sealed class ProfileEditorViewModelTests
         entry.Override.Should().NotBeNull();
         entry.Choice.Should().Be(original);
         ProfileComposer.Preview(saved, "work", TargetOs.Windows).Items.Should().BeEmpty();
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    [DataRow("mac, win", "recipe: vpn@1, setup-check: windows-check")]
+    [DataRow("win, mac", "recipe: vpn@1, setup-check: windows-check")]
+    [DataRow("mac, win", "setup-check: windows-check")]
+    [DataRow("mac, win", "")]
+    public async Task Exceptions_use_the_preview_os_and_keep_os_only_mappings(string groups, string fields)
+    {
+        const string path = "/repo/hermitcrab.yaml";
+        var yaml = $$"""
+            groups:
+              mac:
+                apps: [{id: vpn, os: macos, recipe: vpn@1, setup-check: mac-check}]
+              win:
+                apps: [{id: vpn, os: windows{{(fields.Length == 0 ? "" : ", " + fields)}}}]
+            profiles:
+              work: {includes: [{{groups}}]}
+            """;
+        var fake = new FakeTransport().WithFile(path, yaml);
+        var model = (await ProfilePreviewViewModel.TryOpenAsync(fake, "/repo"))!;
+        var mac = model.Preview.Items.Single().Choice;
+        model.HandleKey(KeyPress.Of('o'));
+        model.Os.Should().Be(TargetOs.Windows);
+        var windows = model.Preview.Items.Single().Choice;
+        model.HandleKey(KeyPress.Of('e'));
+        model.HandleKey(KeyPress.Of('x'));
+        model.Choices.Single().Should().Contain("win =").And.NotContain("mac =");
+        model.HandleKey(KeyPress.Named(KeyName.Enter));
+        model.HandleKey(KeyPress.Named(KeyName.Enter));
+        model.HandleKey(KeyPress.Named(KeyName.Escape));
+        model.HandleKey(KeyPress.Of('v'));
+        model.HandleKey(KeyPress.Of('s'));
+
+        var saved = fake.Files[path];
+        var entry = ProfileComposer.Preview(saved, "work", TargetOs.Windows).Items.Single();
+        entry.Override.Should().NotBeNull();
+        entry.Choice.Should().Be(windows);
+        var unchanged = ProfileComposer.Preview(saved, "work", TargetOs.MacOS).Items.Single();
+        unchanged.Override.Should().BeNull();
+        unchanged.Choice.Should().Be(mac);
+        ProfileComposer.Preview(saved, "work", TargetOs.Linux).Items.Should().BeEmpty();
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    [DataRow("[{id: vpn, os: macos}]", "", "No declaration for Windows")]
+    [DataRow("[{id: vpn, os: windows}, {id: vpn}]", "", "Multiple declarations for Windows")]
+    [DataRow("[{id: vpn, os: windows}]", "overrides: {apps: [{id: vpn, os: macos, setup-check: local}]}", "Override for macOS only")]
+    public async Task Exceptions_refuse_ambiguous_or_unavailable_packages(string apps, string replacement, string reason)
+    {
+        const string path = "/repo/hermitcrab.yaml";
+        var yaml = $$"""
+            groups:
+              base:
+                apps: {{apps}}
+            profiles:
+              work:
+                includes: [base]
+                {{replacement}}
+            """;
+        var fake = new FakeTransport().WithFile(path, yaml);
+        var model = (await ProfilePreviewViewModel.TryOpenAsync(fake, "/repo"))!;
+        model.HandleKey(KeyPress.Of('o'));
+        model.HandleKey(KeyPress.Of('e'));
+        model.HandleKey(KeyPress.Of('x'));
+        model.HandleKey(KeyPress.Named(KeyName.Enter));
+        model.Typing.Should().BeFalse();
+        model.Notice.Should().Contain(reason);
+        model.HandleKey(KeyPress.Of('d'));
+        model.Notice.Should().Contain(reason);
+        if (replacement.Length > 0)
+        {
+            model.HandleKey(KeyPress.Of('x'));
+            model.Notice.Should().Contain("Remove the package override");
+        }
+        model.HandleKey(KeyPress.Named(KeyName.Escape));
+        model.HandleKey(KeyPress.Of('v'));
+        model.ReviewLines.Should().Contain(line => line.Text == "No YAML changes.");
+        fake.Files[path].Should().Be(yaml);
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Exceptions_can_restore_and_exclude_an_ambiguous_inherited_package_by_key()
+    {
+        const string yaml = """
+            groups:
+              base: {apps: [vpn]}
+              local: {apps: [{id: vpn, os: macos}]}
+            profiles:
+              work: {includes: [base, local], excludes: [apps.vpn]}
+            """;
+        var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", yaml);
+        var model = (await ProfilePreviewViewModel.TryOpenAsync(fake, "/repo"))!;
+        model.HandleKey(KeyPress.Of('e'));
+        model.HandleKey(KeyPress.Of('x'));
+        model.Choices.Single().Should().StartWith("Excluded");
+        model.HandleKey(KeyPress.Of('x'));
+        model.Preview.Items.Single().Key.Should().Be("apps.vpn");
+        model.HandleKey(KeyPress.Named(KeyName.Enter));
+        model.Notice.Should().Contain("Multiple declarations");
+        model.HandleKey(KeyPress.Of('x'));
+        model.Preview.Items.Should().BeEmpty();
+        model.Choices.Single().Should().StartWith("Excluded");
+        fake.Files.Values.Should().Equal(yaml);
         fake.Calls.Should().BeEmpty();
     }
 

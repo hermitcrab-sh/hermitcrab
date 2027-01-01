@@ -54,6 +54,20 @@ public sealed class ProfileEditorTests
     }
 
     [TestMethod]
+    public void Excluded_package_cannot_supply_a_missing_recipe_to_a_new_override()
+    {
+        const string yaml = """
+            groups: {base: {apps: [{id: cask:tailscale-app, recipe: tailscale@999}]}}
+            profiles: {work: {includes: [base], excludes: [apps.cask:tailscale-app]}}
+            """;
+        var draft = new ProfileEditor(yaml);
+        var field = draft.Fields("base").Single();
+        Action replace = () => draft.Change("work", true, null, field);
+        replace.Should().Throw<InvalidOperationException>().WithMessage("*Cannot use tailscale@999*");
+        draft.Yaml.Should().Be(yaml);
+    }
+
+    [TestMethod]
     public void Overriding_with_a_different_compatible_package_does_not_copy_custom_setup()
     {
         const string yaml = """

@@ -8,8 +8,8 @@ public sealed record ProfileField(string Section, string Id, string Value = "", 
     string? Via = null, string? Default = null, string? Check = null, string? Apply = null, string? Note = null)
 {
     public Library.LibraryRef? Recipe { get; init; }
-    internal PackageChoice? PinnedPackage { get; init; }
-    internal Transport.TargetOs? PackageOs { get; init; }
+    internal Choice? PackageSource { get; init; }
+    public Transport.TargetOs? PackageOs { get; internal init; }
     public int? Stage { get; init; }
     public string Key => Platform is null ? $"{Section}.{Id}" : $"{Section}.{Platform}.{Id}";
     public bool IsList => Section is "apps" or "cli" or "fonts" or "dotfiles";
@@ -232,15 +232,12 @@ public sealed partial class ProfileEditor
             var parts = item.Key.Split('.', item.Kind == ItemKind.Setting ? 3 : 2);
             var field = new ProfileField(parts[0], parts[^1], item.Choice.Display, parts.Length == 3 ? parts[1] : null)
             {
+                PackageSource = item.Kind == ItemKind.Package ? item.Choice : null,
                 PackageOs = item.Kind == ItemKind.Package ? item.Os : null,
             };
             return item.Choice switch
             {
-                PackageChoice package => field with
-                {
-                    Note = package.Note, Stage = package.Stage, Recipe = package.Recipe,
-                    PinnedPackage = package.Recipe is null ? null : package,
-                },
+                PackageChoice package => field with { Note = package.Note, Stage = package.Stage, Recipe = package.Recipe },
                 ToolchainChoice tool => field with { Via = RuntimeCatalog.ViaName(tool.Via),
                     Value = string.Join(", ", tool.Versions), Default = tool.Default },
                 CustomSetting setting => field with { Check = setting.Check, Apply = setting.Apply, Note = setting.Note },
@@ -254,10 +251,10 @@ public sealed partial class ProfileEditor
     public ProfileEditor Change(string owner, bool overrides, ProfileField? before, ProfileField? after) =>
         ChangeField(owner, overrides, before, after, direct: false);
 
-    private PackageChoice? InheritedPackage(string profile, ProfileField field)
+    private Choice? InheritedPackage(string profile, ProfileField field)
     {
         var definition = _parsed.Profiles[profile];
-        if (field.PinnedPackage is not { } package || package.Id != field.Id || package.Recipe != field.Recipe ||
+        if (field.PackageSource is not { } package || (package as PackageChoice)?.Recipe != field.Recipe ||
             definition.Excludes.Contains(field.Key))
         {
             return null;
@@ -284,7 +281,7 @@ public sealed partial class ProfileEditor
             throw new InvalidOperationException($"Multiple declarations of {before.Key}. Choose a unique entry before editing.");
         }
 
-        var inherited = overrides && before is null && after?.Recipe is not null ? InheritedPackage(owner, after) : null;
+        var inherited = overrides && before is null && after?.PackageSource is not null ? InheritedPackage(owner, after) : null;
         if (after is not null)
         {
             if (!ProfileParser.SectionNames.Contains(after.Section) || (after.Section == "settings") != (after.Platform is not null))

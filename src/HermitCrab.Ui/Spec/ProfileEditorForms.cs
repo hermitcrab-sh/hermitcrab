@@ -7,7 +7,7 @@ namespace HermitCrab.Ui.Spec;
 
 public sealed partial class ProfilePreviewViewModel
 {
-    private sealed record Row(ProfileField? Declared, ProfileField? Inherited, string Key, string Label);
+    private sealed record Row(ProfileField? Declared, ProfileField? Inherited, string Key, string Label, string? Refusal = null);
     private List<Row> _entryRows = [];
 
     private static string Describe(ProfileField field) => field.IsList ? field.Key
@@ -36,15 +36,37 @@ public sealed partial class ProfilePreviewViewModel
             var excluded = draft.Exclusions(profile);
             foreach (var key in inherited.Select(i => i.Key).Union(declared.Select(f => f.Key)).Union(excluded))
             {
-                var replacement = declared.FirstOrDefault(f => f.Key == key);
-                var sources = string.Join(", ", inherited[key].Select(i => $"{i.Group} = {i.Field.Value}"));
+                var replacements = declared.Where(f => f.Key == key).ToList();
+                var replacement = replacements.FirstOrDefault();
+                var applicable = inherited[key].Where(i => i.Field.PackageOs is null || i.Field.PackageOs == Os).ToList();
+                var source = applicable.FirstOrDefault().Field;
+                var sources = string.Join(", ", applicable.Select(i => $"{i.Group} = {i.Field.Value}"));
+                string? refusal = null;
+                if (replacements.Count > 1 && replacement?.Section is ("apps" or "cli"))
+                {
+                    refusal = $"Multiple overrides for {key}. Edit them in {SpecLoader.FileName}.";
+                }
+                else if (replacement?.PackageOs is { } other && other != Os)
+                {
+                    var name = RuntimeCatalog.DisplayOs(other);
+                    refusal = $"Override for {name} only. Switch the preview to {name} to edit it.";
+                }
+                else if (replacement is null && source is null && inherited.Contains(key))
+                {
+                    refusal = $"No declaration for {RuntimeCatalog.DisplayOs(Os)}. Switch the preview OS to edit this package.";
+                }
+                else if (replacement is null && source?.Section is ("apps" or "cli") && applicable.Any(i => i.Field != source))
+                {
+                    refusal = $"Multiple declarations for {RuntimeCatalog.DisplayOs(Os)}. Edit {key} in {SpecLoader.FileName}.";
+                }
+
                 var label = replacement is null ? key : $"Override · {Describe(replacement)}";
                 if (excluded.Contains(key))
                 {
                     label = "Excluded · " + label;
                 }
 
-                _entryRows.Add(new(replacement, inherited[key].FirstOrDefault().Field, key, $"{label} · {sources}"));
+                _entryRows.Add(new(replacement, source, key, $"{label} · {refusal ?? sources}", refusal));
             }
         }
 
@@ -72,8 +94,18 @@ public sealed partial class ProfilePreviewViewModel
         var profile = Preview.SelectedProfile!;
         if (action == 'x' && exceptions)
         {
+            // Exclusions apply to the whole key, even when no single OS declaration can be edited.
+            if (row.Declared?.Section is ("apps" or "cli") && !_draft!.Exclusions(profile).Contains(row.Key))
+            {
+                Notice = "Remove the package override before excluding it across all operating systems.";
+                return;
+            }
             Stage(_draft!.Exclude(profile, row.Key), profile);
             ShowEntries(true, _index);
+        }
+        else if (row.Refusal is { } reason)
+        {
+            Notice = reason;
         }
         else if (action == 'd')
         {
