@@ -1,3 +1,4 @@
+using HermitCrab.Engine.Toolchains;
 using YamlDotNet.Core;
 using YamlDotNet.Core.Tokens;
 using YamlDotNet.RepresentationModel;
@@ -215,7 +216,8 @@ internal sealed class ProfileEditorSource
         return removed.ListItem(to, null, after.Id, Flow(item));
     }
 
-    public string Package(string[] path, ProfileField? before, ProfileField? after)
+    public string Package(string[] path, ProfileField? before, ProfileField? after,
+        ProfileComposer.PackageChoice? inherited = null)
     {
         if (after is null)
         {
@@ -234,7 +236,11 @@ internal sealed class ProfileEditorSource
         {
             var item = stage is null && note is null && after.Recipe is null ? id :
                 "{id: " + id + (stage is null ? "" : ", stage: " + stage) + (note is null ? "" : ", note: " + note)
-                + (after.Recipe is null ? "" : ", recipe: " + after.Recipe) + "}";
+                + (after.Recipe is null ? "" : ", recipe: " + after.Recipe)
+                + (inherited is not null && after.PackageOs is { } os ? ", os: " + RuntimeCatalog.OsName(os) : "")
+                + (inherited?.SetupCheck is { } check ? ", setup-check: " + Quote(check) : "")
+                + (inherited?.SetupLaunch is { } launch ? ", setup-launch: " + Quote(launch) : "")
+                + (inherited?.SetupWait == true ? ", setup-wait: true" : "") + "}";
             return ListItem(path, before?.Id, after.Id, item);
         }
 

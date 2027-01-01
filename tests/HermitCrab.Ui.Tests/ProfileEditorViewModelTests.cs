@@ -11,6 +11,50 @@ namespace HermitCrab.Ui.Tests;
 public sealed class ProfileEditorViewModelTests
 {
     [TestMethod]
+    [DataRow(1)]
+    [DataRow(999)]
+    public async Task Exceptions_keep_inherited_recipe_scope_and_setup_after_save_and_reload(int version)
+    {
+        const string path = "/repo/hermitcrab.yaml";
+        var yaml = $$"""
+            groups:
+              base:
+                apps:
+                  - id: cask:tailscale-app
+                    os: macos
+                    recipe: tailscale@{{version}}
+                    setup-check: |-
+                      echo 'check: #1'
+                      echo "ready"
+                    setup-launch: "open -a 'My App'"
+                    setup-wait: true
+            profiles:
+              work: {includes: [base]}
+            """;
+        var fake = new FakeTransport().WithFile(path, yaml);
+        var model = (await ProfilePreviewViewModel.TryOpenAsync(fake, "/repo"))!;
+        var original = (ProfileComposer.PackageChoice)model.Preview.Items.Single().Choice!;
+        model.HandleKey(KeyPress.Of('e'));
+        model.HandleKey(KeyPress.Of('x'));
+        model.HandleKey(KeyPress.Named(KeyName.Enter));
+        model.FormText.Should().Be("cask:tailscale-app");
+        model.HandleKey(KeyPress.Named(KeyName.Enter));
+        model.Choices.Should().Contain(label => label.StartsWith("Override", StringComparison.Ordinal));
+        model.HandleKey(KeyPress.Named(KeyName.Escape));
+        model.HandleKey(KeyPress.Of('v'));
+        model.HandleKey(KeyPress.Of('s'));
+
+        var saved = fake.Files[path];
+        new ProfileEditor(saved).Fields("work", true).Single().Recipe.Should().Be(original.Recipe);
+        var reopened = (await ProfilePreviewViewModel.TryOpenAsync(fake, "/repo"))!;
+        var entry = reopened.Preview.Items.Single();
+        entry.Override.Should().NotBeNull();
+        entry.Choice.Should().Be(original);
+        ProfileComposer.Preview(saved, "work", TargetOs.Windows).Items.Should().BeEmpty();
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
     public async Task Local_package_choices_search_without_commands()
     {
         var fake = new FakeTransport().WithFile("/repo/hermitcrab.yaml", ProfileEditor.Sample);

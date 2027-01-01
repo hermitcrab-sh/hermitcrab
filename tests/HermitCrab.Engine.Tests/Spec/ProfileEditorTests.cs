@@ -25,6 +25,54 @@ public sealed class ProfileEditorTests
             .Fields("base").Single().Recipe.Should().Be(field.Recipe);
     }
 
+    [TestMethod]
+    public void Missing_pin_must_match_the_selected_profiles_inherited_section_id_os_and_version()
+    {
+        const string yaml = """
+            groups:
+              base: {apps: [{id: cask:tailscale-app, os: macos, recipe: tailscale@999}]}
+              other: {apps: [{id: cask:firefox, os: macos, recipe: tailscale@999}]}
+            profiles:
+              work: {includes: [base]}
+              home: {includes: [other]}
+            """;
+        var draft = new ProfileEditor(yaml);
+        var field = draft.Fields("base").Single();
+        foreach (var changed in new[]
+        {
+            field with { Section = "cli" },
+            field with { Id = "cask:firefox" },
+            field with { PackageOs = null },
+            field with { Recipe = new("tailscale", 998) },
+            draft.Fields("other").Single(),
+        })
+        {
+            Action replace = () => draft.Change("work", true, null, changed);
+            replace.Should().Throw<InvalidOperationException>().WithMessage("*Cannot use tailscale@*");
+        }
+        draft.Yaml.Should().Be(yaml);
+    }
+
+    [TestMethod]
+    public void Overriding_with_a_different_compatible_package_does_not_copy_custom_setup()
+    {
+        const string yaml = """
+            groups:
+              base:
+                apps: [{id: cask:tailscale-app, recipe: tailscale@1, setup-check: mine, setup-launch: start, setup-wait: true}]
+            profiles: {work: {includes: [base]}}
+            """;
+        var draft = new ProfileEditor(yaml);
+        var field = draft.Fields("base").Single();
+        var changed = draft.Change("work", true, null, field with { Id = "winget:Tailscale.Tailscale" });
+        var entry = ProfileComposer.Preview(changed.Yaml, "work", TargetOs.Windows).Items.Single(i => i.Key == "apps.winget:Tailscale.Tailscale");
+        var package = (ProfileComposer.PackageChoice)entry.Choice!;
+        package.Recipe.Should().Be(field.Recipe);
+        package.SetupCheck.Should().BeNull();
+        package.SetupLaunch.Should().BeNull();
+        package.SetupWait.Should().BeFalse();
+    }
+
     private const string Yaml = """
         # favourite tools
         groups:
