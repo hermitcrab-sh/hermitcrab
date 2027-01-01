@@ -1,3 +1,4 @@
+using HermitCrab.Engine.Toolchains;
 using YamlDotNet.Core;
 using YamlDotNet.Core.Tokens;
 using YamlDotNet.RepresentationModel;
@@ -215,7 +216,8 @@ internal sealed class ProfileEditorSource
         return removed.ListItem(to, null, after.Id, Flow(item));
     }
 
-    public string Package(string[] path, ProfileField? before, ProfileField? after)
+    public string Package(string[] path, ProfileField? before, ProfileField? after,
+        ProfileComposer.Choice? inherited = null)
     {
         if (after is null)
         {
@@ -232,13 +234,24 @@ internal sealed class ProfileEditorSource
         var id = before is null ? Quote(after.Id) : KeyText(after.Id);
         if (before is null || FindPackage(this) is not YamlMappingNode)
         {
-            var item = stage is null && note is null ? id :
-                "{id: " + id + (stage is null ? "" : ", stage: " + stage) + (note is null ? "" : ", note: " + note) + "}";
+            var setup = inherited as ProfileComposer.PackageChoice;
+            var platform = inherited is null ? null : after.PackageOs;
+            var options = (stage is null ? "" : ", stage: " + stage) + (note is null ? "" : ", note: " + note)
+                + (after.Recipe is null ? "" : ", recipe: " + after.Recipe)
+                + (platform is { } os ? ", os: " + RuntimeCatalog.OsName(os) : "")
+                + (setup?.SetupCheck is { } check ? ", setup-check: " + Quote(check) : "")
+                + (setup?.SetupLaunch is { } launch ? ", setup-launch: " + Quote(launch) : "")
+                + (setup?.SetupWait == true ? ", setup-wait: true" : "");
+            var item = options.Length == 0 ? id : "{id: " + id + options + "}";
             return ListItem(path, before?.Id, after.Id, item);
         }
 
         // Re-read marks after each patch. The OS and setup fields belong to the original mapping.
         var source = this;
+        if (before.Recipe != after.Recipe)
+        {
+            source = new(source.Put((YamlMappingNode)FindPackage(source), "recipe", after.Recipe?.ToString()));
+        }
         if (before.Stage != after.Stage)
         {
             source = new(source.Put((YamlMappingNode)FindPackage(source), "stage", stage));

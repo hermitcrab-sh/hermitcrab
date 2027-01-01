@@ -187,6 +187,48 @@ public sealed class AddItemRecipeTests
         rig.Items.Select(i => (i.Id, i.Recipe)).Should().Equal(("tailscale-app", new LibraryRef("tailscale", 1)), ("Tailscale.Tailscale", new LibraryRef("tailscale", 1)));
     }
 
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Profile_pair_preview_matches_saved_pins_and_edit_preserves_a_missing_version(bool coversPair)
+    {
+        const string path = "/repo/hermitcrab.yaml";
+        var fake = new FakeTransport().WithFile(path, "groups: {base: {apps: []}}\nprofiles: {work: {includes: [base]}}\n");
+        async Task<Workspace> Load() => (await Workspace.LoadForEditingAsync(fake, "/repo", fake.Files[path], "work")).Workspace!;
+        var recipe = RecipeCatalog.Find(new LibraryRef("tailscale", 1))!;
+        if (!coversPair)
+        {
+            recipe = recipe with { Packages = [.. recipe.Packages.Where(p => p.Os == "macos")] };
+        }
+        var actions = new RepoActions(await Load()) { EditGroup = "base", Library = LibraryLoader.BuiltIn with { Recipes = [recipe] } };
+        var form = new AddItemViewModel(actions, _ => { }, () => new PackageSearch([], []), _ => new Pairs(Table));
+        form.Kind = form.Kinds.Single(k => k.Kind == ItemKind.Package);
+        form.SearchPackages();
+        form.SelectedResult = Brew["tailscale"][0];
+        await form.UseResultAsync();
+        await form.Pairing;
+        form.Focus = AddItemField.Pair;
+        form.MoveChoice(1);
+        form.PackageWrites.Should().EndWith(coversPair ? "Both use tailscale@1." : "tailscale-app uses tailscale@1.");
+        await form.AddAsync();
+        form.Problem.Should().BeNull();
+        var loaded = await Load();
+        loaded.Items.Select(i => i.Item.Recipe).Should().Equal(recipe.Ref, coversPair ? recipe.Ref : null);
+
+        fake.WithFile(path, fake.Files[path].Replace("tailscale@1", "tailscale@999", StringComparison.Ordinal));
+        loaded = await Load();
+        actions = new RepoActions(loaded) { EditGroup = "base" };
+        var editor = await actions.BeginEditAsync(loaded.Items.First());
+        var edit = AddItemViewModel.ForEdit(actions, editor, _ => { });
+        edit.ShowsRecipe.Should().BeFalse();
+        edit.Note = "Keep the pin";
+        await edit.Planning;
+        await edit.AddAsync();
+        edit.Problem.Should().BeNull();
+        fake.Files[path].Should().Contain("Keep the pin").And.Contain("tailscale@999").And.NotContain("tailscale@1");
+        fake.Calls.Should().BeEmpty();
+    }
+
     // ---- Editing a package already in the repo ----
 
     [TestMethod]

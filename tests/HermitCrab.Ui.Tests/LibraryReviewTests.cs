@@ -1,9 +1,11 @@
+using HermitCrab.Engine;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Setup;
 using HermitCrab.Engine.Spec;
 using HermitCrab.Engine.Tests;
 using HermitCrab.Engine.Transport;
+using HermitCrab.Ui.Setup;
 using HermitCrab.Ui.Shell;
 using HermitCrab.Ui.Status;
 
@@ -86,6 +88,68 @@ public sealed class LibraryReviewTests
         await rig.Shell.HandleKeyAsync(KeyPress.Of('y'));
 
         rig.Accepted.Should().Equal(V2.Ref);
+    }
+
+    [TestMethod]
+    public async Task Profile_recipe_edit_preserves_pins_and_shared_group_review_rejects_stale_approval()
+    {
+        const string path = "/repo/hermitcrab.yaml";
+        const string yaml = """
+            groups:
+              shared:
+                apps:
+                  - id: cask:tailscale-app
+                    recipe: tailscale@1
+                    setup-check: mine
+                    setup-launch: launch
+            profiles:
+              work: {includes: [shared]}
+              home: {includes: [shared]}
+            """;
+        var fake = new FakeTransport().WithFile(path, yaml);
+        var workspace = (await Workspace.LoadForEditingAsync(fake, "/repo", yaml, "work")).Workspace!;
+        var actions = new RepoActions(workspace) { Library = Library };
+        var item = workspace.Items.Single();
+        var review = await actions.ReviewNewerAsync(item);
+        review!.What.Should().Contain("group shared");
+        review.Details.Should().Contain("    + exit 0").And.Contain(line => line.Contains("own setup-check", StringComparison.Ordinal));
+        fake.Files[path].Should().Be(yaml);
+        (await actions.AcceptNewerAsync(item, V1.Ref)).Ok.Should().BeFalse();
+
+        var editor = await actions.BeginEditAsync(item);
+        var form = AddItemViewModel.ForEdit(actions, editor, _ => { });
+        form.RecipeHeading.Should().Contain("tailscale@1");
+        form.Note = "VPN";
+        await form.Planning;
+        await form.AddAsync();
+        form.Problem.Should().BeNull();
+        var changed = fake.Files[path];
+        changed.Should().Contain("VPN").And.Contain("recipe: tailscale@1").And.Contain("setup-check: mine").And.Contain("setup-launch: launch");
+        (await actions.AcceptNewerAsync(item, review.To)).Ok.Should().BeFalse();
+        fake.Files[path].Should().Be(changed);
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Profile_recipe_in_two_groups_refuses_direct_acceptance_even_with_an_edit_group()
+    {
+        const string path = "/repo/hermitcrab.yaml";
+        const string yaml = """
+            groups:
+              base: {apps: [{id: cask:tailscale-app, recipe: tailscale@1}]}
+              extra: {apps: [{id: cask:tailscale-app, recipe: tailscale@1}]}
+            profiles: {work: {includes: [base, extra]}}
+            """;
+        var fake = new FakeTransport().WithFile(path, yaml);
+        var workspace = (await Workspace.LoadForEditingAsync(fake, "/repo", yaml, "work")).Workspace!;
+        var actions = new RepoActions(workspace) { Library = Library, EditGroup = "base" };
+        var item = workspace.Items.Single();
+        actions.Newer(item).Should().Be(V2.Ref);
+        var review = await actions.ReviewNewerAsync(item);
+        review!.Refusal.Should().Contain("base and extra").And.Contain("hermitcrab.yaml");
+        (await actions.AcceptNewerAsync(item, V2.Ref)).Problem.Should().Be(review.Refusal);
+        fake.Files[path].Should().Be(yaml);
+        fake.Calls.Should().BeEmpty();
     }
 
     [TestMethod]

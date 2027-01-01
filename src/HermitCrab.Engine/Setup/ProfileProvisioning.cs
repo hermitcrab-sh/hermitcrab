@@ -162,6 +162,10 @@ public sealed partial class ProfileProvisioning
 
         var stage = new ProfileStage(transport, target, plan.Source);
         await stage.CheckFleetAsync(ct).ConfigureAwait(false);
+        if (Library.Updates.LibraryUpdater.Shared is { } updates && local.Spec.Items.Any(i => i.Recipe is not null))
+        {
+            await updates.FindMissingAsync(local.Spec.Items, ct).ConfigureAwait(false);
+        }
         var catalog = ItemCatalog.Build(local.Spec, local.Sources, plan.IsFlat ? null : name, target.Os);
         var details = plan.Describe().ToList();
         if (missing.Count > 0)

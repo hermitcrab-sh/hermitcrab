@@ -66,7 +66,7 @@ public static partial class ProfileGeneration
                         Runtime(item, runtime);
                         break;
                     case PackageChoice package:
-                        Package(item with { Stage = package.Stage, Note = package.Note,
+                        Package(item with { Stage = package.Stage, Note = package.Note, Recipe = package.Recipe,
                             SetupCheck = package.SetupCheck, SetupLaunch = package.SetupLaunch, SetupWait = package.SetupWait }, package.Id);
                         break;
                     case TextChoice text when entry.Kind == ItemKind.Package:
@@ -154,7 +154,7 @@ public static partial class ProfileGeneration
             if (packages.TryGetValue(item.Id, out var other))
             {
                 if (cask != other.Cask || item.Kind != other.Item.Kind || item.Stage != other.Item.Stage ||
-                    item.Note != other.Item.Note || item.SetupCheck != other.Item.SetupCheck ||
+                    item.Recipe != other.Item.Recipe || item.Note != other.Item.Note || item.SetupCheck != other.Item.SetupCheck ||
                     item.SetupLaunch != other.Item.SetupLaunch || item.SetupWait != other.Item.SetupWait)
                 {
                     plan.Error($"Conflicting requests for {item.Id} at {other.Item.Location} and {item.Location}.", item.Location);

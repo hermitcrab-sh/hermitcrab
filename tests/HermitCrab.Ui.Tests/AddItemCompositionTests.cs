@@ -173,7 +173,8 @@ public sealed class AddItemCompositionTests
         form.SearchPackages();
         form.SelectedResult = new PackageHit(new PackageRef(PackageSourceKind.BrewCask, "tailscale-app"), "Tailscale");
         await form.UseResultAsync();
-        form.ShowsRecipe.Should().BeFalse();
+        form.ShowsRecipe.Should().BeTrue();
+        form.RecipeOn.Should().BeTrue();
         form.ShowsStage.Should().BeTrue();
         form.ShowsNote.Should().BeTrue();
         form.ShowsDestinations.Should().BeFalse();
@@ -183,7 +184,7 @@ public sealed class AddItemCompositionTests
         await form.AddAsync();
         form.Problem.Should().BeNull();
         transport.Files.Keys.Should().Equal(File);
-        transport.Files[File].Should().Contain("tailscale-app").And.Contain("VPN").And.Contain("20").And.NotContain("recipe:");
+        transport.Files[File].Should().Contain("tailscale-app").And.Contain("VPN").And.Contain("20").And.Contain("recipe: tailscale@1").And.NotContain("setup-check");
         transport.Calls.Should().BeEmpty();
     }
 

@@ -18,8 +18,11 @@ public sealed partial class ShellWindow
     {
         var workspace = status.Workspace;
         _profile = status.Profile;
+        status.Detail.NewerFor = actions.Newer;
         var shell = new ShellViewModel(status, Close)
         {
+            ReviewNewer = item => actions.ReviewNewerAsync(item),
+            AcceptNewer = (item, to) => AcceptNewerAsync(actions, item, to),
             Settings = new SettingsViewModel(_prefs!, status,
                 ct => BackendProbe.ProbeAsync(workspace.Context.Transport, workspace.Context.Target, ct))
             {

@@ -8,6 +8,7 @@ using Avalonia.VisualTree;
 using HermitCrab.Engine;
 using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
+using HermitCrab.Engine.Library;
 using HermitCrab.Engine.Library.Updates;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Search;
@@ -404,7 +405,7 @@ public sealed partial class ShellWindow : Window
         }
 
         var transport = _transport!;
-        var actions = new RepoActions(workspace);
+        var actions = new RepoActions(workspace) { Library = RecipeLibrary };
         if (status.IsEditingComposition)
         {
             if (!launch && setupReview is null && fixReview is null && history is not null && _prefs.LastLoadError is null)
@@ -747,6 +748,7 @@ public sealed partial class ShellWindow : Window
         }
     }
 
+    internal LibraryFile? RecipeLibrary { get; init; }
     internal Func<PackageSearch>? PackageSearchFactory { get; init; }
 
     private void OpenAddItem(RepoActions actions) =>

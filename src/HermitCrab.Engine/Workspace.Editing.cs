@@ -80,6 +80,10 @@ public sealed partial class Workspace
             Profile = flat ? null : preview.SelectedProfile,
         };
         var items = preview.Items.Select(entry => EditingItem(entry, target.Os)).ToList();
+        if (Library.Updates.LibraryUpdater.Shared is { } updates && items.Any(i => i.Item.Recipe is not null))
+        {
+            await updates.FindMissingAsync(items.Select(i => i.Item), ct).ConfigureAwait(false);
+        }
         return new(new Workspace(context, items, preview.Diagnostics)
         {
             CompositionYaml = text,
@@ -134,7 +138,7 @@ public sealed partial class Workspace
                 var package = entry.Choice as PackageChoice;
                 item = item with
                 {
-                    Stage = package?.Stage, Note = package?.Note, SetupCheck = package?.SetupCheck,
+                    Stage = package?.Stage, Note = package?.Note, Recipe = package?.Recipe, SetupCheck = package?.SetupCheck,
                     SetupLaunch = package?.SetupLaunch, SetupWait = package?.SetupWait ?? false,
                 };
                 if (ProfileGeneration.PackageIdentity(package?.Id ?? entry.Value, os) is { } identity)

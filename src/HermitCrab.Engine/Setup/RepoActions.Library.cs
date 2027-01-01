@@ -33,7 +33,57 @@ public sealed partial class RepoActions
     private LibraryFile InUse => Library ?? LibraryLoader.Current;
 
     /// <summary><see cref="NewerFor(CatalogItem, LibraryFile?)"/> against <see cref="Library"/>.</summary>
-    public LibraryRef? Newer(CatalogItem item) => IsComposition ? null : NewerFor(item, Library);
+    public LibraryRef? Newer(CatalogItem item) => IsComposition ? ProfileUpdate(item)?.To.Ref : NewerFor(item, Library);
+
+    private (string Scope, Recipe From, Recipe To, string? Refusal)? ProfileUpdate(CatalogItem item)
+    {
+        if (item is not { Kind: ItemKind.Package, Item.Recipe: { } pin } || RecipeCatalog.Find(pin, Library) is not { } from)
+        {
+            return null;
+        }
+
+        try
+        {
+            var draft = new CompositionDraft(this);
+            var entry = draft.Preview.Items.SingleOrDefault(i => i.Key == item.Id);
+            var newer = InUse.Recipes.Where(r => r.Id == pin.Id && r.Version > pin.Version);
+            if (entry is { Override: null, IsDirect: false, Groups.Count: > 1 })
+            {
+                var fields = entry.Groups.SelectMany(g => draft.Editor.Fields(g)).Where(f => f.Key == item.Id).ToList();
+                var shared = newer.Where(r => fields.All(f => f.Recipe == pin && RecipeMatch.FitsPackage(f, r)))
+                    .MaxBy(r => r.Version);
+                var groups = LibraryText.Join(entry.Groups);
+                return shared is null ? null : ($"{item.Id} is declared in groups {groups}.", from, shared,
+                    $"Keep one declaration or update the pins in {groups} together in {SpecLoader.FileName}.");
+            }
+
+            var (owner, field) = draft.Existing(item.Id);
+            var next = newer.Where(r => RecipeMatch.FitsPackage(field, r)).MaxBy(r => r.Version);
+            var scope = ProfileComposer.IsFlat(SourceYaml) ? SpecLoader.FileName
+                : owner.Direct ? $"profile {owner.Name}" : $"group {owner.Name} and every profile using it";
+            return field.Recipe == pin && next is not null ? ($"Change only {item.Id} in {scope}.", from, next, null) : null;
+        }
+        catch (Exception e) when (EditFailure(e))
+        {
+            // An inherited override or ambiguous declaration cannot be moved here.
+            return null;
+        }
+    }
+
+    private Task<SetupResult> MoveProfileRecipeAsync(CatalogItem item, LibraryRef to, CancellationToken ct) =>
+        ChangeCompositionAsync(draft =>
+        {
+            if (ProfileUpdate(item) is not { } change || change.To.Ref != to)
+            {
+                throw new InvalidOperationException("Reopen the package and review the current recipe version.");
+            }
+            if (change.Refusal is { } reason)
+            {
+                throw new InvalidOperationException(reason);
+            }
+            var (owner, field) = draft.Existing(item.Id);
+            draft.Replace(owner, field, field with { Recipe = to });
+        }, ct);
 
     /// <summary>The newer version the library in use has of what <paramref name="item"/> pins: its recipe's
     /// (<see cref="RecipeMatch.Newer"/>) or its setting's (<see cref="TweakCatalog.Newer"/>). Null for none.</summary>
@@ -50,7 +100,17 @@ public sealed partial class RepoActions
     {
         if (IsComposition)
         {
-            return null;
+            if (ProfileUpdate(item) is not { } change)
+            {
+                return null;
+            }
+
+            if (change.Refusal is { } reason)
+            {
+                return new LibraryReview($"Review {change.To.Ref}", change.Scope,
+                    [reason, "", .. LibraryText.Changes(change.From, change.To)], reason, change.From.Ref, change.To.Ref);
+            }
+            return RecipeReview(change.From, change.To, item) with { What = change.Scope };
         }
 
         if (item is { InSpec: true, Kind: ItemKind.Package, Item.Recipe: { } pinned } && RecipeMatch.Newer(item, Library) is { } to && RecipeCatalog.Find(pinned, Library) is { } from)
@@ -74,7 +134,7 @@ public sealed partial class RepoActions
     /// review showed. A recipe moves on every package item pinned to the same version that the new one fits; the others
     /// stay. A setting moves its check, its pin and its script together, every file or none.
     /// </summary>
-    public Task<SetupResult> AcceptNewerAsync(CatalogItem item, LibraryRef to, CancellationToken ct = default) => IsComposition ? Task.FromResult(LegacyOnly()) : item.Kind switch
+    public Task<SetupResult> AcceptNewerAsync(CatalogItem item, LibraryRef to, CancellationToken ct = default) => IsComposition ? MoveProfileRecipeAsync(item, to, ct) : item.Kind switch
     {
         ItemKind.Package => MoveRecipeAsync(item, to, ct),
         ItemKind.Setting => MoveSettingAsync(item, to, ct),
@@ -93,9 +153,9 @@ public sealed partial class RepoActions
         return (moves, [.. pinned.Except(moves)]);
     }
 
-    private LibraryReview RecipeReview(Recipe from, Recipe to)
+    private LibraryReview RecipeReview(Recipe from, Recipe to, CatalogItem? declaration = null)
     {
-        var (moves, stays) = Pinned(from.Ref, to);
+        (List<CatalogItem> moves, List<CatalogItem> stays) = declaration is null ? Pinned(from.Ref, to) : ([declaration], []);
         var details = new List<string> { $"Moves {LibraryText.Join([.. moves.Select(m => m.Id)])} from version {from.Version} to version {to.Version}." };
         foreach (var move in moves)
         {

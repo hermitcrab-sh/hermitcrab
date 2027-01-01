@@ -90,6 +90,28 @@ public static class RecipeMatch
             .MaxBy(r => r.Version);
     }
 
+    // A single declaration (including an alias) can install different native packages on several systems.
+    internal static bool FitsPackage(ProfileField field, Recipe recipe)
+    {
+        var matched = false;
+        foreach (var os in Enum.GetValues<TargetOs>())
+        {
+            if (field.PackageOs is { } only && os != only ||
+                ProfileGeneration.PackageIdentity(field.Id, os) is not { } package ||
+                !OwnOs(package.Backend, package.Cask ? "cask" : null).Contains(os))
+            {
+                continue;
+            }
+
+            if (!Covers(recipe, package.Backend, package.Id, [os]))
+            {
+                return false;
+            }
+            matched = true;
+        }
+        return matched;
+    }
+
     internal static string OsName(TargetOs os) => os.ToString().ToLowerInvariant();
 
     internal static string BackendName(PackageBackend backend) => backend.ToString().ToLowerInvariant();

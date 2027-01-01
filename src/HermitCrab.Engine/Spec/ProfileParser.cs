@@ -284,7 +284,7 @@ internal sealed class ProfileParser
 
     private void Package(List<Request> entries, string section, YamlMappingNode map)
     {
-        var fields = Fields(map, section, "id", "stage", "note", "os", "setup-check", "setup-launch", "setup-wait");
+        var fields = Fields(map, section, "id", "stage", "note", "os", "recipe", "setup-check", "setup-launch", "setup-wait");
         if (Required(fields, map, "id") is not { } node || Text(node, "id") is not { } id)
         {
             return;
@@ -322,16 +322,21 @@ internal sealed class ProfileParser
             Error("setup-wait must be true or false.", At(flag.Start));
             return;
         }
+        var recipe = Library.LibraryRef.Parse(Optional("recipe"));
+        if (fields.TryGetValue("recipe", out var pin) && recipe is null)
+        {
+            Error("Pin a recipe to an explicit version, such as tailscale@1.", At(pin.Start));
+        }
         var check = Optional("setup-check");
         var launch = Optional("setup-launch");
-        if (check is null && (wait || launch is not null))
+        if (check is null && recipe is null && (wait || launch is not null))
         {
-            Error("setup-launch and setup-wait require setup-check.", At(map.Start));
+            Error("setup-launch and setup-wait require setup-check or a pinned recipe.", At(map.Start));
         }
 
         var note = Optional("note");
-        Choice choice = stage is null && note is null && check is null
-            ? new TextChoice(id) : new PackageChoice(id, stage, note, check, launch, wait);
+        Choice choice = stage is null && note is null && check is null && recipe is null
+            ? new TextChoice(id) : new PackageChoice(id, stage, note, check, launch, wait, recipe);
         entries.Add(new($"{section}.{id}", ItemKind.Package, choice, At(map.Start), platform));
     }
 

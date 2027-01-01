@@ -64,6 +64,17 @@ Assert-ProfilePackage 'git' $true
 Assert-ProfilePackage @{ id = 'winget:Git.Git'; os = 'windows'; stage = 1 } $true
 Assert-ProfilePackage @{ id = 'slack'; 'setup-check' = 'check'; 'setup-wait' = $true } $true
 Assert-ProfilePackage @{ id = 'git'; 'setup-wait' = $false } $true
+Assert-ProfilePackage @{ id = 'cask:tailscale-app'; recipe = 'tailscale@1' } $true
+Assert-ProfilePackage @{ id = 'cask:tailscale-app'; recipe = 'tailscale@1'; 'setup-launch' = 'launch' } $true
+Assert-ProfilePackage @{ id = 'cask:tailscale-app'; recipe = 'tailscale@1'; 'setup-wait' = $true } $true
+Assert-ProfilePackage @{
+    id = 'winget:Tailscale.Tailscale'; recipe = 'app-1.test@999999999'
+    'setup-check' = 'check'; 'setup-launch' = 'launch'; 'setup-wait' = $true
+} $true
+foreach ($pin in 'tailscale', 'tailscale@', 'tailscale@0', 'tailscale@01', 'tailscale@1000000000',
+    'tailscale@-1', 'tailscale@1.0', 'Tailscale@1', '-app@1', 'app_name@1', '@1', 'a@b@1', 1) {
+    Assert-ProfilePackage @{ id = 'cask:tailscale-app'; recipe = $pin } $false
+}
 Assert-ProfilePackage @{ id = 'jq'; os = 'win' } $false
 Assert-ProfilePackage @{ stage = 1 } $false
 foreach ($stage in 0, -1, 1.5, '1', 2147483648) {

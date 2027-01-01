@@ -7,6 +7,9 @@ namespace HermitCrab.Engine.Spec;
 public sealed record ProfileField(string Section, string Id, string Value = "", string? Platform = null,
     string? Via = null, string? Default = null, string? Check = null, string? Apply = null, string? Note = null)
 {
+    public Library.LibraryRef? Recipe { get; init; }
+    internal Choice? PackageSource { get; init; }
+    public Transport.TargetOs? PackageOs { get; internal init; }
     public int? Stage { get; init; }
     public string Key => Platform is null ? $"{Section}.{Id}" : $"{Section}.{Platform}.{Id}";
     public bool IsList => Section is "apps" or "cli" or "fonts" or "dotfiles";
@@ -227,10 +230,14 @@ public sealed partial class ProfileEditor
         [.. items.Select(item =>
         {
             var parts = item.Key.Split('.', item.Kind == ItemKind.Setting ? 3 : 2);
-            var field = new ProfileField(parts[0], parts[^1], item.Choice.Display, parts.Length == 3 ? parts[1] : null);
+            var field = new ProfileField(parts[0], parts[^1], item.Choice.Display, parts.Length == 3 ? parts[1] : null)
+            {
+                PackageSource = item.Kind == ItemKind.Package ? item.Choice : null,
+                PackageOs = item.Kind == ItemKind.Package ? item.Os : null,
+            };
             return item.Choice switch
             {
-                PackageChoice package => field with { Note = package.Note, Stage = package.Stage },
+                PackageChoice package => field with { Note = package.Note, Stage = package.Stage, Recipe = package.Recipe },
                 ToolchainChoice tool => field with { Via = RuntimeCatalog.ViaName(tool.Via),
                     Value = string.Join(", ", tool.Versions), Default = tool.Default },
                 CustomSetting setting => field with { Check = setting.Check, Apply = setting.Apply, Note = setting.Note },
@@ -243,6 +250,20 @@ public sealed partial class ProfileEditor
 
     public ProfileEditor Change(string owner, bool overrides, ProfileField? before, ProfileField? after) =>
         ChangeField(owner, overrides, before, after, direct: false);
+
+    private Choice? InheritedPackage(string profile, ProfileField field)
+    {
+        var definition = _parsed.Profiles[profile];
+        if (field.PackageSource is not { } package || (package as PackageChoice)?.Recipe != field.Recipe ||
+            definition.Excludes.Contains(field.Key))
+        {
+            return null;
+        }
+
+        return definition.Includes.SelectMany(group => _parsed.Groups[group])
+            .Any(item => item.Key == field.Key && item.Os == field.PackageOs && item.Choice == package)
+            ? package : null;
+    }
 
     private ProfileEditor ChangeField(string owner, bool overrides, ProfileField? before, ProfileField? after, bool direct)
     {
@@ -260,11 +281,17 @@ public sealed partial class ProfileEditor
             throw new InvalidOperationException($"Multiple declarations of {before.Key}. Choose a unique entry before editing.");
         }
 
+        var inherited = overrides && before is null && after?.PackageSource is not null ? InheritedPackage(owner, after) : null;
         if (after is not null)
         {
             if (!ProfileParser.SectionNames.Contains(after.Section) || (after.Section == "settings") != (after.Platform is not null))
             {
                 throw new InvalidOperationException("Choose a supported section and a platform for settings only.");
+            }
+            if (after.Recipe is { } pin && (before is null ? overrides && inherited is null : after.Id != before.Id) &&
+                (Library.RecipeCatalog.Find(pin) is not { } recipe || !Library.RecipeMatch.FitsPackage(after, recipe)))
+            {
+                throw new InvalidOperationException($"Cannot use {pin} for {after.Id}. Remove the recipe before changing the package.");
             }
             CheckPath(after);
             if (after.Key != before?.Key && current.Any(f => f.Key == after.Key))
@@ -297,7 +324,7 @@ public sealed partial class ProfileEditor
             field.Platform is null ? [.. root, field.Section] : [.. root, field.Section, field.Platform];
         if (field.Section is "apps" or "cli")
         {
-            return new(_source.Package(path, before, after));
+            return new(_source.Package(path, before, after, inherited));
         }
 
         if (field.IsList)
