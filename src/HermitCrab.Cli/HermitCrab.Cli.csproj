@@ -11,7 +11,7 @@
        install/install.sh and install/install.ps1 download (docs/releasing.md). The only
        thing this repo ships, so the version lives here and nowhere else: shiprig bumps it. -->
   <PropertyGroup>
-    <Version>0.2.1</Version>
+    <Version>0.3.0</Version>
     <PackageId>HermitCrab</PackageId>
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>hermitcrab</ToolCommandName>
