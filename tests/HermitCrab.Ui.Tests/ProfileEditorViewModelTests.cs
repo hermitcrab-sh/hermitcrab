@@ -205,7 +205,7 @@ public sealed class ProfileEditorViewModelTests
         }
         model.Choices[model.ChoiceIndex].Should().Be(choice);
         model.HandleKey(KeyPress.Named(KeyName.Enter));
-        model.PanelTitle.Should().Contain("replaces inherited setup");
+        model.PanelTitle.Should().Contain("replaces inherited setup").And.Contain("can add the package on other operating systems");
         model.FormText = "vpn";
         model.HandleKey(KeyPress.Named(KeyName.Enter));
         model.HandleKey(KeyPress.Named(KeyName.Escape));
@@ -225,6 +225,66 @@ public sealed class ProfileEditorViewModelTests
     }
 
     [TestMethod]
+    public async Task Exceptions_point_to_a_scoped_override_for_windows_only_conflicts()
+    {
+        const string path = "/repo/hermitcrab.yaml";
+        const string yaml = """
+            groups:
+              base: {cli: [{id: vpn, os: windows}]}
+              tools: {cli: [{id: vpn, os: windows, stage: 2}]}
+            profiles: {work: {includes: [base, tools]}}
+            """;
+        var fake = new FakeTransport().WithFile(path, yaml);
+        var model = (await ProfilePreviewViewModel.TryOpenAsync(fake, "/repo"))!;
+        model.HandleKey(KeyPress.Of('o'));
+        model.Os.Should().Be(TargetOs.Windows);
+        model.HandleKey(KeyPress.Of('e'));
+        model.HandleKey(KeyPress.Of('x'));
+        model.HandleKey(KeyPress.Named(KeyName.Enter));
+        model.Notice.Should().Contain("cli.vpn").And.Contain("os: windows").And.Contain(SpecLoader.FileName)
+            .And.Contain("other operating systems").And.NotContain("Press a Add");
+        model.Typing.Should().BeFalse();
+        model.HandleKey(KeyPress.Named(KeyName.Escape));
+        model.HandleKey(KeyPress.Of('v'));
+        model.ReviewLines.Should().Contain(line => line.Text == "No YAML changes.");
+        fake.Files[path].Should().Be(yaml);
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    [DataRow("vpn")]
+    [DataRow("{id: vpn, os: windows}")]
+    public async Task Exceptions_point_to_direct_packages_instead_of_suggesting_a_duplicate_override(string direct)
+    {
+        const string path = "/repo/hermitcrab.yaml";
+        var yaml = $$"""
+            groups:
+              base: {apps: [vpn]}
+              tools: {apps: [{id: vpn, stage: 2}]}
+            profiles:
+              work:
+                includes: [base, tools]
+                apps: [{{direct}}]
+            """;
+        var fake = new FakeTransport().WithFile(path, yaml);
+        var model = (await ProfilePreviewViewModel.TryOpenAsync(fake, "/repo"))!;
+        model.HandleKey(KeyPress.Of('e'));
+        model.HandleKey(KeyPress.Of('x'));
+        foreach (var key in new[] { KeyPress.Named(KeyName.Enter), KeyPress.Of('d'), KeyPress.Of('x') })
+        {
+            model.HandleKey(key);
+            model.Notice.Should().Contain("work declares apps.vpn directly").And.Contain(SpecLoader.FileName)
+                .And.NotContain("Press a Add").And.NotContain("Press d");
+            model.Typing.Should().BeFalse();
+        }
+        model.HandleKey(KeyPress.Named(KeyName.Escape));
+        model.HandleKey(KeyPress.Of('v'));
+        model.ReviewLines.Should().Contain(line => line.Text == "No YAML changes.");
+        fake.Files[path].Should().Be(yaml);
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
     public async Task Exceptions_can_restore_and_exclude_an_ambiguous_inherited_package_by_key()
     {
         const string yaml = """
@@ -239,6 +299,9 @@ public sealed class ProfileEditorViewModelTests
         model.HandleKey(KeyPress.Of('e'));
         model.HandleKey(KeyPress.Of('x'));
         model.Choices.Single().Should().StartWith("Excluded");
+        model.HandleKey(KeyPress.Named(KeyName.Enter));
+        model.Notice.Should().Be("Press x to restore this item before overriding.");
+        model.Typing.Should().BeFalse();
         model.HandleKey(KeyPress.Of('x'));
         model.Preview.Items.Single().Key.Should().Be("apps.vpn");
         model.HandleKey(KeyPress.Named(KeyName.Enter));

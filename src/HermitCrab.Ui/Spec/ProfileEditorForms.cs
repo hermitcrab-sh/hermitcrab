@@ -10,7 +10,7 @@ public sealed partial class ProfilePreviewViewModel
     private sealed record Row(ProfileField? Declared, ProfileField? Inherited, string Key, string Label,
         string? Refusal = null, bool HasGroupDeclaration = false);
 
-    private const string FreshPackageWarning = "A fresh override replaces inherited setup on all operating systems.";
+    private const string FreshPackageWarning = "A fresh override replaces inherited setup and can add the package on other operating systems.";
     private List<Row> _entryRows = [];
 
     private static string Describe(ProfileField field) => field.IsList ? field.Key
@@ -36,16 +36,21 @@ public sealed partial class ProfilePreviewViewModel
             title = $"Exceptions · {profile} · Enter to override";
             var inherited = Preview.Profiles[profile].SelectMany(g => draft.Fields(g).Select(f => (Group: g, Field: f)))
                 .ToLookup(item => item.Field.Key);
+            var direct = draft.DirectFields(profile).Where(f => f.Section is "apps" or "cli").ToLookup(f => f.Key);
             var excluded = draft.Exclusions(profile);
             foreach (var key in inherited.Select(i => i.Key).Union(declared.Select(f => f.Key)).Union(excluded))
             {
                 var replacements = declared.Where(f => f.Key == key).ToList();
-                var replacement = replacements.FirstOrDefault();
+                var replacement = replacements.FirstOrDefault() ?? direct[key].FirstOrDefault();
                 var applicable = inherited[key].Where(i => i.Field.PackageOs is null || i.Field.PackageOs == Os).ToList();
                 var source = applicable.FirstOrDefault().Field;
                 var sources = string.Join(", ", applicable.Select(i => $"{i.Group} = {i.Field.Value}"));
                 string? refusal = null;
-                if (replacements.Count > 1 && replacement?.Section is ("apps" or "cli"))
+                if (direct.Contains(key))
+                {
+                    refusal = $"Profile {profile} declares {key} directly. Edit that entry in {SpecLoader.FileName}.";
+                }
+                else if (replacements.Count > 1 && replacement?.Section is ("apps" or "cli"))
                 {
                     refusal = $"Multiple overrides for {key}. Edit them in {SpecLoader.FileName}.";
                 }
@@ -61,11 +66,14 @@ public sealed partial class ProfilePreviewViewModel
                 else if (replacement is null && source?.Section is ("apps" or "cli") && applicable.Any(i => i.Field != source))
                 {
                     var section = source.Section == "apps" ? "Apps" : "CLI";
+                    var conflict = $"Multiple declarations for {RuntimeCatalog.DisplayOs(Os)}.";
                     refusal = excluded.Contains(key) ? "Press x to restore this item before overriding."
-                        : $"Multiple declarations for {RuntimeCatalog.DisplayOs(Os)}. Press a Add, choose {section} and enter {source.Id}. {FreshPackageWarning}";
+                        : inherited[key].Any(i => i.Field.PackageOs is not null)
+                            ? $"{conflict} Set an override for {key} with os: {RuntimeCatalog.OsName(Os)} in {SpecLoader.FileName}. Add can include this package on other operating systems."
+                            : $"{conflict} Press a Add, choose {section} and enter {source.Id}. {FreshPackageWarning}";
                 }
 
-                var label = replacement is null ? key : $"Override · {Describe(replacement)}";
+                var label = replacement is null || direct.Contains(key) ? key : $"Override · {Describe(replacement)}";
                 if (excluded.Contains(key))
                 {
                     label = "Excluded · " + label;
