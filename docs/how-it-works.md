@@ -598,7 +598,8 @@ In a flat file, profile or group, put `recipe: tailscale@1` beside `id: cask:tai
 [how to review and approve recipe commands](profile-provisioning.md#package-recipes).
 A signed library download leaves the package pinned to the same commands until you accept a newer version.
 
-**Legacy `items:` files.** The following example and controls use separate package files and an item for each OS:
+**Legacy `items:` files.** Use a build with recipe support. Mac App Store apps with spaces in their names
+also need support for spaces in package IDs. The following example uses separate package files and an item for each OS:
 
 ```yaml
 items:

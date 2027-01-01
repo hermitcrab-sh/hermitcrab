@@ -15,17 +15,20 @@ HermitCrab's library tells it how to check for that, and what to open so you can
 
 ## Add a recipe to a package
 
-These steps require a build with recipe support for profile packages. Older builds may only support
-recipes in legacy `items:` files.
+Use a build with recipe support for your file format. For flat `apps:` lists and named profiles,
+the build must support recipes on profile packages.
 
 In Status, press `a` to add a package, press `/` to search and choose the package. For an existing package,
 select it and press `c` to edit it. When the library offers a recipe, press Tab to reach it and `i` to read the
 commands for each OS. Press Esc to return, Space to toggle the recipe and Enter to save. When you add a pair
 and the recipe covers both packages, enabling it pins both entries.
 
-See [Set up Tailscale](/docs/recipes/tailscale/) for a profile example. Saving the pin runs no commands.
-In Status, press `r` to review the selected package's setup check. Press `y` to run it or Esc to decline.
-Use `S` to review setup separately.
+See [Set up Tailscale](/docs/recipes/tailscale/) for a profile example.
+
+- **Flat files and profiles.** Saving the pin runs no commands. In Status, press `r` to review the selected
+  package's setup check. Press `y` to run it or Esc to decline. Use `S` to review setup separately.
+- **Legacy `items:` files.** Inspect the commands before saving. For installed packages, HermitCrab runs the
+  setup check without asking when you press `r`, when it rechecks after saving and, if enabled, on launch.
 
 ## When the library changes
 
@@ -34,11 +37,13 @@ good copy or the built-in library. A download leaves your pin alone.
 
 When a newer recipe is available, select the package in Status and press Enter then `v` to compare commands.
 
-- **The selected profile lists the package once.** Press `n` (the default) to keep the pin or `y` to update it.
+- **One declaration in a flat file or profile.** Press `n` (the default) to keep the pin or `y` to update it.
   If the entry is in a shared group, every profile using it gets the change. A paired package keeps its own pin.
 - **Several groups in the selected profile declare the same package.** The read-only review lists
   the groups and compares commands. To avoid conflicts, consolidate the declarations or update their pins
   together in `hermitcrab.yaml`.
+- **Legacy `items:` files.** Pressing `y` updates every item pinned to the old recipe version that the new
+  version covers, including a matching package for another OS.
 
 ## Writing your own
 

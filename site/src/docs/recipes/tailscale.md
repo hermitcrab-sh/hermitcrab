@@ -28,8 +28,12 @@ packages under `apps` and give each its own pin. The `@1` selects version 1 of t
 
 ## Check the package and sign in
 
-Saving a recipe doesn't run it. In Status, select Tailscale and press `r` to review the setup check.
-Press `y` to approve it or Esc to cancel. Press `S` to review setup and approve installation separately.
+- **Flat or profile `apps:` entries.** Saving the pin doesn't run the check. In Status, select Tailscale and
+  press `r` to review the setup check. Press `y` to approve it or Esc to cancel.
+- **Legacy `items:` files.** Once Tailscale is installed, HermitCrab runs the check without asking when you
+  press `r`, when it rechecks after saving and, if enabled, on launch.
+
+Press `S` to review setup and approve installation separately.
 Once Tailscale is installed, sign in to the app.
 
 - **On a Mac**, macOS first asks you to allow Tailscale's network extension and its VPN configuration.
@@ -46,12 +50,14 @@ disconnecting for a while doesn't make the machine look unfinished.
 ## When the library has a newer version
 
 Downloading a signed library update leaves `tailscale@1` in place. When a newer recipe is available, select
-Tailscale in Status and press Enter then `v` to compare the check and launch commands. If the selected profile
-lists the package once, `n` (the default) keeps the pin and `y` updates it for every profile using that entry.
-The app version and the other OS's pin stay the same.
+Tailscale in Status and press Enter then `v` to compare the check and launch commands. The app version stays the same.
 
-If [several groups declare the same package](/docs/recipes/#when-the-library-changes) in this profile,
-the review is read-only. It lists the groups and compares commands.
+- **Flat or profile `apps:` entries.** With one declaration, `n` (the default) keeps the pin and `y` updates it
+  for every profile using that entry. The other OS's pin stays the same. If
+  [several groups declare the same package](/docs/recipes/#when-the-library-changes) in this profile,
+  the review is read-only. It lists the groups and compares commands.
+- **Legacy `items:` files.** Pressing `y` updates every item on the old recipe version that the new one covers.
+  That can include both the Mac and Windows entries.
 
 ## When later steps need your tailnet
 
