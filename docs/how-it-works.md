@@ -2250,6 +2250,11 @@ row against the unchanged profile. Drift is normal. Press `f` to apply the profi
 A failed restore keeps the original for retry. Missing or invalid originals, missing pins, modified definitions,
 custom settings, machine overrides, administrator and manual steps are ineligible.
 
+If an app fails to restart, the restored value stays saved. Press `L` for the restart error.
+If cleanup was interrupted, press `u` on that setting and check the Log for matching `.pending` files.
+They may belong to an active Undo. Wait for it to finish and inspect any remaining files before recovering
+a value by hand. HermitCrab never applies these files automatically or replaces a newer original with one.
+
 **Legacy spec menu.** An ordinary per-user setting picked from the settings library (`tools/update-tweaks.py` generates the settings in `src/HermitCrab.Engine/Library/library.json`
 from the local Windows and macOS choices, yannbertrand/macos-defaults, ChrisTitusTech/winutil and Raphire/Win11Debloat) can be undone, and only as a person's choice, the way an
 uninstall is: **Undo…** (`u`) in the Enter menu of that setting. Nothing else undoes one: apply, fix, setup, saving and

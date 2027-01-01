@@ -127,6 +127,63 @@ public sealed partial class CompositionStatusTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Undo_reports_interrupted_claims_without_using_them_as_originals(bool newOriginal)
+    {
+        await PrepareSettingsAsync(FourRows, FourRows);
+        var status = await StatusForAsync(FourRows);
+        status.Select(status.Find(Dock)!);
+        var shell = new ShellViewModel(status, () => { });
+        var pending = $"{DockFile}.{Guid.NewGuid():N}.pending";
+        var other = $"{DockFile}.other.{Guid.NewGuid():N}.pending";
+        var link = $"{DockFile}.{Guid.NewGuid():N}.pending";
+        _machine.WithFile(pending, "integer\n42\n").WithFile(other, "absent\n").WithLink(link);
+        if (newOriginal)
+        {
+            _machine.WithFile(DockFile, "boolean\n0\n");
+        }
+
+        await shell.HandleKeyAsync(Press.Of('u'));
+
+        if (newOriginal)
+        {
+            shell.Question!.What.Should().Contain("autohide = 0").And.Contain("Pending Undo files").And.NotContain("42");
+            await shell.HandleKeyAsync(Press.Of('n'));
+            _machine.Files[DockFile].Should().Be("boolean\n0\n");
+        }
+        else
+        {
+            shell.Question.Should().BeNull();
+            status.Message.Should().Contain("Pending Undo files").And.Contain("Log (L)");
+        }
+        string.Join('\n', status.Log.Lines).Should().Contain(pending).And.NotContain(other).And.NotContain(link);
+        _machine.Files[pending].Should().Be("integer\n42\n");
+        _machine.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
+    [DataRow("No matching processes belonging to you were found")]
+    [DataRow("No matching processes were found")]
+    public async Task Undo_keeps_an_already_closed_app_informational(string diagnostic)
+    {
+        await PrepareSettingsAsync(FourRows, FourRows);
+        var status = await StatusForAsync(FourRows);
+        status.Select(status.Find(Dock)!);
+        var shell = new ShellViewModel(status, () => { });
+        _machine.WithFile(DockFile, "absent\n")
+            .Expect("defaults", ["delete"], Results.Ok())
+            .Expect("killall", ["Dock"], Results.Fail(diagnostic + "\n"));
+
+        await shell.HandleKeyAsync(Press.Of('u'));
+        await shell.HandleKeyAsync(Press.Of('y'));
+
+        status.Message.Should().StartWith("Original restored.").And.Contain("Dock wasn't running").And.NotContain("restart failed");
+        status.Log.Lines.Should().Contain(diagnostic);
+        _machine.Files.Should().NotContainKey(DockFile);
+    }
+
+    [TestMethod]
     [DataRow("displaced", false, false)]
     [DataRow("displaced", true, false)]
     [DataRow("displaced", true, true)]
@@ -164,7 +221,7 @@ public sealed partial class CompositionStatusTests
                 }
                 return Results.Ok();
             })
-            .Expect("killall", ["Dock"], restartFails ? Results.Fail("not running") : Results.Ok());
+            .Expect("killall", ["Dock"], restartFails ? Results.Fail("permission denied\ntoken=private", stdout: "restart detail") : Results.Ok());
 
         await shell.HandleKeyAsync(Press.Of('u'));
         await shell.HandleKeyAsync(Press.Of('y'));
@@ -179,7 +236,16 @@ public sealed partial class CompositionStatusTests
             .And.Contain(checkFails ? "Could not check the profile" : "Differs from the profile");
         var log = string.Join('\n', status.Log.Lines);
         log.Should().Contain(notice).And.Contain("Undid dock-autohide.");
-        log.Contains("Dock wasn't running").Should().Be(restartFails);
+        log.Should().NotContain("Dock wasn't running").And.NotContain("private");
+        if (restartFails)
+        {
+            status.Message.Should().Contain("Dock restart failed. See Log (L).");
+            log.Should().Contain("permission denied").And.Contain("restart detail").And.Contain("killall failed");
+        }
+        else
+        {
+            status.Message.Should().NotContain("restart failed");
+        }
         if (cleanup == "displaced")
         {
             status.Log.Lines.Should().Contain($"Saved original kept at {recovery}");

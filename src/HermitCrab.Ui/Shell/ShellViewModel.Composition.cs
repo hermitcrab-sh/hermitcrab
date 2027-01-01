@@ -41,7 +41,7 @@ public sealed partial class ShellViewModel
         Status.Find(row.Id) == row && row.Stage is null && row.Result?.NeedsPerson is null &&
         TweakCatalog.ForSetting(row.Item.Item, Status.Os) is { HasScript: true, Undo: not null };
 
-    private async Task<(SavedSettingReview? Saved, string Review, string? Reason)> SavedOriginalAsync(ItemViewModel row)
+    private async Task<(SavedSettingReview? Saved, string Review, string? Reason)> SavedOriginalAsync(ItemViewModel row, bool reportPending = false)
     {
         var runtime = await Status.LoadRuntimeAsync(null, CancellationToken.None, forChecks: true);
         var source = runtime.Composition!;
@@ -59,13 +59,22 @@ public sealed partial class ShellViewModel
         {
             return (null, source.Review, NoSettingUndo);
         }
+        string? notice = null;
+        if (reportPending && await source.PendingSettingFilesAsync(item) is { Count: > 0 } pending)
+        {
+            foreach (var path in pending)
+            {
+                Status.Log.Append($"Pending Undo file for {row.Id} · {path}");
+            }
+            notice = "Pending Undo files found. See Log (L) for paths.";
+        }
         if (saved is null)
         {
-            return (null, source.Review, "No valid saved original for this built-in setting on this machine.");
+            return (null, source.Review, notice ?? "No valid saved original for this built-in setting on this machine.");
         }
         var blocked = StatusViewModel.ApplyBlockReason(Status.Workspace.Context.DisabledBackends, matches)
             ?? (SavedDisabledBackends is null ? null : StatusViewModel.ApplyBlockReason(SavedDisabledBackends(), matches));
-        return (blocked is null ? saved : null, source.Review, blocked);
+        return (blocked is null ? saved : null, source.Review, blocked ?? notice);
     }
 
     private async Task OpenSettingMenuAsync(ItemViewModel row)
@@ -119,7 +128,7 @@ public sealed partial class ShellViewModel
                 Status.Message = NoSettingUndo;
                 return;
             }
-            var (saved, review, reason) = await SavedOriginalAsync(row);
+            var (saved, review, reason) = await SavedOriginalAsync(row, reportPending: true);
             if (Selected())
             {
                 if (saved is null)
@@ -127,7 +136,7 @@ public sealed partial class ShellViewModel
                     Status.Message = reason;
                     return;
                 }
-                Ask(UndoSetting(saved, () => Status.UndoSettingAsync(row, review, saved, Selected, SavedDisabledBackends)));
+                Ask(UndoSetting(saved, () => Status.UndoSettingAsync(row, review, saved, Selected, SavedDisabledBackends), reason));
             }
         });
     }

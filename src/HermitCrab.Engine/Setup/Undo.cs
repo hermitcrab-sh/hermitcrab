@@ -38,6 +38,7 @@ public sealed record UndoOutcome(bool Ok, string Summary)
     public string Output { get; init; } = "";
     public string? RecoveryPath { get; init; }
     public string? CleanupWarning { get; init; }
+    public string? RestartWarning { get; init; }
 }
 
 /// <summary>
@@ -411,12 +412,25 @@ public static class Undoer
             }
         }
 
-        var summary = $"Undid {plan.ItemId}.";
-        if (plan.Restart is { } restart && await Uninstaller.RunEachAsync(transport, target, [restart], ct, interactive: reviewed is null).ConfigureAwait(false) is not null)
+        var outcome = new UndoOutcome(true, $"Undid {plan.ItemId}.") { RecoveryPath = recoveryPath, CleanupWarning = warning };
+        if (plan.Restart is { } restart && await Uninstaller.RunEachAsync(transport, target, [restart], ct, interactive: reviewed is null).ConfigureAwait(false) is { } failed)
         {
-            summary += $" {restart.Arguments[0]} wasn't running to restart; it picks the value up when it next starts.";
+            var app = restart.Arguments[0];
+            if (reviewed is null || failed.Output is "No matching processes belonging to you were found" or "No matching processes were found")
+            {
+                return outcome with
+                {
+                    Summary = $"{outcome.Summary} {app} wasn't running to restart; it picks the value up when it next starts.",
+                    Output = failed.Output,
+                };
+            }
+            return outcome with
+            {
+                RestartWarning = $"{app} restart failed. See Log (L).",
+                Summary = $"{outcome.Summary} {failed.Why}",
+                Output = failed.Output,
+            };
         }
-
-        return new UndoOutcome(true, summary) { RecoveryPath = recoveryPath, CleanupWarning = warning };
+        return outcome;
     }
 }

@@ -84,6 +84,10 @@ public sealed partial class StatusViewModel
                 {
                     restore += $" {warning}";
                 }
+                if (outcome.RestartWarning is { } restart)
+                {
+                    restore += $" {restart}";
+                }
                 var check = result.State switch
                 {
                     ItemState.Ok => "Matches the profile.",

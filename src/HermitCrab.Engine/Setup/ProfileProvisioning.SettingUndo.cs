@@ -1,3 +1,4 @@
+using HermitCrab.Engine.Backends;
 using HermitCrab.Engine.Catalog;
 using HermitCrab.Engine.Processes;
 using HermitCrab.Engine.Status;
@@ -44,6 +45,37 @@ public sealed partial class ProfileProvisioning
         var saved = await _transport.ReadFileAsync(file).ConfigureAwait(false);
         return saved is not null && SettingUndo.SavedPlan(item.Id, undo, _target, saved) is { CanRun: true } plan
             ? (true, new SavedSettingReview(setting, _target, saved, plan)) : (true, null);
+    }
+
+    // An interrupted rename and a live writer's claim look identical. Report paths only, never adopt a claim.
+    public async Task<IReadOnlyList<string>> PendingSettingFilesAsync(CatalogItem item)
+    {
+        if (item.Item.BuiltInSetting?.Undo is not { } undo || !(await ReviewSettingFixAsync(item).ConfigureAwait(false)).Automatic)
+        {
+            return [];
+        }
+        var folder = SettingUndo.Folder(_target);
+        if (await _transport.GetPathKindAsync(folder).ConfigureAwait(false) != PathKind.Directory)
+        {
+            return [];
+        }
+        var file = SettingUndo.SavedFile(undo, _target);
+        var prefix = file[(folder.Length + 1)..] + ".";
+        const string suffix = ".pending";
+        List<string> pending = [];
+        foreach (var name in await _transport.ListDirectoryAsync(folder).ConfigureAwait(false) ?? [])
+        {
+            if (name.Length == prefix.Length + 32 + suffix.Length && name.StartsWith(prefix, StringComparison.Ordinal) &&
+                name.EndsWith(suffix, StringComparison.Ordinal) && Guid.TryParseExact(name.AsSpan(prefix.Length, 32), "N", out _))
+            {
+                var path = BackendResults.Combine(folder, name, _target);
+                if (await _transport.GetPathKindAsync(path).ConfigureAwait(false) == PathKind.File)
+                {
+                    pending.Add(path);
+                }
+            }
+        }
+        return pending;
     }
 
     public Task<(ItemResult Result, UndoOutcome Outcome)> UndoBuiltInSettingAsync(Workspace runtime,
