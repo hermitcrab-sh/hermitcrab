@@ -46,9 +46,12 @@ disconnecting for a while doesn't make the machine look unfinished.
 ## When the library has a newer version
 
 Downloading a signed library update leaves `tailscale@1` in place. When a newer recipe is available, select
-Tailscale in Status and press Enter then `v` to compare the check and launch commands. Choose `n` (the default)
-to keep your pin or `y` to update only that package's recipe in `hermitcrab.yaml`. This leaves the app version
-and the other OS's pin alone. If the entry belongs to a shared group, every profile using it gets the change.
+Tailscale in Status and press Enter then `v` to compare the check and launch commands. If the selected profile
+lists the package once, `n` (the default) keeps the pin and `y` updates it for every profile using that entry.
+The app version and the other OS's pin stay the same.
+
+If [several groups declare the same package](/docs/recipes/#when-the-library-changes) in this profile,
+the review is read-only. It lists the groups and compares commands.
 
 ## When later steps need your tailnet
 

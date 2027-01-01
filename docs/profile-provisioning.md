@@ -58,9 +58,14 @@ Saving the pin runs no commands. In Status, press **r** to review the package se
 then **y** to approve or Esc to decline. **S** reviews setup separately.
 
 Signed library updates from GitHub leave the pin in place. When a newer recipe is available,
-select the package in Status and press Enter then **v** to compare commands. Press **n**
-(the default) to keep the pin or **y** to update only that declaration. A paired package
-keeps its own pin. Editing a shared group affects every profile using that entry.
+select the package in Status and press Enter then **v** to compare commands.
+
+- If the selected profile declares the package once, **n** (the default) keeps the pin and
+  **y** updates only that declaration. Every profile using that entry shares the change.
+  A paired package keeps its own pin.
+- If several groups in the selected profile declare the same package, the review is read-only.
+  It lists the groups and compares commands. To avoid conflicts, consolidate the
+  declarations or update their pins together in `hermitcrab.yaml`.
 
 ## Review a selection
 

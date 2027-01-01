@@ -33,8 +33,12 @@ HermitCrab checks the signature of library updates from GitHub. If the download 
 good copy or the built-in library. A download leaves your pin alone.
 
 When a newer recipe is available, select the package in Status and press Enter then `v` to compare commands.
-Keep the current version with `n` (the default) or press `y` to update only the selected declaration.
-A paired package keeps its own pin. A change in a shared group applies to every profile using that entry.
+
+- **The selected profile lists the package once.** Press `n` (the default) to keep the pin or `y` to update it.
+  If the entry is in a shared group, every profile using it gets the change. A paired package keeps its own pin.
+- **Several groups in the selected profile declare the same package.** The read-only review lists
+  the groups and compares commands. To avoid conflicts, consolidate the declarations or update their pins
+  together in `hermitcrab.yaml`.
 
 ## Writing your own
 
