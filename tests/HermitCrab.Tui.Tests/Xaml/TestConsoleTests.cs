@@ -108,17 +108,28 @@ public sealed class TestConsoleTests
 
     /// <summary>Consolonia's platform binds a 30 FPS <see cref="SleepLoopRenderTimer"/> (33 ms per frame), which
     /// pushed the TUI test suite well past the one-minute rule. <see cref="XamlHost"/> replaces it with an immediate
-    /// wakeup-driven timer so frames render on demand.</summary>
+    /// wakeup-driven timer and binds the render loop to it so frames render on demand.</summary>
     [TestMethod]
     public async Task XamlHost_uses_an_immediate_render_timer_instead_of_consolonias_30fps_sleep_loop()
     {
-        _ = XamlHost.Console;
-        await XamlHost.Ui(() =>
+        TextBlock text = null!;
+        await using var window = await XamlHost.OpenContent(() =>
         {
-            var timer = AvaloniaLocator.Current.GetRequiredService<IRenderTimer>();
-            timer.Should().BeOfType<ImmediateRenderTimer>();
-            timer.Should().NotBeOfType<SleepLoopRenderTimer>();
-        });
+            text = new TextBlock { Text = "tick" };
+            return text;
+        }, new object(), 20, 3);
+        await window.WaitFor("tick");
+
+        var timer = await XamlHost.Ui(() => AvaloniaLocator.Current.GetRequiredService<IRenderTimer>());
+        var immediate = timer.Should().BeOfType<ImmediateRenderTimer>().Subject;
+        timer.Should().NotBeOfType<SleepLoopRenderTimer>();
+
+        var ticksBefore = immediate.Ticks;
+        await XamlHost.Ui(() => text.Text = "tock");
+        await window.WaitFor("tock");
+
+        immediate.Ticks.Should().BeGreaterThan(ticksBefore,
+            "the compositor's render loop must actually be driven by ImmediateRenderTimer when frames are drawn");
     }
 
     /// <summary><see cref="TestConsole.WaitForFrameAfterAsync"/> wakes as soon as <see cref="TestConsole.EndUpdate"/>

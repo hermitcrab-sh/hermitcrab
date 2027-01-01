@@ -251,17 +251,17 @@ public sealed class TerminalPaneTests
     public async Task Chatty_output_is_drawn_a_frame_at_a_time()
     {
         var frame = TerminalSurface.FrameInterval;
-        TerminalSurface.FrameInterval = TimeSpan.FromMilliseconds(50);
+        TerminalSurface.FrameInterval = TimeSpan.FromMilliseconds(100);
         try
         {
             await using var window = await Open();
-            await Run(window, "b=0; while [ $b -lt 8 ]; do i=0; while [ $i -lt 50 ]; do echo \"line $b-$i\"; i=$((i+1)); done; sleep 0.04; b=$((b+1)); done");
+            await Run(window, "i=0; while [ $i -lt 80 ]; do echo \"line $i\"; i=$((i+1)); sleep 0.002; done");
             var surface = await XamlHost.Ui(() => Pane(window).FindControl<TerminalSurface>("Surface")!);
             var before = await XamlHost.Ui(() => surface.Renders);
             var started = DateTime.UtcNow;
 
             // The session's exit, not the drawn "exited 0": a loaded runner can take longer than WaitFor's 5 s to run
-            // the 400 sleeps, and the bound below scales with however long it took.
+            // the 80 writes, and the bound below scales with however long it took.
             var deadline = started + TimeSpan.FromSeconds(15);
             int? code;
             while ((code = await XamlHost.Ui(() => Pane(window).ExitCode)) is null && DateTime.UtcNow < deadline)
@@ -273,7 +273,7 @@ public sealed class TerminalPaneTests
             var renders = await XamlHost.Ui(() => surface.Renders) - before;
             code.Should().Be(0, $"the command finishes within 15 s (it took {elapsed.TotalMilliseconds:F0} ms)");
             renders.Should().BeLessThanOrEqualTo((int)(elapsed / TerminalSurface.FrameInterval) + 4,
-                $"400 lines over {elapsed.TotalMilliseconds:F0} ms are drawn at most once a frame");
+                $"80 writes over {elapsed.TotalMilliseconds:F0} ms are drawn at most once a frame");
         }
         finally
         {

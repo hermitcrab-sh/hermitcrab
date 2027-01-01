@@ -269,7 +269,10 @@ internal sealed class ImmediateRenderTimer : IRenderTimer
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private volatile Action<TimeSpan>? _tick;
     private int _pulsed;
+    private long _ticks;
     private bool _started;
+
+    public long Ticks => Interlocked.Read(ref _ticks);
 
     public bool RunsInBackground => true;
 
@@ -321,6 +324,7 @@ internal sealed class ImmediateRenderTimer : IRenderTimer
                 continue;
             }
 
+            Interlocked.Increment(ref _ticks);
             tick(_clock.Elapsed);
         }
     }
