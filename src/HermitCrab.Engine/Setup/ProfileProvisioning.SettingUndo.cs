@@ -52,7 +52,6 @@ public sealed partial class ProfileProvisioning
         {
             var source = staged.Composition!;
             await requireSelection().ConfigureAwait(false);
-            await source.RequireCurrentAsync().ConfigureAwait(false);
             // Rebuild the commands, never execute a plan supplied by the caller.
             var (_, current) = await source.ReviewSettingUndoAsync(item).ConfigureAwait(false);
             if (current is null || current.Setting != approved.Setting || current.Target != approved.Target ||
@@ -60,6 +59,7 @@ public sealed partial class ProfileProvisioning
             {
                 throw new InvalidOperationException("The setting or saved original changed. Review Undo again.");
             }
+            await source.RequireCurrentAsync().ConfigureAwait(false);
             await requireSelection().ConfigureAwait(false);
             var outcome = await Undoer.RunCoreAsync(_transport, current.Plan, true, CancellationToken.None, current)
                 .ConfigureAwait(false);

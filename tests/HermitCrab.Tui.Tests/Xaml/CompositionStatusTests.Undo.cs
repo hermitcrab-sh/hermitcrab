@@ -160,6 +160,44 @@ public sealed partial class CompositionStatusTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Undo_refuses_source_changes_during_the_confirmed_snapshot_read(bool changePins)
+    {
+        await PrepareSettingsAsync(FourRows, FourRows);
+        var status = await StatusForAsync(FourRows);
+        status.Select(status.Find(Dock)!);
+        var shell = new ShellViewModel(status, () => { });
+        _machine.WithFile(DockFile, "absent\n");
+        await shell.HandleKeyAsync(Press.Of('u'));
+        shell.Question!.Title.Should().Be(UndoDock);
+
+        var changed = false;
+        _machine.FailRead = path =>
+        {
+            if (!changed && path == DockFile)
+            {
+                changed = true;
+                if (changePins)
+                {
+                    Put(ProfileSettings.FileName, _machine.Files[Path.Combine(_source, ProfileSettings.FileName)] + "\n");
+                }
+                else
+                {
+                    Save(FourRows + "# edited during snapshot read");
+                }
+            }
+            return false;
+        };
+        await shell.HandleKeyAsync(Press.Of('y'));
+
+        changed.Should().BeTrue();
+        status.Message.Should().Contain("reviewed inputs changed");
+        _machine.Calls.Should().BeEmpty();
+        _machine.Files[DockFile].Should().Be("absent\n");
+    }
+
+    [TestMethod]
     [DataRow("missing")]
     [DataRow("malformed")]
     [DataRow("changed")]
