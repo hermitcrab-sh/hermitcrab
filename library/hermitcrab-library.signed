@@ -1,7 +1,7 @@
-hermitcrab-library-signed 1 vKFjwowgu6nViLIlghrVO6LUeLABhJd5t8G66d/NJKu8Hvh6zYr9BKVq0ADLunsZiQbo4KJjQcEzm8ZHTr3Wng==
+hermitcrab-library-signed 1 fYSl99TGS+LSVAygh/L+87NOAVpw4teBvIn+t0V7o2SmMMiutUes258Y24mZw9T1zS66mOEWQSdJYfTRj/fXAA==
 {
  "format": 1,
- "serial": 3,
+ "serial": 8,
  "sources": {
   "yannbertrand/macos-defaults": "ae534d931241dd8c62a813818bcb921c8c9313d8",
   "ChrisTitusTech/winutil": "2ef5e5dc7852634bc40ad789a3d1115ee3913c41",
@@ -749,6 +749,94 @@ hermitcrab-library-signed 1 vKFjwowgu6nViLIlghrVO6LUeLABhJd5t8G66d/NJKu8Hvh6zYr9
    }
   },
   {
+   "id": "keyboard-repeat-delay-long",
+   "version": 2,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Delay until repeat · Long (2000 ms)",
+   "choice": "Long",
+   "defaultChoice": "500 ms",
+   "description": "How long a key is held before it repeats (keyboard speed). Applies right away. Very short delays can repeat a key on an ordinary tap.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"InitialKeyRepeat\" 2>/dev/null | grep -qxF \"120\"",
+   "set": "defaults write NSGlobalDomain \"InitialKeyRepeat\" -int \"120\" && { [ \"$(stat -f %Su /dev/console)\" = \"$(id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.InitialKeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "InitialKeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 30
+   }
+  },
+  {
+   "id": "keyboard-repeat-delay-long",
+   "version": 3,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Delay until repeat · Long (2000 ms)",
+   "choice": "Long",
+   "defaultChoice": "500 ms",
+   "description": "How long a key is held before it repeats (keyboard speed). Applies right away. Very short delays can repeat a key on an ordinary tap.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"InitialKeyRepeat\" 2>/dev/null | grep -qxF \"120\"",
+   "set": "defaults write NSGlobalDomain \"InitialKeyRepeat\" -int \"120\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.InitialKeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "InitialKeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 30
+   }
+  },
+  {
+   "id": "keyboard-repeat-delay-long",
+   "version": 4,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Delay until repeat · Long (2000 ms)",
+   "choice": "Long",
+   "defaultChoice": "2 steps from Short",
+   "description": "How long a key is held before it repeats (keyboard speed). Applies right away. Very short delays can repeat a key on an ordinary tap.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"InitialKeyRepeat\" 2>/dev/null | grep -qxF \"120\"",
+   "set": "defaults write NSGlobalDomain \"InitialKeyRepeat\" -int \"120\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.InitialKeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "InitialKeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 30
+   }
+  },
+  {
+   "id": "keyboard-repeat-delay-1-step-from-long",
+   "version": 1,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Delay until repeat · 1 step from Long (1567 ms)",
+   "choice": "1 step from Long",
+   "defaultChoice": "2 steps from Short",
+   "description": "How long a key is held before it repeats (keyboard speed). Applies right away. Very short delays can repeat a key on an ordinary tap.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"InitialKeyRepeat\" 2>/dev/null | grep -qxF \"94\"",
+   "set": "defaults write NSGlobalDomain \"InitialKeyRepeat\" -int \"94\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.InitialKeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "InitialKeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 30
+   }
+  },
+  {
    "id": "keyboard-repeat-delay-medium",
    "version": 1,
    "os": "macos",
@@ -766,6 +854,94 @@ hermitcrab-library-signed 1 vKFjwowgu6nViLIlghrVO6LUeLABhJd5t8G66d/NJKu8Hvh6zYr9
     "key": "InitialKeyRepeat",
     "currentHost": false,
     "restart": null
+   }
+  },
+  {
+   "id": "keyboard-repeat-delay-medium",
+   "version": 2,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Delay until repeat · Medium (1133 ms)",
+   "choice": "Medium",
+   "defaultChoice": "500 ms",
+   "description": "How long a key is held before it repeats (keyboard speed). Applies right away. Very short delays can repeat a key on an ordinary tap.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"InitialKeyRepeat\" 2>/dev/null | grep -qxF \"68\"",
+   "set": "defaults write NSGlobalDomain \"InitialKeyRepeat\" -int \"68\" && { [ \"$(stat -f %Su /dev/console)\" = \"$(id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.InitialKeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "InitialKeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 30
+   }
+  },
+  {
+   "id": "keyboard-repeat-delay-medium",
+   "version": 3,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Delay until repeat · Medium (1133 ms)",
+   "choice": "Medium",
+   "defaultChoice": "500 ms",
+   "description": "How long a key is held before it repeats (keyboard speed). Applies right away. Very short delays can repeat a key on an ordinary tap.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"InitialKeyRepeat\" 2>/dev/null | grep -qxF \"68\"",
+   "set": "defaults write NSGlobalDomain \"InitialKeyRepeat\" -int \"68\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.InitialKeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "InitialKeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 30
+   }
+  },
+  {
+   "id": "keyboard-repeat-delay-medium",
+   "version": 4,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Delay until repeat · 2 steps from Long (1133 ms)",
+   "choice": "2 steps from Long",
+   "defaultChoice": "2 steps from Short",
+   "description": "How long a key is held before it repeats (keyboard speed). Applies right away. Very short delays can repeat a key on an ordinary tap.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"InitialKeyRepeat\" 2>/dev/null | grep -qxF \"68\"",
+   "set": "defaults write NSGlobalDomain \"InitialKeyRepeat\" -int \"68\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.InitialKeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "InitialKeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 30
+   }
+  },
+  {
+   "id": "keyboard-repeat-delay-2-steps-from-short",
+   "version": 1,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Delay until repeat · 2 steps from Short (500 ms)",
+   "choice": "2 steps from Short",
+   "defaultChoice": "2 steps from Short",
+   "description": "How long a key is held before it repeats (keyboard speed). Applies right away. Very short delays can repeat a key on an ordinary tap.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"InitialKeyRepeat\" 2>/dev/null | grep -qxF \"30\"",
+   "set": "defaults write NSGlobalDomain \"InitialKeyRepeat\" -int \"30\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.InitialKeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "InitialKeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 30
    }
   },
   {
@@ -789,6 +965,72 @@ hermitcrab-library-signed 1 vKFjwowgu6nViLIlghrVO6LUeLABhJd5t8G66d/NJKu8Hvh6zYr9
    }
   },
   {
+   "id": "keyboard-repeat-delay-standard",
+   "version": 2,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Delay until repeat · Standard (417 ms)",
+   "choice": "Standard",
+   "defaultChoice": "500 ms",
+   "description": "How long a key is held before it repeats (keyboard speed). Applies right away. Very short delays can repeat a key on an ordinary tap.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"InitialKeyRepeat\" 2>/dev/null | grep -qxF \"25\"",
+   "set": "defaults write NSGlobalDomain \"InitialKeyRepeat\" -int \"25\" && { [ \"$(stat -f %Su /dev/console)\" = \"$(id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.InitialKeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "InitialKeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 30
+   }
+  },
+  {
+   "id": "keyboard-repeat-delay-standard",
+   "version": 3,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Delay until repeat · Standard (417 ms)",
+   "choice": "Standard",
+   "defaultChoice": "500 ms",
+   "description": "How long a key is held before it repeats (keyboard speed). Applies right away. Very short delays can repeat a key on an ordinary tap.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"InitialKeyRepeat\" 2>/dev/null | grep -qxF \"25\"",
+   "set": "defaults write NSGlobalDomain \"InitialKeyRepeat\" -int \"25\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.InitialKeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "InitialKeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 30
+   }
+  },
+  {
+   "id": "keyboard-repeat-delay-standard",
+   "version": 4,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Delay until repeat · 1 step from Short (417 ms)",
+   "choice": "1 step from Short",
+   "defaultChoice": "2 steps from Short",
+   "description": "How long a key is held before it repeats (keyboard speed). Applies right away. Very short delays can repeat a key on an ordinary tap.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"InitialKeyRepeat\" 2>/dev/null | grep -qxF \"25\"",
+   "set": "defaults write NSGlobalDomain \"InitialKeyRepeat\" -int \"25\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.InitialKeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "InitialKeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 30
+   }
+  },
+  {
    "id": "keyboard-repeat-delay-short",
    "version": 1,
    "os": "macos",
@@ -809,6 +1051,72 @@ hermitcrab-library-signed 1 vKFjwowgu6nViLIlghrVO6LUeLABhJd5t8G66d/NJKu8Hvh6zYr9
    }
   },
   {
+   "id": "keyboard-repeat-delay-short",
+   "version": 2,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Delay until repeat · Short (250 ms)",
+   "choice": "Short",
+   "defaultChoice": "500 ms",
+   "description": "How long a key is held before it repeats (keyboard speed). Applies right away. Very short delays can repeat a key on an ordinary tap.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"InitialKeyRepeat\" 2>/dev/null | grep -qxF \"15\"",
+   "set": "defaults write NSGlobalDomain \"InitialKeyRepeat\" -int \"15\" && { [ \"$(stat -f %Su /dev/console)\" = \"$(id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.InitialKeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "InitialKeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 30
+   }
+  },
+  {
+   "id": "keyboard-repeat-delay-short",
+   "version": 3,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Delay until repeat · Short (250 ms)",
+   "choice": "Short",
+   "defaultChoice": "500 ms",
+   "description": "How long a key is held before it repeats (keyboard speed). Applies right away. Very short delays can repeat a key on an ordinary tap.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"InitialKeyRepeat\" 2>/dev/null | grep -qxF \"15\"",
+   "set": "defaults write NSGlobalDomain \"InitialKeyRepeat\" -int \"15\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.InitialKeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "InitialKeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 30
+   }
+  },
+  {
+   "id": "keyboard-repeat-delay-short",
+   "version": 4,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Delay until repeat · Short (250 ms)",
+   "choice": "Short",
+   "defaultChoice": "2 steps from Short",
+   "description": "How long a key is held before it repeats (keyboard speed). Applies right away. Very short delays can repeat a key on an ordinary tap.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"InitialKeyRepeat\" 2>/dev/null | grep -qxF \"15\"",
+   "set": "defaults write NSGlobalDomain \"InitialKeyRepeat\" -int \"15\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.InitialKeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "InitialKeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 30
+   }
+  },
+  {
    "id": "keyboard-repeat-delay-shorter-than-settings",
    "version": 1,
    "os": "macos",
@@ -826,6 +1134,50 @@ hermitcrab-library-signed 1 vKFjwowgu6nViLIlghrVO6LUeLABhJd5t8G66d/NJKu8Hvh6zYr9
     "key": "InitialKeyRepeat",
     "currentHost": false,
     "restart": null
+   }
+  },
+  {
+   "id": "keyboard-repeat-delay-shorter-than-settings",
+   "version": 2,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Delay until repeat · Shorter than Settings (167 ms)",
+   "choice": "Shorter than Settings",
+   "defaultChoice": "500 ms",
+   "description": "How long a key is held before it repeats (keyboard speed). Applies right away. Very short delays can repeat a key on an ordinary tap.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"InitialKeyRepeat\" 2>/dev/null | grep -qxF \"10\"",
+   "set": "defaults write NSGlobalDomain \"InitialKeyRepeat\" -int \"10\" && { [ \"$(stat -f %Su /dev/console)\" = \"$(id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.InitialKeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "InitialKeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 30
+   }
+  },
+  {
+   "id": "keyboard-repeat-delay-shorter-than-settings",
+   "version": 3,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Delay until repeat · Shorter than Settings (167 ms)",
+   "choice": "Shorter than Settings",
+   "defaultChoice": "500 ms",
+   "description": "How long a key is held before it repeats (keyboard speed). Applies right away. Very short delays can repeat a key on an ordinary tap.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"InitialKeyRepeat\" 2>/dev/null | grep -qxF \"10\"",
+   "set": "defaults write NSGlobalDomain \"InitialKeyRepeat\" -int \"10\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.InitialKeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "InitialKeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 30
    }
   },
   {
@@ -867,6 +1219,116 @@ hermitcrab-library-signed 1 vKFjwowgu6nViLIlghrVO6LUeLABhJd5t8G66d/NJKu8Hvh6zYr9
    }
   },
   {
+   "id": "keyboard-key-repeat-rate-slow",
+   "version": 2,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Key repeat rate · Slow (2000 ms)",
+   "choice": "Slow",
+   "defaultChoice": "83 ms",
+   "description": "How fast a held key repeats (keyboard speed). Applies right away. Held letters may show accents instead: see Key held down behavior.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"KeyRepeat\" 2>/dev/null | grep -qxF \"120\"",
+   "set": "defaults write NSGlobalDomain \"KeyRepeat\" -int \"120\" && { [ \"$(stat -f %Su /dev/console)\" = \"$(id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.KeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "KeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 5
+   }
+  },
+  {
+   "id": "keyboard-key-repeat-rate-slow",
+   "version": 3,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Key repeat rate · Slow (2000 ms)",
+   "choice": "Slow",
+   "defaultChoice": "83 ms",
+   "description": "How fast a held key repeats (keyboard speed). Applies right away. Held letters may show accents instead: see Key held down behavior.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"KeyRepeat\" 2>/dev/null | grep -qxF \"120\"",
+   "set": "defaults write NSGlobalDomain \"KeyRepeat\" -int \"120\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.KeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "KeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 5
+   }
+  },
+  {
+   "id": "keyboard-key-repeat-rate-slow",
+   "version": 4,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Key repeat rate · Slow (2000 ms)",
+   "choice": "Slow",
+   "defaultChoice": "1 step below Fast",
+   "description": "How fast a held key repeats (keyboard speed). Applies right away. Held letters may show accents instead: see Key held down behavior.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"KeyRepeat\" 2>/dev/null | grep -qxF \"120\"",
+   "set": "defaults write NSGlobalDomain \"KeyRepeat\" -int \"120\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.KeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "KeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 5
+   }
+  },
+  {
+   "id": "keyboard-key-repeat-rate-1-step-above-slow",
+   "version": 1,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Key repeat rate · 1 step above Slow (1500 ms)",
+   "choice": "1 step above Slow",
+   "defaultChoice": "1 step below Fast",
+   "description": "How fast a held key repeats (keyboard speed). Applies right away. Held letters may show accents instead: see Key held down behavior.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"KeyRepeat\" 2>/dev/null | grep -qxF \"90\"",
+   "set": "defaults write NSGlobalDomain \"KeyRepeat\" -int \"90\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.KeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "KeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 5
+   }
+  },
+  {
+   "id": "keyboard-key-repeat-rate-2-steps-above-slow",
+   "version": 1,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Key repeat rate · 2 steps above Slow (1000 ms)",
+   "choice": "2 steps above Slow",
+   "defaultChoice": "1 step below Fast",
+   "description": "How fast a held key repeats (keyboard speed). Applies right away. Held letters may show accents instead: see Key held down behavior.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"KeyRepeat\" 2>/dev/null | grep -qxF \"60\"",
+   "set": "defaults write NSGlobalDomain \"KeyRepeat\" -int \"60\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.KeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "KeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 5
+   }
+  },
+  {
    "id": "keyboard-key-repeat-rate-medium",
    "version": 1,
    "os": "macos",
@@ -884,6 +1346,94 @@ hermitcrab-library-signed 1 vKFjwowgu6nViLIlghrVO6LUeLABhJd5t8G66d/NJKu8Hvh6zYr9
     "key": "KeyRepeat",
     "currentHost": false,
     "restart": null
+   }
+  },
+  {
+   "id": "keyboard-key-repeat-rate-medium",
+   "version": 2,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Key repeat rate · Medium (500 ms)",
+   "choice": "Medium",
+   "defaultChoice": "83 ms",
+   "description": "How fast a held key repeats (keyboard speed). Applies right away. Held letters may show accents instead: see Key held down behavior.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"KeyRepeat\" 2>/dev/null | grep -qxF \"30\"",
+   "set": "defaults write NSGlobalDomain \"KeyRepeat\" -int \"30\" && { [ \"$(stat -f %Su /dev/console)\" = \"$(id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.KeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "KeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 5
+   }
+  },
+  {
+   "id": "keyboard-key-repeat-rate-medium",
+   "version": 3,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Key repeat rate · Medium (500 ms)",
+   "choice": "Medium",
+   "defaultChoice": "83 ms",
+   "description": "How fast a held key repeats (keyboard speed). Applies right away. Held letters may show accents instead: see Key held down behavior.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"KeyRepeat\" 2>/dev/null | grep -qxF \"30\"",
+   "set": "defaults write NSGlobalDomain \"KeyRepeat\" -int \"30\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.KeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "KeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 5
+   }
+  },
+  {
+   "id": "keyboard-key-repeat-rate-medium",
+   "version": 4,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Key repeat rate · 3 steps below Fast (500 ms)",
+   "choice": "3 steps below Fast",
+   "defaultChoice": "1 step below Fast",
+   "description": "How fast a held key repeats (keyboard speed). Applies right away. Held letters may show accents instead: see Key held down behavior.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"KeyRepeat\" 2>/dev/null | grep -qxF \"30\"",
+   "set": "defaults write NSGlobalDomain \"KeyRepeat\" -int \"30\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.KeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "KeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 5
+   }
+  },
+  {
+   "id": "keyboard-key-repeat-rate-2-steps-below-fast",
+   "version": 1,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Key repeat rate · 2 steps below Fast (200 ms)",
+   "choice": "2 steps below Fast",
+   "defaultChoice": "1 step below Fast",
+   "description": "How fast a held key repeats (keyboard speed). Applies right away. Held letters may show accents instead: see Key held down behavior.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"KeyRepeat\" 2>/dev/null | grep -qxF \"12\"",
+   "set": "defaults write NSGlobalDomain \"KeyRepeat\" -int \"12\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.KeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "KeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 5
    }
   },
   {
@@ -907,6 +1457,72 @@ hermitcrab-library-signed 1 vKFjwowgu6nViLIlghrVO6LUeLABhJd5t8G66d/NJKu8Hvh6zYr9
    }
   },
   {
+   "id": "keyboard-key-repeat-rate-standard",
+   "version": 2,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Key repeat rate · Standard (100 ms)",
+   "choice": "Standard",
+   "defaultChoice": "83 ms",
+   "description": "How fast a held key repeats (keyboard speed). Applies right away. Held letters may show accents instead: see Key held down behavior.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"KeyRepeat\" 2>/dev/null | grep -qxF \"6\"",
+   "set": "defaults write NSGlobalDomain \"KeyRepeat\" -int \"6\" && { [ \"$(stat -f %Su /dev/console)\" = \"$(id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.KeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "KeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 5
+   }
+  },
+  {
+   "id": "keyboard-key-repeat-rate-standard",
+   "version": 3,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Key repeat rate · Standard (100 ms)",
+   "choice": "Standard",
+   "defaultChoice": "83 ms",
+   "description": "How fast a held key repeats (keyboard speed). Applies right away. Held letters may show accents instead: see Key held down behavior.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"KeyRepeat\" 2>/dev/null | grep -qxF \"6\"",
+   "set": "defaults write NSGlobalDomain \"KeyRepeat\" -int \"6\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.KeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "KeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 5
+   }
+  },
+  {
+   "id": "keyboard-key-repeat-rate-standard",
+   "version": 4,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Key repeat rate · 1 step below Fast (83 ms)",
+   "choice": "1 step below Fast",
+   "defaultChoice": "1 step below Fast",
+   "description": "How fast a held key repeats (keyboard speed). Applies right away. Held letters may show accents instead: see Key held down behavior.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"KeyRepeat\" 2>/dev/null | grep -qxF \"5\"",
+   "set": "defaults write NSGlobalDomain \"KeyRepeat\" -int \"5\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.KeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "KeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 5
+   }
+  },
+  {
    "id": "keyboard-key-repeat-rate-fast",
    "version": 1,
    "os": "macos",
@@ -927,6 +1543,72 @@ hermitcrab-library-signed 1 vKFjwowgu6nViLIlghrVO6LUeLABhJd5t8G66d/NJKu8Hvh6zYr9
    }
   },
   {
+   "id": "keyboard-key-repeat-rate-fast",
+   "version": 2,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Key repeat rate · Fast (33 ms)",
+   "choice": "Fast",
+   "defaultChoice": "83 ms",
+   "description": "How fast a held key repeats (keyboard speed). Applies right away. Held letters may show accents instead: see Key held down behavior.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"KeyRepeat\" 2>/dev/null | grep -qxF \"2\"",
+   "set": "defaults write NSGlobalDomain \"KeyRepeat\" -int \"2\" && { [ \"$(stat -f %Su /dev/console)\" = \"$(id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.KeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "KeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 5
+   }
+  },
+  {
+   "id": "keyboard-key-repeat-rate-fast",
+   "version": 3,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Key repeat rate · Fast (33 ms)",
+   "choice": "Fast",
+   "defaultChoice": "83 ms",
+   "description": "How fast a held key repeats (keyboard speed). Applies right away. Held letters may show accents instead: see Key held down behavior.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"KeyRepeat\" 2>/dev/null | grep -qxF \"2\"",
+   "set": "defaults write NSGlobalDomain \"KeyRepeat\" -int \"2\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.KeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "KeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 5
+   }
+  },
+  {
+   "id": "keyboard-key-repeat-rate-fast",
+   "version": 4,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Key repeat rate · Fast (33 ms)",
+   "choice": "Fast",
+   "defaultChoice": "1 step below Fast",
+   "description": "How fast a held key repeats (keyboard speed). Applies right away. Held letters may show accents instead: see Key held down behavior.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"KeyRepeat\" 2>/dev/null | grep -qxF \"2\"",
+   "set": "defaults write NSGlobalDomain \"KeyRepeat\" -int \"2\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.KeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "KeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 5
+   }
+  },
+  {
    "id": "keyboard-key-repeat-rate-faster-than-settings",
    "version": 1,
    "os": "macos",
@@ -944,6 +1626,50 @@ hermitcrab-library-signed 1 vKFjwowgu6nViLIlghrVO6LUeLABhJd5t8G66d/NJKu8Hvh6zYr9
     "key": "KeyRepeat",
     "currentHost": false,
     "restart": null
+   }
+  },
+  {
+   "id": "keyboard-key-repeat-rate-faster-than-settings",
+   "version": 2,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Key repeat rate · Faster than Settings (17 ms)",
+   "choice": "Faster than Settings",
+   "defaultChoice": "83 ms",
+   "description": "How fast a held key repeats (keyboard speed). Applies right away. Held letters may show accents instead: see Key held down behavior.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"KeyRepeat\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write NSGlobalDomain \"KeyRepeat\" -int \"1\" && { [ \"$(stat -f %Su /dev/console)\" = \"$(id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.KeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "KeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 5
+   }
+  },
+  {
+   "id": "keyboard-key-repeat-rate-faster-than-settings",
+   "version": 3,
+   "os": "macos",
+   "category": "Keyboard",
+   "title": "Key repeat rate · Faster than Settings (17 ms)",
+   "choice": "Faster than Settings",
+   "defaultChoice": "83 ms",
+   "description": "How fast a held key repeats (keyboard speed). Applies right away. Held letters may show accents instead: see Key held down behavior.",
+   "tested": null,
+   "check": "defaults read NSGlobalDomain \"KeyRepeat\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write NSGlobalDomain \"KeyRepeat\" -int \"1\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "NSGlobalDomain.KeyRepeat",
+    "domain": "NSGlobalDomain",
+    "key": "KeyRepeat",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 5
    }
   },
   {
@@ -1415,6 +2141,26 @@ hermitcrab-library-signed 1 vKFjwowgu6nViLIlghrVO6LUeLABhJd5t8G66d/NJKu8Hvh6zYr9
    }
   },
   {
+   "id": "trackpad-firstclickthreshold-0",
+   "version": 2,
+   "os": "macos",
+   "category": "Trackpad",
+   "title": "Click weight (threshold): 0",
+   "description": "Light: how hard you press a Force Touch trackpad to click. Applies right away.",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.AppleMultitouchTrackpad \"FirstClickThreshold\" 2>/dev/null | grep -qxF \"0\"",
+   "set": "defaults write com.apple.AppleMultitouchTrackpad \"FirstClickThreshold\" -int \"0\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "com.apple.AppleMultitouchTrackpad.FirstClickThreshold",
+    "domain": "com.apple.AppleMultitouchTrackpad",
+    "key": "FirstClickThreshold",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 1
+   }
+  },
+  {
    "id": "trackpad-firstclickthreshold-2",
    "version": 1,
    "os": "macos",
@@ -1430,6 +2176,26 @@ hermitcrab-library-signed 1 vKFjwowgu6nViLIlghrVO6LUeLABhJd5t8G66d/NJKu8Hvh6zYr9
     "key": "FirstClickThreshold",
     "currentHost": false,
     "restart": null
+   }
+  },
+  {
+   "id": "trackpad-firstclickthreshold-2",
+   "version": 2,
+   "os": "macos",
+   "category": "Trackpad",
+   "title": "Click weight (threshold): 2",
+   "description": "Firm: how hard you press a Force Touch trackpad to click. Applies right away.",
+   "tested": "Sonoma",
+   "check": "defaults read com.apple.AppleMultitouchTrackpad \"FirstClickThreshold\" 2>/dev/null | grep -qxF \"2\"",
+   "set": "defaults write com.apple.AppleMultitouchTrackpad \"FirstClickThreshold\" -int \"2\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "com.apple.AppleMultitouchTrackpad.FirstClickThreshold",
+    "domain": "com.apple.AppleMultitouchTrackpad",
+    "key": "FirstClickThreshold",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 1
    }
   },
   {
@@ -1451,6 +2217,26 @@ hermitcrab-library-signed 1 vKFjwowgu6nViLIlghrVO6LUeLABhJd5t8G66d/NJKu8Hvh6zYr9
    }
   },
   {
+   "id": "trackpad-draglock",
+   "version": 2,
+   "os": "macos",
+   "category": "Trackpad",
+   "title": "Dragging with drag lock: true",
+   "description": "For tap dragging (Dragging without drag lock): the item stays held after you lift your finger, until you tap. Applies right away.",
+   "tested": "Ventura",
+   "check": "defaults read com.apple.AppleMultitouchTrackpad \"DragLock\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.AppleMultitouchTrackpad \"DragLock\" -bool \"true\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "com.apple.AppleMultitouchTrackpad.DragLock",
+    "domain": "com.apple.AppleMultitouchTrackpad",
+    "key": "DragLock",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 0
+   }
+  },
+  {
    "id": "trackpad-trackpadthreefingerdrag",
    "version": 1,
    "os": "macos",
@@ -1469,6 +2255,26 @@ hermitcrab-library-signed 1 vKFjwowgu6nViLIlghrVO6LUeLABhJd5t8G66d/NJKu8Hvh6zYr9
    }
   },
   {
+   "id": "trackpad-trackpadthreefingerdrag",
+   "version": 2,
+   "os": "macos",
+   "category": "Trackpad",
+   "title": "Dragging with three finger drag: true",
+   "description": "Drag an item with three fingers, without pressing to click. Applies right away.",
+   "tested": "Ventura",
+   "check": "defaults read com.apple.AppleMultitouchTrackpad \"TrackpadThreeFingerDrag\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.AppleMultitouchTrackpad \"TrackpadThreeFingerDrag\" -bool \"true\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "com.apple.AppleMultitouchTrackpad.TrackpadThreeFingerDrag",
+    "domain": "com.apple.AppleMultitouchTrackpad",
+    "key": "TrackpadThreeFingerDrag",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": false
+   }
+  },
+  {
    "id": "trackpad-dragging",
    "version": 1,
    "os": "macos",
@@ -1484,6 +2290,26 @@ hermitcrab-library-signed 1 vKFjwowgu6nViLIlghrVO6LUeLABhJd5t8G66d/NJKu8Hvh6zYr9
     "key": "Dragging",
     "currentHost": false,
     "restart": null
+   }
+  },
+  {
+   "id": "trackpad-dragging",
+   "version": 2,
+   "os": "macos",
+   "category": "Trackpad",
+   "title": "Dragging without drag lock: true",
+   "description": "Double-tap an item and drag it, without pressing to click. Applies right away.",
+   "tested": "Ventura",
+   "check": "defaults read com.apple.AppleMultitouchTrackpad \"Dragging\" 2>/dev/null | grep -qxF \"1\"",
+   "set": "defaults write com.apple.AppleMultitouchTrackpad \"Dragging\" -bool \"true\" && { [ \"$(/usr/bin/stat -f %Su /dev/console)\" = \"$(/usr/bin/id -un)\" ] && /System/Library/PrivateFrameworks/SystemAdministration.framework/Resources/activateSettings -u 2>/dev/null || true; }",
+   "undo": {
+    "slot": "com.apple.AppleMultitouchTrackpad.Dragging",
+    "domain": "com.apple.AppleMultitouchTrackpad",
+    "key": "Dragging",
+    "currentHost": false,
+    "restart": null,
+    "activate": true,
+    "unset": 0
    }
   },
   {
@@ -3593,6 +4419,42 @@ hermitcrab-library-signed 1 vKFjwowgu6nViLIlghrVO6LUeLABhJd5t8G66d/NJKu8Hvh6zYr9
    }
   },
   {
+   "id": "windows-copilot-key-context-menu",
+   "version": 1,
+   "os": "windows",
+   "category": "Input & accessibility",
+   "title": "Copilot key · Context menu",
+   "choice": "Context menu",
+   "defaultChoice": "Copilot",
+   "description": "Make it open the context menu, as a Menu key does. Needs a Copilot key and a late 2026 Windows 11 update. You set it in Settings.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\Shell\\BrandedKey', 'BrandedKeyChoiceType', $null), 'ContextMenu')))",
+   "set": "",
+   "byHand": {
+    "slot": "windows-copilot-key",
+    "page": "ms-settings:personalization-textinput-copilot-hardwarekey",
+    "instructions": "In Settings › Bluetooth & devices › Keyboard › Customize Copilot key on keyboard, choose Context menu."
+   }
+  },
+  {
+   "id": "windows-copilot-key-right-control",
+   "version": 1,
+   "os": "windows",
+   "category": "Input & accessibility",
+   "title": "Copilot key · Right control",
+   "choice": "Right control",
+   "defaultChoice": "Copilot",
+   "description": "Make it a right Ctrl, though not with Win or Shift. Needs a Copilot key and a late 2026 Windows 11 update. You set it in Settings.",
+   "tested": null,
+   "check": "exit [int](-not ([object]::Equals([Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\Shell\\BrandedKey', 'BrandedKeyChoiceType', $null), 'RightControl')))",
+   "set": "",
+   "byHand": {
+    "slot": "windows-copilot-key",
+    "page": "ms-settings:personalization-textinput-copilot-hardwarekey",
+    "instructions": "In Settings › Bluetooth & devices › Keyboard › Customize Copilot key on keyboard, choose Right control."
+   }
+  },
+  {
    "id": "windows-num-lock-off",
    "version": 1,
    "os": "windows",
@@ -5127,6 +5989,114 @@ hermitcrab-library-signed 1 vKFjwowgu6nViLIlghrVO6LUeLABhJd5t8G66d/NJKu8Hvh6zYr9
       "Start-Process -FilePath (Join-Path $env:ProgramFiles 'Tailscale\\tailscale-ipn.exe') -ErrorAction Stop"
      ],
      "instructions": "Choose Log in from the Tailscale icon in the taskbar notification area."
+    }
+   ]
+  },
+  {
+   "id": "1password-safari",
+   "version": 1,
+   "title": "1Password for Safari",
+   "description": "Counts as set up once the extension is turned on in Safari.",
+   "packages": [
+    {
+     "os": "macos",
+     "backend": "brew",
+     "id": "1Password for Safari",
+     "check": [
+      "list=\"$HOME/Library/Containers/com.apple.Safari/Data/Library/Safari/WebExtensions/Extensions.plist\"",
+      "on=$(plutil -extract 'com\\.1password\\.safari\\.extension (2BUA8C4S2C).Enabled' raw \"$list\" 2>/dev/null)",
+      "[ \"$on\" = true ] && exit 0",
+      "case \"$(cat \"$list\" 2>&1 >/dev/null)\" in",
+      "  *\"not permitted\"*|*\"Permission denied\"*) echo \"macOS won't let this terminal see Safari's extensions. Allow it in System Settings › Privacy & Security › Full Disk Access.\" ;;",
+      "  *) echo \"Turn on 1Password in Safari › Settings › Extensions.\" ;;",
+      "esac",
+      "exit 1"
+     ],
+     "launch": [
+      "open -a \"1Password for Safari\""
+     ],
+     "instructions": "Turn on 1Password in Safari › Settings › Extensions."
+    }
+   ]
+  },
+  {
+   "id": "kagi-safari",
+   "version": 1,
+   "title": "Kagi for Safari",
+   "description": "Counts as set up once the extension is turned on in Safari.",
+   "packages": [
+    {
+     "os": "macos",
+     "backend": "brew",
+     "id": "Kagi for Safari",
+     "check": [
+      "list=\"$HOME/Library/Containers/com.apple.Safari/Data/Library/Safari/WebExtensions/Extensions.plist\"",
+      "on=$(plutil -extract 'com\\.kagimacOS\\.Kagi-Search\\.Extension (TFVG979488).Enabled' raw \"$list\" 2>/dev/null)",
+      "[ \"$on\" = true ] && exit 0",
+      "case \"$(cat \"$list\" 2>&1 >/dev/null)\" in",
+      "  *\"not permitted\"*|*\"Permission denied\"*) echo \"macOS won't let this terminal see Safari's extensions. Allow it in System Settings › Privacy & Security › Full Disk Access.\" ;;",
+      "  *) echo \"Turn on Kagi for Safari in Safari › Settings › Extensions.\" ;;",
+      "esac",
+      "exit 1"
+     ],
+     "launch": [
+      "open -a \"Kagi for Safari\""
+     ],
+     "instructions": "Turn on Kagi for Safari in Safari › Settings › Extensions."
+    }
+   ]
+  },
+  {
+   "id": "raindrop-safari",
+   "version": 1,
+   "title": "Save to Raindrop.io",
+   "description": "Counts as set up once the extension is turned on in Safari.",
+   "packages": [
+    {
+     "os": "macos",
+     "backend": "brew",
+     "id": "Save to Raindrop.io",
+     "check": [
+      "list=\"$HOME/Library/Containers/com.apple.Safari/Data/Library/Safari/WebExtensions/Extensions.plist\"",
+      "on=$(plutil -extract 'io\\.raindrop\\.safari\\.extension (7459JWM5TY).Enabled' raw \"$list\" 2>/dev/null)",
+      "[ \"$on\" = true ] && exit 0",
+      "case \"$(cat \"$list\" 2>&1 >/dev/null)\" in",
+      "  *\"not permitted\"*|*\"Permission denied\"*) echo \"macOS won't let this terminal see Safari's extensions. Allow it in System Settings › Privacy & Security › Full Disk Access.\" ;;",
+      "  *) echo \"Turn on Raindrop.io in Safari › Settings › Extensions.\" ;;",
+      "esac",
+      "exit 1"
+     ],
+     "launch": [
+      "open -a \"Save to Raindrop.io\""
+     ],
+     "instructions": "Turn on Raindrop.io in Safari › Settings › Extensions."
+    }
+   ]
+  },
+  {
+   "id": "simplify-gmail-safari",
+   "version": 1,
+   "title": "Simplify for Gmail",
+   "description": "Counts as set up once the extension is turned on in Safari.",
+   "packages": [
+    {
+     "os": "macos",
+     "backend": "brew",
+     "id": "Simplify for Gmail",
+     "check": [
+      "list=\"$HOME/Library/Containers/com.apple.Safari/Data/Library/Safari/WebExtensions/Extensions.plist\"",
+      "on=$(plutil -extract 'fyi\\.simpl\\.SimplifyGmail\\.Extension (JBF8Z9CE2Q).Enabled' raw \"$list\" 2>/dev/null)",
+      "[ \"$on\" = true ] && exit 0",
+      "case \"$(cat \"$list\" 2>&1 >/dev/null)\" in",
+      "  *\"not permitted\"*|*\"Permission denied\"*) echo \"macOS won't let this terminal see Safari's extensions. Allow it in System Settings › Privacy & Security › Full Disk Access.\" ;;",
+      "  *) echo \"Turn on Simplify for Gmail in Safari › Settings › Extensions.\" ;;",
+      "esac",
+      "exit 1"
+     ],
+     "launch": [
+      "open -a \"Simplify for Gmail\""
+     ],
+     "instructions": "Turn on Simplify for Gmail in Safari › Settings › Extensions."
     }
    ]
   }
@@ -7009,5 +7979,9 @@ hermitcrab-library-signed 1 vKFjwowgu6nViLIlghrVO6LUeLABhJd5t8G66d/NJKu8Hvh6zYr9
     "5319275A.WhatsAppDesktop"
    ]
   }
+ ],
+ "notOffered": [
+  "keyboard-key-repeat-rate-faster-than-settings",
+  "keyboard-repeat-delay-shorter-than-settings"
  ]
 }
