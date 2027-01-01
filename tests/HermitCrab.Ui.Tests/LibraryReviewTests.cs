@@ -131,6 +131,28 @@ public sealed class LibraryReviewTests
     }
 
     [TestMethod]
+    public async Task Profile_recipe_in_two_groups_refuses_direct_acceptance_even_with_an_edit_group()
+    {
+        const string path = "/repo/hermitcrab.yaml";
+        const string yaml = """
+            groups:
+              base: {apps: [{id: cask:tailscale-app, recipe: tailscale@1}]}
+              extra: {apps: [{id: cask:tailscale-app, recipe: tailscale@1}]}
+            profiles: {work: {includes: [base, extra]}}
+            """;
+        var fake = new FakeTransport().WithFile(path, yaml);
+        var workspace = (await Workspace.LoadForEditingAsync(fake, "/repo", yaml, "work")).Workspace!;
+        var actions = new RepoActions(workspace) { Library = Library, EditGroup = "base" };
+        var item = workspace.Items.Single();
+        actions.Newer(item).Should().Be(V2.Ref);
+        var review = await actions.ReviewNewerAsync(item);
+        review!.Refusal.Should().Contain("base and extra").And.Contain("hermitcrab.yaml");
+        (await actions.AcceptNewerAsync(item, V2.Ref)).Problem.Should().Be(review.Refusal);
+        fake.Files[path].Should().Be(yaml);
+        fake.Calls.Should().BeEmpty();
+    }
+
+    [TestMethod]
     public async Task Without_a_newer_version_the_menu_has_no_review()
     {
         var rig = await Build(LibraryLoader.BuiltIn);

@@ -39,31 +39,9 @@ public sealed partial class RepoActions
         return field with { Note = OptionalText(note), Stage = stage };
     }
 
-    // A single declaration (including an alias) can install different native packages on several systems.
-    private static bool FitsPackage(ProfileField field, Recipe recipe)
-    {
-        var matched = false;
-        foreach (var os in Enum.GetValues<TargetOs>())
-        {
-            if (field.PackageOs is { } only && os != only ||
-                ProfileGeneration.PackageIdentity(field.Id, os) is not { } package ||
-                !RecipeMatch.OwnOs(package.Backend, package.Cask ? "cask" : null).Contains(os))
-            {
-                continue;
-            }
-
-            if (!RecipeMatch.Covers(recipe, package.Backend, package.Id, [os]))
-            {
-                return false;
-            }
-            matched = true;
-        }
-        return matched;
-    }
-
     private Recipe? OfferedRecipe(ProfileField field) => field.Section is not ("apps" or "cli") ? null
         : field.Recipe is { } pinned ? RecipeCatalog.Find(pinned, Library)
-        : InUse.Recipes.Where(r => FitsPackage(field, r))
+        : InUse.Recipes.Where(r => RecipeMatch.FitsPackage(field, r))
             .OrderBy(r => r.Id, StringComparer.Ordinal).ThenByDescending(r => r.Version).FirstOrDefault();
 
     private string? CompositionPackageProblem(PackageHit hit)
@@ -117,7 +95,7 @@ public sealed partial class RepoActions
 
                 var field = PackageField(package, addition.Version, addition.Note, addition.Stage);
                 if (addition.Recipe is { } pin && (field.Section == "toolchains" ||
-                    RecipeCatalog.Find(pin, Library) is not { } recipe || !FitsPackage(field, recipe)))
+                    RecipeCatalog.Find(pin, Library) is not { } recipe || !RecipeMatch.FitsPackage(field, recipe)))
                 {
                     throw new InvalidOperationException($"Cannot use {pin} for {package.Id}.");
                 }

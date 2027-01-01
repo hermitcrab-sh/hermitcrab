@@ -271,6 +271,11 @@ public sealed partial class ProfileEditor
             {
                 throw new InvalidOperationException("Choose a supported section and a platform for settings only.");
             }
+            if (after.Recipe is { } pin && after.Id != before?.Id && (before is not null || overrides) &&
+                (Library.RecipeCatalog.Find(pin) is not { } recipe || !Library.RecipeMatch.FitsPackage(after, recipe)))
+            {
+                throw new InvalidOperationException($"Cannot use {pin} for {after.Id}. Remove the recipe before changing the package.");
+            }
             CheckPath(after);
             if (after.Key != before?.Key && current.Any(f => f.Key == after.Key))
             {

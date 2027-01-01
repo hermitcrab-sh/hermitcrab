@@ -188,12 +188,19 @@ public sealed class AddItemRecipeTests
     }
 
     [TestMethod]
-    public async Task Profile_pair_saves_two_pins_and_edit_preserves_a_missing_version()
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task Profile_pair_preview_matches_saved_pins_and_edit_preserves_a_missing_version(bool coversPair)
     {
         const string path = "/repo/hermitcrab.yaml";
         var fake = new FakeTransport().WithFile(path, "groups: {base: {apps: []}}\nprofiles: {work: {includes: [base]}}\n");
         async Task<Workspace> Load() => (await Workspace.LoadForEditingAsync(fake, "/repo", fake.Files[path], "work")).Workspace!;
-        var actions = new RepoActions(await Load()) { EditGroup = "base" };
+        var recipe = RecipeCatalog.Find(new LibraryRef("tailscale", 1))!;
+        if (!coversPair)
+        {
+            recipe = recipe with { Packages = [.. recipe.Packages.Where(p => p.Os == "macos")] };
+        }
+        var actions = new RepoActions(await Load()) { EditGroup = "base", Library = LibraryLoader.BuiltIn with { Recipes = [recipe] } };
         var form = new AddItemViewModel(actions, _ => { }, () => new PackageSearch([], []), _ => new Pairs(Table));
         form.Kind = form.Kinds.Single(k => k.Kind == ItemKind.Package);
         form.SearchPackages();
@@ -202,11 +209,11 @@ public sealed class AddItemRecipeTests
         await form.Pairing;
         form.Focus = AddItemField.Pair;
         form.MoveChoice(1);
-        form.RecipeReason.Should().Contain("For both packages");
+        form.PackageWrites.Should().EndWith(coversPair ? "Both use tailscale@1." : "tailscale-app uses tailscale@1.");
         await form.AddAsync();
         form.Problem.Should().BeNull();
         var loaded = await Load();
-        loaded.Items.Select(i => i.Item.Recipe).Should().Equal(new LibraryRef("tailscale", 1), new LibraryRef("tailscale", 1));
+        loaded.Items.Select(i => i.Item.Recipe).Should().Equal(recipe.Ref, coversPair ? recipe.Ref : null);
 
         fake.WithFile(path, fake.Files[path].Replace("tailscale@1", "tailscale@999", StringComparison.Ordinal));
         loaded = await Load();

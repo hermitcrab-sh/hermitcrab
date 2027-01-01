@@ -137,7 +137,7 @@ public sealed partial class AddItemViewModel
     /// <summary>What ↵ will write, and where. With the pair on, both, each with the note and stage: the pair is the
     /// same app, and stage numbers order every OS's setup alike.</summary>
     public string? PackageWrites => IsComposition && Package is { } chosen
-        ? $"Writes {chosen.Id}{(AddsPair ? $" and {Pair!.Hit.Id}" : "")} to {CompositionDestination}{(AddsRecipe ? $" with {Recipe!.Ref}" : "")}."
+        ? $"Writes {chosen.Id}{(AddsPair ? $" and {Pair!.Hit.Id}" : "")} to {CompositionDestination}." + ProfileRecipeWrites
         : LinkOnlyWrites ?? RememberOnlyWrites ?? (Package is { } hit && Destination?.Value is PackageDestination where
         ? (AddsPair && Pair is { } pair
             ? $"Writes {RepoActions.PackageEntry(hit.Ref, Version)} to {where.File} and {pair.Writes}{PairItemWrites(hit)}."
@@ -145,6 +145,9 @@ public sealed partial class AddItemViewModel
             + (where.ThisMachine ? "" : $" Nothing is installed here: it's for {where.Profile} machines.")
             + LinkWrites
         : null);
+
+    private string ProfileRecipeWrites => !AddsRecipe ? ""
+        : RecipeForPair ? $" Both use {Recipe!.Ref}." : $" {Package!.Id} uses {Recipe!.Ref}.";
 
     private bool HasNote => Note.Trim().Length > 0;
 

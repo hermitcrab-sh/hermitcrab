@@ -35,7 +35,7 @@ public sealed partial class RepoActions
     /// <summary><see cref="NewerFor(CatalogItem, LibraryFile?)"/> against <see cref="Library"/>.</summary>
     public LibraryRef? Newer(CatalogItem item) => IsComposition ? ProfileUpdate(item)?.To.Ref : NewerFor(item, Library);
 
-    private (FieldOwner Owner, Recipe From, Recipe To)? ProfileUpdate(CatalogItem item)
+    private (string Scope, Recipe From, Recipe To, string? Refusal)? ProfileUpdate(CatalogItem item)
     {
         if (item is not { Kind: ItemKind.Package, Item.Recipe: { } pin } || RecipeCatalog.Find(pin, Library) is not { } from)
         {
@@ -44,10 +44,24 @@ public sealed partial class RepoActions
 
         try
         {
-            var (owner, field) = new CompositionDraft(this).Existing(item.Id);
-            var next = InUse.Recipes.Where(r => r.Id == pin.Id && r.Version > pin.Version && FitsPackage(field, r))
-                .MaxBy(r => r.Version);
-            return field.Recipe == pin && next is not null ? (owner, from, next) : null;
+            var draft = new CompositionDraft(this);
+            var entry = draft.Preview.Items.SingleOrDefault(i => i.Key == item.Id);
+            var newer = InUse.Recipes.Where(r => r.Id == pin.Id && r.Version > pin.Version);
+            if (entry is { Override: null, IsDirect: false, Groups.Count: > 1 })
+            {
+                var fields = entry.Groups.SelectMany(g => draft.Editor.Fields(g)).Where(f => f.Key == item.Id).ToList();
+                var shared = newer.Where(r => fields.All(f => f.Recipe == pin && RecipeMatch.FitsPackage(f, r)))
+                    .MaxBy(r => r.Version);
+                var groups = LibraryText.Join(entry.Groups);
+                return shared is null ? null : ($"{item.Id} is declared in groups {groups}.", from, shared,
+                    $"Keep one declaration or update the pins in {groups} together in {SpecLoader.FileName}.");
+            }
+
+            var (owner, field) = draft.Existing(item.Id);
+            var next = newer.Where(r => RecipeMatch.FitsPackage(field, r)).MaxBy(r => r.Version);
+            var scope = ProfileComposer.IsFlat(SourceYaml) ? SpecLoader.FileName
+                : owner.Direct ? $"profile {owner.Name}" : $"group {owner.Name} and every profile using it";
+            return field.Recipe == pin && next is not null ? ($"Change only {item.Id} in {scope}.", from, next, null) : null;
         }
         catch (Exception e) when (EditFailure(e))
         {
@@ -62,6 +76,10 @@ public sealed partial class RepoActions
             if (ProfileUpdate(item) is not { } change || change.To.Ref != to)
             {
                 throw new InvalidOperationException("Reopen the package and review the current recipe version.");
+            }
+            if (change.Refusal is { } reason)
+            {
+                throw new InvalidOperationException(reason);
             }
             var (owner, field) = draft.Existing(item.Id);
             draft.Replace(owner, field, field with { Recipe = to });
@@ -87,9 +105,12 @@ public sealed partial class RepoActions
                 return null;
             }
 
-            var scope = ProfileComposer.IsFlat(SourceYaml) ? SpecLoader.FileName
-                : change.Owner.Direct ? $"profile {change.Owner.Name}" : $"group {change.Owner.Name} and every profile using it";
-            return RecipeReview(change.From, change.To, item) with { What = $"Change only {item.Id} in {scope}." };
+            if (change.Refusal is { } reason)
+            {
+                return new LibraryReview($"Review {change.To.Ref}", change.Scope,
+                    [reason, "", .. LibraryText.Changes(change.From, change.To)], reason, change.From.Ref, change.To.Ref);
+            }
+            return RecipeReview(change.From, change.To, item) with { What = change.Scope };
         }
 
         if (item is { InSpec: true, Kind: ItemKind.Package, Item.Recipe: { } pinned } && RecipeMatch.Newer(item, Library) is { } to && RecipeCatalog.Find(pinned, Library) is { } from)

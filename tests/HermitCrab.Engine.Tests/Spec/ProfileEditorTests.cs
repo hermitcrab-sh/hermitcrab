@@ -6,6 +6,25 @@ namespace HermitCrab.Engine.Tests.Spec;
 [TestClass]
 public sealed class ProfileEditorTests
 {
+    [TestMethod]
+    public void Profile_recipe_cannot_follow_a_rename_or_inherited_override_to_an_unrelated_package()
+    {
+        const string source = """
+            groups: {base: {apps: [{id: cask:tailscale-app, recipe: tailscale@1}]}}
+            profiles: {work: {includes: [base]}}
+            """;
+        var draft = new ProfileEditor(source);
+        var field = draft.Fields("base").Single();
+        var other = field with { Id = "cask:firefox" };
+        Action rename = () => draft.Change("base", false, field, other);
+        Action replace = () => draft.Change("work", true, null, other);
+        rename.Should().Throw<InvalidOperationException>().WithMessage("*tailscale@1*cask:firefox*");
+        replace.Should().Throw<InvalidOperationException>().WithMessage("*tailscale@1*cask:firefox*");
+        draft.Yaml.Should().Be(source);
+        draft.Change("base", false, field, field with { Id = "winget:Tailscale.Tailscale" })
+            .Fields("base").Single().Recipe.Should().Be(field.Recipe);
+    }
+
     private const string Yaml = """
         # favourite tools
         groups:
